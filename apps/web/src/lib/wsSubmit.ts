@@ -1,6 +1,7 @@
 import type { ClientMessage } from "../../../../packages/protocol/protocol.ts";
 import { promptSet } from "../../../../packages/protocol/secret-prompt.ts";
-import type { SubmitDelivery, SubmitResult } from "./ws.ts";
+import { missingSubmitFeature, submitFrame, SUBMIT_TIMEOUT_MS } from "../../../../packages/protocol/submit.ts";
+import type { SubmitDelivery, SubmitResult, SubmitSelection } from "./ws.ts";
 import { owned } from "./wsInput.ts";
 import { PROBE_TIMEOUT_MS, type SocketPorts, type SocketState } from "./wsState.ts";
 
@@ -10,18 +11,12 @@ import { PROBE_TIMEOUT_MS, type SocketPorts, type SocketState } from "./wsState.
  */
 
 const FEATURES_WAIT_MS = 2000;
-/**
- * The server types nothing once 45s have passed since the message reached it (queued behind
- * others included) and a send that started in time ends within two more 10s RPCs, so a
- * message the client gave up on is never submitted later.
- */
-const SUBMIT_TIMEOUT_MS = 90_000;
 
 export const DISCONNECTED: SubmitResult = { ok: false, code: "disconnected", message: "the connection dropped before the pane confirmed this message" };
 const NOT_TRANSMITTED: SubmitResult = { ok: false, code: "not_transmitted", message: "the connection dropped before this message was sent" };
 const CAPABILITIES_UNKNOWN: SubmitResult = { ok: false, code: "capabilities_unknown", message: "this PC has not said yet what it supports; nothing was sent" };
 
-export function submit(conn: SocketState, ports: SocketPorts, paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void): Promise<SubmitResult> | null {
+export function submit(conn: SocketState, ports: SocketPorts, paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection): Promise<SubmitResult> | null {
   const socket = conn.socket;
   if (!ports.connected() || socket === null || conn.mode === "observe") return null;
   if (resendId !== undefined && sendAnyway) return Promise.resolve({ ok: false, code: "invalid_delivery", message: "Use a held-copy resend id only for an immediate chat message" });
@@ -33,23 +28,30 @@ export function submit(conn: SocketState, ports: SocketPorts, paneId: string, te
     // the wait ended before the bridge said what it takes: one that takes `submit` would get the
     // message as raw typed input, past every check it makes before typing (#1591), so nothing is sent
     if (!conn.featuresKnown) return CAPABILITIES_UNKNOWN;
+    if (selection && !selection.current()) return { ok: false, code: "pending_target_changed", message: "The selected conversation changed. Nothing was sent." };
     if (delivery === "hold" && !ports.canHoldMessages()) {
       if (holdOnly) return { ok: false, code: "pending_hold_unsupported", message: "Update this PC to hold messages. Nothing was sent." };
       delivery = "queue";
     }
-    if (delivery === "queue" && !ports.canQueueMessages()) return { ok: false, code: "pending_input_unsupported", message: "Update this PC to queue messages." };
+    const options = {
+      delivery: delivery === "immediate" ? undefined : delivery,
+      payload, typed, clearDraft, sendAnyway, resendId, generation, commandKey,
+      agentOnly: agentOnly || selection?.expectedTarget !== undefined,
+      expectedTarget: delivery === "immediate" && resendId === undefined ? selection?.expectedTarget : undefined,
+      pendingTarget: delivery !== "immediate" || resendId !== undefined ? selection?.expectedTarget : undefined,
+    };
+    const missing = missingSubmitFeature(conn.features, options);
+    if (missing && selection?.expectedTarget !== undefined) return { ok: false, code: "session_target_unsupported", message: "This PC cannot send to the selected conversation. Nothing was sent." };
+    if (missing && delivery === "queue" && missing !== "agent-only") return { ok: false, code: "pending_input_unsupported", message: "Update this PC to queue messages." };
     // an older bridge ignores agent_only and would type the message into whatever is in front, a shell too
-    if (agentOnly && !conn.features.has("agent-only")) return { ok: false, code: "agent_only_unsupported", message: "Update this PC to send comments on a reply. Nothing was sent." };
-    if (!conn.features.has("submit")) {
+    if (agentOnly && missing) return { ok: false, code: "agent_only_unsupported", message: "Update this PC to send comments on a reply. Nothing was sent." };
+    if (missing === "submit") {
       if (clearDraft !== undefined || sendAnyway) return { ok: false, code: "unsupported", message: "Update this PC to clear a terminal draft before sending. Nothing was sent." };
       ports.rawSend({ type: "input", pane_id: paneId, text: `${payload}\r` });
       onSent?.();
       return { ok: true, unconfirmed: true };
     }
-    const id = conn.nextSubmit++;
-    return submitRequest(conn, ports, { type: "submit", id, pane_id: paneId, text, payload, ...(typed ? { typed: true } : {}), ...(delivery !== "immediate" ? { delivery } : {}),
-      ...(commandKey !== undefined ? { command_key: commandKey } : {}),
-      ...(clearDraft !== undefined ? { clear_draft: clearDraft } : {}), ...(sendAnyway ? { send_anyway: true as const } : {}), ...(resendId !== undefined ? { resend_id: resendId, resend_generation: generation ?? 0 } : {}), ...(agentOnly ? { agent_only: true as const } : {}) }, onSent);
+    return submitRequest(conn, ports, submitFrame(conn.nextSubmit++, paneId, text, options), onSent);
   });
 }
 

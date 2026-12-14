@@ -11,6 +11,7 @@ import type { MachineSession } from "./machineSession.ts";
 import type { createSecretScreen, throttledReads } from "./secretScreen.ts";
 import type { createTerminalFold } from "./terminalFold.ts";
 import type { GhosttyFit, GhosttyTerminal } from "./ghostty/terminal.ts";
+import type { createOutputRecovery } from "./terminalOutput.ts";
 import type { TerminalMountDeps } from "./useTerminalMount.ts";
 
 /** `automatic`: xterm made the input itself (a query's answer), nobody typed it */
@@ -63,10 +64,7 @@ export interface TerminalMount {
   arrowModeEpoch: number;
   arrowModeWitness: number | null;
   touchWheelDispatching: boolean;
-  outputLifetime: number;
-  recoveringPane: string | null;
-  joinReplay: boolean;
-  rejoin: boolean;
+  readonly recovery: ReturnType<typeof createOutputRecovery>;
   deferredAttach: boolean;
   viewBuffer: string[] | null;
   viewBytes: number;
@@ -103,7 +101,6 @@ export interface TerminalMount {
   readonly fitted: () => void;
   readonly syncHistory: () => boolean;
   readonly invalidateArrowModes: () => void;
-  readonly endRecovery: () => void;
   readonly failResume: () => void;
   readonly flushResume: () => void;
   readonly startResume: (pane: string, since?: number) => void;
@@ -121,7 +118,8 @@ export interface TerminalMount {
   readonly cancelCopy: () => void;
   readonly reserveCopy: (pane: string) => void;
   readonly mayReserveCopy: () => boolean;
-  readonly writeOutput: (data: string, replay?: boolean, done?: () => void, view?: boolean, acknowledge?: () => void, mode?: OutputMode) => void;
+  readonly onOutputGrid: (kind: "resize" | "stamp", apply: () => void) => void;
+  readonly writeOutput: (data: string | Uint8Array, replay?: boolean, done?: () => void, view?: boolean, acknowledge?: () => void, mode?: OutputMode) => void;
   readonly watchedPrompt: (pane: string | null) => boolean;
   readonly showSecret: (pane: string, prompt: string | null) => void;
   readonly retireOutput: () => void;

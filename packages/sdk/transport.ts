@@ -1,4 +1,5 @@
-import type { FapSocketPath } from "../fap-link/socket.ts";
+import { isMachinePath, machinePath, wsEventsPath as socketPath } from "../protocol/machines.ts";
+import type { SessionSnapshot } from "../protocol/protocol.ts";
 import { OvisError, assertKnownKeys, fromHttpError } from "./errors.ts";
 
 /** Bivariant event handler compatible with DOM WebSocket, Bun WebSocket, and custom test fakes. */
@@ -48,11 +49,6 @@ export interface OvisTransport {
 
 export type OvisWebSocketConstructor = new (url: string, options?: unknown) => OvisWebSocketLike;
 export type OvisEventSourceConstructor = new (url: string) => OvisEventSourceLike;
-
-export type FapLinkMode = "operate" | "read";
-export type FapOperateSocketPath = FapSocketPath;
-export type FapReadSocketPath = "/ws/fap?mode=read";
-export type FapAnySocketPath = FapOperateSocketPath | FapReadSocketPath;
 
 export interface HttpTransportOptions {
   readonly url: string;
@@ -107,10 +103,6 @@ function normalizeOptionalMachineId(machineId?: string): string | undefined {
 export function isLoopbackHostname(hostname: string): boolean {
   const host = hostname.toLowerCase();
   return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
-}
-
-function isMachinePrefixedPath(pathname: string): boolean {
-  return pathname === "/api/machines" || pathname.startsWith("/api/machines/");
 }
 
 function assertTransportSecurity(target: URL, allowInsecureTransport: boolean): void {
@@ -188,7 +180,7 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
     if (sameOrigin && !headers.has("origin")) {
       headers.set("origin", origin);
     }
-    if (sameOrigin && isMachinePrefixedPath(target.pathname) && !headers.has("x-herdr-machine")) {
+    if (sameOrigin && isMachinePath(target.pathname) && !headers.has("x-herdr-machine")) {
       headers.set("x-herdr-machine", "1");
     }
     return headers;
@@ -285,41 +277,9 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
   return transport;
 }
 
-/** Rewrites `/api/...` paths to `/api/machines/<id>/...` when targeting a remote machine. */
-export function machinePath(path: string, machineId?: string): string {
-  const normalized = normalizeOptionalMachineId(machineId);
-  if (normalized === undefined) return path;
-  if (path.startsWith("/api/machines/")) return path;
-  if (path.startsWith("/api/")) {
-    return `/api/machines/${encodeURIComponent(normalized)}/${path.slice("/api/".length)}`;
-  }
-  return path;
-}
-
-/** Returns `/ws/fap` (or `/ws/fap?mode=read` in read mode) for the local host; refuses non-local `machineId`. */
-export function fapSocketPath(machineId?: string, mode?: "operate"): FapOperateSocketPath;
-export function fapSocketPath(machineId: string | undefined, mode: "read"): FapReadSocketPath;
-export function fapSocketPath(machineId?: string, mode?: FapLinkMode): FapAnySocketPath;
-export function fapSocketPath(machineId?: string, mode: FapLinkMode = "operate"): FapAnySocketPath {
-  const normalized = normalizeOptionalMachineId(machineId);
-  if (normalized !== undefined) {
-    throw new OvisError({
-      kind: "unsupported",
-      code: "remote_fap_unsupported",
-      message: `Remote FAP agent links are not supported for machine "${normalized}"; FAP is local-only.`,
-      hint: "Connect directly to the target host or target the local machine for FAP agent operations.",
-      retryable: false,
-      details: { machineId: normalized },
-    });
-  }
-  return mode === "read" ? "/ws/fap?mode=read" : "/ws/fap";
-}
-
 /** Returns `/ws` for local or `/ws?machine_id=<id>` for a remote machine. */
 export function wsEventsPath(machineId?: string): string {
-  const normalized = normalizeOptionalMachineId(machineId);
-  if (normalized === undefined) return "/ws";
-  return `/ws?machine_id=${encodeURIComponent(normalized)}`;
+  return socketPath(normalizeOptionalMachineId(machineId));
 }
 
 async function readBoundedErrorBody(response: Response): Promise<unknown> {
@@ -452,4 +412,21 @@ export function sendJson<T>(
     ...(signal !== undefined ? { signal } : {}),
   };
   return requestJson<T>(transport, path, init);
+}
+
+export async function readSnapshot(transport: OvisTransport, machineId = "local", options?: { passive?: boolean | undefined; signal?: AbortSignal | undefined }): Promise<SessionSnapshot> {
+  const path = machinePath(assertValidMachineId(machineId), options?.passive === false ? "session" : "session/passive");
+  const body = await requestJson<{ snapshot: SessionSnapshot }>(transport, path, { method: "GET", ...(options?.signal && { signal: options.signal }) });
+  return body.snapshot;
+}
+
+export async function sendSessionChange<T>(transport: OvisTransport, path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw new OvisError({ kind: "timeout", code: "aborted", message: "The request was aborted before submission." });
+  try {
+    return await sendJson<T>(transport, "POST", path, body, signal);
+  } catch (error) {
+    // a host failure (5xx, "internal") can come after the change already applied, so it is as unknown as a lost reply
+    if (!(error instanceof OvisError) || !["unreachable", "timeout", "protocol", "internal"].includes(error.kind)) throw error;
+    throw new OvisError({ kind: "outcome_unknown", code: error.code, message: "The host did not confirm the change. Check the session before retrying.", cause: error });
+  }
 }

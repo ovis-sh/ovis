@@ -1,13 +1,11 @@
+import { readMachineRoster } from "./roster.ts";
 import type { MachineRoster } from "../protocol/machines.ts";
 import { type AgentsApi, createAgentsApi } from "./agents.ts";
 import { OvisError, assertKnownKeys, toOvisError } from "./errors.ts";
-import { type OvisEventStream, type OvisEventsOptions, openOvisEvents } from "./events.ts";
-import { type FapLink } from "./fap-client.ts";
-import { type FilesApi, createFilesApi } from "./files.ts";
-import { type TerminalsApi, createTerminalsApi } from "./terminals.ts";
-import { type FapLinkMode, type OvisTransport, assertValidMachineId, requestJson } from "./transport.ts";
-import { type UsageApi, createUsageApi } from "./usage.ts";
-import { type WorkspacesApi, createWorkspacesApi } from "./workspaces.ts";
+import { eventScope, type TrackEventStream } from "./events.ts";
+import type { FapLink, FapLinkMode } from "./fap-client.ts";
+import { createNativeClient, type NativeClient } from "./core.ts";
+import { type OvisTransport, assertValidMachineId, requestJson } from "./transport.ts";
 
 export interface ListMachinesOptions {
   readonly verifySourceBoot?: string | undefined;
@@ -42,14 +40,9 @@ export interface FanoutResult<T> {
   readonly skipped: readonly FanoutSkipped[];
 }
 
-export interface MachineClient extends AsyncDisposable {
+export interface MachineClient extends NativeClient, AsyncDisposable {
   readonly id: string;
   readonly agents: AgentsApi;
-  readonly terminals: TerminalsApi;
-  readonly workspaces: WorkspacesApi;
-  readonly files: FilesApi;
-  readonly usage: UsageApi;
-  events(options?: OvisEventsOptions): OvisEventStream;
   fapLink(mode?: FapLinkMode): FapLink;
   close(): Promise<void>;
 }
@@ -72,32 +65,20 @@ export interface MachineClientFactoryDeps {
   readonly transport: OvisTransport;
   readonly getFapLink: (machineId?: string, mode?: FapLinkMode) => FapLink;
   readonly closeFapLink: (machineId?: string, mode?: FapLinkMode) => Promise<void>;
-  readonly trackEventStream: (stream: OvisEventStream) => OvisEventStream;
+  readonly trackEventStream: TrackEventStream;
 }
 
 /** Creates a machine-scoped client view sharing the parent transport and FAP link lifecycle. */
 export function createMachineClient(id: string, deps: MachineClientFactoryDeps): MachineClient {
-  const normalizedId = assertValidMachineId(id);
-  const scopeId = normalizedId === "local" ? undefined : normalizedId;
-
-  const agents = createAgentsApi(() => deps.getFapLink(scopeId));
-  const terminals = createTerminalsApi(deps.transport, scopeId);
-  const workspaces = createWorkspacesApi(deps.transport, scopeId);
-  const files = createFilesApi(deps.transport, scopeId);
-  const usage = createUsageApi(deps.transport, scopeId);
-
-  const close = (): Promise<void> => deps.closeFapLink(scopeId);
-
+  const streams = eventScope(deps.trackEventStream);
+  const native = createNativeClient({ transport: deps.transport }, id, streams.track);
+  const scopeId = native.id === "local" ? undefined : native.id;
+  const close = async (): Promise<void> => {
+    await Promise.all([streams.close(), deps.closeFapLink(scopeId)]);
+  };
   return {
-    id: normalizedId,
-    agents,
-    terminals,
-    workspaces,
-    files,
-    usage,
-    events(options?: OvisEventsOptions): OvisEventStream {
-      return deps.trackEventStream(openOvisEvents(deps.transport, scopeId, options));
-    },
+    ...native,
+    agents: createAgentsApi(() => deps.getFapLink(scopeId)),
     fapLink(mode?: FapLinkMode): FapLink {
       return deps.getFapLink(scopeId, mode);
     },
@@ -115,15 +96,8 @@ export function createMachinesApi(deps: MachineClientFactoryDeps): MachinesApi {
       if (options !== undefined) {
         assertKnownKeys(options as unknown as Record<string, unknown>, LIST_KEYS, "machines.list");
       }
-      const query = new URLSearchParams();
-      if (options?.verifySourceBoot !== undefined) {
-        query.set("verify_source_boot", assertValidMachineId(options.verifySourceBoot));
-      }
-      if (options?.compact === true) query.set("compact", "1");
-      const qs = query.toString();
-      const path = qs.length > 0 ? `/api/machines?${qs}` : "/api/machines";
-      const init: RequestInit = { method: "GET", ...(options?.signal !== undefined ? { signal: options.signal } : {}) };
-      return requestJson<MachineRoster>(deps.transport, path, init);
+      if (options?.verifySourceBoot !== undefined) assertValidMachineId(options.verifySourceBoot);
+      return readMachineRoster((url, init) => requestJson(deps.transport, url, init), options ?? {});
     },
     get,
     async fanout<T>(

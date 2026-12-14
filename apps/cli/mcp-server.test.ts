@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   OVIS_SDK_SURFACE,
   createOvisClient,
+  filterSurfaceEntries,
   type OvisClient,
   type OvisClientHttpOptions,
   type OvisWebSocketLike,
@@ -13,19 +14,21 @@ const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
   "agents.read",
   "files.search_conversation",
   "machines.list",
+  "sessions.list",
+  "sessions.read",
   "terminals.list",
   "terminals.read",
   "workspaces.list",
   "workspaces.worktrees_list",
 ];
 
-/** Host file reads wait for a grant enforced on the machine that opens the file: not tools yet. */
-const HOST_FILE_TOOLS = ["files.diff", "files.read", "files.stat"];
+/** Drive-only file tools exposed in driving mode and withheld in --read-only mode. */
+const HOST_FILE_TOOLS = ["files.stat", "files.read", "files.text"];
+const UNEXPOSED_FILE_TOOLS = ["files.diff"];
 import {
   LOOPBACK_HOST,
   MCP_SERVER_NAME,
   createMcpHandler,
-  filterSurfaceEntries,
   isAllowedLoopbackHost,
   isLoopbackOrigin,
   parseMcpArgs,
@@ -208,21 +211,25 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
 
     const list = (await handler.handleMessage({ jsonrpc: "2.0", id: 2, method: "tools/list" })) as JsonRpcSuccessResponse;
     const listedTools = (list.result as { tools: Array<{ name: string; description: string; inputSchema: unknown }> }).tools;
-    expect(listedTools.map((t) => t.name)).toEqual(OVIS_SDK_SURFACE.map((e) => e.name));
-    for (const absent of HOST_FILE_TOOLS) {
+    expect(listedTools.map((t) => t.name)).toEqual(OVIS_SDK_SURFACE.map((e) => e.name)
+      .filter(name => name !== "sessions.prompt" && name !== "sessions.answer"));
+    for (const present of HOST_FILE_TOOLS) {
+      expect(listedTools.some((t) => t.name === present)).toBe(true);
+    }
+    for (const absent of UNEXPOSED_FILE_TOOLS) {
       expect(listedTools.some((t) => t.name === absent)).toBe(false);
     }
 
-    // A host file read is not a tool: calling one is refused as unknown.
-    const fileBlocked = (await handler.handleMessage({
+    // files.diff is not on the surface: calling it is refused as unknown.
+    const diffBlocked = (await handler.handleMessage({
       jsonrpc: "2.0",
       id: 20,
       method: "tools/call",
-      params: { name: "files.read", arguments: { path: "/etc/passwd" } },
+      params: { name: "files.diff", arguments: { paneId: "w1:p1" } },
     })) as JsonRpcSuccessResponse;
-    const fileBlockedRes = fileBlocked.result as { isError: boolean; content: Array<{ text: string }> };
-    expect(fileBlockedRes.isError).toBe(true);
-    expect((JSON.parse(fileBlockedRes.content[0]!.text) as { error: { code: string } }).error.code).toBe("unknown_tool");
+    const diffBlockedRes = diffBlocked.result as { isError: boolean; content: Array<{ text: string }> };
+    expect(diffBlockedRes.isError).toBe(true);
+    expect((JSON.parse(diffBlockedRes.content[0]!.text) as { error: { code: string } }).error.code).toBe("unknown_tool");
 
     const call = (await handler.handleMessage({
       jsonrpc: "2.0",
@@ -242,6 +249,64 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     await client.close();
   });
 
+  it("exposes native session tools separately from FAP and filters them before dispatch", async () => {
+    const requests: unknown[] = [];
+    const changed = { via: "codex", current: { model: "m1", effort: "high" }, models: [], efforts: [], applied: true };
+    await using client = makeFakeClient((url, init) => {
+      requests.push({ path: new URL(url).pathname, method: init?.method, body: JSON.parse(typeof init?.body === "string" ? init.body : "") });
+      return Response.json(changed);
+    });
+    const options = { client, only: ["sessions.*", "sessions.prompt", "sessions.answer"] };
+    const watch = createMcpHandler({ ...options, readOnly: true });
+    expect(watch.tools.map((tool) => tool.name)).toEqual(["sessions.list", "sessions.read"]);
+    const call = {
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "sessions.set_reasoning", arguments: { machineId: "pc2", paneId: "w1:p2", effort: "high", binding: "picker" } },
+    };
+    const blocked = (await watch.handleMessage(call)) as JsonRpcSuccessResponse;
+    const refusal = blocked.result as { isError: boolean; content: Array<{ text: string }> };
+    expect(refusal.isError).toBe(true);
+    expect(JSON.parse(refusal.content[0]!.text)).toMatchObject({ error: { code: "read_only" } });
+    expect(requests).toEqual([]);
+
+    const drive = createMcpHandler(options);
+    expect(drive.tools.map(tool => tool.name)).toContain("sessions.prompt");
+    expect(drive.tools.map(tool => tool.name)).toContain("sessions.answer");
+    const response = (await drive.handleMessage(call)) as JsonRpcSuccessResponse;
+    const result = response.result as { content: Array<{ text: string }> };
+    expect(JSON.parse(result.content[0]!.text)).toEqual(changed);
+    const answer = { prompt_id: "card", option_indices: [0, 2] };
+    const reply = await drive.handleMessage({
+      jsonrpc: "2.0", id: 2, method: "tools/call",
+      params: { name: "sessions.answer", arguments: { machineId: "pc2", paneId: "w1:p2", answer } },
+    }) as JsonRpcSuccessResponse;
+    expect(reply.result).toMatchObject({ content: [{ type: "text", text: JSON.stringify({ ok: true }) }] });
+    expect(requests).toEqual([
+      { path: "/api/machines/pc2/pane/model", method: "POST", body: { pane_id: "w1:p2", effort: "high", binding: "picker" } },
+      { path: "/api/machines/pc2/pane/prompt/answer", method: "POST", body: { pane_id: "w1:p2", ...answer } },
+    ]);
+  });
+
+  it("requires exact MCP grants to discover or call each prompt tool", async () => {
+    let calls = 0;
+    await using client = makeFakeClient(() => { calls++; return Response.json({}); });
+    for (const only of [[], ["*"], ["sessions"], ["sessions.*"], ["sessions.a*"], ["sessions.prompt"]]) {
+      const handler = createMcpHandler({ client, only });
+      const names = handler.tools.map(tool => tool.name);
+      expect(names.includes("sessions.prompt")).toBe(only.includes("sessions.prompt"));
+      expect(names).not.toContain("sessions.answer");
+      const reply = await handler.handleMessage({
+        jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { name: "sessions.answer", arguments: { paneId: "p", answer: { prompt_id: "question", option_index: 0 } } },
+      }) as JsonRpcSuccessResponse;
+      const result = reply.result as { isError: boolean; content: Array<{ text: string }> };
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0]!.text)).toMatchObject({ error: { code: "tool_filtered" } });
+    }
+    expect(createMcpHandler({ client, only: ["sessions.answer"], exclude: ["sessions.*"] }).tools).toEqual([]);
+    expect(calls).toBe(0);
+  });
+
   it("enforces --read-only, --only, and --exclude in both tools/list and tools/call", async () => {
     let hostCalls = 0;
     const client = makeFakeClient(() => {
@@ -255,11 +320,25 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     expect(readOnlyHandler.tools.some((tool) => tool.name === "terminals.list")).toBe(true);
     expect(readOnlyHandler.tools.some((tool) => tool.name === "workspaces.list")).toBe(true);
     expect(readOnlyHandler.tools.some((tool) => tool.name === "usage.quotas")).toBe(false);
-    expect(readOnlyHandler.tools.some((tool) => tool.name === "files.read")).toBe(false);
+    for (const fileTool of HOST_FILE_TOOLS) {
+      expect(readOnlyHandler.tools.some((tool) => tool.name === fileTool)).toBe(false);
+    }
 
-    // --only cannot bring back a host file read, in either mode.
+    // --only cannot bring back drive-only file reads in --read-only mode, while driving mode allows them (never files.diff).
     expect(createMcpHandler({ client, readOnly: true, only: ["files.read"] }).tools).toEqual([]);
-    expect(createMcpHandler({ client, only: ["files.read"] }).tools).toEqual([]);
+    expect(createMcpHandler({ client, only: ["files.read"] }).tools.map((t) => t.name)).toEqual(["files.read"]);
+    expect(createMcpHandler({ client, only: ["files.diff"] }).tools).toEqual([]);
+
+    const fileReadBlocked = (await readOnlyHandler.handleMessage({
+      jsonrpc: "2.0",
+      id: 9,
+      method: "tools/call",
+      params: { name: "files.read", arguments: { path: "/etc/passwd" } },
+    })) as JsonRpcSuccessResponse;
+    const fileReadBlockedRes = fileReadBlocked.result as { isError: boolean; content: Array<{ text: string }> };
+    expect(fileReadBlockedRes.isError).toBe(true);
+    expect((JSON.parse(fileReadBlockedRes.content[0]!.text) as { error: { code: string } }).error.code).toBe("read_only");
+    expect(hostCalls).toBe(0);
 
     const writeBlocked = (await readOnlyHandler.handleMessage({
       jsonrpc: "2.0",

@@ -63,10 +63,10 @@ afterEach(() => { for (const stop of tunnels.splice(0)) stop(); });
 /** the app's tunnel to a bridge that registered itself here: through its protected channel, as MachineManager reaches it */
 async function tunnelTo(registered: BridgeDescriptor): Promise<{ endpoint: { url: string; token: string }; close(): void }> {
   const stops: (() => void)[] = [];
-  const ssh = { whenClosed: (stop: () => void) => stops.push(stop), forward: async (local: number, remote: number) => {
-    const forward = tcpForward(local, remote);
+  const ssh = { whenClosed: (stop: () => void) => stops.push(stop), forward: async (remote: number) => {
+    const forward = tcpForward(remote);
     stops.push(() => forward.stop());
-    return { listening: () => true, close: async () => { forward.stop(); } };
+    return { port: forward.port, listening: () => true, close: async () => { forward.stop(); } };
   } } as unknown as SshConnection;
   const close = () => { for (const stop of stops.splice(0)) stop(); };
   tunnels.push(close);
@@ -212,7 +212,7 @@ describe("Agy conversation API", () => {
     let monitor: ConversationMonitor | undefined;
     try {
       const paneId = created.root_pane.pane_id;
-      await herdrRpc("pane.send_text", { pane_id: paneId, text: `${executable} 600 3<${lock}\n` });
+      await herdrRpc("pane.send_text", { pane_id: paneId, text: `flock -F ${lock} ${executable} 600\n` });
       for (const deadline = Date.now() + 10_000;;) {
         if ((await sessionSnapshot()).panes.find((pane) => pane.pane_id === paneId)?.agent === "agy") break;
         if (Date.now() > deadline) throw new Error("fixture Agy process did not start");
@@ -4903,7 +4903,7 @@ describe("PC management API", () => {
     const url = `http://127.0.0.1:${peer.port}`;
     const retried: string[] = [];
     const manager = { endpoint: (id: string) => id === "capped-remote" ? { url, token: "contract-token" } : undefined, trackTerminal: () => () => {}, retryNow: (id: string) => { retried.push(id); } } as unknown as MachineManager;
-    const ask = (machine: string, path: string, readOnly = false) => handleMachineRequest(new Request(`http://127.0.0.1/api/machines/${machine}/${path}`), manager, undefined, undefined, readOnly);
+    const ask = (machine: string, path: string, readOnly = false) => handleMachineRequest(new Request(`http://127.0.0.1/api/machines/${machine}/${path}`), manager, { readOnly });
     const logged: string[] = [];
     const error = spyOn(console, "error").mockImplementation((...args: unknown[]) => { logged.push(args.join(" ")); });
     try {

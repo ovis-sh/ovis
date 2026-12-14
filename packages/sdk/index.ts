@@ -1,19 +1,13 @@
-import { type AgentsApi, createAgentsApi } from "./agents.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
-import { type OvisEventStream, type OvisEventsOptions, openOvisEvents } from "./events.ts";
-import { type FapLink, createFapLink } from "./fap-client.ts";
-import { type FilesApi, createFilesApi } from "./files.ts";
+import { eventScope } from "./events.ts";
+import { type FapLink, type FapLinkMode, createFapLink } from "./fap-client.ts";
 import { type MachineClient, type MachinesApi, createMachinesApi } from "./machine-client.ts";
-import { type TerminalsApi, createTerminalsApi } from "./terminals.ts";
 import {
-  type FapLinkMode,
   type HttpTransportOptions,
   type OvisTransport,
   assertValidMachineId,
   createHttpTransport,
 } from "./transport.ts";
-import { type UsageApi, createUsageApi } from "./usage.ts";
-import { type WorkspacesApi, createWorkspacesApi } from "./workspaces.ts";
 
 export interface OvisClientTransportOptions {
   readonly transport: OvisTransport;
@@ -26,17 +20,11 @@ export interface OvisClientHttpOptions extends HttpTransportOptions {
 
 export type OvisClientOptions = OvisClientTransportOptions | OvisClientHttpOptions;
 
-export interface OvisClient extends AsyncDisposable {
+export interface OvisClient extends AsyncDisposable, Omit<MachineClient, "id" | "fapLink"> {
   readonly transport: OvisTransport;
   readonly fapMode: FapLinkMode;
   readonly machines: MachinesApi;
   machine(id: string): MachineClient;
-  readonly agents: AgentsApi;
-  readonly terminals: TerminalsApi;
-  readonly workspaces: WorkspacesApi;
-  readonly files: FilesApi;
-  readonly usage: UsageApi;
-  events(options?: OvisEventsOptions): OvisEventStream;
   fapLink(machineId?: string, mode?: FapLinkMode): FapLink;
   close(): Promise<void>;
 }
@@ -87,7 +75,7 @@ export function createOvisClient(options: OvisClientOptions): OvisClient {
   }
 
   const links = new Map<string, FapLink>();
-  const activeStreams = new Set<OvisEventStream>();
+  const streams = eventScope();
   let closed = false;
 
   const getFapLink = (machineId?: string, requestedMode?: FapLinkMode): FapLink => {
@@ -139,59 +127,22 @@ export function createOvisClient(options: OvisClientOptions): OvisClient {
     }
   };
 
-  const trackEventStream = (stream: OvisEventStream): OvisEventStream => {
-    if (closed) {
-      void stream.close();
-      return stream;
-    }
-    activeStreams.add(stream);
-    const wrappedClose = async (): Promise<void> => {
-      activeStreams.delete(wrapped);
-      await stream.close();
-    };
-    const wrapped: OvisEventStream = {
-      close: wrappedClose,
-      [Symbol.asyncDispose]: wrappedClose,
-      [Symbol.asyncIterator](): AsyncIterator<import("./events.ts").OvisEvent> {
-        const inner = stream[Symbol.asyncIterator]();
-        return {
-          next: async () => {
-            const step = await inner.next();
-            if (step.done) activeStreams.delete(wrapped);
-            return step;
-          },
-          return: async () => {
-            activeStreams.delete(wrapped);
-            return (await inner.return?.()) ?? { done: true, value: undefined };
-          },
-        };
-      },
-    };
-    return wrapped;
-  };
-
   const machines = createMachinesApi({
     transport,
     getFapLink,
     closeFapLink,
-    trackEventStream,
+    trackEventStream: streams.track,
   });
-  const agents = createAgentsApi(() => getFapLink());
-  const terminals = createTerminalsApi(transport);
-  const workspaces = createWorkspacesApi(transport);
-  const files = createFilesApi(transport);
-  const usage = createUsageApi(transport);
+  const local = machines.get("local");
 
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
     const linksToClose = [...links.values()];
     links.clear();
-    const streamsToClose = [...activeStreams];
-    activeStreams.clear();
     await Promise.allSettled([
       ...linksToClose.map((link) => link.close()),
-      ...streamsToClose.map((stream) => stream.close()),
+      streams.close(),
     ]);
   };
 
@@ -200,17 +151,25 @@ export function createOvisClient(options: OvisClientOptions): OvisClient {
     fapMode: defaultFapMode,
     machines,
     machine: (id: string) => machines.get(id),
-    agents,
-    terminals,
-    workspaces,
-    files,
-    usage,
-    events: (eventOptions?: OvisEventsOptions) => trackEventStream(openOvisEvents(transport, undefined, eventOptions)),
+    agents: local.agents,
+    sessions: local.sessions,
+    terminals: local.terminals,
+    workspaces: local.workspaces,
+    files: local.files,
+    usage: local.usage,
+    events: options => local.events(options),
     fapLink: (machineId?: string, mode?: FapLinkMode) => getFapLink(machineId, mode),
     close,
     [Symbol.asyncDispose]: close,
   };
 }
+
+export { createNativeClient, type NativeClient, type NativeClientOptions } from "./core.ts";
+export type {
+  LiveSession, ModelChangeOptions, SessionHandle, SessionReadOptions, SessionSendOptions, SessionsApi,
+  SessionHistoryOptions, SessionResumeOptions, ConversationResponse, PaneModelChanged,
+  PaneModelState, SessionHistoryAgent, SessionHistoryResponse, SessionResumeResponse, SlashCommand,
+} from "./core.ts";
 
 // Re-export errors
 export {
@@ -231,17 +190,11 @@ export {
 export {
   assertValidMachineId,
   createHttpTransport,
-  fapSocketPath,
   isLoopbackHostname,
-  machinePath,
   requestJson,
   sendJson,
   transportFetch,
   wsEventsPath,
-  type FapAnySocketPath,
-  type FapLinkMode,
-  type FapOperateSocketPath,
-  type FapReadSocketPath,
   type HttpTransportOptions,
   type OvisEventSourceConstructor,
   type OvisEventSourceLike,
@@ -255,6 +208,11 @@ export {
 // Re-export FAP client & support
 export {
   FAP_WIRE,
+  fapSocketPath,
+  type FapLinkMode,
+  type FapAnySocketPath,
+  type FapOperateSocketPath,
+  type FapReadSocketPath,
   LinkUnavailableError,
   StreamEndedError,
   createFapLink,
@@ -336,6 +294,7 @@ export {
   type FileReadOptions,
   type FileReadResult,
   type FileStatOptions,
+  type FileTextOptions,
   type FilesApi,
   type SearchConversationOptions,
   type UploadImageOptions,
@@ -368,10 +327,16 @@ export {
   type OvisEvent,
   type OvisEventStream,
   type OvisEventsOptions,
+  type SessionEvent,
+  type SessionEventStream,
 } from "./events.ts";
 
 export {
   OVIS_SDK_SURFACE,
+  createSurface,
+  filterSurfaceEntries,
+  matchesToolPattern,
+  type SurfaceFilter,
   getSurfaceEntry,
   invokeSurface,
   isSurfaceEntryReadOnly,
@@ -406,8 +371,8 @@ export type {
 } from "../fap-link/link.ts";
 export type { FapSocketPath, SocketHello } from "../fap-link/socket.ts";
 export type { ConversationSearchResponse } from "../protocol/conversation-search.ts";
-export type { FileInfo } from "../protocol/files.ts";
-export type { Machine, MachineRoster } from "../protocol/machines.ts";
+export type { EditableText, FileInfo } from "../protocol/files.ts";
+export { machinePath, type Machine, type MachineRoster } from "../protocol/machines.ts";
 export type { PaneDirection, PaneResized, PaneSplit, SplitPaneDirection } from "../protocol/pane-layout.ts";
 export type { HerdrPane, HerdrWorkspace, SessionSnapshot } from "../protocol/protocol.ts";
 export type { RepoDiffFileList, RepoDiffFilePatch, RepoDiffScope } from "../protocol/repo-diff.ts";
@@ -421,3 +386,7 @@ export type {
   WorktreeOpened,
   WorktreeRemoved,
 } from "../protocol/workspace-lifecycle.ts";
+export type { SessionTarget } from "../protocol/live-session.ts";
+export { OvisChannel, type OvisChannelHandlers, type OvisFrameHandler } from "./channel.ts";
+export { keepEventSource, type OvisEventSourceHandlers, STREAM_REOPEN_MS, STREAM_REOPEN_MAX_MS } from "./event-source.ts";
+export type { PanePromptResponse, PromptAnswer } from "../protocol/pane-prompt.ts";
