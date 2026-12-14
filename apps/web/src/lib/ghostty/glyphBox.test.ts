@@ -17,4 +17,5 @@ test("boxes a narrow glyph from another face to its one cell, and leaves the gri
   expect(glyphBox({ text: "⎿", wide: false }, 13, 14, 7.8)).toEqual({ kind: "cell" });
   expect(glyphBox({ text: "─", wide: false }, 7.82, 14, 7.8)).toBeNull();
   expect(glyphBox({ text: "W", wide: false }, 13, 14, 7.8)).toBeNull();
+  expect(glyphBox({ text: "⎿", wide: false }, 0, 14, 7.8)).toBeNull();
 });

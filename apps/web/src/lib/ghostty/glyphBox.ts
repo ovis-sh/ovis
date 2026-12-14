@@ -25,7 +25,7 @@ type GlyphBox = { kind: "powerline"; scaleX: number } | { kind: "icon"; fontSize
 /** Pre-computed glyph layout box (independent of inherited colour CSS, so fittedCell never runs twice per cell). */
 export function glyphBox({ text: glyph, wide }: GhosttyRun["cells"][number], width: number, size: number, cellW: number): GlyphBox | null {
   if (!wide) {
-    if (!oversizedIcon(glyph, width, cellW)) return mayMisfit(glyph) && Math.abs(width - cellW) > MISFIT_PX ? { kind: "cell" } : null;
+    if (!oversizedIcon(glyph, width, cellW)) return mayMisfit(glyph) && width > 0 && Math.abs(width - cellW) > MISFIT_PX ? { kind: "cell" } : null;
     if (POWERLINE.test(glyph)) return { kind: "powerline", scaleX: cellW / width };
     return { kind: "icon", fontSize: size * iconScale([width], cellW) };
   }
