@@ -1,2 +1,4 @@
 ### Fixed
-- Codex Chat keeps showing the finished reply when Codex draws its voice tip above the turn footer.
+- Codex Chat keeps showing the finished reply when Codex draws one of its tips above the turn
+  footer.
+  (by @lvuping)

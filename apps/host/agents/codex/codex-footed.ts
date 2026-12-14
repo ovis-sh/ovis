@@ -1,5 +1,5 @@
 /** A finished Codex answer shown above its turn footer, and which conversation's last turn it is. */
-import { normalizeDisplay, markedDisplay, codexScreenParts, answerAnchor, CODEX_TURN_FOOTER, endsInTurnFooter, alnum, completedRowsMatch, completedAnswerMatches, beforeVoiceTip, idleTurnFooter, footedAnswer, withoutFences, withoutParens, bareLetters, endedOn, lastTurnOf, finishedOf, askedOf, unfinishedOf, toldOf, underWay, saidBy, saidInLead, askedAsShown, footedView, turnless, wordsEnding, type FootedTurn, cutAtLinkTargets } from "./codex-screen-match.ts";
+import { normalizeDisplay, markedDisplay, codexScreenParts, answerAnchor, CODEX_TURN_FOOTER, endsInTurnFooter, alnum, completedRowsMatch, completedAnswerMatches, beforeCodexTip, idleTurnFooter, footedAnswer, withoutFences, withoutParens, bareLetters, endedOn, lastTurnOf, finishedOf, askedOf, unfinishedOf, toldOf, underWay, saidBy, saidInLead, askedAsShown, footedView, turnless, wordsEnding, type FootedTurn, cutAtLinkTargets } from "./codex-screen-match.ts";
 
 // Codex 0.174 can open a Markdown document from its label. On a finished turn with its prompt in
 // view, compare the full rendering with the paths shown, then with those document targets hidden.
@@ -24,7 +24,7 @@ export function footedTailTranscript(screen: string, candidates: { path: string;
   if (footer === null) return null;
   let above = footer - 1;
   while (above >= 0 && !CODEX_TURN_FOOTER.test(lines[above]!)) above--;
-  const tipAt = beforeVoiceTip(lines, footer - 1);
+  const tipAt = beforeCodexTip(lines, footer - 1);
   const parts = codexScreenParts(lines.slice(above + 1, tipAt).join("\n"));
   const block = parts.at(-1);
   if (block === undefined || block.prompt || block.tool) return null;

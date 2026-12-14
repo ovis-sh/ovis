@@ -229,28 +229,19 @@ export function idleTurnFooter(lines: readonly string[], allowComposer = false):
   return index < 2 || lines[index - 1]!.trim() !== "" || lines[index - 2]!.trim() === "" ? null : index;
 }
 
-// Codex 0.174 draws this hint immediately below the last answer row (#5564).
-// Compare only at a verified turn footer: an indented tree row elsewhere can be tool output.
-export function beforeVoiceTip(lines: readonly string[], end: number): number {
-  const tip = "└ Tip: When voice is available, use /voice to start or stop a voice conversation.";
-  const compact = tip.replaceAll(" ", "");
-  let tail = "";
-  for (let at = end - 1; at >= 0; at--) {
-    const line = lines[at]!;
-    const row = line.trim();
-    if (!line.startsWith("  ") || row === "") break;
-    tail = row.replaceAll(" ", "") + tail;
-    if (!compact.endsWith(tail)) break;
-    if (line.startsWith("  └ Tip:") && completedRowsMatch(tip, lines.slice(at, end).join("\n"))) return at;
-  }
+// Codex 0.174 on draws one of its rotating tips right below the last answer row (#5564): "  └ Tip: " and the
+// indented rows it wraps onto. Its text changes from turn to turn and with the key bindings, so only that shape
+// tells it. Compare only at a verified turn footer: an indented tree row elsewhere can be tool output.
+export function beforeCodexTip(lines: readonly string[], end: number): number {
+  for (let at = end - 1; at >= 0 && /^ {2,}\S/.test(lines[at]!); at--) if (/^ {2}└ Tip: \S/.test(lines[at]!)) return at;
   return end;
 }
 
-export function hasVoiceTip(screen: string): boolean {
-  if (!screen.includes("  └ Tip:")) return false;
+export function hasCodexTip(screen: string): boolean {
+  if (!screen.includes("  └ Tip: ")) return false;
   const lines = footedView(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v")))).split("\n").map((line) => line.replace(/\r$/, ""));
   const footer = idleTurnFooter(lines);
-  return footer !== null && beforeVoiceTip(lines, footer - 1) < footer - 1;
+  return footer !== null && beforeCodexTip(lines, footer - 1) < footer - 1;
 }
 
 /**
@@ -281,9 +272,9 @@ export function footedAnswer(screen: string): { texts: string[]; prompts: string
   const prompts = rows.flatMap((row, at) => row.trim() === "" ? [] : [collapsed(rows.slice(0, at + 1).join("\n"))]).filter((reading) => alnum(reading) !== "");
   const answerEnd = index - 1;
   const textTo = (stop: number) => lines.slice(start, stop).join("\n").slice(2).trim();
-  const beforeTip = beforeVoiceTip(lines, answerEnd);
+  const beforeTip = beforeCodexTip(lines, answerEnd);
   const texts = [textTo(answerEnd)];
-  // An answer can quote the hint literally. Both readings must compete for the same turn.
+  // An answer can quote a tip literally. Both readings must compete for the same turn.
   if (beforeTip < answerEnd && !CODEX_TOOL_CALL.test(lines[start]!)) texts.push(textTo(beforeTip));
   return { texts, prompts, rows };
 }

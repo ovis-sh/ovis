@@ -11,7 +11,7 @@ import { resolveAgent } from "../common/pane-context.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
 import { windowsHeldFile } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, contentText, parseCodexTranscript } from "./codex-transcript-parser.ts";
-import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, hasVoiceTip, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
+import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, hasCodexTip, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
 import { renderedCodexAnswer, verifyRenderedCodexMatch } from "./codex-rendered.ts";
 export { renderedCodexAnswer };
 import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, displayedFirstExchange, matchingCodexExchanges } from "./codex-first-exchange.ts";
@@ -340,7 +340,7 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
   const parsed = candidates.map(turnsOf);
   const footed = blocks ? null : footedAnswer(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))));
   // Without a prompt and bullet the visible reply may only be the end of a longer answer.
-  if (!blocks && footed === null && hasVoiceTip(screen)) return null;
+  if (!blocks && footed === null && hasCodexTip(screen)) return null;
   const turn = footed === null ? null : footedTurnOwner(footed, candidates, displays, footerOwners);
   if (footed !== null && footed.texts.length > 1 && turn === null) return null;
   const footedOwner = turn !== null && footed!.prompts.includes(collapsed(turn.asked)) && !turn.askedElsewhere(false)
@@ -1100,7 +1100,7 @@ async function lastTurnConversation(paneId: string, processes: string, screen: s
       const whole = (path: string): boolean => wholeReads.get(path) ?? (wholeReads.set(path, readWhole(path)), wholeReads.get(path)!);
       const others = store.beside.map((path) => historyTailWithLead(path, 1024 * 1024, home));
       const every = [...candidates, ...store.beside.map((path, at) => ({ path, text: others[at]!.text }))].map(withCutPrompt);
-      if (hasVoiceTip(view)) {
+      if (hasCodexTip(view)) {
         // A reply can quote a hook. Removing it can join two fragments into another conversation's complete answer.
         const complete = matchCodexTranscript(footedView(screen, { keepHooks: true }), every.filter((candidate) => !onlyStarted(candidate)));
         if (complete !== null) return complete;
@@ -1370,7 +1370,7 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     return { path, how: "inferred" };
   };
   const scrutinized = new Set(titledElsewhere === null ? [] : [titledElsewhere]);
-  const tipped = screen !== null && hasVoiceTip(screen.text);
+  const tipped = screen !== null && hasCodexTip(screen.text);
   let matched = screen && !tipped ? matchCodexTranscript(screen.text, candidates, scrutinized, new Map(), false, folderRollouts) : null;
   // The pane can resume a thread outside its folder. Check the other open conversations too.
   // This evidence is for display only: never cache it or use it to claim a peer's thread.
