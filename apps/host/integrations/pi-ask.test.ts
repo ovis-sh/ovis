@@ -307,22 +307,27 @@ describe("pi-ask bridge extension", () => {
       await proxy.stop(true);
     }
 
-    // M1: an open connection finishing an unauthenticated request while stop() is draining still gets 401
+    // an unauthenticated request still open while stop() drains is never served: Node's server (pi's)
+    // finishes it with 401, Bun's resets the connection; either way it gets no state
     const record = JSON.parse(readFileSync(windows, "utf8")) as PiBridgeWindowsEndpoint;
-    const rawResponse = await new Promise<string>((done, fail) => {
+    const stopping: Promise<void>[] = [];
+    const rawResponse = await new Promise<string>((done) => {
       const chunks: Buffer[] = [];
       const socket = tcpConnect({ host: "127.0.0.1", port: record.port });
-      socket.once("error", fail);
+      socket.on("error", () => {});
+      socket.on("data", (chunk) => chunks.push(chunk));
+      socket.once("close", () => done(Buffer.concat(chunks).toString("utf8")));
       socket.once("connect", () => {
         socket.write("GET /v1/state HTTP/1.1\r\nHost: 127.0.0.1\r\n", () => {
-          const stopping = bridge.stop();
+          stopping.push(bridge.stop());
           socket.write("Connection: close\r\n\r\n");
-          socket.on("data", (chunk) => chunks.push(chunk));
-          socket.once("end", () => { void stopping.then(() => done(Buffer.concat(chunks).toString("utf8")), fail); });
         });
       });
     });
-    expect(rawResponse).toMatch(/^HTTP\/1\.1 401 /);
+    expect(stopping).toHaveLength(1);
+    await Promise.all(stopping);
+    expect(rawResponse).not.toContain("sessionFile");
+    if (rawResponse !== "") expect(rawResponse).toMatch(/^HTTP\/1\.1 401 /);
   });
 
   it("lists the commands pi's extensions registered, from pi's own list, and none when pi cannot say (#1448)", async () => {
