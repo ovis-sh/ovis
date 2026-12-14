@@ -3,7 +3,7 @@ import { FolderSearch, RotateCcw, X } from "lucide-react";
 
 import "./FilesDialog.css";
 import { DirectoryBrowser } from "./DirectoryBrowser.tsx";
-import { FileViewer, RepoDiffViewer } from "./lazySurfaces.ts";
+import { FileViewer, RepoDiffViewer } from "./lazyViewers.ts";
 import { MarkdownDocuments } from "./MarkdownDocuments.tsx";
 import { PullRequestPanel } from "./PullRequestPanel.tsx";
 import { RepoChanges } from "./RepoChanges.tsx";
@@ -24,12 +24,12 @@ export interface FilesDialogProps {
   onOpenFile: (path: string) => void;
   onOpenDiff: (comparison: RepoComparison, file: RepoDiffFile) => void;
   onBrowseFolders: (path: string) => void;
-  onReopenPanel?: (() => void) | null;
+  onReopenPanel?: (() => void) | null | undefined;
   onClose: () => void;
   docked?: boolean;
   panelStart?: ReactNode;
   covered?: boolean;
-  machineName?: string;
+  machineName?: string | undefined;
   phoneBackOwned?: boolean;
 }
 

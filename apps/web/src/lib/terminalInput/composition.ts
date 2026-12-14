@@ -8,6 +8,7 @@ import { displayWidth } from "../../../../../packages/protocol/secret-prompt.ts"
 import { C0 } from "./controls.ts";
 import type { TerminalInputHost, TextAreaViewportBounds } from "./input.ts";
 import type { InputPlatform } from "./platform.ts";
+import type { PredictedCell } from "./predict.ts";
 
 /** Hangul jamo and syllables: a key or an edit that a Korean input method composes. */
 const HANGUL_KEY = /^[ᄀ-ᇿ㄰-㆏가-힯]$/;
@@ -19,15 +20,50 @@ const MODIFIER_KEYS = [16, 17, 18, 20, 91, 93];
  * keyup must not keep it armed: dictation's hypotheses would then reach the PTY one by one.
  */
 const DELAYED_229_MS = 1000;
-/** How long held text stays drawn after the last of it was sent or a drawn frame last showed part of it (see _echo): an echo that never comes lets it go. */
+/**
+ * How long a send's held text stays drawn from the first frame drawn after that send, unless a drawn frame shows it first
+ * (see EchoSend): an echo that never comes lets it go. Until a frame is drawn the pty has not answered, and the round
+ * trip (a slow relay, a stalled page) is no sign that it never will.
+ */
 const ECHO_HOLD_MS = 400;
+/**
+ * The longest a send's held text stays drawn from that send, frames or none: past a slow relay's round trip, a program
+ * that never echoes (raw mode, a secret read the screen does not tell) shows none of what it did not print for longer.
+ */
+const ECHO_CAP_MS = 2500;
 /** A control character (Backspace, Enter, an arrow, a report) moves the pty's cursor where held text cannot follow. */
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
+
+let segmenter: Intl.Segmenter | undefined;
+/** Text as the screen holds it, a grapheme a cell (code points where the browser has no Intl.Segmenter, Safari 14). */
+function graphemes(text: string): string[] {
+  if (typeof Intl.Segmenter !== 'function') return Array.from(text);
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  return Array.from(segmenter.segment(text), ({ segment }) => segment);
+}
 
 interface IPosition {
   start: number;
   end: number;
 }
+
+/**
+ * Text the pty got and has yet to echo, from one send, let go at whichever comes first: ECHO_CAP_MS from that send (cap),
+ * or ECHO_HOLD_MS from the first frame drawn after it (hold, set by that frame). Neither is set again: no later send or
+ * frame moves the end of one, and none takes over another's.
+ */
+interface EchoSend {
+  text: string;
+  cap: ReturnType<typeof setTimeout>;
+  hold: ReturnType<typeof setTimeout> | undefined;
+}
+
+/** What a commit drew before its send read it: the pty has none of it, so it has no cell of the pty's and no ends. */
+interface EchoProvisional {
+  text: string;
+}
+
+const textOf = (entries: readonly { readonly text: string }[]): string => entries.map((entry) => entry.text).join('');
 
 /**
  * Encapsulates the logic for handling compositionstart, compositionupdate and compositionend
@@ -57,14 +93,21 @@ export class CompositionHelper {
   private _editAwaitingKey = false;
   /** Text whose insertion ended a replacement after its keydown was held back (keydown 229). */
   private _commitInsert: string | undefined;
+  /** The key now down went down while a composition was under way (keydown 229): see takeComposedKeyInsert. */
+  private _keyInComposition = false;
   /** The preedit is dictation's hypothesis, replaced in place with no key of its own. */
   private _dictation = false;
   private _inputViewportBounds: TextAreaViewportBounds | undefined;
   /**
-   * Text sent that the pty has yet to echo, drawn from the cell its cursor is on (x, y) until a drawn frame shows it
-   * there. A committed syllable was otherwise on no layer for a round trip, and the next one was composed in its cell.
+   * What the pty has yet to echo, drawn from the cell its cursor was on (x, y) until a drawn frame shows it there. A
+   * committed syllable was otherwise on no layer for a round trip, and the next one was composed in its cell. `sent` is
+   * what the pty got, in the order it got it: the only text with cells of the pty's, so a frame's echo, the start and the
+   * ends look at it alone. `provisional` follows it: what commits drew before their sends read them, in commit order. A
+   * commit's send takes its own provisional text away and adds what it sent to the end of `sent`, as the pty gets it.
    */
-  private _echo: { text: string; x: number; y: number; width: number; timer: ReturnType<typeof setTimeout> } | undefined;
+  private _echo: { x: number; y: number; sent: EchoSend[]; provisional: EchoProvisional[] } | undefined;
+  /** The provisional text of the commit being sent now, which what it sends replaces (noteSent). */
+  private _sending: EchoProvisional | undefined;
 
   /**
    * Data already sent due to keydown event.
@@ -131,7 +174,9 @@ export class CompositionHelper {
     this._dictation = false;
     this._editAwaitingKey = false;
     this._commitInsert = undefined;
+    this._keyInComposition = false;
     this._pendingSends.length = 0;
+    this._notePending();
     this._pendingTextareaChange = undefined;
     this._open229Keys = 0;
     this._isComposing = false;
@@ -154,8 +199,8 @@ export class CompositionHelper {
 
   public setInputViewport(bounds: TextAreaViewportBounds | undefined): void {
     this._inputViewportBounds = bounds;
-    // the mount sets the bounds again after every drawn frame: a hold is drawn where they put it, not dropped
-    this._drawEcho();
+    // the mount sets the bounds again after every drawn frame and folded redraw: a hold drawn in the view moves with them
+    this._drawEchoView();
     this.updateTextareaPosition();
     this.updateCompositionElements(true);
   }
@@ -248,6 +293,19 @@ export class CompositionHelper {
   public takeCommitInsert(ev: InputEvent): boolean {
     if (this._commitInsert === undefined || ev.inputType !== 'insertText' || ev.data !== this._commitInsert) return false;
     this._commitInsert = undefined;
+    return true;
+  }
+
+  /**
+   * Firefox lets a key that ends a composition (a period typed on 녕) go down as keydown(229) while it is composed, and
+   * puts the key's own character in a task after the commit's deferred send has read the textarea, with no keypress:
+   * nothing else sends it. A commit still waiting to read the textarea sends it itself.
+   */
+  public takeComposedKeyInsert(ev: InputEvent): boolean {
+    if (!this._keyInComposition || ev.inputType !== 'insertText' || !ev.data || ev.isComposing || this._isComposing) return false;
+    this._keyInComposition = false;
+    if (this._pendingSends.length > 0) return false;
+    this._sentUpTo = Math.max(this._sentUpTo, this._textarea.selectionEnd ?? this._textarea.value.length);
     return true;
   }
 
@@ -383,7 +441,18 @@ export class CompositionHelper {
 
   /** Sends, now and in order, the commits of compositions already ended whose deferred send has not run. */
   public flushCommits(): void {
-    for (const send of this._pendingSends.splice(0)) send();
+    const sends = this._pendingSends.splice(0);
+    // the mark follows the queue, emptied above, also when a send's subscriber throws
+    try {
+      for (const send of sends) send();
+    } finally {
+      this._notePending();
+    }
+  }
+
+  /** The composition view says while a commit's send is still deferred (data-commits-pending), which a browser check waits out. */
+  private _notePending(): void {
+    this._compositionView.toggleAttribute('data-commits-pending', this._pendingSends.length > 0);
   }
 
   /** What the composition in progress holds that has not been sent, '' with none in progress. */
@@ -505,6 +574,7 @@ export class CompositionHelper {
     // Enter, Ctrl+C and Backspace clear the textarea: send the earlier 229 edit before that.
     this._pendingTextareaChange?.(false);
     if (ev.keyCode !== 229) this._open229Keys = 0;
+    this._keyInComposition = ev.keyCode === 229 && this._isComposing && !this._replacementComposition;
     const editBefore = this._editAwaitingKey;
     this._editAwaitingKey = false;
     this._commitInsert = undefined;
@@ -594,7 +664,7 @@ export class CompositionHelper {
 
     if (!waitForPropagation) {
       // Drain older commits before the key that interrupts the current composition.
-      for (const send of this._pendingSends.splice(0)) send();
+      this.flushCommits();
       const end = Math.max(this._compositionPosition.end, this._textarea.selectionEnd ?? 0);
       const start = this._compositionPosition.start;
       const input = this._sliceComposed(start, end, recomposed, this._textarea.value.substring(start, end));
@@ -606,22 +676,33 @@ export class CompositionHelper {
       // Read the textarea after DOM edits propagate. compositionend.data can still contain
       // the previous final consonant when Korean moves it to the following syllable.
       // Until then what the view showed is drawn in its place, so no frame shows neither.
-      this.noteSent(shown, true);
+      const provisional = this._noteProvisional(shown);
       const send = (): void => {
-        this._takeBackEcho(shown);
         const from = start + this._dataAlreadySent.length;
         // a composition begun since owns the text from its start, even one begun where this one did
         const end = this._compositions !== composition
           ? this._compositionPosition.start : this._compositionEnd(tail);
         const input = this._sliceComposed(from, end, from === start ? recomposed : '', composed);
-        if (input) this.send(input, true);
+        // what this commit sends replaces its own provisional text, after whatever the pty got before it
+        this._sending = provisional;
+        try {
+          if (input) this.send(input, true);
+        } finally {
+          this._sending = undefined;
+        }
+        if (provisional) this._dropProvisional(provisional);
       };
       this._pendingSends.push(send);
+      this._notePending();
       setTimeout(() => {
         const index = this._pendingSends.indexOf(send);
         if (index !== -1) {
           this._pendingSends.splice(index, 1);
-          send();
+          try {
+            send();
+          } finally {
+            this._notePending();
+          }
         }
       }, 0);
     }
@@ -708,87 +789,156 @@ export class CompositionHelper {
    * typed text, which no composition view showed, is never drawn: a masked prompt the screen does not tell may be up.
    */
   public noteSent(data: string, committed = false): void {
+    const at = this._echoStart(data, committed);
+    if (!at) return;
+    const send: EchoSend = { text: data, cap: setTimeout(() => this._letGoEcho(send), ECHO_CAP_MS), hold: undefined };
+    const echo = this._echo ??= { x: at.x, y: at.y, sent: [], provisional: [] };
+    const sending = this._sending ? echo.provisional.indexOf(this._sending) : -1;
+    if (sending !== -1) echo.provisional.splice(sending, 1);
+    echo.sent.push(send);
+    this._drawEcho();
+    this.updateCompositionElements(true);
+  }
+
+  /** A commit's text, drawn from compositionend until its send reads it (_finalizeComposition). */
+  private _noteProvisional(text: string): EchoProvisional | undefined {
+    const at = this._echoStart(text, true);
+    if (!at) return undefined;
+    const entry: EchoProvisional = { text };
+    (this._echo ??= { x: at.x, y: at.y, sent: [], provisional: [] }).provisional.push(entry);
+    this._drawEcho();
+    this.updateCompositionElements(true);
+    return entry;
+  }
+
+  /**
+   * Where the held text begins once `data` is added, or undefined when nothing is held for it: a key that moves the pty's
+   * cursor, a masked prompt, or a row's end let go of what was held too.
+   */
+  private _echoStart(data: string, committed: boolean): { readonly x: number; readonly y: number } | undefined {
     const echo = this._echo;
-    if (!data || (!echo && !committed)) return;
+    if (!data || (!echo && !committed)) return undefined;
     if (CONTROL.test(data) || (!committed && data.trim() !== '') || (committed && this.host.secretUp?.())) {
       this._dropEcho();
-      return;
+      return undefined;
     }
     const at = echo ?? this.host.cursor();
-    if (!at) return;
-    const text = (echo?.text ?? '') + data;
-    const width = displayWidth(text);
+    if (!at) return undefined;
+    // the commit being sent: what it sends replaces its provisional text
+    const held = echo ? textOf(echo.sent) + textOf(echo.provisional.filter((entry) => entry !== this._sending)) : '';
+    const width = displayWidth(held + data);
     const cell = this.host.cell();
     // a row's end wraps the text where this layer does not follow it, and a cell out of view is not drawn
     if (at.x + width >= this.host.cols() || this._cursorPosition(at.x, at.y, cell).offscreen
       || this._cursorPosition(at.x + width, at.y, cell).offscreen) {
       this._dropEcho();
-      return;
+      return undefined;
     }
-    if (echo) {
-      // what was just sent waits its own hold for its echo, not what is left of the text before it
-      clearTimeout(echo.timer);
-      echo.text = text;
-      echo.width = width;
-      echo.timer = setTimeout(() => this._dropEcho(), ECHO_HOLD_MS);
-    } else this._echo = { text, x: at.x, y: at.y, width, timer: setTimeout(() => this._dropEcho(), ECHO_HOLD_MS) };
-    this._drawEcho();
-    this.updateCompositionElements(true);
+    return at;
+  }
+
+  /** A commit's provisional text its send did not replace (it sent nothing, or nothing it sent is held): it goes. */
+  private _dropProvisional(entry: EchoProvisional): void {
+    const echo = this._echo;
+    const index = echo?.provisional.indexOf(entry) ?? -1;
+    if (!echo || index === -1) return;
+    echo.provisional.splice(index, 1);
+    this._drawOrDropEcho(echo);
   }
 
   /**
-   * A frame was drawn: the held characters the screen now shows in the cells they were typed in are let go, in order,
+   * A frame was drawn: the sent characters the screen now shows in the cells they were typed in are let go, in order,
    * and the rest stays held. The cursor tells nothing here: herdr's redraw of a pane can come in parts, the cursor
-   * already past the text or parked elsewhere before the part that draws its row.
+   * already past the text or parked elsewhere before the part that draws its row. Only a frame that drew output
+   * (`output`) is the pty's answer: one that drew only what is held here changed no cell of the screen, so it shows no
+   * echo (a syllable already in that cell is not this one's) and starts no send's hold.
    */
-  public echoDrawn(): void {
+  public echoDrawn(output: boolean): void {
     const echo = this._echo;
-    if (!echo) return;
-    // a view scrolled back has no cursor, and the held text would be drawn over history
-    const cursor = this.host.cursor();
-    if (!cursor) {
-      this._dropEcho();
-      return;
-    }
-    const rest = Array.from(echo.text);
+    if (!echo || this.dropEchoOffCursor() || !output) return;
+    const sent = graphemes(textOf(echo.sent));
+    let shown = 0;
+    let released = 0;
     let x = echo.x;
     // a held space is shown by a blank cell as by its own
-    while (rest.length > 0 && (rest[0]!.trim() === '' || this.host.cellText?.(x, echo.y) === rest[0])) x += displayWidth(rest.shift()!);
-    if (rest.length === 0) {
-      this._dropEcho();
-      return;
+    while (shown < sent.length && (sent[shown]!.trim() === '' || this.host.cellText?.(x, echo.y) === sent[shown])) {
+      x += displayWidth(sent[shown]!);
+      released += Array.from(sent[shown++]!).length;
     }
-    if (x === echo.x) return;
-    clearTimeout(echo.timer);
-    this._echo = { text: rest.join(''), x, y: echo.y, width: echo.width - (x - echo.x), timer: setTimeout(() => this._dropEcho(), ECHO_HOLD_MS) };
-    this._drawEcho();
+    this._releaseEcho(echo, released);
+    // the first frame drawn with output after a send still held: its hold begins here, and no later frame moves it
+    for (const send of echo.sent) send.hold ??= setTimeout(() => this._letGoEcho(send), ECHO_HOLD_MS);
+    if (shown > 0) this._drawOrDropEcho(echo);
   }
 
-  /** Text drawn at the end of the held text for a commit not yet read: what the commit sends replaces it. */
-  private _takeBackEcho(text: string): void {
+  /** The view no longer shows the cursor (scrolled back): held text would be drawn over history. True when it went. */
+  public dropEchoOffCursor(): boolean {
+    if (!this._echo || this.host.cursor()) return false;
+    this._dropEcho();
+    return true;
+  }
+
+  /**
+   * A send's end came (its cap or its hold): it goes, with what was sent before it, which the pty got first and whose
+   * first frame and cap came no later. What was sent after it, and what is not sent yet, stays.
+   */
+  private _letGoEcho(send: EchoSend): void {
     const echo = this._echo;
-    if (!echo || !text || !echo.text.endsWith(text)) return;
-    if (echo.text === text) {
-      this._dropEcho();
-      return;
+    const index = echo?.sent.indexOf(send) ?? -1;
+    if (!echo || index === -1) return;
+    this._releaseEcho(echo, Array.from(textOf(echo.sent.slice(0, index + 1))).length);
+    this._drawOrDropEcho(echo);
+  }
+
+  /**
+   * The first `count` sent characters are let go: the start moves past their cells, measured as the screen draws them (a
+   * grapheme spread over two sends takes its cells once), and what follows keeps its own ends.
+   */
+  private _releaseEcho(echo: NonNullable<CompositionHelper['_echo']>, count: number): void {
+    const released = Array.from(textOf(echo.sent)).slice(0, count).join('');
+    echo.x += graphemes(released).reduce((width, grapheme) => width + displayWidth(grapheme), 0);
+    while (count > 0) {
+      const send = echo.sent[0]!;
+      const taken = Array.from(send.text).slice(0, count).join('');
+      count -= Array.from(taken).length;
+      if (taken === send.text) {
+        clearTimeout(send.cap);
+        clearTimeout(send.hold);
+        echo.sent.shift();
+      } else send.text = send.text.slice(taken.length);
     }
-    echo.text = echo.text.slice(0, -text.length);
-    echo.width = displayWidth(echo.text);
-    this._drawEcho();
+  }
+
+  private _drawOrDropEcho(echo: NonNullable<CompositionHelper['_echo']>): void {
+    if (echo.sent.length === 0 && echo.provisional.length === 0) this._dropEcho();
+    else this._drawEcho();
   }
 
   private _dropEcho(): void {
     if (!this._echo) return;
-    clearTimeout(this._echo.timer);
+    for (const send of this._echo.sent) {
+      clearTimeout(send.cap);
+      clearTimeout(send.hold);
+    }
     this._echo = undefined;
     this._drawEcho();
     this.updateCompositionElements(true);
   }
 
+  /** What is held changed: the renderer draws it in the next frame (heldCells), with the rows' own glyphs. */
   private _drawEcho(): void {
+    this.host.requestFrame?.();
+    this._drawEchoView();
+  }
+
+  /**
+   * Where the rows' renderer is hidden (rows folded to the view's width, drawn as DOM text from the screen), held text is
+   * drawn in its own view at its cell, in the colours of the text its echo draws (PaneTerminal.css).
+   */
+  private _drawEchoView(): void {
     const echo = this._echo;
     const view = this._echoView;
-    if (!echo) {
+    if (!echo || this.host.rowsShown?.() !== false) {
       view.textContent = '';
       view.classList.remove('active');
       view.style.display = 'none';
@@ -803,15 +953,35 @@ export class CompositionHelper {
     view.style.lineHeight = cell.height + 'px';
     view.style.fontFamily = font.family;
     view.style.fontSize = font.size + 'px';
-    view.textContent = echo.text;
+    view.textContent = textOf(echo.sent) + textOf(echo.provisional);
     view.classList.add('active');
     view.style.display = 'flex';
+  }
+
+  /**
+   * What waits for its echo, as the cells the frame being drawn paints over the screen from where it was typed (the
+   * renderer's own glyphs, so nothing changes on the screen when the echo takes its place), and the cursor after it.
+   */
+  public heldCells(): { readonly y: number; readonly cells: readonly PredictedCell[]; readonly cursor: { readonly x: number; readonly y: number } } | undefined {
+    const echo = this._echo;
+    if (!echo) return undefined;
+    const cells: PredictedCell[] = [];
+    let x = echo.x;
+    for (const character of graphemes(textOf(echo.sent) + textOf(echo.provisional))) {
+      const width = displayWidth(character);
+      const last = cells[cells.length - 1];
+      // a mark that takes no column of its own is drawn with the character before it
+      if (width === 0 && last) cells[cells.length - 1] = { ...last, text: last.text + character };
+      else if (width > 0) cells.push(width === 2 ? { x, text: character, wide: true, held: true } : { x, text: character, held: true });
+      x += width;
+    }
+    return { y: echo.y, cells, cursor: { x, y: echo.y } };
   }
 
   /** Where input goes next: after the text still waiting for its echo, where the pty's cursor will be once it is drawn. */
   private _inputCell(): { readonly x: number; readonly y: number } | null {
     const echo = this._echo;
-    return echo ? { x: echo.x + echo.width, y: echo.y } : this.host.cursor();
+    return echo ? { x: echo.x + displayWidth(textOf(echo.sent) + textOf(echo.provisional)), y: echo.y } : this.host.cursor();
   }
 
   /**

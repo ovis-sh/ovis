@@ -8,7 +8,6 @@ import { SettingsProvider } from "../lib/settings.ts";
 import { ChatView } from "./ChatView.tsx";
 
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
-const listResize = Symbol.for("ovis.test.legendListResize");
 let page: Page;
 let answer: ConversationResponse;
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
@@ -27,16 +26,7 @@ beforeEach(() => {
     Node: page.window.Node, Element: page.window.Element, HTMLElement: page.window.HTMLElement, HTMLDivElement: page.window.HTMLDivElement,
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     CSS: page.window.CSS,
-    // LegendList keeps its first observer across suites. Leave its callback on the
-    // observed item so scrollInput can deliver a measurement even if we ran first.
-    ResizeObserver: class {
-      constructor(readonly notify: (entries: readonly ResizeObserverEntry[]) => void) {}
-      observe(target: Element, options?: ResizeObserverOptions) {
-        if (options?.box === "border-box") Object.defineProperty(target, listResize, { configurable: true, value: this.notify });
-      }
-      unobserve(target: Element) { Reflect.deleteProperty(target, listResize); }
-      disconnect() {}
-    },
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
     MutationObserver: page.window.MutationObserver,
   };
   for (const [key, value] of Object.entries(values)) {
@@ -101,7 +91,7 @@ test("a send with pasted tabs leaves no waiting copy once Pi's transcript record
 const backgroundLine = "Waiting for background tasks…";
 const activityLine = () => page.container.querySelector(".chat-virtual-footer .chat-activity")?.textContent ?? null;
 
-async function mountBackgroundChat(paneId: string, agent: "claude" | "agy" | "pi", initial: Partial<ComponentProps<typeof ChatView>>) {
+async function mountBackgroundChat(paneId: string, agent: "claude" | "agy" | "pi" | "opencode", initial: Partial<ComponentProps<typeof ChatView>>) {
   const { promise, resolve } = Promise.withResolvers<void>();
   const render = (props: Partial<ComponentProps<typeof ChatView>>) =>
     page.render(createElement(SettingsProvider, null, createElement(ChatView, {
@@ -111,6 +101,17 @@ async function mountBackgroundChat(paneId: string, agent: "claude" | "agy" | "pi
   await act(async () => { await within(promise, 5_000, "the conversation read"); });
   return render;
 }
+
+test("Chat keeps the last-seen warning visible when OpenCode is working or asking for input", async () => {
+  answer = { source: "opencode-transcript", turns: [{ role: "user", ts: null, parts: [{ kind: "text", text: "Hi" }] }] };
+  const render = await mountBackgroundChat("opencode-twin", "opencode", { agentSessionLastSeen: true });
+  for (const agentStatus of ["idle", "working", "blocked"] as const) {
+    await render({ agentSessionLastSeen: true, agentStatus });
+    expect(page.container.querySelector(".chat-last-seen")?.textContent ?? "").toContain("OpenCode may show another one now.");
+  }
+  await render({ agentSessionLastSeen: false });
+  expect(page.container.querySelector(".chat-last-seen")).toBeNull();
+});
 
 test("a resting pane waiting on background tasks shows no blocking activity line above the composer", async () => {
   answer = { source: "claude-transcript", turns: [{ role: "assistant", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "The build is running.", phase: "final_answer" }] }] };
