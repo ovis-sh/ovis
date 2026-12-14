@@ -3,7 +3,7 @@
 // createPendingDelivery, PendingInputs and interruptCodexSteering, with herdr's client faked as in
 // pending-turn-gate.test.ts. `on.keys` is what herdr and agy do as a key lands; `on.read` runs at each screen read.
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as agyStore from "../agents/agy/agy-store.ts";
@@ -146,6 +146,35 @@ describe("Send now on a working agy (#4325)", () => {
       expect(d.typed).toEqual(["paste:X", "Enter"]);
       expect(d.results.at(-1)).toEqual({ ok: true });
       expect(d.rows()).toEqual([]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("keeps Send now uncertain after a same-length rewrite during the receipt read", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agy-send-now-rewrite-"));
+    const path = join(root, "transcript_full.jsonl");
+    const input = (content: string) => JSON.stringify({ step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content }) + "\n";
+    try {
+      writeFileSync(path, "");
+      const d = pane();
+      const store = { root, session: "session", path, pid: 41001, started: "1000" };
+      const resolve = spyOn(agyStore, "resolveAgyStore").mockResolvedValue(store);
+      d.event("working");
+      await d.queue("X");
+      d.on.keys = keys => {
+        if (!keys.includes("Enter")) return;
+        d.now.screen = agyScreen([queuedRow("X")]);
+        appendFileSync(path, input("Y"));
+        resolve.mockResolvedValueOnce(store).mockImplementationOnce(async () => {
+          // The reader sampled Y. Change only its content on the same inode before it checks the metadata.
+          writeFileSync(path, input("X"), { flag: "r+" });
+          utimesSync(path, 1, 1);
+          return store;
+        });
+      };
+      await d.sendNow("X");
+      expect(d.results.at(-1)).toEqual({ ok: false, code: "submit_changed" });
+      expect(d.rows()).toEqual(["X uncertain"]);
+      expect(d.typed).toEqual(["paste:X", "Enter"]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
