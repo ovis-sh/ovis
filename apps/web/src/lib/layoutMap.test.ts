@@ -64,4 +64,34 @@ describe("previewSplitLayout", () => {
     expect(cells["p1"]!.left + cells["p1"]!.width).toBeCloseTo(cells["p2"]!.left, 5);
     expect(cells["p2"]!.left + cells["p2"]!.width).toBeCloseTo(100, 5);
   });
+
+  it("produces zero overlap or gap on rounded same-axis nested splits after a large parent preview", () => {
+    // Reproduces hc's integer rounding: width=1000, parent 0.1 -> [0,100], same-axis child 0.334 -> [0,33] and [33,100].
+    const nestedRounded: PaneLayoutSnapshot = {
+      tab_id: "t1",
+      workspace_id: "w1",
+      focused_pane_id: "p1",
+      zoomed: false,
+      area: { x: 0, y: 0, width: 1000, height: 400 },
+      panes: [
+        { pane_id: "p1", focused: true, rect: { x: 0, y: 0, width: 33, height: 400 } },
+        { pane_id: "p2", focused: false, rect: { x: 33, y: 0, width: 67, height: 400 } },
+        { pane_id: "p3", focused: false, rect: { x: 100, y: 0, width: 900, height: 400 } },
+      ],
+      splits: [
+        { id: "split_0_root", direction: "right", ratio: 0.1, rect: { x: 0, y: 0, width: 1000, height: 400 } },
+        { id: "split_1_0", direction: "right", ratio: 0.334, rect: { x: 0, y: 0, width: 100, height: 400 } },
+      ],
+    };
+    const afterParent = previewSplitLayout(nestedRounded, "split_0_root", 0.9);
+    const afterChild = previewSplitLayout(afterParent, "split_1_0", 0.5);
+    const cells = layoutCells(afterChild);
+    expect(cells.map((cell) => cell.paneId)).toEqual(["p1", "p2", "p3"]);
+    expect(cells[0]!.left).toBeCloseTo(0, 5);
+    expect(cells[0]!.left + cells[0]!.width).toBeCloseTo(45, 5);
+    expect(cells[1]!.left).toBeCloseTo(cells[0]!.left + cells[0]!.width, 5);
+    expect(cells[1]!.left + cells[1]!.width).toBeCloseTo(90, 5);
+    expect(cells[2]!.left).toBeCloseTo(cells[1]!.left + cells[1]!.width, 5);
+    expect(cells[2]!.left + cells[2]!.width).toBeCloseTo(100, 5);
+  });
 });

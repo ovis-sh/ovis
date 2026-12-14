@@ -631,4 +631,89 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it("serializes rapid commits to the same divider, coalesces intermediate drags, and ignores stale snapshots", async () => {
+    const makePair = (ratio: number): SessionSnapshot => {
+      const leftW = Math.round(1000 * ratio);
+      return {
+        ...snapshot,
+        layouts: [{
+          tab_id: "t1", workspace_id: "w1", focused_pane_id: "p1", zoomed: false, area: { x: 0, y: 0, width: 1000, height: 400 },
+          panes: [
+            { pane_id: "p1", focused: true, rect: { x: 0, y: 0, width: leftW, height: 400 } },
+            { pane_id: "p2", focused: false, rect: { x: leftW, y: 0, width: 1000 - leftW, height: 400 } },
+          ],
+          splits: [{ id: "split_0_root", direction: "right", ratio, rect: { x: 0, y: 0, width: 1000, height: 400 } }],
+        }],
+      };
+    };
+
+    const requests: Array<{ ratio: number; resolve: () => void }> = [];
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign((input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/layout/ratio") && typeof init?.body === "string") {
+        const body = JSON.parse(init.body) as { ratio: number };
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        requests.push({ ratio: body.ratio, resolve: () => resolve(Response.json({ ok: true })) });
+        return promise;
+      }
+      return Promise.resolve(Response.json({ ok: true }));
+    }, { preconnect: globalThis.fetch.preconnect }));
+
+    const wire = (el: HTMLDivElement): void => {
+      const captured = new Set<number>();
+      el.setPointerCapture = (id: number) => { captured.add(id); };
+      el.hasPointerCapture = (id: number) => captured.has(id);
+      el.releasePointerCapture = (id: number) => { captured.delete(id); };
+    };
+
+    try {
+      await draw(TUI, makePair(0.5));
+      const canvas = page.container.querySelector<HTMLDivElement>(".pane-canvas")!;
+      Object.defineProperty(canvas, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, x: 0, y: 0, toJSON: () => ({}) }),
+      });
+      const sep = () => page.container.querySelector<HTMLDivElement>('[role="separator"]')!;
+      wire(sep());
+
+      const dragTo = (pointerId: number, fromX: number, toX: number) => act(() => {
+        sep().dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId, clientX: fromX, clientY: 200 }) as unknown as Event);
+        sep().dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId, clientX: toX, clientY: 200 }) as unknown as Event);
+      });
+
+      const sentPercents = () => requests.map((r) => Math.round(r.ratio * 100));
+
+      // Drag 1: 50% -> 30% (POST #1 in-flight).
+      dragTo(1, 500, 300);
+      expect(sentPercents()).toEqual([30]);
+      expect(sep().getAttribute("aria-valuenow")).toBe("30");
+
+      // Drag 2 (30% -> 60%) and Drag 3 (60% -> 70%) while POST #1 is still in-flight:
+      // neither fires a concurrent POST, and 60% coalesces into 70%.
+      dragTo(2, 300, 600);
+      dragTo(3, 600, 700);
+      expect(sentPercents()).toEqual([30]);
+      expect(sep().getAttribute("aria-valuenow")).toBe("70");
+
+      // POST #1 finishes -> POST #2 fires ONLY for the coalesced final 0.7 ratio.
+      await act(async () => { requests[0]!.resolve(); });
+      expect(sentPercents()).toEqual([30, 70]);
+
+      // Intermediate snapshot for Drag 1 (0.3) arrives after POST #2 starts and even after POST #2 resolves:
+      // the UI must stay at 70% rather than snapping back to 30%.
+      await draw(TUI, makePair(0.3));
+      expect(sep().getAttribute("aria-valuenow")).toBe("70");
+      await act(async () => { requests[1]!.resolve(); });
+      expect(sep().getAttribute("aria-valuenow")).toBe("70");
+      await draw(TUI, makePair(0.3));
+      expect(sep().getAttribute("aria-valuenow")).toBe("70");
+
+      // Authoritative snapshot for Drag 3 (0.7) arrives -> settles cleanly at 70%.
+      await draw(TUI, makePair(0.7));
+      expect(sep().getAttribute("aria-valuenow")).toBe("70");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

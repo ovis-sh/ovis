@@ -69,7 +69,7 @@ export function neighborPane(layout: PaneLayoutSnapshot, paneId: string, side: P
 
 function remapSpan(start: number, length: number, min: number, oldCut: number, newCut: number, max: number): { start: number; length: number } {
   const end = start + length;
-  const eps = 0.5;
+  const eps = 1e-3;
   if (start >= min - eps && end <= oldCut + eps) {
     const oldSpan = Math.max(1e-6, oldCut - min);
     const scale = (newCut - min) / oldSpan;
@@ -84,7 +84,7 @@ function remapSpan(start: number, length: number, min: number, oldCut: number, n
 }
 
 function insideRect(rect: PaneLayoutRect, outer: PaneLayoutRect): boolean {
-  const eps = 0.5;
+  const eps = 1e-3;
   return rect.x >= outer.x - eps
     && rect.y >= outer.y - eps
     && rect.x + rect.width <= outer.x + outer.width + eps
@@ -106,22 +106,36 @@ export function previewSplitLayout(layout: PaneLayoutSnapshot, splitId: string, 
   const span = horizontal ? outer.width : outer.height;
   const max = min + span;
   const expectedCut = min + span * target.ratio;
-  // hc rounds pane boundaries to whole pixels while retaining the requested ratio: derive the
-  // scaling seam from the actual child pane edge nearest expectedCut so both sides keep a flush seam.
-  let oldCut = expectedCut;
-  let bestDelta = 1.5;
-  for (const pane of layout.panes) {
-    if (!insideRect(pane.rect, outer)) continue;
-    const start = horizontal ? pane.rect.x : pane.rect.y;
-    const end = start + (horizontal ? pane.rect.width : pane.rect.height);
-    for (const edge of [start, end]) {
-      const delta = Math.abs(edge - expectedCut);
-      if (edge > min + 0.5 && edge < max - 0.5 && delta < bestDelta) {
-        bestDelta = delta;
-        oldCut = edge;
+  // Derive the split's actual cut seam from the projected geometry rather than a fixed pixel
+  // tolerance: in any binary split tree, the target's cut is an interior pane boundary that no
+  // child pane or descendant split inside `outer` straddles, even after ancestor previews magnify
+  // integer rounding from hc.
+  const spanOf = (rect: PaneLayoutRect) => {
+    const start = horizontal ? rect.x : rect.y;
+    return { start, end: start + (horizontal ? rect.width : rect.height) };
+  };
+  const childPanes = layout.panes.filter((pane) => insideRect(pane.rect, outer)).map((pane) => spanOf(pane.rect));
+  const childSplits = layout.splits
+    .filter((split) => split.id !== splitId && insideRect(split.rect, outer))
+    .map((split) => spanOf(split.rect));
+  const eps = 1e-3;
+  const pickCut = (blockers: readonly { start: number; end: number }[]): number | null => {
+    let best: number | null = null;
+    let bestDelta = Number.POSITIVE_INFINITY;
+    for (const pane of childPanes) {
+      for (const edge of [pane.start, pane.end]) {
+        if (edge <= min + eps || edge >= max - eps) continue;
+        if (blockers.some((box) => box.start < edge - eps && box.end > edge + eps)) continue;
+        const delta = Math.abs(edge - expectedCut);
+        if (delta < bestDelta) {
+          bestDelta = delta;
+          best = edge;
+        }
       }
     }
-  }
+    return best;
+  };
+  const oldCut = pickCut([...childPanes, ...childSplits]) ?? pickCut(childPanes) ?? expectedCut;
   const newCut = min + span * ratio;
   const remapRect = (rect: PaneLayoutRect): PaneLayoutRect => {
     if (!insideRect(rect, outer)) return rect;

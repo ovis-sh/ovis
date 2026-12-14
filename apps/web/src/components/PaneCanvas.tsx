@@ -95,9 +95,23 @@ interface PendingSplitCommit {
   readonly owner: number;
   readonly splitId: string;
   readonly ratio: number;
-  readonly baseRatio: number;
   readonly topology: string;
   readonly resolved: boolean;
+  readonly baseAfterResolve: number | null;
+  readonly ignoredRatios: readonly number[];
+}
+interface SplitWriteTask {
+  readonly owner: number;
+  readonly tabId: string;
+  readonly splitId: string;
+  readonly path: boolean[];
+  readonly ratio: number;
+  readonly topology: string;
+}
+interface SplitWriteQueue {
+  inFlight: boolean;
+  queued: SplitWriteTask | null;
+  sentRatios: number[];
 }
 
 /** Insets a pane card by the full canvas gutter on outer edges and half-gutter on split seams. */
@@ -186,6 +200,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const alive = useRef(true);
   const drag = useRef<Drag | null>(null);
   const dragSeq = useRef(0);
+  const splitWriters = useRef(new Map<string, SplitWriteQueue>());
   const [activePreview, setActivePreview] = useState<ActiveSplitPreview | null>(null);
   const [pendingSplits, setPendingSplits] = useState<readonly PendingSplitCommit[]>([]);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -211,7 +226,12 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     alive.current = true;
     return () => { alive.current = false; cancelDragRef.current(); };
   }, []);
-  useEffect(() => { cancelDragRef.current(); setActivePreview(null); setPendingSplits([]); }, [topology]);
+  useEffect(() => {
+    cancelDragRef.current();
+    for (const queue of splitWriters.current.values()) queue.queued = null;
+    setActivePreview(null);
+    setPendingSplits([]);
+  }, [topology]);
   useEffect(() => {
     if (!layout) return;
     setPendingSplits((prev) => {
@@ -220,8 +240,11 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
         if (entry.topology !== topology) return false;
         const live = layout.splits.find((split) => split.id === entry.splitId);
         if (!live) return false;
-        if (Math.abs(live.ratio - entry.ratio) < 1e-3) return false;
-        if (entry.resolved && Math.abs(live.ratio - entry.baseRatio) >= 1e-4) return false;
+        const matchesCommitted = Math.abs(live.ratio - entry.ratio) < 1e-3;
+        if (matchesCommitted && (entry.resolved || entry.ignoredRatios.length === 0)) return false;
+        if (entry.resolved && entry.baseAfterResolve !== null
+          && Math.abs(live.ratio - entry.baseAfterResolve) >= 1e-4
+          && !entry.ignoredRatios.some((ignored) => Math.abs(live.ratio - ignored) < 1e-3)) return false;
         return true;
       });
       return next.length === prev.length ? prev : next;
@@ -438,29 +461,71 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     ? previewSplitLayout(pendingLayout, activePreview.splitId, activePreview.ratio)
     : pendingLayout;
 
+  const enqueueSplitWrite = (task: SplitWriteTask): void => {
+    const key = `${task.tabId}:${task.splitId}`;
+    const existing = splitWriters.current.get(key);
+    const ignoredRatios = existing ? [...existing.sentRatios] : [];
+    setPendingSplits((prev) => [
+      ...prev.filter((entry) => entry.splitId !== task.splitId),
+      { owner: task.owner, splitId: task.splitId, ratio: task.ratio, topology: task.topology, resolved: false, baseAfterResolve: null, ignoredRatios },
+    ]);
+    if (existing?.inFlight) {
+      existing.queued = task;
+      return;
+    }
+    const queue: SplitWriteQueue = existing ?? { inFlight: false, queued: null, sentRatios: [] };
+    splitWriters.current.set(key, queue);
+    queue.inFlight = true;
+    const runNext = (nextTask: SplitWriteTask): void => {
+      queue.sentRatios.push(nextTask.ratio);
+      void api.setSplitRatio(nextTask.tabId, nextTask.path, nextTask.ratio).then(() => {
+        if (!alive.current) return;
+        const queued = queue.queued;
+        if (queued && latest.current.topology === queued.topology) {
+          queue.queued = null;
+          runNext(queued);
+          return;
+        }
+        queue.queued = null;
+        queue.inFlight = false;
+        splitWriters.current.delete(key);
+        const liveRatio = latestLayout.current?.splits.find((split) => split.id === nextTask.splitId)?.ratio ?? null;
+        setPendingSplits((prev) => prev.flatMap((entry) => {
+          if (entry.owner !== nextTask.owner) return [entry];
+          if (liveRatio !== null && Math.abs(liveRatio - entry.ratio) < 1e-3) return [];
+          return [{ ...entry, resolved: true, baseAfterResolve: liveRatio }];
+        }));
+        onChanged();
+      }).catch((reason) => {
+        if (!alive.current) return;
+        const queued = queue.queued;
+        if (queued && latest.current.topology === queued.topology) {
+          queue.queued = null;
+          runNext(queued);
+          return;
+        }
+        queue.queued = null;
+        queue.inFlight = false;
+        splitWriters.current.delete(key);
+        setPendingSplits((prev) => prev.filter((entry) => entry.owner !== nextTask.owner));
+        fail(reason);
+      });
+    };
+    runNext(task);
+  };
+
   const commitDrag = (current: Drag): void => {
     setActivePreview((prev) => (prev?.owner === current.owner ? null : prev));
     if (current.cancelled || latest.current.topology !== current.topology) return;
     const ratio = current.latest;
     if (ratio === null || Math.abs(ratio - current.startRatio) < 1e-4) return;
-    const baseRatio = layout?.splits.find((split) => split.id === current.split.id)?.ratio ?? current.startRatio;
-    setPendingSplits((prev) => [
-      ...prev.filter((entry) => entry.splitId !== current.split.id),
-      { owner: current.owner, splitId: current.split.id, ratio, baseRatio, topology: current.topology, resolved: false },
-    ]);
-    void api.setSplitRatio(current.layout.tab_id, current.path, ratio).then(() => {
-      if (!alive.current) return;
-      setPendingSplits((prev) => prev.flatMap((entry) => {
-        if (entry.owner !== current.owner) return [entry];
-        const live = latestLayout.current?.splits.find((split) => split.id === entry.splitId);
-        if (live && Math.abs(live.ratio - entry.baseRatio) >= 1e-4) return [];
-        return [{ ...entry, resolved: true }];
-      }));
-      if (!current.cancelled) onChanged();
-    }).catch((reason) => {
-      if (!alive.current) return;
-      setPendingSplits((prev) => prev.filter((entry) => entry.owner !== current.owner));
-      if (!current.cancelled) fail(reason);
+    enqueueSplitWrite({
+      owner: current.owner,
+      tabId: current.layout.tab_id,
+      splitId: current.split.id,
+      path: current.path,
+      ratio,
+      topology: current.topology,
     });
   };
   const startDrag = (event: PointerEvent<HTMLDivElement>, item: PaneLayoutSplit): void => {
