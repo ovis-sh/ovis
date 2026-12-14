@@ -3611,6 +3611,14 @@ button {
   }
 }
 
+.floating-card {
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  pointer-events: none;
+}
+
 .menu {
   display: flex;
   flex-direction: column;

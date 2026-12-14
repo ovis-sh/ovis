@@ -370,8 +370,8 @@
   outline-offset: var(--ring-offset);
 }
 
-/* the ring's number: while a keyboard's focus is on a desktop's ring, and once a touch screen's is pressed */
-.composer-context:is(span:focus-visible, [aria-expanded="true"])::after {
+/* the ring's number once a touch screen's is pressed (desktop focus and hover use TooltipLayer) */
+.composer-context[aria-expanded="true"]::after {
   content: attr(data-tooltip);
   position: absolute;
   right: 0;
