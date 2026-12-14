@@ -14,7 +14,8 @@ import { keepPressedButtonClick } from "../lib/pressedButton.ts";
 import { PaneCachedContext, PanePresentedContext, PaneShownContext, PaneSubmitContext, PaneWatchedContext } from "../lib/paneSubmitContext.ts";
 import { cachedPaneCells, orderedPaneCells, visitPaneTab } from "../lib/paneTabCache.ts";
 import { routeMissing } from "@ovis/sdk/host";
-import { layoutCells, zoomMode } from "../lib/layoutMap.ts";
+import { layoutCells, previewSplitLayout, zoomMode } from "../lib/layoutMap.ts";
+import { beginLayoutResize } from "../lib/resizeHold.ts";
 import { CRAMPED_QUERY, layoutTopology, paneContextPress, paneFieldTarget, paneInput, SOLO_PANE_QUERY, soloPane, splitPath, splitRatioAt, tabRowHidden } from "../lib/paneCanvas.ts";
 import { RosterPane, useRosterSnapshot, useRosterStore } from "../lib/rosterStore.ts";
 import { rosterPanes } from "../lib/dagPane.ts";
@@ -69,20 +70,26 @@ type Menu = { paneId: string; anchor: HTMLElement; point?: { x: number; y: numbe
 interface Drag {
   split: PaneLayoutSplit;
   layout: PaneLayoutSnapshot;
+  layoutKey: string;
   path: boolean[];
   topology: string;
   box: DOMRect;
   pointerId: number;
   element: HTMLElement;
   latest: number | null;
-  running: boolean;
   done: boolean;
   cancelled: boolean;
-  lastSent: number;
+  frame: number | null;
   startX: number;
   startY: number;
   startRatio: number;
-  timer: ReturnType<typeof setTimeout> | null;
+  releaseHold: () => void;
+}
+interface SplitPreview {
+  readonly splitId: string;
+  readonly ratio: number;
+  readonly layoutKey: string;
+  readonly settled: boolean;
 }
 
 /** Insets a pane card by the full canvas gutter on outer edges and half-gutter on split seams. */
@@ -168,6 +175,8 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     selection: latest.current.selection + (latest.current.paneId === selectedPaneId ? 0 : 1) };
   const alive = useRef(true);
   const drag = useRef<Drag | null>(null);
+  const [splitPreview, setSplitPreview] = useState<SplitPreview | null>(null);
+  const layoutKey = layout ? `${layout.tab_id}:${layout.splits.map((s) => `${s.id}=${s.ratio.toFixed(4)}`).join(",")}` : "";
   const closeMenu = useCallback(() => setMenu(null), []);
   const fail = (reason: unknown): void => {
     if (!alive.current) return;
@@ -179,15 +188,34 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     const current = drag.current;
     if (!current) return;
     current.cancelled = true;
-    if (current.timer !== null) clearTimeout(current.timer);
+    if (current.frame !== null) cancelAnimationFrame(current.frame);
     if (current.element.hasPointerCapture(current.pointerId)) current.element.releasePointerCapture(current.pointerId);
+    current.releaseHold();
     drag.current = null;
+    setSplitPreview((prev) => (prev && !prev.settled ? null : prev));
   };
+  const cancelDragRef = useRef(cancelDrag);
+  cancelDragRef.current = cancelDrag;
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; cancelDrag(); };
+    return () => { alive.current = false; cancelDragRef.current(); };
   }, []);
-  useEffect(() => { cancelDrag(); }, [topology]);
+  useEffect(() => { cancelDragRef.current(); setSplitPreview(null); }, [topology]);
+  useEffect(() => {
+    setSplitPreview((prev) => (prev && prev.settled && prev.layoutKey !== layoutKey ? null : prev));
+  }, [layoutKey]);
+  const draggingSplit = splitPreview !== null && !splitPreview.settled;
+  useEffect(() => {
+    if (!draggingSplit) return;
+    const onEscape = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || !drag.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelDragRef.current();
+    };
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  }, [draggingSplit]);
   useEffect(() => { setMenu(null); setRenaming(null); setRenamingTab(null); setMovingTab(null); setBringing(null); setClosingTab(null); setClosing(null); setError(null); renameDrafts.current.clear(); }, [presented?.tab_id]);
   useLayoutEffect(() => {
     if (renameRequest === null || !loneRowHidden || !appLayout.rename || !presented) return;
@@ -376,22 +404,21 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     if (last && last.ref.current === last.items) last.ref.current = null;
   }, []);
 
-  const flush = (current: Drag): void => {
-    if (current.cancelled || current.running || current.latest === null || latest.current.topology !== current.topology) return;
-    const delay = 33 - (performance.now() - current.lastSent);
-    if (!current.done && delay > 0) {
-      if (current.timer === null) current.timer = setTimeout(() => { current.timer = null; flush(current); }, delay);
+  const commitDrag = (current: Drag): void => {
+    if (current.cancelled || latest.current.topology !== current.topology) return;
+    const ratio = current.latest;
+    if (ratio === null || Math.abs(ratio - current.startRatio) < 1e-4) {
+      setSplitPreview(null);
       return;
     }
-    const ratio = current.latest;
-    current.latest = null; current.running = true; current.lastSent = performance.now();
+    setSplitPreview({ splitId: current.split.id, ratio, layoutKey: current.layoutKey, settled: true });
     void api.setSplitRatio(current.layout.tab_id, current.path, ratio).then(() => {
       if (!current.cancelled && alive.current) onChanged();
-    }).catch((reason) => { if (!current.cancelled) fail(reason); current.cancelled = true; }).finally(() => {
-      current.running = false;
-      if (current.cancelled) return;
-      if (current.latest !== null) flush(current);
-      else if (current.done && drag.current === current) drag.current = null;
+    }).catch((reason) => {
+      if (!current.cancelled && alive.current) {
+        setSplitPreview(null);
+        fail(reason);
+      }
     });
   };
   const startDrag = (event: PointerEvent<HTMLDivElement>, item: PaneLayoutSplit): void => {
@@ -400,9 +427,11 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     event.preventDefault(); event.stopPropagation(); cancelDrag();
     const element = event.currentTarget;
     element.setPointerCapture(event.pointerId);
-    drag.current = { split: item, layout, path, topology, box: canvas.current.getBoundingClientRect(),
-      pointerId: event.pointerId, element, latest: null, running: false, done: false, cancelled: false, lastSent: 0, timer: null,
-      startX: event.clientX, startY: event.clientY, startRatio: item.ratio };
+    const releaseHold = beginLayoutResize();
+    drag.current = { split: item, layout, layoutKey, path, topology, box: canvas.current.getBoundingClientRect(),
+      pointerId: event.pointerId, element, latest: null, done: false, cancelled: false, frame: null,
+      startX: event.clientX, startY: event.clientY, startRatio: item.ratio, releaseHold };
+    setSplitPreview({ splitId: item.id, ratio: item.ratio, layoutKey, settled: false });
   };
   const moveDrag = (event: PointerEvent<HTMLDivElement>, done = false): void => {
     const current = drag.current;
@@ -411,10 +440,26 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     const initial = splitRatioAt(current.split, current.layout, current.box, current.startX, current.startY);
     current.latest = Math.max(0.1, Math.min(0.9, current.startRatio + splitRatioAt(current.split, current.layout, current.box, event.clientX, event.clientY) - initial));
     current.done = done;
-    if (done && current.element.hasPointerCapture(event.pointerId)) current.element.releasePointerCapture(event.pointerId);
-    flush(current);
+    if (done) {
+      if (current.frame !== null) { cancelAnimationFrame(current.frame); current.frame = null; }
+      if (current.element.hasPointerCapture(event.pointerId)) current.element.releasePointerCapture(event.pointerId);
+      drag.current = null;
+      current.releaseHold();
+      commitDrag(current);
+      return;
+    }
+    if (current.frame === null) {
+      current.frame = requestAnimationFrame(() => {
+        current.frame = null;
+        if (current.cancelled || current.latest === null) return;
+        setSplitPreview({ splitId: current.split.id, ratio: current.latest, layoutKey: current.layoutKey, settled: false });
+      });
+    }
   };
-  const cells = layout ? layoutCells(layout) : pane ? [{ paneId: pane.pane_id, left: 0, top: 0, width: 100, height: 100, focused: true }] : [];
+  const activeLayout = layout && splitPreview && splitPreview.layoutKey === layoutKey
+    ? previewSplitLayout(layout, splitPreview.splitId, splitPreview.ratio)
+    : layout;
+  const cells = activeLayout ? layoutCells(activeLayout) : pane ? [{ paneId: pane.pane_id, left: 0, top: 0, width: 100, height: 100, focused: true }] : [];
   // a menu or dialog opened on a tab names it as the snapshot does now: a rename that lands after it opened shows
   const liveTab = (tab: HerdrTab): HerdrTab => snapshot?.tabs.find((entry) => entry.tab_id === tab.tab_id) ?? tab;
   const shownMovingTab = movingTab && liveTab(movingTab.tab);
@@ -518,11 +563,11 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       </section>;
       }}</RosterPane>;
     })}
-    {alone === null && appLayout.arrange && layout?.splits.map((item) => {
+    {alone === null && appLayout.arrange && activeLayout?.splits.map((item) => {
       const vertical = item.direction === "right";
       const path = splitPath(item.id);
       if (path === null) return null;
-      const area = layout.area;
+      const area = activeLayout.area;
       const left = ((item.rect.x - area.x + (vertical ? item.rect.width * item.ratio : 0)) / Math.max(1, area.width)) * 100;
       const top = ((item.rect.y - area.y + (vertical ? 0 : item.rect.height * item.ratio)) / Math.max(1, area.height)) * 100;
       return <div key={item.id} role="separator" tabIndex={0} aria-label={t("Resize split")}
@@ -536,7 +581,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
           const step = event.key === (vertical ? "ArrowLeft" : "ArrowUp") ? -0.05 : event.key === (vertical ? "ArrowRight" : "ArrowDown") ? 0.05 : 0;
           if (!step) return;
           event.preventDefault(); event.stopPropagation();
-          run(() => api.setSplitRatio(layout.tab_id, path, Math.max(0.1, Math.min(0.9, item.ratio + step))));
+          run(() => api.setSplitRatio(activeLayout.tab_id, path, Math.max(0.1, Math.min(0.9, item.ratio + step))));
         }} />;
     })}
     {error && <div className="pane-canvas-error" role="alert">{error.message}{error.detail !== null && <><br /><code>{error.detail}</code></>}<button className="icon-button" aria-label={t("Dismiss")} onClick={() => setError(null)}><X /></button></div>}

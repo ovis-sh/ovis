@@ -66,3 +66,61 @@ export function neighborPane(layout: PaneLayoutSnapshot, paneId: string, side: P
   if (!rect) return null;
   return layout.panes.find((other) => other.pane_id !== paneId && touches(rect, other.rect, side))?.pane_id ?? null;
 }
+
+function remapSpan(start: number, length: number, min: number, oldCut: number, newCut: number, max: number): { start: number; length: number } {
+  const end = start + length;
+  const eps = 0.5;
+  if (start >= min - eps && end <= oldCut + eps) {
+    const oldSpan = Math.max(1e-6, oldCut - min);
+    const scale = (newCut - min) / oldSpan;
+    return { start: min + (start - min) * scale, length: length * scale };
+  }
+  if (start >= oldCut - eps && end <= max + eps) {
+    const oldSpan = Math.max(1e-6, max - oldCut);
+    const scale = (max - newCut) / oldSpan;
+    return { start: newCut + (start - oldCut) * scale, length: length * scale };
+  }
+  return { start, length };
+}
+
+function insideRect(rect: PaneLayoutRect, outer: PaneLayoutRect): boolean {
+  const eps = 0.5;
+  return rect.x >= outer.x - eps
+    && rect.y >= outer.y - eps
+    && rect.x + rect.width <= outer.x + outer.width + eps
+    && rect.y + rect.height <= outer.y + outer.height + eps;
+}
+
+/**
+ * Projects a split divider's live drag ratio onto the layout's pane and nested split rects
+ * locally so the UI follows the pointer at frame rate without waiting on host round-trips.
+ */
+export function previewSplitLayout(layout: PaneLayoutSnapshot, splitId: string, nextRatio: number): PaneLayoutSnapshot {
+  const target = layout.splits.find((item) => item.id === splitId);
+  if (!target) return layout;
+  const ratio = Math.max(0.1, Math.min(0.9, nextRatio));
+  if (Math.abs(ratio - target.ratio) < 1e-6) return layout;
+  const outer = target.rect;
+  const horizontal = target.direction === "right";
+  const min = horizontal ? outer.x : outer.y;
+  const span = horizontal ? outer.width : outer.height;
+  const max = min + span;
+  const oldCut = min + span * target.ratio;
+  const newCut = min + span * ratio;
+  const remapRect = (rect: PaneLayoutRect): PaneLayoutRect => {
+    if (!insideRect(rect, outer)) return rect;
+    if (horizontal) {
+      const next = remapSpan(rect.x, rect.width, min, oldCut, newCut, max);
+      return { ...rect, x: next.start, width: next.length };
+    }
+    const next = remapSpan(rect.y, rect.height, min, oldCut, newCut, max);
+    return { ...rect, y: next.start, height: next.length };
+  };
+  return {
+    ...layout,
+    panes: layout.panes.map((pane) => ({ ...pane, rect: remapRect(pane.rect) })),
+    splits: layout.splits.map((split) => (split.id === splitId
+      ? { ...split, ratio }
+      : { ...split, rect: remapRect(split.rect) })),
+  };
+}

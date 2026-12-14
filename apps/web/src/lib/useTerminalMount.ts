@@ -30,6 +30,7 @@ import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { ShortcutOverrides } from "./shortcutBindings.ts";
 import { takeTypeAhead, type CaughtKey } from "./typeAhead.ts";
 import { RESIZE_SETTLE_MS, IDLE_RELEASE_MS, inUse, keepsCoreGrid as keptCoreGrid, connectedSockets, setTerminalTimeout } from "./paneTerminalShared.ts";
+import { isLayoutResizing, onLayoutResizing } from "./resizeHold.ts";
 import { herdrUiKnown, loadHerdrUi } from "./herdrUi.ts";
 import { GhosttyTerminal, type GhosttyFit } from "./ghostty/terminal.ts";
 import { webLinkProvider } from "./terminalSelection/webLinks.ts";
@@ -681,40 +682,58 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const typing = createTyping(m);
       typing.attach();
 
-      // Dragging a window edge fires this every frame. Each resize of the pty makes herdr
-      // reflow the pane and the program in it redraw (Claude Code repaints its whole
-      // conversation), so a drag of a long session sent over a hundred resizes and the app
-      // lagged: fit once the size has settled.
+      // Dragging a window edge or layout divider fires this every frame. Each resize of the pty
+      // makes herdr reflow the pane and the program in it redraw, so hold fits while a layout drag
+      // is active and otherwise fit once the size has settled.
       let resizeTimer: number | null = null;
-      const observer = new ResizeObserver(() => {
-        syncInputViewport();
+      let deferredByLayoutDrag = false;
+      const runRefit = (): void => {
+        // the grid belongs to the pty while observing, and to herdr when fixed: only the view moves
+        // (a soft keyboard opening must not leave the prompt under it)
+        if (adopted()) {
+          m.panned = false;
+          fold.sync();
+          followCursor();
+          return;
+        }
+        // the chat lens covers the grid: a phone's viewport or keyboard must not resize the
+        // shared pty under another device (#361); the switch back to the terminal refits
+        if (chatViewRef.current || !sizesPty()) return;
+        if (keyboardHolds(false)) return;
+        const force = m.heldForce;
+        try {
+          fit.fit();
+          fitted();
+        } catch {
+          return;
+        }
+        const current = paneRef.current;
+        if (current && inUse()) socket.resize(current, term.cols, term.rows, force);
+      };
+      const scheduleRefit = (delay: number): void => {
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
         resizeTimer = setTerminalTimeout(() => {
           resizeTimer = null;
-          // the grid belongs to the pty while observing, and to herdr when fixed: only the view moves
-          // (a soft keyboard opening must not leave the prompt under it)
-          if (adopted()) {
-            m.panned = false;
-            fold.sync();
-            followCursor();
-            return;
-          }
-          // the chat lens covers the grid: a phone's viewport or keyboard must not resize the
-          // shared pty under another device (#361); the switch back to the terminal refits
-          if (chatViewRef.current || !sizesPty()) return;
-          if (keyboardHolds(false)) return;
-          const force = m.heldForce;
-          try {
-            fit.fit();
-            fitted();
-          } catch {
-            return;
-          }
-          const current = paneRef.current;
-          if (current && inUse()) socket.resize(current, term.cols, term.rows, force);
-        }, RESIZE_SETTLE_MS);
+          if (isLayoutResizing()) { deferredByLayoutDrag = true; return; }
+          runRefit();
+        }, delay);
+      };
+      const observer = new ResizeObserver(() => {
+        if (isLayoutResizing()) {
+          deferredByLayoutDrag = true;
+          if (resizeTimer !== null) { window.clearTimeout(resizeTimer); resizeTimer = null; }
+          return;
+        }
+        syncInputViewport();
+        scheduleRefit(RESIZE_SETTLE_MS);
       });
       observer.observe(host);
+      const offLayoutResize = onLayoutResizing(() => {
+        if (isLayoutResizing() || !deferredByLayoutDrag) return;
+        deferredByLayoutDrag = false;
+        syncInputViewport();
+        runRefit();
+      });
 
       const touch = createTouchSelection(m);
       touch.attach();
@@ -728,6 +747,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         pendingScopeRef.current = null;
         window.clearInterval(poll);
         observer.disconnect();
+        offLayoutResize();
         fold.dispose();
         wideGrids.set(wideOwner, null);
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);

@@ -1,5 +1,6 @@
-import type { KeyboardEvent, PointerEvent, RefObject } from "react";
+import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { useT } from "../lib/i18n.ts";
+import { beginLayoutResize } from "../lib/resizeHold.ts";
 import { SPLIT_RATIO_STEP, MIN_SPLIT_RATIO, type SplitDivider } from "../lib/split.ts";
 
 export function SplitDividers({ dividers, areaRef, onResize }: {
@@ -8,6 +9,25 @@ export function SplitDividers({ dividers, areaRef, onResize }: {
   onResize: (path: string, ratio: number) => void;
 }) {
   const t = useT();
+  const onResizeRef = useRef(onResize);
+  onResizeRef.current = onResize;
+  const drag = useRef<{ path: string; next: number | null; frame: number | null; releaseHold: () => void } | null>(null);
+  const endDrag = (): void => {
+    const current = drag.current;
+    if (!current) return;
+    drag.current = null;
+    if (current.frame !== null) cancelAnimationFrame(current.frame);
+    if (current.next !== null) onResizeRef.current(current.path, current.next);
+    current.releaseHold();
+  };
+  useEffect(() => () => {
+    const current = drag.current;
+    if (!current) return;
+    drag.current = null;
+    if (current.frame !== null) cancelAnimationFrame(current.frame);
+    if (current.next !== null) onResizeRef.current(current.path, current.next);
+    current.releaseHold();
+  }, []);
   const ratioAt = (divider: SplitDivider, x: number, y: number): number | null => {
     const box = areaRef.current?.getBoundingClientRect();
     if (!box) return null;
@@ -26,11 +46,26 @@ export function SplitDividers({ dividers, areaRef, onResize }: {
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       event.currentTarget.focus();
+      endDrag();
+      drag.current = { path, next: null, frame: null, releaseHold: beginLayoutResize() };
     };
     const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
       if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
       const next = ratioAt(divider, event.clientX, event.clientY);
-      if (next !== null) onResize(path, next);
+      if (next === null) return;
+      const current = drag.current;
+      if (!current || current.path !== path) { onResize(path, next); return; }
+      current.next = next;
+      if (current.frame === null) {
+        current.frame = requestAnimationFrame(() => {
+          current.frame = null;
+          if (drag.current === current && current.next !== null) {
+            const value = current.next;
+            current.next = null;
+            onResize(path, value);
+          }
+        });
+      }
     };
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
       const back = dir === "row" ? "ArrowLeft" : "ArrowUp";
@@ -43,6 +78,6 @@ export function SplitDividers({ dividers, areaRef, onResize }: {
       role="separator" tabIndex={0} aria-label={t("Resize the split")}
       aria-orientation={dir === "row" ? "vertical" : "horizontal"}
       aria-valuemin={Math.round(MIN_SPLIT_RATIO * 100)} aria-valuemax={Math.round((1 - MIN_SPLIT_RATIO) * 100)} aria-valuenow={Math.round(ratio * 100)}
-      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onKeyDown={onKeyDown} />;
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} onKeyDown={onKeyDown} />;
   })}</>;
 }
