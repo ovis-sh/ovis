@@ -3804,7 +3804,12 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
       : { role: "user", content: `work${step}` },
   }) + "\n";
 
-  async function overlapLstat<T>(poll: () => Promise<void>, match: (path: string) => boolean, between: () => Promise<T>): Promise<T> {
+  async function overlapLstat<T>(
+    poll: () => Promise<void>,
+    match: (path: string) => boolean,
+    between: () => Promise<T>,
+    onStat?: (path: string) => void,
+  ): Promise<T> {
     let signal!: () => void;
     let release!: () => void;
     const hit = new Promise<void>((resolve) => { signal = resolve; });
@@ -3813,11 +3818,13 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
     const original = fsp.lstat;
     const spy = spyOn(fsp, "lstat").mockImplementation((async (path: fs.PathLike, ...args: unknown[]) => {
       const result = await (original as (...a: unknown[]) => Promise<unknown>)(path, ...args);
-      if (!held && match(String(path))) {
+      const name = String(path);
+      if (!held && match(name)) {
         held = true;
         signal();
         await gate;
       }
+      onStat?.(name);
       return result;
     }) as typeof fsp.lstat);
     const older = poll();
@@ -3940,14 +3947,18 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
     const f = makeAsyncFixture(false, true);
     try {
       await f.status.refresh([f.pane]);
-      let calls = 0;
+      let parentCalls = 0;
+      let agentCalls = 0;
+      let agentAfterReady!: () => void;
+      const agentAfterDone = new Promise<void>((resolve) => { agentAfterReady = resolve; });
       await overlapLstat(
         () => f.status.pollAsync(),
-        (p) => p === f.path && ++calls === 2,
+        (p) => p === f.path && ++parentCalls === 2,
         async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
+          await agentAfterDone;
           appendFileSync(f.file, row(f.start, 5, true));
         },
+        (p) => { if (p.endsWith("agent-a1.jsonl") && ++agentCalls === 3) agentAfterReady(); },
       );
       expect(f.status.countOf("p1")).toBe(1);
       expect(await f.tick()).toBe(0);
@@ -3981,15 +3992,23 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
     try {
       await added.status.refresh([added.pane]);
       await added.tick();
-      let refreshing!: Promise<void>;
-      await overlapLstat(
-        () => added.status.pollAsync(),
-        (p) => p.endsWith("agent-a1.jsonl"),
-        async () => {
-          refreshing = added.status.refresh([added.pane, { ...added.pane, pane_id: "p2" }]);
-          await new Promise((resolve) => setTimeout(resolve, 0));
-        },
-      );
+      let refreshing: Promise<void> | undefined;
+      let refreshPolled!: () => void;
+      const joined = new Promise<void>((resolve) => { refreshPolled = resolve; });
+      const pollSpy = spyOn(added.status, "pollAsync").mockImplementation(function (this: ClaudeSubagentStatus, ...args) {
+        if (refreshing !== undefined) refreshPolled();
+        return ClaudeSubagentStatus.prototype.pollAsync.apply(this, args);
+      });
+      try {
+        await overlapLstat(
+          () => added.status.pollAsync(),
+          (p) => p.endsWith("agent-a1.jsonl"),
+          async () => {
+            refreshing = added.status.refresh([added.pane, { ...added.pane, pane_id: "p2" }]);
+            await joined;
+          },
+        );
+      } finally { pollSpy.mockRestore(); }
       await refreshing;
       expect(added.status.countOf("p2")).toBe(1);
       await added.tick();
