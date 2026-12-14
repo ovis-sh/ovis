@@ -177,15 +177,20 @@ describe("settings search landing and copy (#3459)", () => {
       }));
       await RelayOrbitStage.preload();
       await mount(undefined, machines);
+      const oneInDoc = <E extends Element = HTMLElement>(selector: string): E => {
+        const found = document.querySelectorAll<E>(selector);
+        if (found.length !== 1) throw new Error(`Expected 1 element matching ${selector}, found ${found.length}`);
+        return found[0]!;
+      };
       if (source === "search") {
-        await page.type(page.one<HTMLInputElement>('input[type="search"]'), "connection map");
-        expect(page.one('#settings-search-results [data-testid="relay-orbit-open"]').textContent?.trim()).toBe("Open map");
+        await page.type(oneInDoc<HTMLInputElement>('input[type="search"]'), "connection map");
+        expect(oneInDoc('#settings-search-results [data-testid="relay-orbit-open"]').textContent?.trim()).toBe("Open map");
       } else {
-        const tab = page.one<HTMLButtonElement>('button[data-settings-page="environments"]');
+        const tab = oneInDoc<HTMLButtonElement>('button[data-settings-page="environments"]');
         await act(async () => { tab.click(); });
       }
       if (source !== "card") {
-        const openMap = page.one<HTMLButtonElement>('[data-testid="relay-orbit-open"]');
+        const openMap = oneInDoc<HTMLButtonElement>('[data-testid="relay-orbit-open"]');
         await act(async () => { openMap.click(); await RelayOrbitDialog.preload(); });
       }
 
@@ -198,7 +203,7 @@ describe("settings search landing and copy (#3459)", () => {
       if (folded === null) throw new Error(`No folded map button in ${source}`);
       await act(async () => { folded.click(); });
 
-      const list = page.one('#settings-panel[aria-label="PCs & devices"] [data-section="devices"]');
+      const list = oneInDoc('#settings-panel[aria-label="PCs & devices"] [data-section="devices"]');
       expect(document.activeElement).toBe(list);
       expect(scrolled.at(-1)).toBe(list);
       expect(list.querySelector('[data-machine="pc-44"]')).not.toBeNull();
