@@ -7,6 +7,7 @@ import { AGENT_CATALOG, catalogRow } from "../packages/protocol/agent-catalog.ts
 import type { UsageReport } from "../packages/protocol/protocol.ts";
 import { FONT_LOAD_TIMEOUT_MS } from "../apps/web/src/lib/fontFamily.ts";
 import { openSettingsPage } from "./settings-page.ts";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 
 async function openUsageDrawer(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open workspace list", exact: true }).click();
@@ -776,6 +777,7 @@ export async function checkUsagePopoverKeepsKeyboard(browser: Browser, origin: s
 }
 
 if (import.meta.main) {
+  await ensureBuiltClient("usage-regression");
   await import("./test-herdr.ts");
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -788,7 +790,7 @@ if (import.meta.main) {
   let server: ReturnType<typeof createServer> | undefined;
   let browser: Browser | undefined;
   try {
-    server = createServer({
+    server = createServer({ distDir: runClientDir(),
       port: 0, hostname: "127.0.0.1", token: "", stateDir: root,
       usage: new UsageService({ ...systemUsageContext(), home: root, env: {} }, []),
     });

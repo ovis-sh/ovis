@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel clears its cipher states and then closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client or daemon its hook closed stays closed, an abandoned client or daemon handshake destroyed, every client end committed (closed, handshake destroyed, retry stopped) before outside code runs, a daemon opener cancelled by a close requested through its transport, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, a keyed channel drops records undecrypted once its owner cancels it, and the hybrid suite 2 (NKhfs) beside NK: the dual offer under `ovis`, its selection and refusals, payload version 2, suite() and handshakeHash() on the channel, and handshake secrets wiped on every path, a failed construction or send included.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel clears its cipher states and then closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client or daemon its hook closed stays closed, an abandoned client or daemon handshake destroyed, every client end committed (closed, handshake destroyed, retry stopped) before outside code runs, a daemon opener cancelled by a close requested through its transport, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, a keyed channel drops records undecrypted once its owner cancels it, and the hybrid suite 2 (NKhfs) beside NK: the dual offer under `ovis`, its selection and refusals, payload version 2, suite() and handshakeHash() on the channel, and handshake secrets wiped on every path, a failed construction or send included, and a `prologue` option that replaces the classical handshake's prologue on both ends.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -102,6 +102,8 @@ export interface ClientSecureChannelOptions {
   events?: SecureChannelEvents;
   /** See {@link DaemonSecureChannelOptions.onResumeKey}. A client the callback closes is not opened. */
   onResumeKey?: (key: Uint8Array) => undefined;
+  /** See {@link DaemonSecureChannelOptions.prologue}. */
+  prologue?: Uint8Array;
 }
 
 export interface DaemonSecureChannelOptions {
@@ -125,6 +127,12 @@ export interface DaemonSecureChannelOptions {
    * handshake fails. Without a callback the key is zeroed at the split. It is not called once the opener rejected.
    */
   onResumeKey?: (key: Uint8Array) => undefined;
+  /**
+   * Ovis: the classical handshake's prologue in place of upstream's `paseo-relay-e2ee/1`, binding the channel to one use: a
+   * peer that expects another prologue never completes the handshake, even with the same static key. Both ends must name
+   * the same one. Suite 2 keeps its own prologue.
+   */
+  prologue?: Uint8Array;
 }
 
 /** A protected channel made from keys a resume derived, with no handshake on its transport. */
@@ -252,6 +260,7 @@ export async function openClientSecureChannel(
     daemonPublicKey,
     minimumMode,
     options.onResumeKey,
+    options.prologue ?? NOISE_PROLOGUE,
   );
 
   const emitSendError = (error: unknown) => {
@@ -286,6 +295,7 @@ function startClient(
   daemonPublicKey: Uint8Array,
   minimumMode: SecurityMode,
   onResumeKey: ((key: Uint8Array) => undefined) | undefined,
+  prologue: Uint8Array,
 ): { channel: ClientSecureChannel; helloText: string } {
   const offered: NegotiatedParams = { binaryCiphertext: true };
   const suites = [SUITE_NKHFS, SUITE_NK];
@@ -294,7 +304,7 @@ function startClient(
   let legacySecret: Uint8Array | null = null;
   let legacySharedKey: Uint8Array | null = null;
   try {
-    noise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: NOISE_PROLOGUE });
+    noise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue });
     const msg1 = noise.writeMessage(encodeParams(offered));
     hybridNoise = hybrid
       ? createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: hybridPrologue(suites, msg1), pattern: "NKhfs" })
@@ -369,7 +379,7 @@ class ClientSecureChannel implements SecureChannel {
     Object.assign(transport, {
       onmessage: (message: TransportMessage) => this.handleHandshakeMessage(message),
       onclose: (code: number, reason: string) => this.handleTransportClose(code, reason),
-      onerror: (error: Error) => this.events.onerror?.(error),
+      onerror: (error: Error) => this.handleTransportError(error),
     });
   }
 
@@ -492,6 +502,16 @@ class ClientSecureChannel implements SecureChannel {
     this.notifyClosed(() => this.events.onclose?.(code, reason));
   }
 
+  /**
+   * The transport failed while this wrapper still owned its callbacks (handshaking): this client ends as at a close, the
+   * error is reported, and the close callbacks run then, once, since no transport promises a close after its error. The
+   * transport's own close, if one comes, still reaches `events.onclose`. A hello whose send failed is only reported (see
+   * `sendHello`): a daemon restart moves the socket through CLOSING/CLOSED and the retry goes on.
+   */
+  private handleTransportError(error: Error): void {
+    this.notifyClosed(() => this.events.onerror?.(error));
+  }
+
   /** The transport or the open channel closed: this client's end is committed, then `tell` and the close callbacks run. */
   private notifyClosed(tell?: () => void): void {
     this.commitEnd();
@@ -607,7 +627,12 @@ class ClientSecureChannel implements SecureChannel {
     this.onOpenCallbacks.push(cb);
   }
 
+  /** A callback added once this client told its close (an error during the hello's own send, say) runs at once. */
   onClose(cb: () => void): void {
+    if (this.closeNotified) {
+      cb();
+      return;
+    }
     this.onCloseCallbacks.push(cb);
   }
 }
@@ -659,6 +684,8 @@ export async function openDaemonSecureChannel(
     };
 
     const handleHello = async (message: TransportMessage): Promise<void> => {
+      // Set once the accept built it: from then on a throw closes it, so no caller is left to clear its keys.
+      let channel: SecureChannel | undefined;
       try {
         if (message.isBinary) throw new Error("Invalid hello message (binary frame)");
         const helloText = decodeTransportText(message.data);
@@ -684,7 +711,7 @@ export async function openDaemonSecureChannel(
         const runHybrid =
           ovis?.suites.includes(SUITE_NKHFS) === true &&
           (typeof options.hybrid === "function" ? options.hybrid() : options.hybrid === true);
-        const channel =
+        channel =
           parsed.protected !== undefined
             ? runHybrid
               ? await acceptHybridHello(
@@ -705,6 +732,7 @@ export async function openDaemonSecureChannel(
                   helloText,
                   options.onResumeKey,
                   opener,
+                  options.prologue ?? NOISE_PROLOGUE,
                 )
             : await acceptLegacyHello(
                 transport,
@@ -715,10 +743,7 @@ export async function openDaemonSecureChannel(
               );
 
         // A close requested or reported while the channel was awaited: it is closed, never opened.
-        if (cancelled) {
-          channel.close();
-          throw new Error("handshake ended before the channel opened");
-        }
+        if (cancelled) throw new Error("handshake ended before the channel opened");
         restoreClose();
         events.onopen?.();
         // The channel now owns the transport: buffered records are decoded and a
@@ -728,6 +753,12 @@ export async function openDaemonSecureChannel(
       } catch (error) {
         restoreClose();
         reject(error);
+        // A channel that is not handed over (cancelled, or its onopen threw) closes here, its keys cleared first.
+        try {
+          channel?.close();
+        } catch {
+          // The transport may be closing already; the open has failed either way.
+        }
       }
     };
 
@@ -754,12 +785,13 @@ async function acceptProtectedHello(
   helloText: string,
   onResumeKey: ((key: Uint8Array) => undefined) | undefined,
   opener: Opener,
+  prologue: Uint8Array,
 ): Promise<SecureChannel> {
   const envelope = hello.protected!;
   if (envelope.v !== PROTECTED_ENVELOPE_VERSION) {
     throw new NoiseProtocolError("unsupported protected envelope version");
   }
-  const noise = createNoiseResponder({ localStatic: daemonKeyPair, prologue: NOISE_PROLOGUE });
+  const noise = createNoiseResponder({ localStatic: daemonKeyPair, prologue });
   const message1 = (): Uint8Array => new Uint8Array(base64ToArrayBuffer(envelope.message));
   return await answerHello(transport, events, noise, message1, SUITE_NK, helloText, onResumeKey, opener);
 }
@@ -851,7 +883,11 @@ function splitHandingOver(noise: NoiseHandshake, take: ((key: Uint8Array) => und
   }
   try {
     const returned: unknown = take(keys.resume);
-    if (returned !== undefined) throw new TypeError("onResumeKey must take the key synchronously and return nothing");
+    if (returned !== undefined) {
+      // An async callback's promise is never awaited: it is observed, so its rejection is not left unhandled, and refused.
+      void Promise.resolve(returned).catch(() => undefined);
+      throw new TypeError("onResumeKey must take the key synchronously and return nothing");
+    }
   } catch (error) {
     keys.resume.fill(0);
     keys.send.clear();
@@ -968,6 +1004,7 @@ interface DaemonRetryTranscript {
 class ProtectedChannel implements InnerChannel {
   readonly mode = "protected" as const;
   private state: "open" | "closed" = "open";
+  private closeNotified = false;
   private readonly onCloseCallbacks: Array<() => void> = [];
 
   constructor(
@@ -1110,24 +1147,38 @@ class ProtectedChannel implements InnerChannel {
 
   private fail(code: number, reason: string): void {
     if (this.state !== "open") return;
-    // The keys go before anything outside the channel runs, the transport's close among them.
-    this.sender.clear();
-    this.receiver.clear();
+    // This channel's end (closed, its keys gone) is committed before anything outside it runs, the transport's close
+    // among them.
+    this.commitClosed();
     // The close callbacks may close the transport themselves (a session ending with 4000): the failure's code goes first.
-    try {
-      this.transport.close(code, reason);
-    } catch {
-      // ignore
-    }
-    this.markClosed();
+    runAll([
+      () => {
+        try {
+          this.transport.close(code, reason);
+        } catch {
+          // The transport may be closing already; this channel has ended either way.
+        }
+      },
+      () => this.notifyClosed(),
+    ]);
   }
 
   private markClosed(): void {
-    if (this.state === "closed") return;
+    this.commitClosed();
+    this.notifyClosed();
+  }
+
+  private commitClosed(): void {
     this.state = "closed";
     this.sender.clear();
     this.receiver.clear();
-    for (const cb of this.onCloseCallbacks) cb();
+  }
+
+  /** Runs the close callbacks once, each one even when another throws. */
+  private notifyClosed(): void {
+    if (this.closeNotified) return;
+    this.closeNotified = true;
+    runAll(this.onCloseCallbacks);
   }
 
   isOpen(): boolean {

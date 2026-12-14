@@ -1,6 +1,6 @@
 import "./RelayAddPc.css";
 
-import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 
 import { useT, type Translate } from "../lib/i18n.ts";
@@ -167,7 +167,7 @@ export function canScanQr(): boolean {
  * Scans a PC's QR code with the phone app's scanner and hands what it read to `take`; `failed`: the scanner could not
  * run (the camera refused). The plugin's own JS fills these defaults; the page calls the bridge without it (apps/mobile/web/connect.js).
  */
-export function scanQr(t: Translate, take: (url: URL | null) => void, failed: (cause: unknown) => void): void {
+function scanQr(t: Translate, take: (url: URL | null) => void, failed: (cause: unknown) => void): void {
   // the Android app asks for the camera itself first (HerdrShell camera): the scanner's own refusal is in English alone
   const camera = hasNativeMethod("HerdrShell", "camera") ? callNative<{ granted?: boolean }>("HerdrShell", "camera") : Promise.resolve({ granted: true });
   camera.then((answer) => {
@@ -284,9 +284,9 @@ export function useAddressOpen(view = "page") {
   const { pending } = useOpening();
   // the public http address the person was just warned about: opening it again goes ahead
   const warned = useRef<string | null>(null);
-  // whether this opener is still on the page: a scan it started that answers later counts only then
-  const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const choiceGeneration = useRef(0);
+  const dismiss = useCallback(() => { choiceGeneration.current++; setError(null); }, []);
+  useEffect(() => () => { choiceGeneration.current++; }, []);
   const failed = (cause: unknown): void => { setError(cause instanceof Error ? cause.message : String(cause)); };
   /** The app's open of `url`, as attempt `id`, where the app has it, until its deadline; what it ends on is said only while `id` is still the screen's. */
   const openNow = (url: URL, id: number, other: OtherWay | undefined): void => {
@@ -321,13 +321,15 @@ export function useAddressOpen(view = "page") {
    * so, the account service is asked first (confirmOffline), and an answer goes on with this same open. `other`: the
    * same PC by another way it is saved by, which an open that fails or is refused (Tailscale off) offers by name.
    */
-  const take = (url: URL | null, options: { readonly askTailscale?: boolean; readonly other?: OtherWay } = {}): void => {
+  const take = (url: URL | null, options: { readonly askTailscale?: boolean; readonly other?: OtherWay; readonly pairingLink?: boolean } = {}): void => {
+    const current = ++choiceGeneration.current;
+    if (options.pairingLink && !url?.hash.startsWith("#offer=")) { setError(t("Paste the full pairing link from the PC.")); return; }
     if (url === null) { setError(t("That is not an http or https address.")); return; }
     // known without the network: said before an offline device is told to connect
     if (signInCode(url)) { clearOutcome(); setError(t("That QR code signs a PC in to an Ovis account, and adds no PC here. To finish that sign-in, scan it with the phone's camera app.")); return; }
     if (navigatorOffline()) {
       void confirmOffline().then((offline) => {
-        if (!live.current) return;
+        if (choiceGeneration.current !== current) return;
         if (offline) { clearOutcome(); setError(offlineOpenText(t)); } else go(url, options);
       });
       return;
@@ -368,9 +370,12 @@ export function useAddressOpen(view = "page") {
       });
     });
   };
-  /** `run` with what a scan (or its failure) answers, only while this opener is still on the page */
-  const ifLive = <T,>(run: (value: T) => void) => (value: T): void => { if (live.current) run(value); };
-  return { error, setError, failed, cancel: stopAttempt, take, scanned: ifLive(take), ifLive, pending };
+  const startScan = (onFailure: (cause: unknown) => void): void => {
+    dismiss();
+    const current = choiceGeneration.current;
+    scanQr(t, (url) => { if (current === choiceGeneration.current) take(url); }, (cause) => { if (current === choiceGeneration.current) onFailure(cause); });
+  };
+  return { error, setError, failed, cancel: stopAttempt, take, startScan, dismiss, pending };
 }
 
 /** What this opener itself refused, in its own pane. */
@@ -428,29 +433,28 @@ export function OpenState({ open }: { readonly open: AddressOpen }) {
  * A PC's address in one field (`label` names it) and its submit button, then what opening it ended on; `open`: the
  * opener of a screen that has other ways to open a PC beside it, which then shows what opening ended on itself.
  */
-export function AddressForm({ label, placeholder, submit: submitLabel, labelShown = false, autoFocus = false, open, ssh = false }: {
+export function AddressForm({ label, placeholder, submit: submitLabel, labelShown = false, autoFocus = false, open, kind = "address" }: {
   readonly label: string; readonly placeholder: string; readonly submit: string; readonly labelShown?: boolean; readonly autoFocus?: boolean; readonly open?: AddressOpen;
-  /** an SSH login typed here goes to the phone app's own SSH screen (sshHandoff) */
-  readonly ssh?: boolean;
+  readonly kind?: "address" | "ssh" | "pairing-link";
 }) {
   const fieldId = useId();
   const own = useAddressOpen();
-  const { setError, failed, take } = open ?? own;
+  const { setError, failed, take, dismiss } = open ?? own;
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const typed = (event.currentTarget.elements.namedItem("address") as HTMLInputElement).value;
-    const login = ssh ? sshTarget(typed) : null;
+    const login = kind === "ssh" ? sshTarget(typed) : null;
     if (login !== null) { setError(null); openSshSetup(login).catch(failed); return; }
-    take(addressOf(typed));
+    take(addressOf(typed), { pairingLink: kind === "pairing-link" });
   };
   return (
     <>
       <form className="relay-add-form" onSubmit={submit} noValidate>
         {labelShown && <label className="relay-shell-field-label" htmlFor={fieldId}>{label}</label>}
-        <input id={fieldId} name="address" className="input" type="url" inputMode="url" {...(labelShown ? {} : { "aria-label": label })} placeholder={placeholder} autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="url" autoFocus={autoFocus} />
+        <input id={fieldId} name="address" className="input" type="url" inputMode="url" {...(labelShown ? {} : { "aria-label": label })} placeholder={placeholder} autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete={kind === "pairing-link" ? "off" : "url"} onInput={kind === "pairing-link" ? dismiss : undefined} autoFocus={autoFocus} />
         <button type="submit" className="btn btn-primary">{submitLabel}</button>
       </form>
-      {open === undefined && <OpenState open={own} />}
+      {open === undefined && <OpenError open={own} />}
     </>
   );
 }

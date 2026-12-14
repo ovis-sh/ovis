@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import { act, createElement, Fragment, useLayoutEffect, type ComponentProps } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
@@ -190,6 +190,8 @@ beforeEach(() => {
 const undo: (() => void)[] = [];
 
 afterEach(async () => {
+  // a test's own clock ends before the page closes, which waits on real timers
+  jest.useRealTimers();
   try {
     await page.close();
   } finally {
@@ -268,6 +270,19 @@ test("a mounted Chat withdraws its card watch during Terminal peek and restores 
   expect(changes).toEqual([true, false, true]);
 });
 
+test("Codex offers the live terminal while the conversation is unconfirmed", async () => {
+  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => Response.json(
+    (typeof input === "string" ? input : "url" in input ? input.url : input.href).includes("pane/conversation?")
+      ? { source: "scrollback", turns: [], unavailable: "not_found" } : { commands: [], prompt: null },
+  ), { preconnect: globalThis.fetch.preconnect }));
+  let opened = false;
+  await page.render(<SettingsProvider><ChatView paneId="unconfirmed-codex" refreshKey={0} connected ended={false}
+    agent="codex" agentStatus="idle" onOpenTerminal={() => { opened = true; }} /></SettingsProvider>);
+  expect(page.one(".chat-unavailable-reason").textContent).toContain("which conversation Codex has open");
+  await act(async () => page.one<HTMLButtonElement>(".chat-unavailable-reason button").click());
+  expect(opened).toBe(true);
+});
+
 test("the open terminal preview follows the end when only the background wait line appears, where no composer says the wait", async () => {
   fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -311,7 +326,7 @@ async function mountVirtualChat(paneId: string, pageScroll?: ComponentProps<type
   fetchSpy.mockImplementation(Object.assign(async () => Response.json({ source: "grok-transcript", turns: [{ role: "assistant", parts: [{ kind: "text", text: "A transcript to read" }] }] }),
     { preconnect: globalThis.fetch.preconnect }));
   await page.render(createElement(SettingsProvider, null, createElement(ChatView, {
-    paneId, pageScroll, refreshKey: 0, connected: true, ended: false, agent: null, agentStatus: "idle",
+    paneId, ...(pageScroll === undefined ? {} : { pageScroll }), refreshKey: 0, connected: true, ended: false, agent: null, agentStatus: "idle",
   })));
   box().style.lineHeight = "20px";
   // the list's first layout settles in the frames after mount, before any input can come
@@ -400,6 +415,127 @@ test("a one-pixel browser trim does not stop following during selection", async 
 
   expect(scroller.scrollTop).toBe(1241);
   expect(jumps()).toHaveLength(0);
+});
+
+test("a pixel the view gave back without input, heard after the transcript grew below it, keeps following", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("pixel-back-under-growth");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  // The view grew a pixel at the end (the browser keeps it inside the range, one pixel up), and before
+  // the scroll event came a box the list never measures grew the transcript 52 px below it: the reader
+  // moved nothing, so the 53 px to the end are not theirs: the chat follows the end that grew.
+  await act(async () => {
+    scroller.scrollTop -= 1;
+    scroller.scrollHeight += 52;
+    scroll();
+  });
+  await runFrames();
+  expect(jumps()).toHaveLength(0);
+  expect(scroller.scrollTop).toBe(1242 + 52);
+});
+
+test("a reader's small input-less scroll up while the transcript grows below leaves the end", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("small-up-under-growth");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  // 30 px up, its input not delivered, while output grew 52 px below: more than a clamp's pixel from the end the
+  // chat last heard, so it is the reader's way up, 82 px from the new end
+  await act(async () => {
+    scroller.scrollTop -= 30;
+    scroller.scrollHeight += 52;
+    scroll();
+  });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1212);
+  expect(jumps()).toHaveLength(1);
+});
+
+test("an upward wheel still scrolling past its input window leaves the end though a pixel up comes with growth below", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("held-wheel-under-growth");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  await act(async () => { box().dispatchEvent(new page.window.WheelEvent("wheel", { deltaY: -120, bubbles: true }) as unknown as Event); });
+  // a slow renderer: the wheel's smooth scroll is still under way a second later, a pixel at a time (no scrollend yet)
+  const later = performance.now() + 1_000;
+  const clock = spyOn(performance, "now").mockImplementation(() => later);
+  try {
+    await act(async () => {
+      scroller.scrollTop -= 1;
+      scroller.scrollHeight += 52;
+      box().dispatchEvent(new page.window.Event("scroll") as unknown as Event);
+    });
+    await runFrames();
+  } finally { clock.mockRestore(); }
+  expect(scroller.scrollTop).toBe(1241);
+  expect(jumps()).toHaveLength(1);
+});
+
+test("an upward wheel whose scrollend comes before the list hands over its last scroll still leaves the end", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("wheel-scrollend-first");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  await act(async () => { box().dispatchEvent(new page.window.WheelEvent("wheel", { deltaY: -120, bubbles: true }) as unknown as Event); });
+  // a slow renderer: the wheel's last pixel comes a second later with growth below, and its scrollend at once,
+  // before the list hands that scroll to the chat in its next frame
+  const later = performance.now() + 1_000;
+  const clock = spyOn(performance, "now").mockImplementation(() => later);
+  try {
+    await act(async () => {
+      scroller.scrollTop -= 1;
+      scroller.scrollHeight += 52;
+      scroll();
+    });
+    await runFrames();
+  } finally { clock.mockRestore(); }
+  expect(scroller.scrollTop).toBe(1241);
+  expect(jumps()).toHaveLength(1);
+});
+
+test("a scroll up in the plain view after it followed new output to the end is measured from that end", async () => {
+  const render = (agentStatus: "idle" | "working") => page.render(createElement(SettingsProvider, null, createElement(ChatView, {
+    paneId: "plain-follow-then-up", refreshKey: 0, connected: true, ended: false, agent: null, agentStatus,
+  })));
+  await render("idle");
+  await act(async () => { scroll(); });
+  expect(scroller.scrollTop).toBe(1242);
+
+  // output grows 65 px and the view follows it to the end at once, with no scroll event heard yet
+  scroller.scrollHeight += 65;
+  await render("working");
+  expect(scroller.scrollTop).toBe(1307);
+  // the reader moves 66 px up before that move's event: one pixel above the end heard before, nothing resized
+  await act(async () => { scroller.scrollTop -= 66; scroll(); });
+  expect(scroller.scrollTop).toBe(1241);
+  expect(jumps()).toHaveLength(1);
+});
+
+test("a scroll up heard after the chat followed a grown row is measured from that row's end", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("up-after-follow");
+  await act(async () => { scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1242);
+
+  // the newest row grows 65 px and the chat follows it to the new end before any scroll event says so
+  await act(async () => { scroller.scrollHeight += 65; measure(185); });
+  expect(scroller.scrollTop).toBe(1307);
+  // the reader moves 60 px up before that move's event is handled: 60 px from the end the chat moved to
+  await act(async () => { scroller.scrollTop -= 60; scroll(); });
+  await runFrames();
+  expect(scroller.scrollTop).toBe(1247);
+  expect(jumps()).toHaveLength(1);
 });
 
 test.each(["wheel", "input-less"] as const)(
@@ -595,6 +731,9 @@ test("a minimap row jump still waiting for the list to settle lands on its row a
     { role: "user", parts: [{ kind: "text", text: `Question ${n}` }] },
     { role: "assistant", parts: [{ kind: "text", text: `Answer ${n}` }] },
   ]).flat();
+  // the list's timers run only when the test runs them, as its frames do: a slow runner runs whichever came due
+  // at the end of the step it is in
+  jest.useFakeTimers();
   let count = 8;
   await loadChatTimeline();
   fetchSpy.mockImplementation(Object.assign(async () => Response.json({ source: "grok-transcript", turns: turnsOf(count) }), { preconnect: globalThis.fetch.preconnect }));
@@ -613,6 +752,9 @@ test("a minimap row jump still waiting for the list to settle lands on its row a
     scroll();
   });
   await runFrames();
+  // what that large scroll left for later (the list drawing its full distance again, which recalculates the rows in
+  // view) is done before the answer grows: the jump below waits on the answer's rows alone
+  await act(async () => { jest.runOnlyPendingTimers(); });
   expect(scroller.scrollTop).toBe(642);
   // the browser applies the list's own scroll writes from here on
   Object.defineProperty(page.window.HTMLElement.prototype, "scrollTo", { configurable: true, value(this: HTMLElement, options: ScrollToOptions) {
@@ -622,7 +764,11 @@ test("a minimap row jump still waiting for the list to settle lands on its row a
   // waits for them, still waiting when the tap comes
   count = 9;
   await render(1);
-  await act(async () => { measureAll(150); page.one<HTMLButtonElement>('[aria-label="Go to turn 1"]').click(); });
+  await act(async () => {
+    measureAll(150);
+    page.one<HTMLButtonElement>('[aria-label="Go to turn 1"]').click();
+    jest.runOnlyPendingTimers();
+  });
   expect(scroller.scrollTop).toBe(642);
   await act(async () => { fingers("touchstart", [200]); });
   await act(async () => { fingers("touchend", []); });

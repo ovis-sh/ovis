@@ -18,6 +18,7 @@ import { profileGroups } from "../host/herdr-host/herdr-discovery.ts";
 import { decodeOffer, encodeOffer } from "../../packages/mux/relay-offer.ts";
 import { writeSaved } from "../desktop/src/children.ts";
 import { processStartSync } from "../../packages/protocol/desktop-process.ts";
+import { testGitEnv } from "../../scripts/test-git.ts";
 import { recordDesktopListener } from "../host/services/desktop-listener.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -72,7 +73,7 @@ function portFor(env: Record<string, string | undefined>): string | null {
  * (37317 and 47317), and launchEnv refuses to hand those to a command. A server that lands on one is held while the
  * next is taken, so the next cannot land there again; then it is let go.
  */
-function offRealPorts<T extends { port?: number; stop(closeActiveConnections?: boolean): unknown }>(start: () => T): T {
+function offRealPorts<T extends { port?: number | undefined; stop(closeActiveConnections?: boolean): unknown }>(start: () => T): T {
   const held: T[] = [];
   let server = start();
   while (REAL_PORTS.includes(Number(server.port))) {
@@ -225,8 +226,8 @@ describe("the version status names", () => {
     const root = join(scratch, "checkout");
     mkdirSync(root);
     writeFileSync(join(root, "package.json"), JSON.stringify({ version }));
-    Bun.spawnSync(["git", "init", "-q", root]);
-    Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: root });
+    Bun.spawnSync(["git", "init", "-q", root], { env: testGitEnv() });
+    Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: root, env: testGitEnv() });
     return root;
   }
 
@@ -476,6 +477,25 @@ describe("the herdr socket", () => {
       const staleStart = await run("start", { ...cleanSocketEnv, PORT: String(server.port), HERDR_SOCKET_PATH: bobSocket });
       expect(staleStart.exitCode, staleStart.err).toBe(0);
       expect(staleStart.out).toContain(`Ovis already running at http://127.0.0.1:${server.port}`);
+
+      // a bridge of this version registers in ~/.ovis/bridges
+      rmSync(join(bridges, "alice.json"));
+      const strict = join(scratch, ".ovis", "bridges");
+      mkdirSync(strict, { recursive: true, mode: 0o700 });
+      writeFileSync(join(strict, "alice.json"), JSON.stringify({
+        managed_remote: false,
+        port: server.port,
+        token: secret,
+        pid: sleeper.pid,
+        ...(reading.state === "identified" ? { birth: reading.birth } : {}),
+        socket_path: aliceSocket,
+        bridge_protocol: 1,
+        bundle_version: "1",
+      }));
+      const strictStatus = await run("status", { ...cleanSocketEnv, PORT: String(server.port) });
+      expect(strictStatus.exitCode, strictStatus.err).toBe(0);
+      expect(strictStatus.out).toContain(`herdr socket: ${aliceSocket} (session alice)\n`);
+      expect(strictStatus.out + strictStatus.err).not.toContain(secret);
     } finally {
       try { process.kill(sleeper.pid!, "SIGKILL"); } catch {}
       await server.stop(true);
@@ -611,6 +631,16 @@ describe.skipIf(process.platform === "win32")("the Rust launcher", () => {
     expect(existsSync(join(scratch, "managed-ran"))).toBe(true);
     expect(started.out).toContain("stopped before Ovis answered; starting the TypeScript launcher instead");
     expect(readFileSync(join(scratch, "state", "server.log"), "utf8")).toContain("start: the Rust launcher");
+  });
+
+  it("hands the server no OVIS_APP_SESSION_FILE it inherited: only the desktop app names its core's session to its server", async () => {
+    const root = checkout();
+    const launcher = join(scratch, "ovis-launcher");
+    // answers the identity probe as the launcher does, then records the environment it was started in
+    writeFileSync(launcher, `#!/bin/sh\n[ $# -eq 0 ] && { echo "Usage: ovis-launcher PLAN" >&2; exit 2; }\nenv > ${JSON.stringify(join(scratch, "launcher-env"))}\nexit 1\n`);
+    chmodSync(launcher, 0o755);
+    await run("start", { HERDR_PLUGIN_ROOT: root, OVIS_LAUNCHER_BIN: launcher, OVIS_APP_SESSION_FILE: join(scratch, "hc-session"), PORT: String(quietPort()) });
+    expect(readFileSync(join(scratch, "launcher-env"), "utf8").split("\n").filter((line) => line.startsWith("OVIS_APP_SESSION_FILE="))).toEqual([]);
   });
 
   it("runs only the TypeScript launcher with OVIS_NATIVE_LAUNCHER=0", async () => {
@@ -1471,7 +1501,7 @@ it.skipIf(process.platform === "win32").each(["restart", "proxy"] as const)("kee
   const proxy = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch: answer(proxied) });
   const next = scenario === "restart" ? Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { env: process.env, stdin: "ignore" }) : null;
   const save = (pid: number) => {
-    writeSaved(record, { port: server.port, server: { pid, ready: true, bun: process.execPath, started: processStartSync(pid) } });
+    writeSaved(record, { port: server.port as number, server: { pid, ready: true, bun: process.execPath, started: processStartSync(pid) } });
     return recordDesktopListener(record, pid);
   };
   let withdraw = save(process.pid);
@@ -1560,6 +1590,59 @@ for (const encoding of ["ASCII", "Unicode"]) {
   });
 }
 
+it.skipIf(process.platform === "win32")("logout keeps the original recovery socket when the new plugin starts during confirmation", async () => {
+  const { openRecoverySocket } = await import("../host/account/recovery.ts");
+  const { parseRecoveryAction } = await import("../../packages/protocol/account-devices-api.ts");
+  const root = mkdtempSync("/tmp/ovis-logout-");
+  const legacy = join(root, "devswha.herdr-web-ui");
+  const current = join(root, "devswha.ovis");
+  const requests: string[] = [];
+  const http: string[] = [];
+  const other = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    http.push(new URL(request.url).pathname);
+    return new Response(null, { status: 503 });
+  } });
+  const sockets: { stop(): void }[] = [];
+  try {
+    for (const stateDir of [legacy, current]) {
+      mkdirSync(stateDir, { mode: 0o700 });
+      const socket = openRecoverySocket({ stateDir, async handle(request) {
+        const { act } = parseRecoveryAction(request);
+        requests.push(`${basename(stateDir)} ${act}`);
+        if (act === "account_status") return { account: "acct_1", members: 1, server_id: "a".repeat(32) };
+        if (act === "revoke_all") return { revoked: 1 };
+        return { error: "No proof available" };
+      } });
+      if ("refused" in socket) throw new Error(socket.refused);
+      sockets.push(socket);
+    }
+    writeFileSync(join(legacy, "server.pid"), String(process.pid));
+    let out = "";
+    let typed = false;
+    const child = Bun.spawn([process.execPath, "apps/cli/plugin.ts", "logout"], {
+      cwd: ROOT, env: launchEnv({ OVIS_STATE_DIR: current, PORT: String(other.port), OVIS_ACCOUNT_SERVICE_URL: "https://account.test" }),
+      timeout: 6_000, killSignal: "SIGKILL",
+      terminal: { cols: 80, rows: 24, data(terminal, bytes) {
+        out += new TextDecoder().decode(bytes);
+        if (typed || !out.includes("Type yes:")) return;
+        typed = true;
+        writeFileSync(join(current, "server.pid"), String(process.pid));
+        terminal.write("yes\n");
+      } },
+    });
+    try {
+      const exit = await child.exited;
+      expect(exit, out).toBe(0);
+      expect(requests).toEqual(["devswha.herdr-web-ui account_status", "devswha.herdr-web-ui revoke_all", "devswha.herdr-web-ui pc_proof"]);
+      expect(http).toEqual([]);
+    } finally { child.terminal?.close(); }
+  } finally {
+    await other.stop(true);
+    for (const socket of sockets) socket.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 8_000);
+
 describe("the devices status lists apart", () => {
   const GROUPS = { unlinked: [{ id: "6a1f0c9e2b7d4a10", label: "Old phone" }], own_word: [{ id: "0d4c1b7a9e2f3c58", label: "Tab\u001b]0;let\u0007let" }, { id: "1e5d2c8b0a3f4d69", label: "Laptop" }] };
   /** An Ovis on a port of its own whose health answer is `answer` for each request, by the request's authorization. */
@@ -1591,7 +1674,7 @@ describe("the devices status lists apart", () => {
       expect(result.exitCode, result.err).toBe(0);
       expect(result.out.split("\n")).toHaveLength(2);
       const said = JSON.parse(result.out) as Record<string, unknown>;
-      expect({ ...said, version: typeof said["version"] }).toEqual({
+      expect<Record<string, unknown>>({ ...said, version: typeof said["version"] }).toEqual({
         version: "string", running: true, server_id: serverId, relay: { on: true, connected: false, phase: "connecting" },
         account: null, account_known: true, waiting_for_add: true, problem: null,
       });
@@ -1601,7 +1684,7 @@ describe("the devices status lists apart", () => {
     const down = await run("status", { HOST: "127.0.0.1", PORT: "1", OVIS_STATE_DIR: join(scratch, "app-state") }, { args: ["--json"] });
     expect(down.exitCode).toBe(0);
     const said = JSON.parse(down.out) as Record<string, unknown>;
-    expect({ ...said, version: typeof said["version"] }).toEqual({ version: "string", running: false, server_id: null, relay: null, account: null, account_known: false, waiting_for_add: null, problem: null });
+    expect<Record<string, unknown>>({ ...said, version: typeof said["version"] }).toEqual({ version: "string", running: false, server_id: null, relay: null, account: null, account_known: false, waiting_for_add: null, problem: null });
   });
 
   it("--json says of a PC that cannot read its account state what it cannot read, and nothing else of its account", async () => {
@@ -2646,7 +2729,7 @@ describe("pair relay offer", () => {
     const offer = decodeOffer(printedUrl!);
     expect(offer?.code).toBe("123456");
     const printedCode = /Pairing code: (\d{3}) (\d{3})/.exec(result.out);
-    expect(printedCode?.[1] + printedCode?.[2]).toBe(offer?.code);
+    expect<string | undefined>((printedCode?.[1] as string) + (printedCode?.[2] as string)).toBe(offer?.code);
     expect(result.out.slice(result.out.indexOf(printedUrl!) + printedUrl!.length)).toContain("█");
     expect(result.offerRequests).toBe(1);
   });

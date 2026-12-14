@@ -5,7 +5,7 @@
  */
 import { cmdQuote, plainPosixShell, powershellNativeArgs, shellCommandLine } from "../platform/shell-quote.ts";
 import { PAINT_END } from "./attach-session.ts";
-import { HcError } from "../../../packages/hc/connection.ts";
+import { HcError, HcReplyError } from "../../../packages/hc/connection.ts";
 import { isRecord } from "../../../packages/hc/record.ts";
 import { onOtherMachine } from "../../../packages/hc/snapshot.ts";
 import type { HcEvent } from "../../../packages/hc/core-model.ts";
@@ -17,6 +17,13 @@ import type { PaneInfo } from "../../../packages/protocol/runtime-api.ts";
  * terminal's first `terminal.run`, so a move that cannot finish finds and ends exactly those.
  */
 export const MOVE_LABEL = "ovis.move";
+
+/**
+ * Whether a failed hc request leaves what it asked hc to type unknown: the line ended or the request timed out here
+ * after it was sent (hc's pending call is dropped, not cancelled). hc's own answer (HcReplyError), its cancel included,
+ * and a cancel before sending are known.
+ */
+export const lostAtHc = (error: unknown): boolean => error instanceof HcError && !(error instanceof HcReplyError) && error.kind !== "cancelled";
 export const moveLabel = (params: Record<string, unknown>): Record<string, string> => typeof params["move"] === "string" && params["move"] !== "" ? { [MOVE_LABEL]: params["move"] } : {};
 /** A new workspace's or tab's name asked for; an empty one is none. */
 export const shellName = (params: Record<string, unknown>): string | undefined => typeof params["label"] === "string" && params["label"] ? params["label"] : undefined;
@@ -27,6 +34,15 @@ export const envOf = (params: Record<string, unknown>): Record<string, string> |
 
 /** An agent whose command is not its kind, as the Herdr app runs it (herdr-app defaults/programs.json): the Cursor IDE is `cursor`. */
 export const AGENT_COMMANDS: Readonly<Record<string, string>> = { cursor: "cursor-agent", kiro: "kiro-cli" };
+
+/**
+ * Whether a program's words (its name and first arguments, each split at `/`) name the agent `kind`: its command whole,
+ * or a build or script named for it (`codex-x86_64-…`, `claude.exe`, `node …/claude-code/cli.js`).
+ */
+export const namesAgent = (words: readonly string[], kind: string): boolean => {
+  const command = AGENT_COMMANDS[kind] ?? kind;
+  return words.some((part) => part === command || part.startsWith(`${command}-`) || part.startsWith(`${command}.`));
+};
 
 /**
  * A shell the start line is typed into, as hc reports a terminal started with no program

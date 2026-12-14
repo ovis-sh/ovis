@@ -5,6 +5,7 @@ import { chromePath } from "./chrome-path.ts";
 import { shownRows } from "./shown-rows.ts";
 import { KEY_BAR_FULL_ITEMS } from "../apps/web/src/lib/keyBar.ts";
 import { ptyFrameText } from "./pty-frame-text.ts";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 
 export async function checkTerminalInput(browser: Browser, origin: string, pane: string, otherPane: string): Promise<void> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -769,7 +770,7 @@ async function checkCanonicalSubmit(browser: Browser): Promise<void> {
     const timer = setTimeout(() => settle(new Error(`${what}: not within ${ms} ms`)), ms);
     check();
   });
-  const servers = { attached: createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "attached") }), mirror: createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "mirror"), terminalAttach: false }) };
+  const servers = { attached: createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "attached") }), mirror: createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "mirror"), terminalAttach: false }) };
   const owned: string[] = [];
   const text = "check canonical commit 한글\tcolumn\nsecond line ✓ 🙂";
   const lines = text.replace(/\n/g, "\r");
@@ -938,6 +939,7 @@ async function checkKeyBarWhileLineComposes(browser: Browser, origin: string, pa
 
 
 if (import.meta.main) {
+  await ensureBuiltClient("terminal-input-regression");
   await import("./test-herdr.ts");
   const { createServer } = await import("../apps/host/index.ts");
   const { workspaceCreate, workspaceClose } = await import("../apps/host/herdr/client.ts");
@@ -947,7 +949,7 @@ if (import.meta.main) {
   const { join } = await import("node:path");
   const root = mkdtempSync(join(tmpdir(), "herdr-input-qa-"));
   const owned: string[] = [];
-  const server = createServer({ port: 0, stateDir: root, token: "" });
+  const server = createServer({ distDir: runClientDir(), port: 0, stateDir: root, token: "" });
   const browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
   try {
     const panes: string[] = [];

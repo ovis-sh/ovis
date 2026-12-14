@@ -77,7 +77,7 @@ it("refuses a Portal visitor that drives this PC: moving its runtime is the owne
   try {
     const visitor = { "x-portal-proof": "proof", "x-portal-user": "visitor", "x-portal-auth": "credential", "x-herdr-update": "1" };
     expect(await send("/api/runtime/move", "GET", visitor)).toEqual([403, "forbidden"]);
-    for (const path of ["/api/runtime/move", "/api/runtime/move/stop", "/api/runtime/move/stop-all", "/api/runtime/move/install", "/api/runtime/move/end-previous"]) {
+    for (const path of ["/api/runtime/move", "/api/runtime/move/stop", "/api/runtime/move/stop-all", "/api/runtime/move/install", "/api/runtime/move/end-previous", "/api/runtime/move/reopen"]) {
       expect([path, ...await send(path, "POST", visitor, {})]).toEqual([path, 403, "forbidden"]);
     }
   } finally { vouches.mockRestore(); roleFor.mockRestore(); }

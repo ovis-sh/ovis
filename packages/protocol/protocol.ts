@@ -7,8 +7,7 @@ export type { PcLinks } from "./pc-links.ts";
  * The runtime's wire types (panes, tabs, workspaces, agents, the session snapshot)
  * are Ovis's own, in ./runtime-api.ts, and re-exported below. Legacy herdr's are
  * generated from its schema into apps/host/herdr/legacy/herdr-api.generated.ts and
- * held equal to them there, so a herdr upgrade that changes one shows up as a failing
- * check instead of types that quietly disagree with the server.
+ * checked against them there, apart from the optional selection nonce Ovis adds to agent sessions.
  *
  * HTTP responses and successful WebSocket handshakes carry X-Request-Id, a fresh
  * server UUID. A client's optional X-Request-Id (1-64 ASCII letters, digits, dot,
@@ -103,7 +102,7 @@ export type HerdrPane = PaneInfo & {
   core_status_time?: CoreStatusTime;
   /** Latest verified Copilot UI activity sample, for badges only. */
   copilot_processing?: boolean;
-  background_tasks?: number; background_wait?: true; turn_failed?: true; plan?: PlanSummary; context?: PaneContext;
+  background_tasks?: number; background_wait?: true | undefined; turn_failed?: true; plan?: PlanSummary; context?: PaneContext;
   parent_pane_id?: string;
   own_tab?: true;
   agent_kind?: string;
@@ -133,7 +132,7 @@ export type SessionSnapshot = Omit<HerdrSnapshot, "panes" | "workspaces"> & {
   workspaces: HerdrWorkspace[];
   logout_warning?: LogoutWarning;
   /** Random per bridge start and observed herdr socket/marker replacement, independently per PC. */
-  finish_epoch?: string;
+  finish_epoch?: string | undefined;
   /**
    * An opaque digest of the herdr this snapshot was read from (apps/host/panes/finishes.ts): the same across
    * server restarts, new once herdr itself is replaced and gives its pane IDs out again. Absent when
@@ -198,7 +197,7 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  *                                          the server's first look for hc has ended), herdr_runtime?: HerdrRuntimeFacts (a driving owner
  *                                          only: which runtime this server serves and what Settings may switch it to),
  *                                          account_devices?: { unlinked: { id, label }[], own_word: { id, label }[] } (a driving
- *                                          owner only: docs/account.md, "How a device joined") } (boot_id: this server
+ *                                          owner only) } (boot_id: this server
  *                                          lifetime's id, the supervisor's when managed; older servers sent null unmanaged)
  *  GET    /api/session                   -> { snapshot: SessionSnapshot }
  *  POST   /api/runtime                   -> 202 { accepted: true }; body { runtime: "herdr" | "herdr-core" }, X-Herdr-Update: 1,
@@ -242,20 +241,23 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  *         offer carries that one); with x-ovis-no-account-only: 1, a code of its own made only
  *         while the PC is in no account (409 in_account otherwise) and an account is named for it (409
  *         no_account_named otherwise: RelayStatus.account_named), ended when the PC joins one; a device that
- *         pairs with that code through the relay waits to link (docs/account.md, "Who may admit a device"):
+ *         pairs with that code through the relay waits to link (docs/relay.md, "Who gets in"):
  *         403 link_required for all but its account status and its link, gone after 30 s; 409 relay_off
  *         while off, relay_offline in error. With x-ovis-expect-account: <account id> (on POST /api/relay/code
  *         too), such a code made for that account, whose waiting devices are taken into it alone, answered
  *         with AccountPairing beside the fields above; the offer carries the code pending for the same account,
- *         else one of its own; 400 invalid_account, 409 in_account (docs/account.md, "A code made for an account").
+ *         else one of its own; 400 invalid_account, 409 in_account (docs/relay.md, "Who gets in").
  *         Either kind of code is made only with an account service (409 account_service_off), its offer carries
- *         `admission: 1`, and a link while it lives needs the account's admission (docs/account.md, "The account's word")
+ *         `admission: 1`, and a link while it lives needs the account's admission (docs/relay.md, "Who gets in")
  *  POST   /api/relay/offer/keep          -> AccountPairingState; JSON { id }: such a code read by its pairing.id;
  *         400 invalid_body without one
  *  POST   /api/relay/link                -> { url, window_id }; a pairing link without a code, for pairing by comparing
  *         digits (docs/relay.md); 409 relay_off while off
  *  POST   /api/relay/link/close          -> { ok: true }; ends the current window and declines its comparisons.
- *         With `x-ovis-window: <window_id>`, a stale close does nothing. From this PC only (403 through the relay).
+ *         `x-ovis-pairing-window: <window_id>` closes only that window. A stale ID does nothing.
+ *         `x-ovis-pairing-window: current` explicitly stops waiting. Both take precedence over the legacy
+ *         `x-ovis-window` ID, which the desktop app overwrites with its launch secret. With neither header,
+ *         the current window closes. From this PC only (403 through the relay).
  *         500 internal_error when the saved window could not be cleared (closed until a restart)
  *  POST   /api/relay/pairing             -> { ok: true }; JSON { id, decision: "approve" | "decline" } for a phone
  *         waiting with the same digits (`relay-pairings` on /api/machines/events); 400 invalid_relay_pairing,

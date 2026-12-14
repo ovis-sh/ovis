@@ -4,7 +4,6 @@ import { jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.
 import { errorResponse } from "../herdr/worded-errors.ts";
 import type { ServerContext } from "../routes/dispatch.ts";
 import { RELAY_CONTROLS } from "../routes/dispatch-routes.ts";
-import { accountLabel } from "../../../packages/protocol/account-asker.ts";
 import { updateRequestAllowed } from "../services/updates/update-api.ts";
 import { joinVerdict } from "./join-verdict.ts";
 import { ACCOUNT_ID, AccountServiceOffError, NoAccountNamedError, ResetRegistryUnavailableError } from "./service.ts";
@@ -58,17 +57,14 @@ export async function handleRelayRequest(request: Request, pathname: string, con
     if (approvalScope() === null) return accountRequired();
     const body = await readJsonObject(request);
     if (body instanceof Response) return body;
-    const pc = typeof body.proven_server_id === "string" && /^[0-9a-f]{32}$/.test(body.proven_server_id)
-      && typeof body.pc_label === "string" && body.pc_label && body.pc_label === accountLabel(body.pc_label)
-      ? { id: body.proven_server_id, label: body.pc_label } : undefined;
     if (typeof body.id !== "string" || (body.decision !== "approve" && body.decision !== "decline")
-      || (body.decision === "approve" && !(typeof body.digits === "string" && /^[0-9]{6}$/.test(body.digits) || body.digits === undefined && pc !== undefined))) {
+      || (body.decision === "approve" && !(typeof body.digits === "string" && /^[0-9]{6}$/.test(body.digits)))) {
       return fail("invalid_relay_pairing", "Send the pairing's id, a decision of approve or decline, and the digits the new device shows.", 400);
     }
     // asked again after the body was read: the right is the one held in the turn that decides
     const scope = approvalScope();
     if (scope === null) return accountRequired();
-    const outcome = service.approvals.decideRemote(body.id, body.decision === "approve", typeof body.digits === "string" ? body.digits : "", peer.device, pc, scope);
+    const outcome = service.approvals.decideRemote(body.id, body.decision === "approve", typeof body.digits === "string" ? body.digits : "", peer.device, scope);
     if (outcome.outcome !== "decided") {
       return outcome.outcome === "gone"
         ? fail("relay_pairing_gone", "That device is no longer waiting: it left, was decided, or its time ran out.", 404)
@@ -80,8 +76,8 @@ export async function handleRelayRequest(request: Request, pathname: string, con
   if (!updateRequestAllowed(request)) return fail("invalid_relay_request", "Use the relay controls from this app.", 403);
   // A relayed session would hold the relay it runs on; Portal visitors are refused in dispatch.ts (owner_only).
   if (context.peer.kind === "relay") return fail("local_required", "Control the relay from a direct connection to this PC.", 403);
-  // the account this PC is to join, named by the call that makes the code (docs/account.md, "A code made for an
-  // account"): a device that pairs with it is taken into that account alone. A header, as the two below
+  // the account this PC is to join, named by the call that makes the code (docs/relay.md, "Who gets
+  // in"): a device that pairs with it is taken into that account alone. A header, as the two below
   const account = pathname === "/api/relay/offer" || pathname === "/api/relay/code" ? request.headers.get("x-ovis-expect-account") : null;
   const invalidAccount = () => fail("invalid_account", "x-ovis-expect-account names no account id.", 400);
   try {
@@ -156,11 +152,13 @@ export async function handleRelayRequest(request: Request, pathname: string, con
         // a query string is refused for every relay control (updateRequestAllowed), so the flag travels as a header,
         // which another site cannot set without a preflight the PC never answers
         return reply(service.pairingLink({ localOnly: request.headers.get("x-ovis-local-only") === "1" }));
-      case RELAY_CONTROLS.close:
+      case RELAY_CONTROLS.close: {
         setRequestRoute("/api/relay/link/close");
-        // Automatic cleanup may name its own window. A stale close has no effect.
-        if (!service.approvals.closeWindow(request.headers.get("x-ovis-window") ?? undefined)) return fail("internal_error", "The pairing window is closed, but its saved state could not be cleared.", 500);
+        const target = request.headers.get("x-ovis-pairing-window");
+        const windowId = target === "current" ? undefined : target ?? request.headers.get("x-ovis-window") ?? undefined;
+        if (!service.approvals.closeWindow(windowId)) return fail("internal_error", "The pairing window is closed, but its saved state could not be cleared.", 500);
         return reply({ ok: true });
+      }
       case RELAY_CONTROLS.pairing: {
         setRequestRoute("/api/relay/pairing");
         const body = await readJsonObject(request);

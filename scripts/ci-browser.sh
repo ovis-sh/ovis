@@ -78,6 +78,7 @@ run_script scripts/core-kept-grid-demo-regression.ts
 run_script scripts/terminal-tap-click-demo-regression.ts
 run_script scripts/terminal-images-demo-regression.ts
 run_script scripts/terminal-ghostty-demo-regression.ts
+run_script scripts/terminal-webgl2-frame-demo-regression.ts
 run_script scripts/tab-switch-keeps-scroll-demo-regression.ts
 run_script scripts/terminal-selection-cell-bg-regression.ts
 run_script scripts/terminal-sync-output-regression.ts
@@ -179,6 +180,7 @@ run_script scripts/touch-long-press-demo-regression.ts
 run_script scripts/render-crash-demo-regression.ts
 run_script scripts/recent-folders-regression.ts
 run_script scripts/unconfirmed-pc-notice-regression.ts
+run_script scripts/notice-prompt-geometry-regression.ts
 run_script scripts/my-pcs-row-layout-regression.ts
 run_script scripts/relay-second-device-join-regression.ts
 run_script scripts/relay-new-pc-press-regression.ts

@@ -1,13 +1,23 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type { PaneDirection, PaneMoved } from "../../../../packages/protocol/protocol.ts";
-import { ApiError, routeMissing } from "./api.ts";
+import { ApiError, routeMissing } from "@ovis/sdk/host";
 import type { Translate } from "./i18n.ts";
 
 export function useLayoutNotice() {
   const [layoutNotice, setLayoutNotice] = useState<string | null>(null);
   useEffect(() => {
     if (!layoutNotice) return;
-    const timer = window.setTimeout(() => setLayoutNotice(null), 6000);
+    let timer = 0;
+    const schedule = (): void => {
+      timer = window.setTimeout(() => {
+        if (typeof document !== "undefined" && document.querySelector('.pane-notice[data-notice-folded="true"]') !== null) {
+          schedule();
+          return;
+        }
+        setLayoutNotice(null);
+      }, 6000);
+    };
+    schedule();
     return () => window.clearTimeout(timer);
   }, [layoutNotice]);
   return { layoutNotice, setLayoutNotice };
@@ -16,8 +26,9 @@ export function useLayoutNotice() {
 export function useLayoutRefused(setLayoutNotice: Dispatch<SetStateAction<string | null>>, t: Translate) {
   const layoutRefused = useCallback((what: string, err: unknown): void => {
     if (routeMissing(err)) setLayoutNotice(t("This PC's bridge does not offer this yet"));
+    else if (err instanceof ApiError && err.status === 409) setLayoutNotice(err.detail);
     else console.warn(what, err);
-  }, [t]);
+  }, [setLayoutNotice, t]);
   return layoutRefused;
 }
 

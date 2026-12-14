@@ -3,11 +3,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PanePromptResponse } from "../../../packages/protocol/protocol.ts";
 import * as client from "../herdr/client.ts";
-import * as conversation from "../panes/conversation.ts";
+import * as transcriptPaths from "../panes/transcript-paths.ts";
 import { createSubmitText } from "./composer.ts";
 import { handlePromptRequest } from "../panes/prompt.ts";
 import { commandInvocations, commandOutcome, CommandReservations, type CommandSend } from "../panes/outcome.ts";
-import { paneCommands } from "../panes/commands.ts";
+import { paneCommands } from "../panes/command-catalog.ts";
 import { registry } from "../dialogs/registry.ts";
 import { findLastIndex } from "../dialogs/shared.ts";
 
@@ -53,9 +53,9 @@ function hermesPane(paneId: string, first: Read = recorded.sends[0]!.sent) {
     ...pane(), text: format === "ansi" ? shown.colors ?? shown.screen : shown.screen, source, format, truncated: false,
   }));
   const delivered = spyOn(client, "agentPrompt").mockResolvedValue();
-  spyOn(conversation, "paneProcessRoots").mockResolvedValue({ omo: null, environ: null, pid: null, cwd: null });
-  spyOn(conversation, "paneTranscript").mockRejectedValue(new Error("fixture: no native binding"));
-  spyOn(conversation, "readCommandTranscript").mockResolvedValue(null);
+  spyOn(transcriptPaths, "paneProcessRoots").mockResolvedValue({ omo: null, environ: null, pid: null, cwd: null });
+  spyOn(transcriptPaths, "paneTranscript").mockRejectedValue(new Error("fixture: no native binding"));
+  spyOn(transcriptPaths, "readCommandTranscript").mockResolvedValue(null);
   const submit = createSubmitText({
     options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => true,
     SUBMIT_DEADLINE_MS: 5000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
@@ -104,10 +104,12 @@ it("does not resolve a later /status from the earlier block when nothing new pri
   expect(silent.at(-1)).not.toHaveProperty("result_text");
 });
 
-it("owns a fresh pane's first /status, read while Hermes redrew its input area for a terminal that attached (F3 r2 D1)", async () => {
+it("withholds /status during an attach redraw and owns each result after the frame returns (F3 r2 D1)", async () => {
   const pane = hermesPane("hermes-first-redraw", redrawn.sends[0]!.sent);
   expect(redrawn.sends[0]!.sent.screen.trimEnd().split("\n").at(-1)).toStartWith("❯ ");
-  for (const [index, { sent, after }] of redrawn.sends.entries()) {
+  await expect(pane.send()).rejects.toMatchObject({ code: "input_draft" });
+  expect(pane.delivered).not.toHaveBeenCalled();
+  for (const [index, { sent, after }] of redrawn.sends.slice(1).entries()) {
     pane.show(sent);
     await pane.send();
     pane.show(after);

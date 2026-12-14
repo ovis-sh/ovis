@@ -7,6 +7,7 @@ import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 import { agentPickerOwnsScreen, parseFallbackPrompt } from "../dialogs/fallback.ts";
 import { handlePromptRequest } from "./prompt.ts";
 import * as recordCards from "./record-cards.ts";
+import * as agy from "./agy-selection.ts";
 
 // `front`: the pane's foreground process when it is the terminal's first program (pid 4100, its own group's leader)
 // `automatic`: per key or text write, whether it was asked as automatic input (no person's draft for herdr-core)
@@ -41,7 +42,9 @@ async function withPane(agent: string, status: string, screen: string, run: (pan
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, resolve); });
   const previous = process.env["HERDR_SOCKET"];
   process.env["HERDR_SOCKET"] = path;
+  const owner = agent === "agy" ? spyOn(agy, "agySelection").mockResolvedValue("first") : undefined;
   try { await run(pane); } finally {
+    owner?.mockRestore();
     if (previous === undefined) delete process.env["HERDR_SOCKET"];
     else process.env["HERDR_SOCKET"] = previous;
     for (const socket of sockets) socket.destroy();
@@ -55,9 +58,9 @@ async function card(): Promise<InteractivePrompt | null> {
   return ((await (await handlePromptRequest(new Request(url), url, {}))!.json()) as { prompt: InteractivePrompt | null }).prompt;
 }
 
-async function answer(promptId: string, choice: { option_index: number } | { custom_text: string }, signal?: AbortSignal, beforeKey?: () => Promise<void>): Promise<{ status: number; code?: string }> {
+async function answer(promptId: string, choice: { option_index: number } | { custom_text: string }, signal?: AbortSignal, beforeKey?: () => Promise<void>): Promise<{ status: number; code?: string | undefined }> {
   const url = new URL("http://127.0.0.1/api/pane/prompt/answer");
-  const response = (await handlePromptRequest(new Request(url, { method: "POST", signal, body: JSON.stringify({ pane_id: "p_1", prompt_id: promptId, ...choice }) }), url, { beforeKey }))!;
+  const response = (await handlePromptRequest(new Request(url, { method: "POST", signal: signal ?? null, body: JSON.stringify({ pane_id: "p_1", prompt_id: promptId, ...choice }) }), url, { beforeKey }))!;
   const body = await response.json() as { error?: { code: string } };
   return { status: response.status, code: body.error?.code };
 }

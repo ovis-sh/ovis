@@ -23,8 +23,10 @@ function lapsing(): { options: PromptRequestOptions; lapse: () => void; clock: T
 }
 import { omoAskOf } from "../agents/omo/omo-questions.ts";
 import { ANSI_RE, type OmoAsk, parsedByPublicPrompt } from "../dialogs/shared.ts";
-import * as conversation from "./conversation.ts";
+import * as transcriptPaths from "./transcript-paths.ts";
+import * as agy from "./agy-selection.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "../agents/common/conversation-shared.ts";
+import { typingLeases } from "../terminal/typing-lease.ts";
 
 // The card moves between a form's questions without answering, as the agent's own keys do: OmO's
 // Tab and Shift+Tab, Codex's ←/→, Hermes's Tab and Shift+Tab.
@@ -238,7 +240,7 @@ async function withPane(agent: string, screen: string, run: (pane: Pane) => Prom
     pane.ompCall("initial");
   }
   // Session authorization is not under test; the real reader still consumes each call record.
-  const resolveTranscript = agent === "omp" ? spyOn(conversation, "ompTranscriptPath").mockResolvedValue({ path: transcript, blobs: null }) : null;
+  const resolveTranscript = agent === "omp" ? spyOn(transcriptPaths, "ompTranscriptPath").mockResolvedValue({ path: transcript, blobs: null }) : null;
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -270,7 +272,9 @@ async function withPane(agent: string, screen: string, run: (pane: Pane) => Prom
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, resolve); });
   const previous = process.env["HERDR_SOCKET"];
   process.env["HERDR_SOCKET"] = path;
+  const owner = agent === "agy" ? spyOn(agy, "agySelection").mockResolvedValue("first") : undefined;
   try { await run(pane); } finally {
+    owner?.mockRestore();
     resolveTranscript?.mockRestore();
     if (previous === undefined) delete process.env["HERDR_SOCKET"];
     else process.env["HERDR_SOCKET"] = previous;
@@ -336,7 +340,7 @@ async function card(): Promise<InteractivePrompt> {
   return prompt!;
 }
 
-async function move(promptId: string, action: Omit<PromptAnswer, "pane_id" | "prompt_id">, options: PromptRequestOptions = {}): Promise<{ status: number; code?: string }> {
+async function move(promptId: string, action: Omit<PromptAnswer, "pane_id" | "prompt_id">, options: PromptRequestOptions = {}): Promise<{ status: number; code?: string | undefined }> {
   const url = new URL("http://127.0.0.1/api/pane/prompt/answer");
   const response = (await handlePromptRequest(new Request(url, { method: "POST", body: JSON.stringify({ pane_id: "p_1", prompt_id: promptId, ...action }) }), url, options))!;
   const body = await response.json() as { error?: { code: string } };
@@ -492,6 +496,31 @@ describe("the answer route moves between questions, one key at a time, each seen
     });
   });
 
+  test("omp: Next takes no Tab once the person moved the form to another question while it waited for a typing lease's holder (r4 H1)", async () => {
+    await withPane("omp", omp(0), async pane => {
+      follows(pane, omp, 4, "tab", "shift+tab");
+      typingLeases.fresh("p_1");
+      const prompt = await card();
+      const revoked = Promise.withResolvers<number>();
+      let seq = 0;
+      typingLeases.request("p_1", "holder", (frame) => {
+        if (frame.type === "lease-grant") seq = frame.seq;
+        if (frame.type === "lease-revoke") revoked.resolve(frame.seq);
+      });
+      try {
+        const moving = move(prompt.id, { step_next: true });
+        await revoked.promise;
+        // the same form, on its next question, before the holder gives the lease back
+        pane.screen = omp(1);
+        typingLeases.ack("p_1", "holder", seq);
+        expect((await moving).status).not.toBe(200);
+        expect(pane.sent).toEqual([]);
+      } finally {
+        typingLeases.release("p_1", "holder", seq);
+      }
+    });
+  });
+
   test("omp: the review draws no question of the call, so neither it nor a move onto it is offered", async () => {
     await withPane("omp", omp(2), async pane => {
       const last = await card();
@@ -548,7 +577,7 @@ describe("the answer route moves between questions, one key at a time, each seen
   test.each([["busy herdr", () => new Error("busy")], ["unreadable /proc", () => new ConversationUnavailable("no_session_path")]] as const)("omp: a session lookup that fails for a moment (%s) keeps the card's id, and its tap", async (_, failure) => {
     await withPane("omp", omp(0), async pane => {
       const bound = await card();
-      const lookup = conversation.ompTranscriptPath as unknown as { mockRejectedValueOnce: (error: Error) => void };
+      const lookup = transcriptPaths.ompTranscriptPath as unknown as { mockRejectedValueOnce: (error: Error) => void };
       lookup.mockRejectedValueOnce(failure());
       expect((await card()).id).toBe(bound.id);
       // the read whose lookup failed authorizes no key
@@ -564,14 +593,14 @@ describe("the answer route moves between questions, one key at a time, each seen
   test("omp: a prompt watch's failing session lookups use up none of the card's, so an answer while the lookups fail still sends no key", async () => {
     await withPane("omp", omp(0), async pane => {
       const bound = await card();
-      const lookup = conversation.ompTranscriptPath as unknown as { mockRejectedValueOnce: (error: Error) => void };
+      const lookup = transcriptPaths.ompTranscriptPath as unknown as { mockRejectedValueOnce: (error: Error) => void };
       const watch = watchReader();
       for (let read = 0; read < 3; read++) {
         lookup.mockRejectedValueOnce(new Error("busy"));
         await watch();
       }
       // the lookups still fail when the card is answered: the tap reads the call it was bound to as unproved
-      (conversation.ompTranscriptPath as unknown as { mockRejectedValue: (error: Error) => void }).mockRejectedValue(new Error("busy"));
+      (transcriptPaths.ompTranscriptPath as unknown as { mockRejectedValue: (error: Error) => void }).mockRejectedValue(new Error("busy"));
       expect(await move(bound.id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
       expect(pane.sent).toEqual([]);
     });
@@ -591,7 +620,7 @@ describe("the answer route moves between questions, one key at a time, each seen
         const root = mkdtempSync(join(tmpdir(), "question-steps-form-"));
         const path = join(root, "session.jsonl");
         writeFileSync(path, JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "form-call", name: "ask", arguments: args ?? { html } }] } }) + "\n");
-        const lookup = conversation.ompTranscriptPath as unknown as LookupSpy;
+        const lookup = transcriptPaths.ompTranscriptPath as unknown as LookupSpy;
         lookup.mockResolvedValue({ path, blobs: null });
         try { await run(pane, lookup, path); } finally { rmSync(root, { recursive: true, force: true }); }
       });
@@ -606,6 +635,30 @@ describe("the answer route moves between questions, one key at a time, each seen
         };
         expect(await move((await card()).id, { option_index: 1 })).toEqual({ status: 200, code: undefined });
         expect(pane.sent).toEqual(["down", "enter"]);
+      });
+    });
+
+    test("aims its keys from the form as it stands once a typing lease's holder let them go: the person moved the cursor meanwhile, and option 0 is still the one picked (r3 #5, r4b)", async () => {
+      await withForm(async pane => {
+        const onRedis = formScreen.replace("❯ ◉ SQLite", "  ◉ SQLite").replace("  ○ Redis", "❯ ○ Redis");
+        pane.onSent = key => {
+          if (key === "up") pane.screen = formScreen;
+          if (key === "enter") pane.screen = readFileSync(new URL("../fixtures/omp-form-19.1.0-checkbox-100.txt", import.meta.url), "utf8");
+        };
+        const revoked = Promise.withResolvers<number>();
+        typingLeases.request("p_1", "holder", (frame) => { if (frame.type === "lease-revoke") revoked.resolve(frame.seq); });
+        try {
+          const answering = move((await card()).id, { option_index: 0 });
+          const seq = await revoked.promise;
+          // still the same open asking, the cursor now on another option
+          pane.screen = onRedis;
+          typingLeases.ack("p_1", "holder", seq);
+          expect(await answering).toEqual({ status: 200, code: undefined });
+          // read after the ack: one up from Redis to SQLite, then Enter; never an Enter on Redis
+          expect(pane.sent).toEqual(["up", "enter"]);
+        } finally {
+          typingLeases.leave("holder");
+        }
       });
     });
 
@@ -1244,6 +1297,68 @@ describe("the answer route moves between questions, one key at a time, each seen
       expect(await move((await card()).id, { step_next: true, option_index: 0 })).toEqual({ status: 400, code: "invalid_answer" });
       expect(await move((await card()).id, { step_next: true })).toEqual({ status: 400, code: "invalid_answer" });
       expect(pane.sent).toEqual([]);
+    });
+  });
+
+  test("agy: an owner lookup that outlasts the answer deadline sends no key", async () => {
+    const screen = readFileSync(join(import.meta.dir, "../fixtures/agy-1.5.6-ask.txt"), "utf8");
+    await withPane("agy", screen, async pane => {
+      const prompt = await card();
+      const { options, lapse } = lapsing();
+      const beforeKey = async () => {
+        spyOn(agy, "agySelection").mockImplementationOnce(async () => { lapse(); return "first"; });
+      };
+      const result = await move(prompt.id, { option_index: 0 }, { ...options, beforeKey });
+      expect(pane.sent).toEqual([]);
+      expect(result).toEqual({ status: 409, code: "prompt_changed" });
+    });
+  });
+
+  test("agy: no viewer is granted the typing lease between a write-in's keys, so none can change the editor before its paste (r4 H1)", async () => {
+    const screen = (cursor: number, writeIn: string | null): string => {
+      const rows = ["(Recommended) Bun test", "Vitest", "Write-in..."].map((label, idx) => `${idx === cursor ? "▸ " : "  "}${idx + 1}. ${label}`);
+      return writeIn !== null
+        ? `Question\n${"─".repeat(40)}\n\nQuestion 1/2: Which test runner should we use?\n\n${rows.join("\n")}\n\n  Your answer:\n  > ${writeIn}\n\nenter Submit · esc Back\n`
+        : `Question\n${"─".repeat(40)}\n\nQuestion 1/2: Which test runner should we use?\n\n${rows.join("\n")}\n\n↑/↓ Navigate · → Next · ${cursor === 2 ? "enter Write-in" : "enter Submit"} · esc Skip\n`;
+    };
+    await withPane("agy", screen(0, null), async (pane) => {
+      let cursor = 0;
+      let writeIn: string | null = null;
+      pane.onSent = (key) => {
+        if (key === "down") cursor += 1;
+        else if (key === "enter" && cursor === 2 && writeIn === null) writeIn = "";
+        else if (key.startsWith("text:") && writeIn !== null) writeIn += key.slice(5);
+        else if (key === "enter" && writeIn !== null) writeIn = null;
+        pane.screen = screen(cursor, writeIn);
+      };
+      // an earlier test's lost reply may have left the pane uncertain: this one starts with a fresh attach of it
+      typingLeases.fresh("p_1");
+      // a viewer asks for the lease at the moment the paste goes to the gate, once Enter opened the editor
+      const told: string[] = [];
+      const admit = typingLeases.admit.bind(typingLeases);
+      const spy = spyOn(typingLeases, "admit").mockImplementation((paneId, writer) => {
+        if (writeIn === "" && told.length === 0) {
+          typingLeases.request(paneId, "viewer", (frame) => {
+            told.push(frame.type);
+            // a viewer that got it types into the editor, then gives it back
+            if (frame.type === "lease-revoke") {
+              writeIn = "x";
+              pane.screen = screen(cursor, writeIn);
+              typingLeases.ack(paneId, "viewer", frame.seq);
+            }
+          });
+        }
+        return admit(paneId, writer);
+      });
+      try {
+        const answer = await move((await card()).id, { custom_text: "deno" });
+        expect(told[0]).toBe("lease-end");
+        expect(answer).toEqual({ status: 200, code: undefined });
+        expect(pane.sent).toEqual(["down", "down", "enter", "text:deno", "enter"]);
+      } finally {
+        spy.mockRestore();
+        typingLeases.leave("viewer");
+      }
     });
   });
 

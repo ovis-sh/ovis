@@ -1,3 +1,4 @@
+import { createShellTestPage } from "./shell.fixture.ts";
 import { sweepLocks } from "./pcSweepLocks.fixture.ts";
 import { CHECK_PCS, recentStarts } from "./pcSweepBudget.ts";
 import { createPcSweep } from "./pcSweep.ts";
@@ -71,85 +72,6 @@ async function untilStored(holds: () => boolean): Promise<void> {
 }
 const drain = async (): Promise<void> => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); };
 
-export function createShellTestPage() {
-  const descriptors = new Map<string, PropertyDescriptor | undefined>();
-  let visibility: "visible" | "hidden" = "visible";
-  const page = new EventTarget();
-  // a tab past its launch: a front page stays on screen instead of opening the PC saved last (shell.tsx, launchPc)
-  const sessionStore = new Map<string, string>();
-  const accountStore = memoryAccountStore();
-    for (const key of ["window", "document", "navigator", "localStorage", "sessionStorage", "matchMedia", "addEventListener", "removeEventListener", "dispatchEvent", "setTimeout", "clearTimeout", "setInterval", "clearInterval"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    const timeouts = new Set<ReturnType<typeof setTimeout>>();
-    const intervals = new Set<ReturnType<typeof setInterval>>();
-    const realSetTimeout = globalThis.setTimeout;
-    const realClearTimeout = globalThis.clearTimeout;
-    const realSetInterval = globalThis.setInterval;
-    const realClearInterval = globalThis.clearInterval;
-    const pageSetTimeout = Object.assign((...args: Parameters<typeof setTimeout>): ReturnType<typeof setTimeout> => {
-      const [handler, timeout, ...rest] = args;
-      let id!: ReturnType<typeof setTimeout>;
-      const wrapped = typeof handler === "function" ? (...called: unknown[]) => { timeouts.delete(id); return (handler as (...a: unknown[]) => unknown)(...called); } : handler;
-      id = realSetTimeout(wrapped as Parameters<typeof setTimeout>[0], timeout, ...rest);
-      timeouts.add(id);
-      return id;
-    }, realSetTimeout) as unknown as typeof setTimeout;
-    const pageClearTimeout = ((id: Parameters<typeof clearTimeout>[0]) => {
-      if (id !== undefined) timeouts.delete(id as ReturnType<typeof setTimeout>);
-      realClearTimeout(id);
-    }) as typeof clearTimeout;
-    const pageSetInterval = ((...args: Parameters<typeof setInterval>): ReturnType<typeof setInterval> => {
-      const id = realSetInterval(...args);
-      intervals.add(id);
-      return id;
-    }) as typeof setInterval;
-    const pageClearInterval = ((id: Parameters<typeof clearInterval>[0]) => {
-      if (id !== undefined) intervals.delete(id as ReturnType<typeof setInterval>);
-      realClearInterval(id);
-    }) as typeof clearInterval;
-    // real timers armed by this simulated tab (waitForRead, armRefresh, pcSweep) go with the page at dispose,
-    // just as global listeners do, so they never fire into a later test's page or fake clock
-    Object.defineProperty(globalThis, "setTimeout", { configurable: true, writable: true, value: pageSetTimeout });
-    Object.defineProperty(globalThis, "clearTimeout", { configurable: true, writable: true, value: pageClearTimeout });
-    Object.defineProperty(globalThis, "setInterval", { configurable: true, writable: true, value: pageSetInterval });
-    Object.defineProperty(globalThis, "clearInterval", { configurable: true, writable: true, value: pageClearInterval });
-    const storage = (store: Map<string, string>) => ({ getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value); }, removeItem: (key: string) => { store.delete(key); }, key: (i: number) => [...store.keys()][i] ?? null, get length() { return store.size; }, clear: () => store.clear() });
-    const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks: sweepLocks(), languages: ["en"], userAgent: "Mozilla/5.0 (X11; Linux x86_64)", maxTouchPoints: 0 } });
-    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage(new Map()) });
-    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage(sessionStore) });
-    Object.defineProperty(globalThis, "matchMedia", { configurable: true, value: matchMedia });
-    // the page's window is its global, as in a browser: what the app listens for on globalThis (a sweep's pagehide, a
-    // transport's online) goes with the page at dispose, instead of hearing a later test file's events
-    const events = new EventTarget();
-    for (const key of ["addEventListener", "removeEventListener", "dispatchEvent"] as const) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: events[key].bind(events) });
-    Object.defineProperty(globalThis, "window", { configurable: true, value: {
-      location: { href: "https://app.ovis.sh/", search: "", hash: "", origin: "https://app.ovis.sh", pathname: "/" },
-      history: { state: { ovisRoute: { visited: true } }, replaceState(state: unknown) { Object.assign(this, { state }); } },
-      matchMedia, innerWidth: 1440,
-      // a browser window's own timers, the page's (cleared at dispose): a sidebar tree's deadlines read them there
-      setTimeout: pageSetTimeout, clearTimeout: pageClearTimeout,
-      addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events),
-    } });
-    Object.defineProperty(globalThis, "document", { configurable: true, value: {
-      cookie: "",
-      get visibilityState() { return visibility; },
-      documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } },
-      querySelector: () => null,
-      addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page),
-    } });
-  return { page, accountStore, sessionStore, setVisibility: (next: typeof visibility) => { visibility = next; }, dispose: () => {
-    for (const id of timeouts) realClearTimeout(id);
-    timeouts.clear();
-    for (const id of intervals) realClearInterval(id);
-    intervals.clear();
-    for (const [key, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    descriptors.clear();
-  } };
-}
-
 describe("the hosted shell's front page", () => {
   let browser: ReturnType<typeof createShellTestPage>;
   let rendered: ReactElement[];
@@ -186,7 +108,7 @@ describe("the hosted shell's front page", () => {
     return ids.map((server_id) => ({ server_id, server_public_key: "k", relay: AP, device_id: "paired", private_key: key.privateKey, public_spki: "fixture", label: "Phone" }));
   };
   // every saved PC answers its check, unless a test says which do not
-  const answering = (off: readonly string[] = []): RelayShellMount["checkPc"] => async (device) => off.includes(device.server_id) ? { kind: "offline", reason: "pc" } : { kind: "answered", route: "relay", relay: AP, rttMs: 20 };
+  const answering = (off: readonly string[] = []): NonNullable<RelayShellMount["checkPc"]> => async (device) => off.includes(device.server_id) ? { kind: "offline", reason: "pc" } : { kind: "answered", route: "relay", relay: AP, rttMs: 20 };
   // an account PC this device has no pairing for, by default one it may open by itself: confirmed, past its new window
   const accountRow = (over: Record<string, unknown> = {}) => {
     const pair = generateKeyPair();
@@ -210,7 +132,7 @@ describe("the hosted shell's front page", () => {
     setShellRoute({ handoff: await prepareHandoff(browser.accountStore, offer, { typed: true }) });
     await mountRelayShell(mountFor({
       entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]),
-      open: async (_offer, options = {}) => {
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
         challenges.push(options);
         await options.compare?.(challenges.length === 1 ? "123456" : "654321");
         throw new MuxProtocolError("auth_failed", "fixture declined");
@@ -280,7 +202,7 @@ describe("the hosted shell's front page", () => {
     let listener: ((notice: "pc_suite_off") => void) | undefined;
     await mountRelayShell(mountFor({
       entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
-      open: async (_offer, options = {}) => { listener = options.onSecurityNotice; throw new SecurityOfferChangedError("relay"); },
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; listener = options.onSecurityNotice; throw new SecurityOfferChangedError("relay"); },
     }));
     last().onPair();
     await until(() => last().state.kind === "offer-changed", "the open");
@@ -330,7 +252,7 @@ describe("the hosted shell's front page", () => {
       createRoot: () => { roots++; return { render(element: ReactElement) { rendered.push(element); }, unmount() {} }; },
       renderApp: () => { apps++; return { render() {}, unmount() {} }; },
       pendingPush: { get: async () => undefined, clear: async () => {} },
-      open: async (_offer, options = {}) => { fatal = options.onFatal; const transport = new Admitted(offer); opened.push(transport); return transport; },
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; fatal = options.onFatal; const transport = new Admitted(offer); opened.push(transport); return transport; },
     }));
     expect(last().accountProviders).toEqual(["github"]);
     const link = new URL(encodeOffer(offer, "https://app.ovis.sh"));
@@ -382,7 +304,7 @@ describe("the hosted shell's front page", () => {
     await mountRelayShell(mountFor({
       entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
       accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: async () => Response.json({ pcs: [] }),
-      open: async (_offer, options = {}) => { prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
     }));
     await until(() => last().state.kind === "confirm" && !("account" in last().state), "the signed-out confirm");
     await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
@@ -473,7 +395,7 @@ describe("the hosted shell's front page", () => {
       createRoot: () => ({ render(element: ReactElement) { rendered.push(element); if (shellProps(element).state.kind === "connecting") void accountStore.set("session", session); }, unmount() {} }),
       accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: async () => { accountRequests++; return Response.json({ pcs: [] }); },
       renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-      open: async (_offer, options = {}) => {
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
         prepared.push(options);
         devices.push({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" });
         return opened;
@@ -511,7 +433,7 @@ describe("the hosted shell's front page", () => {
       entryUrl, store, navigate() {}, shellVersion: "1.0.0", reload: async () => { reloads++; },
       accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: async () => { accountRequests++; return Response.json({ pcs: [] }); },
       renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-      open: async (_offer, options = {}) => {
+      open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
         prepared.push(options);
         if (devices.length === 0) await options.store!.update(offer.server_id, () => ({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" }));
         const opened = new Newer(offer); transports.push(opened); return opened;
@@ -581,7 +503,7 @@ describe("the hosted shell's front page", () => {
       await mountRelayShell(mountFor({
         entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
         accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: async (input, init) => { read.push(bearerOf(input, init)); return Response.json({ pcs: [] }); },
-        open: async (_offer, options = {}) => { prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
+        open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
       }));
       await until(() => variant() === "unlisted", "the confirm for the first account");
       await accountStore.set("session", sessionOf("b"));
@@ -666,7 +588,7 @@ describe("the hosted shell's front page", () => {
         accountStore, accountService: SERVICE, accountProviders: ["github"],
         accountFetch: async (input, init) => { if ((init?.method ?? (input instanceof Request ? input.method : "GET")) === "PUT") putPcs.push(bearerOf(input, init)); return Response.json({ pcs: [] }); },
         renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-        open: async (_offer, options = {}) => {
+        open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
           prepared.push(options);
           if (devices.length === 0) devices.push({ ...pc, device_id: "12".repeat(8), private_key: key.private_key, public_spki: key.public_spki, label: "Test phone" });
           const opened = new Admitted(pc); transports.push(opened); return opened;
@@ -699,7 +621,7 @@ describe("the hosted shell's front page", () => {
       await mountRelayShell(mountFor({
         entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
         accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: () => new Promise<Response>(() => {}),
-        open: async (_offer, options = {}) => { prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
+        open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
       }));
       await drain();
       expect(variant()).toBe("checking");
@@ -837,7 +759,7 @@ describe("the hosted shell's front page", () => {
             return Response.json({ pcs: [] });
           },
           renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-          open: async (_offer, options = {}) => {
+          open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
             prepared.push(options);
             if (devices.length === 0) await options.store!.update(offer.server_id, () => ({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" }));
             const opened = new Newer(offer); transports.push(opened); return opened;
@@ -911,7 +833,7 @@ describe("the hosted shell's front page", () => {
             return Response.json({ pcs: [] });
           },
           renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-          open: async (_offer, options = {}) => {
+          open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {};
             if (hang) { hangs++; return new Promise<RelayTransport>(() => {}); }
             prepared.push(options);
             if (devices.length === 0) await options.store!.update(offer.server_id, () => ({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" }));
@@ -1006,7 +928,7 @@ describe("the hosted shell's front page", () => {
       await mountRelayShell(mountFor({
         entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
         accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: async () => Response.json({ pcs: [] }),
-        open: async (_offer, options = {}) => { prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
+        open: async (_offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; prepared.push(options); throw new MuxProtocolError("auth_failed", "fixture declined"); },
       }));
       await drain();
       expect(variant()).toBe("checking");
@@ -1896,7 +1818,7 @@ describe("the hosted shell's front page", () => {
       const opened: RelayTransport[] = [];
       await mountRelayShell(mountFor({ entryUrl: `https://app.ovis.sh/s/${server_id}/`, store, shellVersion: "1.0.0", navigate() {},
         renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
-        open: async (offer, options = {}) => { fatal = options.onFatal; const transport = new Admitted(offer); opened.push(transport); return transport; } }));
+        open: async (offer, optionsGiven?: RelayTransportOptions) => { const options = optionsGiven ?? {}; fatal = options.onFatal; const transport = new Admitted(offer); opened.push(transport); return transport; } }));
       await until(() => apps === 1, "the app");
       // the transport signed in again after the PC ended the session, and that sign-in was refused
       fatal!(new MuxProtocolError("account_readd_required", "the PC left its account"));
@@ -2039,7 +1961,7 @@ describe("the hosted shell's front page", () => {
     });
 
     // the page a sign-in returns to (#code=…) opens the saved PC once its sign-in is read, as the launch it continues would
-    const returned = async (store: ShellDeviceStore, went: string[], listed: unknown[] = [], checkPc: RelayShellMount["checkPc"] = answering()): Promise<void> => {
+    const returned = async (store: ShellDeviceStore, went: string[], listed: unknown[] = [], checkPc: NonNullable<RelayShellMount["checkPc"]> = answering()): Promise<void> => {
       const accountStore = memoryAccountStore();
       const entryUrl = await signInReturnUrl(accountStore);
       let exchanged = 0;
@@ -2077,7 +1999,7 @@ describe("the hosted shell's front page", () => {
       const [saved] = await pcs(server_id);
       const store = deviceStore([{ ...saved!, server_public_key }]);
       const checking = Promise.withResolvers<void>();
-      const checkPc: RelayShellMount["checkPc"] = (device) => {
+      const checkPc: NonNullable<RelayShellMount["checkPc"]> = (device) => {
         asked.push(device.server_id);
         checking.resolve();
         return new Promise((resolve) => { answers.push(() => resolve({ kind: "answered", route: "relay", relay: AP, rttMs: 20 })); });
@@ -2563,7 +2485,7 @@ describe("the hosted shell's front page", () => {
       override async fetch() { return Response.json({ managed: false }); }
     }
     /** this PC's page with its app open, and the PCs saved beside it */
-    const opened = async (others: readonly string[], checkPc: RelayShellMount["checkPc"], { saved = (rows: RelayDevice[]) => rows, mount = {}, identity = keyFor() }: { saved?: (rows: RelayDevice[]) => RelayDevice[]; mount?: Partial<RelayShellMount>; identity?: ReturnType<typeof keyFor> } = {}) => {
+    const opened = async (others: readonly string[], checkPc: NonNullable<RelayShellMount["checkPc"]>, { saved = (rows: RelayDevice[]) => rows, mount = {}, identity = keyFor() }: { saved?: (rows: RelayDevice[]) => RelayDevice[]; mount?: Partial<RelayShellMount>; identity?: ReturnType<typeof keyFor> } = {}) => {
       const { server_id, server_public_key } = identity;
       const [mine, ...rest] = await pcs(server_id, ...others);
       const transport = new Admitted({ v: 1, server_id, server_public_key, relay: AP });

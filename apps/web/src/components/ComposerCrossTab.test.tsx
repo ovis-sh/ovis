@@ -216,7 +216,8 @@ it("lets no dictation write into a watch-only composer", async () => {
   const dictation = voiceModule.useDictation as unknown as { mock: { calls: [{ active?: boolean }][] } };
   await page.render(<Composer {...props} />);
   expect(dictation.mock.calls.at(-1)![0].active).toBe(false);
-  await page.render(<Composer {...props} role={undefined} />);
+  const { role: _observe, ...input } = props;
+  await page.render(<Composer {...input} />);
   expect(dictation.mock.calls.at(-1)![0].active).toBe(true);
 });
 
@@ -226,7 +227,8 @@ it("disables the quick replies in a watch-only view", async () => {
   const quick = [...page.container.querySelectorAll<HTMLButtonElement>('button[class="composer-quick-reply"]')];
   expect(quick.length).toBeGreaterThan(0);
   expect(quick.map((button) => button.disabled)).toEqual(quick.map(() => true));
-  await page.render(<Composer {...props} role={undefined} />);
+  const { role: _observe, ...input } = props;
+  await page.render(<Composer {...input} />);
   expect([...page.container.querySelectorAll<HTMLButtonElement>('button[class="composer-quick-reply"]')].map((button) => button.disabled)).toEqual(quick.map(() => false));
 });
 
@@ -236,7 +238,8 @@ it("locks what writes in a watch-only view, keeps the background tasks chip, and
   await page.render(<Composer {...props} />);
   const disabled = (name: string): boolean[] => [...page.container.querySelectorAll(`.${name}`)].map((node) => node.matches(":disabled"));
   expect({ text: disabled("composer-text"), attach: disabled("composer-attach"), stop: disabled("composer-stop"), chip: disabled("bg-tasks-toggle") }).toEqual({ text: [true], attach: [true], stop: [true], chip: [false] });
-  await page.render(<Composer {...props} role={undefined} />);
+  const { role: _observe, ...input } = props;
+  await page.render(<Composer {...input} />);
   expect({ text: disabled("composer-text"), attach: disabled("composer-attach"), stop: disabled("composer-stop"), chip: disabled("bg-tasks-toggle") }).toEqual({ text: [false], attach: [false], stop: [false], chip: [false] });
 });
 

@@ -1,4 +1,6 @@
+import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
+import { readFileSync } from "node:fs";
 import * as claudeStore from "../agents/claude/claude-store.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
 import * as codexAgent from "../agents/codex/codex.ts";
@@ -6,6 +8,7 @@ import * as herdr from "../herdr/client.ts";
 import * as prompt from "../panes/command-sends.ts";
 import * as processStart from "../platform/process-start.ts";
 import { connectionData } from "./connections.ts";
+import { claudeInputReady } from "./composer.ts";
 import { createPendingDelivery } from "./pending.ts";
 
 /**
@@ -14,7 +17,7 @@ import { createPendingDelivery } from "./pending.ts";
  * context object, so these cases tell apart the inputs it reads (the queue's hold and a waiting card, the lease, the
  * screen) and the keys it presses.
  */
-afterEach(() => { mock.restore(); });
+afterEach(() => { forgetAbsentClaudePanes([]); mock.restore(); });
 
 type Knobs = {
   agent: string; status: string; screen?: string; held?: boolean; card?: boolean; leaveOnPaste?: boolean; leaveBefore?: "text" | "keys";
@@ -44,8 +47,7 @@ function pane(knobs: Knobs) {
   };
   const now = { status: knobs.status, member: true, held: knobs.held ?? false, card: knobs.card ?? false };
   spyOn(processStart, "processStartedAtAsync").mockImplementation(async () => 1000);
-  // what the host would read of a real process with this PID: no Claude session record, no dialog, no Codex home of its own
-  spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(null);
+  spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue("session-a");
   spyOn(claudeStore, "claudeForegroundWaiting").mockResolvedValue(null);
   spyOn(codexAgent, "paneCodexHomePlaced").mockResolvedValue({ home: "/nonexistent", placed: false });
   spyOn(prompt, "noteSubmitted").mockImplementation(() => {});
@@ -108,6 +110,7 @@ const paste = (text: string) => `text ${JSON.stringify(`\u001b[200~${text}\u001b
 
 it.each(["codex", "claude"])("types a message queued for %s at rest at once: its paste, then its Enter", async (agent) => {
   const d = pane({ agent, status: "idle" });
+  if (agent === "claude") await foregroundChoice("p");
   await d.queue("hello");
   await d.until("submit-result ok");
   expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "asked card", "asked held fresh", paste("hello"), "asked card", "asked held fresh", "asked held fresh", "keys Enter went", "submit-result ok"]);
@@ -165,6 +168,7 @@ it("presses no Enter once the page that queued the message left during its paste
 
 it("sends a Send now into a working Claude's turn with Ctrl+Enter", async () => {
   const d = pane({ agent: "claude", status: "working" });
+  await foregroundChoice("p");
   await d.queue("now");
   await d.until("submit-result ok");
   const id = d.delivery.pending.list(d.page, "p")[0]!.id;
@@ -172,6 +176,36 @@ it("sends a Send now into a working Claude's turn with Ctrl+Enter", async () => 
   await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer" } as never);
   await d.until("pending-result ok");
   expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "rows queued", "submit-result ok", "-- send now", "rows sending", paste("now"), "keys ctrl+enter went", "rows none", "pending-result ok"]);
+});
+
+for (const panel of ["one", "tabs-first", "tabs-review"]) {
+  it.each(["hold", "queue"] as const)(`keeps a %s row without typing into the drawn Claude Ask panel (${panel})`, async delivery => {
+    const screen = Bun.stripANSI(readFileSync(new URL(`../fixtures/claude-ask-2.1.340-${panel}-120.ansi`, import.meta.url), "utf8"));
+    const d = pane({ agent: "claude", status: "working", screen, card: delivery === "queue" });
+    await foregroundChoice("p");
+    spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+    expect(await claudeInputReady("p", 120, { sendAnyway: true })).toBe(false);
+    const submit = (id: number) => d.delivery.pendingFrames.submit(d.page, { type: "submit", id, pane_id: "p", text: "later", payload: "later", delivery });
+    await submit(1);
+    expect(d.trace).toContain("submit-result ok");
+    const rows = d.delivery.pending.list(d.page, "p");
+    expect(rows).toMatchObject([{ state: delivery === "hold" ? "held" : "queued" }]);
+    await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: rows[0]!.id, action: "steer" });
+    expect(d.trace).toContain("pending-result agent_blocked");
+    d.now.status = "blocked";
+    await submit(3);
+    expect(d.trace).toContain("submit-result agent_blocked");
+    expect(d.trace.filter(line => /^(text|keys|immediate) /.test(line))).toEqual([]);
+  });
+}
+
+it("keeps an incomplete Claude Ask review blocked even if a prior card is waiting", async () => {
+  const review = Bun.stripANSI(readFileSync(new URL("../fixtures/claude-ask-2.1.340-tabs-review-120.ansi", import.meta.url), "utf8"));
+  const d = pane({ agent: "claude", status: "working", screen: review.replace("2. Cancel", "2. Canc"), card: true });
+  await foregroundChoice("p");
+  await d.queue("later");
+  expect(d.trace).toContain("submit-result agent_blocked");
+  expect(d.delivery.pending.list(d.page, "p")).toEqual([]);
 });
 
 it("types nothing once the page left before the paste's own write", async () => {

@@ -4,7 +4,8 @@ import { directoryEntries } from "../../platform/directory-entries.ts";
 import { uptime } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
-import { paneProcessInfo } from "../../herdr/client.ts";
+import type { PaneProcessInfo } from "../../../../packages/protocol/runtime-api.ts";
+import { paneProcessInfo, snapshotProcessInfo } from "../../herdr/client.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { processAlive, processStartedAt, processStartedAtAsync } from "../../platform/process-start.ts";
 import { descendantProcesses, type ProcessRow } from "../../platform/windows-processes.ts";
@@ -71,7 +72,7 @@ export interface OmoRuntime {
    * could not be resolved, so the claim matches no file). A claim whose file is missing
    * or unreadable still binds, so it never resolves to another store's same-id session.
    */
-  claims?: { id: string; store?: string | null }[];
+  claims?: { id: string; store?: string | null | undefined }[];
   /** Recognized only by verified native holders: hints and cwd/time inference never apply. */
   custom?: boolean;
   ambiguous?: boolean;
@@ -168,7 +169,7 @@ export function omoAgentDir(environ: readonly string[] | null, home: string, cwd
  * say — a custom identity cannot be verified without it. A pane cwd goes stale the
  * moment a process moves, so it must never override either process-specific source.
  */
-function processCwd(process: { pid: number; cwd?: string | null }, cwd: string): string {
+function processCwd(process: { pid: number; cwd?: string | null | undefined }, cwd: string): string {
   if (typeof process.cwd === "string" && process.cwd) return process.cwd;
   try { return readlinkSync(`/proc/${process.pid}/cwd`); } catch { return cwd; }
 }
@@ -188,7 +189,7 @@ function processCwd(process: { pid: number; cwd?: string | null }, cwd: string):
  *   the model it runs.
  */
 export function omoProcessIdentity(
-  process: { pid: number; argv?: string[] | null; cwd?: string | null },
+  process: { pid: number; argv?: string[] | null | undefined; cwd?: string | null | undefined },
   cwd: string,
   home: string,
   environOf: (pid: number) => readonly string[] | null = processEnviron,
@@ -287,7 +288,7 @@ export function heldSessionIds(dir: string, pid: number, startedAt: number | nul
  */
 export function heldRuntime(runtime: OmoRuntime, held: readonly (string | { id: string; store: string | null })[], files: readonly OmoCandidate[]): OmoRuntime {
   if (held.length === 0) return runtime;
-  const claims: { id: string; store?: string | null }[] = held.map((heldId) => typeof heldId === "string" ? { id: heldId, store: undefined } : heldId);
+  const claims: { id: string; store?: string | null | undefined }[] = held.map((heldId) => typeof heldId === "string" ? { id: heldId, store: undefined } : heldId);
   const ambiguous = new Set(claims.map((claim) => JSON.stringify([claim.store, claim.id]))).size > 1 || runtime.ambiguous === true;
   // A held id counts only in the store that holds it: another store's file of the same
   // id is a different session that happens to share the name. The claims stay on the
@@ -392,7 +393,7 @@ function isLaunchStep(argv: readonly string[]): boolean {
   return script !== undefined && PACKAGE_RUNNER.test(script);
 }
 
-export type ProcessInfo = { process_info?: { shell_pid?: number | null; foreground_processes?: { pid: number; argv?: string[] | null; cwd?: string | null }[] } } | null;
+export type ProcessInfo = { process_info?: { shell_pid?: number | null; foreground_processes?: { pid: number; argv?: string[] | null | undefined; cwd?: string | null }[] } | undefined } | null;
 
 /**
  * herdr on Windows names only the pane's launcher in foreground_processes, not what the launcher
@@ -435,9 +436,9 @@ export function withOmoDescendants(info: ProcessInfo, rows: readonly ProcessRow[
   return omo.length === 0 ? info : { ...info, process_info: { ...info?.process_info, foreground_processes: [...foreground, ...omo] } };
 }
 
-export const processInfo = async (paneId: string): Promise<ProcessInfo> => {
+export const processInfo = async (paneId: string, known?: PaneProcessInfo): Promise<ProcessInfo> => {
   const [info, rows] = await Promise.all([
-    paneProcessInfo(paneId).then((process_info) => ({ process_info }), () => null),
+    known !== undefined ? Promise.resolve({ process_info: known }) : paneProcessInfo(paneId).then((process_info) => ({ process_info }), () => null),
     process.platform === "win32" ? recentProcessTable() : Promise.resolve([]),
   ]);
   return withOmoDescendants(info, rows, processAlive);
@@ -466,6 +467,37 @@ async function processStarts(infos: Iterable<ProcessInfo>): Promise<(pid: number
  * loop; `started` is the start its holder record was checked against, so a pid reused after the check is not taken
  * for it.
  */
+export type OmoForegroundSession =
+  | { state: "held"; pid: number; started: number | null; sessionId: string }
+  | { state: "ambiguous"; pid: number; started: number | null }
+  | { state: "none" };
+
+/**
+ * The OmO session owned right now by the live foreground process (preferring `prefer`, as
+ * `heldOmoProcess` does). Uses the live foreground list from `pane.process_info` (`terminal.get`)
+ * rather than the tracker's cached snapshot discovery, so a job switch or `/new`/`/resume` cannot
+ * pass an older holder's session for the process currently in front.
+ */
+export async function omoForegroundSession(
+  pane: HerdrPane,
+  foreground: readonly { pid: number; argv?: readonly string[] | null; cwd?: string | null }[],
+  home = userHome(),
+  prefer: number | null = null,
+): Promise<OmoForegroundSession> {
+  const processes: OmoForeground[] = foreground.map(({ pid, argv, cwd }) => ({ pid, ...(argv ? { argv: [...argv] } : {}), ...(cwd ? { cwd } : {}) }));
+  const startOf = await processStarts([{ process_info: { foreground_processes: processes } }]);
+  const inspect = (entry: OmoForeground) => {
+    const identity = omoProcessIdentity(entry, paneFallbackCwd(pane), home, processEnviron, startOf);
+    return identity?.held === true ? { entry, identity } : null;
+  };
+  const preferred = processes.find((entry) => entry.pid === prefer);
+  const matched = (preferred && inspect(preferred)) || processes.map(inspect).find((hit) => hit !== null) || null;
+  if (matched === null) return { state: "none" };
+  const ids = [...new Set(matched.identity.heldIds)];
+  if (ids.length !== 1) return { state: "ambiguous", pid: matched.entry.pid, started: startOf(matched.entry.pid) };
+  return { state: "held", pid: matched.entry.pid, started: startOf(matched.entry.pid), sessionId: ids[0]! };
+}
+
 export async function heldOmoProcess(
   pane: HerdrPane,
   foreground: readonly { pid: number; argv?: readonly string[] | null; cwd?: string | null }[],
@@ -480,7 +512,7 @@ export async function heldOmoProcess(
   return held ? { pid: held.pid, started: startOf(held.pid) } : null;
 }
 
-type OmoForeground = { pid: number; argv?: string[] | null; cwd?: string | null };
+type OmoForeground = { pid: number; argv?: string[] | null | undefined; cwd?: string | null };
 
 const paneFallbackCwd = (pane: HerdrPane): string =>
   (typeof pane.foreground_cwd === "string" && pane.foreground_cwd) || pane.cwd || "";
@@ -633,7 +665,7 @@ export async function omoTranscriptForPane(paneId: string, cwd: string, panes: H
 
 export async function omoPanes(panes: HerdrPane[], home = userHome()): Promise<Map<string, { path: string | null; startedAt: number | null }>> {
   const candidates = panes;
-  const infos = new Map(await Promise.all(candidates.map(async (pane) => [pane.pane_id, await processInfo(pane.pane_id)] as const)));
+  const infos = new Map(await Promise.all(candidates.map(async (pane) => [pane.pane_id, await processInfo(pane.pane_id, snapshotProcessInfo(pane))] as const)));
   const startOf = await processStarts(infos.values());
   const resolved = candidates.map((pane) => resolvePaneRuntime(pane, infos.get(pane.pane_id) ?? null, home, processEnviron, startOf));
   const found = new Map<string, { path: string | null; startedAt: number | null }>();

@@ -113,8 +113,8 @@ export async function offeredProviders(service: string, fallback: readonly Accou
 export const REFRESH_EARLY_MS = 60_000;
 
 /**
- * The account service adds a PC for a sign-in from its last ten minutes, or an older one with a key proof (docs/account.md,
- * "In one press"). Past this, under those ten minutes, an add proves this sign-in's key, so a press near the edge never
+ * The account service adds a PC for a sign-in from its last ten minutes, or an older one with a key proof (docs/relay.md,
+ * "A PC with no screen"). Past this, under those ten minutes, an add proves this sign-in's key, so a press near the edge never
  * crosses it on its way, and neither does this device's clock running a little apart from the service's.
  */
 export const PC_ADD_FRESH_MS = 9 * 60_000;
@@ -216,7 +216,7 @@ export interface DirectoryPc {
    */
   readonly unconfirmed?: true;
   /**
-   * On an unconfirmed PC, who asks (docs/account.md, "Add on another device"): the system its listing said it runs and where
+   * On an unconfirmed PC, who asks (docs/relay.md, "A PC with no screen"): the system its listing said it runs and where
    * the account service saw that listing come from, each null when unknown. Absent from a service that does not say.
    */
   readonly asking?: AccountAsker;
@@ -341,7 +341,7 @@ export async function deleteDoorbell(session: AccountSession, send: Fetch): Prom
 }
 
 /** `POST /v1/token`: a code, a refresh token or a native Apple token for a session; `bearer` redeems a linking sign-in. */
-export async function requestToken(service: string, grant: Record<string, string>, options: { fetch?: Fetch; now?: () => number; bearer?: string } = {}): Promise<AccountSession> {
+export async function requestToken(service: string, grant: Record<string, string>, options: { fetch?: Fetch | undefined; now?: () => number; bearer?: string } = {}): Promise<AccountSession> {
   const now = options.now ?? Date.now;
   const response = await (options.fetch ?? fetch)(new URL("/v1/token", service), {
     // a redirect target's answer is never this grant's (see AccountService's fetch)
@@ -354,7 +354,7 @@ export async function requestToken(service: string, grant: Record<string, string
 
 export interface AccountServiceOptions {
   readonly store: AccountStore;
-  readonly fetch?: Fetch;
+  readonly fetch?: Fetch | undefined;
   readonly now?: () => number;
   readonly lock?: AccountLock;
   readonly signIn?: AccountSession;

@@ -3,6 +3,7 @@
  * WebSocket, and the layout boxes happy-dom does not compute. Call terminalMountHarness() inside a describe: it opens
  * and closes the page around each test.
  */
+import { SocketListeners } from "./socketListeners.fixture.ts";
 import { afterEach, beforeEach, spyOn } from "bun:test";
 import { act, createElement, type RefObject } from "react";
 import { EMPTY_DRAFT } from "./draft.ts";
@@ -14,7 +15,7 @@ import { openPage, type Page } from "./page.fixture.ts";
 import { hyperlinkFilter } from "./terminalFileLinks.ts";
 import { useTerminalMount, type TerminalMountDeps } from "./useTerminalMount.ts";
 
-export class FakeSocket {
+export class FakeSocket extends SocketListeners {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static readonly CLOSING = 2;
@@ -22,13 +23,14 @@ export class FakeSocket {
   static all: FakeSocket[] = [];
   readyState = FakeSocket.CONNECTING;
   readonly sent: { type: string; [key: string]: unknown }[] = [];
-  private readonly listeners = new Map<string, ((event: unknown) => void)[]>();
-  constructor(readonly url: string) { FakeSocket.all.push(this); }
-  addEventListener(type: string, listener: (event: unknown) => void): void {
-    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-  }
+  constructor(readonly url: string) { super(); FakeSocket.all.push(this); }
   send(data: string): void { this.sent.push(JSON.parse(data)); }
   close(): void { this.readyState = FakeSocket.CLOSED; }
+  /** the connection lost under the page: closed, with the close event the browser gives */
+  lose(): void {
+    this.readyState = FakeSocket.CLOSED;
+    for (const listener of this.listeners.get("close") ?? []) listener({ code: 1006 });
+  }
   open(): void {
     this.readyState = FakeSocket.OPEN;
     for (const listener of this.listeners.get("open") ?? []) listener({});
@@ -136,20 +138,35 @@ export function terminalMountHarness() {
   let fetchSpy: ReturnType<typeof spyOn> | null = null;
   let rafQueue: FrameRequestCallback[] = [];
   let narrowViewport = false;
+  let resizeObservers: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
 
   const flushRaf = (): void => {
     const callbacks = rafQueue.splice(0);
     for (const cb of callbacks) cb(performance.now());
   };
 
+  const triggerResize = (target: Element): void => {
+    for (const observer of resizeObservers) {
+      if (observer.targets.has(target)) observer.callback([] as ResizeObserverEntry[], observer as unknown as ResizeObserver);
+    }
+  };
+
   beforeEach(() => {
     FakeSocket.all = [];
     rafQueue = [];
     narrowViewport = false;
+    resizeObservers = [];
     page = openPage();
     sessions = new MachineSessionRegistry();
     const raf = (cb: FrameRequestCallback) => { rafQueue.push(cb); return rafQueue.length; };
     const caf = () => {};
+    class TrackedResizeObserver {
+      readonly targets = new Set<Element>();
+      constructor(readonly callback: ResizeObserverCallback) { resizeObservers.push(this); }
+      observe(target: Element): void { this.targets.add(target); }
+      unobserve(target: Element): void { this.targets.delete(target); }
+      disconnect(): void { this.targets.clear(); }
+    }
     Object.defineProperty(page.window, "matchMedia", {
       configurable: true,
       value: (query: string) => ({
@@ -184,7 +201,7 @@ export function terminalMountHarness() {
       WheelEvent: page.window.WheelEvent,
       InputEvent: page.window.InputEvent,
       CompositionEvent: page.window.CompositionEvent,
-      ResizeObserver: page.window.ResizeObserver,
+      ResizeObserver: TrackedResizeObserver,
     })) {
       saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
       Object.defineProperty(globalThis, key, { configurable: true, value });
@@ -368,6 +385,7 @@ export function terminalMountHarness() {
       sharedGridRef: ref({ cols, rows }),
       shortcutSettings: ref({}),
       scrollbackBytesRef: ref(10_000_000),
+      predictiveEchoRef: ref({ mode: "off", underline: true }),
       shownRef: ref(true),
       sizesPty: () => !options.fixed && !options.follow,
       socketRef,
@@ -431,6 +449,7 @@ export function terminalMountHarness() {
         grid: { width: screenWidth, height: screenHeight },
       };
       priv.fitEngine();
+      term.onResize(() => priv.fitEngine());
     }
     flushRaf();
 
@@ -445,5 +464,5 @@ export function terminalMountHarness() {
     return { host, box, screen, term, ws, deps, followCursorRef, receivePty, cellW, cellH, screenOffsetLeft };
   }
 
-  return { mountTerminal, flushRaf, page: (): Page => page };
+  return { mountTerminal, flushRaf, triggerResize, page: (): Page => page };
 }

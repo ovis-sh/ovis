@@ -10,12 +10,27 @@ import { finishPrompt, type DialogReader } from "../dialogs/shared.ts";
 import { bindCommandProcess, commandSendFrom, noteCommandEvidence, noteHookCommand, noteSubmitted } from "./command-sends.ts";
 import { handlePromptRequest } from "./prompt.ts";
 import { socketAddress } from "../herdr/legacy/socket.ts";
-import { readCommandTranscript } from "./conversation.ts";
+import { readCommandTranscript } from "./transcript-paths.ts";
+import * as herdr from "../herdr/client.ts";
+import * as claudeSessions from "../agents/claude/claude-sessions.ts";
+import { selectedClaudePane, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
+import { agentSessionKey } from "../../../packages/protocol/live-session.ts";
 import * as processStart from "../platform/process-start.ts";
 import { registry } from "../dialogs/registry.ts";
 import { source as claudeSource } from "../skills/claude.ts";
 import { source as ompSource } from "../skills/omp.ts";
 import { source as piSource } from "../skills/pi.ts";
+
+async function claudeCard(paneId: string) {
+  const front = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: paneId, foreground_processes: [{ pid: 4321, name: "claude", argv: ["claude"] }] });
+  const session = spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(crypto.randomUUID());
+  const pane = await selectedClaudePane({ pane_id: paneId, terminal_id: paneId, agent: "claude", agent_status: "blocked",
+    workspace_id: "workspace", tab_id: "tab", focused: true, revision: 0 });
+  return {
+    identity: JSON.stringify([undefined, agentSessionKey(pane.agent_session)]),
+    [Symbol.dispose]() { front.mockRestore(); session.mockRestore(); forgetAbsentClaudePanes([]); },
+  };
+}
 
 const at = Date.parse("2026-10-20T00:00:00Z");
 const row = (name: string, interaction: "none" | "dialog" | "unknown" = "none"): SlashCommand => ({
@@ -63,6 +78,15 @@ describe("command invocation syntax", () => {
   });
 });
 
+describe("how a command reached the agent", () => {
+  it("names a command sent as data live, and any other typed", () => {
+    expect(outcome({ ...send(), path: "live" }).path).toBe("live");
+    expect(outcome(send()).path).toBe("typed");
+    // an older app's bare /resume was never sent at all
+    expect("path" in outcome({ ...send("/resume"), withheld: true })).toBe(false);
+  });
+});
+
 describe("evidence-only command outcomes", () => {
   it("never resolves from an idle screen, a generic delta, or elapsed time", () => {
     expect(outcome(send()).state).toBe("accepted");
@@ -84,6 +108,63 @@ describe("evidence-only command outcomes", () => {
     expect(outcome(send(), { transcript: local("/cost") }).state).toBe("accepted");
     expect(outcome(send(), { transcript: local("/context", at - 10) }).state).toBe("accepted");
     expect(outcome(send(), { transcript: local("/context").split("\n")[1] }).state).toBe("accepted");
+  });
+  it("confirms Claude user-typed local-command-stdout (e.g. /goal <condition>) and clears unconfirmed preview", () => {
+    const sent = { ...send("/goal finish the task", "claude", [row("goal")]), screen: "before-goal" };
+    const transcript = [
+      { type: "user", uuid: "u-echo", timestamp: new Date(at + 10).toISOString(),
+        message: { role: "user", content: "<command-name>/goal</command-name>\n<command-message>goal</command-message>\n<command-args>finish the task</command-args>" } },
+      { type: "user", uuid: "u-out", parentUuid: "u-echo", timestamp: new Date(at + 11).toISOString(),
+        message: { role: "user", content: "<local-command-stdout>Goal set: finish the task</local-command-stdout>" } },
+    ].map((entry) => JSON.stringify(entry)).join("\n");
+    const resolved = outcome(sent, { transcript, screen: "after-goal" });
+    expect(resolved).toMatchObject({ state: "result-observed", evidence: [{ kind: "transcript" }] });
+    expect(resolved.preview).toBeUndefined();
+    const otherEcho = [
+      { type: "user", uuid: "u-other", timestamp: new Date(at + 10).toISOString(),
+        message: { role: "user", content: "<command-name>/other</command-name>\n<command-message>other</command-message>" } },
+      { type: "user", uuid: "u-out", parentUuid: "u-other", timestamp: new Date(at + 11).toISOString(),
+        message: { role: "user", content: "<local-command-stdout>Done</local-command-stdout>" } },
+    ].map((entry) => JSON.stringify(entry)).join("\n");
+    expect(outcome(sent, { transcript: otherEcho, screen: "after-goal" }).state).toBe("accepted");
+  });
+  it("confirms Claude slash skill expansion (isMeta child of skill echo) and ignores caveats or unrelated meta rows", () => {
+    const skill: SlashCommand = { ...row("meet-report"), source: "skill" };
+    const sent = { ...send("/meet-report notes.txt", "claude", [skill]), screen: "before-skill" };
+    const echo = {
+      type: "user", uuid: "s-echo", timestamp: new Date(at + 10).toISOString(),
+      message: { role: "user", content: "<command-message>meet-report</command-message>\n<command-name>/meet-report</command-name>\n<command-args>notes.txt</command-args>" },
+    };
+    const expandedBlocks = {
+      type: "user", isMeta: true, uuid: "s-meta", parentUuid: "s-echo", timestamp: new Date(at + 10).toISOString(),
+      message: { role: "user", content: [{ type: "text", text: "Base directory for this skill: /home/user/.claude/skills/meet-report\n\n# Meet Report" }] },
+    };
+    const expandedString = {
+      type: "user", isMeta: true, uuid: "s-meta-2", parentUuid: "s-echo", timestamp: new Date(at + 11).toISOString(),
+      message: { role: "user", content: "(Re-invocation of /meet-report — instructions already loaded)" },
+    };
+    for (const meta of [expandedBlocks, expandedString]) {
+      const resolved = outcome(sent, { transcript: [echo, meta].map((e) => JSON.stringify(e)).join("\n"), screen: "after-skill" });
+      expect(resolved).toMatchObject({ state: "result-observed", evidence: [{ kind: "transcript" }] });
+      expect(resolved.preview).toBeUndefined();
+    }
+    const caveat = { type: "user", isMeta: true, uuid: "s-cav", parentUuid: "s-echo", timestamp: new Date(at + 11).toISOString(),
+      message: { role: "user", content: "<local-command-caveat>Caveat: local command</local-command-caveat>" } };
+    const reminder = { type: "user", isMeta: true, uuid: "s-rem", parentUuid: "s-echo", timestamp: new Date(at + 11).toISOString(),
+      message: { role: "user", content: "<system-reminder>Hook reminder</system-reminder>" } };
+    const crossSession = { type: "user", isMeta: true, uuid: "s-x", parentUuid: "s-echo", timestamp: new Date(at + 11).toISOString(),
+      message: { role: "user", content: "Another Claude session sent a message:\n<cross-session-message from=\"a\">hi</cross-session-message>" } };
+    const unparented = { type: "user", isMeta: true, uuid: "s-u", timestamp: new Date(at + 11).toISOString(),
+      message: { role: "user", content: "Base directory for this skill: /x" } };
+    const indirect = [
+      echo,
+      { type: "assistant", uuid: "s-asst", parentUuid: "s-echo", timestamp: new Date(at + 11).toISOString() },
+      { type: "user", isMeta: true, uuid: "s-img", parentUuid: "s-asst", timestamp: new Date(at + 12).toISOString(),
+        message: { role: "user", content: "[Image: original 2560x1440]" } },
+    ];
+    for (const bad of [[echo, caveat], [echo, reminder], [echo, crossSession], [echo, unparented], indirect]) {
+      expect(outcome(sent, { transcript: bad.map((e) => JSON.stringify(e)).join("\n") }).state).toBe("accepted");
+    }
   });
   it("gives identical sends disjoint evidence windows", () => {
     const first = send();
@@ -236,7 +317,8 @@ it("serves bounded outcomes, strips observer previews, and records only a succes
     agent = "claude";
     status = "blocked";
     screen = " Accessing workspace:\n\n Quick safety check: Is this a project you created or one you trust?\n\n ❯ No, exit\n   Yes, I trust this folder\n\n Enter to confirm · Esc to cancel";
-    const current = { ...send("/myext", "claude", []), at: Date.now() - 1, id: "card-send", identity: JSON.stringify([undefined, undefined]), store: null };
+    using selected = await claudeCard(paneId);
+    const current = { ...send("/myext", "claude", []), at: Date.now() - 1, id: "card-send", identity: selected.identity, store: null };
     noteSubmitted(paneId, current.text, current);
     const shown = await (await handlePromptRequest(new Request(url), url))?.json() as PanePromptResponse;
     expect(shown.prompt).not.toBeNull();
@@ -280,7 +362,7 @@ it("serves bounded outcomes, strips observer previews, and records only a succes
           status = "idle";
           screen = `> /${name}\nfixture-unrecognized-layout`;
           noteSubmitted(paneId, `/${name}`, { ...send(`/${name}`, kind, [row(name, "dialog")]), at: now - 1,
-            id: `settling-${name}`, identity: JSON.stringify([undefined, undefined]), store: null });
+            id: `settling-${name}`, identity: kind === "claude" ? selected.identity : JSON.stringify([undefined, undefined]), store: null });
           expect((await poll())?.state).toBe("accepted");
           now += 1999;
           expect((await poll())?.state).toBe("accepted");
@@ -313,7 +395,7 @@ it("serves bounded outcomes, strips observer previews, and records only a succes
           agent = kind;
           screen = `${tail}\nfixture-chrome: 1s`;
           const silent = { ...send(`/${name}`, kind, [row(name, "dialog")]), at: now - 1, screen,
-            id: `silent-${name}`, identity: JSON.stringify([undefined, undefined]), store: null };
+            id: `silent-${name}`, identity: kind === "claude" ? selected.identity : JSON.stringify([undefined, undefined]), store: null };
           noteSubmitted(paneId, silent.text, silent);
           expect((await poll())?.state).toBe("accepted");
           now += 2100;
@@ -360,7 +442,7 @@ const resultReader: DialogReader = {
 
 let readerPaneSequence = 0;
 
-async function withFakeHerdr(pane: { agent: string; status: string; screen: string; terminal_id?: string; agent_session?: HerdrPane["agent_session"]; pid?: number; argv?: string[]; cwd?: string }, run: (paneId: string, keys: unknown[], processReads: () => number, calls: () => Record<string, number>) => Promise<void>): Promise<void> {
+async function withFakeHerdr(pane: { agent: string; status: string; screen: string; terminal_id?: string | undefined; agent_session?: HerdrPane["agent_session"]; pid?: number | undefined; argv?: string[] | undefined; cwd?: string | undefined }, run: (paneId: string, keys: unknown[], processReads: () => number, calls: () => Record<string, number>) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "herdr-outcome-reader-"));
   const socketPath = join(root, "herdr.sock");
   const previous = process.env.HERDR_SOCKET;
@@ -435,10 +517,10 @@ const served = async (paneId: string): Promise<PanePromptResponse> =>
 
 describe("session-scoped command outcomes", () => {
   const session = (value: string) => ({ agent: "claude", kind: "id", source: "herdr:claude", value });
-  const target = () => ({
+  const target = (agent_session: Required<Pick<HerdrPane, "agent_session">>["agent_session"] = session("earlier")) => ({
     pane_id: "fixture", workspace_id: "w", tab_id: "t", terminal_id: "terminal",
     focused: false, revision: 0, agent: "claude", agent_status: "idle", status: "idle",
-    agent_session: session("earlier"), screen: "",
+    agent_session, screen: "",
   });
   const submit = async (paneId: string, pane: HerdrPane, text: string) => {
     const command = commandSendFrom(pane, "claude", [row("context"), row("clear"), row("new"), row("resume")], text);
@@ -451,7 +533,7 @@ describe("session-scoped command outcomes", () => {
   for (const agent of ["claude", "codex"]) {
     for (const replacement of ["session", "terminal", "process"]) {
       it(`keeps ${agent}'s first-turn receipt through session discovery, then drops it on a new ${replacement}`, async () => {
-        const pane = { ...target(), agent, agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+        const pane = { ...target(null), agent, pid: 2147483645 };
         await withFakeHerdr(pane, async (paneId) => {
           const text = agent === "codex" ? "$imagegen" : "/context";
           const catalog: SlashCommand[] = agent === "codex"
@@ -476,7 +558,7 @@ describe("session-scoped command outcomes", () => {
   // native Windows lists only the shell; a renamed agent executable matches no known program
   for (const foreground of ["no process", "another program"] as const) {
     it(`keeps codex's first-turn receipt through session discovery when its process cannot be told: ${foreground}`, async () => {
-      const pane = { ...target(), agent: "codex", agent_session: null as HerdrPane["agent_session"],
+      const pane = { ...target(null), agent: "codex",
         ...foreground === "another program" ? { pid: 2147483645, argv: ["/opt/fixture/agent-launcher", "--fixture"] } : {} };
       await withFakeHerdr(pane, async (paneId) => {
         const command = commandSendFrom(pane, "codex", [{ ...row("imagegen"), source: "skill", trigger: "$" }], "$imagegen");
@@ -494,7 +576,7 @@ describe("session-scoped command outcomes", () => {
   }
 
   it("keeps all first-turn sends when the session is discovered before the first poll", async () => {
-    const pane = { ...target(), agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+    const pane = { ...target(null), pid: 2147483645 };
     await withFakeHerdr(pane, async (paneId) => {
       const first = await submit(paneId, pane, "/context");
       const second = await submit(paneId, pane, "/context");
@@ -507,7 +589,7 @@ describe("session-scoped command outcomes", () => {
 
   for (const text of ["/clear", "/new", "/resume next"]) {
     it(`does not carry a first-turn ${text} into yet another session`, async () => {
-      const pane = { ...target(), agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+      const pane = { ...target(null), pid: 2147483645 };
       await withFakeHerdr(pane, async (paneId) => {
         const current = await submit(paneId, pane, text);
         expect((await served(paneId)).outcomes).toHaveLength(1);
@@ -521,7 +603,7 @@ describe("session-scoped command outcomes", () => {
 
   for (const text of ["/clear", "/new", "/resume next"]) {
     it(`does not carry a sessionless ${text} into a different agent process`, async () => {
-      const pane = { ...target(), agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+      const pane = { ...target(null), pid: 2147483645 };
       await withFakeHerdr(pane, async (paneId) => {
         await submit(paneId, pane, text);
         expect((await served(paneId)).outcomes).toHaveLength(1);
@@ -533,7 +615,7 @@ describe("session-scoped command outcomes", () => {
     });
 
     it(`keeps ${text}'s own row after first-turn discovery and its subsequent session change`, async () => {
-      const pane = { ...target(), agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+      const pane = { ...target(null), pid: 2147483645 };
       await withFakeHerdr(pane, async (paneId) => {
         const earlier = await submit(paneId, pane, "/context");
         expect((await served(paneId)).outcomes?.map(({ id }) => id)).toEqual([earlier.id]);
@@ -548,7 +630,7 @@ describe("session-scoped command outcomes", () => {
     });
   }
 
-  it("reads the pane's processes and the session once per poll while a command's transcript is open", async () => {
+  it("shares one process lookup for command outcomes after the prompt checks the Claude foreground", async () => {
     const store = mkdtempSync(join(tmpdir(), "outcome-claude-store-"));
     const previous = process.env.CLAUDE_CONFIG_DIR;
     process.env.CLAUDE_CONFIG_DIR = store;
@@ -563,7 +645,7 @@ describe("session-scoped command outcomes", () => {
         const after = calls();
         const made = (method: string) => (after[method] ?? 0) - (before[method] ?? 0);
         expect(made("agent.get")).toBe(1);
-        expect(made("pane.process_info")).toBe(1);
+        expect(made("pane.process_info")).toBe(2);
         expect(made("session.snapshot")).toBe(1);
       });
     } finally {
@@ -603,7 +685,7 @@ describe("session-scoped command outcomes", () => {
 
   for (const [label, foreground] of [["no process", []], ["only the shell", [{ pid: 2147483640, argv: ["bash"] }]]] as const) {
     it(`asks for an omp pane's processes again when the poll's read names ${label}`, async () => {
-      const pane = { ...target(), agent: "omp", pid: 2147483645, argv: ["omp"], cwd: "/tmp", agent_session: null as HerdrPane["agent_session"] };
+      const pane = { ...target(null), agent: "omp", pid: 2147483645, argv: ["omp"], cwd: "/tmp" };
       await withFakeHerdr(pane, async (paneId, _keys, processReads) => {
         await readCommandTranscript(paneId, undefined, { processes: { foreground_processes: [...foreground] } as never }).catch(() => null);
         expect(processReads()).toBe(1);
@@ -664,7 +746,7 @@ describe("session-scoped command outcomes", () => {
     });
   });
 
-  it("drops a resumed session's send once its session changes in the terminal after herdr's lag, and stops reading its process", async () => {
+  it("drops a resumed session's send once its session changes in the terminal after herdr's lag, and leaves only the prompt's foreground lookup", async () => {
     const pane = { ...target(), pid: 2147483645 };
     await withFakeHerdr(pane, async (paneId, _keys, processReads) => {
       const fresh = await resumed(paneId, pane);
@@ -674,7 +756,7 @@ describe("session-scoped command outcomes", () => {
         expect((await served(paneId)).outcomes?.map(({ id }) => id)).toEqual([fresh.id]);
         const reads = processReads();
         expect((await served(paneId)).outcomes?.map(({ id }) => id)).toEqual([fresh.id]);
-        expect(processReads()).toBe(reads);
+        expect(processReads()).toBe(reads + 1);
         pane.agent_session = session("other");
         expect((await served(paneId)).outcomes).toBeUndefined();
       } finally {
@@ -704,7 +786,7 @@ describe("session-scoped command outcomes", () => {
   // herdr names an OmO pane `pi` (its process cannot be told on native Windows): the session herdr reports under
   // that label is the one the OmO send started, and a later one is not
   it("adopts an unmatched OmO send into the session herdr reports under the pane's label at the send", async () => {
-    const pane = { ...target(), agent: "pi", agent_session: null as HerdrPane["agent_session"] };
+    const pane = { ...target(null), agent: "pi" };
     await withFakeHerdr(pane, async (paneId) => {
       const command = commandSendFrom(pane, "omo", [row("context")], "/context");
       if (!command) throw new Error("fixture command was not recorded");
@@ -721,7 +803,7 @@ describe("session-scoped command outcomes", () => {
   });
 
   it("does not adopt a send no process was bound to into another agent's session in the same terminal", async () => {
-    const pane = { ...target(), agent: "codex", agent_session: null as HerdrPane["agent_session"] };
+    const pane = { ...target(null), agent: "codex" };
     await withFakeHerdr(pane, async (paneId) => {
       const command = commandSendFrom(pane, "codex", [{ ...row("imagegen"), source: "skill", trigger: "$" }], "$imagegen");
       if (!command) throw new Error("fixture command was not recorded");
@@ -735,7 +817,7 @@ describe("session-scoped command outcomes", () => {
   });
 
   it("leaves a send unidentified when its process answers as started after the send, and never adopts it", async () => {
-    const pane = { ...target(), agent_session: null as HerdrPane["agent_session"], pid: 2147483645 };
+    const pane = { ...target(null), pid: 2147483645 };
     const late = spyOn(processStart, "processStartUpperBoundAsync").mockImplementation(async () => Date.now() + 1000);
     try {
       await withFakeHerdr(pane, async (paneId) => {
@@ -974,8 +1056,9 @@ Which evaluation dataset should we use?
 Enter to select · ↑/↓ to navigate · Esc to cancel
 ` };
     await withFakeHerdr(pane, async (paneId) => {
+      using selected = await claudeCard(paneId);
       const current = { ...send("/review", "claude", [{ ...row("review"), source: "skill" }]),
-        at: Date.now() - 10, screen: "fixture-anchor", identity: JSON.stringify([undefined, undefined]), store: null };
+        at: Date.now() - 10, screen: "fixture-anchor", identity: selected.identity, store: null };
       noteSubmitted(paneId, current.text, current);
       const shown = await served(paneId);
       expect(shown.prompt?.kind).toBe("question");
@@ -997,8 +1080,9 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     lines[33] = `${"❯ /review".padEnd(99)}│`;
     const pane = { agent: "claude", status: "blocked", screen: lines.join("\n") };
     await withFakeHerdr(pane, async (paneId) => {
+      using selected = await claudeCard(paneId);
       const current = { ...send("/review", "claude", [{ ...row("review"), source: "skill" }]),
-        at: Date.now() - 10, screen, identity: JSON.stringify([undefined, undefined]), store: null };
+        at: Date.now() - 10, screen, identity: selected.identity, store: null };
       noteSubmitted(paneId, current.text, current);
       const shown = await served(paneId);
       expect(shown.prompt).toMatchObject({ kind: "question", question: "Which color?" });
@@ -1013,8 +1097,9 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
       "Which evaluation dataset should we use?", "", "\u276f 1. LM-O", "     Occlusion benchmark.", "  2. YCB-V", "     Household objects.",
       "  3. Type something.", "\u2500".repeat(28), "  4. Chat about this", "", "Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 Esc to cancel"].join("\n") };
     await withFakeHerdr(pane, async (paneId) => {
+      using selected = await claudeCard(paneId);
       const current = { ...send("/review", "claude", [{ ...row("review"), source: "skill" }]),
-        at: Date.now() - 10, screen: table.join("\n"), identity: JSON.stringify([undefined, undefined]), store: null };
+        at: Date.now() - 10, screen: table.join("\n"), identity: selected.identity, store: null };
       noteSubmitted(paneId, current.text, current);
       const shown = await served(paneId);
       expect(shown.prompt).toMatchObject({ kind: "question", question: "Which evaluation dataset should we use?" });
@@ -1109,8 +1194,9 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
   Enter to set as default · s to use this session only · Esc to cancel
 ` };
     await withFakeHerdr(pane, async (paneId, keys) => {
+      using selected = await claudeCard(paneId);
       const current = { ...send("/model", "claude", [{ ...row("model", "dialog"), forms: claudeSource.forms!.model }]),
-        at: Date.now() - 10, screen: "fixture-anchor", identity: JSON.stringify([undefined, undefined]), store: null };
+        at: Date.now() - 10, screen: "fixture-anchor", identity: selected.identity, store: null };
       noteSubmitted(paneId, current.text, current);
       const shown = await served(paneId);
       expect(shown.outcomes?.at(-1)?.state).toBe("interaction-required");
@@ -1141,8 +1227,9 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         } };
       await withFakeHerdr(pane, async (paneId, sent) => {
         keys = sent;
+        using selected = await claudeCard(paneId);
         const current = { ...send("/effort", "claude", [{ ...row("effort", "dialog"), forms: claudeSource.forms!.effort }]),
-          at: Date.now() - 10, screen: "fixture-anchor", identity: JSON.stringify([undefined, undefined]), store: null };
+          at: Date.now() - 10, screen: "fixture-anchor", identity: selected.identity, store: null };
         expect(current.form).toEqual({ match: "bare", interaction: "dialog", dialog: "claude-effort" });
         noteSubmitted(paneId, current.text, current);
         const shown = await served(paneId);
@@ -1178,8 +1265,9 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     const pane = { agent: "claude", status: "blocked",
       screen: "fixture-anchor\n> /review\n Bash command\n\n   pwd\n\n This command requires approval\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel" };
     await withFakeHerdr(pane, async (paneId) => {
+      using selected = await claudeCard(paneId);
       const current = { ...send("/review", "claude", [{ ...row("review"), source: "skill" }]),
-        at: Date.now() - 10, screen: "fixture-anchor", identity: JSON.stringify([undefined, undefined]), store: null };
+        at: Date.now() - 10, screen: "fixture-anchor", identity: selected.identity, store: null };
       noteSubmitted(paneId, current.text, current);
       const shown = await served(paneId);
       expect(shown.prompt?.kind).toBe("approval");
@@ -1257,7 +1345,8 @@ describe("registered result evidence", () => {
     expect(outcome(sent(), { ...input, screen: block }).state).toBe("accepted");
     expect(outcome(sent(), { ...input, screen: `> /other\n${block}` }).state).toBe("accepted");
     expect(outcome(sent(), { ...input, screen: `> /reload-skills\n> /other\n${block}` }).state).toBe("accepted");
-    expect(outcome(sent(), { ...input, readers: [{ ...resultReader, kind: undefined }] }).state).toBe("accepted");
+    const { kind: _kind, ...plainReader } = resultReader;
+    expect(outcome(sent(), { ...input, readers: [plainReader] }).state).toBe("accepted");
   });
   it("does not reuse unchanged output and accepts a new anchored result", () => {
     const input = { screen: `${anchor}\n> /reload-skills\n${block}`, readers: [resultReader] };

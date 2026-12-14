@@ -90,7 +90,8 @@ export async function checkNotificationStartup(browser: Browser, upstream: strin
     // so this pass-through asks for the plain body it hands on (fetch adds gzip to a missing header)
     headers.set("accept-encoding", "identity");
     return fetch(`${upstream}${url.pathname}${url.search}`, { method: request.method, headers,
-      body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body });
+      // fetch reads an undefined body as none; RequestInit does not say so under exactOptionalPropertyTypes
+      body: (request.method === "GET" || request.method === "HEAD" ? undefined : request.body) as BodyInit | null });
   } });
   try {
     await context.addInitScript(() => {

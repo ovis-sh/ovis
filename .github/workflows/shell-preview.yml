@@ -33,6 +33,11 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           cache: none
+      # the preview ships from main, whose tree check lets a pending gate's first half stand alone (scripts/release-gates-workflow.test.ts)
+      - name: Check the release gates on this commit
+        env:
+          SHA: ${{ github.sha }}
+        run: bun scripts/release-guards.ts --gates-at "$SHA" --artifact site
       - run: bun install --frozen-lockfile
       - name: Build the shell
         run: bun run build:shell

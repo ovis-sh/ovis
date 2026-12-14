@@ -1,4 +1,3 @@
-import "./test-herdr.ts";
 import { Database } from "bun:sqlite";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +27,7 @@ async function fileAction(scope: Locator | Page, name: string): Promise<Locator>
 }
 import { runMoreItem } from "./header-more.ts";
 import { fileViewerReader } from "./file-viewer-reader-regression.ts";
+import { ensureBuiltClient } from "./built-client.ts";
 import { fileViewerPanel } from "./file-viewer-panel-regression.ts";
 import { fileViewerTransitions } from "./file-viewer-transitions-regression.ts";
 
@@ -134,6 +134,8 @@ async function withoutWorker(context: BrowserContext): Promise<BrowserContext> {
   return context;
 }
 
+await ensureBuiltClient("file-viewer-regression");
+await import("./test-herdr.ts");
 const root = mkdtempSync(join(tmpdir(), "ovis-file-back-"));
 // when each request reached the report server (epoch ms), for a Back that times out on it to say whether it arrived
 const reportArrivals: { at: number; what: string }[] = [];

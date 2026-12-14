@@ -1,7 +1,8 @@
+import { samePaneSession } from "../../../packages/protocol/live-session.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { omoControlSocket } from "../agents/omo/omo-control.ts";
 import { paneGet } from "../herdr/client.ts";
-import { paneProcessRoots } from "./conversation.ts";
+import { paneProcessRoots } from "./transcript-paths.ts";
 
 /**
  * The control socket of the OmO process `pane` runs (omo-control.ts), while herdr still reports the pane's terminal and
@@ -14,5 +15,5 @@ export async function omoPaneSocket(pane: HerdrPane): Promise<string | null> {
   if (socket === null) return null;
   // a pane herdr cannot name now is no pane to send to: no socket, as if none were found
   const now = await paneGet(pane.pane_id).catch(() => null);
-  return now !== null && now.terminal_id === pane.terminal_id && JSON.stringify(now.agent_session ?? null) === JSON.stringify(pane.agent_session ?? null) ? socket : null;
+  return samePaneSession(pane, now) ? socket : null;
 }

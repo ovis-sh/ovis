@@ -7,14 +7,16 @@ import { join } from "node:path";
 import { codexOpenRollout, codexTranscriptPath } from "./codex.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import * as codexModule from "./codex.ts";
-import * as conversationModule from "../../panes/conversation.ts";
+import * as transcriptPaths from "../../panes/transcript-paths.ts";
 import * as processStart from "../../platform/process-start.ts";
 import { processStartedAt } from "../../platform/process-start.ts";
 import * as kiro from "./kiro-terminal.ts";
 import * as tmux from "./tmux-terminal.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
 import * as herdr from "../../herdr/client.ts";
-import { paneTranscript } from "../../panes/conversation.ts";
+import { paneConversation } from "../../panes/conversation.ts";
+import { handlePromptRequest } from "../../panes/prompt.ts";
+import { paneTranscript } from "../../panes/transcript-paths.ts";
 import { limitCodexHistoryForTests } from "./codex-held-threads.ts";
 import { codexProcessesOf, windowsShellCodex } from "./codex-processes.ts";
 import { asCodexTitle } from "./codex-titles.ts";
@@ -41,6 +43,8 @@ let shellPid: number | undefined;
 let processReads: ({ pid: number; name?: string; argv?: string[] }[] | null)[];
 let failedReads: Set<number>;
 let ownReads: number;
+let onKeys: ((key: string) => void) | undefined;
+let onProcessRead: (() => void) | undefined;
 const children: ReturnType<typeof Bun.spawn>[] = [];
 
 beforeEach(() => {
@@ -64,6 +68,8 @@ beforeEach(() => {
   processReads = [];
   failedReads = new Set();
   ownReads = 0;
+  onKeys = undefined;
+  onProcessRead = undefined;
   shellPid = undefined;
   peerScreens = new Map();
   foreground = [];
@@ -78,7 +84,12 @@ beforeEach(() => {
       data(socket, chunk) {
         socket.data.buffer += chunk.toString();
         if (!socket.data.buffer.includes("\n")) return;
-        const request = JSON.parse(socket.data.buffer) as { id: string; method: string; params?: { pane_id?: string } };
+        const request = JSON.parse(socket.data.buffer) as { id: string; method: string; params?: { pane_id?: string; keys?: string[] } };
+        if (request.method === "pane.send_keys" && onKeys) {
+          for (const key of request.params?.keys ?? []) onKeys(key);
+          socket.end(`${JSON.stringify({ id: request.id, result: {} })}\n`);
+          return;
+        }
         const peerScreen = peerScreens.get(request.params?.pane_id ?? "");
         if (request.method === "agent.get" && unlabelled) {
           socket.end(`${JSON.stringify({ id: request.id, error: { code: "agent_not_found", message: "outer shell" } })}\n`);
@@ -92,6 +103,7 @@ beforeEach(() => {
           socket.end(`${JSON.stringify({ id: request.id, error: { code: "internal", message: "fixture failure" } })}\n`);
           return;
         }
+        if (request.method === "pane.process_info" && request.params?.pane_id === root) onProcessRead?.();
         const own = request.method === "pane.process_info" && request.params?.pane_id === root && processReads.length > 0 ? processReads.shift() : undefined;
         const result = request.method === "pane.get" ? { pane: { pane_id: root, cwd: root, ...(title === null ? {} : { terminal_title: title, terminal_title_stripped: title }), ...(reportedSession === null ? {} : { agent_session: reportedSession }) } }
           : request.method === "agent.get" ? { agent: { ...agentFolders, ...(title === null ? {} : { terminal_title: title, terminal_title_stripped: title }), ...(reportedSession === null ? {} : { agent_session: reportedSession }) } }
@@ -938,7 +950,7 @@ it.skipIf(process.platform === "win32")("does not read a rollout renamed over th
   const foreign = join(root, "foreign.jsonl");
   writeFileSync(foreign, JSON.stringify({ type: "session_meta", payload: { id: "foreign", cwd: root } }) + "\n");
   // the real resolver proves the held rollout; another file is renamed over it before the outcome read's stat
-  expect(await conversationModule.readCommandTranscript(root)).not.toBeNull();
+  expect(await transcriptPaths.readCommandTranscript(root)).not.toBeNull();
   const resolver = codexModule.codexTranscriptPath;
   let swapped = false;
   const swap = spyOn(codexModule, "codexTranscriptPath").mockImplementation(async (...args: Parameters<typeof resolver>) => {
@@ -947,7 +959,7 @@ it.skipIf(process.platform === "win32")("does not read a rollout renamed over th
     return chosen;
   });
   try {
-    expect(await conversationModule.readCommandTranscript(root)).toBeNull();
+    expect(await transcriptPaths.readCommandTranscript(root)).toBeNull();
     expect(swapped).toBe(true);
   } finally { swap.mockRestore(); }
 });
@@ -1058,6 +1070,148 @@ function otherFolderThread(messages: { type: string; message: string }[] = [{ ty
   db.close();
   return rollout;
 }
+
+async function foregroundTui(readable = false): Promise<void> {
+  const child = Bun.spawn(["python3", "-c", [
+    "import ctypes, fcntl, sys",
+    "db = open(sys.argv[1])",
+    "fcntl.lockf(db, fcntl.LOCK_SH, 510, 1073741826)",
+    ...(readable ? [] : ["assert ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0"]),
+    "print('READY', flush=True)",
+    "sys.stdin.read()",
+  ].join("\n"), join(home, "state_5.sqlite")], { env: { ...process.env, CODEX_HOME: home }, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  children.push(child);
+  expect(await firstLine(child.stdout)).toBe("READY\n");
+  shellPid = child.pid;
+  foreground = [{ pid: child.pid, argv: ["codex"] }];
+}
+
+it.skipIf(process.platform !== "linux" || process.getuid?.() === 0).each(["unloaded", "identical", "distinct"])(
+  "checks a hidden Codex against the threads loaded outside the terminal folder: %s", async scenario => {
+    const request = { type: "user_message", message: "Which conversation is this?" };
+    writeFileSync(path, [
+      { type: "session_meta", payload: { id: thread, cwd: root } },
+      { type: "event_msg", payload: request },
+      { type: "event_msg", payload: { type: "item_completed", turn_id: "a", item: { type: "UserMessage", content: [{ type: "input_text", text: request.message }] } } },
+      { type: "event_msg", payload: { type: "agent_message", message: answer } },
+      { type: "event_msg", payload: { type: "task_complete", turn_id: "a", last_agent_message: answer } },
+    ].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+    otherFolderThread([request, { type: "agent_message", message: scenario === "distinct" ? otherAnswer : answer }]);
+    await loaded(...(scenario === "unloaded" ? [other] : [thread, other]));
+    await foregroundTui();
+    screen = `› ${request.message}\n\n• ${answer}\n\n  Worked for <1s • 22:10\n\n› Ask Codex to do anything\n\n  gpt-5.4 default · /work\n  ← for agents · ? for shortcuts`;
+    const before = process.env["CODEX_HOME"];
+    process.env["CODEX_HOME"] = home;
+    try {
+      const found = await transcriptPath(root, root, home, undefined, false, true);
+      if (scenario === "distinct") expect(found).toBe(path);
+      else expect(found).toBeNull();
+    } finally {
+      if (before === undefined) delete process.env["CODEX_HOME"]; else process.env["CODEX_HOME"] = before;
+    }
+  },
+);
+
+it.skipIf(process.platform !== "linux" || process.getuid?.() === 0).each([
+  "streaming", "readable streaming", "before POST", "while opening", "menu replaced", "skip after Down", "next question",
+])(
+  "keeps Codex history and queue input on the current question: %s", async scenario => {
+    const streaming = scenario.endsWith("streaming");
+    const cleanup = scenario === "next question";
+    const prompts = ["Describe orchard A", "Describe orchard B", "Describe orchard C"];
+    const answers = [answer, otherAnswer, "A separate field sample shows how the valley's fruit trees respond to heavy rain in late summer."];
+    const ask = (id: string, title: string) => ({ type: "response_item", payload: { type: "function_call", name: "request_user_input_async",
+      call_id: id, arguments: JSON.stringify({ questions: [{ title, options: ["train", "test"] }] }) } });
+    const ids = scenario === "readable streaming" ? [thread, other, "01a16b22-7e1f-7072-8897-d5e46a0d5f2f"]
+      : streaming || scenario === "before POST" || scenario === "while opening" ? [thread, other] : [thread];
+    const db = new Database(join(home, "state_5.sqlite"));
+    for (const [i, id] of ids.entries()) {
+      const file = join(home, "sessions", `rollout-${id}.jsonl`);
+      if (i > 0) db.query("INSERT INTO threads VALUES (?, ?, ?, 0, NULL, 1, 1, 'cli')").run(id, file, root);
+      const rows: unknown[] = [
+        { type: "session_meta", payload: { id, source: "cli", cwd: root } },
+        { type: "event_msg", payload: { type: "task_started", turn_id: id } },
+        said("user_message", prompts[i]!),
+      ];
+      if (!streaming || i !== 1) rows.push(said("agent_message", answers[i]!));
+      if (!streaming) rows.push(ask("same", "Which split?"));
+      else if (i !== 1) rows.push({ type: "event_msg", payload: { type: "task_complete", turn_id: id, last_agent_message: answers[i] } });
+      if (cleanup) rows.push(ask("follow", "Which metric?"));
+      writeFileSync(file, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+    }
+    db.close();
+    await loaded(...ids);
+    await foregroundTui(scenario === "readable streaming");
+    const before = process.env["CODEX_HOME"];
+    process.env["CODEX_HOME"] = home;
+    try {
+      if (streaming) {
+        screen = `› ${prompts[1]}\n\n• ${answer}\n\n• Working (5s • esc to interrupt)\n\n› Ask Codex to do anything\n  gpt-5.4 default · /work\n`;
+        await expect(paneTranscript(root)).rejects.toMatchObject({ message: "no_session_path" });
+        await expect(paneConversation(root)).rejects.toMatchObject({ message: "no_session_path" });
+        return;
+      }
+      const frame = (i: number) => `› ${prompts[i]}\n\n• ${answers[i]}\n`;
+      const collapsed = "• WAITING\n• Queued follow-up inputs\n  ? 1 question · 8s\n    alt+↑ to answer\n› Ask Codex to do anything\n  GPT-6-Sol xhigh · ~/lab · Context 97% left\n";
+      const opened = "• Queued follow-up inputs\n  Which split?\n  › 1. train\n    2. test\n    3. Other\n  enter submit   ctrl+] skip   alt+↓ main prompt\n";
+      const next = opened.replace("Which split?", "Which metric?");
+      const keys: string[] = [];
+      onKeys = key => {
+        keys.push(key);
+        if (key === "alt+up") screen = frame(scenario === "while opening" ? 1 : 0)
+          + (cleanup ? opened.replace("  Which split?", "  1 of 2\n  Which split?") : opened);
+        if (key === "down") screen = frame(0) + opened.replace("› 1.", "  1.").replace("  2.", "› 2.");
+        if (key === "enter" && cleanup) {
+          const questionItemId = JSON.stringify(["request_user_input_async", "same", 0]);
+          const text = `<send_user_message_question_reply>${JSON.stringify([{ questionItemId }])}</send_user_message_question_reply>`;
+          appendFileSync(path, JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } }) + "\n");
+          screen = frame(0) + next;
+        } else if (key === "enter") screen = "› Ask Codex to do anything\n";
+        if (key === "alt+down") screen = frame(0) + collapsed;
+      };
+      const url = new URL("http://localhost/api/pane/prompt");
+      url.searchParams.set("pane_id", root);
+      const card = async () => {
+        const reply = await handlePromptRequest(new Request(url), url);
+        const { prompt } = await reply!.json() as { prompt: { id: string; question: string } };
+        expect(prompt?.question).toBe("Which split?");
+        return prompt;
+      };
+      screen = frame(0) + (cleanup ? collapsed.replace("1 question", "2 questions") : collapsed);
+      const first = await card();
+      if (scenario === "before POST") {
+        screen = frame(1) + collapsed;
+        expect((await card()).id).not.toBe(first.id);
+      }
+      const post = new URL("/api/pane/prompt/answer", url);
+      const move = scenario === "skip after Down";
+      const body = JSON.stringify({ pane_id: root, prompt_id: first.id, option_index: move ? 1 : 0 });
+      let replaced = false;
+      const beforeKey = async () => {
+        if (scenario !== "menu replaced" && !(move && keys.includes("down"))) return;
+        onProcessRead = () => {
+          onProcessRead = undefined;
+          replaced = true;
+          if (move) {
+            appendFileSync(path, JSON.stringify(ask("next", "Which metric?")) + "\n");
+            screen = frame(0) + next;
+          } else screen = frame(0) + collapsed.replace("Ask Codex to do anything", "unfinished personal draft");
+        };
+      };
+      const reply = await handlePromptRequest(new Request(post, { method: "POST", body }), post, { beforeKey });
+      if (scenario === "menu replaced" || move) expect(replaced).toBe(true);
+      if (cleanup) {
+        expect(reply?.status).toBe(200);
+        expect(keys).toEqual(["alt+up", "enter", "alt+down"]);
+      } else {
+        expect(reply?.status).toBe(409);
+        expect(keys).toEqual(scenario === "before POST" ? [] : move ? ["alt+up", "down"] : ["alt+up"]);
+      }
+    } finally {
+      if (before === undefined) delete process.env["CODEX_HOME"]; else process.env["CODEX_HOME"] = before;
+    }
+  },
+);
 
 /** The title Codex 0.163.0 sets with its thread-id item: the id shortened to 29 characters. */
 const shortened = `Use the other folder | elsewhere | ${other.slice(0, 29)}...`;
@@ -1326,7 +1480,7 @@ async function holding(ids: string[], kind: "readable" | "unreadable"): Promise<
 
 /**
  * A Codex TUI on `--remote unix://<socket>` beside the app server its launcher started (apps/host/approvals/codex.ts):
- * the listener can be its child or sibling. Its command line names `listen`, it binds `bound`, has `held`
+ * the listener can be its child, sibling, or an independent server. Its command line names `listen`, it binds `bound`, has `held`
  * open, and write-flocks `locked`. The fixture is ready only after it accepts the TUI's connection. Until the test ends,
  * the `ss` first on the PATH names the TUI as that connection's peer, as `ss` does on a kernel that answers unix_diag:
  * one built without it (CONFIG_UNIX_DIAG unset) names no peer, so the real one only proves the pair there.
@@ -1334,6 +1488,7 @@ async function holding(ids: string[], kind: "readable" | "unreadable"): Promise<
 async function besideOwnServer(socket: string, listen: string, held: string[], locked: string[], options: {
   readonly bound?: string;
   readonly child?: boolean;
+  readonly externalResume?: string;
   /** a second client is connected and accepted too */
   readonly second?: boolean;
   /** the TUI closes its connection once the server accepted it, and holds no other unix stream */
@@ -1343,21 +1498,27 @@ async function besideOwnServer(socket: string, listen: string, held: string[], l
   const child = Bun.spawn(["python3", "-c", [
     "import fcntl, json, os, signal, socket, sys",
     "codex, listen, held, locked, path, child, second, dropped = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4]), sys.argv[5][len('unix://'):], sys.argv[6] == 'child', sys.argv[7] == 'second', sys.argv[8] == 'dropped'",
+    "tcp = listen.startswith('ws://')",
+    "host = '::1' if listen.startswith('ws://[::1]') else '127.0.0.1'",
+    "family = (socket.AF_INET6 if host == '::1' else socket.AF_INET) if tcp else socket.AF_UNIX",
     "up, listening = os.pipe()",
     "ready, accepted = os.pipe()",
     "inodes, told = os.pipe()",
     "def start_server():",
     "  if os.fork() != 0: return",
+    "  if sys.argv[6] == 'external' and os.fork() != 0: os.wait(); os._exit(0)",
     "  for path in held:",
     "    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT)",
     "    if path in locked: fcntl.flock(fd, fcntl.LOCK_EX)",
     "    os.set_inheritable(fd, True)",
     "  bound = sys.argv[5][len('unix://'):]",
-    "  os.makedirs(os.path.dirname(bound), exist_ok=True)",
-    "  server_socket = socket.socket(socket.AF_UNIX)",
-    "  server_socket.bind(bound)",
+    "  if not tcp: os.makedirs(os.path.dirname(bound), exist_ok=True)",
+    "  server_socket = socket.socket(family)",
+    "  server_socket.bind((host, 0) if tcp else bound)",
+    "  port = server_socket.getsockname()[1] if tcp else 0",
+    "  endpoint = listen[:-1] + str(port) if tcp else listen",
     "  server_socket.listen()",
-    "  os.write(listening, b'x')",
+    "  os.write(listening, str(port).encode())",
     "  client, _ = server_socket.accept()",
     "  os.write(told, b's %d\\n' % os.fstat(client.fileno()).st_ino)",
     "  extra = server_socket.accept()[0] if second else None",
@@ -1365,23 +1526,24 @@ async function besideOwnServer(socket: string, listen: string, held: string[], l
     "  os.set_inheritable(server_socket.fileno(), True)",
     "  os.set_inheritable(client.fileno(), True)",
     "  os.set_inheritable(accepted, True)",
-    "  os.execv(sys.executable, [codex, '-c', f'import os,signal; os.write({accepted}, str(os.getpid()).encode()); signal.pause()', 'app-server', '--listen', listen])",
+    "  os.execv(sys.executable, [codex, '-c', f'import os,signal; os.write({accepted}, (str(os.getpid()) + \" {port}\").encode()); signal.pause()', 'app-server', '--listen', endpoint])",
     "if not child: start_server()",
     "tui = os.fork()",
     "if tui == 0:",
     "  if child: start_server()",
-    "  os.read(up, 1)",
-    "  connection = socket.socket(socket.AF_UNIX)",
-    "  connection.connect(path)",
+    "  port = int(os.read(up, 16))",
+    "  endpoint = (host, port) if port else path",
+    "  connection = socket.socket(family)",
+    "  connection.connect(endpoint)",
     "  os.write(told, b'c %d\\n' % os.fstat(connection.fileno()).st_ino)",
-    "  if second: other = socket.socket(socket.AF_UNIX); other.connect(path)",
+    "  if second: other = socket.socket(connection.family); other.connect(endpoint)",
     // its stdio, inherited from this fixture, are connected unix streams too (as Bun spawns): a TUI's are its pty
     "  if dropped:",
     "    connection.close()",
     "    for fd in (0, 1, 2): os.dup2(os.open(os.devnull, os.O_RDWR), fd)",
     "  signal.pause()",
     "  os._exit(0)",
-    "server = int(os.read(ready, 32))",
+    "server, port = map(int, os.read(ready, 32).split())",
     "said = b''",
     "while said.count(b'\\n') < 2: said += os.read(inodes, 64)",
     "ends = dict(line.split(b' ') for line in said.split(b'\\n') if line)",
@@ -1389,22 +1551,24 @@ async function besideOwnServer(socket: string, listen: string, held: string[], l
     "  for pid in (tui, server): os.kill(pid, signal.SIGKILL)",
     "  os._exit(0)",
     "signal.signal(signal.SIGTERM, stop)",
-    "print(tui, int(ends[b's']), int(ends[b'c']), flush=True)",
+    "print(tui, int(ends[b's']), int(ends[b'c']), port, flush=True)",
     "sys.stdin.read()",
     "stop()",
-  ].join("\n"), join(bin, "codex"), listen, JSON.stringify(held), JSON.stringify(locked), options.bound ?? listen, options.child ? "child" : "sibling", options.second ? "second" : "one", options.dropped ? "dropped" : "kept"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  ].join("\n"), join(bin, "codex"), listen, JSON.stringify(held), JSON.stringify(locked), options.bound ?? listen, options.child ? "child" : options.externalResume ? "external" : "sibling", options.second ? "second" : "one", options.dropped ? "dropped" : "kept"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
-  const [tui = 0, accepted, peer] = (await firstLine(child.stdout)).trim().split(" ").map(Number);
+  const [tui = 0, accepted, peer, port] = (await firstLine(child.stdout)).trim().split(" ").map(Number);
   writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss")}' "$@" | awk '$1 == "u_str" && $(NF-2) == ${accepted} && $NF == 0 { $NF = ${peer} } { print }'\n`, { mode: 0o755 });
   process.env.PATH = `${bin}:${process.env.PATH}`;
-  foreground = [{ pid: tui, name: "codex", argv: [join(bin, "codex"), "--remote", `unix://${socket}`] }];
+  const argv = [join(bin, "codex"), "--remote", port ? listen.slice(0, -1) + port : `unix://${socket}`];
+  if (options.externalResume) argv.push("resume", options.externalResume);
+  foreground = [{ pid: tui, name: "codex", argv }];
   return tui;
 }
 
 describe("a Codex TUI on the app server its own launcher started (codex --remote)", () => {
   const served = "01a21926-fab0-7380-8781-a54f0544e7a5";
   const other = "01a21931-27d9-7fe2-a119-2c0d822e4809";
-  const shown = "An answer the screen still shows from before a /new.";
+  const shown = "The screen still shows this detailed explanation from the earlier conversation, before the user started a new thread.";
   const launchIt = (name: string, test: () => Promise<void>) => it.skipIf(process.platform !== "linux")(name, test, 20_000);
   let socket: string;
   let rollout: string;
@@ -1435,6 +1599,71 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
     expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
   });
 
+  const addLauncher = () => {
+    const args = foreground[0]!.argv!.slice(1);
+    foreground.unshift({ pid: children.at(-1)!.pid, name: "node", argv: ["node", "/opt/codex/bin/codex.js", ...args] });
+  };
+  launchIt("checks the connected child even when the launcher appears last beside its Unix server (#4805)", async () => {
+    await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)]);
+    foreground[0]!.argv!.push("resume", served);
+    addLauncher();
+    foreground.reverse();
+    expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+  });
+
+  const ipv6 = process.platform === "linux" && fs.existsSync("/proc/net/if_inet6")
+    && /^0{31}1 /m.test(fs.readFileSync("/proc/net/if_inet6", "utf8"));
+  for (const transport of ["unix", "127.0.0.1", ...(ipv6 ? ["[::1]"] : [])]) {
+    const endpoint = () => transport === "unix" ? `unix://${socket}` : `ws://${transport}:0`;
+
+    launchIt(`reads an external ${transport} server's sole connected resume with only tool output on screen (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served });
+      screen = "• Ran pwd\n  └ /project\n\n› Ask Codex to do anything";
+      expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+    });
+
+    launchIt(`counts the external ${transport} TUI once alongside its Node launcher (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served });
+      addLauncher();
+      screen = "• Ran pwd\n  └ /project\n\n› Ask Codex to do anything";
+      expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+      foreground.reverse();
+      expect(await resolveHow()).toEqual({ path: rollout, how: "held" });
+    });
+
+    for (const second of [false, true]) launchIt(`ignores the old ${transport} reply after /new with ${second ? "another client" : "a Node launcher"} (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served), lock(other)], [lock(served), lock(other)], { externalResume: served, second });
+      if (!second) addLauncher();
+      screen = `› Say it again\n\n• ${shown}\n\n› Ask Codex to do anything`;
+      expect(await resolve()).toBeNull();
+    });
+
+    launchIt(`drops the external ${transport} resume if the TUI leaves the foreground during lookup (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served });
+      processReads = [foreground, [{ pid: 900000, argv: ["/bin/bash"] }]];
+      expect(await resolve()).toBeNull();
+    });
+
+    launchIt(`declines an external ${transport} resume when a different process owns the connection (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served });
+      foreground = [{ ...foreground[0]!, pid: children.at(-1)!.pid }];
+      expect(await resolve()).toBeNull();
+    });
+
+    launchIt(`declines a remote resume when another client shares the external ${transport} server (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served)], [lock(served)], { externalResume: served, second: true });
+      expect(await resolve()).toBeNull();
+      screen = `› Say it again\n\n• ${shown}\n\n› Ask Codex to do anything`;
+      expect(await resolve()).toBeNull();
+    });
+
+    launchIt(`drops the launch id when an external ${transport} server also holds a new thread (#4805)`, async () => {
+      await besideOwnServer(socket, endpoint(), [rollout, lock(served), lock(other)], [lock(served), lock(other)], { externalResume: served });
+      screen = `› Say it again\n\n• ${shown}\n\n› Ask Codex to do anything`;
+      expect(await resolve()).toBeNull();
+    });
+  }
+
   launchIt("reads a direct Codex pane's connected child app server", async () => {
     await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)], { child: true });
     expect(await resolve()).toBe(rollout);
@@ -1453,11 +1682,18 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
     finally { read.mockRestore(); }
   });
 
+  /** The PATH the wrapped `ss` is found on: a test environment without one fails here, at setup. */
+  const inheritedPath = (): string => {
+    const path = process.env.PATH;
+    if (!path) throw new Error("the ss wrappers need an inherited PATH to find ss on");
+    return path;
+  };
+
   launchIt("reads the server's peer from an ss that prints socket inodes as signed 32-bit numbers (iproute2 6.1)", async () => {
     await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)]);
     // what iproute2 6.1's ss prints once the kernel's socket inodes pass 2^31: each inode less 2^32
     const bin = mkdtempSync(join(root, "ss-"));
-    const path = process.env.PATH;
+    const path = inheritedPath();
     writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss", { PATH: path })}' "$@" | awk '$1 == "u_str" { $(NF-2) -= 4294967296; $NF -= 4294967296 } { print }'\n`, { mode: 0o755 });
     process.env.PATH = `${bin}:${path}`;
     try { expect(await resolve()).toBe(rollout); }
@@ -1467,7 +1703,7 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
   /** Until the test ends, the `ss` first on the PATH runs the one before it through `awk`. */
   const ssThrough = (awk: string) => {
     const bin = mkdtempSync(join(root, "ss-"));
-    writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss", { PATH: process.env.PATH })}' "$@" | awk '${awk}'\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss", { PATH: inheritedPath() })}' "$@" | awk '${awk}'\n`, { mode: 0o755 });
     process.env.PATH = `${bin}:${process.env.PATH}`;
   };
   /** an `ss` that names no unix peer, as on a kernel built without CONFIG_UNIX_DIAG */
@@ -1479,6 +1715,13 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
     writeFileSync(join(dir, "launch"), "#!/bin/sh\n", { mode: 0o700 });
     return join(dir, "codex.sock");
   };
+
+  launchIt("requires a named peer for an external resume even inside a launch folder (#4805)", async () => {
+    socket = launchFolder();
+    await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)], { externalResume: served });
+    kernelWithoutUnixDiag();
+    expect(await resolve()).toBeNull();
+  });
 
   launchIt("reads the conversation of the server Ovis launched beside it on a kernel that names no unix peers (#5517)", async () => {
     socket = launchFolder();
@@ -1599,6 +1842,64 @@ const said = (type: "user_message" | "agent_message", message: string) => ({ typ
 
 const heldIt = (name: string, test: () => Promise<void>) => it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(name, test, 20_000);
 
+it.skipIf(process.platform === "win32")("checks a shared Mac daemon's other folders before showing a rendered answer", async () => {
+  foreground = [{ pid: 2147483647, argv: ["codex"] }];
+  const reply = (target: string) => `[Status](https://example.org/${target})\n\n- ${answer}\n- Verification finished.`;
+  ownThread([said("agent_message", reply("a"))]);
+  screen = `• Status\n\n  • ${answer}\n  • Verification finished.\n\n› Ask Codex to do anything`;
+  const other = elsewhereThread("01a16b22-7e1f-7072-8897-d5e46a0d5f90", [reply("b")]);
+  const original = Bun.spawn;
+  let active = [path];
+  const spawned = spyOn(Bun, "spawn").mockImplementation((...args) => {
+    if (Array.isArray(args[0]) && args[0][0] === "/usr/sbin/lsof") {
+      const listing = args[0].includes("-c") ? active.map((file, i) => {
+        const { dev, ino } = statSync(file, { bigint: true });
+        return `p123\nf${10 + i}\nD${dev}\ni${ino}\nn${file}\n`;
+      }).join("") : "";
+      return original(["/bin/sh", "-c", 'printf "%s" "$1"', "fixture", listing], { stdout: "pipe", stderr: "ignore" });
+    }
+    return Reflect.apply(original, Bun, args);
+  });
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  try {
+    expect(await resolveHow()).toEqual({ path, how: "inferred" });
+    active = [path, other];
+    expect(await resolve()).toBeNull();
+    active = [other];
+    expect(await resolve()).toBeNull();
+
+    active = [path, other];
+    const question = "Which part of the answer was still visible after the turn finished?";
+    const last = `The first paragraph scrolled away.\n\n### Remaining work\n\n${answer}`;
+    ownThread([
+      { type: "event_msg", payload: { type: "item_completed", turn_id: "one", item: { type: "UserMessage", content: [{ type: "text", text: question }] } } },
+      said("agent_message", last),
+      { type: "event_msg", payload: { type: "task_complete", turn_id: "one", last_agent_message: last } },
+    ]);
+    screen = `› ${question}\n\n  ### Remaining work\n\n  ${answer}\n\n  Worked for 17s • 10:46\n\n› Ask Codex to do anything\n  GPT-6.3-Astra medium · ~/project`;
+    expect(await resolve()).toBeNull(); // the other folder also holds the visible ending
+    active = [path];
+    expect(await resolveHow()).toEqual({ path, how: "inferred" });
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+    spawned.mockRestore();
+  }
+});
+
+heldIt("shows a rendered web label only while the open rollouts distinguish it, without binding the pane", async () => {
+  const other = elsewhereThread("01a16b22-7e1f-7072-8897-d5e46a0d5f90", ["Other work."]);
+  const child = await codexHolding(path, other);
+  foreground = [{ pid: child.pid, argv: [join(root, "codex")] }];
+  ownThread([said("agent_message", `[Status](https://example.org/a) ${answer}`)]);
+  screen = `• Status ${answer}\n\n› Ask Codex to do anything`;
+  expect(await resolveHow()).toEqual({ path, how: "inferred" });
+  appendFileSync(other, JSON.stringify(said("agent_message", `[Status](https://example.org/b) ${answer}`)) + "\n");
+  expect(await resolve()).toBeNull();
+  screen = "";
+  expect(await resolve()).toBeNull();
+});
+
 heldIt("does not bind an argv resume outside the folder when another loaded thread gave the visible answer", async () => {
   const launch = "01a16b22-7e1f-7072-8897-d5e46a0d5f90";
   const picked = "01a16b22-7e1f-7072-8897-d5e46a0d5f91";
@@ -1622,6 +1923,48 @@ heldIt("does not trust tool-only output on an argv resume when the loaded set ca
   foreground = [{ pid: 2147483523, argv: ["codex", "resume", thread] }];
   screen = "• Ran inspect\n  └ Tool output\n\n› Ask Codex to do anything";
   await loaded(older);
+  expect(await resolve()).toBeNull();
+});
+
+/** A subagent the pane's own conversation started: same folder, held loaded by the daemon beside it. */
+function subagentThread(id: string): string {
+  const rollout = join(home, "sessions", `rollout-${id}.jsonl`);
+  const source = { subagent: { thread_spawn: { parent_thread_id: thread, depth: 1 } } };
+  writeFileSync(rollout, `${JSON.stringify({ type: "session_meta", payload: { id, cwd: root, source, parent_thread_id: thread } })}\n`);
+  const db = new Database(join(home, "state_5.sqlite"));
+  db.query("INSERT INTO threads VALUES (?, ?, ?, 0, NULL, 2, 2, ?)").run(id, rollout, root, JSON.stringify(source));
+  db.close();
+  return rollout;
+}
+
+heldIt("keeps an argv resume (options before the id) while the conversation's own subagents stay loaded", async () => {
+  subagentThread("01a16b22-7e1f-7072-8897-d5e46a0d5f93");
+  subagentThread("01a16b22-7e1f-7072-8897-d5e46a0d5f94");
+  foreground = [{ pid: 2147483523, argv: ["codex", "resume", "-s", "danger-full-access", thread] }];
+  screen = "• Ran inspect\n  └ Tool output\n\n› Ask Codex to do anything";
+  await loaded(thread, "01a16b22-7e1f-7072-8897-d5e46a0d5f93", "01a16b22-7e1f-7072-8897-d5e46a0d5f94");
+  expect(await resolve()).toBe(path);
+});
+
+heldIt("still refuses an argv resume with tool-only output while another interactive thread is loaded", async () => {
+  elsewhereThread("01a16b22-7e1f-7072-8897-d5e46a0d5f95", []);
+  subagentThread("01a16b22-7e1f-7072-8897-d5e46a0d5f96");
+  foreground = [{ pid: 2147483523, argv: ["codex", "resume", "-s", "danger-full-access", thread] }];
+  screen = "• Ran inspect\n  └ Tool output\n\n› Ask Codex to do anything";
+  await loaded(thread, "01a16b22-7e1f-7072-8897-d5e46a0d5f95", "01a16b22-7e1f-7072-8897-d5e46a0d5f96");
+  expect(await resolve()).toBeNull();
+});
+
+heldIt("keeps a picker-resumed exec-origin thread as a loaded competitor", async () => {
+  const execId = "01a16b22-7e1f-7072-8897-d5e46a0d5f97";
+  const rollout = join(home, "sessions", `rollout-${execId}.jsonl`);
+  writeFileSync(rollout, `${JSON.stringify({ type: "session_meta", payload: { id: execId, cwd: root, source: "exec" } })}\n`);
+  const db = new Database(join(home, "state_5.sqlite"));
+  db.query("INSERT INTO threads VALUES (?, ?, ?, 0, NULL, 2, 2, 'exec')").run(execId, rollout, root);
+  db.close();
+  foreground = [{ pid: 2147483523, argv: ["codex", "resume", "-s", "danger-full-access", thread] }];
+  screen = "• Ran inspect\n  └ Tool output\n\n› Ask Codex to do anything";
+  await loaded(thread, execId);
   expect(await resolve()).toBeNull();
 });
 

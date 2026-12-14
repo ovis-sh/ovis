@@ -26,8 +26,11 @@ export interface MoveCoreLine {
 }
 
 export interface PreviousMoveCore {
-  /** a line to the core, never starting one: null when none runs there; throws when that cannot be told */
-  open: () => Promise<MoveCoreLine | null>;
+  /**
+   * a line to the core at `at` (one a move reserved), or the one hc's settings name where none is given, never starting
+   * one: null when none runs there; throws when that cannot be told
+   */
+  open: (at?: string) => Promise<MoveCoreLine | null>;
 }
 
 /** What herdr-core holds of earlier moves: none (it said so, or no core runs), or not known (it could not be asked). */
@@ -56,9 +59,9 @@ export function plainShellInFront(terminal: MovedTerminal): boolean {
     && plainPosixShell(terminal.argv ?? []) && plainPosixShell(front.argv ?? []);
 }
 
-export async function lookAtCore(core: PreviousMoveCore): Promise<CoreLook> {
+export async function lookAtCore(core: PreviousMoveCore, at?: string): Promise<CoreLook> {
   let line: MoveCoreLine | null;
-  try { line = await core.open(); } catch (error) { return { state: "unknown", why: error instanceof Error ? error.message : String(error) }; }
+  try { line = await core.open(at); } catch (error) { return { state: "unknown", why: error instanceof Error ? error.message : String(error) }; }
   if (line === null) return { state: "none" };
   try {
     const terminals = await line.moved();
@@ -120,16 +123,18 @@ export async function endShells(core: PreviousMoveCore, targets: readonly ShellT
 
 /**
  * herdr-core as a move finds it (coreDestination in runtime-move-service.ts: findHc, and this runtime's hc
- * environment), reached straight over its socket, which never starts a core as `hc connect` does. No hc program found
- * is no core: none was there to build a move's terminals, and a move could not build there either. So is the user's
- * own core in a test session (HERDR_TEST_SESSION), which `hc connect` refuses a move's build in the same way. No
- * socket, or nobody listening on it, is no core and so no terminals; any other failure is a core that could not be asked.
+ * environment), reached straight over its socket, which never starts a core as `hc connect` does. When no explicit
+ * socket `at` is given, no hc program found is no core (none was there to build a move's terminals, and a move could
+ * not build there either), and the test session's refusal of the user's own core is treated the same way. When an
+ * explicit held socket `at` IS given (e.g. a desktop import's core), query that socket directly even if the hc binary
+ * disappeared, so live imported terminals are never hidden. No socket, or nobody listening on it, is no core and so no
+ * terminals; any other failure is a core that could not be asked.
  */
 export function hcPreviousMoveCore(): PreviousMoveCore {
   return {
-    open: async () => {
-      if (await findHc() === null) return null;
-      const path = coreSocket({ env: hcEnv() ?? process.env }).path;
+    open: async (at) => {
+      if (at === undefined && await findHc() === null) return null;
+      const path = at ?? coreSocket({ env: hcEnv() ?? process.env }).path;
       let transport: Awaited<ReturnType<typeof connectCoreSocket>>;
       try { transport = await connectCoreSocket(path); } catch (error) {
         if (error instanceof HcError && (error.kind === "no_core" || error.kind === "live_core_refused")) return null;

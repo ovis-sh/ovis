@@ -43,7 +43,7 @@ const settle = (): Promise<void> => act(async () => { for (let turn = 0; turn < 
 let page: Page;
 let prompts: readonly PromptPairing[] = [];
 function Probe({ pairings, ownWindow = true, unlocked = true, machineSessions }: { pairings: readonly RelayPairingRequest[]; ownWindow?: boolean; unlocked?: boolean; machineSessions?: MachineSessionRegistry }) {
-  ({ prompts } = useOwnWindowPrompts(pairings, [], { ownWindow, unlocked, machineSessions }));
+  ({ prompts } = useOwnWindowPrompts(pairings, [], { ownWindow, unlocked, ...(machineSessions === undefined ? {} : { machineSessions }) }));
   return null;
 }
 

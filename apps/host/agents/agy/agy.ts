@@ -31,7 +31,7 @@ const hash = (value: string): string => createHash("sha256").update(value).diges
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 export class AgyUnavailable extends Error { constructor() { super("Agy history is unavailable"); } }
 interface StepModel { model: string; reasoning_effort: string | null; source: "settings" | "planner" }
-interface Step { index: number; start: number; end: number; type: string; status: string; digest: string; activity?: "working" | "idle"; model?: StepModel; compact?: true }
+interface Step { index: number; start: number; end: number; type: string; status: string; digest: string; activity?: "working" | "idle" | undefined; model?: StepModel | undefined; compact?: true | undefined }
 interface Index { identity: string; size: number; changed: string; scanned: number; prefix: Hash; revision: string; steps: Step[]; visible: Step[]; retired: Set<number> }
 const indexes = new Map<string, Index>();
 const catalogs = new Map<string, { key: string; rows: AgyCatalogRows }>();
@@ -56,7 +56,17 @@ function readAgyDatabase<T>(dbPath: string, read: (db: Database) => T, cache: Sn
  */
 const STOPPED_STATUS = 6;
 
-/** The database's step indices, and the last step when it is a stopped one. */
+/**
+ * The step Agy (1.5.24) writes when its agent fails, as on a model request answered 404 or 503 ("Agent execution
+ * terminated due to error."): `step_type` 17, kept only in the database, as a stopped reply is. Its turn is over.
+ */
+const ERROR_STEP_TYPE = 17;
+function agyErrorStep(db: Database, idx: number): boolean {
+  if (db.query("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'step_type'").get() === null) return false;
+  return db.query<{ step_type: number }, [number]>("SELECT step_type FROM steps WHERE idx = ?").get(idx)?.step_type === ERROR_STEP_TYPE;
+}
+
+/** The database's step indices, and the last step when it is a stopped one or its agent's failure. */
 export interface AgyCatalogRows { indices: number[]; stopped: number | null }
 
 export function agyCatalog(path: string, beforeOpen?: () => void): Set<number> {
@@ -77,7 +87,7 @@ export function agyCatalogRows(path: string, beforeOpen?: () => void): AgyCatalo
     const rows = db.query<{ idx: number; status: number }, []>(`SELECT idx, status FROM steps ORDER BY idx LIMIT ${MAX_ENTRIES + 1}`).all();
     if (rows.length > MAX_ENTRIES || rows.some((row) => !Number.isSafeInteger(row.idx) || row.idx < 0)) throw new AgyUnavailable();
     const last = rows.at(-1);
-    return { indices: rows.map((row) => row.idx), stopped: last?.status === STOPPED_STATUS ? last.idx : null };
+    return { indices: rows.map((row) => row.idx), stopped: last !== undefined && (last.status === STOPPED_STATUS || agyErrorStep(db, last.idx)) ? last.idx : null };
   }, cache, beforeOpen);
 }
 

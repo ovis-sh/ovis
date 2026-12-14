@@ -1,6 +1,7 @@
 import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 import { lstatSync } from "node:fs";
-import { copilotHistoryIdentity, paneTranscript, type NativeTranscript } from "./conversation.ts";
+import { copilotHistoryIdentity } from "./transcript-stream.ts";
+import { paneTranscript, type NativeTranscript } from "./transcript-paths.ts";
 import { ConversationUnavailable } from "../agents/common/conversation-shared.ts";
 import { lettaMessagesPath } from "../agents/letta/letta-store.ts";
 import { grokHeldTranscript } from "../agents/grok/grok-store.ts";
@@ -44,7 +45,7 @@ function sessionFile(record: AgentRecord, file: (transcript: NativeTranscript) =
 async function grokSessionFile(paneId: string): Promise<string | null> {
   try {
     const found = await paneTranscript(paneId);
-    if (found.source === "grok-transcript") return found.path;
+    if (found.source === "grok-transcript") return found.grokDatabase ? null : found.path;
   } catch (error) {
     if (!(error instanceof ConversationUnavailable)) throw error;
   }

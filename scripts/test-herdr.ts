@@ -12,9 +12,10 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { HerdrError, herdrRpc, ping, sessionSnapshot, workspaceCreate } from "../apps/host/herdr/client.ts";
+import { HerdrError, herdrRpc, ping, sessionSnapshot, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import { testShellEnv } from "./test-shell.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
+import { gitConfigIn, isolateGit } from "./test-git.ts";
 
 // Scripts that import this (the UI regression scripts) are Ovis tests too: none runs on a PC marked no-heavy-here.
 refuseHeavyHere("this Ovis test script");
@@ -22,6 +23,9 @@ refuseHeavyHere("this Ovis test script");
 // macOS's temp dir is behind a symlink (/var -> /private/var): herdr reports a pane's cwd
 // resolved, so a fixture made under the unresolved path never matches the pane it is for
 process.env["TMPDIR"] = realpathSync(tmpdir());
+
+// before the test herdr server below starts: it takes its environment from process.env
+isolateGit();
 
 // the config folder this run started with: the live-herdr guard (apps/host/herdr/client.ts) refuses its
 // herdr socket, in this process and the children tests spawn, whatever XDG_CONFIG_HOME a test sets later
@@ -198,6 +202,22 @@ export function leftByEndedRuns(workspaces: readonly { workspace_id: string; lab
   });
 }
 
+/**
+ * Closes the workspaces a test opened in the test herdr, each with the worktree workspaces opened from it (herdr refuses a
+ * repository's workspace while they are open): every one is tried, one the test already closed is no failure, and any
+ * other refusal fails the test, so a run leaves nothing in the shared session.
+ */
+export async function closeTestWorkspaces(ids: Iterable<string | null | undefined>, socket?: string): Promise<void> {
+  const refused: unknown[] = [];
+  for (const id of new Set(ids)) {
+    if (!id) continue;
+    try { await workspaceClose(id, socket, true); }
+    catch (error) { if (!(error instanceof HerdrError && error.code === "workspace_not_found")) refused.push(error); }
+  }
+  if (refused.length === 1) throw refused[0];
+  if (refused.length > 1) throw new AggregateError(refused, "the test herdr refused to close workspaces a test opened");
+}
+
 /** The longest UNIX socket path every platform takes (macOS's sun_path holds 104 bytes, its NUL included). */
 const MAX_SOCKET_BYTES = 103;
 
@@ -284,7 +304,8 @@ async function serveTestHerdr(herdr: string, socket: string, spawned: (child: Bu
       // run from inside a herdr pane, this process carries that pane's HERDR_* variables; run by
       // an agent, it carries the agent's too (OMO_CODING_AGENT_DIR moves where a pane's omo is
       // read from), and every pane of this server would inherit them
-      env: { ...clean, ...testShellEnv(dirname(socket)), ...path, ZDOTDIR: zdotdir, ...own },
+      // its own git config beside its socket: it outlives the process that starts it, and that process's own config
+      env: { ...clean, ...testShellEnv(dirname(socket)), ...path, ZDOTDIR: zdotdir, ...own, ...gitConfigIn(dirname(socket)) },
     });
     started.unref();
     spawned(started);

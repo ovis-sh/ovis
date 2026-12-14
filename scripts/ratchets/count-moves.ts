@@ -293,7 +293,7 @@ export function countChanges(base: string, rule: MoveRule, cwd: string = repo): 
  * entries keep the record's order, a new one last.
  */
 export function carried(record: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, now: Readonly<Record<string, number>>,
-  changed: Iterable<string>, moved: MovesInto, { renames = new Map(), oneTaker = false }: { renames?: ReadonlyMap<string, string>; oneTaker?: boolean } = {}): Record<string, number> {
+  changed: Iterable<string>, moved: MovesInto, { renames = new Map(), oneTaker = false }: { renames?: ReadonlyMap<string, string>; oneTaker?: boolean | undefined } = {}): Record<string, number> {
   const from = (file: string): string => renames.get(file) ?? file;
   const count = (file: string): number => now[file] ?? 0;
   const touched = new Set([...changed].filter((file) => file in record || count(file) > 0));

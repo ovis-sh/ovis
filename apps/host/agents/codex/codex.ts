@@ -12,11 +12,15 @@ import { codexStartScreenUnused } from "../common/start-screen.ts";
 import { windowsHeldFile } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, contentText, parseCodexTranscript } from "./codex-transcript-parser.ts";
 import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, hasVoiceTip, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
+import { renderedCodexAnswer, verifyRenderedCodexMatch } from "./codex-rendered.ts";
+export { renderedCodexAnswer };
 import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, displayedFirstExchange, matchingCodexExchanges } from "./codex-first-exchange.ts";
 import { HELD_THREAD_LIMIT, heldThreadIds, tailSaid, scanSaid, HISTORY_BYTES, shownAnswers } from "./codex-held-threads.ts";
 import { rolloutHeader, ROLLOUT_NAME, codexPeersIn, storedCwdCondition, storeRolloutPath, compressedRollout, codexRolloutPath } from "./codex-rollout-paths.ts";
-import { CodexStoreChanged, openCodexStore, storeUnchanged, processCodexHome, certainProcessCodexHome, interactive } from "./codex-home.ts";
+import { CodexStoreChanged, openCodexStore, storeUnchanged, paneProcessStore, certainProcessCodexHome, interactive } from "./codex-home.ts";
 import { codexProcessesOf, codexAgentInfo, openRollouts, ownServerRollout, servedRollouts, tmuxRollout } from "./codex-processes.ts";
+import { resumedThread } from "./codex-resume-argv.ts";
+export { resumedThread };
 import { type CodexThreadRow, SHORT_THREAD_LIMIT, safeShortThreads, withoutOtherCodexStores, reportedRollout } from "./codex-thread-owners.ts";
 import { footedAnswerMatches, footedTailTranscript, footedShortTranscript, footedTurnOwner } from "./codex-footed.ts";
 import { titledCandidate } from "./codex-titles.ts";
@@ -38,7 +42,10 @@ export async function paneCodexHomePlaced(paneId: string, configured?: string, k
     // the first Codex listed decides, with or without a home of its own: a child or wrapper it
     // started with another CODEX_HOME writes to a store that is not this pane's conversation
     const [first] = (await codexProcessesOf(paneId, known)).list;
-    if (first !== undefined) return { home: (await processCodexHome(first.pid, first.argv)) ?? defaultCodexHome(), placed: true };
+    if (first !== undefined) {
+      const store = await paneProcessStore(first, defaultCodexHome());
+      if (store) return { home: store.home, placed: true };
+    }
   } catch {}
   return { home: defaultCodexHome(), placed: false };
 }
@@ -366,7 +373,7 @@ export function matchCodexTranscript(screen: string, candidates: { path: string;
   return !open && matching.size === 1 ? [...matching][0]! : null;
 }
 
-export function matchShortCodexAnswers(screen: string, candidates: { path: string; text: string; cut?: boolean }[]): string | null {
+export function matchShortCodexAnswers(screen: string, candidates: { path: string; text: string; cut?: boolean | undefined }[]): string | null {
   if (candidates.some((candidate) => candidate.cut)) return null;
   const lastHeader = screen.lastIndexOf("OpenAI Codex (v");
   let display = "";
@@ -500,17 +507,10 @@ export async function codexFreshSession(paneId: string, cwds: readonly string[],
   return `unwritten:codex:${paneId}:${key}`;
 }
 
-export function resumedThread(argvs: readonly (readonly string[])[]): string | null {
-  for (const argv of argvs) {
-    const at = argv.indexOf("resume");
-    const thread = at < 0 ? undefined : argv[at + 1];
-    if (thread !== undefined && UUID.test(thread)) return thread;
-  }
-  return null;
-}
-
 interface LoadedThread {
   offered: boolean;
+  /** a subagent's or a `codex exec` run's thread: it never replaces a TUI's conversation (newerThreads) */
+  child: boolean;
   segments: HistorySegment[];
   /** held by a `codex exec` run (execRun), which shows an answer only once it has written it */
   exec: boolean;
@@ -537,8 +537,9 @@ async function loadedRollouts(home: string): Promise<Map<string, LoadedThread> |
     const opened = openCodexStore(home);
     db = opened.db;
     const list = [...ids.keys()];
-    const rows = db.query<{ id: string; rollout_path: string; offered: number }, string[]>(
-      `SELECT id, rollout_path, (archived = 0 AND agent_role IS NULL${interactive(db)}) AS offered FROM threads WHERE lower(id) IN (${list.map(() => "?").join(", ")})`,
+    const hasSource = db.query("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'source'").get() !== null;
+    const rows = db.query<{ id: string; rollout_path: string; offered: number; subagent: number }, string[]>(
+      `SELECT id, rollout_path, (archived = 0 AND agent_role IS NULL${interactive(db)}) AS offered, (agent_role IS NOT NULL${hasSource ? " OR source LIKE '{\"subagent\":%'" : ""}) AS subagent FROM threads WHERE lower(id) IN (${list.map(() => "?").join(", ")})`,
     ).all(...list);
     opened.settled();
     if (new Set(rows.map((row) => row.id.toLowerCase())).size !== ids.size) return null;
@@ -550,6 +551,7 @@ async function loadedRollouts(home: string): Promise<Map<string, LoadedThread> |
       const holder = ids.get(row.id.toLowerCase());
       loaded.set(path, {
         offered: row.offered === 1 && codexRolloutPath(path, home) !== null,
+        child: row.subagent === 1 || (holder?.exec ?? false),
         segments,
         exec: holder?.exec ?? false,
         loadedAt: holder?.loadedAt ?? 0,
@@ -616,6 +618,28 @@ async function loadedConversation(screen: string, weighed: readonly string[], ho
     if (found === null) return null;
     return [...unwritten].some((path) => path !== found) ? null : found;
   } catch { return null; }
+}
+
+/**
+ * A running peer can display an answer before Codex records it. A match on that answer alone
+ * cannot identify a pane. Require its prompt above it, recorded only by the matching thread.
+ */
+function distinguishesActivePeers(screen: string, path: string, candidates: Candidate[], threads: ReadonlyMap<string, LoadedThread>): boolean {
+  const parts = codexScreenParts(screen);
+  let at = parts.length - 2;
+  while (at >= 0 && !parts[at]!.text.startsWith("›")) at--;
+  if (at < 0 || !parts[at + 1]!.text.startsWith("• ")) return false;
+  const prompt = promptKey(parts[at]!.text);
+  const own = candidates.find(candidate => candidate.path === path);
+  if (!prompt || !own) return false;
+  const exchange = codexExchanges(own.text).at(-1);
+  if (!exchange || promptKey(exchange.user) !== prompt || !exchange.assistant.trim()
+    || !shownBlocks(parts[at + 1]!.text).some(block => block.bulleted && completedAnswerMatches(exchange.assistant, block.text))) return false;
+  return candidates.every(peer => {
+    if (peer.path === path || !threads.has(peer.path)) return true;
+    const exchanges = codexExchanges(peer.text);
+    return readWhole(peer.path) && exchanges.length > 0 && exchanges.every(other => promptKey(other.user) !== prompt);
+  });
 }
 
 const boundRollouts = new Map<string, { processes: string; path: string; at: number; titled?: boolean; screen?: string }>();
@@ -983,12 +1007,12 @@ function answerKept<Found>(kind: string, paneId: string, weighed: string, weigh:
  * order, the screen again and then the loaded threads again: a thread loaded before that last screen read is
  * then among them.
  */
-async function stillAsWeighed(paneId: string, processes: string, screen: string, home: string, known: ReadonlySet<string>): Promise<boolean> {
+async function stillAsWeighed(paneId: string, processes: string, screen: string, home: string, known: ReadonlySet<string>, required?: string): Promise<boolean> {
   try {
     const [now, running] = await Promise.all([paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }), codexProcessesOf(paneId)]);
     if (running.key !== processes || shownScreen(now.text) !== shownScreen(screen)) return false;
     const threads = await loadedRollouts(home);
-    return threads !== null && [...threads.keys()].every((path) => known.has(path));
+    return threads !== null && (required === undefined || threads.has(required)) && [...threads.keys()].every((path) => known.has(path));
   } catch { return false; }
 }
 
@@ -1202,11 +1226,12 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
   // holds is proof of it, by the id its command line resumed or by an answer both happen to hold
   if (!attached && agent.unlabelled && codexProcesses.some(({ argv = [] }) => argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")))) return null;
   const first = codexProcesses[0];
-  if (homeUnplaced && first !== undefined && await processCodexHome(first.pid, first.argv) !== home) return null;
   // `home` was placed by the Codex an earlier read named (the caller's, or paneCodexHomePlaced's own): the one seen
   // now must write there too, or another Codex started since with a store of its own would be shown this store's
   // conversation (#2774)
-  if (homeFromEarlierRead && first !== undefined && ((await processCodexHome(first.pid, first.argv)) ?? defaultCodexHome()) !== home) return null;
+  const store = (homeUnplaced || homeFromEarlierRead) && first !== undefined
+    ? await paneProcessStore(first, homeUnplaced ? null : defaultCodexHome()) : undefined;
+  if (store !== undefined && store?.home !== home) return null;
   if (attached) {
     const proof = await tmuxRollout(paneId, home, found);
     if (proof === null) return null;
@@ -1221,14 +1246,14 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     // the path a descriptor named may lead to another file by now: held only for the file proven open
     return { path: only, how: held.has(only) ? "held" : "inferred" };
   }
-  const served = open.size === 0 ? await ownServerRollout(codexProcesses, home) : null;
+  const resumed = resumedThread(codexProcesses.map((process) => process.argv ?? []));
+  const served = open.size === 0 ? await ownServerRollout(codexProcesses, home, resumed === null ? undefined : { paneId, thread: resumed }) : null;
   // the pane's own server is known: no screen or folder evidence stands in for what it does not tell
   if (served === "unproven") return null;
   if (served !== null) {
     proofs?.set(served.path, served.identity);
     return { path: served.path, how: "held" };
   }
-  const resumed = resumedThread(codexProcesses.map((process) => process.argv ?? []));
 
   let db: Database | undefined;
   let paths: string[] = [...open];
@@ -1294,12 +1319,70 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     boundNewer = [];
   }
   const screen = paths.length ? await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }) : null;
+  const hidden = store?.lockHolderBirth !== undefined;
+  // The process environment identifies a store, not which of its threads is on screen.
+  const checkPeers = hidden || folderRollouts.size > 1 || crowded;
   const candidates = paths.flatMap((path) => {
-    try { return [{ path, text: codexHistoryTail(path, 1024 * 1024, home) }]; } catch { return []; }
+    try {
+      const snapshot = checkPeers ? statSync(path) : undefined;
+      return [{ path, snapshot, text: codexHistoryTail(path, 1024 * 1024, home) }];
+    } catch { return []; }
   });
+  const withoutIdleFooter = (text: string) => {
+    if (!hidden) return text;
+    const rows = text.split("\n");
+    const footer = idleTurnFooter(rows);
+    return footer === null ? text : rows.slice(0, footer).join("\n");
+  };
+  // The launch folder can differ from the TUI's folder after a resume or codex -C.
+  // A match there must survive comparison with the other loaded threads.
+  const inferred = async (path: string, shown = screen, fromArgv = false): Promise<CodexTranscript | null> => {
+    if (checkPeers || fromArgv) {
+      const threads = await loadedRollouts(home);
+      if (!shown || !threads) return null;
+      const requireLoaded = hidden || [...threads.keys()].some(file => file !== path && folderRollouts.has(file));
+      if (requireLoaded && !threads.get(path)?.offered) return null;
+      const outside = [...threads.keys()].some(file => fromArgv ? file !== path : !candidates.some(candidate => candidate.path === file));
+      if (outside && (requireLoaded || fromArgv)) {
+        const weighed = requireLoaded ? [] : paths.filter(file => file !== path);
+        if (await loadedConversation(withoutIdleFooter(shown.text), weighed, home, threads) !== path) return null;
+      } else if (requireLoaded && threads.size > 1) {
+        let running = false, left = HISTORY_BYTES;
+        for (const [file, thread] of threads) {
+          if (file === path || thread.exec) continue;
+          // A peer may have finished writing its streamed answer since we read the candidates.
+          const snapshot = candidates.find(candidate => candidate.path === file)?.snapshot;
+          if (!snapshot || snapshot.size !== thread.segments.at(-1)?.end) return null;
+          left -= snapshot.size;
+          if (left < 0) return null;
+          const state = await scanSaid(file).catch(() => null);
+          if (!state || state.ino !== snapshot.ino || state.offset !== snapshot.size || state.abortedAt >= thread.loadedAt) return null;
+          if (state.running) running = true;
+        }
+        if (running && !distinguishesActivePeers(withoutIdleFooter(shown.text), path, candidates, threads)) return null;
+      }
+      if (!await stillAsWeighed(paneId, processes, shown.text, home, new Set(threads.keys()), requireLoaded ? path : undefined)) return null;
+      if (hidden && first) {
+        const now = await paneProcessStore(first, defaultCodexHome());
+        if (!now || now.lockHolderBirth !== store.lockHolderBirth || now.home !== home) return null;
+      }
+    }
+    return { path, how: "inferred" };
+  };
   const scrutinized = new Set(titledElsewhere === null ? [] : [titledElsewhere]);
   const tipped = screen !== null && hasVoiceTip(screen.text);
   let matched = screen && !tipped ? matchCodexTranscript(screen.text, candidates, scrutinized, new Map(), false, folderRollouts) : null;
+  // The pane can resume a thread outside its folder. Check the other open conversations too.
+  // This evidence is for display only: never cache it or use it to claim a peer's thread.
+  if (matched === null && screen && !tipped && !agent.unlabelled && !agent.nestedTerminal && paths.length === candidates.length
+    && !codexProcesses.some(({ argv = [] }) => argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")))) {
+    const verified = await verifyRenderedCodexMatch({
+      paneId, processes, screenText: screen.text, paths, candidates, open, home,
+      loadedKeys: async () => { const loaded = await loadedRollouts(home); return loaded === null ? null : new Set(loaded.keys()); },
+      historyTail: (path) => codexHistoryTail(path, 1024 * 1024, home), shownScreen,
+    });
+    if (verified !== "unmatched") return verified;
+  }
   if (matched === null && screen !== null && !tipped) {
     const retried = await withoutStartedThreads(paneId, processes, screen.text, candidates, scrutinized, resumedPath, folderRollouts, home);
     if (retried !== null && "refused" in retried) {
@@ -1316,22 +1399,12 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     }
   }
   if (matched !== null) {
-    if (matched === addedResume && screen !== null) {
-      // This thread was offered by argv, not by the folder. A picker can load a
-      // different thread from outside the folder that shows the same answer.
-      const loaded = await loadedRollouts(home);
-      if (loaded === null
-        || ([...loaded.keys()].some((path) => path !== matched)
-          && await loadedConversation(screen.text, paths.filter((path) => path !== matched), home, loaded) !== matched)
-        || !await stillAsWeighed(paneId, processes, screen.text, home, new Set(loaded.keys()))) {
-        boundRollouts.delete(paneId);
-        return null;
-      }
-    }
+    const found = await inferred(matched, screen, matched === addedResume);
     boundRollouts.delete(paneId);
+    if (found === null) return null;
     boundRollouts.set(paneId, { processes, path: matched, at: Date.now(), screen: bindingScreen(screen?.text ?? ""), ...(matched === titledElsewhere ? { titled: true } : {}) });
     if (boundRollouts.size > 64) boundRollouts.delete(boundRollouts.keys().next().value!);
-    return { path: matched, how: "inferred" };
+    return found;
   }
   if (screen !== null && (listed || crowded) && candidates.length === paths.length && !agent.nestedTerminal && !agent.unlabelled && (resumed === null || resumedPath !== null)
     && !codexProcesses.some(({ argv = [] }) => argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")))) {
@@ -1339,7 +1412,7 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     if (tied !== null) {
       if (!await stillAsWeighed(paneId, processes, screen.text, home, tied.known)) return null;
       if (boundHere !== undefined && boundHere.path !== tied.found) boundRollouts.delete(paneId);
-      return { path: tied.found, how: "inferred" };
+      return inferred(tied.found);
     }
   }
   if (tipped) {
@@ -1359,18 +1432,21 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     && !codexProcesses.some(({ argv = [] }) => argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")));
   const loaded = local && (boundHere !== undefined || resumedPath !== null) ? await loadedRollouts(home) : null;
   if (screen !== null && loaded !== null && [...loaded.keys()].some((path) => !paths.includes(path))) {
-    const found = await loadedConversation(screen.text, paths, home);
-    if (found !== null) return { path: found, how: "inferred" };
+    const found = await loadedConversation(withoutIdleFooter(screen.text), paths, home);
+    if (found !== null) return inferred(found);
   }
   // A different pane's cached binding does not prove it still holds the thread.
-  const plausible = [...new Set([...paths, ...(loaded?.keys() ?? [])])];
+  // A subagent the conversation started, or a `codex exec` run, stays loaded beside it: neither is what a TUI shows.
+  const showable = loaded === null ? [] : [...loaded].flatMap(([path, { child }]) => child ? [] : [path]);
+  const plausible = [...new Set([...paths, ...showable])];
   const onlyPlausible = (path: string) => listed && loaded !== null && plausible.every((candidate) => candidate === path);
   const screenHasAnswer = screen !== null && shownAnswers(screen.text).trim() !== "";
-  const noLoadedCompetitor = (path: string) => loaded !== null && [...loaded.keys()].every((other) => other === path);
+  const noLoadedCompetitor = (path: string) => loaded !== null && showable.every((other) => other === path);
+  const noAnyLoadedCompetitor = (path: string) => loaded !== null && [...loaded.keys()].every((other) => other === path);
   const withoutAnswer = (path: string) => !screenHasAnswer && noLoadedCompetitor(path)
     && screen !== null && screen.text.trim() !== "";
   const visibleMatch = (path: string) => {
-    if (!listed || screen === null || !screenHasAnswer || !noLoadedCompetitor(path)) return false;
+    if (!listed || screen === null || !screenHasAnswer || !noAnyLoadedCompetitor(path)) return false;
     const shortTurn = (candidate: typeof candidates[number]) =>
       footedShortTranscript(screen.text, [candidate], new Set([candidate.path]), readWhole) !== null
       || footedTailTranscript(screen.text, [candidate], new Set([candidate.path]), readWhole) !== null;
@@ -1387,15 +1463,15 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
       })))) {
     boundRollouts.delete(paneId);
     boundRollouts.set(paneId, boundHere);
-    return { path: boundHere.path, how: "inferred" };
+    return inferred(boundHere.path);
   }
   if (resumed === null && reported !== null && !agent.nestedTerminal && !agent.unlabelled
-    && await freshReportedThread(paneId, cwd, home, reported, codexProcesses, panes)) return { path: reported, how: "inferred" };
+    && await freshReportedThread(paneId, cwd, home, reported, codexProcesses, panes)) return inferred(reported);
   if (resumed !== null) {
     if (resumedPath === null || resumedNewer.length > 0) return null;
     // A verified launch ID is still useful before any answer is visible (including terminals
     // with tool output only). A visible answer that fits no candidate is not launch evidence.
-    if ((!screenHasAnswer && onlyPlausible(resumedPath)) || withoutAnswer(resumedPath) || visibleMatch(resumedPath)) return { path: resumedPath, how: "inferred" };
+    if ((!screenHasAnswer && onlyPlausible(resumedPath)) || withoutAnswer(resumedPath) || visibleMatch(resumedPath)) return inferred(resumedPath);
   }
   if (agent.nestedTerminal || agent.unlabelled) return null;
   const short = screen === null ? null : await (async () => {
@@ -1409,10 +1485,11 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     if (boundHere !== undefined || resumed !== null || titledElsewhere !== null) return null;
     return shortThreadFromProcess(paneId, cwd, home, screen.text, codexProcesses, panes);
   })();
-  if (short !== null) return { path: short, how: "inferred" };
+  if (short !== null) return inferred(short);
   // Not for a TUI of an app server elsewhere (--remote), which has
   // its conversation loaded there, nor for one holding rollouts open itself.
   if (!local) return null;
-  const loadedFound = await loadedConversation((screen ?? await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true })).text, paths, home);
-  return loadedFound === null ? null : { path: loadedFound, how: "inferred" };
+  const shown = screen ?? await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true });
+  const loadedFound = await loadedConversation(withoutIdleFooter(shown.text), paths, home);
+  return loadedFound === null ? null : inferred(loadedFound, shown);
 }

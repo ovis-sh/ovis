@@ -6,12 +6,9 @@ import { join } from "node:path";
 import type { ApiError, RepoBranches, RepoCommitDetail, RepoDiffFileList, RepoLog } from "../../../../packages/protocol/protocol.ts";
 import { DeviceStore } from "../access/devices.ts";
 import { createServer } from "../../index.ts";
-import { MACHINE_PROXY_PATH } from "../../routes/machine-api.ts";
+import { MACHINE_PROXY_PATH } from "../machines/machine-routing.ts";
 import { repoDiffFile, repoDiffFiles } from "./repo-diff.ts";
 import { REPO_LOG_MAX_LIMIT, repoBranches, repoCommit, repoLog } from "./repo-log.ts";
-
-process.env["GIT_CONFIG_GLOBAL"] = "/dev/null";
-process.env["GIT_CONFIG_NOSYSTEM"] = "1";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ovis-repo-log-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -195,6 +192,15 @@ describe("GET /api/workspace/git/show", () => {
     expect(boundary.commit.oid).toBe(merge);
     expect(boundary.commit.parents).toEqual([]);
     expect(boundary.base).toBeNull();
+  });
+
+  it("keeps complete UTF-8 characters when cutting the commit message", async () => {
+    const repo = repository("show-unicode");
+    const oid = commit(repo, "a😀�한글z", 1_700_000_000);
+    for (const [cap, expected] of [[4, "a"], [5, "a😀"], [8, "a😀�"], [10, "a😀�"], [11, "a😀�한"]] as const) {
+      const detail = await repoCommit(repo, query({ rev: oid }), { maxMessageBytes: cap });
+      expect([cap, detail.message, detail.message_truncated]).toEqual([cap, expected, true]);
+    }
   });
 
   it("cuts a long message at its cap and says so, and refuses what names no commit", async () => {

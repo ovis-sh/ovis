@@ -1,6 +1,7 @@
 /**
  * A relay client's record of what it learned of each PC's security suites (RelayDeviceStore `suites`): the observation
  * each admission makes, written to the history after admission, and the notices that history decides (../relay-channel.ts).
+ * The order is best effort: a failed write, two tabs or a restart can lose a later record or notice (issue #6502).
  */
 import { nextSuiteRecord, suiteNotice } from "../../crypto/suite-record.ts";
 import type { SuiteNotice } from "../../crypto/suite-record.ts";
