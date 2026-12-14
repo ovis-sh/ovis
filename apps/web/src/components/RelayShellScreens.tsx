@@ -34,7 +34,7 @@ const DETAIL_CLASS = "relay-shell-detail mt-3 mb-0 text-xs wrap-anywhere text-te
 const DIGITS_CLASS = "relay-shell-digits my-4 text-center font-mono text-pairing font-semibold tracking-[var(--tracking-code)] tabular-nums text-text-strong";
 const WAIT_CLASS = "relay-shell-wait mt-4 mb-0 grid place-items-center";
 const ACTIONS_CLASS = "relay-shell-actions mt-5 flex flex-col gap-2 [&_.btn]:h-auto [&_.btn]:min-h-[var(--touch-target)] [&_.btn]:w-full [&_.btn]:min-w-0 [&_.btn]:py-2 [&_.btn]:text-center [&_.btn]:leading-[var(--lh-tight)] [&_.btn]:whitespace-normal [&_.btn]:wrap-anywhere";
-const CODE_INPUT_CLASS = "input relay-shell-code-input h-[var(--touch-target)] min-h-[var(--touch-target)] w-full rounded-md border border-border bg-input px-3 text-center font-mono text-[length:var(--fs-input)] tracking-[var(--tracking-code)] text-text-strong uppercase focus-visible:outline-[var(--ring)] focus-visible:outline-offset-[var(--ring-offset)]";
+const CODE_INPUT_CLASS = "input relay-shell-code-input h-[var(--touch-target)] min-h-[var(--touch-target)] w-full rounded-md border border-border bg-input px-3 text-center font-mono text-[length:var(--fs-input)] tracking-[var(--tracking-code)] text-text-strong uppercase focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)]";
 const SHEET_CLASS = "add-pc-sheet [@media(min-width:641px)]:w-[min(100%,var(--relay-sheet-w))] focus:outline-none";
 const FOOTER_CLASS = "add-pc-footer [@media(max-width:640px)]:flex-col [@media(max-width:640px)]:items-stretch [@media(max-width:640px)]:px-4 [@media(max-width:640px)]:py-3 [@media(max-width:640px)]:[&_.btn]:min-h-[var(--touch-target)] [@media(max-width:640px)]:[&_.btn]:w-full";
 
