@@ -512,6 +512,38 @@ it("holds a notice whose roster moved only a context meter, a status clock or a 
   }
 });
 
+it("does not resend the same revision after a drain delivers a gauge-only update", () => {
+  jest.useFakeTimers();
+  try {
+    let roster: (event: MachineEvent) => void = () => {};
+    const machineEvents: MachineEventDocument = { manager: { subscribe: (listener) => { roster = listener; return () => {}; }, list: () => [] } };
+    const tell = (pane: Record<string, unknown>) => roster({ type: "machines", machines: [{ id: "local", name: "PC", kind: "local", enabled: true, state: "connected", error: null, snapshot: { panes: [{ pane_id: "p1", ...pane }] } as unknown as SessionSnapshot }] });
+    const { client } = harness({ machineEvents });
+    const sent: unknown[] = [];
+    let full = true;
+    Object.assign(client, { send: (raw: string) => { if (full) return 0; sent.push(JSON.parse(raw)); return raw.length; } });
+    setMachineEvents(client, true, COMPACT, true);
+    const working = { agent_status: "working", title: "⠋ Review", terminal_title: "⠋ Review", context: { used: 1000, window: 200000 } };
+    tell(working);
+    tell({ ...working, context: { used: 2000, window: 200000 } });
+    expect(sent).toEqual([]);
+    full = false;
+    drainMachineEvents(client);
+    expect(sent).toEqual([{ type: "machines-changed", revision: 2 }]);
+    jest.advanceTimersByTime(ROSTER_GAUGE_MS * 2);
+    expect(sent).toEqual([{ type: "machines-changed", revision: 2 }]);
+    // a gauge-only update arriving right after drain still respects the restarted quiet window
+    tell({ ...working, context: { used: 3000, window: 200000 } });
+    expect(sent).toEqual([{ type: "machines-changed", revision: 2 }, { type: "machines-changed", revision: 3 }]);
+    tell({ ...working, context: { used: 4000, window: 200000 } });
+    expect(sent).toEqual([{ type: "machines-changed", revision: 2 }, { type: "machines-changed", revision: 3 }]);
+    jest.advanceTimersByTime(ROSTER_GAUGE_MS);
+    expect(sent).toEqual([{ type: "machines-changed", revision: 2 }, { type: "machines-changed", revision: 3 }, { type: "machines-changed", revision: 4 }]);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it("keeps a notice a full socket refused and sends the newest revision once the socket drains, never ending the subscription", () => {
   const document = toldDocument();
   const { client } = harness({ machineEvents: document.machineEvents });

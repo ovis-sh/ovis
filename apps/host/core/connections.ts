@@ -136,23 +136,21 @@ export function setMachineEvents(client: Client, enabled: boolean, wire: RosterW
   };
   const overflow = () => { overflowed = true; if (stop) end(); };
   // a notice carries no roster, so one the socket's queue refuses ends nothing: the newest revision goes out on the next
-  // drain or change, and the client reads the roster then
+  // drain or change, and the client reads the roster then. Each delivered notice opens a quiet of ROSTER_GAUGE_MS: a
+  // roster that moved only gauges waits it out, and the newest revision goes when it ends; any other change goes at once.
   let revision = 0;
-  const notice = (): void => {
-    state.pendingNotice = undefined;
-    send(client, { type: "machines-changed", revision }, () => { state.pendingNotice = notice; });
-  };
-  // a notice opens a quiet of ROSTER_GAUGE_MS: a roster that moved only gauges waits it out, and the newest revision
-  // goes when it ends; any other change goes at once
   let toldShape: string | undefined;
   let quiet: ReturnType<typeof setTimeout> | undefined;
   let held = false;
-  const noticeThenQuiet = (): void => {
-    notice();
+  const notice = (): void => {
+    state.pendingNotice = undefined;
+    held = false;
+    let queued = false;
+    send(client, { type: "machines-changed", revision }, () => { queued = true; state.pendingNotice = notice; });
     clearTimeout(quiet);
-    quiet = setTimeout(() => {
+    quiet = queued ? undefined : setTimeout(() => {
       quiet = undefined;
-      if (held) { held = false; noticeThenQuiet(); }
+      if (held) notice();
     }, ROSTER_GAUGE_MS);
   };
   const tell = (event: MachineEvent) => {
@@ -160,13 +158,15 @@ export function setMachineEvents(client: Client, enabled: boolean, wire: RosterW
     if (!notify || event.type !== "machines") { send(client, { type: "machine-event", event }, overflow); return; }
     revision += 1;
     const shape = rosterShape(event.machines);
-    if (quiet !== undefined && shape === toldShape) { held = true; return; }
+    if (shape === toldShape && (quiet !== undefined || state.pendingNotice !== undefined)) {
+      if (state.pendingNotice === undefined) held = true;
+      return;
+    }
     toldShape = shape;
-    held = false;
-    noticeThenQuiet();
+    notice();
   };
   stop = subscribeMachineEvents(machineEvents, tell);
-  if (notify) { const unsubscribe = stop; stop = () => { unsubscribe(); state.pendingNotice = undefined; clearTimeout(quiet); }; }
+  if (notify) { const unsubscribe = stop; stop = () => { unsubscribe(); state.pendingNotice = undefined; clearTimeout(quiet); quiet = undefined; }; }
   if (state.closing) stop();
   else if (overflowed) end();
   else state.stopMachineEvents = stop;
