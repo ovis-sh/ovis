@@ -79,20 +79,25 @@ function resolveWorkspaceTarget(root: string, specifier: string): string | null 
  * Returns every repository file imported directly or transitively by `entry`, including `@ovis/*`
  * workspace imports in addition to relative imports from `importClosure`.
  */
+const normalizeRepoPath = (file: string): string => file.replace(/\\/g, "/").replace(/^\.\//, "");
+
 export function extendedImportClosure(
   root: string,
   entry: string,
   relCache: Map<string, FileImports>,
   wsCache: Map<string, string[]>,
-): Set<string> {
+): { files: Set<string>; unresolved: boolean } {
   const visited = new Set<string>();
-  const queue = [entry];
+  const queue = [normalizeRepoPath(entry)];
+  let unresolved = false;
   while (queue.length > 0) {
     const file = queue.pop()!;
     if (visited.has(file)) continue;
     visited.add(file);
-    const { files: relFiles } = importClosure(root, file, relCache);
-    for (const rel of relFiles) {
+    const { files: relFiles, unresolved: relUnresolved } = importClosure(root, file, relCache);
+    if (relUnresolved) unresolved = true;
+    for (const rawRel of relFiles) {
+      const rel = normalizeRepoPath(rawRel);
       if (!visited.has(rel)) queue.push(rel);
       let wsTargets = wsCache.get(rel);
       if (wsTargets === undefined) {
@@ -103,7 +108,7 @@ export function extendedImportClosure(
           const scanned = new Bun.Transpiler({ loader }).scanImports(text);
           for (const imp of scanned) {
             const resolved = resolveWorkspaceTarget(root, imp.path);
-            if (resolved !== null) wsTargets.push(resolved);
+            if (resolved !== null) wsTargets.push(normalizeRepoPath(resolved));
           }
         } catch {
           // Ignore non-TS or unreadable files; relative closure already handled what it could.
@@ -115,7 +120,7 @@ export function extendedImportClosure(
       }
     }
   }
-  return visited;
+  return { files: visited, unresolved };
 }
 
 /** Selects deterministic unit test files that are in `changedFiles` or transitively import any of them. */
@@ -126,7 +131,7 @@ export function selectChangedUnitTests(
   options: DetSelectionOptions,
 ): string[] {
   const normalizedChanged = new Set(
-    changedFiles.map((file) => file.replace(/\\/g, "/").replace(/^\.\//, "")).filter(Boolean),
+    changedFiles.map(normalizeRepoPath).filter(Boolean),
   );
   if (normalizedChanged.size === 0) return [];
   const limit = options.maxFileSeconds ?? DEFAULT_MAX_FILE_SECONDS;
@@ -137,13 +142,18 @@ export function selectChangedUnitTests(
   for (const testFile of unitFiles) {
     const measured = options.timings[testFile];
     if (measured !== undefined && measured >= limit) continue;
-    if (normalizedChanged.has(testFile)) {
+    const normalizedTest = normalizeRepoPath(testFile);
+    if (normalizedChanged.has(normalizedTest)) {
       selected.push(testFile);
       continue;
     }
-    const closure = extendedImportClosure(root, testFile, relCache, wsCache);
-    for (const dep of closure) {
-      if (normalizedChanged.has(dep)) {
+    const closure = extendedImportClosure(root, normalizedTest, relCache, wsCache);
+    if (closure.unresolved) {
+      selected.push(testFile);
+      continue;
+    }
+    for (const dep of closure.files) {
+      if (normalizedChanged.has(normalizeRepoPath(dep))) {
         selected.push(testFile);
         break;
       }
@@ -155,11 +165,20 @@ export function selectChangedUnitTests(
 function gitChangedFiles(root: string, base?: string): string[] {
   const runGit = (args: string[]): string[] => {
     const out = Bun.spawnSync(["git", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
-    if (out.exitCode !== 0) return [];
+    if (out.exitCode !== 0) {
+      const detail = out.stderr.toString().trim() || `exit ${out.exitCode}`;
+      throw new Error(`git ${args.join(" ")} failed: ${detail}`);
+    }
     return out.stdout.toString().split("\n").map((line) => line.trim()).filter(Boolean);
   };
   if (base) {
-    return [...new Set([...runGit(["diff", "--name-only", `${base}...HEAD`]), ...runGit(["diff", "--name-only"])])];
+    return [
+      ...new Set([
+        ...runGit(["diff", "--name-only", `${base}...HEAD`]),
+        ...runGit(["diff", "--cached", "--name-only"]),
+        ...runGit(["diff", "--name-only"]),
+      ]),
+    ];
   }
   return [
     ...new Set([

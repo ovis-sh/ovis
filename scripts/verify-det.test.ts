@@ -42,11 +42,13 @@ describe("second-level deterministic verifier", () => {
     put("packages/protocol/index.ts", 'export { leaf } from "./leaf.ts";\n');
     put("apps/host/feature.ts", 'import { leaf } from "@ovis/protocol";\nexport const v = leaf;\n');
     put("apps/host/feature.test.ts", 'import { v } from "./feature.ts";\nexport const t = v;\n');
+    put("apps/host/broken-import.test.ts", 'import { gone } from "./deleted.ts";\nexport const b = gone;\n');
     put("apps/host/unrelated.test.ts", "export const u = 2;\n");
 
-    const unitFiles = ["apps/host/feature.test.ts", "apps/host/unrelated.test.ts"];
+    const unitFiles = ["apps/host/feature.test.ts", "apps/host/broken-import.test.ts", "apps/host/unrelated.test.ts"];
     expect(selectChangedUnitTests(root, unitFiles, ["packages/protocol/leaf.ts"], { timings: {} })).toEqual([
       "apps/host/feature.test.ts",
+      "apps/host/broken-import.test.ts",
     ]);
   });
 
