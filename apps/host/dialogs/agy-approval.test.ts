@@ -302,6 +302,8 @@ describe("Antigravity CLI 1.5.19 file approval dialogs", () => {
     for (const tail of [
       customDot,
       customPipe,
+      "Gemini 4 Neon | 82%",
+      "82% | git",
       `${nativeFooter}\n${customDot}`,
       `${nativeFooter} ▇ 82%(3h)`,
     ]) {
@@ -316,6 +318,8 @@ describe("Antigravity CLI 1.5.19 file approval dialogs", () => {
     for (const staleTail of [
       "user@host:~$ echo a · b",
       `${nativeFooter}\nuser@host:~$ echo a · b`,
+      "(venv) user@host:~/app$ echo a | b | c",
+      `${nativeFooter}\n(venv) user@host:~/app$ echo a | b | c`,
       `${customDot}\nuser@host:~$`,
       "zsh: killed agy",
       "Error: connection lost at 10%",
