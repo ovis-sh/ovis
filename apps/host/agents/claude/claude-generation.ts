@@ -13,6 +13,7 @@ interface ObservationSlot {
   choiceEpoch: number;
   latestStart: number;
   clearedAt: number;
+  clearedReads: number;
 }
 
 let observationEpoch = 0;
@@ -26,7 +27,7 @@ export function observeClaude(paneId: string) {
   const startedEpoch = ++observationEpoch;
   let slot = observations.get(paneId);
   if (slot === undefined) {
-    slot = { reads: 0, since: 0, choice: null, choiceEpoch: 0, latestStart: startedEpoch, clearedAt: 0 };
+    slot = { reads: 0, since: 0, choice: null, choiceEpoch: 0, latestStart: startedEpoch, clearedAt: 0, clearedReads: 0 };
     observations.set(paneId, slot);
   } else {
     slot.latestStart = startedEpoch;
@@ -35,7 +36,8 @@ export function observeClaude(paneId: string) {
   return (pid: number | undefined, value: string | null): ClaudeChoice | null => {
     const current = slot.choice;
     const same = current === null ? pid === undefined || !value : current.pid === pid && current.value === value;
-    const uninterrupted = started === slot.reads || (same && slot.since <= started + 1);
+    const base = startedEpoch > slot.clearedAt ? Math.max(started, slot.clearedReads) : started;
+    const uninterrupted = base === slot.reads || (same && slot.since <= base + 1);
     if (observations.get(paneId) !== slot || startedEpoch <= slot.clearedAt || !uninterrupted) {
       throw new HerdrError("cancelled", "Claude selection changed during the foreground read");
     }
@@ -62,6 +64,9 @@ export function forgetAbsentClaudePanes(panes: readonly { agent?: string | null;
       continue;
     }
     slot.clearedAt = Math.max(slot.clearedAt, beforeEpoch);
-    if (slot.choiceEpoch <= beforeEpoch) slot.choice = null;
+    if (slot.choiceEpoch <= beforeEpoch) {
+      slot.choice = null;
+      slot.clearedReads = slot.reads;
+    }
   }
 }

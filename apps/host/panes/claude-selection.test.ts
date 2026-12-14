@@ -514,5 +514,23 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(fresh.agent_session?.value).toBe(original);
     expect(fresh.agent_session?.selection).toBeDefined();
     expect(fresh.agent_session?.selection).not.toBe(firstSelection);
+
+    // Even if a pre-cutoff read completes before the sweep clears its choice, a read started after the cutoff still succeeds.
+    forgetAbsentClaudePanes([]);
+    const preRead = await pauseRead(pane);
+    const pre = selectedClaudePane(raw);
+    await preRead.started;
+    const cutoff = claudeObservationEpoch();
+    const postRead = await pauseRead(pane);
+    const post = selectedClaudePane(raw);
+    await postRead.started;
+    preRead.release();
+    expect((await pre).agent_session?.value).toBe(original);
+    forgetAbsentClaudePanes([], cutoff);
+    expect(claudeGeneration(pane, original)).toBeUndefined();
+    postRead.release();
+    const afterSweep = await post;
+    expect(afterSweep.agent_session?.value).toBe(original);
+    expect(afterSweep.agent_session?.selection).toBeDefined();
   });
 });
