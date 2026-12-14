@@ -49,7 +49,7 @@ const openTool = () => [{ type: "message", id: "open", message: { role: "assista
   content: [{ type: "toolCall", id: started.toolCallId, name: "ask_user" }] } }];
 
 async function toolTarget(path: string) {
-  const live = await (await fetch("http://localhost/v1/state", { unix: path, headers: { "x-ovis-branch": "1" } })).json() as PiAskBridgeState;
+  const live = await (await fetchPiBridge(path, "/v1/state", { headers: { "x-ovis-branch": "1" } })).json() as PiAskBridgeState;
   if (!live.selection) throw new Error("missing tool selection");
   return { flowId: started.flowId, createdAt: started.createdAt, sessionFile: live.sessionFile, generation: live.selection.generation };
 }
