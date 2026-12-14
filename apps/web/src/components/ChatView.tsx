@@ -930,7 +930,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       {ended && <p className="chat-endcap">{t("terminal ended")}</p>}
   </>, [waitWords, sentWaiting, state.source, state.unavailable, waitKey, agent, workStatus, openTerminal, error,
     waiting, errorStatus, retryRead, loaded, stale, showActivity, activity, workBlockLive, activityClass,
-    activityReserved, answerOnlyLive, showBackgroundWait, empty, prompt, greeted, blank, paneId, agentStatus,
+    activityReserved, answerOnlyLive, lastShownTurn?.ts, showBackgroundWait, empty, prompt, greeted, blank, paneId, agentStatus,
     ended, agentSessionLastSeen, t]);
   const transcript = useMemo(() => ChatTimeline === null ? null : <ChatTimeline
     rows={timelineRows}
