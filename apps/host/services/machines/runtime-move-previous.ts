@@ -123,19 +123,21 @@ export async function endShells(core: PreviousMoveCore, targets: readonly ShellT
 
 /**
  * herdr-core as a move finds it (coreDestination in runtime-move-service.ts: findHc, and this runtime's hc
- * environment), reached straight over its socket, which never starts a core as `hc connect` does. No hc program found
- * is no core: none was there to build a move's terminals, and a move could not build there either. So is the user's
- * own core in a test session (HERDR_TEST_SESSION), which `hc connect` refuses a move's build in the same way. No
- * socket, or nobody listening on it, is no core and so no terminals; any other failure is a core that could not be asked.
+ * environment), reached straight over its socket, which never starts a core as `hc connect` does. When no explicit
+ * socket `at` is given, no hc program found is no core (none was there to build a move's terminals, and a move could
+ * not build there either), and the test session's refusal of the user's own core is treated the same way. When an
+ * explicit held socket `at` IS given (e.g. a desktop import's core), query that socket directly even if the hc binary
+ * disappeared, so live imported terminals are never hidden. No socket, or nobody listening on it, is no core and so no
+ * terminals; any other failure is a core that could not be asked.
  */
 export function hcPreviousMoveCore(): PreviousMoveCore {
   return {
     open: async (at) => {
-      if (await findHc() === null) return null;
+      if (at === undefined && await findHc() === null) return null;
       const path = at ?? coreSocket({ env: hcEnv() ?? process.env }).path;
       let transport: Awaited<ReturnType<typeof connectCoreSocket>>;
       try { transport = await connectCoreSocket(path); } catch (error) {
-        if (error instanceof HcError && (error.kind === "no_core" || error.kind === "live_core_refused")) return null;
+        if (error instanceof HcError && (error.kind === "no_core" || (at === undefined && error.kind === "live_core_refused"))) return null;
         throw error;
       }
       const hc = new HcConnection(() => transport);
