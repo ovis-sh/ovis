@@ -3,15 +3,16 @@ import type { Stats } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { normalize, posix } from "node:path";
-import { aclReader, harmlessGroups, trustRefusal } from "../herdr-core/discovery.ts";
+import { aclReader, trustRefusal } from "../herdr-core/discovery.ts";
+import { harmlessGroups } from "../platform/harmless-groups.ts";
 import { herdrAcceptsConnection } from "../herdr/client.ts";
 import type { FoundHerdrSession } from "../../../packages/protocol/machines.ts";
 
 export interface HerdrDiscoveryHost {
   home: string;
-  xdg?: string;
+  xdg?: string | undefined;
   procRoot?: string;
-  uid?: number;
+  uid?: number | undefined;
   platform?: NodeJS.Platform;
   probe?(socket: string): Promise<boolean>;
 }
@@ -70,7 +71,7 @@ async function discoveryScope(host: HerdrDiscoveryHost): Promise<DiscoveryScope>
   allowRoot(join(host.home, ".config")); allowRoot(host.xdg);
   // this account's herdr servers, read first: the TMPDIR of any of them stays a throwaway folder for every root the scan
   // reaches, whatever order the processes are listed in
-  const servers: { path: string; xdg?: string }[] = [];
+  const servers: { path: string; xdg?: string | undefined }[] = [];
   const server = (args: string[], home: string | undefined, xdg?: string, tmp?: string) => {
     if (home !== host.home) return;
     const path = processSocket(args, home, xdg);
