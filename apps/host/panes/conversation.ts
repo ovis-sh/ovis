@@ -27,7 +27,6 @@
  *   byte offset: its cursors name rows, and it pages and caches on its own.
  */
 
-import { capabilities } from "../runtime/capabilities.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fstatSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
 import { readStatuslineContext } from "../agents/claude/statusline.ts";
@@ -39,6 +38,7 @@ import { kiroToolOutput } from "../agents/kiro/kiro.ts";
 import type { ConversationMetadata } from "../../../packages/protocol/protocol.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { herdrSocketPath, paneProcessInfo, paneRead, paneScrollInfo, sessionSnapshot } from "../herdr/client.ts";
+import { capabilities } from "../runtime/capabilities.ts";
 import type { PaneScrollInfo } from "../../../packages/protocol/runtime-api.ts";
 import { servedStatus } from "../approvals/codex.ts";
 import type { ServedThreadSettings } from "../approvals/codex-status.ts";
@@ -149,6 +149,17 @@ function bindCopilotAnswer(answer: RecognizedConversation, prefix: string): Reco
 const AGY_WRITE_RACE_MS = 5000;
 
 /**
+ * The screen to read an Agy stop on: the bottom viewport where bottomViewport read one; on a runtime whose terminals
+ * do not scroll (`onCore`: capabilities().attach "hc", herdr-core), the live screen where the pane tells no scroll at
+ * all, since it has no scrolled view of its own; nothing otherwise, by bottomViewport's rule (a herdr pane scrolled up,
+ * or a scroll that failed to read, proves nothing). Only the stop reads it: the model and effort keep bottomViewport's.
+ */
+export function agyStopScreen(viewport: string, onCore: boolean, scroll: PaneScrollInfo | null | undefined): "viewport" | "live" | "none" {
+  if (viewport !== "") return "viewport";
+  return onCore && scroll === null ? "live" : "none";
+}
+
+/**
  * The pane's live screen, or "" when nothing proves it: herdr's viewport, read while herdr reports
  * it at the bottom with the same history before and after the read. Scrolled up, on this device or
  * another, the viewport is history; and herdr's detection read is no stand-in, since on a short
@@ -158,17 +169,6 @@ const AGY_WRITE_RACE_MS = 5000;
  * no geometry, and a viewport scrolled up into the blank rows under a short screen reads the same
  * as the live one, so no screen is read rather than guessed (unlike viewportShowsLive's text check).
  */
-/**
- * the screen to read an Agy stop on. The bottom viewport where it was read; on a runtime whose terminals
- * do not scroll (`onCore`: capabilities().attach "hc", herdr-core), the live screen where the pane tells no scroll at
- * all: it has no scrolled view of its own, so its screen is the one shown; nothing otherwise, as bottomViewport's rule (a herdr pane scrolled
- * or a scroll that failed to read proves nothing). Only the stop reads it: the model and effort keep bottomViewport's.
- */
-export function agyStopScreen(viewport: string, onCore: boolean, scroll: PaneScrollInfo | null | undefined): "viewport" | "live" | "none" {
-  if (viewport !== "") return "viewport";
-  return onCore && scroll === null ? "live" : "none";
-}
-
 async function bottomViewport(paneId: string): Promise<string> {
   const scroll = () => paneScrollInfo(paneId).catch(() => null);
   const before = await scroll();
