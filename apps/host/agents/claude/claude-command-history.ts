@@ -256,7 +256,13 @@ function due(entry: Entry, now: number): "scan" | "check" | number | null {
   if (entry.check !== null) return "check";
   // Explicit waiters scan only up to their requested limit so concurrent appends cannot starve prefix verification.
   const target = entry.waiters > 0 ? entry.limit : Math.max(entry.limit, entry.version.size);
-  if (entry.offset < target && (entry.cutAt === null || entry.version.size > entry.cutAt)) return "scan";
+  if (entry.offset < target && (entry.cutAt === null || entry.version.size > entry.cutAt)) {
+    // A watcher's scan chases an end that can grow on every read: what it has scanned is checked first once it
+    // has gone unverified for MAX_UNVERIFIED_MS, or appends arriving faster than the scan would hold it off for good.
+    const dirtyAt = entry.dirtySince > now ? now : entry.dirtySince;
+    const overdue = entry.spans.length > 0 && dirtyAt !== -Infinity && now >= Math.max(entry.checkedAt + CHECK_INTERVAL_MS, dirtyAt + MAX_UNVERIFIED_MS);
+    return overdue ? "check" : "scan";
+  }
   if (entry.checked !== null && entry.checkedThrough >= entry.offset && sameVersion(entry.checked, entry.version)) {
     if (checkedNow(entry)) return null;
     // checked within the version's tick: checked once more when the tick is past, for every waiter and

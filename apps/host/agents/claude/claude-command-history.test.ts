@@ -1252,6 +1252,55 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     }
   }, 20_000);
 
+  it("checks the scanned prefix within MAX_UNVERIFIED_MS while appends keep a watcher's scan from the end (#5607)", async () => {
+    const s = fixture();
+    const old = Math.floor(Date.now() / 1000) - 60;
+    writeFileSync(s.path, notice("suite").replace("enqueue", "dequeue") + filler.repeat(4));
+    utimesSync(s.path, old, old);
+    commandHistory(s.path, s.limit(), true);
+    const stop = watchCommandHistory(s.path, () => {});
+    expect(stop).not.toBeNull();
+    release.push(stop!);
+    await commandHistorySettled();
+    expect(commandHistory(s.path, s.limit(), false)!.ends).toEqual([]);
+    // Rewrite the first record into a completion, then append on every read: the scan never reaches the end.
+    patchAt(s.path, 0, notice("suite"));
+    let clockNow = Date.now();
+    const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
+    let appends = 0;
+    let prefixAt: number | null = null;
+    wrapReads((name, work) => (file) => work({
+      ...file,
+      window: async (position, length) => {
+        const raw = await file.window(position, length);
+        if (name !== s.path) return raw;
+        if (position === 0 && prefixAt === null) prefixAt = appends;
+        // 50 ms a read: a slice still ends by its own clock, well before the read's budget cancels it
+        if (appends < 700) {
+          clockNow += 50;
+          appendFileSync(s.path, json({ type: "progress", value: ++appends }));
+        }
+        return raw;
+      },
+    }));
+    try {
+      appendFileSync(s.path, json({ type: "progress", value: 0 }));
+      // The watcher's poll schedules the history again each time, as the status tracker's does.
+      for (let pass = 0; pass < 100 && appends < 700; pass++) {
+        commandHistory(s.path, s.limit(), true);
+        await commandHistorySettled();
+      }
+      // Byte zero is read again by MAX_UNVERIFIED_MS plus one check interval: 20 s, 400 reads.
+      expect(prefixAt).not.toBeNull();
+      expect(prefixAt!).toBeLessThanOrEqual(400);
+      for (let pass = 0; pass < 10 && !commandHistory(s.path, s.limit(), false)!.ends.length; pass++) {
+        commandHistory(s.path, s.limit(), true);
+        await commandHistorySettled();
+      }
+      expect(commandHistory(s.path, s.limit(), false)!.ends.map((end) => end.id)).toEqual(["suite"]);
+    } finally { clock.mockRestore(); }
+  }, 15_000);
+
   it("verifies the prefix on explicit Chat Tasks refresh even while concurrent appends arrive (#5607)", async () => {
     const old = Math.floor(Date.now() / 1000) - 60;
     const base = Date.now() - 60_000;
