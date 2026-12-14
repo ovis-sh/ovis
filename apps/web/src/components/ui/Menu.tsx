@@ -119,7 +119,7 @@ function UiMenuSurface({
     >
       <Menu.Popup
         className={cn(
-          "menu flex flex-col overflow-hidden rounded-lg border border-border bg-surface-overlay p-1 shadow-menu",
+          "menu flex max-h-[var(--available-height)] flex-col overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-surface-overlay p-1 shadow-menu",
           className,
         )}
         {...popupProps}

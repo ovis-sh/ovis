@@ -13,9 +13,83 @@ import { compile } from "tailwindcss";
 const REPO = resolve(import.meta.dir, "..");
 const DEFAULT_ENTRY_CSS = join(REPO, "apps", "web", "src", "tailwind.css");
 
-// Matches potential Tailwind utility tokens (including arbitrary values `[...]` and CSS variable
-// shorthands `(...)`) without crossing quotes, whitespace or JSX/JS delimiters.
-const CANDIDATE_TOKEN = /(?:[^\s"'`<>{};,()[\]]|\[[^\s"'`<>{};]*\]|\([^\s"'`<>{};]*\))+/g;
+const WHITESPACE = /\s/;
+const OUTSIDE_DELIMITERS = new Set(["\"", "'", "`", "<", ">", "{", "}", ";", ",", "(", ")", "[", "]"]);
+const PAREN_DISALLOWED = new Set(["\"", "'", "`", "<", ">", "{", "}", ";", ","]);
+const BRACKET_DISALLOWED = new Set(["`", "{", "}", ";"]);
+
+function scanBracketGroup(source: string, start: number, openChar: "[" | "("): { end: number; nested: boolean } | null {
+  const stack: Array<"]" | ")"> = [openChar === "[" ? "]" : ")"];
+  let quote: "\"" | "'" | null = null;
+  let nested = false;
+
+  for (let i = start + 1; i < source.length; i += 1) {
+    const ch = source[i]!;
+    if (WHITESPACE.test(ch)) return null;
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < source.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (openChar === "[" && (ch === "\"" || ch === "'")) {
+      quote = ch;
+      nested = true;
+      continue;
+    }
+    if (openChar === "(" && PAREN_DISALLOWED.has(ch)) return null;
+    if (openChar === "[" && BRACKET_DISALLOWED.has(ch)) return null;
+    if (ch === ",") nested = true;
+    if (ch === "[") {
+      stack.push("]");
+    } else if (ch === "(") {
+      stack.push(")");
+    } else if (ch === stack[stack.length - 1]) {
+      stack.pop();
+      if (stack.length === 0) return { end: i + 1, nested };
+    } else if (ch === "]" || ch === ")") {
+      return null;
+    }
+  }
+  return null;
+}
+
+function collectCandidates(source: string, candidates: Set<string>): void {
+  let i = 0;
+  let tokenStart = -1;
+
+  const flush = (end: number): void => {
+    if (tokenStart !== -1 && end > tokenStart) {
+      candidates.add(source.slice(tokenStart, end));
+    }
+    tokenStart = -1;
+  };
+
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (ch === "[" || ch === "(") {
+      const group = scanBracketGroup(source, i, ch);
+      if (group !== null) {
+        if (tokenStart === -1) tokenStart = i;
+        if (ch === "[" && group.nested) {
+          collectCandidates(source.slice(i + 1, group.end - 1), candidates);
+        }
+        i = group.end;
+        continue;
+      }
+    }
+    if (WHITESPACE.test(ch) || OUTSIDE_DELIMITERS.has(ch)) {
+      flush(i);
+      i += 1;
+      continue;
+    }
+    if (tokenStart === -1) tokenStart = i;
+    i += 1;
+  }
+  flush(source.length);
+}
 
 type CompiledTailwind = Awaited<ReturnType<typeof compile>>;
 
@@ -48,9 +122,7 @@ function getCompiler(entryCss: string): Promise<CompiledTailwind> {
 export function extractTailwindCandidates(sources: readonly string[]): string[] {
   const candidates = new Set<string>();
   for (const source of sources) {
-    for (const match of source.matchAll(CANDIDATE_TOKEN)) {
-      candidates.add(match[0]);
-    }
+    collectCandidates(source, candidates);
   }
   return [...candidates];
 }

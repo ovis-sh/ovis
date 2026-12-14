@@ -84,6 +84,52 @@ describe("ui primitives", () => {
     expect(document.querySelector<HTMLSelectElement>("select.select")?.value).toBe("dark");
   });
 
+  it("Field wires disabled state and FieldHint aria-describedby to Input and Select while supporting standalone refs", async () => {
+    let inputEl: HTMLInputElement | null = null;
+    let selectEl: HTMLSelectElement | null = null;
+    await page.render(
+      <div>
+        <Field disabled>
+          <FieldLabel>Device</FieldLabel>
+          <Input ref={(node) => { inputEl = node; }} aria-describedby="extra-hint" defaultValue="laptop" />
+          <FieldHint>Managed by host.</FieldHint>
+        </Field>
+        <Field disabled>
+          <FieldLabel>Mode</FieldLabel>
+          <Select ref={(node) => { selectEl = node; }} defaultValue="auto">
+            <option value="auto">Auto</option>
+          </Select>
+          <FieldHint>Locked by policy.</FieldHint>
+        </Field>
+        <Input data-testid="standalone-input" defaultValue="free" />
+        <Select data-testid="standalone-select" defaultValue="b">
+          <option value="a">A</option>
+          <option value="b">B</option>
+        </Select>
+      </div>,
+    );
+
+    const hints = [...document.querySelectorAll<HTMLElement>(".field-hint")];
+    expect(hints).toHaveLength(2);
+    expect(inputEl).not.toBeNull();
+    expect(inputEl!.disabled).toBe(true);
+    expect(inputEl!.classList.contains("input")).toBe(true);
+    expect(inputEl!.getAttribute("aria-describedby")).toContain("extra-hint");
+    expect(inputEl!.getAttribute("aria-describedby")).toContain(hints[0]!.id);
+
+    expect(selectEl).not.toBeNull();
+    expect(selectEl!.disabled).toBe(true);
+    expect(selectEl!.classList.contains("select")).toBe(true);
+    expect(selectEl!.getAttribute("aria-describedby")).toContain(hints[1]!.id);
+
+    const standaloneInput = document.querySelector<HTMLInputElement>('[data-testid="standalone-input"]')!;
+    const standaloneSelect = document.querySelector<HTMLSelectElement>('[data-testid="standalone-select"]')!;
+    expect(standaloneInput.disabled).toBe(false);
+    expect(standaloneInput.value).toBe("free");
+    expect(standaloneSelect.disabled).toBe(false);
+    expect(standaloneSelect.value).toBe("b");
+  });
+
   it("UiSwitch toggles aria-checked and fires onCheckedChange", async () => {
     const changes: boolean[] = [];
     function Harness() {
@@ -176,10 +222,55 @@ describe("ui primitives", () => {
       expect(document.querySelector('[aria-label="Details panel"]')).not.toBeNull();
 
       // Simulate phone Back invoking the registered callback
-      await act(async () => { backCallback?.(); });
+      const outcome: { value: boolean | void } = { value: true };
+      await act(async () => { outcome.value = backCallback?.(); });
+      expect(outcome.value).toBeUndefined();
       expect(document.querySelector('[aria-label="Details panel"]')).toBeNull();
       expect(closes).toBe(1);
       expect(backActive).toBe(false);
+    } finally {
+      backSpy.mockRestore();
+    }
+  });
+
+  it("UiPopover phone Back returns false when onOpenChange cancels close", async () => {
+    Object.defineProperty(page.window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === sheetHistory.BACK_QUERY,
+        addEventListener() {},
+        removeEventListener() {},
+      }),
+    });
+    const back: { current: (() => boolean | void) | null } = { current: null };
+    const origBack = sheetHistory.usePhoneSheetBack;
+    const backSpy = spyOn(sheetHistory, "usePhoneSheetBack").mockImplementation((onBack, open, stays, returns) => {
+      back.current = onBack;
+      origBack(onBack, open, stays, returns);
+    });
+    let closes = 0;
+
+    try {
+      await page.render(
+        <UiPopover
+          defaultOpen
+          manageBack
+          onClose={() => { closes += 1; }}
+          onOpenChange={(nextOpen, details) => {
+            if (!nextOpen) details.cancel();
+          }}
+        >
+          <UiPopoverTrigger>Locked</UiPopoverTrigger>
+          <UiPopoverContent role="region" aria-label="Locked panel">Body</UiPopoverContent>
+        </UiPopover>,
+      );
+
+      const outcome: { value: boolean | void } = { value: undefined };
+      await act(async () => { outcome.value = back.current?.(); });
+      expect(outcome.value).toBe(false);
+      expect(closes).toBe(0);
+      expect(document.querySelector('[aria-label="Locked panel"]')).not.toBeNull();
     } finally {
       backSpy.mockRestore();
     }
@@ -197,6 +288,9 @@ describe("ui primitives", () => {
         </UiMenuContent>
       </UiMenu>,
     );
+    const menu = document.querySelector<HTMLElement>(".menu")!;
+    expect(menu.className).toContain("max-h-[var(--available-height)]");
+    expect(menu.className).toContain("overflow-y-auto");
     const items = [...document.querySelectorAll<HTMLButtonElement>(".menu-item")];
     expect(items).toHaveLength(2);
     expect(items[0]!.getAttribute("aria-disabled")).toBeNull();

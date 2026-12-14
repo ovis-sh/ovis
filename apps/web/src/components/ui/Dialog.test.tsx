@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, useRef, useState } from "react";
 
 import { ApiError } from "@ovis/sdk/host";
 import { openPage, type Page } from "../../lib/page.fixture.ts";
 import { SettingsProvider } from "../../lib/settings.ts";
-import { BACK_QUERY } from "../../lib/sheetHistory.ts";
+import * as sheetHistory from "../../lib/sheetHistory.ts";
 import { ConfirmDialog } from "../ConfirmDialog.tsx";
 import {
   UiDialog,
@@ -222,12 +222,12 @@ describe("UiDialog", () => {
     prompt.remove();
   });
 
-  it("wires phone Back only when manageBack is enabled", async () => {
+  it("wires phone Back only when manageBack is enabled and refuses while busy or paused", async () => {
     Object.defineProperty(page.window, "matchMedia", {
       configurable: true,
       writable: true,
       value: (query: string) => ({
-        matches: query === BACK_QUERY,
+        matches: query === sheetHistory.BACK_QUERY,
         addEventListener() {},
         removeEventListener() {},
       }),
@@ -239,13 +239,32 @@ describe("UiDialog", () => {
       return origPush(state, ...rest);
     }) as History["pushState"];
 
+    const back: { current: (() => boolean | void) | null } = { current: null };
+    const origBack = sheetHistory.usePhoneSheetBack;
+    const backSpy = spyOn(sheetHistory, "usePhoneSheetBack").mockImplementation((onBack, open, stays, returns) => {
+      back.current = onBack;
+      origBack(onBack, open, stays, returns);
+    });
+
     try {
       await page.render(<UiDialog open onClose={() => {}} manageBack={false}><UiDialogBody>No back</UiDialogBody></UiDialog>);
       expect(pushed).toHaveLength(0);
 
-      await page.render(<UiDialog open onClose={() => {}}><UiDialogBody>With back</UiDialogBody></UiDialog>);
+      let closes = 0;
+      await page.render(<UiDialog open onClose={() => { closes += 1; }} paused><UiDialogBody>Paused</UiDialogBody></UiDialog>);
       expect(pushed.length).toBeGreaterThanOrEqual(1);
+      expect(back.current?.()).toBe(false);
+      expect(closes).toBe(0);
+
+      await page.render(<UiDialog open onClose={() => { closes += 1; }} busy><UiDialogBody>Busy</UiDialogBody></UiDialog>);
+      expect(back.current?.()).toBe(false);
+      expect(closes).toBe(0);
+
+      await page.render(<UiDialog open onClose={() => { closes += 1; }}><UiDialogBody>With back</UiDialogBody></UiDialog>);
+      expect(back.current?.()).toBeUndefined();
+      expect(closes).toBe(1);
     } finally {
+      backSpy.mockRestore();
       window.history.pushState = origPush;
     }
   });

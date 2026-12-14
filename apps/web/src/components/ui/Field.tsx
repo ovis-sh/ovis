@@ -39,12 +39,58 @@ const CONTROL_BASE =
 
 export type InputProps = ComponentPropsWithRef<"input">;
 
-export function Input({ className, ...props }: InputProps) {
-  return <input className={cn("input", CONTROL_BASE, className)} {...props} />;
+export function Input({
+  className,
+  id,
+  name,
+  value,
+  defaultValue,
+  disabled,
+  autoFocus,
+  "aria-describedby": ariaDescribedBy,
+  ref,
+  ...props
+}: InputProps) {
+  return (
+    <BaseField.Control
+      id={id}
+      name={name}
+      value={value}
+      defaultValue={defaultValue}
+      disabled={disabled}
+      autoFocus={autoFocus}
+      aria-describedby={ariaDescribedBy}
+      className={cn("input", CONTROL_BASE, className)}
+      render={<input ref={ref} {...props} />}
+    />
+  );
 }
 
 export type SelectProps = ComponentPropsWithRef<"select">;
 
-export function Select({ className, ...props }: SelectProps) {
-  return <select className={cn("select", CONTROL_BASE, className)} {...props} />;
+export function Select({
+  className,
+  id,
+  name,
+  value,
+  defaultValue,
+  disabled,
+  autoFocus,
+  "aria-describedby": ariaDescribedBy,
+  ref,
+  ...props
+}: SelectProps) {
+  return (
+    <BaseField.Control
+      id={id}
+      name={name}
+      value={value}
+      defaultValue={defaultValue}
+      disabled={disabled}
+      autoFocus={autoFocus}
+      aria-describedby={ariaDescribedBy}
+      className={cn("select", CONTROL_BASE, className)}
+      render={<select ref={ref} {...props} />}
+    />
+  );
 }

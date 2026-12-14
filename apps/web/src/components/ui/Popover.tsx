@@ -54,11 +54,22 @@ export function UiPopover({
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
   const internalActions = useRef<Popover.Root.Actions | null>(null);
   const activeActions = actionsRef ?? internalActions;
+  const backClose = useRef<{ canceled: boolean } | null>(null);
   const isOpen = open ?? uncontrolledOpen;
 
   usePhoneSheetBack(() => {
-    if (activeActions.current) activeActions.current.close();
-    else onClose?.();
+    if (activeActions.current) {
+      const attempt = { canceled: false };
+      backClose.current = attempt;
+      try {
+        activeActions.current.close();
+      } finally {
+        backClose.current = null;
+      }
+      return attempt.canceled ? false : undefined;
+    }
+    onClose?.();
+    return undefined;
   }, isOpen && manageBack);
 
   return (
@@ -69,7 +80,10 @@ export function UiPopover({
       actionsRef={activeActions}
       onOpenChange={(nextOpen, details) => {
         onOpenChange?.(nextOpen, details);
-        if (details.isCanceled) return;
+        if (details.isCanceled) {
+          if (!nextOpen && backClose.current) backClose.current.canceled = true;
+          return;
+        }
         if (open === undefined) setUncontrolledOpen(nextOpen);
         if (!nextOpen && onClose) {
           if (details.reason === "escape-key") details.event.stopPropagation();

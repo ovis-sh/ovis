@@ -98,7 +98,7 @@ export function UiDialog({
   );
 
   useSheetSwipe(surface, open && !busy && !paused ? onClose : null);
-  usePhoneSheetBack(() => (busy ? false : (onClose(), undefined)), open && manageBack);
+  usePhoneSheetBack(() => (busy || paused ? false : (onClose(), undefined)), open && manageBack);
 
   // Hand Tab across an external `.relay-pairing-prompt` card when one is visible over this dialog.
   useEffect(() => {

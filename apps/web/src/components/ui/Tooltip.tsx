@@ -21,8 +21,8 @@ export interface UiTooltipTriggerProps extends Omit<Tooltip.Trigger.Props, "clas
   className?: string | undefined;
 }
 
-export function UiTooltipTrigger({ delay = 450, className, ...props }: UiTooltipTriggerProps) {
-  return <Tooltip.Trigger delay={delay} className={className} {...props} />;
+export function UiTooltipTrigger({ className, ...props }: UiTooltipTriggerProps) {
+  return <Tooltip.Trigger className={className} {...props} />;
 }
 
 export interface UiTooltipContentProps extends Omit<Tooltip.Popup.Props, "className" | "children"> {
