@@ -1674,6 +1674,27 @@ describe("Ovis on the pane's Codex server", () => {
       expect(await lookup()).toEqual({ path: next, how: "inferred" });
     });
 
+    it("takes none above a Codex tip when the last prompt quotes a hook row, though another of them gave its commands in plain text (#5564)", async () => {
+      const answer = "The first conversation explains how the launcher keeps its app server beside the terminal it serves.";
+      const hook = "↳ Hook · Stop completed";
+      const { first, lookup, recorded } = pane("afterNew", [">_ OpenAI Codex (v0.171.0)", "", "› Explain it", "", `• ${answer}`, "",
+        "› Which command checks it?", "", "• Run this from the repository root:", "", "  bun run check fast", "", "› Print the command for this hook:", `  ${hook}`, "", "• Run this from the repository root:", "",
+        "  bun test apps/host", "  └ Tip: Use /fork to branch the current chat into a new one.", "", "  Worked for 2s • 7:02 PM", "", "› Ask Codex to do anything", "",
+        "  GPT-6-Luna low · /tmp/proj", "  ← for agents · ? for shortcuts"].join("\n"));
+      const records = (turns: [asked: string, reply: string][]) => turns.flatMap(([asked, reply]) => [
+        { type: "event_msg", payload: { type: "user_message", message: asked } },
+        { type: "event_msg", payload: { type: "agent_message", message: reply } },
+      ]).map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+      said(first, FIRST, answer);
+      // the commands this conversation gave come in fenced blocks, which Codex draws without the fence lines
+      writeFileSync(first, records([["Which command checks it?", "Run this from the repository root:\n\n\x60\x60\x60bash\nbun run check fast\n\x60\x60\x60"],
+        [`Print the command for this hook:\n${hook}`, "Run this from the repository root:\n\n\x60\x60\x60bash\nbun test apps/host\n\x60\x60\x60"]]), { flag: "a" });
+      const next = String(((recorded.read[NEW]!)["thread"] as Message)["path"]);
+      said(next, NEW, "Run this from the repository root:\n\nbun run check fast", "Which command checks it?");
+      writeFileSync(next, records([["Print the command for this hook:", "Run this from the repository root:\n\nbun test apps/host"]]), { flag: "a" });
+      expect(await lookup()).toBeNull();
+    });
+
     it("takes none when an answer the screen shows was given in another of them too, as in a fork", async () => {
       // the new one forked the first: the long answer both hold, then short replies of its own the match cannot weigh
       const answer = "The first conversation explains how the launcher keeps its app server beside the terminal it serves.";
