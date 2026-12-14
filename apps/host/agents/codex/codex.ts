@@ -1225,6 +1225,8 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
       try { return [{ path, text: codexHistoryTail(path, 1024 * 1024, home) }]; } catch { return []; }
     });
     if (shown === null || candidates.length !== told.among.length) return null;
+    // a quoted hook or footer row above a tip leaves the turn's bounds unsure for either match (the short one drops it)
+    if (hasCodexTip(shown.text) && quotedRowAboveTip(shown.text)) return null;
     // answers too short for the long match: the newest of them shown, each under its own prompt
     const matched = matchCodexTranscript(shown.text, candidates, new Set(told.among))
       ?? matchShortCodexAnswers(shown.text, candidates.map((candidate) => ({ ...candidate, cut: false })));
