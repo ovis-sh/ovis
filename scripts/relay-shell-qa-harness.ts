@@ -139,10 +139,10 @@ export async function relayShellHarness(tree: RelayServerTree) {
   };
 
   const shellDir = mkdtempSync(join(tmpdir(), "ovis-relay-shell-qa-site-"));
-  // the hosted shell the run built for its scripts (SHELL_DIR, else dist-shell/, as scripts/relay-second-device-join-regression.ts
-  // takes it) is this same build: a copy of it, which the script removes with its folder, or a build of its own
-  const laneShell = process.env["SHELL_DIR"] || join(repo, "dist-shell");
-  if (existsSync(join(laneShell, "index.html"))) cpSync(laneShell, shellDir, { recursive: true });
+  // the hosted shell a lane built for this run and names (SHELL_DIR) is this same build: a copy of it, which the script
+  // removes with its folder. Run by itself the script builds its own: a dist-shell/ left in the checkout may be old
+  const laneShell = process.env["SHELL_DIR"];
+  if (laneShell && existsSync(join(laneShell, "index.html"))) cpSync(laneShell, shellDir, { recursive: true });
   else {
     const built = Bun.spawnSync([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "apps/web", "--mode", "shell", "--outDir", shellDir, "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"], { cwd: repo, stdout: "inherit", stderr: "inherit" });
     if (built.exitCode !== 0) throw new Error(`the shell build failed with exit code ${built.exitCode}`);

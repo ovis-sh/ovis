@@ -7,6 +7,8 @@ bun run build:shell
 if [ "${BROWSER_PARALLEL:-}" = "1" ]; then
   exec bun scripts/ci-browser-parallel.ts
 fi
+# the hosted shell just built, for the scripts that serve it (scripts/relay-shell-qa-harness.ts)
+export SHELL_DIR="$PWD/dist-shell"
 timings=""
 HERDR_DEMO_BUILD=""
 finish() {
@@ -29,6 +31,10 @@ run_script() {
       scripts/ui-regression.ts|scripts/ui-terminal-regression.ts|scripts/ui-ime-regression.ts|scripts/ui-access-regression.ts|scripts/ui-contexts-*-regression.ts|scripts/key-bar-customization-demo-regression.ts) evidence="";;
     esac
   fi
+  # a part of a script (scripts/script-parts.ts) writes the files its script names, as every other part does: a folder each
+  case "$1" in
+    *-part[0-9]*-*) if [ -n "$evidence" ]; then evidence="$evidence/$(basename "$1" .ts)"; mkdir -p "$evidence"; fi;;
+  esac
   UI_EVIDENCE_DIR="$evidence" bun "$@" 2>&1 | while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       PASS\ *|FAIL\ *) printf '%s\n' "$line";;

@@ -675,6 +675,8 @@ async function main(): Promise<void> {
       const env = {
         CHROME_PATH: chromePath,
         ...(demoBuild !== null ? { HERDR_DEMO_BUILD: demoBuild } : {}),
+        // the hosted shell this run built, for the scripts that serve it (scripts/relay-shell-qa-harness.ts)
+        ...(shouldBuildShell ? { SHELL_DIR: join(repo, "dist-shell") } : {}),
         ...client,
         UI_EVIDENCE_DIR: shouldDisableEvidence ? "" : (evidenceDir ?? ""),
         CHECK_BROWSER_EVIDENCE_DIR: evidenceDir ?? "",
