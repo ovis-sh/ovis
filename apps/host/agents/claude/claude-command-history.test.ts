@@ -1289,4 +1289,57 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       expect(appends).toBeLessThan(5);
     } finally { forgetSubagents(); }
   }, 15_000);
+
+  it("preserves an existing watch verification timer across non-scheduling reads that observe growth (#5607)", async () => {
+    const s = fixture();
+    const old = Math.floor(Date.now() / 1000) - 60;
+    const initial = notice("keep") + filler;
+    writeFileSync(s.path, initial);
+    utimesSync(s.path, old, old);
+    controlledClock();
+    const limit = s.limit();
+    let notified = 0;
+    commandHistory(s.path, limit, true);
+    const stop = watchCommandHistory(s.path, () => { notified++; });
+    expect(stop).not.toBeNull();
+    release.push(stop!);
+    await commandHistorySettled();
+    // Append once and schedule so the watcher arms its quiet verification timer.
+    appendFileSync(s.path, json({ type: "progress", value: "first" }));
+    utimesSync(s.path, old + 1, old + 1);
+    commandHistory(s.path, limit, true);
+    await commandHistorySettled();
+    // Rewrite the prefix and append again, then perform a non-scheduling read (schedule=false).
+    const rewritten = notice("updated") + filler;
+    writeFileSync(s.path, rewritten + json({ type: "progress", value: "first" }) + json({ type: "progress", value: "second" }));
+    utimesSync(s.path, old + 2, old + 2);
+    commandHistory(s.path, limit, false);
+    const beforeAdvance = notified;
+    // The existing watch timer must still fire without any further scheduling caller.
+    jest.advanceTimersByTime(6_000);
+    await commandHistorySettled();
+    jest.advanceTimersByTime(6_000);
+    await commandHistorySettled();
+    expect(notified).toBeGreaterThan(beforeAdvance);
+    expect(commandHistory(s.path, limit, false)!.ends.map((end) => end.id)).toEqual(["updated"]);
+  }, 10_000);
+
+  it("retains completions inside the requested limit even after >5000 terminal records append past it (#5607)", async () => {
+    const s = fixture();
+    const old = Math.floor(Date.now() / 1000) - 60;
+    writeFileSync(s.path, notice("prefix-keep"));
+    utimesSync(s.path, old, old);
+    const limit = s.limit();
+    expect(await waitCommandHistory(s.path, limit, 10_000)).toMatchObject({ complete: true, ends: [{ id: "prefix-keep" }] });
+    // Append 5,010 terminal records past the caller's fixed prefix limit.
+    let burst = "";
+    for (let i = 0; i < 5010; i++) burst += notice(`tail-${i}`);
+    appendFileSync(s.path, burst);
+    commandHistory(s.path, limit, true);
+    await commandHistorySettled();
+    const after = commandHistory(s.path, limit, false, new Set(["prefix-keep"]));
+    expect(after).not.toBeNull();
+    expect(after!.complete).toBe(true);
+    expect(after!.ends.map((end) => end.id)).toEqual(["prefix-keep"]);
+  }, 15_000);
 });

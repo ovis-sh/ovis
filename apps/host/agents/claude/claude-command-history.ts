@@ -114,7 +114,7 @@ export function commandHistory(path: string, limit: number, schedule = true, nee
     const now = Date.now();
     entry.lastGrewAt = now;
     if (entry.dirtySince === -Infinity) entry.dirtySince = now;
-    if (entry.timer !== null) { clearTimeout(entry.timer); entry.timer = null; }
+    if (schedule && entry.timer !== null) { clearTimeout(entry.timer); entry.timer = null; }
   }
   entry.version = version;
   entry.limit = Math.max(entry.limit, limit);
@@ -491,12 +491,25 @@ function scan(entry: Entry, bytes: Buffer, stop: number): void {
     else if (from === 0 && bytes.length === CHUNK) { to = CHUNK; entry.skipping = true; }
   }
   const read = terminals(entry, bytes, from, to, stop);
-  if (entry.ends.length > MAX_ENDS) entry.ends.splice(0, entry.ends.length - MAX_ENDS);
+  trimEnds(entry);
   if (read === to && entry.offset + bytes.length >= entry.version.size) entry.cutAt = entry.version.size;
   to = read;
   if (to === 0) return;
   entry.spans.push({ end: entry.offset + to, digest: BigInt(Bun.hash.xxHash3(bytes.subarray(0, to))) });
   entry.offset += to;
+}
+
+function trimEnds(entry: Entry): void {
+  if (entry.ends.length <= MAX_ENDS) return;
+  const prefix: HistoryEnd[] = [];
+  const tail: HistoryEnd[] = [];
+  for (const end of entry.ends) {
+    if (end.to <= entry.limit) prefix.push(end);
+    else tail.push(end);
+  }
+  if (prefix.length > MAX_ENDS) prefix.splice(0, prefix.length - MAX_ENDS);
+  if (tail.length > MAX_ENDS) tail.splice(0, tail.length - MAX_ENDS);
+  entry.ends = [...prefix, ...tail];
 }
 
 function terminals(entry: Entry, bytes: Buffer, from: number, to: number, stop: number): number {
