@@ -361,6 +361,44 @@ describe("managed source updates with real Git repositories and builds", () => {
     resumed.stop();
   });
 
+  it("keeps the release a launcher from before the rename runs on record and on disk while the checkout has local changes (#6546)", async () => {
+    await release("second", "v0.2.0");
+    await updater.request("install");
+    const running = updater.release!;
+    // the old launcher started this release's supervisor while its checkout had local changes
+    writeFileSync(join(root, "user-draft.txt"), "preserve");
+    const resumed = new Updater({ ...updater.options, runningRelease: running.directory });
+    try {
+      expect((await resumed.initialize())?.directory).toBe(running.directory);
+      expect(resumed.status).toMatchObject({ current_revision: running.revision, blocked_reason: expect.stringContaining("local changes") });
+      await resumed.request("install");
+      expect(resumed.status.blocked_reason).toContain("local changes");
+      // once the checkout is clean the next release installs, and the one that ran stays for that launcher to fall back to
+      rmSync(join(root, "user-draft.txt"));
+      const target = await release("third", "v0.3.0");
+      await resumed.request("install");
+      expect(resumed.status).toMatchObject({ error: null, current_revision: target });
+      expect(existsSync(join(running.directory, "package.json"))).toBe(true);
+    } finally { resumed.stop(); }
+  });
+
+  it("keeps the release a launcher from before the rename runs on record when the checkout moved since it was installed (#6546)", async () => {
+    await release("second", "v0.2.0");
+    await updater.request("install");
+    const running = updater.release!;
+    await commit("moved");
+    await git(root, "pull", "--ff-only", "--quiet");
+    const resumed = new Updater({ ...updater.options, runningRelease: running.directory });
+    try {
+      expect((await resumed.initialize())?.directory).toBe(running.directory);
+      expect(resumed.status.current_revision).toBe(running.revision);
+      const target = await release("third", "v0.3.0");
+      await resumed.request("install");
+      expect(resumed.status).toMatchObject({ error: null, current_revision: target });
+      expect(existsSync(join(running.directory, "package.json"))).toBe(true);
+    } finally { resumed.stop(); }
+  });
+
   it("resumes no release whose recorded name leaves the state dir, nor one recorded relative (#2029)", async () => {
     await release("second", "v0.2.0");
     await updater.request("install");

@@ -141,6 +141,14 @@ describe("supervisor Rust PTY host install and state dir migration", () => {
     expect(launches.map(({ cwd, stateDir }) => ({ cwd, stateDir }))).toEqual([{ cwd: named, stateDir: join(config, "ovis") }]);
   }, 30_000);
 
+  it.skipIf(process.platform === "win32")("runs the release that launcher started as the release on record while its checkout has local changes", async () => {
+    const { directory, root, config, release, named, oldLauncher } = oldLauncherRelease();
+    standInInstall(directory, release);
+    writeFileSync(join(root, "user-draft.txt"), "kept");
+    const launches = await startBridge(directory, config, oldLauncher, false, "process.exit(0);", releaseStart(release));
+    expect(launches.map(({ cwd, revision }) => ({ cwd, revision }))).toEqual([{ cwd: named, revision: git(release, "rev-parse", "HEAD") }]);
+  }, 30_000);
+
   it.skipIf(process.platform === "win32")("keeps current.json and never starts that launcher's checkout when the release it names fails", async () => {
     // the old launcher then falls back to the previous release's supervisor, which must still find the record as it was
     const { directory, config, release, named, oldLauncher } = oldLauncherRelease();

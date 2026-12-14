@@ -210,6 +210,8 @@ export async function runSupervisor(source?: string) {
     // the herdr plugin's launcher runs this compiled server from its checkout's .ovis/server: herdr updates it
     pluginBinary: pluginBinaryOf(process.env["OVIS_PLUGIN_CHECKOUT"], COMPILED),
     installedBinary: installedBinaryAt(root, COMPILED),
+    // under a launcher from before the rename this release runs whatever the checkout's state (#6546)
+    runningRelease: legacy === null ? undefined : resolve(ROOT),
     notice: process.env["OVIS_SUPERVISOR_FALLBACK"]
       ? "The updated supervisor failed to start, so the previous one is running this version. The next update tries again."
       : undefined,
