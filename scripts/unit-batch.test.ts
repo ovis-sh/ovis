@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { attributeBatchFailure, isBatchSafeSource, planUnitBatches, unitBatchSize } from "./unit-batch.ts";
+import { attributeBatchFailure, isBatchSafeFile, isBatchSafeSource, planUnitBatches, unitBatchSize } from "./unit-batch.ts";
 
 describe("unit test batch safety and planning", () => {
   it("classifies pure tests as batch-safe and isolates process-global or child-spawning tests", () => {
@@ -11,6 +11,12 @@ describe("unit test batch safety and planning", () => {
     expect(isBatchSafeSource('Bun.spawn(["echo", "hi"]);')).toBe(false);
     expect(isBatchSafeSource("process.kill(0, 'SIGTERM');")).toBe(false);
     expect(isBatchSafeSource("globalThis.window = mockWin;")).toBe(false);
+    expect(isBatchSafeSource('spyOn(herdr, "herdrRpc");')).toBe(false);
+    expect(isBatchSafeSource("Bun.serve({ port: 0, fetch: () => new Response() });")).toBe(false);
+    expect(isBatchSafeSource('import { Window } from "happy-dom";')).toBe(false);
+    expect(isBatchSafeFile("apps/host/foo.test.ts")).toBe(true);
+    expect(isBatchSafeFile("apps/host/foo.live.test.ts")).toBe(false);
+    expect(isBatchSafeFile("apps/web/foo.test.tsx")).toBe(false);
   });
 
   it("isolates slow and unsafe files while batching fast pure files under count and second caps", () => {

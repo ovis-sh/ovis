@@ -15,25 +15,35 @@ const UNTIMED_BATCH_ESTIMATE_SECONDS = 0.25;
 
 /**
  * Constructs that can leak or interfere across files sharing one `bun test` process:
- * - `mock.module` mocks are process-global in Bun.
+ * - `mock.module` and `spyOn` mutate process-global module exports or shared singletons.
  * - `process.chdir`, `process.exit`, `process.umask`, `process.kill(0|-...)`, and `process.env`
  *   mutations affect other files in the same process.
- * - Subprocess/worker launchers are isolated so leftover attribution stays exact on the first run.
- * - `setDefaultTimeout` alters Bun's test timeout globally.
+ * - Subprocess/worker/server launchers are isolated so leftover and port attribution stay exact.
+ * - `happy-dom` / DOM globals and `setDefaultTimeout` / fake timers alter global runtime state.
  */
+const BATCH_UNSAFE_FILE_PATTERN = /(?:\.live|\.contract)\.test\.[cm]?[jt]sx?$|\.test\.tsx$/;
+
 const BATCH_UNSAFE_PATTERN = new RegExp(
   [
     String.raw`\bmock\.module\b`,
+    String.raw`\bspyOn\b`,
     String.raw`\bprocess\.(?:chdir|exit|umask)\b`,
     String.raw`\bprocess\.kill\s*\(\s*(?:0|-)`,
     String.raw`\bprocess\.env(?:\[[^\]]+\]|\.[A-Za-z_$][\w$]*)\s*=`,
     String.raw`\bdelete\s+process\.env(?:\[|\.)`,
-    String.raw`\b(?:Bun\.spawn|Bun\.spawnSync|spawnSync|execFile|execFileSync|execSync|child_process|worker_threads|setDefaultTimeout)\b`,
+    String.raw`\b(?:Bun\.spawn|Bun\.spawnSync|Bun\.serve|createServer|spawnSync|execFile|execFileSync|execSync|child_process|worker_threads|setDefaultTimeout|setSystemTime|useFakeTimers)\b`,
     String.raw`\bnew\s+Worker\b`,
     String.raw`\b(?:globalThis|global)\s*(?:\[[^\]]+\]|\.[A-Za-z_$][\w$]*)\s*=`,
     String.raw`\bObject\.defineProperty\s*\(\s*(?:globalThis|global|process)\b`,
+    String.raw`\b(?:happy-dom|GlobalRegistrator|registerHappyDom|dom-test-setup|testing-library|localStorage|sessionStorage)\b`,
+    String.raw`\.test\.tsx["']`,
+    String.raw`\bfetch\s*=`,
   ].join("|"),
 );
+
+export function isBatchSafeFile(file: string): boolean {
+  return !BATCH_UNSAFE_FILE_PATTERN.test(file);
+}
 
 export function isBatchSafeSource(source: string): boolean {
   return !BATCH_UNSAFE_PATTERN.test(source);
@@ -97,7 +107,7 @@ export function planUnitBatches(
   for (const file of ordered) {
     const measured = timings[file];
     const tooSlow = measured !== undefined && measured >= maxFileSeconds;
-    let safe = !tooSlow;
+    let safe = !tooSlow && isBatchSafeFile(file);
     if (safe) {
       try {
         safe = isBatchSafeSource(readSource(file));
