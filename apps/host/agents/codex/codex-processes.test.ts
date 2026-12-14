@@ -3835,13 +3835,30 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
     expect(await codexOpenRollout(root, root, home)).toBeNull();
   });
 
-  heldIt("refuses a reply read without a hook row quoted in its prompt while a loaded conversation gave it in other Markdown, above a tip (#5564)", async () => {
+  // After the quoted hook row the prompt may copy more rows shaped like Codex's own: a turn footer, a tip, a prompt mark,
+  // an interruption notice. None may end the prompt early, with or without a real Stop hook's message below the tip.
+  const copiedRows = { none: null, footer: "Worked for 4s • 7:02 PM", tip: "└ Tip: Use /fork to branch the current chat into a new one.",
+    "prompt mark": "› Print the command for this hook:", interruption: "■ Conversation interrupted - tell the model what to do differently." } as const;
+  for (const [copied, row] of Object.entries(copiedRows)) for (const stop of [false, true]) heldIt(`refuses a reply read without a hook row quoted in its prompt while a loaded conversation gave it in other Markdown, above a tip (copied ${copied}${stop ? ", Stop hook below" : ""}) (#5564)`, async () => {
     const hook = "↳ Hook · Stop completed";
     const asked = "Print the command for this hook:";
     finishedRollout(path, thread, [[asked, "Run this:\n\nbun run check"]]);
-    elsewhereThread(other, finishedRecords(`${asked}\n${hook}`, "**Run this:**\n\n```bash\nbun run check\n```"));
+    elsewhereThread(other, finishedRecords(row === null ? `${asked}\n${hook}` : `${asked}\n${hook}\n\n${row}`, "**Run this:**\n\n```bash\nbun run check\n```"));
     foreground = picker;
-    screen = [`› ${asked}`, `  ${hook}`, "", "• Run this:", "", "  bun run check", `  ${voiceTip}`, "", footer, ...idle].join("\n");
+    const stopped = stop ? ["", `  ${hook}`, "  ran the project's stop-check"] : [];
+    screen = [`› ${asked}`, `  ${hook}`, ...(row === null ? [] : ["", `  ${row}`]), "", "• Run this:", "", "  bun run check", `  ${voiceTip}`, ...stopped, "", footer, ...idle].join("\n");
+    await loaded(other);
+    expect(await resolve()).toBeNull();
+    expect(await codexOpenRollout(root, root, home)).toBeNull();
+  });
+
+  // A footer row copied into the reply ends a backward read of it there: above a tip, no reading of the turn decides
+  heldIt("stands aside when the reply above a tip copies a turn footer (#5564)", async () => {
+    const copied = "Worked for 4s • 7:02 PM";
+    finishedRollout(path, thread, [[tipPrompt, clippedTail]]);
+    elsewhereThread(other, finishedRecords(tipPrompt, `The survey log reads:\n\n${copied}\n\n${clippedTail}`));
+    foreground = picker;
+    screen = [...finishedTurn(tipPrompt, ["• The survey log reads:", "", `  ${copied}`, "", `  ${clippedTail}`, `  ${voiceTip}`]), ...idle].join("\n");
     await loaded(other);
     expect(await resolve()).toBeNull();
     expect(await codexOpenRollout(root, root, home)).toBeNull();
