@@ -1195,15 +1195,15 @@ describe("a table cell's <br>", () => {
     expect(cell("a\\\\\\<br>b")).toEqual([{ type: "text", value: "a\\\\\\<br>b" }]);
   });
 
-  it("changes neither the parse nor a cell with no <br>, an escaped pipe's cells included", () => {
-    const source = "| a \\| b | **c** |\n| --- | --- | --- |\n| x<br>y | 2 | 3 |";
+  it("changes neither the parse nor a cell with no <br>, an escaped pipe's cell included", () => {
+    const source = "| a \\| b | **c** |\n| --- | --- |\n| x<br>y | 2 |";
     const [table] = parseMarkdown(source);
     if (table?.type !== "table") throw new Error("no table");
     // the parse keeps the cell as written: readers matching it against a screen see what the agent wrote
     expect(table.rows[0]![0]).toEqual([{ type: "text", value: "x<br>y" }]);
-    // a cell without one comes back as it was (the escaped pipe still splits the header as before this change)
+    // a cell without one comes back as it was (the escaped pipe stays in its header cell)
     for (const header of table.header) expect(tableCellBreaks(header)).toEqual(header);
-    expect(table.header.length).toBe(3);
+    expect(table.header.length).toBe(2);
   });
 
   it("leaves a file Preview's cells as CommonMark reads them: an escaped \\<br> and &lt;br&gt; stay text there", () => {
