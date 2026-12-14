@@ -345,7 +345,7 @@ function startsTable(lines: string[], index: number): boolean {
 /** A cell's `<br>`, `<br/>` or `<br />` (any case). Adjacent spaces are trimmed in `breakLines` so long space runs stay linear. */
 const CELL_BREAK_TAG = /<br\s*\/?>/gi;
 
-/** `value` with each `<br>` (and horizontal spaces beside it) a newline, one a backslash escapes (`\<br>`) left as written (charBefore: no lookbehind in the client). */
+/** `value` with each `<br>` (and horizontal spaces beside it) a newline, one an odd backslash run escapes (`\<br>`) left as written. */
 function breakLines(value: string): string {
   if (!value.includes("<")) return value;
   let out = "";
@@ -353,7 +353,9 @@ function breakLines(value: string): string {
   CELL_BREAK_TAG.lastIndex = 0;
   for (let match = CELL_BREAK_TAG.exec(value); match !== null; match = CELL_BREAK_TAG.exec(value)) {
     const tagStart = match.index;
-    if (charBefore(value, tagStart) === "\\") continue;
+    let slash = tagStart;
+    while (slash > cursor && value[slash - 1] === "\\") slash -= 1;
+    if ((tagStart - slash) % 2 === 1) continue;
     let cutStart = tagStart;
     while (cutStart > cursor && (value[cutStart - 1] === " " || value[cutStart - 1] === "\t")) cutStart -= 1;
     let cutEnd = tagStart + match[0].length;

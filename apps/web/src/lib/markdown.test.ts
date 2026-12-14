@@ -1129,6 +1129,10 @@ describe("a table cell's <br>", () => {
     expect(cell("$a<br>b$")).toEqual([{ type: "math", value: "a<br>b", dollar: true }]);
     expect(cell("\\(a<br>b\\)")).toEqual([{ type: "math", value: "a<br>b" }]);
     expect(cell("\\<br>x")).toEqual([{ type: "text", value: "\\<br>x" }]);
+    expect(cell("a<br>b")).toEqual([{ type: "text", value: "a\nb" }]);
+    expect(cell("a\\<br>b")).toEqual([{ type: "text", value: "a\\<br>b" }]);
+    expect(cell("a\\\\<br>b")).toEqual([{ type: "text", value: "a\\\\\nb" }]);
+    expect(cell("a\\\\\\<br>b")).toEqual([{ type: "text", value: "a\\\\\\<br>b" }]);
   });
 
   it("changes neither the parse nor a cell with no <br>, an escaped pipe's cells included", () => {
