@@ -760,7 +760,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
           });
         }} />;
     })}
-    {error && <div className="pane-canvas-error absolute z-[var(--z-modal)] top-[var(--space-2)] right-[var(--space-2)] max-w-[min(30rem,90%)] p-[var(--space-2)] bg-elevated text-status-blocked border-[length:var(--hairline)] border-solid border-border" role="alert">{error.message}{error.detail !== null && <><br /><code>{error.detail}</code></>}<Button variant="icon" aria-label={t("Dismiss")} onClick={() => setError(null)}><X /></Button></div>}
+    {error && <div className="pane-canvas-error absolute z-[var(--z-modal)] top-[var(--space-2)] right-[var(--space-2)] max-w-[min(30rem,90%)] p-[var(--space-2)] bg-elevated text-status-blocked border-[length:var(--hairline)] border-solid border-border" role="alert">{error.message}{error.detail !== null && <><br /><code>{error.detail}</code></>}<Button variant="icon" className="[@media(pointer:coarse)]:min-w-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]" aria-label={t("Dismiss")} onClick={() => setError(null)}><X /></Button></div>}
     {menu && target && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={menu.previousFocus} title={t("Pane actions for {name}", { name: displayPaneTitle(target) })}
         header={<span className={MENU_TARGET}>{displayPaneTitle(target)}</span>} items={items} onClose={closeMenu} />}
     {renaming && <RenameDialog title={`${t("Rename pane")} · ${displayPaneTitle(renaming)}`} field={t("Pane name")} initial={renameDrafts.current.get(`pane:${renaming.pane_id}`) ?? renaming.label ?? ""} placeholder={displayPaneTitle(renaming)} maxLength={80}
@@ -839,8 +839,8 @@ function RenameDialog({ title, field, initial, placeholder, maxLength, required,
           {error && <p role="alert">{error.message}{error.detail !== null && <><br /><code>{error.detail}</code></>}</p>}
         </UiDialogBody>
         <UiDialogFooter>
-          <Button disabled={busy} onClick={onCancel ?? onClose}>{t("Cancel")}</Button>
-          <Button variant="primary" type="submit" disabled={busy}>{t("Save")}</Button>
+          <Button className="[@media(pointer:coarse)]:min-h-[var(--touch-target)]" disabled={busy} onClick={onCancel ?? onClose}>{t("Cancel")}</Button>
+          <Button variant="primary" type="submit" className="[@media(pointer:coarse)]:min-h-[var(--touch-target)]" disabled={busy}>{t("Save")}</Button>
         </UiDialogFooter>
       </form>
     </UiDialog>

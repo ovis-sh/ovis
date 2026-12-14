@@ -85,9 +85,9 @@ export function FindBar({ paneId, viewportIntent, disabled, focusRequest, active
             }} />
         </label>
         <span className="find-bar-count flex-none text-text-dim text-xs tabular-nums [@media(max-width:480px)]:mr-auto" role="status">{busy ? t("Searching…") : result ? result.current === null ? t("No matches") : t("{current} of {total}", { current: result.current, total: result.total }) : ""}</span>
-        <Button variant="icon" aria-label={t("Previous match")} title={t("Previous match")} disabled={disabled || busy || !query} onClick={() => void search("backward")}><ArrowUp size={16} aria-hidden="true" /></Button>
-        <Button variant="icon" aria-label={t("Next match")} title={t("Next match")} disabled={disabled || busy || !query} onClick={() => void search("forward")}><ArrowDown size={16} aria-hidden="true" /></Button>
-        <Button variant="icon" aria-label={t("Close search")} title={t("Close search")} onClick={onClose}><X size={16} aria-hidden="true" /></Button>
+        <Button variant="icon" className="[@media(pointer:coarse)]:min-w-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]" aria-label={t("Previous match")} title={t("Previous match")} disabled={disabled || busy || !query} onClick={() => void search("backward")}><ArrowUp size={16} aria-hidden="true" /></Button>
+        <Button variant="icon" className="[@media(pointer:coarse)]:min-w-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]" aria-label={t("Next match")} title={t("Next match")} disabled={disabled || busy || !query} onClick={() => void search("forward")}><ArrowDown size={16} aria-hidden="true" /></Button>
+        <Button variant="icon" className="[@media(pointer:coarse)]:min-w-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]" aria-label={t("Close search")} title={t("Close search")} onClick={onClose}><X size={16} aria-hidden="true" /></Button>
       </div>
       {error
         ? <p className="find-bar-error mt-[var(--space-1)] mb-0 text-status-blocked text-xs" role="alert">{error.message}{error.detail !== null && <><br /><code>{error.detail}</code></>}</p>

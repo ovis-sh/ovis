@@ -33,8 +33,8 @@ export function AppCrash({ error }: { error: unknown }) {
         <h1 className="app-crash-title m-0 mb-[var(--space-2)] text-lg font-semibold text-danger-text">{t("Something went wrong")}</h1>
         <p className="error-message">{t("The app hit an error and stopped drawing. Your terminals keep running in herdr.")}</p>
         <div className="app-crash-actions flex flex-wrap gap-[var(--space-2)]">
-          <Button variant="primary" onClick={() => window.location.reload()}>{t("Reload app")}</Button>
-          <Button onClick={() => void copyText(details, detailsRef.current).then(setCopied)}>{copied === true ? t("Copied") : t("Copy details")}</Button>
+          <Button variant="primary" className="[@media(pointer:coarse)]:min-h-[var(--touch-target)]" onClick={() => window.location.reload()}>{t("Reload app")}</Button>
+          <Button className="[@media(pointer:coarse)]:min-h-[var(--touch-target)]" onClick={() => void copyText(details, detailsRef.current).then(setCopied)}>{copied === true ? t("Copied") : t("Copy details")}</Button>
         </div>
         <details className="app-crash-details mt-[var(--space-3)] text-xs text-text-dim" open={copied === false || undefined}>
           <summary>{t("Details")}</summary>
@@ -59,7 +59,7 @@ export function AppLoadFailed({ retry }: { retry: () => void }) {
       <div className={CRASH_CARD} role="alert">
         <p className="error-message">{t("Ovis could not load. Check your connection, then try again.")}</p>
         <div className="app-crash-actions flex flex-wrap gap-[var(--space-2)]">
-          <Button variant="primary" onClick={retry}>{t("Try again")}</Button>
+          <Button variant="primary" className="[@media(pointer:coarse)]:min-h-[var(--touch-target)]" onClick={retry}>{t("Try again")}</Button>
         </div>
       </div>
     </main>
@@ -74,7 +74,7 @@ export function RegionCrash({ message, retry, retryLabel, buttonRef, onShown }: 
   return (
     <div className="error-state" role="alert">
       <p className="error-message">{message}</p>
-      <Button ref={buttonRef} onClick={retry}>{retryLabel ?? t("Try again")}</Button>
+      <Button ref={buttonRef} className="[@media(pointer:coarse)]:min-h-[var(--touch-target)]" onClick={retry}>{retryLabel ?? t("Try again")}</Button>
     </div>
   );
 }

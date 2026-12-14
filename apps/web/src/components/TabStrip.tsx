@@ -785,7 +785,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                   type="button"
                   role="tab"
                   className={cn(
-                    "tab-strip-tab inline-flex items-center bg-transparent border-0 text-sm whitespace-nowrap cursor-pointer hover:text-text-strong focus-visible:text-text-strong focus-visible:outline-[var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)] [@media(pointer:coarse),(max-width:768px)]:min-w-[var(--touch-target)] [@media(pointer:coarse),(max-width:768px)]:min-h-[var(--touch-target)]",
+                    "tab-strip-tab inline-flex items-center bg-transparent border-0 text-sm whitespace-nowrap cursor-pointer hover:text-text-strong focus-visible:text-text-strong focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)] [@media(pointer:coarse),(max-width:768px)]:min-w-[var(--touch-target)] [@media(pointer:coarse),(max-width:768px)]:min-h-[var(--touch-target)]",
                     phoneRow
                       ? cn(
                           "relative flex-auto gap-[var(--space-1)] min-w-0 h-full py-0 px-[var(--space-2)] overflow-hidden select-none [-webkit-touch-callout:none]",
@@ -882,7 +882,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                 <button
                   type="button"
                   className={cn(
-                    "tab-strip-menu items-center justify-center self-center flex-none p-0 bg-transparent border-0 rounded-sm text-text-dim cursor-pointer [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] hover:enabled:bg-hover hover:enabled:text-text-strong focus-visible:bg-hover focus-visible:text-text-strong focus-visible:outline-[var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)]",
+                    "tab-strip-menu items-center justify-center self-center flex-none p-0 bg-transparent border-0 rounded-sm text-text-dim cursor-pointer [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] hover:enabled:bg-hover hover:enabled:text-text-strong focus-visible:bg-hover focus-visible:text-text-strong focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)]",
                     browserTabs ? "w-[var(--pointer-target)] h-[var(--pointer-target)] mx-[calc(-1*var(--hairline))]" : "w-[var(--bar-control-h)] h-[var(--bar-control-h)]",
                     TOUCH_TARGET_CLS,
                   )}
@@ -914,7 +914,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
           <button
             type="button"
             className={cn(
-              "tab-strip-add sticky right-0 inline-flex items-center justify-center self-center flex-none p-0 border-0 rounded-sm bg-[var(--strip-bg)] text-text-dim cursor-pointer [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] hover:enabled:[background:linear-gradient(var(--bg-hover),var(--bg-hover))_var(--strip-bg)] hover:enabled:text-text-strong focus-visible:[background:linear-gradient(var(--bg-hover),var(--bg-hover))_var(--strip-bg)] focus-visible:text-text-strong focus-visible:outline-[var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)] disabled:opacity-55 disabled:cursor-default",
+              "tab-strip-add sticky right-0 inline-flex items-center justify-center self-center flex-none p-0 border-0 rounded-sm bg-[var(--strip-bg)] text-text-dim cursor-pointer [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] hover:enabled:[background:linear-gradient(var(--bg-hover),var(--bg-hover))_var(--strip-bg)] hover:enabled:text-text-strong focus-visible:[background:linear-gradient(var(--bg-hover),var(--bg-hover))_var(--strip-bg)] focus-visible:text-text-strong focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)] disabled:opacity-55 disabled:cursor-default",
               browserTabs
                 ? "w-[calc(var(--control-h)-var(--space-2))] h-[calc(var(--control-h)-var(--space-2))] ml-[var(--space-1)] shadow-none"
                 : "w-[var(--bar-control-h)] h-[var(--bar-control-h)] shadow-[var(--space-3)_0_0_var(--strip-bg)]",
@@ -928,7 +928,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
             <Plus aria-hidden="true" />
           </button>
         )}
-        {leftOut.length > 0 && <button type="button" className="tab-strip-more focus-visible:outline-[var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)]" aria-label={t("{n} more tabs", { n: leftOut.length })} title={t("{n} more tabs", { n: leftOut.length })}
+        {leftOut.length > 0 && <button type="button" className="tab-strip-more focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)]" aria-label={t("{n} more tabs", { n: leftOut.length })} title={t("{n} more tabs", { n: leftOut.length })}
           aria-haspopup={popup} aria-expanded={moreAnchor !== null} onClick={(event) => setMoreAnchor(moreAnchor ? null : event.currentTarget)}>
           <ChevronDown aria-hidden="true" />{leftOut.length}
         </button>}

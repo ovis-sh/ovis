@@ -16,7 +16,7 @@ export function RestoreNotice() {
       <span>{held === 1
         ? t("This page came back without its connection, and this device would not keep its unsent text through a reload. Copy what you need, then reload.")
         : t("The unsent text is still not kept. Copy it or clear it, then reload.")}</span>
-      <Button onClick={retryRestore}>{t("Reload app")}</Button>
+      <Button className="[@media(pointer:coarse)]:min-h-[var(--touch-target)]" onClick={retryRestore}>{t("Reload app")}</Button>
     </div>
   );
 }
