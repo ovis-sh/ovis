@@ -34,8 +34,8 @@ export function folderQueryFor(path: string, home: string | null): string {
   return shown.endsWith("/") ? shown : `${shown}/`;
 }
 
-// Normalize only for comparison: the path handed back to the PC must keep its original spelling.
-const searchSpelling = (value: string): string => value.normalize("NFC").toLowerCase();
+// Normalize to NFD only for comparison so equivalent spellings match and prefixes before combining marks still match, while keeping the PC's original path.
+const searchSpelling = (value: string): string => value.toLowerCase().normalize("NFD");
 
 export function browseEntries(directories: readonly string[], filter: string): string[] {
   const lower = searchSpelling(filter);

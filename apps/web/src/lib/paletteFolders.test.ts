@@ -46,6 +46,8 @@ describe("browseEntries", () => {
     expect(browseEntries([decomposed + "-notes", decomposed], name)).toEqual([decomposed, decomposed + "-notes"]);
     expect(browseEntries([name], decomposed)).toEqual([name]);
     expect(browseEntries([decomposed, name], name)).toEqual([name, decomposed]);
+    expect(browseEntries(["e\u0301clair", "éclair"], "e")).toEqual(["e\u0301clair", "éclair"]);
+    expect(browseEntries([decomposed], "cafe")).toEqual([decomposed]);
   });
 
   test("filters by the start of the name in any case and hides dot-folders", () => {
@@ -82,6 +84,8 @@ describe("matchFolders", () => {
     const stored = "/home/me/café".normalize("NFD");
     expect(matchFolders([stored], "~/café", "/home/me", 10)).toEqual([stored]);
     expect(matchFolders([stored], "/home/me/café", null, 10)).toEqual([stored]);
+    expect(matchFolders([stored], "~/cafe", "/home/me", 10)).toEqual([stored]);
+    expect(matchFolders([stored], "/home/me/cafe", null, 10)).toEqual([stored]);
   });
 
   test("matches the typed path by its absolute or home form, any case", () => {
