@@ -1142,17 +1142,14 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       const tracker = new ClaudeSubagentStatus({ resolve: async () => ({ path, startedAt: null }), onChange: () => {} });
       try {
         await tracker.refresh([pane]);
-        await commandHistorySettled();
-        tracker.poll();
+        await settleStatus(tracker);
         expect(tracker.countOf("p")).toBe(2);
         expect(commandHistorySize().timers).toBeGreaterThanOrEqual(1);
         patchAt(path, 0, noticeAt);
         if (mode === "watch-grow") appendFileSync(path, json({ type: "progress", value: "next" }));
         else utimesSync(path, tick, tick);
         clockNow += 6_000;
-        tracker.poll();
-        await commandHistorySettled();
-        tracker.poll();
+        await settleStatus(tracker);
         expect(tracker.countOf("p")).toBe(1);
       } finally { tracker.stop(); clock.mockRestore(); forgetSubagents(); }
     }
@@ -1183,16 +1180,13 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       const tracker = new ClaudeSubagentStatus({ resolve: async () => ({ path, startedAt: null }), onChange: () => {} });
       try {
         await tracker.refresh([pane]);
-        await commandHistorySettled();
-        tracker.poll();
+        await settleStatus(tracker);
         expect(tracker.countOf("p")).toBe(2);
         patchAt(path, Buffer.byteLength(middle), noticeLine);
         for (let pass = 1; pass <= 10; pass++) {
           clockNow += 2_000;
           appendFileSync(path, json({ type: "progress", value: pass }));
-          tracker.poll();
-          await commandHistorySettled();
-          tracker.poll();
+          await settleStatus(tracker);
         }
         expect(tracker.countOf("p")).toBe(1);
         expect(commandHistory(path, body.length, false)!.ends.map((end) => end.id)).toEqual(["suite"]);
@@ -1208,16 +1202,13 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       const tracker = new ClaudeSubagentStatus({ resolve: async () => ({ path, startedAt: null }), onChange: () => {} });
       try {
         await tracker.refresh([pane]);
-        await commandHistorySettled();
-        tracker.poll();
+        await settleStatus(tracker);
         expect(tracker.countOf("p")).toBe(2);
         writeFileSync(path, middle + noticeLine + tail);
         for (let pass = 1; pass <= 4; pass++) {
           clockNow += 2_000;
           appendFileSync(path, pass === 1 ? '{"type":"progress","value":"' : "x");
-          tracker.poll();
-          await commandHistorySettled();
-          tracker.poll();
+          await settleStatus(tracker);
         }
         expect(tracker.countOf("p")).toBe(1);
       } finally { tracker.stop(); clock.mockRestore(); forgetSubagents(); }
@@ -1232,24 +1223,19 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       const tracker = new ClaudeSubagentStatus({ resolve: async () => ({ path, startedAt: null }), onChange: () => {} });
       try {
         await tracker.refresh([pane]);
-        await commandHistorySettled();
-        tracker.poll();
+        await settleStatus(tracker);
         appendFileSync(path, json({ type: "progress", value: "clean" }));
-        tracker.poll();
-        await commandHistorySettled();
+        await settleStatus(tracker);
         clockNow += 6_000;
         commandHistory(path, body.length, true);
-        await commandHistorySettled();
-        tracker.poll();
+        await settleStatus(tracker);
         expect(tracker.countOf("p")).toBe(2);
         patchAt(path, Buffer.byteLength(middle), noticeLine);
         appendFileSync(path, json({ type: "progress", value: "after-clean" }));
-        tracker.poll();
-        await commandHistorySettled();
+        await settleStatus(tracker);
         clockNow += 6_000;
         commandHistory(path, body.length, true);
-        await commandHistorySettled();
-        tracker.poll();
+        await settleStatus(tracker);
         expect(tracker.countOf("p")).toBe(1);
       } finally { tracker.stop(); clock.mockRestore(); forgetSubagents(); }
     }
