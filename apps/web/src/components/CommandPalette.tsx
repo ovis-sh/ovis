@@ -30,6 +30,7 @@ import { autoTabLabel, customTabLabel, tabLabel } from "../lib/tabName.ts";
 import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { useT } from "../lib/i18n.ts";
 import { useEdgeFades } from "../lib/useEdgeFades.ts";
+import { focusInOtherModal, nativeModalOver } from "../lib/useFocusTrap.ts";
 import { localPageAddress, panelUrl } from "../lib/webPanel.ts";
 import { paneCovered } from "../lib/panePresentation.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
@@ -240,6 +241,21 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
     const inventory = inventories.get(machine.id);
     return inventory?.signature === worktreeWorkspaceSignature(machine.snapshot?.workspaces ?? []) ? [[machine.id, inventory.branches] as const] : [];
   })), [inventories, machines, watching]);
+
+  // Terminal attachment can move focus after the palette opens. Escape belongs to
+  // this modal even then, and must not leak through to the underlying terminal.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const dismiss = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      if (nativeModalOver(surface.current) || focusInOtherModal(surface.current)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", dismiss, true);
+    return () => window.removeEventListener("keydown", dismiss, true);
+  }, [open, onClose]);
 
   // In the opening commit: a passive effect leaves a render of the last search's results until a later
   // task, where a quick Tab focuses a row at an index the full list then gives to another row (#608).

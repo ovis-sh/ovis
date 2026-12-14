@@ -10,6 +10,7 @@ import { formatChatTimestamp } from "../lib/chatTimestamp.ts";
 import { currentLocale, useT } from "../lib/i18n.ts";
 import { useLocalDay } from "../lib/localDay.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
+import { focusInOtherModal, nativeModalOver } from "../lib/useFocusTrap.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { Button } from "./ui/Button.tsx";
 import { cn } from "./ui/cn.ts";
@@ -51,6 +52,21 @@ export function ConversationSearch({ paneId, agent, historyId, title = null, onC
   const [retry, setRetry] = useState(0);
   const [picking, setPicking] = useState<{ index: number; result: RevealResult | null } | null>(null);
   const pickSerial = useRef(0);
+  const surface = useRef<HTMLDivElement>(null);
+
+  // Terminal attachment can move focus after search opens. Intercept Escape in capture phase
+  // before terminalInput handles it and stops propagation in bubble phase.
+  useLayoutEffect(() => {
+    const dismiss = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      if (nativeModalOver(surface.current) || focusInOtherModal(surface.current)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", dismiss, true);
+    return () => window.removeEventListener("keydown", dismiss, true);
+  }, [onClose]);
 
   useEffect(() => {
     const words = query.trim();
@@ -139,6 +155,7 @@ export function ConversationSearch({ paneId, agent, historyId, title = null, onC
       open
       onClose={onClose}
       zIndex="var(--z-palette)"
+      surfaceRef={surface}
       initialFocus={inputRef}
       render={<section />}
       aria-label={t("Search conversation")}

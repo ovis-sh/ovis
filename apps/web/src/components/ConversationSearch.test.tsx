@@ -74,6 +74,23 @@ describe("ConversationSearch", () => {
         input!.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
       });
       expect(closed).toBe(1);
+
+      // Capture-phase Escape intercepts even when an outside terminal element steals focus and stops bubble propagation
+      const terminal = document.body.appendChild(document.createElement("textarea"));
+      let terminalSawEscape = false;
+      terminal.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          terminalSawEscape = true;
+          event.stopPropagation();
+        }
+      });
+      terminal.focus();
+      await act(async () => {
+        terminal.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+      });
+      terminal.remove();
+      expect(terminalSawEscape).toBe(false);
+      expect(closed).toBe(2);
     } finally {
       fetched.mockRestore();
     }
