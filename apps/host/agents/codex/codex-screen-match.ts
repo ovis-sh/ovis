@@ -252,19 +252,22 @@ function tipAbove(lines: readonly string[], footer: number): number {
 }
 
 /**
- * Whether a hook row sits in the last turn above the tip under it: in the reply, or in the prompt and the rows it wraps
- * onto. Codex draws a hook's message below the reply, so there it is quoted text, and the turn read without hook rows is
- * not what was asked and said.
+ * Whether the last turn above the tip under it holds a row shaped like one Codex draws itself, a hook's message or a turn
+ * footer: in the reply, or in the prompt and the rows it wraps onto, bounded as footedAnswer reads them (a footer-shaped
+ * row ends nothing there). Codex draws neither inside a turn, so it is quoted text, and a reading that leaves it out or
+ * stops at it may be another conversation's turn.
  */
-export function hookAboveTip(screen: string): boolean {
+export function quotedRowAboveTip(screen: string): boolean {
   const lines = footedView(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))), { keepHooks: true }).split("\n").map((line) => line.replace(/\r$/, ""));
   const footer = idleTurnFooter(lines);
-  let at = footer === null ? -1 : tipAbove(lines, footer);
-  if (at < 0) return false;
-  while (--at >= 0 && /^(?:\s|$)/.test(lines[at]!)) if (HOOK_ROW.test(lines[at]!)) return true;
-  while (at >= 0 && !/^[›»]/.test(lines[at]!) && !CODEX_TURN_FOOTER.test(lines[at]!)) at--;
-  if (at < 0 || !/^[›»]/.test(lines[at]!)) return false;
-  while (++at < lines.length && /^(?:\s|$)/.test(lines[at]!)) if (HOOK_ROW.test(lines[at]!)) return true;
+  let start = footer === null ? -1 : tipAbove(lines, footer);
+  if (start < 0) return false;
+  const quoted = (row: string) => HOOK_ROW.test(row) || CODEX_TURN_FOOTER.test(row);
+  while (--start >= 0 && /^(?:\s|$)/.test(lines[start]!)) if (quoted(lines[start]!)) return true;
+  if (start < 0 || !lines[start]!.startsWith("• ")) return false;
+  let prompt = start - 1;
+  while (prompt >= 0 && !lines[prompt]!.startsWith("›")) prompt--;
+  for (let row = prompt + 1; prompt >= 0 && row < start && /^(?:\s|$)/.test(lines[row]!); row++) if (quoted(lines[row]!)) return true;
   return false;
 }
 
