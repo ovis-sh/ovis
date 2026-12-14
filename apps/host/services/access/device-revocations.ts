@@ -87,6 +87,7 @@ export class DeviceRevocations {
     // every tailnet node seen so far, and every one a row's credential came from, stays out with them
     const nodes = new Set([...this.ports.seenNodeIds() ?? [], ...this.state.devices.flatMap((d) => d.tailnet_nodes ?? [])]);
     this.ports.keepOutTailnetNodes([...nodes].map((id) => ({ id })));
+    this.ports.pc()?.refresh();
     // Before the first credential or binding, there are no admitted rows to recover across files.
     // The registry write itself commits the gate closure; if it fails, pending first-pair cookies and codes survive.
     if (this.state.revokeAllIntent !== null && (this.ports.rawGated() || this.ports.pc()?.binding() || this.ports.joinedRows()?.rows().length || existsSync(this.ports.revokeAllPath()))) {
