@@ -49,6 +49,35 @@ const recoveryFiles = (dir: string) => Object.fromEntries(RECOVERY_FILES.map(nam
   return [name, existsSync(path) ? readFileSync(path, "utf8") : null];
 }));
 
+test("an interrupted Revoke all covers a listed device another server admitted before the revoke", async () => {
+  const { fixture, device, serverId } = await listedPc();
+  const dir = fixture.stateDir;
+  const key = keyOf("tablet-before-revoke");
+  const writer = Bun.spawnSync([process.execPath, "-e", `
+    import { AccountDeviceStore } from "./account-devices.ts";
+    import { PcAccountState } from "./pc-binding.ts";
+    const [dir, serverId, key] = process.argv.slice(1);
+    const pc = PcAccountState.open(dir);
+    const listed = new AccountDeviceStore(dir, serverId, {
+      now: Date.now, closeSessions() {}, heldByDevicesJson: () => false, admits: () => true,
+      admitOrigin: at => pc.admit("remote", "list", null, at),
+    });
+    const devices = listed.rows().map(({ key, no, label }) => ({ key, no, label, eligible: true }));
+    listed.commitList({ account: pc.account(), snapshot: "a".repeat(32), version: listed.lastVersion(pc.account()) + 1,
+      removed: [], devices: [...devices, { key, no: 1234, label: "Tablet", eligible: true }] });
+  `, dir, serverId, key], { cwd: import.meta.dir });
+  expect(writer.exitCode, writer.stderr.toString()).toBe(0);
+  expect(rows(dir).map(row => row.key)).toContain(key);
+  const { devices } = fixture.app.context.services;
+  devices.onRevokeAll(() => { throw new Error("interrupted after intent"); });
+  expect(() => devices.revokeAll()).toThrow("interrupted after intent");
+  await fixture.app.stop();
+  const recovered = await restartOffline(dir);
+  expect(recovered.isTombstoned(device.publicKey)).toBe(true);
+  expect(recovered.isTombstoned(key)).toBe(true);
+  expect(rows(dir)).toEqual([]);
+});
+
 test("resuming an interrupted Revoke all keeps a later account move and finishes the device denials", async () => {
   const { fixture, device } = await listedPc();
   const dir = fixture.stateDir;
