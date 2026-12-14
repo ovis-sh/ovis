@@ -22,6 +22,7 @@ const queuedRow = (text: string) => `▸ ${text} (alt+m to send immediately)`;
 
 function pane() {
   spyOn(agyStore, "resolveAgyStore").mockResolvedValue(null);
+  spyOn(agyStore, "agyVisit").mockReturnValue("first");
   const selection = spyOn(agy, "agySelection").mockResolvedValue("first");
   const typed: string[] = [];
   const now = { status: "working", screen: agyScreen([]) };

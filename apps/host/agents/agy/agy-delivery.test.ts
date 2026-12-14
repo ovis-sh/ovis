@@ -25,12 +25,13 @@ async function ledger(initial = record(0)) {
   await writeFile(path, initial);
   const store = { root, session: "session", path, pid: 41001, started: "1000" };
   const resolve = spyOn(stores, "resolveAgyStore").mockResolvedValue(store);
+  const visit = spyOn(stores, "agyVisit").mockReturnValue("first");
   const capture = async () => {
     const anchor = await captureAgyDelivery(pane);
     if (!anchor) throw new Error("Expected a native ledger anchor");
     return anchor;
   };
-  return { root, path, initial, store, resolve, capture };
+  return { root, path, initial, store, resolve, visit, capture };
 }
 
 describe("Agy's native Enter receipt", () => {
@@ -118,6 +119,25 @@ describe("Agy's native Enter receipt", () => {
   it("refuses a capture that changes conversation during its awaited read", async () => {
     const log = await ledger();
     log.resolve.mockResolvedValueOnce(log.store).mockResolvedValueOnce({ ...log.store, started: "new-process" });
+    expect(await captureAgyDelivery(pane)).toBeNull();
+  });
+
+  it("rejects a matching receipt if the same store belongs to a new visit after reading the suffix", async () => {
+    const log = await ledger();
+    const anchor = await log.capture();
+    await appendFile(log.path, record(1));
+    log.resolve.mockResolvedValueOnce(log.store).mockImplementationOnce(async () => {
+      log.visit.mockReturnValue("second");
+      return log.store;
+    });
+    expect(await agyDeliveryAccepted(pane, anchor, text)).toBe(false);
+  });
+
+  it("requires a stable visit while capturing the ledger", async () => {
+    const log = await ledger();
+    log.visit.mockReturnValueOnce(undefined);
+    expect(await captureAgyDelivery(pane)).toBeNull();
+    log.visit.mockReturnValueOnce("first").mockReturnValue("second");
     expect(await captureAgyDelivery(pane)).toBeNull();
   });
 
