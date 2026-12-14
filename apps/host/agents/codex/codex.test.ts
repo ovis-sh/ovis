@@ -450,6 +450,9 @@ describe("Codex rollout resolution", () => {
     expect(resumedThread([["codex", "resume", "-s", "danger-full-access", thread]])).toBe(thread);
     expect(resumedThread([["codex", "resume", "--model", "gpt", "-c", "a=b", thread, "go on"]])).toBe(thread);
     expect(resumedThread([["codex", "resume", "--last"], ["codex"]])).toBeNull();
+    expect(resumedThread([["codex", "resume", "--last", thread]])).toBeNull();
+    expect(resumedThread([["codex", "resume", "--", thread]])).toBeNull();
+    expect(resumedThread([["codex", "exec", "resume", thread]])).toBeNull();
     expect(resumedThread([["codex", "exec", "resume"]])).toBeNull();
     expect(resumedThread([])).toBeNull();
   });

@@ -500,10 +500,13 @@ export async function codexFreshSession(paneId: string, cwds: readonly string[],
 export function resumedThread(argvs: readonly (readonly string[])[]): string | null {
   for (const argv of argvs) {
     const at = argv.indexOf("resume");
-    if (at < 0) continue;
-    // options may come before the id (`codex resume -s danger-full-access <id>`); none of their values is a UUID
-    const thread = argv.slice(at + 1).find((arg) => !arg.startsWith("-") && UUID.test(arg));
-    if (thread !== undefined) return thread;
+    if (at < 0 || (at > 0 && argv[at - 1] === "exec")) continue;
+    // options may come before the id (`codex resume -s danger-full-access <id>`); none of their values is a UUID.
+    // `--last`, `-l` and `--` take no thread id after them, so a following UUID is a prompt, not a session id.
+    for (const arg of argv.slice(at + 1)) {
+      if (arg === "--last" || arg === "-l" || arg === "--") break;
+      if (!arg.startsWith("-") && UUID.test(arg)) return arg;
+    }
   }
   return null;
 }
@@ -538,8 +541,9 @@ async function loadedRollouts(home: string): Promise<Map<string, LoadedThread> |
     const opened = openCodexStore(home);
     db = opened.db;
     const list = [...ids.keys()];
-    const rows = db.query<{ id: string; rollout_path: string; offered: number; conversation: number }, string[]>(
-      `SELECT id, rollout_path, (archived = 0 AND agent_role IS NULL${interactive(db)}) AS offered, (agent_role IS NULL${interactive(db)}) AS conversation FROM threads WHERE lower(id) IN (${list.map(() => "?").join(", ")})`,
+    const hasSource = db.query("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'source'").get() !== null;
+    const rows = db.query<{ id: string; rollout_path: string; offered: number; subagent: number }, string[]>(
+      `SELECT id, rollout_path, (archived = 0 AND agent_role IS NULL${interactive(db)}) AS offered, (agent_role IS NOT NULL${hasSource ? " OR source LIKE '{\"subagent\":%'" : ""}) AS subagent FROM threads WHERE lower(id) IN (${list.map(() => "?").join(", ")})`,
     ).all(...list);
     opened.settled();
     if (new Set(rows.map((row) => row.id.toLowerCase())).size !== ids.size) return null;
@@ -551,7 +555,7 @@ async function loadedRollouts(home: string): Promise<Map<string, LoadedThread> |
       const holder = ids.get(row.id.toLowerCase());
       loaded.set(path, {
         offered: row.offered === 1 && codexRolloutPath(path, home) !== null,
-        child: row.conversation !== 1,
+        child: row.subagent === 1 || (holder?.exec ?? false),
         segments,
         exec: holder?.exec ?? false,
         loadedAt: holder?.loadedAt ?? 0,
@@ -1359,10 +1363,11 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
   const onlyPlausible = (path: string) => listed && loaded !== null && plausible.every((candidate) => candidate === path);
   const screenHasAnswer = screen !== null && shownAnswers(screen.text).trim() !== "";
   const noLoadedCompetitor = (path: string) => loaded !== null && showable.every((other) => other === path);
+  const noAnyLoadedCompetitor = (path: string) => loaded !== null && [...loaded.keys()].every((other) => other === path);
   const withoutAnswer = (path: string) => !screenHasAnswer && noLoadedCompetitor(path)
     && screen !== null && screen.text.trim() !== "";
   const visibleMatch = (path: string) => {
-    if (!listed || screen === null || !screenHasAnswer || !noLoadedCompetitor(path)) return false;
+    if (!listed || screen === null || !screenHasAnswer || !noAnyLoadedCompetitor(path)) return false;
     const shortTurn = (candidate: typeof candidates[number]) =>
       footedShortTranscript(screen.text, [candidate], new Set([candidate.path]), readWhole) !== null
       || footedTailTranscript(screen.text, [candidate], new Set([candidate.path]), readWhole) !== null;
