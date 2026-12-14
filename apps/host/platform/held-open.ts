@@ -37,11 +37,15 @@ export function heldOpenPlatform(platform: NodeJS.Platform): boolean {
 /** The kernel the calls go to, as it is at load: a test that names another platform still runs on this one. */
 const KERNEL = process.platform;
 
-/** The directory `path`, opened as a directory and not through a link at its last component, and held. */
-export function openHeldDirectory(path: string): Held {
+/**
+ * The directory `path`, opened as a directory and not through a link at its last component, and held. `walk`: held
+ * only to reach entries through it, as an open by path passes it, so on Linux it and the directories opened through it
+ * need search permission alone (O_PATH), as a path's open does; elsewhere they are opened as any other.
+ */
+export function openHeldDirectory(path: string, walk = false): Held {
   if (KERNEL === "win32") return WindowsHeld.directory(path);
-  const fd = openSync(path, DIRECTORY_FLAGS);
-  return KERNEL === "darwin" ? new DarwinHeld(fd) : new LinuxHeld(fd);
+  if (KERNEL === "darwin") return new DarwinHeld(openSync(path, DIRECTORY_FLAGS));
+  return new LinuxHeld(openSync(path, walk ? WALK_FLAGS : DIRECTORY_FLAGS), walk);
 }
 
 /** One entry's own name: never a path or a parent, and on Windows no stream of a file (`:`) either. */
@@ -54,6 +58,9 @@ function entryName(name: string): string {
 /** O_NONBLOCK, so a FIFO put where a file was is not waited on; O_NOFOLLOW, so a link there is refused. */
 const FILE_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const DIRECTORY_FLAGS = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
+/** Linux's O_PATH (state-folder.ts): a handle that names a directory, to look up its entries, without reading it. */
+const O_PATH = 0o10000000;
+const WALK_FLAGS = O_PATH | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
 
 abstract class DescriptorHeld implements Held {
   constructor(protected readonly fd: number) {}
@@ -72,11 +79,14 @@ abstract class DescriptorHeld implements Held {
 
 /** Linux: the held descriptor's /proc/self/fd link names it and leads into it. */
 class LinuxHeld extends DescriptorHeld {
+  constructor(fd: number, private readonly walk = false) { super(fd); }
   path(): string | null {
     try { return readlinkSync(`/proc/self/fd/${this.fd}`); } catch { return null; }
   }
   open(name: string, as: "directory" | "file"): Held {
-    return new LinuxHeld(openSync(`/proc/self/fd/${this.fd}/${entryName(name)}`, as === "directory" ? DIRECTORY_FLAGS : FILE_FLAGS));
+    const directory = as === "directory";
+    const flags = !directory ? FILE_FLAGS : this.walk ? WALK_FLAGS : DIRECTORY_FLAGS;
+    return new LinuxHeld(openSync(`/proc/self/fd/${this.fd}/${entryName(name)}`, flags), directory && this.walk);
   }
 }
 

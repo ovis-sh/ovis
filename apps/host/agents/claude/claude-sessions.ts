@@ -324,7 +324,8 @@ async function heldInStore(path: string, identity: string): Promise<boolean> {
   }
   const held: Held[] = [];
   try {
-    let at = openHeldDirectory(await realpath(root));
+    // walked as the open by path walked it: a folder it may search but not list (a volume's 0711 root) passes on Linux
+    let at = openHeldDirectory(await realpath(root), true);
     held.push(at);
     const owner = at.stat().uid!;
     if (owner !== 0n && !ownUid(owner)) return false;

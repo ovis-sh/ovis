@@ -1235,6 +1235,24 @@ describe("CLAUDE_CONFIG_DIR", () => {
       around(path, 1, out, () => {});
       await expect(claudeTranscriptFile(home, SESSION, [cwd], store)).rejects.toBeInstanceOf(ConversationReadPending);
     });
+
+    // a volume root may let the user through without listing it (0711): the open by path needs only search
+    // permission on each folder, and so must the folders held to prove it. Root reads any folder: not as root
+    it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("proves a transcript under folders it may search but not list", async () => {
+      const cwd = join(home, "project");
+      const folder = join(store, "projects", claudeProjectDir(cwd));
+      mkdirSync(folder, { recursive: true });
+      const path = join(folder, `${SESSION}.jsonl`);
+      writeFileSync(path, '{"type":"user"}\n');
+      const { dev, ino } = statSync(path, { bigint: true });
+      const searchOnly = [store, join(store, "projects"), folder];
+      for (const dir of searchOnly) chmodSync(dir, 0o311);
+      try {
+        const proofs = new Map<string, string>();
+        expect(await claudeTranscriptFile(home, SESSION, [cwd], store, null, proofs)).toBe(path);
+        expect(proofs.get(path)).toBe(`${dev}:${ino}`);
+      } finally { for (const dir of searchOnly) chmodSync(dir, 0o755); }
+    });
   });
 });
 
