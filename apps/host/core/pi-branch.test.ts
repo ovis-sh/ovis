@@ -9,6 +9,7 @@ import { answerPiAskUser, bindPiAsk, piAskUserPrompt } from "../agents/pi/pi-ask
 import * as pi from "../agents/pi/pi.ts";
 import * as claude from "../agents/claude/claude-sessions.ts";
 import { forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
+import * as agy from "../panes/agy-selection.ts";
 import * as receipts from "../agents/pi/pi-delivery.ts";
 import { piHandoff } from "./pi-handoff.fake.ts";
 import * as client from "../herdr/client.ts";
@@ -17,7 +18,7 @@ import { paneConversation, toolOutput } from "../panes/conversation.ts";
 import { conversationImage } from "../panes/transcript-images.ts";
 import * as birth from "../platform/process-start.ts";
 import { connectionData, type Client } from "./connections.ts";
-import { createPendingDelivery } from "./pending.ts";
+import { createPendingDelivery, FIRST_MESSAGE_OWNER } from "./pending.ts";
 import { createSubmitText } from "./composer.ts";
 
 const unix = it.skipIf(process.platform === "win32");
@@ -82,6 +83,8 @@ async function fixture() {
 }
 
 function writer(writes: string[], clientSnapshot: () => Promise<SessionSnapshot>, submitText?: ReturnType<typeof createSubmitText>) {
+  // Hold the synthetic Agy owner steady so only Pi evidence can veto the test writer.
+  spyOn(agy, "agySelection").mockResolvedValue("owner");
   spyOn(client, "paneRead").mockResolvedValue({ text: "" } as Awaited<ReturnType<typeof client.paneRead>>);
   const frames: ServerMessage[] = [];
   const owner = {
@@ -231,6 +234,31 @@ unix("retains the first Pi message when the roster has not yet named the launche
   expect(writes).toEqual([]);
 });
 
+unix.each(["learning", "binding"])("holds a first message when Pi replaces the launched program during %s", async step => {
+  const f = await fixture();
+  f.lookup.mockResolvedValue(null);
+  const writes: string[] = [];
+  let snapshots = 0;
+  const { delivery, owner, serialize } = writer(writes, async () => {
+    snapshots++;
+    return { ...await f.snapshot(), panes: [{ ...f.pane, agent: "gjc", agent_session: null }] };
+  });
+  spyOn(client, "paneProcessInfo").mockImplementation(async () => {
+    // The roster still names the launch. Pi takes over on the first or second lookup after enqueue.
+    const name = snapshots >= (step === "learning" ? 2 : 3) ? "pi" : "gjc";
+    return { pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name, argv: [name] }] };
+  });
+  cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(enter ? "Enter" : "paste") }));
+  delivery.pending.status("p", "idle");
+  const first = await delivery.queueFirstMessage("p", "FIRST", "gjc", owner.data.connectionId, 41001);
+  expect(first.state).toBe("queued");
+  await serialize("p", () => {});
+  expect(delivery.pending.list(FIRST_MESSAGE_OWNER, "p")[0]).toMatchObject({
+    id: first.id, state: "held", error: { code: "pending_target_changed" },
+  });
+  expect(writes).toEqual([]);
+});
+
 unix.each(["omp", "codex", "agy"])("a confirmed %s writer does not wait for the Pi extension", async agent => {
   const f = await fixture();
   const gate = Promise.withResolvers<null>();
@@ -296,7 +324,7 @@ for (const route of ["immediate", "queue"] as const) {
   });
 }
 
-unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "late evidence", "settled lookup", "resend", "stable prompt", "stable fallback"] as const)(
+unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "late evidence", "settled lookup", "resend", "stable prompt", "stable fallback", "agy refusal"] as const)(
   "checks the immediate writer at %s while Pi discovery is pending", async change => {
     const f = await fixture();
     const discovery = Promise.withResolvers<null>();
@@ -305,8 +333,10 @@ unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "late evi
       observed = options?.onForegroundPi;
       return discovery.promise;
     });
-    let name = "agy";
-    const pane = { ...f.pane, agent: "agy", agent_session: null, agent_status: "idle" as const };
+    // Agy refuses fallback outright. Exercise the generic paste and Enter on a writer that uses them.
+    const agent = ["prompt", "stable prompt", "agy refusal", "node", "pi"].includes(change) ? "agy" : "gjc";
+    let name: string = agent;
+    const pane = { ...f.pane, agent, agent_session: null, agent_status: "idle" as const };
     const writes: string[] = [];
     const submit = createSubmitText({ options: { submitDelayMs: 0 }, attachments: new Map(), lastTyped: new Map(),
       terminalAttach: async () => true, SUBMIT_DEADLINE_MS: 45000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
@@ -343,10 +373,63 @@ unix.each(["prompt", "node", "pi", "fallback paste", "fallback Enter", "late evi
       const expected = change === "stable prompt" ? ["prompt"] : change === "stable fallback" ? ["paste", "Enter"] : partial ? ["paste"] : [];
       expect(writes).toEqual(expected);
       expect(reply).toMatchObject(change.startsWith("stable") ? { ok: true }
-        : { ok: false, code: partial ? "submit_partial" : "pending_target_changed" });
+        : { ok: false, code: partial ? "submit_partial" : change === "agy refusal" ? "agent_not_ready" : "pending_target_changed" });
     } finally { discovery.resolve(null); }
   },
 );
+
+unix.each(["before", "after"] as const)("retries a held copy only if Pi appeared before any paste (switch %s paste)", async when => {
+  const f = await fixture();
+  const discovery = Promise.withResolvers<null>();
+  let observed: (() => void) | undefined;
+  f.lookup.mockImplementation(async (_id, _dir, options) => {
+    observed = options?.onForegroundPi;
+    return discovery.promise;
+  });
+  const pane = { ...f.pane, agent: "gjc", agent_session: null, agent_status: "idle" as const };
+  const writes: string[] = [];
+  const submit = createSubmitText({ options: { submitDelayMs: 0 }, attachments: new Map(), lastTyped: new Map(),
+    terminalAttach: async () => true, SUBMIT_DEADLINE_MS: 45000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+    DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 1 });
+  const { delivery, owner, frames } = writer(writes, async () => ({ ...await f.snapshot(), panes: [pane] }), submit);
+  spyOn(client, "paneProcessInfo").mockResolvedValue({
+    pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "gjc", argv: ["gjc"] }],
+  });
+  spyOn(client, "paneGet").mockResolvedValue(pane);
+  spyOn(client, "agentPrompt").mockImplementation(async (_id, _text, _socket, guard, _hand, confirm) => {
+    if ((confirm && !await confirm()) || (guard && !guard())) throw new client.HerdrError("cancelled", "writer changed");
+    throw new client.HerdrError("agent_not_ready", "no longer ready", true);
+  });
+  let retry = false;
+  cleanup.push(piHandoff(f.path, {
+    async attach() { if (!retry && when === "before") observed!(); },
+    write: enter => {
+      writes.push(enter ? "Enter" : "paste");
+      if (!retry && !enter && when === "after") observed!();
+    },
+  }));
+  try {
+    const msg = { type: "submit", pane_id: "p", text: "x", payload: "x" } as const;
+    await delivery.pendingFrames.submit(owner, { ...msg, id: 1, delivery: "hold" });
+    const item = delivery.pending.list(owner, "p")[0]!;
+    expect(item.state).toBe("held");
+    await delivery.pendingFrames.submit(owner, { ...msg, id: 2, resend_id: item.id });
+    const pasted = when === "after";
+    expect(writes).toEqual(pasted ? ["paste"] : []);
+    expect(delivery.pending.list(owner, "p")[0]?.state).toBe(pasted ? "uncertain" : "held");
+    expect(frames.find(frame => frame.type === "submit-result" && frame.id === 2)).toMatchObject({
+      ok: false, code: pasted ? "submit_partial" : "pending_target_changed",
+    });
+
+    // A new generation bypasses the cached reply for the first attempt.
+    retry = true;
+    await delivery.pendingFrames.submit(owner, { ...msg, id: 3, resend_id: item.id, resend_generation: 1 });
+    expect(frames.find(frame => frame.type === "submit-result" && frame.id === 3)).toMatchObject(
+      pasted ? { ok: false, code: "pending_uncertain" } : { ok: true },
+    );
+    expect(writes).toEqual(pasted ? ["paste"] : ["paste", "Enter"]);
+  } finally { discovery.resolve(null); }
+});
 
 unix.each(["first", "steer", "ready queue"] as const)("checks the %s writer at attach while Pi discovery is pending", async route => {
   const f = await fixture();
