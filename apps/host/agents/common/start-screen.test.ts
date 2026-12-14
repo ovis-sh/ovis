@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { agyInterruptedAtRest, agyStartScreenUnused, codexStartScreenUnused, opencodeStartScreenUnused, readsStartScreen, startScreenMetadata } from "./start-screen.ts";
+import { isCustomAgyStatusRow } from "../../dialogs/agy.ts";
 
 const AGY = [
   "❯ agy",
@@ -223,6 +224,26 @@ describe("startScreenMetadata", () => {
     expect(agyInterruptedAtRest(screen([stop], [" 1. Yes"]))).toBe(false);
     expect(agyInterruptedAtRest([stop, rule, ">", rule].join("\n"))).toBe(false);
     expect(agyInterruptedAtRest([stop, ">", "? for shortcuts"].join("\n"))).toBe(false);
+  });
+
+  it("passes over a custom statusLine stacked under Agy's own status row, and only that", () => {
+    const rule = "─".repeat(60);
+    const status = "? for shortcuts                       auto · Gemini 4 Neon · high";
+    const custom = "Gemini 4 Neon (High) · Auto · ctx 26% · 5h 4%";
+    const stop = "  ⎿  Interrupted · What should Antigravity CLI do instead?";
+    const screen = (...bottom: string[]) => [stop, rule, ">", rule, ...bottom, ""].join("\n");
+    // stack_with_default: true draws the custom row under Agy's own, which still tells the composer at rest
+    expect(agyInterruptedAtRest(screen(status, custom), isCustomAgyStatusRow)).toBe(true);
+    expect(agyInterruptedAtRest(screen(status, "", custom), isCustomAgyStatusRow)).toBe(true);
+    expect(agyInterruptedAtRest(screen(status), isCustomAgyStatusRow)).toBe(true);
+    // with no reader of custom rows given, the stacked row is no composer's bottom
+    expect(agyInterruptedAtRest(screen(status, custom))).toBe(false);
+    // the custom row in place of Agy's own, or under a running turn's row, tells no rest
+    expect(agyInterruptedAtRest(screen(custom), isCustomAgyStatusRow)).toBe(false);
+    expect(agyInterruptedAtRest(screen("esc to cancel                         auto · Gemini 4 Neon · high", custom), isCustomAgyStatusRow)).toBe(false);
+    // a row that is no custom status (a shell prompt after Agy exited, two of them) is none
+    expect(agyInterruptedAtRest(screen(status, "user@host:~$"), isCustomAgyStatusRow)).toBe(false);
+    expect(agyInterruptedAtRest(screen(status, custom, custom), isCustomAgyStatusRow)).toBe(false);
   });
 
   it("reads Antigravity's status row, the display name and effort, not the banner", () => {

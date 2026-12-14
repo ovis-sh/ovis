@@ -90,6 +90,19 @@ describe("an Agy turn the person stopped, as Chat reads it", () => {
     expect((await read(screen(["  \u23bf  Interrupted \u00b7 What should Antigravity", "     CLI do instead?"]), { core: true })).activity).toBe("idle");
   });
 
+  it("rests a turn stopped under a custom statusLine stacked below Agy's own status row, on herdr and on herdr-core", async () => {
+    add(0, "USER_INPUT", "read the figures");
+    const stopped = screen(["> read the figures", STOP], `${STATUS}\nGemini 4 Neon (High) \u00b7 Auto \u00b7 ctx 26% \u00b7 5h 4%`);
+    expect((await read(stopped)).activity).toBe("idle");
+    forgetTranscriptState();
+    expect((await read(stopped, { core: true })).activity).toBe("idle");
+  });
+
+  it("keeps working when a custom statusLine replaces Agy's own status row, which no longer tells a rest", async () => {
+    add(0, "USER_INPUT", "read the figures");
+    expect((await read(screen(["> read the figures", STOP], "Gemini 4 Neon (High) \u00b7 Auto \u00b7 ctx 26% \u00b7 5h 4%"))).activity).toBe("working");
+  });
+
   it("keeps working for another row, a turn running again, or a pane scrolled up", async () => {
     afterTool();
     expect((await read(screen(["\u25cf Ran 1 command", "  \u23bf  Interrupted system call"]))).activity).toBe("working");

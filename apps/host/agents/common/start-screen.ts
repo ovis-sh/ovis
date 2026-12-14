@@ -96,13 +96,17 @@ const AGY_STOP_ROW = "⎿Interrupted·WhatshouldAntigravityCLIdoinstead?";
  * narrow pane gives it. Stopped before any reply, or after a tool ran, Agy (1.5.24 to 1.5.30) writes no stop to its
  * ledger or its database, so the screen alone tells the turn is over. Another row (a tool's `⎿  Interrupted system
  * call`), a prompt sent after the stop (it draws below the row), or a screen whose bottom is no composer, is none.
+ * A custom `statusLine` stacked under Agy's own status row (`stack_with_default: true`) is one row that `customStatusRow`
+ * (dialogs/agy.ts isCustomAgyStatusRow) tells, passed over. One drawn in place of Agy's row tells no rest: none.
  */
-export function agyInterruptedAtRest(screen: string): boolean {
+export function agyInterruptedAtRest(screen: string, customStatusRow: (row: string) => boolean = () => false): boolean {
   const lines = screen.split("\n");
   let at = lines.length - 1;
   const blanks = () => { while (at >= 0 && lines[at]!.trim() === "") at--; };
+  const resting = (row: string) => /^\s*\? for shortcuts(?:\s|$)/u.test(row);
   blanks();
-  if (at < 0 || !/^\s*\? for shortcuts(?:\s|$)/u.test(lines[at]!)) return false;
+  if (at >= 0 && !resting(lines[at]!) && customStatusRow(lines[at]!)) { at--; blanks(); }
+  if (at < 0 || !resting(lines[at]!)) return false;
   at--;
   blanks();
   if (at < 0 || !AGY_RULE.test(lines[at]!)) return false;

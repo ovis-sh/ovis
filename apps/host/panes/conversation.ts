@@ -67,6 +67,7 @@ import { claudeResultText, entryHostToolResults, isHostHandoff, type TranscriptE
 import { POLL_TOOL, REPL_TOOL, replDeliveries, replDispatched, replOutput, virtualCallOutput } from "../agents/claude/claude-code-mode.ts";
 import { launchedAgents } from "./launched-agents.ts";
 import { agyInterruptedAtRest, readsStartScreen, startScreenMetadata } from "../agents/common/start-screen.ts";
+import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { codexOutputText } from "../agents/codex/codex-transcript-parser.ts";
 import { writtenSessions, copilotBindings, remember, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
@@ -469,7 +470,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   // A turn the person stopped leaves no trace but the screen (agyInterruptedAtRest), before any reply or after a tool
   // ran: its ledger ends on the prompt or a tool, with no answer to end it. Read before anything is recorded for it.
   let agyStopped = false;
-  if (agyStopFrom === "viewport") agyStopped = agyInterruptedAtRest(agyViewport!);
+  if (agyStopFrom === "viewport") agyStopped = agyInterruptedAtRest(agyViewport!, isCustomAgyStatusRow);
   else if (agyStopFrom === "live") {
     const screen = await paneRead({ paneId, source: "detection", format: "text", timeoutMs: 2_000 }).then((read) => read.text, () => "");
     // That read waits on the core too: the pane is checked again as after the status row's read, whatever the screen
@@ -477,7 +478,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     // with no store known is told no stop: the screen alone cannot say whose it is.
     if (resolved.agy && !sameAgyStore(resolved.agy, await resolveAgyStore(snapshot.panes.find((pane) => pane.pane_id === paneId)!))) throw new ConversationUnavailable("no_session_path");
     if (!live() || rebound(paneId, transcript)) throw new ConversationUnavailable("no_session_id");
-    agyStopped = Boolean(resolved.agy) && agyInterruptedAtRest(screen);
+    agyStopped = Boolean(resolved.agy) && agyInterruptedAtRest(screen, isCustomAgyStatusRow);
   }
   if (identity !== null) { writtenSessions.add(`${resolved.source}\0${identity}`); rememberPaneSession(paneId, `${resolved.source}\0${identity}`); }
   // a Claude Ovis started tells its permission mode with each hook, also between the prompts its transcript records it
