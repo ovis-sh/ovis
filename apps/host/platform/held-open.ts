@@ -39,13 +39,24 @@ const KERNEL = process.platform;
 
 /**
  * The directory `path`, opened as a directory and not through a link at its last component, and held. `walk`: held
- * only to reach entries through it, as an open by path passes it, so on Linux it and the directories opened through it
- * need search permission alone (O_PATH), as a path's open does; elsewhere they are opened as any other.
+ * only to reach entries through it, as an open by path passes it, so it and the directories opened through it need
+ * search permission alone, as a path's open does: on Linux by O_PATH, on macOS by O_SEARCH where reading is refused.
+ * Windows opens them as any other.
  */
 export function openHeldDirectory(path: string, walk = false): Held {
   if (KERNEL === "win32") return WindowsHeld.directory(path);
-  if (KERNEL === "darwin") return new DarwinHeld(openSync(path, DIRECTORY_FLAGS));
+  if (KERNEL === "darwin") {
+    try { return new DarwinHeld(openSync(path, DIRECTORY_FLAGS), walk); } catch (error) {
+      if (!walk) throw error;
+      return new DarwinHeld(openSync(path, DIRECTORY_FLAGS | DARWIN_O_EXEC), true);
+    }
+  }
   return new LinuxHeld(openSync(path, walk ? WALK_FLAGS : DIRECTORY_FLAGS), walk);
+}
+
+/** Whether entries can be opened through `held`: Linux opens them through its /proc/self/fd link, which needs procfs. */
+export function heldWalkable(held: Held): boolean {
+  return KERNEL !== "linux" || held.path() !== null;
 }
 
 /** One entry's own name: never a path or a parent, and on Windows no stream of a file (`:`) either. */
@@ -92,6 +103,11 @@ class LinuxHeld extends DescriptorHeld {
 
 /** macOS's O_CLOEXEC (sys/fcntl.h), which node:fs does not export there: a descriptor opened by openat is not handed to a child. */
 const DARWIN_O_CLOEXEC = 0x0100_0000;
+/**
+ * macOS's O_EXEC (sys/fcntl.h), with O_DIRECTORY its O_SEARCH: a directory held to look entries up in, not to read. Asked
+ * only after a read open is refused, so a kernel that knows no such flag walks as before; a link there is still refused.
+ */
+const DARWIN_O_EXEC = 0x4000_0000;
 /** getattrlist(2)'s ATTR_BIT_MAP_COUNT and ATTR_CMN_FULLPATH. */
 const ATTR_BIT_MAP_COUNT = 5;
 const ATTR_CMN_FULLPATH = 0x0800_0000;
@@ -111,6 +127,7 @@ function openLibSystem() {
 
 /** macOS: openat(2) opens through the held descriptor, and fgetattrlist(2) names it. */
 class DarwinHeld extends DescriptorHeld {
+  constructor(fd: number, private readonly walk = false) { super(fd); }
   path(): string | null {
     const symbols = libSystem ??= openLibSystem();
     const request = Buffer.alloc(24);
@@ -126,9 +143,12 @@ class DarwinHeld extends DescriptorHeld {
   }
   open(name: string, as: "directory" | "file"): Held {
     const symbols = libSystem ??= openLibSystem();
-    const fd = symbols.openat(this.fd, Buffer.from(`${entryName(name)}\0`), (as === "directory" ? DIRECTORY_FLAGS : FILE_FLAGS) | DARWIN_O_CLOEXEC);
+    const entry = Buffer.from(`${entryName(name)}\0`);
+    const directory = as === "directory";
+    let fd = symbols.openat(this.fd, entry, (directory ? DIRECTORY_FLAGS : FILE_FLAGS) | DARWIN_O_CLOEXEC);
+    if (fd < 0 && directory && this.walk) fd = symbols.openat(this.fd, entry, DIRECTORY_FLAGS | DARWIN_O_EXEC | DARWIN_O_CLOEXEC);
     if (fd < 0) throw new Error(`openat refused ${name}`);
-    return new DarwinHeld(fd);
+    return new DarwinHeld(fd, directory && this.walk);
   }
 }
 

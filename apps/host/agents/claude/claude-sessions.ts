@@ -9,7 +9,7 @@ import { type FileHandle, lstat, open, readFile, readdir, readlink, realpath, st
 import nodePath, { basename, dirname, isAbsolute, join, normalize, type PlatformPath } from "node:path";
 import { directoryKey, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import { darwinProcess } from "../../platform/darwin-process.ts";
-import { type Held, openHeldDirectory } from "../../platform/held-open.ts";
+import { type Held, heldWalkable, openHeldDirectory } from "../../platform/held-open.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { processAlive, processStartUpperBoundAsync } from "../../platform/process-start.ts";
 import { psEnvironmentLine } from "../../platform/process-env.ts";
@@ -324,14 +324,17 @@ async function heldInStore(path: string, identity: string): Promise<boolean> {
   }
   const held: Held[] = [];
   try {
-    // walked as the open by path walked it: a folder it may search but not list (a volume's 0711 root) passes on Linux
-    let at = openHeldDirectory(await realpath(root), true);
+    // walked as the open by path walked it, a folder it may search but not list (a volume's 0711 root) passed. Only
+    // the user's link is resolved, as ownedClaudeStore resolves it: Bun's realpath asks more than the walk (Linux's
+    // /proc/self/fd, and on macOS a folder it may read)
+    const named = (await lstat(root)).isSymbolicLink() ? await realpath(root) : root;
+    let at = openHeldDirectory(named, true);
     held.push(at);
     const owner = at.stat().uid!;
     if (owner !== 0n && !ownUid(owner)) return false;
-    // Linux walks through the held folder's /proc/self/fd link: where procfs gives none, no folder can be walked,
-    // and the file stands as its checks by path found it, as before the walk, rather than no lookup ever ending
-    if (at.path() === null) return true;
+    // where nothing can be walked (Linux with no procfs) the file stands as its checks by path found it, as before
+    // the walk, rather than no lookup ever ending
+    if (!heldWalkable(at)) return true;
     for (const folder of folders) {
       held.push(at = at.open(folder, "directory"));
       if (!ownUid(at.stat().uid!)) return false;
