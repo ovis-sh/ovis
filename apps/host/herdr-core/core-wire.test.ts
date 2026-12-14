@@ -3000,7 +3000,7 @@ describe("another machine of the core, as its own PC (#2497)", () => {
     expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'codex'\r");
   });
 
-  it("holds the first message when Codex exits and hc still reports idle without a foreground (#6566)", async () => {
+  for (const action of ["steer", "resend", "steer without a requester"] as const) it(`holds the first message when Codex exits and hc still reports idle without a foreground (#6566) · ${action}`, async () => {
     const stale = { ...remoteShell, foreground: null, status: { app: "codex", state: "idle" } };
     let exited = false;
     const { socket, cores } = await setup([remoteShell], {
@@ -3018,7 +3018,9 @@ describe("another machine of the core, as its own PC (#2497)", () => {
     const previous = process.env["HERDR_SOCKET"];
     process.env["HERDR_SOCKET"] = socket;
     cleanups.push(() => { if (previous === undefined) delete process.env["HERDR_SOCKET"]; else process.env["HERDR_SOCKET"] = previous; });
-    const page: Client = { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: 1, getBufferedAmount: () => 0, send: () => 1, close() {} };
+    const frames: unknown[] = [];
+    const submitted: string[] = [];
+    const page: Client = { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: 1, getBufferedAmount: () => 0, send: (data) => { frames.push(JSON.parse(data)); return 1; }, close() {} };
     let tail: Promise<unknown> = Promise.resolve();
     const serialize = <T,>(_pane: string, task: () => T | Promise<T>) => {
       const next = tail.then(task);
@@ -3030,11 +3032,11 @@ describe("another machine of the core, as its own PC (#2497)", () => {
       sight: () => ({ origin: null, pty: null, claim: null, write: () => { throw new Error("unexpected direct write"); },
         facts: () => ({ attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true, member: true,
           ready: true, held: false, currentHeld: false, mirror: false, cols: 100 }) }),
-      submitText: async () => { throw new Error("unexpected immediate submit"); }, authorizeSocket: () => {},
+      submitText: async (_pane, text) => { submitted.push(text); }, authorizeSocket: () => {},
       clientSnapshot: () => sessionSnapshot(socket), omo: { sessionOf: () => null },
       SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
     });
-    const ask = delivery.askFirstMessage(page.data.connectionId);
+    const ask = delivery.askFirstMessage(action === "steer without a requester" ? null : page.data.connectionId);
     ask.at("t1");
     expect(await agentStart({ name: "codex-1", kind: "codex", paneId: "t1" }, socket)).toMatchObject({ type: "agent_started" });
     expect(exited).toBe(true);
@@ -3045,12 +3047,24 @@ describe("another machine of the core, as its own PC (#2497)", () => {
     delivery.drainPending("t1");
     await serialize("t1", () => {});
     expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'codex'\r");
+    expect(first).toMatchObject({ state: "held", error: { code: action === "steer without a requester" ? "first_message_unattended" : "first_message_unverified" } });
+    if (action === "resend") {
+      await delivery.pendingFrames.submit(page, { type: "submit", id: 10, pane_id: "t1", text: first.text, payload: first.text, delivery: "immediate", resend_id: first.id });
+    } else {
+      await delivery.pendingFrames["pending-action"](page, { type: "pending-action", id: 10, pane_id: "t1", pending_id: first.id, action: "steer" });
+    }
+    expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'codex'\r");
+    expect(submitted).toEqual([]);
+    expect(frames).toContainEqual(expect.objectContaining({ type: action === "resend" ? "submit-result" : "pending-result", id: 10, ok: false, code: "first_message_unverified" }));
     expect(cores[0]!.automatic).toEqual([]);
     expect(cores[0]!.calls.filter(({ method }) => method === "terminal.keys")).toEqual([]);
-    expect(first).toMatchObject({ state: "held", error: { code: "first_message_unverified" } });
     expect(delivery.pending.list(FIRST_MESSAGE_OWNER, "t1")).toMatchObject([{ id: first.id, text: "first words", state: "held" }]);
-    await delivery.pendingFrames["pending-action"](page, { type: "pending-action", id: 1, pane_id: "t1", pending_id: first.id, action: "discard", withdrawal_only: true });
+    await delivery.pendingFrames["pending-action"](page, { type: "pending-action", id: 1, pane_id: "t1", pending_id: first.id, action: "discard", ...(action === "resend" ? {} : { withdrawal_only: true }) });
     expect(delivery.pending.outcome(FIRST_MESSAGE_OWNER, "t1", first.id)).toBe("discarded");
+    if (action === "steer") {
+      await delivery.pendingFrames.submit(page, { type: "submit", id: 11, pane_id: "t1", text: first.text, payload: first.text, delivery: "immediate" });
+      expect(submitted).toEqual([first.text]);
+    }
   });
 
   it("stops waiting for remote Codex at the start deadline without dropping hc (#6566)", async () => {
