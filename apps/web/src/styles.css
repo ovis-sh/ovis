@@ -2041,11 +2041,6 @@ button {
   position: relative;
 }
 
-.pane-split.is-split .tab-strip-row,
-.pane-split.is-split .tab-strip {
-  min-height: var(--pane-bar-h);
-}
-
 .pane-slot.is-active .tab-strip-row {
   border-bottom-color: var(--border-strong);
 }

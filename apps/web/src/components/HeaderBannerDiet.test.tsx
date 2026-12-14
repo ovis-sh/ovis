@@ -209,6 +209,7 @@ describe("header and banner diet", () => {
       expect(layer.closest(".notice-slot") === null).toBe(true);
       expect(layer.hasAttribute("data-notice-folded")).toBe(false);
       expect(page.window.getComputedStyle(layer as never).display).not.toBe("none");
+      expect(page.window.getComputedStyle(layer as never).position).toBe("static");
 
       const pk = page.container.querySelector<HTMLElement>(".pending-keys")!;
       expect(pk.closest(".notice-slot") === null).toBe(true);
