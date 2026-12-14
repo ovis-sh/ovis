@@ -838,13 +838,15 @@ jobs:
     # longest single script (sidebar-filter-demo, about 7 minutes). The cloud VM runners (label
     # ovis-vm, 4 vCPUs each, scripts/self-hosted-runner/vm-runner.sh) are hosted-sized: six jobs
     # there, so no shard waits past the longest script for long.
-    # The Linux runners' common pool (label ovis-linux) takes sixteen: its hosts run three to five scripts at
-    # once, and the scripts are about 100 minutes of browser time in all, the long ones as parts of 30 to 50 s
-    # each (scripts/script-parts.ts), so a part's scripts end in about 80 s where five run at once.
+    # The Linux runners' common pool (label ovis-linux) takes twenty-four: its hosts run three to five scripts
+    # at once, and the scripts are about 105 minutes of browser time in all, the long ones as parts of 30 to
+    # 50 s each (scripts/script-parts.ts). Sixteen jobs took 91 to 154 s each where five ran at once (run
+    # 49382867140: about 25 s around the lane, 10 to 20 s of builds, then the scripts), and a job is to end
+    # inside two minutes. A job's scripts need the same build (scripts/ci-browser-parallel.ts's partScripts).
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(contains(needs.changes.outputs.linux, 'ovis-vm') && '[1,2,3,4,5,6]' || contains(needs.changes.outputs.linux, 'ovis-linux') && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]' || contains(needs.changes.outputs.linux, 'self-hosted') && '[1,2,3]' || '[1,2,3,4]') }}
+        shard: ${{ fromJSON(contains(needs.changes.outputs.linux, 'ovis-vm') && '[1,2,3,4,5,6]' || contains(needs.changes.outputs.linux, 'ovis-linux') && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]' || contains(needs.changes.outputs.linux, 'self-hosted') && '[1,2,3]' || '[1,2,3,4]') }}
     # a wait for a slot counts against it
     timeout-minutes: 50
     env:
