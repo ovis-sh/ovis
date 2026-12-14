@@ -6,7 +6,6 @@ import type { PaneProcessInfo, SessionSnapshot } from "../../../../packages/prot
 import type { HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
 import type { MoveEndPreviousOffer, MovePlanResponse } from "../../../../packages/protocol/runtime-move.ts";
 import { encodeFrame, FRAME_DATA } from "../../../../packages/hc/connection.ts";
-import { coreSocket } from "../../../../packages/hc/core-socket.ts";
 import { hcPreviousMoveCore, lookAtCore, type MoveCoreLine, type MovedTerminal } from "./runtime-move-previous.ts";
 import { moveService, type MoveService } from "./runtime-move-service.ts";
 
@@ -387,7 +386,7 @@ it("refuses a second server's start while the first holds the lock, and a later 
   expect(await second.service.start(b.plan.revision)).toBe("previous_move_running");
 });
 
-it("still queries an explicit held core socket when the hc binary has vanished, and refuses treating live_core_refused on it as empty", async () => {
+it("still queries an explicit held core socket when the hc binary has vanished", async () => {
   const root = mkdtempSync(join(tmpdir(), "ovis-runtime-move-held-"));
   roots.push(root);
   const socketPath = join(root, "held.sock");
@@ -433,9 +432,8 @@ it("still queries an explicit held core socket when the hc binary has vanished, 
     if (whileLive.state === "left") expect(whileLive.terminals.map((t) => t.address)).toEqual(["t-1", "t-2"]);
     liveTerminals = [];
     expect(await lookAtCore(core, socketPath)).toEqual({ state: "none" });
-    // an explicit socket refused by HERDR_TEST_SESSION is unknown, never confirmed empty
-    const refused = await lookAtCore(core, coreSocket({ env: {} }).path);
-    expect(refused.state).toBe("unknown");
+    // without an explicit socket, a missing hc binary still reports no core
+    expect(await lookAtCore(core)).toEqual({ state: "none" });
   } finally {
     server.stop(true);
     for (const name of names) { if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name]; }

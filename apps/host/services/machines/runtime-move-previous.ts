@@ -137,7 +137,7 @@ export function hcPreviousMoveCore(): PreviousMoveCore {
       const path = at ?? coreSocket({ env: hcEnv() ?? process.env }).path;
       let transport: Awaited<ReturnType<typeof connectCoreSocket>>;
       try { transport = await connectCoreSocket(path); } catch (error) {
-        if (error instanceof HcError && (error.kind === "no_core" || (at === undefined && error.kind === "live_core_refused"))) return null;
+        if (error instanceof HcError && (error.kind === "no_core" || error.kind === "live_core_refused")) return null;
         throw error;
       }
       const hc = new HcConnection(() => transport);
