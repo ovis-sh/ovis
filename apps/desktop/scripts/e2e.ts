@@ -10,6 +10,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { UPDATE_CHECK_INTERVAL_MS } from "../src/updates.ts";
+import { selectedHc } from "../../../packages/hc/app-hc.ts";
 
 type Check = { name: string; ok: boolean; detail: string; known?: string };
 
@@ -253,8 +254,8 @@ async function launch(app: string, userData: string | null, options: { env?: Rec
   const dataArgs = userData === null ? [] : [`--user-data-dir=${userData}`];
   const proc = spawn(command(app), [`--inspect-brk=127.0.0.1:${port}`, ...dataArgs, "--lang=en-US", ...(options.args ?? [])], { env: appEnv(options.env), stdio: ["ignore", "pipe", "pipe"], cwd: join(root, "work") });
   owned.push(proc);
-  proc.stdout!.on("data", (chunk: Buffer) => output.write(chunk));
-  proc.stderr!.on("data", (chunk: Buffer) => output.write(chunk));
+  proc.stdout!.on("data", (chunk: Buffer) => { void output.write(chunk); });
+  proc.stderr!.on("data", (chunk: Buffer) => { void output.write(chunk); });
   proc.once("exit", () => void output.end());
   const inspector = await Inspector.connect(port);
   const paused = new Promise<any>((done) => inspector.on((method, params) => { if (method === "Debugger.paused") done(params); }));
@@ -345,7 +346,7 @@ async function terminalInfo(userData: string, id: string): Promise<{ state: stri
 }
 
 async function hc(userData: string, ...args: string[]): Promise<{ code: number; text: string }> {
-  const proc = Bun.spawn([join(userData, "bin", "herdr-core"), ...args], { env: appEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn([selectedHc(join(userData, "bin"), "herdr-core") ?? join(userData, "bin", "herdr-core"), ...args], { env: appEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const text = await new Response(proc.stdout).text() + await new Response(proc.stderr).text();
   return { code: await proc.exited, text };
 }
@@ -378,7 +379,7 @@ async function lifecycle(app: string): Promise<void> {
     await screenshot(first, "2b-after-turn-alerts-on");
   }
   await pressButton(first, "I've used Ovis before");
-  check("the core runs from a copy in the user data folder", existsSync(join(userData, "bin", "herdr-core")));
+  check("the core runs from a copy in the user data folder", selectedHc(join(userData, "bin"), "herdr-core") !== null);
 
   const terminal = await api<{ pane_id: string }>(origin, "/api/workspace/create", { label: "e2e terminal", cwd: join(root, "work") });
   await until("the terminal's shell", () => api(origin, "/api/pane/input", { pane_id: terminal.pane_id, text: `echo ${marker}\r` }).then(() => true), 30_000);
@@ -695,7 +696,7 @@ async function update(): Promise<void> {
     }, 120_000).catch(() => null);
     check("Restart to Update starts the updated app again, on its data", relaunched !== null, relaunched ? `server ${relaunched} on port ${port}` : "nothing started");
   } finally {
-    feed.stop(true);
+    void feed.stop(true);
   }
 }
 
@@ -718,7 +719,7 @@ async function cleanUp(): Promise<void> {
   if (cleaned) return;
   cleaned = true;
   for (const userData of [join(root, "user-data"), defaultUserData()]) {
-    if (existsSync(join(userData, "bin", "herdr-core"))) await within(hc(userData, "server", "stop"), 30_000, "hc server stop").catch(() => {});
+    if (selectedHc(join(userData, "bin"), "herdr-core") !== null) await within(hc(userData, "server", "stop"), 30_000, "hc server stop").catch(() => {});
   }
   // a server or app still up may start the core again while the others go: swept until none is left
   const sweep = async () => {

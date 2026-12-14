@@ -11,7 +11,7 @@ import type {
   ScreenPoint,
   ScreenRange,
   WrittenColor,
-} from "../../../packages/ghostty-wasm/engine.ts";
+} from "../../../packages/ghostty-wasm/types.ts";
 
 export {
   STYLE_BOLD,
@@ -21,7 +21,7 @@ export {
   STYLE_ITALIC,
   STYLE_STRIKE,
   STYLE_UNDERLINE_MASK,
-} from "../../../packages/ghostty-wasm/engine.ts";
+} from "../../../packages/ghostty-wasm/types.ts";
 export type { EngineColors, EngineCursor, EngineEvents, EngineHistory, EngineKey, EngineModes, EngineMouse, GhosttyRun, ScreenPoint, ScreenRange, WrittenColor };
 
 /**
@@ -93,7 +93,6 @@ export interface Emulator {
   encodeMouse(mouse: EngineMouse): EmulatorResult<Uint8Array>;
   encodePaste(text: string): EmulatorResult<Uint8Array>;
 
-  setScrollback(lines: number): EmulatorResult<void>;
   scrollFromBottom(rowsAboveBottom: number): EmulatorResult<void>;
   history(): EmulatorResult<EngineHistory>;
   rowContinues(y: number): EmulatorResult<boolean | null>;

@@ -4,19 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import * as claudeStore from "../agents/claude/claude-store.ts";
+import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
+import * as claudeSessions from "../agents/claude/claude-sessions.ts";
 import * as herdr from "../herdr/client.ts";
 import * as pi from "../agents/pi/pi.ts";
 import type { SightingFacts } from "../terminal/input-guard.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { PendingInputError } from "../panes/pending-input.ts";
-import { isDshProcess } from "../agents/dsh/dsh.ts";
-import { SHELL_AGENTS } from "../agents/common/shell-agent.ts";
 import type { TerminalSighting } from "./terminals.ts";
 
 const roots: string[] = [];
 const paths = new Map<string, string>();
+const piWrites: string[] = [];
+function piSighting(): TerminalSighting {
+  return { origin: null, pty: null, claim: null, facts: () => READY, write: () => {} };
+}
 const originalProcessInfo = herdr.paneProcessInfo;
 const { paneSendText, paneSendKeys, paneRead } = herdr;
 const originalTranscriptPath = pi.piTranscriptPath;
@@ -34,14 +37,22 @@ await mock.module("../herdr/client.ts", () => ({
     return processes.get(paneId) ?? { foreground_processes: [], shell_pid: null };
   },
   paneSendText: async (...args: Parameters<typeof paneSendText>) => {
+    if (paths.has(args[0])) {
+      const open = "\u001b[200~", close = "\u001b[201~";
+      if (!args[1].startsWith(open) || !args[1].endsWith(close)) throw new Error("Expected a bracketed Pi paste");
+      piWrites.push(args[1].slice(open.length, -close.length));
+      return;
+    }
     if (!processes.has(args[0])) return paneSendText(...args);
     calls.push(`text ${args[0]}`);
   },
   paneSendKeys: async (...args: Parameters<typeof paneSendKeys>) => {
+    if (paths.has(args[0])) return;
     if (!processes.has(args[0])) return paneSendKeys(...args);
     calls.push(`keys ${args[0]}`);
   },
   paneRead: async (...args: Parameters<typeof paneRead>) => {
+    if (paths.has(args[0].paneId)) return { text: "" };
     if (!processes.has(args[0].paneId)) return paneRead(...args);
     calls.push(`read ${args[0].paneId}`);
     throw new Error("no herdr answers here");
@@ -54,16 +65,19 @@ await mock.module("../agents/pi/pi.ts", () => ({
       const held = lookup; lookup = null;
       held.entered(); await held.release;
     }
-    return { path: paths.get(paneId)! };
+    const path = paths.get(paneId);
+    return path ? { path, identity: path } : null;
   },
 }));
-afterEach(() => { lookup = null; paths.clear(); processes.clear(); calls.length = 0; for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { lookup = null; paths.clear(); piWrites.length = 0; processes.clear(); calls.length = 0; for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 afterAll(async () => {
   await mock.module("../herdr/client.ts", () => ({ ...herdr, paneProcessInfo: originalProcessInfo, paneSendText, paneSendKeys, paneRead }));
   await mock.module("../agents/pi/pi.ts", () => ({ ...pi, piTranscriptPath: originalTranscriptPath }));
 });
 
 it.each(["delivery first", "withdrawal first", "ambiguous delivery first", "ambiguous plain discard"] as const)("serializes held-copy resend and Edit against one disposition: %s", async (order) => {
+  // The resend targets a known shell. A missing foreground must hold before reaching the test writer.
+  processes.set("p", { shell_pid: 41000, foreground_processes: [{ pid: 41000, name: "bash", argv: ["bash"] }] });
   const ambiguous = order.startsWith("ambiguous");
   const frames = new Map<Client, ServerMessage[]>(), clients = new Set<Client>();
   const client = (): Client => {
@@ -244,6 +258,25 @@ it.each(["same draft", "bridge", "edited draft", "legacy frame", "different devi
       expect(bridge.answer(next, 2)).toMatchObject({ ok: true });
     } finally { clock.mockRestore(); }
   });
+
+it("replays a targeted chat send only for the same selection after reconnect", async () => {
+  processes.set("p", { shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "codex", argv: ["codex"] }] });
+  const bridge = heldCopyBridge();
+  const first = bridge.tab();
+  const frame = { type: "submit" as const, command_key: crypto.randomUUID(), pane_id: "p", text: "continue", payload: "continue", agent_only: true as const };
+  const selected = { ...frame, expected_target: "first selection" };
+  await bridge.delivery.pendingFrames.submit(first, { ...selected, id: 1 });
+  expect(bridge.answer(first, 1)).toMatchObject({ ok: true });
+  bridge.clients.delete(first);
+  bridge.delivery.closeConnection(first);
+  const next = bridge.tab();
+  await bridge.delivery.pendingFrames.submit(next, { ...selected, id: 2 });
+  expect(bridge.answer(next, 2)).toMatchObject({ ok: true, replayed: true });
+  await bridge.delivery.pendingFrames.submit(next, { ...frame, expected_target: "later selection", id: 3 });
+  await bridge.delivery.pendingFrames.submit(next, { ...frame, id: 4 });
+  for (const id of [3, 4]) expect(bridge.answer(next, id)).toMatchObject({ ok: false, code: "invalid_submit_id" });
+  expect(bridge.typed).toEqual(["p"]);
+});
 
 it("replays a held draft's acceptance, not its input or its lease, when the retry asks for immediate delivery", async () => {
   const screen = spyOn(herdr, "paneRead").mockResolvedValue({ format: "text", source: "detection", pane_id: "p", tab_id: "t", workspace_id: "w", revision: 1, text: "", truncated: false });
@@ -806,15 +839,15 @@ it.each(["before close", "after close", "overlapping reload", "same live browser
       owner.data.attached.set("p", { keepSize: false, receiptResumeId });
       clients.add(owner); frames.set(owner, output); return owner;
     };
-    const first = client(), typed: string[] = [], revoked = new Set<Client>();
+    const first = client(), typed = piWrites, revoked = new Set<Client>();
     let queue = Promise.resolve<unknown>(undefined);
     const serialize = <T>(_pane: string, task: () => T | Promise<T>): Promise<T> => {
       const next = queue.catch(() => {}).then(task); queue = next; return next;
     };
     const delivery = createPendingDelivery({
       options: { piReceiptLimit: 1 }, clients, attachments: new Map(), serialize, lastTyped: new Map(),
-      sight: () => { throw new Error("presentation never takes an input lease"); },
-      submitText: async (_pane, text) => { typed.push(text); },
+      sight: piSighting,
+      submitText: async () => { throw new Error("Pi bypassed the guarded writer"); },
       authorizeSocket: (owner) => { if (revoked.has(owner)) throw new Error("revoked"); },
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", agent: "pi", agent_status: "idle" }] }) as SessionSnapshot,
       omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
@@ -921,7 +954,7 @@ it.each(["identity", "transcript"] as const)("does not release another pane's sl
       + JSON.stringify({ type: "message", id: "a0", parentId: null, message: { role: "assistant", content: [] } }) + "\n");
     paths.set(pane, path);
   }
-  const frames: ServerMessage[] = [], typed: string[] = [];
+  const frames: ServerMessage[] = [], typed = piWrites;
   const owner = {
     data: connectionData({ deviceId: undefined, readOnly: false }),
     getBufferedAmount: () => 0,
@@ -936,9 +969,9 @@ it.each(["identity", "transcript"] as const)("does not release another pane's sl
   };
   const delivery = createPendingDelivery({
     options: { piReceiptLimit: 1 }, clients: new Set([owner]), attachments: new Map(),
-    sight: () => { throw new Error("immediate sends do not take a pending lease"); },
+    sight: piSighting,
     serialize, lastTyped: new Map(),
-    submitText: async (_pane, text) => { typed.push(text); },
+    submitText: async () => { throw new Error("Pi bypassed the guarded writer"); },
     authorizeSocket: () => {},
     clientSnapshot: async () => ({ panes: ["p", "q"].map((pane_id) => ({
       pane_id, terminal_id: pane_id, agent: "pi", agent_status: "idle",
@@ -1078,39 +1111,35 @@ it.each([
   ["codex named, listed without argv beside a child, stays in front", "codex", "codex", [{ pid: AGENT, name: "node" }, { pid: CHILD, name: "git" }], { pid: AGENT, name: "node" }, "sent"],
   ["codex named, listed without argv beside a child, then replaced", "codex", "codex", [{ pid: AGENT, name: "node" }, { pid: CHILD, name: "git" }], { pid: REPLACEMENT, name: "codex" }, "pending_target_changed"],
 ] as const)("a first message queued with in front %s: %s", async (_case, kind, namedAtQueue, front, next, outcome) => {
-  const registered = Object.hasOwn(SHELL_AGENTS, "dsh-tui");
-  if (!registered) SHELL_AGENTS["dsh-tui"] = isDshProcess;
-  try {
-    let named: string | null = namedAtQueue;
-    const frames: ServerMessage[] = [];
-    const owner = { data: connectionData({ deviceId: undefined, readOnly: false }), getBufferedAmount: () => 0,
-      send: (value: string) => { frames.push(JSON.parse(value)); return 1; } } as Client;
-    owner.data.attached.set("L", { keepSize: false });
-    let queue = Promise.resolve<unknown>(undefined);
-    const serialize = <T>(_pane: string, task: () => T | Promise<T>): Promise<T> => { const run = queue.catch(() => {}).then(task); queue = run; return run; };
-    const delivery = createPendingDelivery({
-      options: {}, clients: new Set([owner]), attachments: new Map(), serialize, lastTyped: new Map(),
-      sight: (): TerminalSighting => ({ origin: null, pty: null, claim: null, facts: () => READY, write: () => {} }),
-      submitText: async (pane) => { calls.push(`submit ${pane}`); }, authorizeSocket: () => {},
-      clientSnapshot: async () => ({ panes: [{ pane_id: "L", terminal_id: "L", agent: named, agent_status: "idle" }] }) as SessionSnapshot,
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    });
-    processes.set("L", { shell_pid: SHELL, foreground_processes: [...front] });
-    const message = await delivery.queueFirstMessage("L", "FIRST", kind, owner.data.connectionId);
-    delivery.pending.status("L", "idle");
-    expect(delivery.pending.next("L")).toMatchObject({ message: { id: message.id }, identity: { processPid: AGENT } });
-    processes.set("L", { shell_pid: SHELL, foreground_processes: [next] }); named = kind;
-    delivery.drainPending("L");
-    await serialize("L", () => {});
-    const codes = frames.flatMap((frame) => frame.type === "pending-messages" && frame.pane_id === "L" ? frame.messages.filter((item) => item.id === message.id).map((item) => item.error?.code) : []);
-    if (outcome === "sent") {
-      expect(calls).toEqual(["read L"]);
-      expect(codes).not.toContain("pending_target_changed");
-    } else {
-      expect(calls).toEqual([]);
-      expect(codes.at(-1)).toBe(outcome);
-    }
-  } finally { if (!registered) delete SHELL_AGENTS["dsh-tui"]; }
+  let named: string | null = namedAtQueue;
+  const frames: ServerMessage[] = [];
+  const owner = { data: connectionData({ deviceId: undefined, readOnly: false }), getBufferedAmount: () => 0,
+    send: (value: string) => { frames.push(JSON.parse(value)); return 1; } } as Client;
+  owner.data.attached.set("L", { keepSize: false });
+  let queue = Promise.resolve<unknown>(undefined);
+  const serialize = <T>(_pane: string, task: () => T | Promise<T>): Promise<T> => { const run = queue.catch(() => {}).then(task); queue = run; return run; };
+  const delivery = createPendingDelivery({
+    options: {}, clients: new Set([owner]), attachments: new Map(), serialize, lastTyped: new Map(),
+    sight: (): TerminalSighting => ({ origin: null, pty: null, claim: null, facts: () => READY, write: () => {} }),
+    submitText: async (pane) => { calls.push(`submit ${pane}`); }, authorizeSocket: () => {},
+    clientSnapshot: async () => ({ panes: [{ pane_id: "L", terminal_id: "L", agent: named, agent_status: "idle" }] }) as SessionSnapshot,
+    omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+  });
+  processes.set("L", { shell_pid: SHELL, foreground_processes: [...front] });
+  const message = await delivery.queueFirstMessage("L", "FIRST", kind, owner.data.connectionId);
+  delivery.pending.status("L", "idle");
+  expect(delivery.pending.next("L")).toMatchObject({ message: { id: message.id }, identity: { processPid: AGENT } });
+  processes.set("L", { shell_pid: SHELL, foreground_processes: [next] }); named = kind;
+  delivery.drainPending("L");
+  await serialize("L", () => {});
+  const codes = frames.flatMap((frame) => frame.type === "pending-messages" && frame.pane_id === "L" ? frame.messages.filter((item) => item.id === message.id).map((item) => item.error?.code) : []);
+  if (outcome === "sent") {
+    expect(calls).toEqual(["read L"]);
+    expect(codes).not.toContain("pending_target_changed");
+  } else {
+    expect(calls).toEqual([]);
+    expect(codes.at(-1)).toBe(outcome);
+  }
 });
 
 it("keeps the owner's held row sendable when its own Send now fails before anything is typed", async () => {
@@ -1129,7 +1158,8 @@ it("keeps the owner's held row sendable when its own Send now fails before anyth
     clientSnapshot: async (): Promise<SessionSnapshot> => { throw new Error("herdr unreachable before any write"); },
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   });
-  const item = delivery.pending.enqueue(owner, "p", 1, "held text", null, { agent: null, terminalId: "p", session: null }, true);
+  // The original shell was known. The fresh lookup below is the one that fails.
+  const item = delivery.pending.enqueue(owner, "p", 1, "held text", null, { agent: null, processPid: 41000, terminalId: "p", session: null }, true);
   await delivery.pendingFrames["pending-action"](owner, { type: "pending-action", id: 10, pane_id: "p", pending_id: item.message.id, action: "steer" });
   expect(output.find((frame) => frame.type === "pending-result" && frame.id === 10)).toMatchObject({ ok: false, code: "submit_failed" });
   expect(typed).toEqual([]);
@@ -1143,9 +1173,9 @@ it.skipIf(Boolean(process.env["CLAUDE_CONFIG_DIR"]))("holds a message queued for
   const state = join(home, ".claude", "jobs", JOB, "state.json");
   mkdirSync(join(home, ".claude", "jobs", JOB), { recursive: true });
   writeFileSync(state, JSON.stringify({ sessionId: `${JOB}-6228-4376-a66c-ad9820b26f37`, resumeSessionId: SESSION_A }));
-  const real = claudeStore.claudeForegroundSession;
+  const real = claudeSessions.claudeForegroundSession;
   let missed = 0;
-  const session = spyOn(claudeStore, "claudeForegroundSession").mockImplementation(async (found) => {
+  const session = spyOn(claudeSessions, "claudeForegroundSession").mockImplementation(async (found) => {
     if (missed === 0) return real(found, home);
     missed--;
     return null;
@@ -1174,7 +1204,10 @@ it.skipIf(Boolean(process.env["CLAUDE_CONFIG_DIR"]))("holds a message queued for
     reader.releaseLock();
     expect(ready.done).toBe(false);
     processes.set("p", { shell_pid: SHELL, foreground_processes: [{ pid: child.pid, name: "claude", argv: ["claude", "attach", JOB] }] });
-    const item = delivery.pending.enqueue(owner, "p", 1, "for session A", null, { agent: "claude", terminalId: "p", session: null, claudeSession: SESSION_A }, true);
+    const target = await foregroundChoice("p");
+    expect(target?.value).toBe(SESSION_A);
+    const item = delivery.pending.enqueue(owner, "p", 1, "for session A", null, { agent: "claude", terminalId: "p", session: null,
+      claudeSession: SESSION_A, claudeSelection: target?.selection }, true);
     const steer = async (id: number) => {
       await delivery.pendingFrames["pending-action"](owner, { type: "pending-action", id, pane_id: "p", pending_id: item.message.id, action: "steer", resend_generation: id });
       return output.find((frame) => frame.type === "pending-result" && frame.id === id);
@@ -1182,12 +1215,12 @@ it.skipIf(Boolean(process.env["CLAUDE_CONFIG_DIR"]))("holds a message queued for
     expect(await steer(10)).not.toMatchObject({ code: "pending_target_changed" });
     expect(calls).toEqual(["read p"]);
     missed = 1;
-    expect(await steer(11)).not.toMatchObject({ code: "pending_target_changed" });
+    expect(await steer(11)).toMatchObject({ ok: false, code: "pending_target_changed" });
     expect(missed).toBe(0);
-    expect(calls).toEqual(["read p", "read p"]);
+    expect(calls).toEqual(["read p"]);
     writeFileSync(state, '{"sessionId":');
     expect(await steer(12)).toMatchObject({ ok: false, code: "pending_target_changed" });
-    expect(calls).toEqual(["read p", "read p"]);
+    expect(calls).toEqual(["read p"]);
     expect(delivery.pending.list(owner, "p")).toMatchObject([{ id: item.message.id, state: "held" }]);
-  } finally { session.mockRestore(); child.kill(); await child.exited; }
+  } finally { forgetAbsentClaudePanes([]); session.mockRestore(); child.kill(); await child.exited; }
 });

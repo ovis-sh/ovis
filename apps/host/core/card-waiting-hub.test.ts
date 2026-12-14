@@ -2,16 +2,19 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as herdr from "../herdr/client.ts";
 import * as service from "../agents/opencode/opencode-service.ts";
 import * as processStart from "../platform/process-start.ts";
-import * as prompt from "../panes/prompt.ts";
-import { handlePromptRequest, OpenCodePromptState } from "../panes/prompt.ts";
+import * as prompt from "../panes/prompt-read.ts";
+import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
+import { handlePromptRequest } from "../panes/prompt.ts";
 import * as served from "../runtime/capabilities.ts";
 import { HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
-import { handlers, hub } from "./status.fake.ts";
+import { useStatusFixtures, handlers } from "./status.fake.ts";
 import type { CardRead } from "../panes/card-waits.ts";
 import { shouldNotifyStatus } from "../../../packages/protocol/notify-policy.ts";
 import type { AgentStatus, InteractivePrompt, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+
+const { hub } = useStatusFixtures();
 
 const spies: { mockRestore(): void }[] = [];
 afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });

@@ -1,7 +1,9 @@
 import MarkdownIt, { type StateBlock, type StateInline, type Token } from "markdown-it";
 
-import { type InlineNode, LIST_NUMBER_LIMIT, type ListBlock, type ListItem, type MarkdownBlock, markdownFileNode, safeMarkdownHref, trimUrl, webLikeHref } from "../../../../packages/protocol/markdown.ts";
+import { type InlineNode, LIST_NUMBER_LIMIT, type ListBlock, type ListItem, type MarkdownBlock, trimUrl } from "../../../../packages/protocol/markdown.ts";
 import { parseHtmlBlock, startsHtml } from "../../../../packages/protocol/markdownHtml.ts";
+import { markdownFileNode, safeMarkdownHref, webLikeHref } from "../../../../packages/protocol/markdownLinks.ts";
+import { PREVIEW_ELEMENT_LIMIT, previewElements } from "./textPreview.ts";
 
 /**
  * A file's Preview read the CommonMark way by markdown-it, so reference links (`[text][label]` with
@@ -38,6 +40,12 @@ md.inline.ruler.before("escape", "math_inline", mathInline);
 export function parsePreviewMarkdown(source: string): MarkdownBlock[] {
   const env: Env = { unclosedMath: {}, found: null };
   return readBlocks(md.parse(source, env), { at: 0 }, null);
+}
+
+/** What the Preview's worker answers for a file: its blocks, or null when they draw too many elements. */
+export function previewBlocks(source: string): MarkdownBlock[] | null {
+  const blocks = parsePreviewMarkdown(source);
+  return previewElements(blocks) > PREVIEW_ELEMENT_LIMIT ? null : blocks;
 }
 
 /**
@@ -252,7 +260,8 @@ function readList(tokens: Token[], cursor: { at: number }, open: Token): ListBlo
   const counts = numbers.every((written, at) => written === start + at);
   const lazy = numbers.length > 1 && numbers[1] === start;
   const drawable = numbers.every((written) => written <= LIST_NUMBER_LIMIT);
-  if (!counts && !lazy && drawable) block.items.forEach((item, at) => { item.number = numbers[at]; });
+  // an ordered list pushed one number per item above (an unordered one none, and counts is then true), so each item has its own
+  if (!counts && !lazy && drawable) block.items.forEach((item, at) => { item.number = numbers[at]!; });
   return block;
 }
 
