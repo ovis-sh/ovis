@@ -806,7 +806,7 @@ export function AgentSidebar({ machines: structure, selectedMachineId, selectedP
   const listItems = (list: readonly AgentRow[], hidden = false, group?: AgentGroup) => list.flatMap((row) => {
     const item = agentItem(row, hidden || foldedHelpers.has(row), group);
     const helpers = helpersOf.get(row);
-    return helpers === undefined || settings.foldSubAgents ? [item] : [item, helpersLine(row, helpers, hidden)];
+    return helpers === undefined ? [item] : [item, helpersLine(row, helpers, hidden)];
   });
 
   let hasVisibleAge = false;
