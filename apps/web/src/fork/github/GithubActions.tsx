@@ -4,7 +4,8 @@ import { ChevronDown, GitMerge, GitPullRequestArrow, Layers } from "lucide-react
 import { RowMenu } from "../../components/RowMenu.tsx";
 
 import type { GithubPull, GithubPullDetail } from "../../../../../packages/protocol/github.ts";
-import { ApiError, sendJson } from "../../lib/api.ts";
+import { ApiError } from "@ovis/sdk/host";
+import { sendJson } from "../../lib/api.ts";
 import { useT, type Translate } from "../../lib/i18n.ts";
 
 type Method = GithubPullDetail["merge_methods"][number];

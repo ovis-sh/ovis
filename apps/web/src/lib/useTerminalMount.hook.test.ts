@@ -1,9 +1,108 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
 import { SUPPORTED_AGENT_KINDS } from "../../../../packages/protocol/supported-agents.ts";
 import { viewRows } from "./terminalScreen.ts";
 import { dispatchTouch, PANE, terminalMountHarness, type LayoutBox } from "./useTerminalMount.fixture.ts";
 import { predictionStatus } from "./predictionStatus.ts";
+
+describe("useTerminalMount pane geometry", () => {
+  const { mountTerminal } = terminalMountHarness();
+
+  it("delivers compressed bytes through the mount and acknowledges the parsed frame before plain echo", async () => {
+    const { term, ws, receivePty } = await mountTerminal({ cols: 80, rows: 24 });
+    const write = spyOn(term, "write");
+    const data = new TextEncoder().encode("progress\r".repeat(80) + "\x1b[2K한글 ");
+    const flow = { stream_id: "stream", offset: data.length };
+    try {
+      ws.receive({ type: "pty-data", pane_id: PANE, data: "", zstd: Buffer.from(Bun.zstdCompressSync(data)).toString("base64"), flow });
+      expect(ws.sent.some((message) => message.type === "pty-ack")).toBe(false);
+      await new Promise<void>((resolve) => term.write("", resolve));
+      expect(ws.sent.filter((message) => message.type === "pty-ack")).toEqual([{ type: "pty-ack", pane_id: PANE, ...flow }]);
+      await receivePty("$");
+      expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("한글 $");
+      expect(write.mock.calls[0]?.[0]).toBeInstanceOf(Uint8Array);
+      expect(write.mock.calls[0]?.[0]).toEqual(data);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("parses queued observer output on the old grid and the repaint on the new grid", async () => {
+    const { term, ws, deps } = await mountTerminal({ cols: 80, rows: 24, deps: { observeRef: { current: true } } });
+    const parsed: number[][] = [];
+    const settled: number[] = [];
+    deps.onInputRowFrameRef.current = () => settled.push(term.cols);
+    await new Promise<void>((resolve) => {
+      term.onWriteParsed(() => {
+        parsed.push([term.cols, viewRows(term).cursorX]);
+        if (parsed.length === 3) resolve();
+      });
+      ws.receive({ type: "pty-data", pane_id: PANE, data: "\x1b[1;70H" });
+      ws.receive({ type: "pty-data", pane_id: PANE, data: "\x1b[1;75H" });
+      ws.receive({ type: "pane-geometry", pane_id: PANE, cols: 40, rows: 24 });
+      ws.receive({ type: "pty-data", pane_id: PANE, data: "\x1b[1;70H", replay: true });
+    });
+    expect(parsed).toEqual([[80, 69], [80, 74], [40, 39]]);
+    expect(settled).toEqual([40]);
+  });
+
+  it.each([80, 100])("settles only fresh output after a queued observer resize and a return or promotion to %d columns", async (cols) => {
+    const { term, ws, deps } = await mountTerminal({ cols: 80, rows: 24, deps: { observeRef: { current: true } } });
+    const settled: [number, boolean][] = [];
+    deps.onInputRowFrameRef.current = () => settled.push([viewRows(term).cursorX, deps.frameGateRef.current.reflowing]);
+    const geometry = (cols: number) => ws.receive({ type: "pane-geometry", pane_id: PANE, cols, rows: 24 });
+    const paint = (column: number) => ws.receive({
+      type: "pty-data", pane_id: PANE, data: `\x1b[?2026h\x1b[1;${column}H\x1b[?2026l`, flow: { stream_id: "s", offset: column },
+    });
+    await new Promise<void>((resolve) => {
+      let writes = 0;
+      term.onWriteParsed(() => { if (++writes === 5) resolve(); });
+      paint(1);
+      if (cols === 80) {
+        paint(2);
+        geometry(40);
+        paint(3);
+      } else {
+        geometry(40);
+        paint(2);
+        paint(3);
+        deps.fitRef.current!.fit = () => term.resize(100, 24);
+        ws.receive({ type: "role-ack", mode: "interact" });
+        expect(term.cols).toBe(100);
+      }
+      geometry(cols);
+      paint(4);
+      geometry(cols);
+      paint(5);
+    });
+    expect(ws.sent.filter(frame => frame.type === "pty-ack").map(frame => frame.offset)).toEqual([1, 2, 3, 4, 5]);
+    expect(settled).toEqual([[3, true], [4, false]]);
+  });
+
+  it("does not settle old output as a redraw after a local fit and its echo", async () => {
+    const { term, ws, deps } = await mountTerminal({ cols: 80, rows: 24 });
+    const settled: number[] = [];
+    deps.onInputRowFrameRef.current = () => settled.push(term.cols);
+    await new Promise<void>((resolve) => {
+      let writes = 0;
+      term.onWriteParsed(() => { if (++writes === 2) resolve(); });
+      ws.receive({ type: "pty-data", pane_id: PANE, data: "old" });
+      ws.receive({ type: "pty-data", pane_id: PANE, data: " frame" });
+      term.resize(40, 24);
+      ws.receive({ type: "pane-geometry", pane_id: PANE, cols: 40, rows: 24 });
+    });
+    expect(settled).toEqual([]);
+  });
+
+  it("drops the queued grid with its retired output", async () => {
+    const { term, ws, deps } = await mountTerminal({ cols: 80, rows: 24, deps: { observeRef: { current: true } } });
+    ws.receive({ type: "pty-data", pane_id: PANE, data: "old" });
+    ws.receive({ type: "pane-geometry", pane_id: PANE, cols: 40, rows: 24 });
+    deps.retireOutputRef.current();
+    await new Promise<void>((resolve) => term.write("", resolve));
+    expect(term.cols).toBe(80);
+  });
+});
 
 describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
   const { mountTerminal, flushRaf } = terminalMountHarness();
@@ -153,6 +252,28 @@ describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
     // Genuine typed key returns folded view straight to the cursor row.
     term.input("a");
     expect(host.scrollTop).toBe(expectedTop);
+  });
+
+  it("shows a committed syllable on the folded rows until its echo comes, where the rows' own renderer is hidden under them", async () => {
+    const { host, term, followCursorRef, receivePty } = await mountTerminal({ fixed: true, mirrorWrap: true, cols: 120, rows: 20 });
+    followCursorRef.current();
+    await receivePty("\x1b[1;1H$ ");
+    expect(host.hasAttribute("data-folded")).toBe(true);
+    const textarea = term.textarea!;
+    // happy-dom's CompositionEvent leaves `data` out: the composition reads it from the event, as a browser gives it
+    const compose = (type: string) => textarea.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { data: "\ud55c" }));
+    compose("compositionstart");
+    textarea.value = "\ud55c";
+    textarea.selectionStart = textarea.selectionEnd = 1;
+    compose("compositionupdate");
+    compose("compositionend");
+    // the commit's deferred send, then the frame it asks for
+    term.flushCommits();
+    flushRaf();
+    // what a folded view shows: its rows and what is drawn over them (the rows' renderer, .ghostty-layer, is hidden)
+    const shown = () => [...host.querySelectorAll<HTMLElement>(".terminal-fold, .composition-echo")]
+      .filter((element) => element.style.display !== "none").map((element) => element.textContent ?? "").join("");
+    expect(shown()).toContain("\ud55c");
   });
 
   it("scrolls the native mobile scroller back to bottom on typing and IME composition while leaving focus and DA replies scrolled up", async () => {
@@ -345,9 +466,31 @@ describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
     expect(shown()).toEqual(["$ l", []]);
   });
 
+  it.each([
+    ["predictive echo off", "off", "\x1b[?2004h$ "],
+    ["predictive echo on outside a line editor", "always", "$ "],
+  ] as const)("typing or sending input schedules no redraw when nothing is predicted (%s)", async (_label, mode, prompt) => {
+    const { term, ws, deps, receivePty } = await mountTerminal({ deps: { predictiveEchoRef: { current: { mode, underline: true } } } });
+    await receivePty(prompt);
+    flushRaf();
+    let renders = 0;
+    const sub = term.onRender(() => { renders++; });
+    try {
+      term.input("a");
+      deps.socketRef.current!.sendInput(PANE, "b");
+      expect(ws.sent.filter((frame) => frame.type === "input").map((frame) => frame.text)).toEqual(["a", "b"]);
+      flushRaf();
+      expect(renders).toBe(0);
+    } finally {
+      sub.dispose();
+    }
+  });
+
   it("another client sizing the pane ends the epoch, and the status names the other viewer", async () => {
     const { term, ws, shown } = await confirmedLine();
-    await act(async () => { ws.receive({ type: "pane-geometry", pane_id: PANE, cols: term.cols - 10, rows: term.rows }); });
+    const cols = term.cols;
+    await act(async () => { ws.receive({ type: "pane-geometry", pane_id: PANE, cols: cols - 10, rows: term.rows }); });
+    expect(term.cols).toBe(cols);
     term.refresh();
     flushRaf();
     expect(shown()[1]).toEqual([]);
@@ -472,4 +615,46 @@ describe("desktop wheel travel in a mouse-reporting terminal", () => {
     await receivePty("\x1b[?1049l\x1b[?1000h\x1b[?1006h");
     expect(wheel(120)).toBe(down);
   });
+});
+
+describe("a committed syllable held in a writable fixed pane across folding", () => {
+  const { mountTerminal, flushRaf } = terminalMountHarness();
+
+  for (const mode of ["off", "always"] as const) {
+    it(`draws it once, in the rows or over the folded rows, as wrapping goes on, off and on before its echo (predictive echo ${mode})`, async () => {
+      const { host, term, deps, followCursorRef, receivePty } = await mountTerminal({
+        fixed: true, mirrorWrap: false, cols: 120, rows: 20, deps: { predictiveEchoRef: { current: { mode, underline: true } } },
+      });
+      const fold = (on: boolean) => { deps.mirrorWrapRef.current = on; followCursorRef.current(); flushRaf(); expect(host.hasAttribute("data-folded")).toBe(on); };
+      fold(false);
+      await receivePty("\x1b[1;1H$ ");
+      const textarea = term.textarea!;
+      const fire = (type: string) => textarea.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { data: "\ud55c" }));
+      fire("compositionstart");
+      textarea.value += "\ud55c";
+      textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
+      fire("compositionupdate");
+      fire("compositionend");
+      term.flushCommits();
+      flushRaf();
+      const echo = host.querySelector<HTMLElement>(".composition-echo")!;
+      // what each layer shows: the rows' renderer, the folded rows, and the held text's own view over them
+      const shown = () => ({
+        grid: host.querySelector(".ghostty-row")?.textContent?.trimEnd(),
+        folded: host.querySelector(".terminal-fold-row")?.textContent?.trimEnd() ?? null,
+        overlay: echo.style.display === "none" ? "" : echo.textContent,
+      });
+      expect(shown()).toEqual({ grid: "$ \ud55c", folded: null, overlay: "" });
+      fold(true);
+      expect(shown()).toEqual({ grid: "$ \ud55c", folded: "$", overlay: "\ud55c" });
+      // back to the grid as it is, with no resize or scroll: the rows draw it, and the view over them no more
+      fold(false);
+      expect(shown()).toEqual({ grid: "$ \ud55c", folded: null, overlay: "" });
+      fold(true);
+      expect(shown().overlay).toBe("\ud55c");
+      await receivePty("\ud55c");
+      flushRaf();
+      expect(shown()).toEqual({ grid: "$ \ud55c", folded: "$ \ud55c", overlay: "" });
+    });
+  }
 });

@@ -24,7 +24,7 @@ it("T60: the machine router forwards only the records POST with the target PC cr
     handleMachineRequest(new Request(`https://app.example/api/machines/desk/${suffix}`, {
       method, headers: { origin, "x-herdr-machine": "1", "content-type": "application/json", authorization: "Bearer caller" },
       body: method === "GET" ? null : JSON.stringify(records),
-    }), manager, undefined, undefined, readOnly, undefined, undefined, undefined, undefined, owner, true);
+    }), manager, { readOnly, owner, accountOpensAll: true });
 
   expect((await send("POST", "account/records", "https://other.example")).status).toBe(403);
   expect((await send("POST", "account/records", "https://app.example", true)).status).toBe(403);
@@ -47,7 +47,7 @@ it("G5: with the account release off, an owner's roster records POST is refused 
   const response = await handleMachineRequest(new Request("https://app.example/api/machines/desk/account/records", {
     method: "POST", headers: { origin: "https://app.example", "x-herdr-machine": "1", "content-type": "application/json" },
     body: JSON.stringify({ records: [] }),
-  }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, true, false);
+  }), manager, { readOnly: false, owner: true, accountOpensAll: false });
   expect(response.status).toBe(403);
   expect(((await response.json()) as { error: { code: string } }).error.code).toBe("forbidden");
   expect(forwarded).toBe(0);
@@ -62,9 +62,16 @@ let clock = 0;
 beforeEach(() => { clock = 0; machineEventsClock.now = () => clock; });
 afterEach(() => { machineEventsClock.now = realNow; });
 
-function managerStandIn() {
+function managerStandIn(initial?: MachineEvent) {
   const listeners = new Set<(event: MachineEvent) => void>();
-  const manager = { subscribe: (listener: (event: MachineEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, ownWindowDrives: () => false } as unknown as MachineManager;
+  const manager = {
+    subscribe(listener: (event: MachineEvent) => void) {
+      listeners.add(listener);
+      if (initial) listener(initial);
+      return () => { listeners.delete(listener); };
+    },
+    ownWindowDrives: () => false,
+  } as unknown as MachineManager;
   return {
     manager, emit: (event: MachineEvent) => { for (const listener of [...listeners]) listener(event); }, listening: () => listeners.size,
     newest: () => { const listener = [...listeners].at(-1); return () => listener !== undefined && listeners.has(listener); },
@@ -84,7 +91,7 @@ const frameBytes = (event: MachineEvent): number => `data: ${JSON.stringify(even
 
 async function open(manager: MachineManager, onRevoke?: (end: () => void) => () => void, search = "") {
   const abort = new AbortController();
-  const response = await handleMachineRequest(new Request(`http://127.0.0.1:7317/api/machines/events${search}`, { signal: abort.signal }), manager, onRevoke);
+  const response = await handleMachineRequest(new Request(`http://127.0.0.1:7317/api/machines/events${search}`, { signal: abort.signal }), manager, { onRevoke });
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -160,6 +167,37 @@ describe("the machine events stream", () => {
       for (const stream of streams) expect(await stream.readUntil(2)).toBe("open");
     } finally {
       await Promise.all(streams.map((stream) => stream.close()));
+    }
+  });
+
+  it("releases the subscription if the stream ends during registration", async () => {
+    const { manager, listening } = managerStandIn();
+    let released = 0;
+    const stream = await open(manager, end => {
+      end();
+      return () => { released++; };
+    });
+    expect(await stream.readUntil(1)).toBe("ended");
+    await stream.close();
+    expect(released).toBe(1);
+    expect(listening()).toBe(0);
+  });
+
+  it("unsubscribes when the relay refuses the initial roster before subscribe returns", async () => {
+    const { manager, listening } = managerStandIn({ type: "machines", machines: [] });
+    const request = new Request("http://127.0.0.1:7317/api/machines/events");
+    let refused = 0;
+    const response = await handleMachineRequest(request, manager, {
+      relayBudget: { reserve(bytes) { refused += bytes; return false; }, release() {} },
+    });
+    const reader = response.body!.getReader();
+    try {
+      expect(refused).toBeGreaterThan(0);
+      await expect(reader.read()).rejects.toThrow("machine events: stream ended");
+      expect(listening()).toBe(0);
+      expect(machineEventsQueuedBytes()).toBe(0);
+    } finally {
+      await reader.cancel().catch(() => undefined);
     }
   });
 
@@ -473,7 +511,7 @@ describe("a device's Omarchy theme", () => {
     const streams: { events: MachineEvent[]; reader: ReadableStreamDefaultReader<Uint8Array>; abort: AbortController }[] = [];
     const open = async (device: string) => {
       const abort = new AbortController();
-      const response = await handleMachineRequest(from(device, "events", { signal: abort.signal }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, false, false, undefined, undefined, false, themes);
+      const response = await handleMachineRequest(from(device, "events", { signal: abort.signal }), manager, { omarchyThemes: themes });
       const stream = { events: [] as MachineEvent[], reader: response.body!.getReader(), abort };
       streams.push(stream);
       return stream;
@@ -488,14 +526,14 @@ describe("a device's Omarchy theme", () => {
       expect(await next(laptop)).toEqual({ type: "omarchy-theme", theme: null });
       expect(await next(phone)).toEqual({ type: "omarchy-theme", theme: null });
 
-      const sent = await handleMachineRequest(from("100.96.150.40", "omarchy-theme?name=catppuccin-latte", { method: "PUT", body: colorsToml }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, false, false, undefined, undefined, false, themes);
+      const sent = await handleMachineRequest(from("100.96.150.40", "omarchy-theme?name=catppuccin-latte", { method: "PUT", body: colorsToml }), manager, { omarchyThemes: themes });
       expect(sent.status).toBe(200);
       const told = await next(laptop);
       expect(told).toMatchObject({ type: "omarchy-theme", theme: { name: "catppuccin-latte", mode: "light", colors: { accent: "#a1b2c3" } } });
       // nothing more on the phone's stream: its next read waits
       expect(await Promise.race([phone.reader.read().then(() => "told"), Bun.sleep(50).then(() => "quiet")])).toBe("quiet");
 
-      const refused = await handleMachineRequest(from("100.96.150.40", "omarchy-theme", { method: "PUT", body: 'mode = "dark"\n' }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, false, false, undefined, undefined, false, themes);
+      const refused = await handleMachineRequest(from("100.96.150.40", "omarchy-theme", { method: "PUT", body: 'mode = "dark"\n' }), manager, { omarchyThemes: themes });
       expect(refused.status).toBe(400);
       expect(new OmarchyThemeStore(stateDir).get("100.96.150.40")).toEqual((told as Extract<MachineEvent, { type: "omarchy-theme" }>).theme);
       expect(new OmarchyThemeStore(stateDir).get("100.101.250.35")).toBeNull();
@@ -516,7 +554,7 @@ it("answers every roster read, the verified one too, without a PC's own agent_re
   const rows = { rows: [{ name: "quota", rules: [{ equals: "SECRET", hide: true }] }], by_agent: {} };
   const herdrSidebar = { get: () => rows, subscribe: () => () => {} };
   for (const query of ["", "?compact_agents=1", "?verify_source_boot=remote"]) {
-    const response = await handleMachineRequest(new Request(`http://127.0.0.1/api/machines${query}`), manager, undefined, undefined, false, herdrSidebar);
+    const response = await handleMachineRequest(new Request(`http://127.0.0.1/api/machines${query}`), manager, { readOnly: false, herdrSidebar });
     expect(response.status).toBe(200);
     const text = await response.text();
     expect({ query, marker: text.includes("agent_refs"), hidden: text.includes("SECRET") }).toEqual({ query, marker: false, hidden: false });

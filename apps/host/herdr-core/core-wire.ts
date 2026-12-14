@@ -63,6 +63,7 @@ export type SeenObserver = (address: string, turn: number, labels: Record<string
  */
 export interface AdapterOptions {
   otherMachine?: boolean;
+  codexSession?: (paneId: string, pid: number, argv: readonly string[]) => ReturnType<SessionOf>;
   /** the OpenCode sessions whose terminal title this is (opencode.ts `opencodeSessionsTitled`); unset, no OpenCode pane shows a session */
   opencodeTitled?: (terminalTitle: string) => readonly string[];
   /**
@@ -168,10 +169,17 @@ export function coreWire(hc: HcConnection, observeSeen?: SeenObserver, options: 
   };
   // the sessions a terminal named and those whose title it shows, decided in agent-identity.ts `paneSession`
   const sessionOf: SessionOf = (terminal) => {
+    const front = terminal.foreground;
+    if (!options.otherMachine && options.codexSession) {
+      const selected = options.codexSession(terminal.address, front?.pid ?? 0, front?.argv ?? []);
+      if (selected) return selected;
+    }
     const named = noteSession(terminal.address, terminal.status, terminal.records, terminal.labels);
     const titled = named.length === 0 || !terminal.title || !options.opencodeTitled ? [] : options.opencodeTitled(terminal.title);
-    const untitledShown = named.length === 0 || terminal.title !== OPENCODE_UNTITLED_TITLE || !options.opencodeRoots || severalNamed.has(terminal.address) ? undefined : options.opencodeRoots(named, terminal.foreground?.pid ?? null);
-    return paneSession(agentOfStatus(terminal.status), { named, titled, pending: opencodeRecords(terminal.records), ...(untitledShown ? { untitledShown } : {}) });
+    const ambiguous = terminal.title === OPENCODE_UNTITLED_TITLE || titled.length > 1;
+    const roots = ambiguous && named.length > 0 && !severalNamed.has(terminal.address) && options.opencodeRoots
+      ? options.opencodeRoots(named, front?.pid ?? null) : [];
+    return paneSession(agentOfStatus(terminal.status), { named, titled, pending: opencodeRecords(terminal.records), roots });
   };
   const forgetTurns = (live: ReadonlySet<string>) => {
     for (const address of firstTurns.keys()) if (!live.has(address)) firstTurns.delete(address);
@@ -191,7 +199,7 @@ export function coreWire(hc: HcConnection, observeSeen?: SeenObserver, options: 
   const open = new Set<() => void>();
   return {
     wire: {
-      call: (method, params, handOff) => answers({ method, params, handOff }),
+      call: (method, params, handOff, beforeWrite) => answers({ method, params, handOff, beforeWrite }),
       subscribe: (subscriptions, handlers) => {
         let ended = false;
         let inner: Subscription | null = null;

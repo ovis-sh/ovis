@@ -39,6 +39,15 @@ export function shownMachines(machines: readonly Machine[], keep: Held | null = 
   return mapSnapshots(machines, (machine) => withoutHidden(machine.snapshot, keep?.machineId === machine.id ? keep.paneId : null));
 }
 
+/** A live roster read updates details without bringing back hidden panes removed by the caller. */
+export function keepHiddenProjection<T extends SessionSnapshot>(shown: SessionSnapshot, live: T): T {
+  const hidden = live.panes.filter((pane) => pane.ovis_hidden === true);
+  if (hidden.length === 0) return live;
+  const kept = shown.panes.filter((pane) => pane.ovis_hidden === true);
+  if (hidden.every((pane) => kept.some((entry) => entry.pane_id === pane.pane_id))) return live;
+  return withoutHidden(live, kept[0]?.pane_id ?? null);
+}
+
 /** A PC's own session read as the roster shows it, so a selection confirming its pane against it lets go of a pane just hidden. */
 export const shownSession = <T extends SessionSnapshot>(machineId: string, snapshot: T): T => withoutHidden(snapshot, held?.machineId === machineId ? held.paneId : null);
 

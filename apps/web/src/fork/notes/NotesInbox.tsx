@@ -3,7 +3,7 @@ import { ArrowLeft, ChevronRight, Plus, Search, Trash2, X } from "lucide-react";
 
 import { noteTitle, type Note, type NoteFile } from "../../../../../packages/protocol/fork/notes.ts";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
-import { ApiError } from "../../lib/api.ts";
+import { ApiError } from "@ovis/sdk/host";
 import { useT } from "../../lib/i18n.ts";
 import { ago } from "../github/github.ts";
 import { useKeptScroll } from "../github/github.ts";

@@ -14,7 +14,7 @@ import "../../components/WorktreeDialog.css";
 import "./PullRequestsDialog.css";
 
 import type { PullRequestEntry, PullRequestListing, WorkspaceInfo, WorktreeOpened } from "../../../../../packages/protocol/protocol.ts";
-import { ApiError } from "../../lib/api.ts";
+import { ApiError } from "@ovis/sdk/host";
 import { ExternalLink } from "../../lib/externalLink.ts";
 import { currentLocale, useT } from "../../lib/i18n.ts";
 import { useMachineApi } from "../../lib/machineContext.tsx";

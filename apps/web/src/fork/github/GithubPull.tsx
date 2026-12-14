@@ -6,8 +6,9 @@ import { Segmented } from "../../components/SettingsControls.tsx";
 
 import type { GithubCheck, GithubPull, GithubPullDetail } from "../../../../../packages/protocol/github.ts";
 import type { WorktreeOpened } from "../../../../../packages/protocol/protocol.ts";
-import { ApiError, fetchPullRequestBranch, getJson } from "../../lib/api.ts";
-import { createWorktree, listWorktrees, openWorktree } from "../../lib/api/workspaces.ts";
+import { ApiError } from "@ovis/sdk/host";
+import { fetchPullRequestBranch, getJson } from "../../lib/api.ts";
+import { host } from "../../lib/host.ts";
 import { ExternalLink } from "../../lib/externalLink.ts";
 import { useT, type Translate } from "../../lib/i18n.ts";
 import { GithubClose, GithubMerge, GithubReply } from "./GithubActions.tsx";
@@ -16,6 +17,8 @@ import { GithubCloneDialog } from "./GithubClone.tsx";
 import { GithubFiles, type FilesJump } from "./GithubFiles.tsx";
 import { ago, githubPageCache, useKeptScroll } from "./github.ts";
 import "./GithubPull.css";
+
+const { createWorktree, listWorktrees, openWorktree } = host.workspaces;
 
 function stateOf(detail: Pick<GithubPullDetail, "state" | "draft">, t: Translate) {
   if (detail.state === "merged") return { icon: GitMerge, label: t("Merged"), tone: "merged" };

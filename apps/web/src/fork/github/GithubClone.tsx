@@ -2,12 +2,15 @@ import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { GithubClonePlace, GithubPull } from "../../../../../packages/protocol/github.ts";
-import { ApiError, getJson, sendJson } from "../../lib/api.ts";
-import { createWorkspace } from "../../lib/api/workspaces.ts";
+import { ApiError } from "@ovis/sdk/host";
+import { getJson, sendJson } from "../../lib/api.ts";
+import { host } from "../../lib/host.ts";
 import { useT } from "../../lib/i18n.ts";
 import { usePhoneSheetBack } from "../../lib/sheetHistory.ts";
 import { useSheetSwipe } from "../../lib/sheets.ts";
 import { useFocusTrap } from "../../lib/useFocusTrap.ts";
+
+const { createWorkspace } = host.workspaces;
 
 /** Kept per device: the folder the last clone went into, which the next one is suggested in. */
 const PARENT_KEY = "ovis:fork-github-clone-parent";
