@@ -1,6 +1,8 @@
-import { afterEach, expect, jest, test } from "bun:test";
+import { afterEach, expect, jest, spyOn, test } from "bun:test";
 import { GhosttyTerminal } from "./terminal.ts";
+import { GhosttyEngine } from "../../../../../packages/ghostty-wasm/engine.ts";
 import { GhosttyVt } from "./vt.ts";
+import { NO_PREDICTION, type PredictionPatch, type PredictStatus } from "../terminalInput/predict.ts";
 import { dispatch, fixture } from "../terminalInput/testDom.test.ts";
 
 interface MinimalEl {
@@ -53,7 +55,7 @@ async function framedTerminal(cols: number, rows: number, { holds = false } = {}
     vt.frame((y, runs) => { shown[y] = runs.flatMap((run) => run.cells.map((cell) => cell.text)).join("").trim(); });
     return shown.filter((row) => row.length > 0).length;
   };
-  priv.renderer = { draw: () => { drawn.push({ t: performance.now(), filled: holds ? framed() : filled() }); return true; }, shift() {}, fit() {}, restyle() {}, dispose() {} };
+  priv.renderer = { draw: () => { drawn.push({ t: performance.now(), filled: holds ? framed() : filled() }); return true; }, setPatch() {}, shift() {}, fit() {}, restyle() {}, dispose() {} };
   priv.pending = false;
   const start = performance.now();
   return {
@@ -71,15 +73,63 @@ async function framedTerminal(cols: number, rows: number, { holds = false } = {}
   };
 }
 
+test("passes plain and styled bytes to the engine unchanged and still intercepts split hooks", async () => {
+  const t = await framedTerminal(40, 4);
+  const { term } = t;
+  const write = spyOn(GhosttyEngine.prototype, "write");
+  try {
+    const encoder = new TextEncoder();
+    const plain = encoder.encode("one\r\ntwo\r\n");
+    const styled = encoder.encode("\x1b[32mgreen\x1b[0m");
+    const seen: string[] = [];
+    term.parser.registerCsiHandler({ final: "n" }, () => { seen.push("query"); return true; });
+    term.parser.registerOscHandler(52, (data) => { seen.push(data); return true; });
+    term.write(plain);
+    term.write(styled);
+    term.write(encoder.encode("\x1b[6n\x1b]52;c;"));
+    term.write(encoder.encode("QQ==\x07"));
+    t.until(64);
+    expect(seen).toEqual(["query", "c;QQ=="]);
+    expect(term.buffer.active.getLine(2)?.translateToString(true)).toBe("green");
+    expect(write.mock.calls[0]?.[0] === plain).toBe(true);
+    expect(write.mock.calls[1]?.[0] === styled).toBe(true);
+  } finally {
+    write.mockRestore();
+    term.dispose();
+  }
+});
+
+test("keeps split modes, UTF-8 and emoji layout across direct byte writes", async () => {
+  const t = await framedTerminal(40, 4);
+  const { term } = t;
+  try {
+    const encoder = new TextEncoder();
+    const wide = encoder.encode("한");
+    term.write(encoder.encode("\x1b[?20"));
+    term.write(encoder.encode("27h"));
+    term.write("क्ष");
+    term.write(encoder.encode("1"));
+    term.write("\ufe0f\u20e3");
+    term.write(wide.subarray(0, 1));
+    term.write(wide.subarray(1));
+    term.write(encoder.encode("X"));
+    t.until(64);
+    expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("क्ष1️⃣한X");
+    expect(term.buffer.active.cursorX).toBe(7);
+  } finally {
+    term.dispose();
+  }
+});
+
 test("a synchronized frame whose close arrived before the hold's timeout is drawn whole, however late its parse runs", async () => {
   const t = await framedTerminal(40, 12, { holds: true });
   const rowsOf = (from: number, to: number) => Array.from({ length: to - from }, (_, row) => `row ${from + row}`).join("\r\n");
-  const priv = t.term as unknown as { draining: ReturnType<typeof setTimeout> | null; drainWrites(): void };
+  const priv = t.term as unknown as { queue: { draining: ReturnType<typeof setTimeout> | null; drainWrites(): void } };
   t.at(0, `\x1b[?2026h\x1b[2J\x1b[H${rowsOf(0, 6)}`);
   t.until(992);
   expect(t.since(16).map((frame) => frame.filled).filter((filled) => filled > 0)).toEqual([]);
   // the rest and the close reach the page before the timeout, but the page is busy: their parse runs 135 ms late
-  priv.draining = setTimeout(() => priv.drainWrites(), 135);
+  priv.queue.draining = setTimeout(() => priv.queue.drainWrites(), 135);
   t.term.write(`\r\n${rowsOf(6, 12)}\x1b[?2026l`);
   // drawn whole at the timeout itself, before the late parse would have run
   t.until(1100);
@@ -93,10 +143,10 @@ test("a synchronized frame whose close arrived before the hold's timeout is draw
 async function openBlockWithLateWrite(callback: (t: Awaited<ReturnType<typeof framedTerminal>>) => void) {
   const t = await framedTerminal(40, 12, { holds: true });
   const rowsOf = (from: number, to: number) => Array.from({ length: to - from }, (_, row) => `row ${from + row}`).join("\r\n");
-  const priv = t.term as unknown as { draining: ReturnType<typeof setTimeout> | null; drainWrites(): void };
+  const priv = t.term as unknown as { queue: { draining: ReturnType<typeof setTimeout> | null; drainWrites(): void } };
   t.at(0, `\x1b[?2026h\x1b[2J\x1b[H${rowsOf(0, 6)}`);
   t.until(992);
-  priv.draining = setTimeout(() => priv.drainWrites(), 135);
+  priv.queue.draining = setTimeout(() => priv.queue.drainWrites(), 135);
   // no close comes
   t.term.write(`\r\n${rowsOf(6, 9)}`, () => callback(t));
   return t;
@@ -306,7 +356,7 @@ test("a throwing write callback does not strand a reentrant write behind it and 
   const priv = term as unknown as {
     pending: boolean;
     failed: unknown;
-    writes: ({ data: string | Uint8Array; callback?: () => void } | undefined)[];
+    queue: { entries: ({ data: string | Uint8Array; callback?: () => void } | undefined)[] };
   };
   priv.pending = false;
   priv.failed = new Error("offline");
@@ -317,7 +367,7 @@ test("a throwing write callback does not strand a reentrant write behind it and 
     calls.push("A");
     // Reentrant write while inDrain === true, then throw.
     term.write("B", () => { calls.push("B"); });
-    expect(priv.writes[0]).toBeUndefined();
+    expect(priv.queue.entries[0]).toBeUndefined();
     throw new Error("boom");
   });
   term.write("C", () => { calls.push("C"); });
@@ -398,15 +448,15 @@ test("a frame drawn for the native scroller tells the input layer it was drawn, 
   const drawn = jest.fn();
   const priv = term as unknown as {
     vt: GhosttyVt;
-    renderer: { drawNative(): boolean; shift(): void; dispose(): void };
-    inputLayer: { drawn(): void; dispose(): void };
+    renderer: { drawNative(): boolean; setPatch(): void; shift(): void; dispose(): void };
+    inputLayer: { drawn(): void; predictFrame(): PredictionPatch; predictionPainted(): void; predictionStatus(): PredictStatus; dispose(): void };
     nativeScrollOn: boolean;
     written: boolean;
     draw(): void;
   };
   priv.vt = vt;
-  priv.renderer = { drawNative: () => true, shift() {}, dispose() {} };
-  priv.inputLayer = { drawn, dispose() {} };
+  priv.renderer = { drawNative: () => true, setPatch() {}, shift() {}, dispose() {} };
+  priv.inputLayer = { drawn, predictFrame: () => NO_PREDICTION, predictionPainted() {}, predictionStatus: () => "off", dispose() {} };
   priv.nativeScrollOn = true;
   vt.write("\uc548");
   priv.written = true;
@@ -446,9 +496,14 @@ test("a native scroll back off the cursor lets go of a held syllable at once, be
     dispatch(textarea, "compositionupdate", { data: "\uc548" });
     dispatch(textarea, "compositionend", { data: "\uc548" });
     jest.advanceTimersByTime(1);
-    expect([input.sent, input.echo.textContent, input.echo.style.display]).toEqual([["\uc548"], "\uc548", "flex"]);
+    // what the next frame draws for the held text
+    const held = () => [...input.term.predictFrame().rows.values()].flat().map((cell) => cell.text).join("");
+    expect([input.sent, held()]).toEqual([["\uc548"], "\uc548"]);
     priv.handleNativeScroll(10, 0);
-    expect([input.echo.textContent, input.echo.style.display]).toEqual(["", "none"]);
+    expect(held()).toBe("");
+    // let go, not hidden: back at the bottom, nothing is drawn for it
+    priv.handleNativeScroll(0, 0);
+    expect(held()).toBe("");
     term.dispose();
   } finally {
     jest.useRealTimers();

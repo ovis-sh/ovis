@@ -2,15 +2,19 @@ import { constants, fstatSync, openSync, readSync, realpathSync } from "node:fs"
 import { sep } from "node:path";
 
 import { agyCatalogRows, agyPendingSteps, type AgyCatalogOperation, type AgyPendingOperation } from "../../agents/agy/agy.ts";
+import { grokUnifiedHistory, type GrokHistoryOperation } from "../../agents/grok/grok-unified.ts";
 import { hermesPendingMessages, type HermesPendingOperation } from "../../agents/hermes/hermes.ts";
 import { recordTail } from "../../platform/record-tail.ts";
 import { wholeClaudeSubagents } from "../../agents/claude/claude-subagents.ts";
 import type { ClaudeTasksOperation } from "../../agents/claude/claude-task-scan.ts";
-import { paneCommands, type CommandsOperation } from "../../panes/commands.ts";
+// The compiled worker scans commands without initializing live drivers or their socket clients.
+import { paneCommands } from "../../panes/command-catalog.ts";
+import type { CommandsOperation } from "../../panes/commands.ts";
 import type { RecordTailOperation } from "../../panes/record-cards.ts";
 import { type LettaOutputOperation, lettaToolOutputIn } from "../../agents/letta/letta.ts";
 import type { FileOpName } from "../../platform/file-pool.ts";
-import { byteRange, describeWithin, fileInfo, openAuthorized, pageFileHooks, pageWithLocalFiles, pathsByName, release, STREAM_CHUNK_BYTES, type DescribeOperation, type InfoOperation, type NamedOperation, type OpenedFile, type OpenOperation, type PageMedia, type PageMediaGrant, type RenderedPage, type RenderOperation, type WithinOperation } from "./file-view.ts";
+import { describeWithin, fileInfo, pathsByName, type DescribeOperation, type InfoOperation, type NamedOperation, type OpenedFile, type OpenOperation, type PageMedia, type PageMediaGrant, type RenderedPage, type RenderOperation, type WithinOperation } from "./file-view.ts";
+import { byteRange, openAuthorized, pageFileHooks, pageWithLocalFiles, release, STREAM_CHUNK_BYTES } from "./file-page.ts";
 import { readMarkdownDocuments, walkFiles, type DocumentsOperation, type WalkOperation } from "./files.ts";
 import { readEditableText, TextEditRefused, type TextReadOperation, type TextTaskResult } from "./file-edit.ts";
 import type { EditableText } from "../../../../packages/protocol/files.ts";
@@ -31,7 +35,7 @@ const LETTA_OUTPUT_READ_MS = 10_000;
 
 type Operations =
   | InfoOperation | NamedOperation | WithinOperation | DescribeOperation | WalkOperation | DocumentsOperation
-  | AgyCatalogOperation | RecordTailOperation | AgyPendingOperation | HermesPendingOperation | LettaOutputOperation
+  | AgyCatalogOperation | GrokHistoryOperation | RecordTailOperation | AgyPendingOperation | HermesPendingOperation | LettaOutputOperation
   | ClaudeTasksOperation | CommandsOperation | RenderOperation | OpenOperation | TextReadOperation;
 
 type OperationsByName = { [Operation in Operations as Operation["request"]["op"]]: Operation };
@@ -67,6 +71,7 @@ const handlers: FileTaskHandlers = {
   "describe": (task) => describeWithin(task.path, task.folder, task.opened),
   "walk": (task) => walkFiles(task.cwd),
   "documents": (task) => readMarkdownDocuments(task.cwd, task.paths, task.budgetMs),
+  "grok-history": (task) => grokUnifiedHistory(task.path),
   "agy-catalog": (task) => agyCatalogRows(task.path),
   "record-tail": (task) => recordTail(task.path),
   "agy-pending": (task) => agyPendingSteps(task.path),
