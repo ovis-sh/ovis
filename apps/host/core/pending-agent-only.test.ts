@@ -53,6 +53,28 @@ function delivery(foreground: { pid: number; name: string; argv0?: string; argv?
   return { writes, submitted, submit, sendNow, result, front, count, setStatus, hooks, pane, frames, screen: (text: string) => { screen = text; }, settled: () => tail };
 }
 
+it("refuses malformed pending targets and targets on the wrong delivery path", async () => {
+  const d = delivery({ pid: 41001, name: "codex" }, "idle");
+  for (const [index, extra] of [{ agent_only: undefined }, { delivery: "immediate" }, { pending_target: {} }, { pending_target: "" },
+    { expected_target: "immediate" }].entries()) {
+    await d.submit(index, "hold", undefined, { pending_target: "target", ...extra });
+    expect(d.result("submit-result", index)).toMatchObject({ ok: false, code: "invalid_delivery" });
+  }
+  expect(d.submitted).toEqual([]);
+  expect(d.writes).toEqual([]);
+});
+
+it("refuses a target on any path that cannot check it at delivery", async () => {
+  const d = delivery({ pid: 41001, name: "codex" }, "idle");
+  for (const [index, extra] of [{ agent_only: undefined }, { delivery: "hold" }, { delivery: "queue" },
+    { expected_target: {} }, { expected_target: "" }, { resend_id: "old-copy" }, { send_anyway: true }].entries()) {
+    await d.submit(index, "immediate", undefined, { expected_target: "target", ...extra });
+    expect(d.result("submit-result", index)).toMatchObject({ ok: false, code: "invalid_delivery" });
+  }
+  expect(d.submitted).toEqual([]);
+  expect(d.writes).toEqual([]);
+});
+
 // #511: herdr can keep naming an agent that has exited; the pane's own shell in front is no agent for a message
 // whose `> quote` lines a shell would run as redirects
 it.each(["immediate", "queue", "hold"] as const)("refuses an agent-only %s send while herdr names Codex but the shell is in front", async (kind) => {
@@ -370,14 +392,21 @@ it.each(["ash", "python3", "some-tool"])("holds back the Enter when the last rea
   expect(answer).toMatchObject({ ok: false, code: "pasted_not_sent" });
 });
 
-it("types nothing at Send now when Codex's PID already runs another program", async () => {
+it.each([
+  { lookup: "settled", code: "agent_not_ready" },
+  { lookup: "pending", code: "pending_target_changed" },
+])("types nothing at Send now when Codex's PID already runs another program (agent.get $lookup at admission)", async ({ lookup, code }) => {
   const d = delivery({ pid: 41001, name: "codex" }, "idle");
+  // A hold admitted before discovery finishes must keep proving the original foreground program.
+  const first = Promise.withResolvers<typeof d.pane>();
+  const get = spyOn(herdr, "agentGet").mockResolvedValue(d.pane);
+  if (lookup === "pending") get.mockReturnValueOnce(first.promise);
   await d.submit(1, "hold");
-  const held = d.result("submit-result", 1) as unknown as { pending: { id: string } };
+  first.resolve(d.pane);
   d.front.now = { pid: 41001, name: "python3" };
-  await d.sendNow(2, held.pending.id);
+  await d.sendNow(2, held(d));
   expect(d.writes).toEqual([]);
-  expect(d.result("pending-result", 2)).toMatchObject({ ok: false, code: "agent_not_ready" });
+  expect(d.result("pending-result", 2)).toMatchObject({ ok: false, code });
 });
 
 it("never pastes a queued agent-only message again once an approval refused its Enter after the paste", async () => {

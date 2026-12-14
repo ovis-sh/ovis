@@ -7,8 +7,7 @@ export type { PcLinks } from "./pc-links.ts";
  * The runtime's wire types (panes, tabs, workspaces, agents, the session snapshot)
  * are Ovis's own, in ./runtime-api.ts, and re-exported below. Legacy herdr's are
  * generated from its schema into apps/host/herdr/legacy/herdr-api.generated.ts and
- * held equal to them there, so a herdr upgrade that changes one shows up as a failing
- * check instead of types that quietly disagree with the server.
+ * checked against them there, apart from the optional selection nonce Ovis adds to agent sessions.
  *
  * HTTP responses and successful WebSocket handshakes carry X-Request-Id, a fresh
  * server UUID. A client's optional X-Request-Id (1-64 ASCII letters, digits, dot,
@@ -255,7 +254,10 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  *  POST   /api/relay/link                -> { url, window_id }; a pairing link without a code, for pairing by comparing
  *         digits (docs/relay.md); 409 relay_off while off
  *  POST   /api/relay/link/close          -> { ok: true }; ends the current window and declines its comparisons.
- *         With `x-ovis-window: <window_id>`, a stale close does nothing. From this PC only (403 through the relay).
+ *         `x-ovis-pairing-window: <window_id>` closes only that window. A stale ID does nothing.
+ *         `x-ovis-pairing-window: current` explicitly stops waiting. Both take precedence over the legacy
+ *         `x-ovis-window` ID, which the desktop app overwrites with its launch secret. With neither header,
+ *         the current window closes. From this PC only (403 through the relay).
  *         500 internal_error when the saved window could not be cleared (closed until a restart)
  *  POST   /api/relay/pairing             -> { ok: true }; JSON { id, decision: "approve" | "decline" } for a phone
  *         waiting with the same digits (`relay-pairings` on /api/machines/events); 400 invalid_relay_pairing,

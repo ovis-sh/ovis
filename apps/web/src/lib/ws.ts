@@ -3,22 +3,26 @@ import { receiptResumeId } from "./receiptResume.ts";
 import { ACCOUNT_OPENS_ALL_CAPABILITY } from "../../../../packages/protocol/account-devices-api.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
 import { TERMINAL_ZSTD } from "../../../../packages/protocol/terminal-zstd.ts";
-import { MACHINE_ACTIONS } from "../../../../packages/protocol/machines.ts";
 import type { WriteStamp } from "../../../../packages/protocol/input-ledger.ts";
 import type { LeaseClientFrame } from "../../../../packages/protocol/typing-lease.ts";
 import { reaches, type VouchedFeature } from "../../../../packages/protocol/hop-marks.ts";
 import { forwardersTo } from "./relay/otherPcs.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
-import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
+import { OvisChannel } from "../../../../packages/sdk/channel.ts";
+import { abandonNativeReads, getTransport, type Transport } from "./transport.ts";
 import { backoffDelay, type CarrierNotice, type ConnectionState } from "./connectionState.ts";
 import { defaultUrl, deviceLocal } from "./socketUrl.ts";
-import { dispatchFrame, type Link } from "./wsDispatch.ts";
+import { dispatchFrame, type Link, type TerminalFrame } from "./wsDispatch.ts";
 import * as wsInput from "./wsInput.ts";
 import { IDLE_CHECK_MS, IDLE_PROBE_MS, PROBE_OVERDUE_MS, PROBE_TIMEOUT_MAX_MS, PROBE_TIMEOUT_MS, SocketState, type Handler, type SocketPorts } from "./wsState.ts";
 import * as wsSubmit from "./wsSubmit.ts";
 
 export { backoffDelay, type CarrierNotice, type ConnectionState } from "./connectionState.ts";
 
+export interface SubmitSelection {
+  expectedTarget: string | undefined;
+  current: () => boolean;
+}
 export type SubmitDelivery = "immediate" | "queue" | "hold";
 export type SubmitResult = { ok: true; pending?: PendingMessage; unconfirmed?: true; replayed?: true; typedNow?: true; sendingAt?: string } | { ok: false; code: string; message: string; draft?: string; box?: string };
 
@@ -229,7 +233,7 @@ export class HerdrSocket {
     const target = new URL(this.url);
     target.searchParams.set("receipt_resume_id", receiptResumeId());
     this.watchRoute(page.carrierFor?.(target.href) ?? page);
-    const socket = page.openSocket(target.href);
+    const socket = new OvisChannel(page, target.href);
     const epoch = ++this.conn.connectionEpoch;
     const started = Date.now();
     this.conn.socket = socket;
@@ -244,7 +248,6 @@ export class HerdrSocket {
     this.conn.featuresKnown = false;
     this.conn.lifetime = null;
     this.conn.terminalHistory = false;
-    this.conn.machineEventsOffered = null;
     this.conn.featuresSeen = new Promise((resolve) => { this.conn.markFeatures = resolve; });
     this.clearConnectTimer();
     this.conn.connectTimer = window.setTimeout(() => {
@@ -257,7 +260,7 @@ export class HerdrSocket {
       this.closed(socket, 1006);
     }, Math.min(CONNECT_TIMEOUT_MAX_MS, CONNECT_TIMEOUT_MS * 2 ** this.conn.connectTimeouts));
 
-    socket.addEventListener("open", () => {
+    const opened = () => {
       if (this.conn.socket !== socket) return;
       this.clearConnectTimer();
       this.conn.connectTimeouts = 0;
@@ -289,16 +292,13 @@ export class HerdrSocket {
         delete state.pendingKeptFit;
         this.rawSend({ type: "attach", pane_id: paneId, cols: state.cols, rows: state.rows, flow_control: "ack", compress: TERMINAL_ZSTD, ...(state.windowsFit ? { windows_fit: true } : {}), receipt_resume_id: receiptResumeId(), ...(state.keepSize ? { keep_size: true } : {}) });
       }
-    });
+    };
 
-    const link: Link = { socket, epoch, earlyNoticeOffer: false, receivedSnapshot: false, pendingNotices: [] };
-    socket.addEventListener("message", (event) => dispatchFrame(this.conn, this.ports, link, event));
-
-    socket.addEventListener("close", (event) => {
-      this.trace.record("close", { code: event.code, pending: this.conn.submits.size, connection: epoch, socket_state: socket.readyState }, event.code !== 1000 && event.code !== 1001);
+    const closed = (code: number) => {
+      this.trace.record("close", { code, pending: this.conn.submits.size, connection: epoch, socket_state: socket.readyState }, code !== 1000 && code !== 1001);
       if (this.conn.endedEarly.has(socket)) {
         this.conn.endedEarly.delete(socket);
-        if (event.code === OUTPUT_STALLED_CLOSE_CODE && !this.conn.disposed) {
+        if (code === OUTPUT_STALLED_CLOSE_CODE && !this.conn.disposed) {
           if (this.conn.reconnectTimer !== null) window.clearTimeout(this.conn.reconnectTimer);
           this.conn.reconnectTimer = null;
           const replacement = this.conn.socket;
@@ -310,16 +310,27 @@ export class HerdrSocket {
         }
         return;
       }
-      this.closed(socket, event.code);
-    });
+      this.closed(socket, code);
+    };
 
-    socket.addEventListener("error", () => {
-      this.trace.record("socket_error", { connection: epoch, socket_state: socket.readyState }, true);
-      socket.close();
+    const link: Link = { socket, epoch, earlyNoticeOffer: false, receivedSnapshot: false, pendingNotices: [] };
+    socket.subscribe({
+      opened,
+      closed,
+      activity: () => {
+        this.trace.flush();
+        // Even malformed traffic postpones the idle probe. Only a matching pong ends a probe.
+        this.conn.lastFrameAt = Date.now();
+      },
+      frame: message => dispatchFrame(this.conn, this.ports, link, message),
+      error: () => {
+        this.trace.record("socket_error", { connection: epoch, socket_state: socket.readyState }, true);
+        socket.close();
+      },
     });
   }
 
-  private closed(socket: WebSocketLike, code: number): void {
+  private closed(socket: OvisChannel, code: number): void {
     if (this.conn.socket !== socket) return;
     this.endConnection();
     if (code === OUTPUT_STALLED_CLOSE_CODE) {
@@ -330,11 +341,11 @@ export class HerdrSocket {
   }
 
   private endConnection(): void {
-    this.conn.machineEventsOffered = null;
     if (this.conn.submits.size > 0) this.trace.record("submit_disconnect", { pending: this.conn.submits.size }, true);
     if (this.conn.openedAt !== null && Date.now() - this.conn.openedAt >= STABLE_CONNECTION_MS) this.conn.retries = 0;
     if (this.conn.openedAt !== null) this.conn.lostAt = Date.now();
     this.conn.openedAt = null;
+    this.conn.socket?.retire();
     this.conn.socket = null;
     this.clearConnectTimer();
     this.clearLiveness();
@@ -386,7 +397,7 @@ export class HerdrSocket {
     return this.conn.probeTimer !== null || this.conn.probePaused;
   }
 
-  private ping(socket: WebSocketLike, attempt: 1 | 2): void {
+  private ping(socket: OvisChannel, attempt: 1 | 2): void {
     const deadline = Math.min(PROBE_TIMEOUT_MAX_MS, PROBE_TIMEOUT_MS * 2 ** this.conn.probeDrops);
     const armedAt = Date.now();
     this.conn.probeTimer = window.setTimeout(() => {
@@ -459,7 +470,7 @@ export class HerdrSocket {
     this.conn.lossNoted = false;
   }
 
-  private async probeSettled(socket: WebSocketLike): Promise<boolean> {
+  private async probeSettled(socket: OvisChannel): Promise<boolean> {
     while (this.probing && this.conn.socket === socket) await this.conn.probeDone;
     return this.connected && this.conn.socket === socket;
   }
@@ -469,7 +480,7 @@ export class HerdrSocket {
    * half-open socket may not deliver for minutes: its submits settle, the disconnect handlers run,
    * and a new socket connects now and replays the role and attaches.
    */
-  private drop(socket: WebSocketLike): void {
+  private drop(socket: OvisChannel): void {
     const transport = this.carrier;
     // a transport that resumes is asked first and the stream is kept: a dead carrier is resumed under it, and the
     // probe's pong comes after the resume (DESIGN 2.5, drop)
@@ -481,7 +492,7 @@ export class HerdrSocket {
     this.dropNow(socket);
   }
 
-  private dropNow(socket: WebSocketLike): void {
+  private dropNow(socket: OvisChannel): void {
     this.trace.record("probe_drop", { pending: this.conn.submits.size }, true);
     this.conn.probeDrops += 1;
     this.conn.pathLost = true;
@@ -498,7 +509,7 @@ export class HerdrSocket {
     this.connect();
   }
 
-  private watchIdle(socket: WebSocketLike): void {
+  private watchIdle(socket: OvisChannel): void {
     if (this.conn.idleTimer !== null) window.clearInterval(this.conn.idleTimer);
     this.conn.idleTimer = window.setInterval(() => {
       if (this.conn.socket !== socket) return;
@@ -626,7 +637,7 @@ export class HerdrSocket {
   }
 
   private rawSend(message: ClientMessage): void {
-    this.conn.socket?.send(JSON.stringify(message));
+    if (!this.conn.socket?.send(message)) return;
     // counted as the frame leaves, not when an async send settles (inputCount)
     if (INPUT_FRAMES.has(message.type) && "pane_id" in message) {
       this.inputsSent.set(message.pane_id, this.inputCount(message.pane_id) + 1);
@@ -634,7 +645,9 @@ export class HerdrSocket {
     }
   }
 
-  private sendRole(): void { this.conn.hostMode = this.conn.mode; this.rawSend({ type: "role", mode: this.conn.mode }); }
+  private sendRole(): void {
+    if (this.conn.socket?.setRole(this.conn.mode)) this.conn.hostMode = this.conn.mode;
+  }
 
   private send(message: ClientMessage): void {
     if (this.connected) this.rawSend(message);
@@ -647,13 +660,13 @@ export class HerdrSocket {
   }
 
   /** Transport capability only; it grants no input authority or herdr lifetime trust. */
-  get machineEventsAvailable(): boolean | null { return this.conn.machineEventsOffered; }
+  get machineEventsAvailable(): boolean | null { return this.conn.socket?.machineEventsAvailable ?? null; }
 
   /** the PC tells the roster's revision in its place, for the client to read (machine-events-notify) */
-  get machineEventsNotify(): boolean { return this.conn.machineEventsNotifyOffered; }
+  get machineEventsNotify(): boolean { return this.conn.socket?.machineEventsNotify ?? false; }
 
   setMachineEvents(enabled: boolean, notify = false): void {
-    if (this.conn.machineEventsOffered) this.send({ type: "machine-events", enabled, compact_agents: true, actions: MACHINE_ACTIONS, ...(notify ? { notify: true } : {}) });
+    this.conn.socket?.setMachineEvents(enabled, notify);
   }
 
   on(handler: Handler): () => void {
@@ -720,7 +733,7 @@ export class HerdrSocket {
   }
 
   /** Capture connection AND subscription before xterm's asynchronous write. Never queue ACKs. */
-  outputAcknowledgement(message: Extract<ServerMessage, { type: "pty-data" }>): (() => void) | undefined {
+  outputAcknowledgement(message: TerminalFrame): (() => void) | undefined {
     const flow = message.flow;
     if (!flow) return undefined;
     const connection = this.conn.socket;
@@ -984,7 +997,7 @@ export class HerdrSocket {
    * `clearDraft`: an immediate send over the draft an input_draft refusal named (ClientMessage `clear_draft`)
    * `sendAnyway`: an immediate send after a refusal that showed the box (ClientMessage `send_anyway`)
    * `holdOnly`: a hold that must never go on its own (the composer's Alt+Enter): refused, not queued, where the bridge cannot hold */
-  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void): Promise<SubmitResult> | null { return wsSubmit.submit(this.conn, this.ports, paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey, onSent); }
+  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection): Promise<SubmitResult> | null { return wsSubmit.submit(this.conn, this.ports, paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey, onSent, selection); }
 
   /** Explicitly steer or discard one server-owned pending item. Never queued or replayed. */
   pendingAction(paneId: string, pendingId: string, action: "steer" | "discard", generation?: number, withdrawalOnly = false, onSent?: () => void): Promise<SubmitResult> | null { return wsSubmit.pendingAction(this.conn, this.ports, paneId, pendingId, action, generation, withdrawalOnly, onSent); }
@@ -1051,7 +1064,7 @@ export class HerdrSocket {
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onWake);
       this.conn.wakeListening = false;
     }
-    this.conn.socket?.close();
+    this.conn.socket?.dispose();
     this.conn.socket = null;
     wsSubmit.settleSubmits(this.conn, wsSubmit.DISCONNECTED);
     this.conn.handlers.clear();

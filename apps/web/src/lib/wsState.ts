@@ -3,7 +3,8 @@ import type { WriteStamp } from "../../../../packages/protocol/input-ledger.ts";
 import type { HopMarks } from "../../../../packages/protocol/hop-marks.ts";
 import type { CarrierNotice, ConnectionState } from "./connectionState.ts";
 import type { ConnectionTrace } from "./connectionTrace.ts";
-import type { Transport, WebSocketLike } from "./transport.ts";
+import type { Transport } from "./transport.ts";
+import type { OvisChannel } from "../../../../packages/sdk/channel.ts";
 import type { SubmitResult } from "./ws.ts";
 
 /**
@@ -42,7 +43,7 @@ export interface AttachState {
  * its ports, to the parts that read and write it (wsDispatch.ts, wsSubmit.ts, wsInput.ts). Nothing else keeps a copy.
  */
 export class SocketState {
-  socket: WebSocketLike | null = null;
+  socket: OvisChannel | null = null;
   readonly handlers = new Set<Handler>();
   readonly disconnectHandlers = new Set<() => void>();
   readonly carrierHandlers = new Set<(notice: CarrierNotice) => void>();
@@ -54,14 +55,12 @@ export class SocketState {
   accountOpensAllSaid: boolean | null = null;
   /** `terminal-history` from this connection's latest features frame (trusted or not) or snapshot: it says how to draw, not what to send */
   terminalHistory = false;
-  machineEventsOffered: boolean | null = null;
-  machineEventsNotifyOffered = false;
   readonly outputSeen = new Set<string>();
   /**
    * per pane, its output stream (`flow.stream_id`) on this connection: the offset it reached, its zstd decoder once
    * compressed output began, and whether the page let the pane go (that stream's late output has nowhere to go)
    */
-  readonly zstdStreams = new Map<string, { stream: string; offset: number; next?: (base64: string, bytes: number) => string; retired?: true }>();
+  readonly zstdStreams = new Map<string, { stream: string; offset: number; next?: (base64: string, bytes: number) => Uint8Array; retired?: true }>();
   readonly inputReady = new Set<string>();
   readonly leaseChanges = new Map<string, number>();
   roleChanges = 0;
@@ -107,7 +106,7 @@ export class SocketState {
   connectTimer: number | null = null;
   connectTimeouts = 0;
   routeWatch: { readonly transport: Transport; readonly stop: () => void } | null = null;
-  endedEarly = new WeakSet<WebSocketLike>();
+  endedEarly = new WeakSet<OvisChannel>();
   disposed = false;
   wakeListening = false;
   connectionState: ConnectionState = "idle";
@@ -176,7 +175,7 @@ export interface SocketPorts {
   accountOpensAll(): boolean;
   endProbe(answered?: boolean): void;
   probe(): void;
-  probeSettled(socket: WebSocketLike): Promise<boolean>;
+  probeSettled(socket: OvisChannel): Promise<boolean>;
   attach(paneId: string, cols: number, rows: number, keepSize?: boolean, windowsFit?: boolean): void;
   takesKey(paneId: string, typedAt?: number): boolean;
   canQueueMessages(): boolean;
