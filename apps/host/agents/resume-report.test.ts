@@ -201,11 +201,25 @@ describe("agentResume", () => {
     }
   });
 
-  it("withholds the resume where its settings file is gone, without which agy 1.5.30 would not start", async () => {
+  it("withholds the resume where its settings are no file of their own now, without which agy 1.5.30 would not start", async () => {
     expect(agyResumeArgv(["agy", "--settings", "/gone/agy.json", "--mode", "plan"], AGY, (path) => !path.startsWith("/gone/"))).toBeNull();
     expect(agyResumeArgv(["agy", "--settings=/gone/agy.json"], AGY, (path) => !path.startsWith("/gone/"))).toBeNull();
     const gone = terminal("t9", 90, { pid: 91, argv: ["agy", "--settings", "/nonexistent-ovis-6702/agy.json"] }) as FrontedTerminal;
     expect(await agentResume(gone, null, read)).toBe("unknown");
+    // `--settings <(...)`: a descriptor of the process's own, which this server may hold a file of its own at
+    for (const path of ["/dev/fd/63", "/proc/self/fd/4", "/proc/4242/fd/4", "/dev/stdin"]) {
+      expect(agyResumeArgv(["agy", "--settings", path], AGY, () => true), path).toBeNull();
+      expect(agyResumeArgv(["agy", `--settings=${path}`], AGY, () => true), path).toBeNull();
+    }
+    // a regular file only, through any links
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "ovis-agy-settings-")));
+    try {
+      writeFileSync(join(dir, "agy.json"), "{}");
+      expect(agyResumeArgv(["agy", "--settings", join(dir, "agy.json")], AGY)).toEqual(["agy", "--settings", join(dir, "agy.json"), "--conversation", AGY]);
+      expect(agyResumeArgv(["agy", "--settings", dir], AGY)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("reopens only a conversation kept in this user's own store, the one the agy it starts opens", async () => {

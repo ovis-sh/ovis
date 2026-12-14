@@ -13,7 +13,7 @@
  * like any other. A conversation two terminals show is reported for neither, so it never comes back twice.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, openSync, realpathSync, writeSync } from "node:fs";
+import { closeSync, constants, openSync, realpathSync, statSync, writeSync } from "node:fs";
 import { readlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -107,7 +107,8 @@ const readers: ConversationReaders = {
  * `kept`: how it runs, the same again; a value only where it means the same wherever and whenever it is read (a known
  * mode or effort, a name, an absolute path). Anything else withholds the resume, and the terminal comes back as a shell
  * rather than as an Agy that runs differently: a remote agent, a remote control, a new project, print-mode options,
- * inline settings (the report would hold them whole), a settings file gone since (agy would not start without it),
+ * inline settings (the report would hold them whole), settings that are no file of their own now (one gone since, or a
+ * descriptor of that process's own such as `--settings <(...)`'s /dev/fd/63: agy would not start without them),
  * permissions skipped (`--dangerously-skip-permissions`: an Agy hc starts with no one there would approve every tool by
  * itself; Codex's `--yolo` withholds its resume alike), an option not listed, a word that is no option.
  */
@@ -124,8 +125,17 @@ const AGY_KEPT_VALUES: Readonly<Record<string, (value: string) => boolean>> = {
   project: named,
   "add-dir": isAbsolute,
   "log-file": isAbsolute,
-  settings: isAbsolute,
+  // /dev and /proc name what the process itself holds (/dev/fd/N, /proc/self/fd/N, /dev/stdin): nothing another reads
+  settings: (value) => isAbsolute(value) && !/^\/(?:dev|proc)\//.test(value),
 };
+/** A settings file agy can read now: a regular file, through any links. */
+function regularFile(path: string): boolean {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    return false;
+  }
+}
 /** A boolean set with `=`, as Go's flag package reads it (strconv.ParseBool): written back as `true` or `false`. */
 const GO_BOOL: ReadonlyMap<string, boolean> = new Map([
   ...["1", "t", "T", "TRUE", "true", "True"].map((word) => [word, true] as const),
@@ -138,7 +148,7 @@ const AGY_CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
  * conversation it shows with `--conversation <id>` and the options it ran with that can be carried (AGY_KEPT_*); null
  * for a one-shot run, and where an option cannot be carried as it was.
  */
-export function agyResumeArgv(argv: readonly string[], conversation: string, exists: (path: string) => boolean = existsSync): string[] | null {
+export function agyResumeArgv(argv: readonly string[], conversation: string, isFile: (path: string) => boolean = regularFile): string[] | null {
   const [program, ...args] = argv;
   if (program === undefined || !AGY_CONVERSATION.test(conversation)) return null;
   const kept: string[] = [];
@@ -164,7 +174,7 @@ export function agyResumeArgv(argv: readonly string[], conversation: string, exi
     // option with it, such as `-i '' --sandbox` read as `-i --sandbox`
     if (value === undefined || (inline === undefined && value.startsWith("-"))) return null;
     if (keep === null) continue;
-    if (!keep(value) || (name === "settings" && !exists(value))) return null;
+    if (!keep(value) || (name === "settings" && !isFile(value))) return null;
     kept.push(`--${name}`, value);
   }
   return [program, ...kept, "--conversation", conversation];
