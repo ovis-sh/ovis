@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 
 import { ApiError } from "@ovis/sdk/host";
 import { openPage, type Page } from "../../lib/page.fixture.ts";
@@ -320,5 +322,133 @@ describe("UiDialog", () => {
     expect(closed).toBe(0);
 
     await act(async () => { resolveConfirm(); });
+  });
+
+  it("only dismisses on outside-press when clicking its own Dialog.Viewport scrim, never sibling overlays", async () => {
+    let closes = 0;
+    const paletteScrim = document.body.appendChild(document.createElement("div"));
+    paletteScrim.className = "palette-scrim";
+    const paletteButton = paletteScrim.appendChild(document.createElement("button"));
+    paletteButton.type = "button";
+    paletteButton.textContent = "Filter";
+
+    const pressOutside = async (target: HTMLElement, allEvents = false) => {
+      await act(async () => {
+        target.dispatchEvent(new page.window.PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true, cancelable: true }) as unknown as Event);
+        if (allEvents) {
+          target.dispatchEvent(new page.window.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }) as unknown as Event);
+          target.dispatchEvent(new page.window.MouseEvent("click", { button: 0, bubbles: true, cancelable: true }) as unknown as Event);
+        }
+      });
+    };
+
+    try {
+      await page.render(
+        <UiDialog open onClose={() => { closes += 1; }}>
+          <UiDialogBody><button type="button">Inside</button></UiDialogBody>
+        </UiDialog>,
+      );
+
+      // Clicking a sibling overlay button or sibling scrim must NOT dismiss the underlying dialog
+      await pressOutside(paletteButton, true);
+      await pressOutside(paletteScrim, true);
+      expect(closes).toBe(0);
+
+      // Clicking the dialog's own Dialog.Viewport scrim DOES dismiss it
+      const scrim = document.querySelector<HTMLElement>(".modal-scrim")!;
+      await pressOutside(scrim);
+      expect(closes).toBe(1);
+
+      // Guarded while busy or paused
+      await page.render(
+        <UiDialog open busy onClose={() => { closes += 1; }}>
+          <UiDialogBody><button type="button">Inside</button></UiDialogBody>
+        </UiDialog>,
+      );
+      await pressOutside(document.querySelector<HTMLElement>(".modal-scrim")!, true);
+      expect(closes).toBe(1);
+
+      await page.render(
+        <UiDialog open paused onClose={() => { closes += 1; }}>
+          <UiDialogBody><button type="button">Inside</button></UiDialogBody>
+        </UiDialog>,
+      );
+      await pressOutside(document.querySelector<HTMLElement>(".modal-scrim")!, true);
+      expect(closes).toBe(1);
+    } finally {
+      paletteScrim.remove();
+    }
+  });
+
+  it("acquires initialFocus synchronously on mount before microtask/rAF, falls back to surface when disabled, and restores opener on close", async () => {
+    const opener = document.body.appendChild(document.createElement("button"));
+    opener.type = "button";
+    opener.textContent = "Open";
+    opener.focus();
+    expect(document.activeElement).toBe(opener);
+
+    const rafSpy = spyOn(page.window, "requestAnimationFrame").mockImplementation(
+      (() => 1) as unknown as typeof page.window.requestAnimationFrame,
+    );
+
+    const mountPoint = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(mountPoint);
+
+    function Harness({ open, disabled, skipFinal }: { open: boolean; disabled?: boolean; skipFinal?: boolean }) {
+      const targetRef = useRef<HTMLButtonElement>(null);
+      return (
+        <UiDialog
+          open={open}
+          onClose={() => {}}
+          initialFocus={targetRef}
+          finalFocus={skipFinal ? () => false : undefined}
+        >
+          <UiDialogBody>
+            <button ref={targetRef} type="button" data-id="target" disabled={disabled}>Target</button>
+            <button type="button" data-id="other">Other</button>
+          </UiDialogBody>
+        </UiDialog>
+      );
+    }
+
+    try {
+      // 1. Synchronous mount with enabled initialFocus target (before any microtask or rAF runs)
+      await act(async () => {
+        flushSync(() => { root.render(<Harness open />); });
+        const target = document.querySelector<HTMLButtonElement>('[data-id="target"]')!;
+        const popup = document.querySelector<HTMLElement>(".modal")!;
+        expect(popup.contains(document.activeElement)).toBe(true);
+        expect(document.activeElement === target).toBe(true);
+      });
+
+      // Closing restores focus back to the opener captured before synchronous initialFocus
+      await act(async () => { root.render(<Harness open={false} />); });
+      await act(async () => { await Promise.resolve(); });
+      expect(document.activeElement === opener).toBe(true);
+
+      // 2. Synchronous mount when initialFocus points to a disabled button falls back to the dialog surface
+      opener.focus();
+      await act(async () => {
+        flushSync(() => { root.render(<Harness open disabled />); });
+        const fallbackPopup = document.querySelector<HTMLElement>(".modal")!;
+        expect(fallbackPopup.contains(document.activeElement)).toBe(true);
+        expect(document.activeElement === fallbackPopup).toBe(true);
+      });
+
+      // Closing with finalFocus={() => false} leaves focus restoration suppressed
+      const elsewhere = document.body.appendChild(document.createElement("button"));
+      await act(async () => {
+        elsewhere.focus();
+        root.render(<Harness open={false} disabled skipFinal />);
+      });
+      await act(async () => { await Promise.resolve(); });
+      expect(document.activeElement === elsewhere).toBe(true);
+      elsewhere.remove();
+    } finally {
+      await act(async () => { root.unmount(); });
+      mountPoint.remove();
+      opener.remove();
+      rafSpy.mockRestore();
+    }
   });
 });

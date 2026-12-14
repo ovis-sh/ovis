@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   type ComponentPropsWithRef,
   type CSSProperties,
@@ -42,6 +43,17 @@ function reachable(node: HTMLElement): boolean {
 
 function dialogStops(surface: HTMLElement): HTMLElement[] {
   return [...surface.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(reachable);
+}
+
+function isDisabledOrInert(node: HTMLElement): boolean {
+  if (!node.isConnected) return true;
+  if (node.hasAttribute("disabled") || (node as { disabled?: boolean }).disabled === true) return true;
+  if (node.closest("[inert], fieldset[disabled]") !== null) return true;
+  return false;
+}
+
+function isFocusableTarget(node: HTMLElement): boolean {
+  return !isDisabledOrInert(node) && node.getAttribute("aria-hidden") !== "true";
 }
 
 function isImeEscape(event: Event): boolean {
@@ -89,13 +101,146 @@ export function UiDialog({
   ...popupProps
 }: UiDialogProps) {
   const surface = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const focusStateRef = useRef({ open, paused, initialFocus });
+  focusStateRef.current = { open, paused, initialFocus };
+  const finalFocusRef = useRef(finalFocus);
+  finalFocusRef.current = finalFocus;
+
+  const captureOpener = useCallback((node: HTMLElement | null): void => {
+    if (openerRef.current !== null) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body && (!node || !node.contains(active))) {
+      openerRef.current = active;
+    }
+  }, []);
+
+  const restoreOpener = useCallback((): void => {
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (focusStateRef.current.paused || nativeModalOver(surface.current)) return;
+    const requested = finalFocusRef.current;
+    let target: HTMLElement | null = null;
+    let explicit = false;
+    if (requested === false) {
+      return;
+    } else if (typeof requested === "function") {
+      const resolved = requested("");
+      if (resolved === false || resolved === undefined) return;
+      if (resolved instanceof HTMLElement) {
+        target = resolved;
+        explicit = true;
+      } else {
+        target = opener;
+      }
+    } else if (requested !== undefined && requested !== true && "current" in requested) {
+      if (requested.current instanceof HTMLElement) {
+        target = requested.current;
+        explicit = true;
+      } else {
+        target = opener;
+      }
+    } else {
+      target = opener;
+    }
+    // Background elements still carry Base UI's `aria-hidden="true"` until passive effect cleanup runs.
+    if (!target || isDisabledOrInert(target)) return;
+    const active = document.activeElement;
+    if (
+      !explicit &&
+      active !== null &&
+      active.isConnected &&
+      active !== document.body &&
+      active !== target &&
+      !(surface.current && surface.current.contains(active))
+    ) {
+      return;
+    }
+    target.focus({ preventScroll: true });
+    if (document.activeElement !== target) {
+      queueMicrotask(() => {
+        const current = document.activeElement;
+        if (!isDisabledOrInert(target) && (current === null || !current.isConnected || current === document.body)) {
+          target.focus({ preventScroll: true });
+        }
+      });
+    }
+  }, []);
+
+  const focusDialog = useCallback((node: HTMLDivElement): void => {
+    const { open: isOpen, paused: isPaused, initialFocus: wanted } = focusStateRef.current;
+    if (!isOpen || isPaused || nativeModalOver(node)) return;
+    captureOpener(node);
+    if (wanted === false) return;
+    if (node.contains(document.activeElement)) return;
+
+    let target: HTMLElement | null = null;
+    if (typeof wanted === "function") {
+      const resolved = wanted("");
+      if (resolved === false) return;
+      if (resolved === true) {
+        target = dialogStops(node)[0] ?? null;
+      } else if (resolved instanceof HTMLElement) {
+        target = resolved;
+      }
+    } else if (wanted === undefined || wanted === true) {
+      target = dialogStops(node)[0] ?? null;
+    } else if ("current" in wanted) {
+      target = wanted.current;
+    }
+
+    if (target && isFocusableTarget(target)) {
+      target.focus({ preventScroll: true });
+    }
+    if (!node.contains(document.activeElement)) {
+      node.focus({ preventScroll: true });
+    }
+  }, [captureOpener]);
+
   const setSurface = useCallback(
     (node: HTMLDivElement | null) => {
+      const attached = node !== null && node !== surface.current;
       surface.current = node;
       assignRef(surfaceRef, node);
+      if (attached) focusDialog(node);
     },
-    [surfaceRef],
+    [surfaceRef, focusDialog],
   );
+
+  // Restore focus in the layout phase (after React's commitMutationEffects / resetAfterCommit) when
+  // `open` flips false while staying mounted, so React DOM does not restore selection back into the
+  // still-mounted popup during exit transitions.
+  useLayoutEffect(() => {
+    if (open) {
+      wasOpenRef.current = true;
+      captureOpener(surface.current);
+      return;
+    }
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      restoreOpener();
+    }
+  }, [open, captureOpener, restoreOpener]);
+
+  // Also restore focus when an open dialog unmounts directly (its popup is already detached).
+  useLayoutEffect(
+    () => () => {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        restoreOpener();
+      }
+    },
+    [restoreOpener],
+  );
+
+  // Own focus synchronously on open/unpause before first paint or MutationObserver delivery;
+  // Base UI schedules its own initialFocus via microtask/rAF.
+  useLayoutEffect(() => {
+    if (!open || paused || !surface.current) return;
+    focusDialog(surface.current);
+  }, [open, paused, focusDialog]);
 
   useSheetSwipe(surface, open && !busy && !paused ? onClose : null);
   usePhoneSheetBack(() => (busy || paused ? false : (onClose(), undefined)), open && manageBack);
@@ -150,6 +295,16 @@ export function UiDialog({
           details.cancel();
           return;
         }
+        if (details.reason === "outside-press") {
+          if (
+            scrimRef.current === null ||
+            details.event?.target !== scrimRef.current ||
+            focusInOtherModal(surface.current)
+          ) {
+            details.cancel();
+            return;
+          }
+        }
         if (details.reason === "escape-key") {
           if (isImeEscape(details.event) || focusInOtherModal(surface.current)) {
             details.cancel();
@@ -163,6 +318,7 @@ export function UiDialog({
       <Dialog.Portal>
         <Dialog.Viewport
           {...scrimProps}
+          ref={scrimRef}
           style={zStyle}
           className={cn(
             "modal-scrim fixed inset-0 flex items-center justify-center bg-scrim max-[640px]:items-end max-[640px]:p-0",
@@ -177,7 +333,7 @@ export function UiDialog({
             role={role}
             aria-modal="true"
             initialFocus={paused ? false : initialFocus}
-            finalFocus={paused ? false : finalFocus}
+            finalFocus={false}
             className={cn(
               "modal flex flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-menu max-[640px]:rounded-b-none",
               className,
