@@ -237,11 +237,15 @@ export function beforeCodexTip(lines: readonly string[], end: number): number {
   return end;
 }
 
+/** With the hook rows kept too: removing a quoted hook row right above the tip takes the tip with it. */
 export function hasCodexTip(screen: string): boolean {
   if (!screen.includes("  └ Tip: ")) return false;
-  const lines = footedView(screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v")))).split("\n").map((line) => line.replace(/\r$/, ""));
-  const footer = idleTurnFooter(lines);
-  return footer !== null && beforeCodexTip(lines, footer - 1) < footer - 1;
+  const view = screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v")));
+  return [footedView(view), footedView(view, { keepHooks: true })].some((shown) => {
+    const lines = shown.split("\n").map((line) => line.replace(/\r$/, ""));
+    const footer = idleTurnFooter(lines);
+    return footer !== null && beforeCodexTip(lines, footer - 1) < footer - 1;
+  });
 }
 
 /**

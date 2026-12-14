@@ -716,6 +716,8 @@ async function claimedByOtherPanes(paneId: string, cwd: string, threads: string[
     try {
       const theirsNow = boundRollouts.get(pane.pane_id)?.path;
       const screen = await paneRead({ paneId: pane.pane_id, source: "recent", lines: 400, stripAnsi: true });
+      // A reply above a tip may be another folder's conversation that quotes it, and none of those is weighed here
+      if (hasCodexTip(screen.text)) continue;
       const possible = [...new Map([...candidates, ...known, ...(theirsNow && !threads.includes(theirsNow) && !own.includes(theirsNow) ? tail(theirsNow) : [])]
         .map((candidate) => [candidate.path, candidate])).values()];
       const shown = matchCodexTranscript(screen.text, possible);
@@ -1100,20 +1102,23 @@ async function lastTurnConversation(paneId: string, processes: string, screen: s
       const whole = (path: string): boolean => wholeReads.get(path) ?? (wholeReads.set(path, readWhole(path)), wholeReads.get(path)!);
       const others = store.beside.map((path) => historyTailWithLead(path, 1024 * 1024, home));
       const every = [...candidates, ...store.beside.map((path, at) => ({ path, text: others[at]!.text }))].map(withCutPrompt);
-      if (hasCodexTip(view)) {
-        // A reply can quote a hook. Removing it can join two fragments into another conversation's complete answer.
-        // Kept, its row reads as a queued prompt that cuts the answer there: the match must have ended on all of it.
-        const shown = footedView(screen, { keepHooks: true });
-        const begun = every.filter((candidate) => !onlyStarted(candidate));
-        const complete = matchCodexTranscript(shown, begun);
-        if (complete !== null && endedOnFooted(shown, begun.find((candidate) => candidate.path === complete)!)) return complete;
+      const tipped = hasCodexTip(screen);
+      // A reply can quote a hook. Removing it can join two fragments into another conversation's complete answer.
+      const kept = footedView(screen, { keepHooks: true });
+      const begun = every.filter((candidate) => !onlyStarted(candidate));
+      // Above a tip, a match stands only while no other conversation ended on all of the reply as kept
+      const unrivalled = (found: string | null) => found !== null && tipped && begun.some((candidate) => candidate.path !== found && endedOnFooted(kept, candidate)) ? null : found;
+      if (tipped) {
+        // Kept, a hook row reads as a queued prompt that cuts the answer there: the match must have ended on all of it.
+        const complete = matchCodexTranscript(kept, begun);
+        if (complete !== null && endedOnFooted(kept, begun.find((candidate) => candidate.path === complete)!)) return unrivalled(complete);
       }
       const short = footedShortTranscript(screen, every, owners, whole);
-      if (short !== null) return short;
+      if (short !== null) return unrivalled(short);
       const leads = () => [...candidates.flatMap((candidate) => whole(candidate.path) ? [] : [{ path: candidate.path, text: historyTailWithLead(candidate.path, 1024 * 1024, home).lead }]),
         ...store.beside.map((path, at) => ({ path, text: others[at]!.lead }))].filter((lead) => lead.text !== "");
       const tail = footedTailTranscript(screen, every, owners, whole, leads);
-      return tail !== null && every.some((candidate) => candidate.path !== tail && Object.keys(record(rolloutHeader(candidate.path)?.history_base)).length > 0 && !chainComplete(candidate.path, home)) ? null : tail;
+      return unrivalled(tail !== null && every.some((candidate) => candidate.path !== tail && Object.keys(record(rolloutHeader(candidate.path)?.history_base)).length > 0 && !chainComplete(candidate.path, home)) ? null : tail);
     });
     if (found === null || (loadedOnly && !store.loaded.has(found))) return null;
     if (!owners.has(found) && (!store.loaded.has(found) || await loadedConversation(screen, candidates.map(({ path }) => path), home) !== found)) return null;
