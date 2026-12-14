@@ -156,6 +156,7 @@ function SettingsCrash({ onClose, overPreview }: { onClose: () => void; overPrev
   const t = useT();
   useEffect(() => { recordSettings([{ page: null, keyBar: false }]); }, []);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [mounted, setMounted] = useState(false);
   const surface = useFocusTrap<HTMLDivElement>(true, { initialFocus: closeRef, paused: !mounted });
   const setSurface = useCallback((node: HTMLDivElement | null) => {
@@ -165,6 +166,7 @@ function SettingsCrash({ onClose, overPreview }: { onClose: () => void; overPrev
   const setPortal = useKeepPortalTabStops();
   useSheetSwipe(surface, onClose);
   return (
+    <div ref={setHost} className="contents">
     <Dialog.Root
       open
       modal={false}
@@ -183,7 +185,7 @@ function SettingsCrash({ onClose, overPreview }: { onClose: () => void; overPrev
         onClose();
       }}
     >
-      <Dialog.Portal ref={setPortal}>
+      <Dialog.Portal container={host} ref={setPortal}>
         <Dialog.Viewport
           className={cn(
             "modal-scrim fixed inset-0 flex items-center justify-center bg-scrim [@media(max-width:640px)]:items-end [@media(max-width:640px)]:p-0",
@@ -206,6 +208,7 @@ function SettingsCrash({ onClose, overPreview }: { onClose: () => void; overPrev
         </Dialog.Viewport>
       </Dialog.Portal>
     </Dialog.Root>
+    </div>
   );
 }
 
@@ -391,6 +394,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
   const tabsRef = useRef<HTMLDivElement>(null);
   const settingsBodyRef = useRef<HTMLDivElement>(null);
   const settingsScrollRef = useRef(0);
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [mounted, setMounted] = useState(false);
   const surface = useFocusTrap<HTMLElement>(true, { initialFocus: backRef, paused: !mounted });
   const setSurface = useCallback((node: HTMLElement | null) => {
@@ -476,6 +480,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
   const focusable = page ?? pages[0]!.id;
 
   return (
+    <div ref={setHost} className="contents">
     <Dialog.Root
       open
       modal={false}
@@ -510,7 +515,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
         onClose();
       }}
     >
-      <Dialog.Portal ref={setPortal}>
+      <Dialog.Portal container={host} ref={setPortal}>
         <Dialog.Viewport
           className={cn(
             "modal-scrim fixed inset-0 flex items-center justify-center bg-scrim [@media(max-width:640px)]:items-end [@media(max-width:640px)]:p-0",
@@ -646,5 +651,6 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
         </Dialog.Viewport>
       </Dialog.Portal>
     </Dialog.Root>
+    </div>
   );
 }

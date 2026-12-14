@@ -483,7 +483,7 @@ export function Segmented<T extends string>({ label, value, options, onChange, d
 }
 
 export const SETTINGS_CHIP_CLASS =
-  "settings-chip inline-flex items-center gap-1 min-h-[calc(var(--control-h)-var(--space-1))] pointer-coarse:min-h-[var(--touch-target)] px-3 border border-border contrast-more:border-border-contrast rounded-pill bg-input text-text-dim [font:inherit] text-sm cursor-pointer aria-pressed:border-accent aria-pressed:bg-accent-tint aria-pressed:text-text-strong aria-pressed:font-[var(--fw-selected)] aria-pressed:contrast-more:shadow-[inset_0_0_0_var(--hairline)_var(--text)] [&_svg]:flex-none [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)]";
+  "settings-chip inline-flex items-center gap-1 min-h-[calc(var(--control-h)-var(--space-1))] pointer-coarse:min-h-[var(--touch-target)] px-3 border border-border contrast-more:border-border-contrast rounded-pill bg-input text-text-dim text-sm cursor-pointer aria-pressed:border-accent aria-pressed:bg-accent-tint aria-pressed:text-text-strong aria-pressed:font-[var(--fw-selected)] aria-pressed:contrast-more:shadow-[inset_0_0_0_var(--hairline)_var(--text)] [&_svg]:flex-none [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)]";
 
 export function ChipToggles({ label, chips, disabled }: { label: string; disabled?: boolean; chips: readonly { label: string; title?: string; icon?: LucideIcon; on: boolean; onChange: (on: boolean) => void }[] }) {
   const sentence = useContext(SettingsRowSentence);

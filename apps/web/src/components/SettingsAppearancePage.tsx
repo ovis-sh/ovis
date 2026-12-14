@@ -244,7 +244,7 @@ function ThemePicker() {
       </SettingsRow>
       <div className="settings-item theme-strip border-t-0 pt-0">
         <div className="theme-strip-frame relative min-w-0">
-          <div ref={strip} className="theme-cards flex items-start gap-3 py-1 px-[var(--space-half)] -my-1 -mx-[var(--space-half)] overflow-x-auto [scroll-padding-inline:var(--space-half)] snap-x snap-proximity [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="radiogroup" aria-label={label} onScroll={measure} onKeyDown={step}>
+          <div ref={strip} className="theme-cards flex items-start gap-3 py-1 px-[var(--space-half)] -my-1 -mx-[var(--space-half)] overflow-x-auto [scroll-padding-inline:var(--space-half)] [@media(hover:hover)]:[scroll-padding-inline:calc(var(--space-5)+var(--space-half))] snap-x snap-proximity [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="radiogroup" aria-label={label} onScroll={measure} onKeyDown={step}>
             {custom.themes.map(importedCard)}
             {custom.themes.length > 0 && <span className="theme-cards-rule flex-none self-stretch w-[var(--hairline)] mt-[var(--space-1-5)] mb-5 bg-border-strong" aria-hidden="true" />}
             {own.map(card)}

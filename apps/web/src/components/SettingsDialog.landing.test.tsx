@@ -394,6 +394,8 @@ describe("settings search landing and copy (#3459)", () => {
       await act(async () => { opener.click(); });
       const dialog = document.querySelector<HTMLElement>(".settings-dialog")!;
       expect(dialog).not.toBeNull();
+      // Portal stays inside SettingsDialog's mount container (in DOM order, below later sibling modals like FilesDialog)
+      expect(page.container.contains(dialog)).toBe(true);
       expect(document.activeElement).not.toBe(opener);
       expect(dialog.contains(document.activeElement)).toBe(true);
 
