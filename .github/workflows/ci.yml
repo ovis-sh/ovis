@@ -516,19 +516,28 @@ jobs:
             printf '%s %s %s\n' "$status" "$((SECONDS - started))" "$file" >"$logs/$idx.meta"
           }
           idx=0
-          active=0
+          worker_pids=()
           for file in "${herdr_files[@]}"; do
             run_one "$idx" herdr "$file" &
             idx=$((idx + 1))
           done
           for file in "${files[@]}"; do
-            while [ "$active" -ge "$HC_LIVE_WORKERS" ]; do
-              wait -n || true
-              active=$((active - 1))
+            while [ "${#worker_pids[@]}" -ge "$HC_LIVE_WORKERS" ]; do
+              done_pid=""
+              wait -n -p done_pid "${worker_pids[@]}" || true
+              next_pids=()
+              for pid in "${worker_pids[@]}"; do
+                if [ -n "$done_pid" ]; then
+                  [ "$pid" = "$done_pid" ] || next_pids+=("$pid")
+                elif kill -0 "$pid" 2>/dev/null; then
+                  next_pids+=("$pid")
+                fi
+              done
+              worker_pids=("${next_pids[@]}")
             done
             run_one "$idx" plain "$file" &
+            worker_pids+=("$!")
             idx=$((idx + 1))
-            active=$((active + 1))
           done
           wait || true
           failed=()

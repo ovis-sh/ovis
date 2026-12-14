@@ -575,18 +575,18 @@ async function main(): Promise<void> {
   const shouldBuildDemo = givenDemo === null && needsDemoBuild(scripts);
   const demoBuild = givenDemo ?? (shouldBuildDemo ? mkdtempSync(join(tmpdir(), "herdr-demo-parallel-")) : null);
   let client: Record<string, string>;
-  try {
-    const [, , prepared] = await Promise.all([
-      shouldBuildShell ? buildShell() : Promise.resolve(),
-      shouldBuildDemo ? buildDemo(demoBuild!) : Promise.resolve(),
-      prepareClient(scripts),
-    ]);
-    client = prepared;
-  } catch (error) {
-    // what this run made goes with it; a demo build the caller named stays
+  const setupResults = await Promise.allSettled([
+    shouldBuildShell ? buildShell() : Promise.resolve(),
+    shouldBuildDemo ? buildDemo(demoBuild!) : Promise.resolve(),
+    prepareClient(scripts),
+  ]);
+  const failedSetup = setupResults.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failedSetup) {
+    // all setup builds have settled, so cleanup cannot race a still-running build
     if (shouldBuildDemo && demoBuild !== null) rmSync(demoBuild, { recursive: true, force: true });
-    throw error;
+    throw failedSetup.reason;
   }
+  client = (setupResults[2] as PromiseFulfilledResult<Record<string, string>>).value;
 
   const checkDir = process.env.CHECK_DIR;
   const baseEvidenceDir = checkDir ? join(checkDir, "browser-evidence") : process.env.CI ? ".ci/browser-evidence" : undefined;
