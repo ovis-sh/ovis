@@ -71,7 +71,6 @@ interface Drag {
   owner: number;
   split: PaneLayoutSplit;
   layout: PaneLayoutSnapshot;
-  layoutKey: string;
   path: boolean[];
   topology: string;
   box: DOMRect;
@@ -86,13 +85,19 @@ interface Drag {
   startRatio: number;
   releaseHold: () => void;
 }
-interface SplitPreview {
+interface ActiveSplitPreview {
   readonly owner: number;
   readonly splitId: string;
   readonly ratio: number;
-  readonly layoutKey: string;
   readonly topology: string;
-  readonly settled: boolean;
+}
+interface PendingSplitCommit {
+  readonly owner: number;
+  readonly splitId: string;
+  readonly ratio: number;
+  readonly baseRatio: number;
+  readonly topology: string;
+  readonly resolved: boolean;
 }
 
 /** Insets a pane card by the full canvas gutter on outer edges and half-gutter on split seams. */
@@ -170,6 +175,8 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     ?? snapshot?.panes.find((item) => item.tab_id === previousTab)
     ?? null;
   const layout = snapshot?.layouts.find((item) => item.tab_id === presented?.tab_id) ?? null;
+  const latestLayout = useRef(layout);
+  latestLayout.current = layout;
   const loneRowHidden = presented !== null
     && tabRowHidden(cramped, snapshot?.tabs.filter((tab) => tab.workspace_id === presented.workspace_id).length ?? 0, tabsInHeader);
   const topology = layout ? layoutTopology(layout) : "";
@@ -179,8 +186,8 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const alive = useRef(true);
   const drag = useRef<Drag | null>(null);
   const dragSeq = useRef(0);
-  const [splitPreview, setSplitPreview] = useState<SplitPreview | null>(null);
-  const layoutKey = layout ? `${layout.tab_id}:${layout.splits.map((s) => `${s.id}=${s.ratio.toFixed(4)}`).join(",")}` : "";
+  const [activePreview, setActivePreview] = useState<ActiveSplitPreview | null>(null);
+  const [pendingSplits, setPendingSplits] = useState<readonly PendingSplitCommit[]>([]);
   const closeMenu = useCallback(() => setMenu(null), []);
   const fail = (reason: unknown): void => {
     if (!alive.current) return;
@@ -195,7 +202,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     if (current.frame !== null) cancelAnimationFrame(current.frame);
     if (current.element.isConnected && current.element.hasPointerCapture(current.pointerId)) current.element.releasePointerCapture(current.pointerId);
     drag.current = null;
-    setSplitPreview((prev) => (prev && !prev.settled ? null : prev));
+    setActivePreview(null);
     current.releaseHold();
   };
   const cancelDragRef = useRef(cancelDrag);
@@ -204,11 +211,23 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     alive.current = true;
     return () => { alive.current = false; cancelDragRef.current(); };
   }, []);
-  useEffect(() => { cancelDragRef.current(); setSplitPreview(null); }, [topology]);
+  useEffect(() => { cancelDragRef.current(); setActivePreview(null); setPendingSplits([]); }, [topology]);
   useEffect(() => {
-    setSplitPreview((prev) => (prev && prev.settled && prev.layoutKey !== layoutKey ? null : prev));
-  }, [layoutKey]);
-  const draggingSplit = splitPreview !== null && !splitPreview.settled;
+    if (!layout) return;
+    setPendingSplits((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev.filter((entry) => {
+        if (entry.topology !== topology) return false;
+        const live = layout.splits.find((split) => split.id === entry.splitId);
+        if (!live) return false;
+        if (Math.abs(live.ratio - entry.ratio) < 1e-3) return false;
+        if (entry.resolved && Math.abs(live.ratio - entry.baseRatio) >= 1e-4) return false;
+        return true;
+      });
+      return next.length === prev.length ? prev : next;
+    });
+  }, [layout, topology]);
+  const draggingSplit = activePreview !== null;
   useEffect(() => {
     if (!draggingSplit) return;
     const onEscape = (event: KeyboardEvent): void => {
@@ -408,35 +427,54 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     if (last && last.ref.current === last.items) last.ref.current = null;
   }, []);
 
+  const pendingLayout = layout
+    ? pendingSplits.reduce((projected, entry) => {
+        if (entry.topology !== topology) return projected;
+        if (activePreview && activePreview.topology === topology && activePreview.splitId === entry.splitId) return projected;
+        return previewSplitLayout(projected, entry.splitId, entry.ratio);
+      }, layout)
+    : null;
+  const activeLayout = pendingLayout && activePreview && activePreview.topology === topology
+    ? previewSplitLayout(pendingLayout, activePreview.splitId, activePreview.ratio)
+    : pendingLayout;
+
   const commitDrag = (current: Drag): void => {
+    setActivePreview((prev) => (prev?.owner === current.owner ? null : prev));
     if (current.cancelled || latest.current.topology !== current.topology) return;
     const ratio = current.latest;
-    if (ratio === null || Math.abs(ratio - current.startRatio) < 1e-4) {
-      setSplitPreview((prev) => (prev?.owner === current.owner ? null : prev));
-      return;
-    }
-    setSplitPreview({ owner: current.owner, splitId: current.split.id, ratio, layoutKey, topology: current.topology, settled: true });
+    if (ratio === null || Math.abs(ratio - current.startRatio) < 1e-4) return;
+    const baseRatio = layout?.splits.find((split) => split.id === current.split.id)?.ratio ?? current.startRatio;
+    setPendingSplits((prev) => [
+      ...prev.filter((entry) => entry.splitId !== current.split.id),
+      { owner: current.owner, splitId: current.split.id, ratio, baseRatio, topology: current.topology, resolved: false },
+    ]);
     void api.setSplitRatio(current.layout.tab_id, current.path, ratio).then(() => {
-      if (!current.cancelled && alive.current) onChanged();
+      if (!alive.current) return;
+      setPendingSplits((prev) => prev.flatMap((entry) => {
+        if (entry.owner !== current.owner) return [entry];
+        const live = latestLayout.current?.splits.find((split) => split.id === entry.splitId);
+        if (live && Math.abs(live.ratio - entry.baseRatio) >= 1e-4) return [];
+        return [{ ...entry, resolved: true }];
+      }));
+      if (!current.cancelled) onChanged();
     }).catch((reason) => {
-      if (!current.cancelled && alive.current) {
-        setSplitPreview((prev) => (prev?.owner === current.owner ? null : prev));
-        fail(reason);
-      }
+      if (!alive.current) return;
+      setPendingSplits((prev) => prev.filter((entry) => entry.owner !== current.owner));
+      if (!current.cancelled) fail(reason);
     });
   };
   const startDrag = (event: PointerEvent<HTMLDivElement>, item: PaneLayoutSplit): void => {
     const path = splitPath(item.id);
-    if (event.button !== 0 || !layout || !canvas.current || path === null) return;
-    event.preventDefault(); event.stopPropagation(); cancelDrag();
+    if (event.button !== 0 || drag.current !== null || !activeLayout || !canvas.current || path === null) return;
+    event.preventDefault(); event.stopPropagation();
     const element = event.currentTarget;
     element.setPointerCapture(event.pointerId);
     const releaseHold = beginLayoutResize();
     const owner = ++dragSeq.current;
-    drag.current = { owner, split: item, layout, layoutKey, path, topology, box: canvas.current.getBoundingClientRect(),
+    drag.current = { owner, split: item, layout: activeLayout, path, topology, box: canvas.current.getBoundingClientRect(),
       pointerId: event.pointerId, element, latest: null, done: false, cancelled: false, frame: null,
       startX: event.clientX, startY: event.clientY, startRatio: item.ratio, releaseHold };
-    setSplitPreview({ owner, splitId: item.id, ratio: item.ratio, layoutKey, topology, settled: false });
+    setActivePreview({ owner, splitId: item.id, ratio: item.ratio, topology });
   };
   const moveDrag = (event: PointerEvent<HTMLDivElement>, done = false): void => {
     const current = drag.current;
@@ -457,13 +495,10 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       current.frame = requestAnimationFrame(() => {
         current.frame = null;
         if (current.cancelled || current.latest === null) return;
-        setSplitPreview({ owner: current.owner, splitId: current.split.id, ratio: current.latest, layoutKey: current.layoutKey, topology: current.topology, settled: false });
+        setActivePreview({ owner: current.owner, splitId: current.split.id, ratio: current.latest, topology: current.topology });
       });
     }
   };
-  const activeLayout = layout && splitPreview && splitPreview.topology === topology && (!splitPreview.settled || splitPreview.layoutKey === layoutKey)
-    ? previewSplitLayout(layout, splitPreview.splitId, splitPreview.ratio)
-    : layout;
   const cells = activeLayout ? layoutCells(activeLayout) : pane ? [{ paneId: pane.pane_id, left: 0, top: 0, width: 100, height: 100, focused: true }] : [];
   // a menu or dialog opened on a tab names it as the snapshot does now: a rename that lands after it opened shows
   const liveTab = (tab: HerdrTab): HerdrTab => snapshot?.tabs.find((entry) => entry.tab_id === tab.tab_id) ?? tab;
@@ -475,7 +510,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const alone = soloPane(layout, cells.map((cell) => cell.paneId), selectedPaneId, narrow);
   const dividersShown = alone === null && appLayout.arrange && (activeLayout?.splits.length ?? 0) > 0;
   useEffect(() => {
-    if (!dividersShown) { cancelDragRef.current(); setSplitPreview(null); }
+    if (!dividersShown) { cancelDragRef.current(); setActivePreview(null); }
   }, [dividersShown]);
   const stacked = alone !== null && !layout?.zoomed;
   const zoomable = appLayout.arrange && !narrow && cells.length > 1;
@@ -585,7 +620,8 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
         style={vertical ? { left: `${left}%`, top: `${top}%`, height: `${item.rect.height / area.height * 100}%` }
           : { left: `${left}%`, top: `${top}%`, width: `${item.rect.width / area.width * 100}%` }}
         onPointerDown={(event) => startDrag(event, item)} onPointerMove={(event) => moveDrag(event)} onPointerUp={(event) => moveDrag(event, true)}
-        onPointerCancel={cancelDrag} onLostPointerCapture={() => { if (drag.current && !drag.current.done) cancelDrag(); }}
+        onPointerCancel={(event) => { if (drag.current?.pointerId === event.pointerId) cancelDrag(); }}
+        onLostPointerCapture={(event) => { if (drag.current && drag.current.pointerId === event.pointerId && !drag.current.done) cancelDrag(); }}
         onKeyDown={(event) => {
           const step = event.key === (vertical ? "ArrowLeft" : "ArrowUp") ? -0.05 : event.key === (vertical ? "ArrowRight" : "ArrowDown") ? 0.05 : 0;
           if (!step) return;

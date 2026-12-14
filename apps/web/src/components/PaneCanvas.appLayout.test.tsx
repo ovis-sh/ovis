@@ -497,4 +497,138 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
     expect(dividers()).toBe(0);
     expect(isLayoutResizing()).toBe(false);
   });
+
+  it("ignores secondary pointers and their capture loss while a split drag is active", async () => {
+    const sent: Array<{ path: boolean[]; ratio: number }> = [];
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/layout/ratio") && typeof init?.body === "string") {
+        const body = JSON.parse(init.body) as { path: boolean[]; ratio: number };
+        sent.push({ path: body.path, ratio: body.ratio });
+      }
+      return Response.json({ ok: true });
+    }, { preconnect: globalThis.fetch.preconnect }));
+    try {
+      await draw(TUI);
+      const canvas = page.container.querySelector<HTMLDivElement>(".pane-canvas")!;
+      Object.defineProperty(canvas, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, x: 0, y: 0, toJSON: () => ({}) }),
+      });
+      const divider = page.container.querySelector<HTMLDivElement>('[role="separator"]')!;
+      const captured = new Set<number>();
+      divider.setPointerCapture = (id: number) => { captured.add(id); };
+      divider.hasPointerCapture = (id: number) => captured.has(id);
+      divider.releasePointerCapture = (id: number) => { captured.delete(id); };
+      const fire = (type: string, pointerId: number, clientX: number) => act(() => {
+        divider.dispatchEvent(new page.window.PointerEvent(type, { bubbles: true, button: 0, pointerId, clientX, clientY: 200 }) as unknown as Event);
+      });
+
+      fire("pointerdown", 1, 500);
+      expect(isLayoutResizing()).toBe(true);
+      // Second pointer pressing, losing capture, or cancelling must not disturb pointer 1.
+      fire("pointerdown", 2, 600);
+      fire("lostpointercapture", 2, 600);
+      fire("pointercancel", 2, 600);
+      expect(isLayoutResizing()).toBe(true);
+
+      fire("pointerup", 1, 300);
+      expect(isLayoutResizing()).toBe(false);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.ratio).toBeCloseTo(0.3, 4);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("preserves an unacknowledged parent split drag while dragging and settling a nested child split", async () => {
+    const makeNested = (parentRatio: number, childRatio: number): SessionSnapshot => {
+      const leftW = Math.round(1000 * parentRatio);
+      const rightW = 1000 - leftW;
+      const topH = Math.round(400 * childRatio);
+      const botH = 400 - topH;
+      return {
+        ...snapshot,
+        panes: [pane("p1", "named"), pane("p2"), pane("p3")],
+        layouts: [{
+          tab_id: "t1", workspace_id: "w1", focused_pane_id: "p1", zoomed: false, area: { x: 0, y: 0, width: 1000, height: 400 },
+          panes: [
+            { pane_id: "p1", focused: true, rect: { x: 0, y: 0, width: leftW, height: 400 } },
+            { pane_id: "p2", focused: false, rect: { x: leftW, y: 0, width: rightW, height: topH } },
+            { pane_id: "p3", focused: false, rect: { x: leftW, y: topH, width: rightW, height: botH } },
+          ],
+          splits: [
+            { id: "split_0_root", direction: "right", ratio: parentRatio, rect: { x: 0, y: 0, width: 1000, height: 400 } },
+            { id: "split_1_1", direction: "down", ratio: childRatio, rect: { x: leftW, y: 0, width: rightW, height: 400 } },
+          ],
+        }],
+      };
+    };
+
+    const resolvers: Array<() => void> = [];
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign((input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/layout/ratio")) {
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        resolvers.push(() => resolve(Response.json({ ok: true })));
+        return promise;
+      }
+      return Promise.resolve(Response.json({ ok: true }));
+    }, { preconnect: globalThis.fetch.preconnect }));
+
+    const wire = (el: HTMLDivElement): void => {
+      const captured = new Set<number>();
+      el.setPointerCapture = (id: number) => { captured.add(id); };
+      el.hasPointerCapture = (id: number) => captured.has(id);
+      el.releasePointerCapture = (id: number) => { captured.delete(id); };
+    };
+
+    try {
+      await draw(TUI, makeNested(0.5, 0.5));
+      const canvas = page.container.querySelector<HTMLDivElement>(".pane-canvas")!;
+      Object.defineProperty(canvas, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, x: 0, y: 0, toJSON: () => ({}) }),
+      });
+
+      const separators = () => [...page.container.querySelectorAll<HTMLDivElement>('[role="separator"]')];
+      const [parentDiv] = separators();
+      wire(parentDiv!);
+
+      // 1) Drag parent split from 50% to 30% while host response is still pending.
+      act(() => {
+        parentDiv!.dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 500, clientY: 200 }) as unknown as Event);
+        parentDiv!.dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 1, clientX: 300, clientY: 200 }) as unknown as Event);
+      });
+      expect(separators()[0]!.getAttribute("aria-valuenow")).toBe("30");
+
+      // 2) Before parent's host response arrives, drag nested child split from 50% to 70%.
+      const childDiv = separators()[1]!;
+      wire(childDiv);
+      act(() => {
+        childDiv.dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientX: 600, clientY: 200 }) as unknown as Event);
+      });
+      // Parent must NOT snap back to 50% when child drag begins.
+      expect(separators()[0]!.getAttribute("aria-valuenow")).toBe("30");
+      act(() => {
+        childDiv.dispatchEvent(new page.window.PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 2, clientX: 600, clientY: 280 }) as unknown as Event);
+      });
+      expect(separators()[0]!.getAttribute("aria-valuenow")).toBe("30");
+      expect(separators()[1]!.getAttribute("aria-valuenow")).toBe("70");
+
+      // 3) Parent's snapshot arrives first (0.3, 0.5): child's optimistic 70% must stay intact.
+      await act(async () => { resolvers[0]?.(); });
+      await draw(TUI, makeNested(0.3, 0.5));
+      expect(separators()[0]!.getAttribute("aria-valuenow")).toBe("30");
+      expect(separators()[1]!.getAttribute("aria-valuenow")).toBe("70");
+
+      // 4) Child's snapshot arrives (0.3, 0.7): both stay settled at (30%, 70%).
+      await act(async () => { resolvers[1]?.(); });
+      await draw(TUI, makeNested(0.3, 0.7));
+      expect(separators()[0]!.getAttribute("aria-valuenow")).toBe("30");
+      expect(separators()[1]!.getAttribute("aria-valuenow")).toBe("70");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

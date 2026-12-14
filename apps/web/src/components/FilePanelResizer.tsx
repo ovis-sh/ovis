@@ -89,7 +89,7 @@ export function FilePanelResizer({ width, onResize }: FilePanelResizerProps) {
     drag.current = null;
     if (state.frame !== null) cancelAnimationFrame(state.frame);
     setDragging(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (event.currentTarget.isConnected && event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     if (state.moved) {
       state.app?.style.setProperty("--file-panel-user-w", `${state.width}px`);
       storeFilePanelWidth(state.width);
@@ -125,6 +125,7 @@ export function FilePanelResizer({ width, onResize }: FilePanelResizerProps) {
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       onDoubleClick={reset}
       onFocus={measure}
       onKeyDown={onKeyDown}

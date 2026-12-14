@@ -133,7 +133,7 @@ export function SidebarResizer({ width, onResize }: SidebarResizerProps) {
     drag.current = null;
     if (state.frame !== null) cancelAnimationFrame(state.frame);
     setDragging(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (event.currentTarget.isConnected && event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     if (state.moved) {
       state.app?.style.setProperty("--sidebar-user-w", `${state.width}px`);
       storeSidebarWidth(state.width);
@@ -169,6 +169,7 @@ export function SidebarResizer({ width, onResize }: SidebarResizerProps) {
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       onDoubleClick={reset}
       onFocus={measure}
       onKeyDown={onKeyDown}
