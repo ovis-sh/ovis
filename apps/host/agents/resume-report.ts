@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, openSync, realpathSync, statSync, writeSync } from "node:fs";
 import { readlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, posix } from "node:path";
 import { meetsMinVersion } from "../../../packages/protocol/agent-catalog.ts";
 import { claudeResumeArgv } from "./claude/claude-argv.ts";
 import { claudeForegroundSession, isClaudeProcess } from "./claude/claude-sessions.ts";
@@ -125,8 +125,9 @@ const AGY_KEPT_VALUES: Readonly<Record<string, (value: string) => boolean>> = {
   project: named,
   "add-dir": isAbsolute,
   "log-file": isAbsolute,
-  // /dev and /proc name what the process itself holds (/dev/fd/N, /proc/self/fd/N, /dev/stdin): nothing another reads
-  settings: (value) => isAbsolute(value) && !/^\/(?:dev|proc)\//.test(value),
+  // /dev and /proc name what the process itself holds (/dev/fd/N, /proc/self/fd/N, /dev/stdin): nothing another reads,
+  // also when spelled with `..` or doubled slashes (/tmp/../proc/self/fd/3)
+  settings: (value) => isAbsolute(value) && !/^\/(?:dev|proc)\//.test(posix.normalize(value)),
 };
 /** A settings file agy can read now: a regular file, through any links. */
 function regularFile(path: string): boolean {

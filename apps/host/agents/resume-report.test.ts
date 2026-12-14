@@ -207,7 +207,7 @@ describe("agentResume", () => {
     const gone = terminal("t9", 90, { pid: 91, argv: ["agy", "--settings", "/nonexistent-ovis-6702/agy.json"] }) as FrontedTerminal;
     expect(await agentResume(gone, null, read)).toBe("unknown");
     // `--settings <(...)`: a descriptor of the process's own, which this server may hold a file of its own at
-    for (const path of ["/dev/fd/63", "/proc/self/fd/4", "/proc/4242/fd/4", "/dev/stdin"]) {
+    for (const path of ["/dev/fd/63", "/proc/self/fd/4", "/proc/4242/fd/4", "/dev/stdin", "/tmp/../proc/self/fd/4", "//dev/fd/63", "/./dev/stdin"]) {
       expect(agyResumeArgv(["agy", "--settings", path], AGY, () => true), path).toBeNull();
       expect(agyResumeArgv(["agy", `--settings=${path}`], AGY, () => true), path).toBeNull();
     }
