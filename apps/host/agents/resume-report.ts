@@ -13,7 +13,7 @@
  * like any other. A conversation two terminals show is reported for neither, so it never comes back twice.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants, openSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, openSync, realpathSync, writeSync } from "node:fs";
 import { readlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -107,9 +107,9 @@ const readers: ConversationReaders = {
  * `kept`: how it runs, the same again; a value only where it means the same wherever and whenever it is read (a known
  * mode or effort, a name, an absolute path). Anything else withholds the resume, and the terminal comes back as a shell
  * rather than as an Agy that runs differently: a remote agent, a remote control, a new project, print-mode options,
- * inline settings (the report would hold them whole), permissions skipped (`--dangerously-skip-permissions`: an Agy hc
- * starts with no one there would approve every tool by itself; Codex's `--yolo` withholds its resume alike), an option
- * not listed, a word that is no option.
+ * inline settings (the report would hold them whole), a settings file gone since (agy would not start without it),
+ * permissions skipped (`--dangerously-skip-permissions`: an Agy hc starts with no one there would approve every tool by
+ * itself; Codex's `--yolo` withholds its resume alike), an option not listed, a word that is no option.
  */
 const AGY_ONE_SHOT = new Set(["p", "print", "prompt"]);
 const AGY_DROPPED_FLAGS = new Set(["c", "continue"]);
@@ -138,7 +138,7 @@ const AGY_CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
  * conversation it shows with `--conversation <id>` and the options it ran with that can be carried (AGY_KEPT_*); null
  * for a one-shot run, and where an option cannot be carried as it was.
  */
-export function agyResumeArgv(argv: readonly string[], conversation: string): string[] | null {
+export function agyResumeArgv(argv: readonly string[], conversation: string, exists: (path: string) => boolean = existsSync): string[] | null {
   const [program, ...args] = argv;
   if (program === undefined || !AGY_CONVERSATION.test(conversation)) return null;
   const kept: string[] = [];
@@ -164,7 +164,7 @@ export function agyResumeArgv(argv: readonly string[], conversation: string): st
     // option with it, such as `-i '' --sandbox` read as `-i --sandbox`
     if (value === undefined || (inline === undefined && value.startsWith("-"))) return null;
     if (keep === null) continue;
-    if (!keep(value)) return null;
+    if (!keep(value) || (name === "settings" && !exists(value))) return null;
     kept.push(`--${name}`, value);
   }
   return [program, ...kept, "--conversation", conversation];
@@ -182,10 +182,24 @@ function ownStore(environ: readonly string[] | null, name: string): string | nul
 }
 
 /**
- * How the Claude, Codex or Agy in front of `terminal` comes back on the conversation it shows, its environment `environ` read
- * for the store it uses; null for any other program (OmO and pi report their own).
+ * Whether `root`, a store folder as a held lock's real path names it, is the one agy opens for this user: agy 1.5.30 keeps
+ * its conversations in $HOME/.gemini/antigravity-cli, and ANTIGRAVITY_APP_DATA_DIR does not move them.
  */
-export async function agentResume(terminal: FrontedTerminal, environ: readonly string[] | null, read: ConversationReaders = readers): Promise<AgentResume | null> {
+function agyHomeStore(root: string, home: string): boolean {
+  const store = join(home, ".gemini", "antigravity-cli");
+  if (root === store) return true;
+  try {
+    return root === realpathSync(store);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * How the Claude, Codex or Agy in front of `terminal` comes back on the conversation it shows, its environment `environ` read
+ * for the store it uses, `userHome` this user's own; null for any other program (OmO and pi report their own).
+ */
+export async function agentResume(terminal: FrontedTerminal, environ: readonly string[] | null, read: ConversationReaders = readers, userHome = homedir()): Promise<AgentResume | null> {
   const front = terminal.foreground;
   const store = (name: string, argv: string[] | null) => {
     const dir = ownStore(environ, name);
@@ -204,12 +218,10 @@ export async function agentResume(terminal: FrontedTerminal, environ: readonly s
   }
   if (isAgyProcessName(front.name)) {
     const shown = await read.agy(terminal);
-    const argv = shown === null ? null : agyResumeArgv(front.argv, shown.conversation);
-    if (shown === null || argv === null) return "unknown";
-    // a store folder of its own (ANTIGRAVITY_APP_DATA_DIR, another HOME): its conversation is found only there
-    if (shown.root === join(homedir(), ".gemini", "antigravity-cli")) return { key: `agy:${shown.conversation}`, argv };
-    if (!shown.root.startsWith("/") || CONTROL.test(shown.root)) return "unknown";
-    return { key: `agy:${shown.conversation}`, argv: ["/usr/bin/env", `ANTIGRAVITY_APP_DATA_DIR=${shown.root}`, ...argv] };
+    // a conversation kept in another store (an Agy started with a HOME of its own) is not found by the agy a terminal
+    // brought back starts, in this user's HOME
+    const argv = shown !== null && agyHomeStore(shown.root, userHome) ? agyResumeArgv(front.argv, shown.conversation) : null;
+    return shown === null || argv === null ? "unknown" : { key: `agy:${shown.conversation}`, argv };
   }
   return null;
 }

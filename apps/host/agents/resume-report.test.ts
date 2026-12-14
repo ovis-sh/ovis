@@ -13,7 +13,7 @@ import { agentResume, agyResumeArgv, type FrontedTerminal, type ResumeProcesses,
 const SESSION = "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77";
 const THREAD = "019a7c2e-1b2c-7d3e-8f40-5a6b7c8d9e0f";
 const AGY = "edf7f0db-8d25-4745-b387-4fe21d8b1d2a";
-/** Agy's own store folder when ANTIGRAVITY_APP_DATA_DIR names none */
+/** the store folder agy 1.5.30 keeps this user's conversations in */
 const AGY_HOME = join(homedir(), ".gemini", "antigravity-cli");
 const TOKEN = "c2f56357bb1e8066364893769045aa00";
 
@@ -155,12 +155,13 @@ describe("agentResume", () => {
   });
 
   it("carries the options Agy ran with that mean the same again, and drops the conversation and prompt it began on", () => {
+    const there = () => true;
     expect(agyResumeArgv(["agy", "--sandbox", "--mode", "plan", "--model", "gemini-4", "--effort=high", "--agent", "coder", "--project", "p1",
-      "--add-dir", "/w/docs", "--settings", "/home/u/agy-settings.json", "--log-file=/tmp/agy.log", "-r", "old", "-c"], AGY))
+      "--add-dir", "/w/docs", "--settings", "/home/u/agy-settings.json", "--log-file=/tmp/agy.log", "-r", "old", "-c"], AGY, there))
       .toEqual(["agy", "--sandbox", "--mode", "plan", "--model", "gemini-4", "--effort", "high", "--agent", "coder", "--project", "p1",
         "--add-dir", "/w/docs", "--settings", "/home/u/agy-settings.json", "--log-file", "/tmp/agy.log", "--conversation", AGY]);
     // Go's flag forms: one dash or two, a value after = or as the next word, a boolean set explicitly
-    expect(agyResumeArgv(["/opt/agy/bin/agy", "-sandbox=true", "-mode=auto", "-settings", "/home/u/agy.json"], AGY))
+    expect(agyResumeArgv(["/opt/agy/bin/agy", "-sandbox=true", "-mode=auto", "-settings", "/home/u/agy.json"], AGY, there))
       .toEqual(["/opt/agy/bin/agy", "--sandbox=true", "--mode", "auto", "--settings", "/home/u/agy.json", "--conversation", AGY]);
     // the initial prompt was sent already: it is not sent again
     expect(agyResumeArgv(["agy", "-i", "fix the failing test", "--mode", "accept-edits", "--resume=old", "--continue"], AGY)).toEqual(["agy", "--mode", "accept-edits", "--conversation", AGY]);
@@ -200,21 +201,32 @@ describe("agentResume", () => {
     }
   });
 
-  it("carries the store folder an Agy's conversation lies in where it is not Agy's default one", async () => {
+  it("withholds the resume where its settings file is gone, without which agy 1.5.30 would not start", async () => {
+    expect(agyResumeArgv(["agy", "--settings", "/gone/agy.json", "--mode", "plan"], AGY, (path) => !path.startsWith("/gone/"))).toBeNull();
+    expect(agyResumeArgv(["agy", "--settings=/gone/agy.json"], AGY, (path) => !path.startsWith("/gone/"))).toBeNull();
+    const gone = terminal("t9", 90, { pid: 91, argv: ["agy", "--settings", "/nonexistent-ovis-6702/agy.json"] }) as FrontedTerminal;
+    expect(await agentResume(gone, null, read)).toBe("unknown");
+  });
+
+  it("reopens only a conversation kept in this user's own store, the one the agy it starts opens", async () => {
     const front = terminal("t9", 90, { pid: 91, argv: ["agy", "--mode", "plan"] }) as FrontedTerminal;
     const at = (root: string) => ({ ...read, agy: async () => ({ conversation: AGY, root }) });
-    expect(await agentResume(front, null, at("/profiles/agy")))
-      .toEqual({ key: `agy:${AGY}`, argv: ["/usr/bin/env", "ANTIGRAVITY_APP_DATA_DIR=/profiles/agy", "agy", "--mode", "plan", "--conversation", AGY] });
     expect(await agentResume(front, null, at(AGY_HOME))).toEqual({ key: `agy:${AGY}`, argv: ["agy", "--mode", "plan", "--conversation", AGY] });
-    for (const root of ["profiles/agy", "/profiles/a\nb"]) expect(await agentResume(front, null, at(root)), JSON.stringify(root)).toBe("unknown");
+    // an Agy started with a HOME of its own; ANTIGRAVITY_APP_DATA_DIR does not move agy 1.5.30's store, so nothing carries it
+    for (const root of ["/profiles/agy", "/home/other/.gemini/antigravity-cli", "relative/.gemini/antigravity-cli"]) {
+      expect(await agentResume(front, null, at(root)), root).toBe("unknown");
+    }
+    expect(await agentResume(front, null, at("/profiles/u/.gemini/antigravity-cli"), "/profiles/u"))
+      .toEqual({ key: `agy:${AGY}`, argv: ["agy", "--mode", "plan", "--conversation", AGY] });
   });
 });
 
 describe("agentResume on an Agy's own lock", () => {
-  it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("reads the conversation without starting a Chat visit, and carries the folder it lies in", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "ovis-agy-resume-")));
+  it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("reads the conversation the Agy in front holds without starting a Chat visit, in its user's store only", async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-agy-resume-")));
+    const root = join(home, ".gemini", "antigravity-cli");
     const lock = join(root, "presence", `${AGY}.lock`);
-    mkdirSync(join(root, "presence"));
+    mkdirSync(join(root, "presence"), { recursive: true });
     writeFileSync(lock, "");
     // a stand-in Agy: holds the conversation's lock as agy does, for as long as it runs
     const guard = join(import.meta.dir, "..", "platform", "owner-guard.ts");
@@ -224,16 +236,20 @@ describe("agentResume on an Agy's own lock", () => {
     const asked = spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "agy-term", foreground_processes: [{ pid: agy.pid, name: "agy", argv }] }));
     try {
       expect(new TextDecoder().decode((await agy.stdout.getReader().read()).value)).toBe("up\n");
-      const resume = await agentResume(terminal("agy-term", 1, { pid: agy.pid, argv }) as FrontedTerminal, null);
+      const front = terminal("agy-term", 1, { pid: agy.pid, argv }) as FrontedTerminal;
+      const resume = await agentResume(front, null, undefined, home);
       // a look for a report is no visit: a send Chat waits on in this pane is not turned away by it
       expect(agyVisit("agy-term")).toBeUndefined();
-      expect(resume).toEqual({ key: `agy:${AGY}`, argv: ["/usr/bin/env", `ANTIGRAVITY_APP_DATA_DIR=${root}`, ...argv, "--conversation", AGY] });
+      expect(resume).toEqual({ key: `agy:${AGY}`, argv: [...argv, "--conversation", AGY] });
       expect(asked).toHaveBeenCalled();
+      // the same lock, seen by a user whose own store is elsewhere; another process in front of the terminal now
+      expect(await agentResume(front, null, undefined, join(home, "other"))).toBe("unknown");
+      expect(await agentResume({ ...front, foreground: { ...front.foreground, pid: process.pid } }, null, undefined, home)).toBe("unknown");
     } finally {
       asked.mockRestore();
       agy.kill();
       await agy.exited;
-      rmSync(root, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });
