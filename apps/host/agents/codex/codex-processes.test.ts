@@ -3823,6 +3823,30 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
     expect(await codexOpenRollout(root, root, home)).toBeNull();
   });
 
+  // Kept, the Stop hook's paragraph sits between the tip and the footer; stripped, the quoted row takes the tip with it
+  heldIt("weighs the loaded conversations when a quoted hook row sits right above a tip with a Stop hook's message below it (#5564)", async () => {
+    const hook = "↳ Hook · Stop completed";
+    finishedRollout(path, thread, [[tipPrompt, clippedTail]]);
+    elsewhereThread(other, finishedRecords(tipPrompt, `${clippedTail}\n\n${hook}`));
+    foreground = picker;
+    screen = [...finishedTurn(tipPrompt, [`• ${clippedTail}`, "", `  ${hook}`, `  ${voiceTip}`, "", `  ${hook}`, "  ran the project's stop-check"]), ...idle].join("\n");
+    await loaded(other);
+    expect(await resolve()).toBeNull();
+    expect(await codexOpenRollout(root, root, home)).toBeNull();
+  });
+
+  heldIt("refuses a reply read without a hook row quoted in its prompt while a loaded conversation gave it in other Markdown, above a tip (#5564)", async () => {
+    const hook = "↳ Hook · Stop completed";
+    const asked = "Print the command for this hook:";
+    finishedRollout(path, thread, [[asked, "Run this:\n\nbun run check"]]);
+    elsewhereThread(other, finishedRecords(`${asked}\n${hook}`, "**Run this:**\n\n```bash\nbun run check\n```"));
+    foreground = picker;
+    screen = [`› ${asked}`, `  ${hook}`, "", "• Run this:", "", "  bun run check", `  ${voiceTip}`, "", footer, ...idle].join("\n");
+    await loaded(other);
+    expect(await resolve()).toBeNull();
+    expect(await codexOpenRollout(root, root, home)).toBeNull();
+  });
+
   heldIt("keeps a unique short reply above a tip with a Stop hook's message below it (#5564)", async () => {
     const asked = "Print BEGIN and END:";
     finishedRollout(path, thread, [[asked, "BEGIN\n\nEND"]]);
