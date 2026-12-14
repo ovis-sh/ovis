@@ -109,9 +109,14 @@ describe("header and banner diet", () => {
     expect(page.container.querySelectorAll(".pane-frame-head")).toHaveLength(2);
   });
 
-  it("consolidates pane-column notices into a single NoticeSlot instead of stacking banners above panes", () => {
-    expect(appTsx).toContain("<NoticeSlot>");
-    expect(appTsx).toContain("</NoticeSlot>");
+  it("keeps actionable PC and pairing requests outside NoticeSlot and folds only passive notices in App.tsx", () => {
+    const slotMatch = appTsx.match(/<NoticeSlot>([\s\S]*?)<\/NoticeSlot>/);
+    expect(slotMatch).not.toBeNull();
+    const insideSlot = slotMatch![1]!;
+    for (const actionable of ["<RelayPairingPrompt", "<RemotePairingPrompt", "<PendingKeys", "<UnconfirmedPcNotices", "<MachineActionBanner"]) {
+      expect(appTsx).toContain(actionable);
+      expect(insideSlot).not.toContain(actionable);
+    }
   });
 
   it("folds multiple active notices into one toast/status slot and lets the user cycle or expand all", async () => {
@@ -156,32 +161,76 @@ describe("header and banner diet", () => {
     expect(page.container.querySelector(".n3")?.hasAttribute("data-notice-folded")).toBe(false);
   });
 
-  it("promotes a newly arrived timed RelayPairingPrompt to the active slot instead of folding it", async () => {
+  it("renders actionable RelayPairingPrompt, PendingKeys, and UnconfirmedPcNotices (null/absent deadlines and concurrent live PCs) directly outside NoticeSlot without folding", async () => {
     const style = page.window.document.createElement("style");
-    style.textContent = `${relayPairingCss}\n${noticeSlotCss}`;
+    style.textContent = `${relayPairingCss}\n${updateControlsCss}\n${devicePairedCss}\n${pendingKeysCss}\n${noticeSlotCss}`;
     page.window.document.head.appendChild(style);
 
     const events = ["A", "B"].map((label) => ({ type: "device-removed" as const, device_id: `dev-${label}`, label, event_id: label, removed_at: new Date().toISOString() }));
     const pairing = { id: "incoming", digits: "123456", label: "Tablet", left_ms: 30_000, expires_at: new Date(Date.now() + 30_000).toISOString() };
-
-    const render = (arrived: boolean) =>
-      page.render(createElement(SettingsProvider, null, createElement(NoticeSlot, null,
-        arrived && createElement(RelayPairingPrompt, { pairings: [pairing] }),
-        createElement(DeviceRemovedNotice, { events, onDismiss: () => {} }),
-      )));
-
-    await render(false);
-    await act(async () => {
-      page.container.querySelector<HTMLButtonElement>('button[aria-label="Next notice"]')!.click();
+    const now = Date.now();
+    const row = (ch: string, deltaMs: number, asking?: string | null) => ({
+      server_id: ch.repeat(32),
+      listing_id: ch.repeat(32),
+      label: `PC ${ch}`,
+      unconfirmed: true,
+      added_at: new Date(now + deltaMs - 600_000).toISOString(),
+      ...(asking === undefined ? { asking_until: new Date(now + deltaMs).toISOString() } : asking === null ? { asking_until: null } : {}),
     });
-    expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("2 / 2");
+    // Covers: expired + live, two concurrent live PCs (245s & 30s), null asking_until, and omitted asking_until.
+    const pcs = [
+      row("a", 245_000),
+      row("b", 30_000),
+      row("c", 30_000, null),
+      { server_id: "d".repeat(32), listing_id: "d".repeat(32), label: "PC d", unconfirmed: true, added_at: new Date(now + 30_000 - 600_000).toISOString() },
+    ];
+    const service = {
+      session: async () => ({ account: "fixture", provider: "github" as const }),
+      forSignIn: () => ({ ownSignIn: async () => true, listUnconfirmedPcs: async () => pcs }),
+    };
 
-    await render(true);
-    const layer = page.container.querySelector<HTMLElement>(".relay-pairing-layer")!;
-    expect(layer).not.toBeNull();
-    expect(layer.hasAttribute("data-notice-folded")).toBe(false);
-    expect(page.window.getComputedStyle(layer as never).display).not.toBe("none");
-    expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("1 / 3");
+    for (const width of [390, 1280]) {
+      page.window.happyDOM.setViewport({ width, height: width === 390 ? 610 : 800 });
+      await page.render(createElement(SettingsProvider, null, createElement("div", { className: "pane-column" },
+        createElement(RelayPairingPrompt, { pairings: [pairing] }),
+        createElement(PendingKeys, {
+          pending: [{ id: "k1", label: "Phone", fingerprint: "ABC", via: "relay" as const, redeemed_at: new Date().toISOString(), slots: { used: 1, of: 5 } }],
+          onDecline: () => {},
+        }),
+        createElement(UnconfirmedPcNotices, { service: service as never, enabled: true, now: () => now }),
+        createElement(NoticeSlot, null,
+          createElement(DeviceRemovedNotice, { events, onDismiss: () => {} }),
+        ),
+      )));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+      // All actionable requests sit outside NoticeSlot and remain simultaneously visible with live action buttons.
+      const layer = page.container.querySelector<HTMLElement>(".relay-pairing-layer")!;
+      expect(layer.closest(".notice-slot") === null).toBe(true);
+      expect(layer.hasAttribute("data-notice-folded")).toBe(false);
+      expect(page.window.getComputedStyle(layer as never).display).not.toBe("none");
+
+      const pk = page.container.querySelector<HTMLElement>(".pending-keys")!;
+      expect(pk.closest(".notice-slot") === null).toBe(true);
+      expect(pk.hasAttribute("data-notice-folded")).toBe(false);
+      expect(page.window.getComputedStyle(pk as never).display).not.toBe("none");
+
+      const pcCards = [...page.container.querySelectorAll<HTMLElement>("[data-unconfirmed-pc]")];
+      expect(pcCards).toHaveLength(4);
+      for (const card of pcCards) {
+        expect(card.closest(".notice-slot") === null).toBe(true);
+        expect(card.hasAttribute("data-notice-folded")).toBe(false);
+        expect(page.window.getComputedStyle(card as never).display).not.toBe("none");
+        const addButton = [...card.querySelectorAll("button")].find((button) => button.textContent === "Add");
+        expect(addButton !== undefined).toBe(true);
+      }
+
+      // Passive notices fold cleanly inside NoticeSlot (only the 2 DeviceRemovedNotice items).
+      expect(page.container.querySelector(".notice-slot")?.getAttribute("data-count")).toBe("2");
+      expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("1 / 2");
+
+      await page.render(null);
+    }
   });
 
   it("promotes a newly arrived layout alert and never auto-expires it while folded", async () => {
@@ -207,7 +256,7 @@ describe("header and banner diet", () => {
       const { layoutNotice, setLayoutNotice } = useLayoutNotice();
       notify = setLayoutNotice;
       return createElement(NoticeSlot, null,
-        createElement(PendingKeys, { pending: [{ id: "1", label: "Waiting", fingerprint: "ABC", via: "relay" as const, redeemed_at: new Date().toISOString(), slots: { used: 1, of: 5 } }], onDecline: () => {} }),
+        createElement("div", { className: "update-notice" }, "Update ready"),
         layoutNotice && createElement("p", { className: "pane-notice", role: "alert" }, layoutNotice),
       );
     }
@@ -286,59 +335,9 @@ describe("header and banner diet", () => {
     expect(page.window.getComputedStyle(failed as never).display).toBe("none");
   });
 
-  it("promotes a live unconfirmed PC request over an expired one arriving in the same batch", async () => {
+  it("promotes passive alerts arriving on an existing folded node (security downgrade and new layout alert)", async () => {
     const style = page.window.document.createElement("style");
-    style.textContent = `${updateControlsCss}\n${devicePairedCss}\n${noticeSlotCss}`;
-    page.window.document.head.appendChild(style);
-
-    const events = ["A", "B"].map((label) => ({ type: "device-removed" as const, device_id: `dev-${label}`, label, event_id: label, removed_at: new Date().toISOString() }));
-    const now = Date.now();
-    const row = (ch: string, deltaMs: number) => ({
-      server_id: ch.repeat(32),
-      listing_id: ch.repeat(32),
-      label: `PC ${ch}`,
-      unconfirmed: true,
-      added_at: new Date(now + deltaMs - 600_000).toISOString(),
-      asking_until: new Date(now + deltaMs).toISOString(),
-    });
-    const pcs = [row("a", -60_000), row("b", 30_000)];
-    const service = {
-      session: async () => ({ account: "fixture", provider: "github" as const }),
-      forSignIn: () => ({ ownSignIn: async () => true, listUnconfirmedPcs: async () => pcs }),
-    };
-
-    for (const width of [390, 1280]) {
-      page.window.happyDOM.setViewport({ width, height: width === 390 ? 610 : 800 });
-      const draw = (enabled: boolean) => page.render(createElement(SettingsProvider, null, createElement(NoticeSlot, null,
-        createElement(UnconfirmedPcNotices, { service: service as never, enabled, now: () => now }),
-        createElement(DeviceRemovedNotice, { events, onDismiss: () => {} }),
-      )));
-
-      await draw(false);
-      await act(async () => {
-        page.container.querySelector<HTMLButtonElement>('button[aria-label="Next notice"]')!.click();
-      });
-      expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("2 / 2");
-
-      await draw(true);
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-
-      const expired = page.container.querySelector<HTMLElement>(`[data-unconfirmed-pc="${"a".repeat(32)}"]`)!;
-      const live = page.container.querySelector<HTMLElement>(`[data-unconfirmed-pc="${"b".repeat(32)}"]`)!;
-      expect(expired.getAttribute("data-asking")).toBe("ran-out");
-      expect(live.getAttribute("data-asking")).toBe("open");
-      expect(live.hasAttribute("data-notice-folded")).toBe(false);
-      expect(page.window.getComputedStyle(live as never).display).not.toBe("none");
-      expect(expired.getAttribute("data-notice-folded")).toBe("true");
-      expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("2 / 4");
-
-      await page.render(null);
-    }
-  });
-
-  it("promotes urgent content arriving on an existing folded node (security downgrade, second pending key, new layout alert)", async () => {
-    const style = page.window.document.createElement("style");
-    style.textContent = `${updateControlsCss}\n${devicePairedCss}\n${securityNoticeCss}\n${pendingKeysCss}\n${noticeSlotCss}`;
+    style.textContent = `${updateControlsCss}\n${devicePairedCss}\n${securityNoticeCss}\n${noticeSlotCss}`;
     page.window.document.head.appendChild(style);
 
     const events = ["A", "B"].map((label) => ({ type: "device-removed" as const, device_id: `dev-${label}`, label, event_id: label, removed_at: new Date().toISOString() }));
@@ -364,37 +363,13 @@ describe("header and banner diet", () => {
 
     await page.render(null);
 
-    // 2. PendingKeys: one key -> user pages away -> second key arrives on same DOM node promotes
-    const drawPending = (...ids: string[]) => page.render(createElement(SettingsProvider, null, createElement(NoticeSlot, null,
-      createElement(PendingKeys, {
-        pending: ids.map((id) => ({ id, label: id, fingerprint: "ABC", via: "relay" as const, redeemed_at: new Date().toISOString(), slots: { used: ids.length, of: 5 } })),
-        onDecline: () => {},
-      }),
-      devices,
-    )));
-    await drawPending("one");
-    await act(async () => {
-      page.container.querySelector<HTMLButtonElement>('button[aria-label="Next notice"]')!.click();
-    });
-    expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("2 / 3");
-    await drawPending("one", "two");
-    const pk = page.container.querySelector<HTMLElement>(".pending-keys")!;
-    expect(pk.hasAttribute("data-notice-folded")).toBe(false);
-    expect(page.window.getComputedStyle(pk as never).display).not.toBe("none");
-    expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("1 / 3");
-
-    await page.render(null);
-
-    // 3. Layout alert: folded first error -> replaced by a different error on same DOM node promotes
+    // 2. Layout alert: folded first error -> replaced by a different error on same DOM node promotes
     let notify: (msg: string | null) => void = () => {};
     function AlertHarness() {
       const { layoutNotice, setLayoutNotice } = useLayoutNotice();
       notify = setLayoutNotice;
       return createElement(NoticeSlot, null,
-        createElement(PendingKeys, {
-          pending: [{ id: "one", label: "one", fingerprint: "ABC", via: "relay" as const, redeemed_at: new Date().toISOString(), slots: { used: 1, of: 5 } }],
-          onDecline: () => {},
-        }),
+        createElement("div", { className: "update-notice" }, "Update ready"),
         layoutNotice && createElement("p", { role: "alert", className: "pane-notice" }, layoutNotice),
       );
     }
@@ -408,6 +383,29 @@ describe("header and banner diet", () => {
     const alert = page.container.querySelector<HTMLElement>(".pane-notice")!;
     expect(alert.hasAttribute("data-notice-folded")).toBe(false);
     expect(page.window.getComputedStyle(alert as never).display).not.toBe("none");
+    expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("2 / 2");
+  });
+
+  it("does not undo manual paging when countdown digits tick beside an adjacent button with no whitespace", async () => {
+    const draw = (minutes: number) =>
+      page.render(createElement(SettingsProvider, null, createElement(NoticeSlot, null,
+        createElement("div", { className: "update-notice is-failure", role: "alert" },
+          createElement("span", null, `Expires in ${minutes} min`),
+          createElement("button", { type: "button" }, "Retry"),
+        ),
+        createElement("div", { className: "update-notice" }, "Second passive notice"),
+      )));
+
+    await draw(3);
+    await act(async () => {
+      page.container.querySelector<HTMLButtonElement>('button[aria-label="Next notice"]')!.click();
+    });
+    expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("2 / 2");
+
+    // Adjacent spans/buttons concatenate to "Expires in 2 minRetry" in textContent; ticking must not hijack 2 / 2.
+    await draw(2);
+    expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("2 / 2");
+    await draw(1);
     expect(page.container.querySelector(".notice-slot-counter")?.textContent).toBe("2 / 2");
   });
 });
