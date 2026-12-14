@@ -19,19 +19,20 @@ describe("ci-parallel-test", () => {
     try {
       const log = join(dir, "events.log");
       const workerScript = join(dir, "worker.ts");
-      // Worker "one" waits until worker "two" has started (bounded by deadline), proving genuine overlap (peak === 2)
-      // without any fixed sleep call, while verifying concurrency never exceeds 2.
+      // Workers "one" and "two" both log start before writing their flags, then wait for each other's flag
+      // (failing explicitly on timeout), mathematically guaranteeing peak === 2 regardless of OS scheduling.
       writeFileSync(workerScript, [
         'import { appendFileSync, existsSync, writeFileSync } from "node:fs";',
         'import { join } from "node:path";',
         "const [file, dir, log] = process.argv.slice(2);",
-        "const startedFlag = join(dir, `started-${file}`);",
-        'writeFileSync(startedFlag, "1");',
         'appendFileSync(log, `+${file}\\n`);',
-        'if (file === "one") {',
+        'writeFileSync(join(dir, `started-${file}`), "1");',
+        'if (file === "one" || file === "two") {',
+        '  const peer = join(dir, file === "one" ? "started-two" : "started-one");',
         "  const deadline = Date.now() + 5_000;",
-        '  const peer = join(dir, "started-two");',
-        "  while (!existsSync(peer) && Date.now() < deadline) { /* wait for concurrent peer */ }",
+        "  while (!existsSync(peer)) {",
+        '    if (Date.now() >= deadline) { console.error(`barrier timeout waiting for ${peer}`); process.exit(99); }',
+        "  }",
         "}",
         'appendFileSync(log, `-${file}\\n`);',
         'if (file === "three") { console.error("boom-three"); process.exit(7); }',
