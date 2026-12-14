@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import * as codex from "../approvals/codex.ts";
+import * as agy from "../panes/agy-selection.ts";
 import { HerdrError } from "../herdr/client.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { createSubmitText } from "./composer.ts";
@@ -90,6 +91,17 @@ const submit = (target?: string, currentLifetime?: () => string, text = "hello")
 
 const prompted = (): boolean => calls.some((call) => call.method === "agent.prompt");
 
+it("only sends an immediate agy message while the same conversation is selected", async () => {
+  pane = { agent: "agy", argv: ["agy"] };
+  const owner = spyOn(agy, "agySelection").mockResolvedValueOnce("first").mockResolvedValue("second");
+  try {
+    expect((await refused()).code).toBe("pending_target_changed");
+    expect(prompted()).toBe(false);
+    await submit();
+    expect(prompted()).toBe(true);
+  } finally { owner.mockRestore(); }
+});
+
 it("rejects stale targets and never degrades a selected send to a pane-only prompt", async () => {
   const session = { agent: "pi", source: "herdr:pi", kind: "id", value: "active" };
   pane = { agent: "pi", argv: ["pi"], session };
@@ -175,6 +187,41 @@ it.each(["hello", "/plan"])("checks the Codex selection when %s leaves for the s
     selected.mockRestore();
     turn.mockRestore();
     plan.mockRestore();
+  }
+});
+
+it("holds an unpinned send once the pane no longer shows the thread its server named", async () => {
+  pane = { agent: "codex", argv: ["codex"] };
+  screens.visible = recorded("codex-0.167.0/composer-ultra-empty-100.ansi");
+  const status = spyOn(codex, "servedStatus").mockImplementation(() => {
+    pane.session = { agent: "codex", source: "herdr:codex", kind: "id", value: "other" };
+    return { threadId: "original", model: null, context: null };
+  });
+  try {
+    await expect(submit()).rejects.toMatchObject({ code: "pending_target_changed" });
+    expect(prompted()).toBe(false);
+  } finally { status.mockRestore(); }
+});
+
+it.each(["disconnect", "return"])("refuses immediate Codex fallback after a peer %s", async change => {
+  const session = { agent: "codex", source: "herdr:codex", kind: "id", value: "thread" };
+  pane = { agent: "codex", argv: ["codex"], session };
+  screens.visible = recorded("codex-0.167.0/composer-ultra-empty-100.ansi");
+  let selection: string | null = "first";
+  const status = spyOn(codex, "servedStatus").mockReturnValue({ threadId: "thread", model: null, context: null });
+  const selected = spyOn(codex, "servedSelection").mockImplementation(() => selection ? { threadId: "thread", selection } : null);
+  const turn = spyOn(codex, "servedTurn").mockImplementation(async () => {
+    selection = change === "return" ? "resumed" : null;
+    return "unsent";
+  });
+  try {
+    await expect(submit()).rejects.toMatchObject({ code: "pending_target_changed" });
+    expect(turn).toHaveBeenCalledTimes(1);
+    expect(prompted()).toBe(false);
+  } finally {
+    status.mockRestore();
+    selected.mockRestore();
+    turn.mockRestore();
   }
 });
 
