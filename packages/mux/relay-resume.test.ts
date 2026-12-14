@@ -7,6 +7,8 @@ import { ResumeClient } from "../crypto/resume-keys.ts";
 import * as vendor from "../crypto/vendor/paseo-e2ee/e2ee.ts";
 import { exportPublicKey, generateKeyPair, openClientSecureChannel, openDaemonCarrier } from "./relay-e2ee.ts";
 import type { Transport } from "./relay-e2ee.ts";
+import { pipePair } from "../crypto/memory-pipe.test-helpers.ts";
+import { SymmetricState } from "../crypto/vendor/paseo-e2ee/noise/symmetric-state.ts";
 
 class Clock implements MuxClock {
   time = 0;
@@ -225,7 +227,118 @@ describe("the PC's end of a carrier", () => {
       expect(exported).toBeDefined();
       expect(exported!.every((byte) => byte === 0)).toBe(true);
       expect(handed).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+      // the client whose hello was taken: its handshake, and the retry timer it keeps, end with its transport
+      client.onclose?.(1000, "the test is over");
+    }
+  });
+
+  it("E-12: a resume-key hook that throws rejects the open, its key is zeroed and the channel nobody holds is closed", async () => {
+    const keys = generateKeyPair();
+    const [clientPipe, pcPipe] = pipePair();
+    let exported: Uint8Array | undefined;
+    const real = vendor.openDaemonSecureChannel;
+    const spy = spyOn(vendor, "openDaemonSecureChannel").mockImplementation((transport, options) => real(transport, {
+      ...options, onResumeKey: (key) => { exported = key; options.onResumeKey?.(key); },
+    }));
+    try {
+      const opening = openDaemonCarrier(pcPipe, { daemonKeyPair: keys, onResumeKey: () => { throw new Error("hook failed"); } });
+      await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey) });
+      await expect(opening).rejects.toThrow("hook failed");
+      expect(exported?.every((byte) => byte === 0)).toBe(true);
+      expect(pcPipe.closedWith).toBeDefined();
     } finally { spy.mockRestore(); }
+  });
+
+  it("E-12: a resume hook that throws rejects the open, and nothing throws out of the carrier's message", async () => {
+    const pc: Transport = { send: async () => {}, close: () => {}, onmessage: null, onclose: null, onerror: null };
+    const opening = openDaemonCarrier(pc, { daemonKeyPair: generateKeyPair(), onResume: () => { throw new Error("resume failed"); } });
+    opening.catch(() => {});
+    expect(() => pc.onmessage?.({ data: JSON.stringify({ type: "e2ee_resume" }), isBinary: false })).not.toThrow();
+    await expect(opening).rejects.toThrow("resume failed");
+  });
+
+  /** Runs `body` while every Noise split is recorded: both transport keys and the resume key, as the arrays it made. */
+  async function recordingSplits(body: (splits: { send: Uint8Array; receive: Uint8Array; resume: Uint8Array }[]) => Promise<void>): Promise<void> {
+    const splits: { send: Uint8Array; receive: Uint8Array; resume: Uint8Array }[] = [];
+    const split = Object.getOwnPropertyDescriptor(SymmetricState.prototype, "split")!.value as (this: SymmetricState) => ReturnType<SymmetricState["split"]>;
+    const spy = spyOn(SymmetricState.prototype, "split").mockImplementation(function (this: SymmetricState) {
+      const out = split.call(this);
+      splits.push({ send: out[0]["k"]!, receive: out[1]["k"]!, resume: out[2] });
+      return out;
+    });
+    try { await body(splits); } finally { spy.mockRestore(); }
+  }
+  const zeroed = (bytes: Uint8Array): boolean => bytes.every((byte) => byte === 0);
+
+  it("Astra r1 (1): an async resume-key hook is refused at the carrier's handoff: the open rejects, the key is zeroed, the channel closed and the promise observed", async () => {
+    await recordingSplits(async (splits) => {
+      const keys = generateKeyPair();
+      const [clientPipe, pcPipe] = pipePair();
+      let observed = false;
+      // the PC's three keys (resume, send, receive) as the open's rejection handler is attached: the hook's own code runs then
+      let atObservation: boolean[] | undefined;
+      const later = (() => {
+        // Never settles: only whether the open attached a rejection handler is read.
+        const promise = new Promise<void>(() => {});
+        const then = promise.then.bind(promise);
+        void Object.defineProperty(promise, "then", { value: (...args: Parameters<typeof then>) => {
+          if (args[1]) {
+            observed = true;
+            const pc = splits[1];
+            // the first call: none of the hook's code may run with a key live
+            atObservation ??= pc ? [zeroed(pc.resume), zeroed(pc.send), zeroed(pc.receive)] : [];
+          }
+          return then(...args);
+        } });
+        return promise;
+      }) as unknown as (key: Uint8Array) => undefined;
+      const opening = openDaemonCarrier(pcPipe, { daemonKeyPair: keys, onResumeKey: later, onResume: () => {} });
+      await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey) });
+      await expect(opening).rejects.toThrow("onResumeKey must take the key synchronously");
+      // the PC's split, after the client's
+      expect(splits).toHaveLength(2);
+      expect([zeroed(splits[1]!.resume), zeroed(splits[1]!.send), zeroed(splits[1]!.receive)]).toEqual([true, true, true]);
+      expect([observed, pcPipe.closedWith !== undefined]).toEqual([true, true]);
+      // Astra r2: the refused hook's code ran only after all three keys were gone
+      expect(atObservation).toEqual([true, true, true]);
+    });
+  });
+
+  it("Astra r1 (2): an onopen that throws on a carrier with both hooks zeroes the resume key before the socket is first closed", async () => {
+    await recordingSplits(async (splits) => {
+      const keys = generateKeyPair();
+      const [clientPipe, pcPipe] = pipePair();
+      let atClose: boolean[] | undefined;
+      const close = pcPipe.close.bind(pcPipe);
+      pcPipe.close = (code, reason) => {
+        const pc = splits[1];
+        atClose ??= pc ? [zeroed(pc.resume), zeroed(pc.send), zeroed(pc.receive)] : [];
+        close(code, reason);
+      };
+      const taken: Uint8Array[] = [];
+      const opening = openDaemonCarrier(pcPipe, { daemonKeyPair: keys, onResumeKey: (key) => { taken.push(key); }, onResume: () => {},
+        events: { onopen: () => { throw new Error("onopen failed"); } } });
+      await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey) });
+      await expect(opening).rejects.toThrow("onopen failed");
+      expect([atClose, taken]).toEqual([[true, true, true], []]);
+    });
+  });
+});
+
+describe("Astra r1 (3): a handshaking client's transport error", () => {
+  it.each(["after the hello was sent", "during the hello's own send"] as const)("ends its sends at once, %s, with no close and no error handler", async (when) => {
+    let sends = 0;
+    const transport: Transport = { send: () => { if (++sends === 1 && when === "during the hello's own send") transport.onerror?.(new Error("socket failed")); },
+      close: () => {}, onmessage: null, onclose: null, onerror: null };
+    const client = await openClientSecureChannel(transport, { daemonPublicKeyB64: exportPublicKey(generateKeyPair().publicKey) });
+    const first = client.send("queued before ready");
+    first.catch(() => {});
+    if (when === "after the hello was sent") transport.onerror?.(new Error("socket failed"));
+    const second = client.send("after the error");
+    second.catch(() => {});
+    expect([Bun.peek.status(first), Bun.peek.status(second)]).toEqual(["rejected", "rejected"]);
   });
 });
 

@@ -17,7 +17,7 @@ import { prepareHandoff } from "./pairingHandoff.ts";
 import { setShellRoute } from "./shellRoute.ts";
 import { mountRelayShell } from "./shell.tsx";
 import { ACCOUNT_STEPS_WAIT_MS } from "./shellConnect.ts";
-import { createShellTestPage } from "./shell.test.tsx";
+import { createShellTestPage } from "./shell.fixture.ts";
 import { RelayTransport, type RelayTransportOptions } from "./transport.ts";
 
 const t = (key: string, vars?: Vars): string => translate("en", key, vars);
@@ -272,7 +272,7 @@ describe("the admission before a first link", () => {
       pendingPush: { get: async () => undefined, clear: async () => {} }, navigate() {}, checkPc: async () => ({ kind: "offline", reason: "relay" }),
       // a pairing (by code or a local comparison with no saved row) saves the new row's record, as PAIR does;
       // a sign-in with what is saved is refused once the PC ended the row
-      open: async (opening, transportOptions: RelayTransportOptions = {}) => {
+      open: async (opening, transportOptionsGiven?: RelayTransportOptions) => { const transportOptions = transportOptionsGiven ?? {};
         opens++;
         // as a transport does, an attempt that ended opens nothing
         transportOptions.signal?.throwIfAborted();

@@ -570,7 +570,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     await joinPc(pc, { confirmed: true, sheet: fresh ? "new" : "join", alone: true, ...(fresh ? { typed: true } : {}) });
     return true;
   };
-  const joinPc = async (pc: Pick<MyPc, "server_id" | "join"> & { readonly name?: string }, options: { confirmed?: true; typed?: true; sheet: "new" | "join"; alone?: true; pairingFallback?: true }): Promise<void> => {
+  const joinPc = async (pc: Pick<MyPc, "server_id" | "join"> & { readonly name?: string | undefined }, options: { confirmed?: true; typed?: true; sheet: "new" | "join"; alone?: true; pairingFallback?: true }): Promise<void> => {
     if (!pc.join) return;
     const offer: RelayOffer = { v: 1, server_id: pc.server_id, ...pc.join, ...(pc.name === undefined ? {} : { name: pc.name }) };
     await sendOffer(offer, { sheet: { mode: options.sheet, server_id: pc.server_id, ...(options.alone ? { alone: true } : {}), ...(options.pairingFallback ? { pairingFallback: true } : {}) }, ...(options.typed ? { typed: true } : {}), ...(options.confirmed ? { confirmed: true } : {}) },
@@ -618,7 +618,12 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   let unseenWait: Attempt | null = null;
   // a page left during that wait tries nothing more, even kept whole by the browser (back/forward cache): coming back
   // loads it again (`left`, the pageshow above), which asks the one rule anew
-  window.addEventListener("pagehide", () => { if (unseenWait !== null && last === unseenWait) { cancelAttempt(); left = true; } });
+  window.addEventListener("pagehide", () => {
+    if ((unseenWait !== null && last === unseenWait) || (app === null && opening !== null && last?.approvalPending)) {
+      cancelAttempt();
+      left = true;
+    }
+  });
   // The phone replaces the WebView when choosing another PC. Its original open may be older than a kept fact;
   // carry the carrier it actually has now, never the saved address of one it lost.
   const leavingPc = () => { if (app && transport && last) keepOwnAnswer(transport, last); };

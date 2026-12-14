@@ -11,11 +11,13 @@ import type { MachineSession } from "./machineSession.ts";
 import type { createSecretScreen, throttledReads } from "./secretScreen.ts";
 import type { createTerminalFold } from "./terminalFold.ts";
 import type { GhosttyFit, GhosttyTerminal } from "./ghostty/terminal.ts";
+import type { createOutputRecovery } from "./terminalOutput.ts";
 import type { TerminalMountDeps } from "./useTerminalMount.ts";
 
 /** `automatic`: xterm made the input itself (a query's answer), nobody typed it */
 /** `typedAt`: when it was captured (markTyped): what waited goes only over a link up since then (HerdrSocket.takesKey) */
-export type Typed = { input: string; keys: string[] | null; chord: boolean; stop: boolean; secret: boolean; typedAt: number; arrowModeEpoch?: number | null; automatic?: boolean };
+/** `plain`: typed as plain keys when it was entered (no chord, paste, composition or reply): it may be drawn ahead of its echo */
+export type Typed = { input: string; keys: string[] | null; chord: boolean; stop: boolean; secret: boolean; typedAt: number; arrowModeEpoch?: number | null; automatic?: boolean; plain?: true };
 
 export interface Cell { row: number; col: number }
 
@@ -62,10 +64,7 @@ export interface TerminalMount {
   arrowModeEpoch: number;
   arrowModeWitness: number | null;
   touchWheelDispatching: boolean;
-  outputLifetime: number;
-  recoveringPane: string | null;
-  joinReplay: boolean;
-  rejoin: boolean;
+  readonly recovery: ReturnType<typeof createOutputRecovery>;
   deferredAttach: boolean;
   viewBuffer: string[] | null;
   viewBytes: number;
@@ -82,6 +81,11 @@ export interface TerminalMount {
   beganMark: number | null;
   pinch: Pinch | null;
   pinchWatchPending: boolean;
+  /** typing drawn ahead of its echo (terminalInput/predict.ts): output frames received for the pane, keys the typing sent
+   *  (any other input this page sent ends a line), and where no typing lease is granted the times another client sized it */
+  outputFramesReceived: number;
+  ownInputs: number;
+  foreignGrids: number;
 
   // the effect's own functions
   readonly syncInputViewport: () => void;
@@ -97,7 +101,6 @@ export interface TerminalMount {
   readonly fitted: () => void;
   readonly syncHistory: () => boolean;
   readonly invalidateArrowModes: () => void;
-  readonly endRecovery: () => void;
   readonly failResume: () => void;
   readonly flushResume: () => void;
   readonly startResume: (pane: string, since?: number) => void;
@@ -115,7 +118,8 @@ export interface TerminalMount {
   readonly cancelCopy: () => void;
   readonly reserveCopy: (pane: string) => void;
   readonly mayReserveCopy: () => boolean;
-  readonly writeOutput: (data: string, replay?: boolean, done?: () => void, view?: boolean, acknowledge?: () => void, mode?: OutputMode) => void;
+  readonly onOutputGrid: (kind: "resize" | "stamp", apply: () => void) => void;
+  readonly writeOutput: (data: string | Uint8Array, replay?: boolean, done?: () => void, view?: boolean, acknowledge?: () => void, mode?: OutputMode) => void;
   readonly watchedPrompt: (pane: string | null) => boolean;
   readonly showSecret: (pane: string, prompt: string | null) => void;
   readonly retireOutput: () => void;

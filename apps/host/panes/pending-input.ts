@@ -5,13 +5,26 @@ export interface PendingIdentity {
   agent: string | null;
   terminalId: string;
   session: string | null;
-  processPid?: number | null;
-  processBirth?: number | null;
-  omoSession?: string | null;
+  /** Undefined is unbound, null an unproven binding. A known selection never follows a new thread. */
+  codexSelection?: string | null | undefined;
+  agySelection?: string | undefined;
+  readonly claudeSelection?: string | undefined;
+  pendingTarget?: string | undefined;
+  /** A later hold can replace the displayed error while the original launch remains unverified. */
+  readonly unverifiedLaunch?: Fault | undefined;
+  processPid?: number | null | undefined;
+  processBirth?: number | null | undefined;
+  omoSession?: string | null | undefined;
+  /** True when `omoSession` was verified from a live foreground holder record, so losing it fails closed. */
+  omoSessionHeld?: boolean | undefined;
   /** the session Claude's PID record names: it changes with /clear and /resume in the same process, hook or not */
-  claudeSession?: string | null;
-  /** Pi's extension-verified file when the backend does not report the session. */
-  piSession?: { readonly path: string; readonly fileIdentity: string | null };
+  claudeSession?: string | null | undefined;
+  /** Pi discovery identified a different writer while the submitted message was waiting. */
+  piConflict?: boolean;
+  /** A send admitted before Pi discovery finished requires this program at every handoff. */
+  requireProgram?: true;
+  /** Pi can navigate within a file without changing the backend session or inode. */
+  piSession?: { readonly path: string; readonly fileIdentity: string | null; readonly selection?: string | undefined };
 }
 
 /** Whether two reads of a process's start name the same process. macOS allows a second: its birth was once read from
@@ -27,6 +40,9 @@ export function sameProcessBirth(before: number, after: number, platform: NodeJS
 export function samePendingIdentity(before: PendingIdentity, after: PendingIdentity, platform: NodeJS.Platform = process.platform): boolean {
   const changed = <T>(a: T | null | undefined, b: T | null | undefined) => a != null && b != null && a !== b;
   return before.agent === after.agent && before.terminalId === after.terminalId
+    && (before.codexSelection === undefined || before.codexSelection === after.codexSelection)
+    && (before.agySelection === undefined || before.agySelection === after.agySelection)
+    && before.claudeSelection === after.claudeSelection
     && !changed(before.session, after.session) && !changed(before.omoSession, after.omoSession)
     && !changed(before.claudeSession, after.claudeSession)
     && !changed(before.processPid, after.processPid)
@@ -173,6 +189,7 @@ export class PendingInputs<Owner, Lease> {
   list(owner: Owner, paneId: string): PendingMessage[] {
     const waiting = this.waits.get(paneId);
     return [...this.records.values()].filter((item) => item.owner === owner && item.paneId === paneId).map((item) => ({ ...item.message, ...(item.message.error ? { error: { ...item.message.error } } : {}),
+      ...(item.identity.pendingTarget ? { pending_target: item.identity.pendingTarget } : {}),
       ...(waiting !== undefined && item.message.state === "queued" ? { waiting } : {}) }));
   }
 
@@ -257,6 +274,10 @@ export class PendingInputs<Owner, Lease> {
 
   /** The pending message `id`, still held here, was accepted for an agent alone: a saved copy's resend keeps that whatever it says. */
   agentOnly(paneId: string, id: string): boolean { const item = this.records.get(id); return item?.paneId === paneId && item.message.agent_only === true; }
+
+  unverifiedLaunch(id: string): Fault | undefined { return this.records.get(id)?.identity.unverifiedLaunch; }
+  resendTarget(id: string): string | undefined { return this.records.get(id)?.identity.pendingTarget; }
+  resendAgySelection(id: string): string | undefined { return this.records.get(id)?.identity.agySelection; }
 
   holds(paneId: string): boolean { return [...this.records.values()].some((item) => item.paneId === paneId); }
 

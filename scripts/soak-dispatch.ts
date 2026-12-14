@@ -100,7 +100,7 @@ export interface JobInfo {
   readonly status: string;
   readonly labels: readonly string[];
   readonly started_at: string | null;
-  readonly runner_name?: string | null;
+  readonly runner_name?: string | null | undefined;
   readonly created_at?: string;
 }
 

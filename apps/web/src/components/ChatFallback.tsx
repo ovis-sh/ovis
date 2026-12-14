@@ -36,9 +36,9 @@ function fallbackTurn(message: TranscriptMessage): ConversationTurn {
 
 export function ChatFallback({ paneId, agent, visible, messages, scrollback, outcomes, restored, actions, skills, unavailable, onOpenTerminal }: {
   paneId: string; agent: string | null; visible: boolean; messages: readonly TranscriptMessage[]; outcomes: readonly CommandOutcome[];
-  scrollback?: string;
+  scrollback?: string | undefined;
   unavailable?: ConversationResponse["unavailable"];
-  onOpenTerminal?: () => void;
+  onOpenTerminal?: (() => void) | undefined;
   restored: string | null; actions: OutcomeActions | null; skills: SkillMatcher | null;
 }) {
   const turns = useMemo(() => messages.filter((message) => message.role !== "status").map(fallbackTurn), [messages]);
@@ -56,13 +56,15 @@ export function ChatFallback({ paneId, agent, visible, messages, scrollback, out
   </>;
 }
 
-function UnavailableReason({ agent, reason, onOpenTerminal }: { agent: string; reason: NonNullable<ConversationResponse["unavailable"]>; onOpenTerminal?: () => void }) {
+function UnavailableReason({ agent, reason, onOpenTerminal }: { agent: string; reason: NonNullable<ConversationResponse["unavailable"]>; onOpenTerminal?: (() => void) | undefined }) {
   const t = useT();
   const listed = agentName(agent);
   const name = listed === agent ? agentDisplayLabel(agent) : listed;
   const words = (() => {
     switch (reason) {
-      case "not_found": return t("{agent} has not recorded a conversation Ovis can find for this pane yet. Before the first message this is normal; if it stays, use the terminal.", { agent: name });
+      case "not_found": return agent === "codex"
+        ? t("Ovis can't confirm which conversation Codex has open. Check the terminal before sending a message.")
+        : t("{agent} has not recorded a conversation Ovis can find for this pane yet. Before the first message this is normal; if it stays, use the terminal.", { agent: name });
       case "no_reader": return t("Ovis can't read {agent} conversations yet. Use the terminal to work with it.", { agent: name });
       case "unreadable": return t("Ovis couldn't find or read the file {agent} keeps this conversation in. Use the terminal.", { agent: name });
       case "no_integration": return t("{agent} chat needs herdr's {agent} integration, which is not installed on this PC. Settings → Agents shows the command that installs it; then start {agent} again in this pane.", { agent: name });

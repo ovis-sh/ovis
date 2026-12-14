@@ -176,7 +176,7 @@ licenses follow. Tokyo Night Day uses folke's Apache-2.0 port, not the original 
 
 ## Legend List
 
-The chat timeline uses [`@legendapp/list`](https://github.com/LegendApp/legend-list) 3.3.5.
+The chat timeline uses [`@legendapp/list`](https://github.com/LegendApp/legend-list) 3.9.2.
 
 ```
 MIT License
@@ -204,9 +204,10 @@ SOFTWARE.
 
 ### t3code DOM reorder adaptation
 
-The web ESM entry adapts t3code's state-preserving `Element.moveBefore` approach
-from revision `bed923986fbcbe8279f23b9367efde1596bde1f9`, under the MIT License
-printed above, with this copyright notice:
+Up to `@legendapp/list` 3.3.5, Ovis's patch of the web ESM entry adapted t3code's
+state-preserving `Element.moveBefore` approach from revision
+`bed923986fbcbe8279f23b9367efde1596bde1f9`, under the MIT License printed above, with this
+copyright notice (3.9.2 reorders rows with `moveBefore` itself, and the patch no longer carries it):
 
 ```
 Copyright (c) 2026 T3 Tools Inc.
@@ -2895,6 +2896,34 @@ with these copyright notices:
 - `@capacitor/barcode-scanner` 3.1.3: `Copyright (c) 2024 OutSystems`
 
 ```
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Base UI
+
+The client uses [`@base-ui/react`](https://github.com/mui/base-ui) 1.9.0, unmodified:
+
+```
+MIT License
+
+Copyright (c) 2019 Material-UI SAS
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights

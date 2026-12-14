@@ -1,3 +1,4 @@
+import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { afterEach, expect, it, mock, setSystemTime, spyOn } from "bun:test";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,14 +8,14 @@ import * as claude from "../agents/claude/claude-sessions.ts";
 import * as client from "../herdr/client.ts";
 import * as opencode from "../panes/opencode-native.ts";
 import * as pi from "../agents/pi/pi.ts";
-import * as prompt from "../panes/prompt.ts";
+import * as prompt from "../panes/command-sends.ts";
 import * as processStart from "../platform/process-start.ts";
 import * as composer from "./composer.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 
-afterEach(() => { mock.restore(); setSystemTime(); });
+afterEach(() => { forgetAbsentClaudePanes([]); mock.restore(); setSystemTime(); });
 
 const PROMPT = "Enter passphrase for key '/tmp/key': ";
 
@@ -24,7 +25,9 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
   afterDrain?: (pane: Pane, turn: () => Promise<void>) => Promise<void>;
   behind?: number;
   herdrStatus?: string }) {
-  spyOn(pi, "piTranscriptPath").mockResolvedValue(null);
+  const id = crypto.randomUUID();
+  const path = `/fixture/2026-10-24T01-34-00-000Z_${id}.jsonl`;
+  spyOn(pi, "piTranscriptPath").mockResolvedValue(mode === "pi" ? { unwritten: { id, path } } : null);
   if (mode === "claude") { spyOn(claude, "claudeForegroundSession").mockResolvedValue("session-a"); spyOn(composer, "freeClaudeBox").mockResolvedValue(undefined as never); }
   if (mode === "skill" && !boxCheck) spyOn(composer, "freeAgentInput").mockResolvedValue(undefined);
   if (mode === "skill") { spyOn(prompt, "prepareCommandSend").mockReturnValue({} as never); spyOn(prompt, "bindCommandProcess").mockImplementation(() => {}); spyOn(opencode, "startOpenCodeWatch").mockReturnValue(null); }
@@ -66,7 +69,7 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
   const agent = mode === "skill" || mode === "missing" ? "gjc" : mode === "codex-queued" ? "codex" : mode === "devin-queued" ? "devin" : mode === "kiro-queued" ? "kiro" : mode;
   const pane = {
     pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent, agent_status: "working", cwd: "/tmp", focused: false, revision: 0,
-    ...(mode === "pi" ? { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: "/fixture/session-a.jsonl" } } : {}),
+    ...(mode === "pi" ? { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path } } : {}),
   } as HerdrPane;
   const frames: ServerMessage[] = [];
   told = frames;
@@ -82,6 +85,10 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
     clientSnapshot: async () => ({ panes: [{ ...pane }] }) as unknown as SessionSnapshot,
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 1_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   });
+  if (mode === "claude") {
+    shown.foreground = [{ pid: 41001, name: "claude", argv: ["claude"] }];
+    await foregroundChoice("p");
+  }
   const text = mode === "skill" ? "@effect" : "FOLLOWUP";
   await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text, payload: text, delivery: mode === "codex" ? "hold" : "queue" });
   if (mode === "codex") {

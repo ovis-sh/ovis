@@ -38,7 +38,7 @@ export interface InteractivePrompt {
   /** Native OpenCode question explicitly marked required: false; an empty answer skips it. */
   optional?: true;
   /** A multi-select whose typed answer goes with its checks in one answer (pi-ask's ask_user; OpenCode's native form says so by its agent). */
-  checks_with_text?: true;
+  checks_with_text?: true | undefined;
   /** Moving between steps saves the step's unsent edits on the server (pi-ask's ask_user): a step button never waits for them. */
   drafts_saved?: true;
   /** index of the "type your own answer" option, when the menu has one */
@@ -49,21 +49,21 @@ export interface InteractivePrompt {
   queued?: "collapsed" | "open";
   /** the questions of a form that asks several at once (omo), in order: which are answered and
    * which one the card asks now (none while the answers are reviewed). Absent for one question */
-  steps?: InteractivePromptStep[];
+  steps?: InteractivePromptStep[] | undefined;
   /** the answers a review asks to submit (Claude, omp), each question with what was picked for it,
    * read whole where the terminal wrapped them. A question cut off above the pane's top is null */
   answers?: InteractivePromptAnswer[];
   /** whether the prompt can step back to a previous question in a multi-step form */
-  can_step_back?: boolean;
+  can_step_back?: boolean | undefined;
   /** whether the prompt can go on to the next question without answering this one, as the agent's own
    * key does (omo's Tab, Codex's →, Hermes's Tab): answered with `step_next` */
-  can_step_next?: boolean;
+  can_step_next?: boolean | undefined;
   /** previously selected option index for a single-select step, if any */
-  default_option_index?: number | null;
+  default_option_index?: number | null | undefined;
   /** previously selected option indices for a multi-select step, if any */
-  default_option_indices?: number[];
+  default_option_indices?: number[] | undefined;
   /** previously entered custom text for a step, if any */
-  default_custom_text?: string;
+  default_custom_text?: string | undefined;
   /** the last-resort card for a blocked pane no reader knows: answered with its own buttons only,
    * so a message typed in the chat still goes to the agent as typed */
   fallback?: true;
@@ -100,7 +100,7 @@ export interface InteractivePrompt {
     descriptions?: Record<number, CardText>;
     /** by index into `steps` */
     steps?: Record<number, CardText>;
-  };
+  } | undefined;
 }
 
 /** Card text the bridge wrote itself: an English key of the client's dictionaries, and the values of its `{placeholders}`, which may be card text too. */
@@ -114,7 +114,7 @@ export interface InteractivePromptStep {
   answered: boolean;
   current: boolean;
   /** The native widget can switch to this step without submitting an answer. */
-  can_navigate?: boolean;
+  can_navigate?: boolean | undefined;
 }
 
 export interface InteractivePromptAnswer {

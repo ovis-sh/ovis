@@ -6,7 +6,7 @@ import { isOfferDirectCarrier } from "../../../../../packages/mux/relay-offer.ts
 import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import type { ResumeNotice, Transport } from "../transport.ts";
 import { CarrierDownError } from "../transport.ts";
-import { attemptReached, nextResumeStep } from "../../../../../packages/mux/relay-resume.ts";
+import { attemptReached, nextResumeStep, unknownSession } from "../../../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../../../packages/mux/relay-resume.ts";
 import { t } from "../i18n.ts";
 import { openRelayChannel, RelayNewSessionsRefusedError, RelayOverCapError, RelayPcOfflineError, SecurityOfferChangedError, UnsafeRelayDestinationError } from "./channel.ts";
@@ -16,9 +16,11 @@ import { openRefusalOf } from "../account/openPc.ts";
 import type { RelayChannel, RelayChannelOptions, RelayServerInfo, RelaySocket } from "./channel.ts";
 import { indexedDeviceStore, ServerIdentityChangedError, type RelayDevice } from "./device.ts";
 import { pcRefusal, refusePc, refuseRoute, routeRefused } from "./pcRefusals.ts";
+import { attemptHeard, ReachCause } from "./reachCause.ts";
 import { relayResourceUrl, serveRelayResources } from "./resources.ts";
 import { isEventStream, RelayEventSource, RelayWebSocket } from "./relayStreams.ts";
 import { knownSize, method, target, tooLarge } from "./relayRequest.ts";
+import { untilClosed } from "./transport/untilClosed.ts";
 
 export { RelayEventSource, RelayWebSocket, SSE_BUFFER_LIMIT } from "./relayStreams.ts";
 import { startWakeDetector, type WakeDetector } from "../../../../../packages/mux/relay-wake.ts";
@@ -131,7 +133,7 @@ function networkInformation(): NetworkInformationLike | undefined {
 /** A direct carrier admitted beside the relay for an upgrade, and how its close is told to the attempt that adopts it. */
 interface AdmittedBeside { readonly channel: RelayChannel; bind(onClose: (error: Error) => void): void }
 /** One attempt `opening` runs: its abort, and whether the page was hidden at any time since it began. */
-interface Attempt { readonly abort: AbortController; hidden: boolean }
+interface Attempt { readonly abort: AbortController; hidden: boolean; pendingApproval?: true }
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void; readonly reject: (error: unknown) => void } {
   let resolve = (): void => {};
@@ -141,24 +143,6 @@ function deferred(): { readonly promise: Promise<void>; readonly resolve: () => 
 }
 
 type Opening = ReturnType<typeof deferred>;
-
-/**
- * `inner`, with `closed` told when its close comes and `sent` told of each send: a resume lane's first binary send is its
- * receipt, which makes its carrier provisional (DESIGN 2.5, client step 5).
- */
-function untilClosed(inner: RelaySocket, closed: () => void, sent?: (data: string | ArrayBuffer) => void): RelaySocket {
-  let listener: RelaySocket["onclose"] = null;
-  inner.onclose = (event) => { closed(); listener?.(event); };
-  return {
-    get binaryType() { return inner.binaryType; }, set binaryType(value) { inner.binaryType = value; },
-    get readyState() { return inner.readyState; },
-    get named() { return inner.named; },
-    send: (data) => { inner.send(data); sent?.(data); }, close: (code, reason) => inner.close(code, reason),
-    get onmessage() { return inner.onmessage; }, set onmessage(value) { inner.onmessage = value; },
-    get onclose() { return listener; }, set onclose(value) { listener = value; },
-    get onerror() { return inner.onerror; }, set onerror(value) { inner.onerror = value; },
-  };
-}
 
 /** Whether to hand a refusal back to the shell rather than retry it on this transport. The shell retries account holds and temporary refusals with the same key. */
 export function isFatalRelayError(error: unknown, { accountOpensAll = false, handOffSavedRefusals = false }: Pick<RelayTransportOptions, "accountOpensAll" | "handOffSavedRefusals"> = {}): error is Error {
@@ -233,8 +217,8 @@ export class RelayTransport implements Transport {
   private opening: Opening | undefined;
   /**
    * The attempt `opening` runs: its own abort, and whether the page was hidden at any time since it began. Such an
-   * attempt may have been frozen with its socket still connecting: showing the page drops it (wake), and its failure
-   * says nothing of the relay, so it never falls back to the other one.
+   * attempt may have frozen while connecting. Wake replaces it unless the PC is already waiting for approval
+   * on this connection. A hidden attempt's failure never triggers a fallback to a different relay.
    */
   private attempt: Attempt | undefined;
   private stopped = false;
@@ -268,7 +252,7 @@ export class RelayTransport implements Transport {
   private missed: string | undefined;
   private reracedAt = -Infinity;
   private reracing: AbortController | undefined;
-  private found: "pc" | "relay" | undefined;
+  private readonly reach = new ReachCause(() => this.routeChanged());
   private readonly relayWinners: Set<string>;
   private wakeDetector: WakeDetector | undefined;
   /** the armed resume pause's check of its end on the session's clock, run on every wake detector tick */
@@ -284,7 +268,7 @@ export class RelayTransport implements Transport {
   private provisionalVia: string | undefined;
   /** a resumable session whose carrier is down: its resume attempts run (resumeLoop) and it counts as down until one is proven */
   private resuming: RelayChannel | undefined;
-  /** the session the resume rule ended for a hello (resumeEnded), until its close comes */
+  /** the session the client closed itself, for a hello (resumeEnded) or a renew, until its close comes */
   private ending: RelayChannel | undefined;
   /** the losses of a live carrier so far: each starts a suspension of its own, and a request is bound to the carrier up when it was made */
   private suspensions = 0;
@@ -314,6 +298,7 @@ export class RelayTransport implements Transport {
     // the PC refused for a changed security offer: a wake neither ends the one direct try under way nor starts another
     if (this.standsDown()) return;
     if (this.opening) {
+      if (this.attempt?.pendingApproval) return;
       ++this.generation;
       this.attempt?.abort.abort();
       this.cancelRetry?.();
@@ -365,7 +350,7 @@ export class RelayTransport implements Transport {
     }
     // its socket may still be connecting from before a freeze, and would fail only seconds from now: start again at once
     if (this.standsDown()) return;
-    if (!this.stopped && this.opening && this.attempt?.hidden) {
+    if (!this.stopped && this.opening && this.attempt?.hidden && !this.attempt.pendingApproval) {
       ++this.generation;
       this.attempt.abort.abort();
       this.cancelRetry?.();
@@ -449,26 +434,35 @@ export class RelayTransport implements Transport {
 
   private async establish(attempt: Attempt): Promise<void> {
     const generation = ++this.generation;
+    this.reach.fresh();
     // A one-use pairing code must never be reused after admission; until a channel opened, an attempt that replaces
     // the first one (wake) is still the first pairing.
     const first = this.known === undefined;
     const { code, ...savedOffer } = this.offer;
     const offer = first ? this.offer : savedOffer;
+    const keyProof = this.options.keyProof;
     const options: RelayChannelOptions & { readonly signal: AbortSignal } = {
       ...this.options, signal: AbortSignal.any([this.abort.signal, attempt.abort.signal]),
+      ...(keyProof ? { keyProof: (fingerprint: string) => {
+        if (this.attempt !== attempt) return;
+        attempt.pendingApproval = true;
+        keyProof(fingerprint);
+      } } : {}),
       ...(first ? {} : { pcAnswerMs: RECONNECT_PC_ANSWER_MS }),
       // a sign-in offers resume (DESIGN 2.5): a lost carrier is then held for a resume, not reported closed
       resumable: true,
       onCarrierLost: () => { if (generation === this.generation && !this.stopped) this.carrierLost(); },
       onAssigned: (pcOnline) => {
         if (generation !== this.generation || this.channel) return;
-        if (pcOnline !== true) this.unreachedNow("pc");
+        this.reach.relayAnswered(pcOnline);
         if (!attempt.hidden) this.options.onAssigned?.(pcOnline);
       },
+      onPcHeard: () => { if (generation === this.generation && !this.channel) this.reach.pcHeard(); },
+      onRelayHeard: (pcOnline) => { if (generation === this.generation && !this.channel) this.reach.relayHeard(pcOnline); },
       onClose: (error) => {
         if (generation !== this.generation || this.stopped) return;
         const switching = this.switching !== undefined && this.switching === this.channel;
-        // the session the rule ended for a hello (resumeEnded): this close is the client's choice, no word on reaching anything
+        // the session the rule ended for a hello (resumeEnded), or a renew: this close is the client's choice, no word on reaching anything
         const chosen = this.ending !== undefined && this.ending === this.channel;
         this.ending = undefined;
         // a direct carrier lost on its own is most often a handover: it may answer again once the new network settles
@@ -513,7 +507,7 @@ export class RelayTransport implements Transport {
     this.channel = channel;
     this.slept = false;
     this.via = channel.direct;
-    this.found = undefined;
+    this.reach.up();
     // what this carrier's PC selected is known before anyone is told it is up (its version)
     this.known = channel.server;
     this.routeChanged();
@@ -532,7 +526,7 @@ export class RelayTransport implements Transport {
       if (generation > waiting.after) { this.renewing.delete(waiting); waiting.up(); }
     }
     // a renew asked while this attempt was on its way: it may have signed with the old key, so the next one signs again
-    if (this.renewing.size > 0) { channel.close(); return; }
+    if (this.renewing.size > 0) { this.ending = channel; channel.close(); return; }
     if (this.options.directSocket) {
       this.directCarriers = channel.directCarriers ?? [];
       if (this.via === undefined) {
@@ -998,10 +992,8 @@ export class RelayTransport implements Transport {
       const attempt = !refused && next && next.step !== "hello" ? core.attempt(now, next.step) : null;
       if (!core || !next || !attempt) { this.resumeEnded(channel); return; }
       used = next.used;
-      // what the attempt hears, as it hears it, so the PC's row says why it is lost (as failed() does for a reconnect):
-      // a relay with nobody for the PC is `pc`; the PC's response (an answer or a refusal), a relay that has it, or one that
-      // gives no word (an older relay) contradict any cause, and an unknown one is told as none
-      attempt.onFound(() => { if (mine() && attempt.current) this.unreachedNow(!attempt.pcAnswered && attempt.relayHint === "absent" ? "pc" : undefined); });
+      // what the attempt hears, as it hears it, so the PC's row says why it is lost, by the rule a fresh attempt's goes by (causeOf)
+      attempt.onFound(() => { if (mine() && attempt.current) this.reach.tell(attemptHeard(attempt), false); });
       const report = await this.runAttempt(attempt);
       if (!mine()) {
         // its proven carrier went before this: nothing waits for that proof any more
@@ -1013,15 +1005,12 @@ export class RelayTransport implements Transport {
         return;
       }
       last = report;
-      // an attempt no relay and no PC answered: a direct lane that opened reached the PC; on every lane, none reached is `relay`
-      if (attempt.relayHint === undefined && !attempt.pcAnswered) {
-        if (attemptReached(report)) this.unreachedNow(undefined);
-        else if (report.kind === "every") this.unreachedNow("relay");
-      }
-      // a miss goes on at once, and so does an attempt a lane was refused in (something answered there) or the recovery
-      // attempt (the rule says hello next); an attempt on every lane whose lanes found nothing waits the usual pause
-      // (DESIGN 2.5 "What is counted")
-      if (report.kind === "every" && !attemptReached(report) && !report.lanes.some((lane) => lane.end.kind === "refused")) await this.pause(core.clock, (core.lostAt ?? now) + core.windowMs);
+      // only an attempt on every lane that heard nothing says no relay was reached
+      this.reach.tell(attemptHeard(attempt, report), report.kind === "every");
+      // a miss goes on at once, and so do the recovery attempt and a 4011 the rule's step 1 takes (both say hello next); an
+      // attempt on every lane that reached nothing waits the usual pause, a refusal with no other word included (DESIGN 2.5
+      // "What is counted"): a refusal proves nothing of who sent it, and going on at once could repeat at one clock reading
+      if (report.kind === "every" && !attemptReached(report) && !unknownSession(report)) await this.pause(core.clock, (core.lostAt ?? now) + core.windowMs);
     }
   }
 
@@ -1063,9 +1052,11 @@ export class RelayTransport implements Transport {
     this.plannedDirect = undefined;
     this.slept = false;
     this.via = this.provisionalVia;
+    // the relay that carried the resume is the session's (a race may have picked another); a direct resume keeps it
+    this.relay = attempt.taken?.lane.relay ?? this.relay;
     this.delay = RETRY_FIRST_MS;
     this.upSince = timers.now();
-    this.found = undefined;
+    this.reach.up();
     this.routeChanged();
     if (this.provisional === attempt) this.tell({ state: "proven", attempt: attempt.gen });
     void channel.mux.measure();
@@ -1172,13 +1163,7 @@ export class RelayTransport implements Transport {
    * While no carrier is up, what reconnecting has found so far: `pc`, the relay took the socket and has nobody for the
    * PC; `relay`, no relay was reached. Told through onRouteChange.
    */
-  get unreached(): "pc" | "relay" | undefined { return this.channel && !this.resuming ? undefined : this.found; }
-
-  private unreachedNow(found: "pc" | "relay" | undefined): void {
-    if (this.found === found) return;
-    this.found = found;
-    this.routeChanged();
-  }
+  get unreached(): "pc" | "relay" | undefined { return this.channel && !this.resuming ? undefined : this.reach.unreached; }
 
   private readonly routeListeners = new Set<() => void>();
 
@@ -1197,11 +1182,12 @@ export class RelayTransport implements Transport {
    */
   renew(): Promise<void> {
     const up = new Promise<void>((resolve) => this.renewing.add({ after: this.generation, up: resolve }));
+    this.ending = this.channel;
     this.channel?.close();
     return up;
   }
 
-  /** `chosen`: the client closed the carrier itself (resumeEnded), so the close tells nothing of what can be reached. */
+  /** `chosen`: the client closed the carrier itself (resumeEnded, renew), so the close tells nothing of what can be reached. */
   private failed(error: unknown, carrierClosed = false, chosen = false): void {
     if (this.stopped) return;
     // A lost, already-open carrier also reports internal_error. Keep the app mounted for that reconnect;
@@ -1214,7 +1200,7 @@ export class RelayTransport implements Transport {
       if (error instanceof RelayPcOfflineError && globalThis.document?.visibilityState !== "hidden") this.delay = RETRY_PC_AWAY_MS;
       const busy = error instanceof MuxProtocolError && error.code === "resource_exhausted";
       if (busy) this.delay = Math.max(this.delay, RETRY_JITTER_FROM_MS);
-      if (!chosen) this.unreachedNow(error instanceof RelayPcOfflineError ? "pc" : "relay");
+      if (!chosen) this.reach.failed(error instanceof RelayPcOfflineError);
       this.retry(busy);
       if (error instanceof RelayPcOfflineError) this.options.onPcAway?.();
       return;
@@ -1265,7 +1251,7 @@ export class RelayTransport implements Transport {
 
   private mux() {
     // a carrier that is down or provisional refuses: a request made in a resume's gap never leaves late (DESIGN 2.5)
-    if (this.stopped || !this.channel?.mux.active || this.resuming) throw new CarrierDownError();
+    if (this.stopped || !this.channel?.mux.opening || this.resuming) throw new CarrierDownError();
     return this.channel.mux;
   }
 
@@ -1311,7 +1297,7 @@ export class RelayTransport implements Transport {
     const mux = this.mux();
     // a loss of that carrier before it opens fails it, a resume of the same session's included
     const suspension = this.suspensions;
-    const connected = (): void => { if (this.stopped || !mux.active || this.suspensions !== suspension) throw new CarrierDownError(); };
+    const connected = (): void => { if (this.stopped || !mux.opening || this.suspensions !== suspension) throw new CarrierDownError(); };
     // Firefox has no Request.body (undefined, where a request without one has null): its body is buffered below,
     // so one over the PC's request limit is refused before Request copies it, when its size is known
     const buffered = new Request("https://relay.ovis.invalid/").body === undefined;
@@ -1485,9 +1471,9 @@ export class RelayTransport implements Transport {
     this.cancelRetry = undefined;
     this.endUpgrade();
     this.stopCarrierProbe();
-    this.abort.abort();
-    this.channel?.close();
+    this.channel?.close(); // says GOAWAY, which the abort below would cut short, and the PC would hold the session
     this.channel = undefined;
+    this.abort.abort();
     this.routeChanged();
     this.options.signal?.removeEventListener("abort", this.aborted);
     globalThis.removeEventListener?.("online", this.networkBack);

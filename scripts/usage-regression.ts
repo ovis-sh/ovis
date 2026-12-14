@@ -7,6 +7,7 @@ import { AGENT_CATALOG, catalogRow } from "../packages/protocol/agent-catalog.ts
 import type { UsageReport } from "../packages/protocol/protocol.ts";
 import { FONT_LOAD_TIMEOUT_MS } from "../apps/web/src/lib/fontFamily.ts";
 import { openSettingsPage } from "./settings-page.ts";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 
 async function openUsageDrawer(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open workspace list", exact: true }).click();
@@ -561,14 +562,14 @@ export async function checkUsageSignInAgain(browser: Browser, origin: string): P
         const events: string[] = [];
         Object.assign(window, { usageLoginEvents: events });
         const original = window.fetch;
-        window.fetch = async (input, init) => {
+        window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
           const url = String(input);
           if (url.endsWith("/api/usage/login") && init?.method === "POST"
             && typeof init.body === "string" && !JSON.parse(init.body).follow) events.push("tab");
           const response = await original(input, init);
           if (url.endsWith("/api/usage/login/cancel")) events.push("cancel");
           return response;
-        };
+        }) as typeof window.fetch;
       });
       await context.route("**/api/usage/login/cancel", async (route) => {
         cancelled.push(route.request().postDataJSON());
@@ -642,7 +643,7 @@ export async function checkUsageSignInAgain(browser: Browser, origin: string): P
       assert.deepEqual(posted, [followed, followed, inTab, followed, followed, inTab], "the server is asked by the account's key, never a path: followed, and in a tab once Open terminal is chosen");
       assert.deepEqual(cancelled, Array(2).fill({ login: "00000000-0000-4000-8000-000000000009" }), "Open terminal stops the followed sign-in before the tab starts");
       assert.deepEqual(events, ["follow", "follow", "cancel", "tab", "follow", "follow", "cancel", "tab"], "each tab starts after its followed sign-in was cancelled");
-      assert.deepEqual(await page.evaluate(() => (window as Window & { usageLoginEvents: string[] }).usageLoginEvents),
+      assert.deepEqual(await page.evaluate(() => (window as unknown as { usageLoginEvents: string[] }).usageLoginEvents),
         ["cancel", "tab", "cancel", "tab"], "the browser awaits each cancel response before issuing a tab start");
       assert.deepEqual(errors, []);
     } finally {
@@ -776,6 +777,7 @@ export async function checkUsagePopoverKeepsKeyboard(browser: Browser, origin: s
 }
 
 if (import.meta.main) {
+  await ensureBuiltClient("usage-regression");
   await import("./test-herdr.ts");
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -788,7 +790,7 @@ if (import.meta.main) {
   let server: ReturnType<typeof createServer> | undefined;
   let browser: Browser | undefined;
   try {
-    server = createServer({
+    server = createServer({ distDir: runClientDir(),
       port: 0, hostname: "127.0.0.1", token: "", stateDir: root,
       usage: new UsageService({ ...systemUsageContext(), home: root, env: {} }, []),
     });

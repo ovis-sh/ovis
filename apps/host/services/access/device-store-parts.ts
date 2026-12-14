@@ -38,7 +38,7 @@ export type KeyRemovedCause = "revoke" | "remove" | "block" | "revoke_all";
 export const VOUCHED: ReadonlySet<unknown> = new Set<JoinedBy>(["code", "service"]);
 
 /**
- * The three ways relay pairing failures are counted (docs/account.md, "Who may admit a device"): codes
+ * The three ways relay pairing failures are counted (docs/relay.md, "Who gets in"): codes
  * and comparisons for this PC alone, comparisons asking to join the account, and another PC of the
  * account vouched for, so a flood of one kind cannot pause the others.
  */
@@ -94,7 +94,7 @@ export interface DeviceStoreState {
  * `expires`: the wall-clock end of its ten minutes, which its `expires_at` shows; `deadline`: the same end on the
  * store's clock, which only moves forward; `over`: set the first time either says its ten minutes are over (codeOver)
  */
-export interface PendingCode { code: string; id: string; expires: number; deadline: number; over?: true; attempts: number; lanAttempts?: number; remote: boolean; startedBy: string | null; approvedIn?: string; memberRequired: boolean; ownPc?: boolean; open?: boolean; noAccountOnly?: boolean; atPc?: true; holders: Set<string>; waiting?: WaitingRows; named?: { readonly account: string }; issuedUnder?: string; reserved?: Map<string, { readonly key: string; readonly how: "code" | "qr" }>; cancelExpiry?: () => void }
+export interface PendingCode { code: string; id: string; expires: number; deadline: number; over?: true; attempts: number; lanAttempts?: number; remote: boolean; startedBy: string | null; approvedIn?: string; memberRequired: boolean; ownPc?: boolean; open?: boolean; noAccountOnly?: boolean; atPc?: true; holders: Set<string>; waiting?: WaitingRows; named?: { readonly account: string }; issuedUnder?: string; reserved?: Map<string, { readonly key: string; readonly how: "code" | "qr" }>; cancelExpiry?: (() => void) | undefined }
 
 /**
  * A browser's stream keys (shared/protocol.ts, "Browser stream keys"): HttpOnly cookies named

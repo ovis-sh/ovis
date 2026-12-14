@@ -71,6 +71,9 @@ test("the GitHub job token given to release downloads is step-local and runs onl
             PTY_TREE: "${{ steps.pty-trees.outputs.pty }}",
             LAUNCHER_TREE: "${{ steps.pty-trees.outputs.launcher }}",
           } : {}),
+          ...(label === "ci.yml/browser-other/Pinned ffmpeg for the relay media run" ? {
+            FFMPEG_PREBAKED: "/opt/ffmpeg-static/b6.1.1/ffmpeg.gz",
+          } : {}),
         });
         actual.push([label, step.run?.trim()]);
       }
@@ -102,6 +105,7 @@ const otherUses = [
   "pages.yml/current/Check the built commit is main's head",
   "pages.yml/deploy/Verify deployment SHA is current",
   "pty-sidecar-attach.yml/attach/Attach the Rust PTY host to the release",
+  "pty-sidecar-attach.yml/prepare/Stage the Rust PTY host for the release",
   "queue-flakes.yml/import/Fold pr-merge's flakes.log in",
   "queue-flakes.yml/import/Fold the old tracking issue in and close it",
   "queue-flakes.yml/record/Look for anything to record",

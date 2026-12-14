@@ -19,7 +19,8 @@ beforeEach(() => {
   index = 0;
   const go = (steps: number): void => {
     index += steps;
-    page.window.dispatchEvent(new page.window.PopStateEvent("popstate", { state: entries[index] }));
+    const state = entries[index];
+    page.window.dispatchEvent(new page.window.PopStateEvent("popstate", state === undefined ? {} : { state }));
   };
   Object.defineProperties(page.window.history, Object.getOwnPropertyDescriptors({
     get state() { return entries[index]; },

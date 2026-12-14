@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { DECLARATION_BUILD, TSC, tscEnv } from "../declarations.ts";
 import { repo } from "../source-scan.ts";
-import { type CountChanges, GitError, atBase, changedSince, fileText, movesInto, raisedAbove } from "./count-moves.ts";
+import { type CountChanges, GitError, atBase, carried, changedSince, fileText, movesInto, raisedAbove } from "./count-moves.ts";
 import { LINT_CORRECTNESS, codeIn, lintArguments, lintFolderList } from "./measure.ts";
 
 export type Diagnostic = { code: string; filename: string; message: string; severity: string; labels?: { span: { line: number; column: number; offset?: number; length?: number } }[] };
@@ -206,13 +206,18 @@ export function lintAtBase(base: string, root: string, flags: readonly string[],
       else {
         baseModules(root, at);
         if (existsSync(join(at, "tsconfig.build.json"))) {
-          const built = Bun.spawnSync([...TSC, ...DECLARATION_BUILD], { cwd: at, env: tscEnv(), stdout: "pipe", stderr: "pipe" });
-          if (built.exitCode !== 0) note = `the base's declarations did not build (tsc ${DECLARATION_BUILD.join(" ")}: exit ${built.exitCode})`;
+          try {
+            buildDeclarations(at);
+          } catch (error) {
+            if (!(error instanceof LintSetupError)) throw error;
+            note = `at the base, ${error.message}`;
+          }
         }
       }
     }
     const used = note === undefined ? flags : flags.filter((flag) => flag !== "--type-aware");
-    return { found: texts.size > 0 ? lintDiagnostics([...used, ...texts.keys()], at) : [], texts, ...note === undefined ? {} : { note } };
+    // built above, or left out with --type-aware: lintDiagnostics would only run the build again
+    return { found: texts.size > 0 ? oxlintReport([...used, ...texts.keys()], at) : [], texts, ...note === undefined ? {} : { note } };
   } finally {
     rmSync(at, { recursive: true, force: true });
   }
@@ -263,7 +268,7 @@ function oxlint(args: readonly string[], cwd: string): OxlintRun {
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const ended = (run: OxlintRun): string => run.signalCode ? `signal ${run.signalCode}` : `exit ${run.exitCode}`;
+const ended = (run: Pick<OxlintRun, "exitCode" | "signalCode">): string => run.signalCode ? `signal ${run.signalCode}` : `exit ${run.exitCode}`;
 
 /** Every rule oxlint knows, with its category, from a `--rules --format json` run that exited 0 with a list of rules. */
 export function readRules(run: OxlintRun): Rule[] {
@@ -305,8 +310,39 @@ export function readReport(run: OxlintRun): Diagnostic[] {
   return found;
 }
 
-/** oxlint's diagnostics for `args` in the checkout at `root`, from a run that finished (readReport). */
-export const lintDiagnostics = (args: readonly string[], root: string = repo): Diagnostic[] => readReport(oxlint([...args, "--format", "json"], root));
+/**
+ * Builds the declarations of the checkout at `root` as `bun run typecheck` does (scripts/declarations.ts), into
+ * .tsbuild/ and the vendor's dist/: the type-aware rules read them, and without them see an error type wherever a file
+ * imports a built project, and report it. `tsc -b` rebuilds only what changed, so after a typecheck it does nothing. A
+ * build that fails throws, in one line: no type rule is judged over declarations that are not there.
+ */
+export function buildDeclarations(root: string = repo): void {
+  mustCompile([...TSC, ...DECLARATION_BUILD], root, tscEnv(), `the declarations the type-aware rules read did not build (tsc ${DECLARATION_BUILD.join(" ")})`);
+}
+
+/**
+ * Runs `command`, a type check lint needs done first, in the checkout at `root`. One that fails throws, in one line:
+ * `what`, how it ended, and its first error (tsc's `error TS`), or its first line when it names none.
+ */
+function mustCompile(command: readonly string[], root: string, env: Record<string, string | undefined>, what: string): void {
+  const run = Bun.spawnSync([...command], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
+  if (run.exitCode === 0) return;
+  const output = `${run.stdout.toString()}${run.stderr.toString()}`.split("\n").map((line) => line.trim()).filter(Boolean);
+  const first = output.find((line) => /\berror TS\d+:/.test(line)) ?? output[0] ?? "it printed nothing";
+  throw new LintSetupError(`${what} (${ended({ exitCode: run.exitCode, signalCode: run.signalCode ? String(run.signalCode) : null })}): ${first}`);
+}
+
+/** The diagnostics of a finished oxlint run with `args` in the checkout at `root` (readReport), building nothing first. */
+const oxlintReport = (args: readonly string[], root: string): Diagnostic[] => readReport(oxlint([...args, "--format", "json"], root));
+
+/**
+ * oxlint's diagnostics for `args` in the checkout at `root`, from a run that finished (readReport). A type-aware run
+ * builds the declarations first (buildDeclarations), in a checkout that has a declaration build (tsconfig.build.json).
+ */
+export function lintDiagnostics(args: readonly string[], root: string = repo): Diagnostic[] {
+  if (args.includes("--type-aware") && existsSync(join(root, "tsconfig.build.json"))) buildDeclarations(root);
+  return oxlintReport(args, root);
+}
 
 /**
  * A ceiling record's counts from its text: one JSON object whose every value is a non-negative safe integer and whose
@@ -438,22 +474,16 @@ export function withMoves(ceilings: readonly Held[], since: string, root: string
 }
 
 /**
- * Each record of `ceilings` (withMoves gave them the base's) with the moves since `since` written into it: an entry of a
- * changed file above its count comes down to it, and a file above its entry takes its entry at the base and what moved
- * into it, never above its count, so a second run writes the same record: a renamed file's entry moves only with its
- * violations. A record this change introduces, or one with no base, stays as it is.
+ * Each record of `ceilings` (withMoves gave them the base's) with the moves since `since` written into it, as count-moves.ts's
+ * `carried` writes every count record's, and sorted: a renamed file's entry moves only with its violations, since git's
+ * renames are not passed. A record this change introduces, or one with no base, stays as it is.
  */
 export function movedRecords(ceilings: readonly Held[], since: string, root: string, diagnostics: readonly Diagnostic[]): Map<string, Record<string, number>> {
   const records = new Map<string, Record<string, number>>();
   for (const { record, codes, counts, before, moved } of ceilings) {
     if (before === undefined) continue;
-    const now = countCodes(diagnostics, codes);
-    const next: Record<string, number> = { ...counts };
-    for (const file of changedSince(since, root, new Map())) if (file in next) next[file] = Math.min(next[file]!, now[file] ?? 0);
-    const over = Object.keys(now).filter((file) => now[file]! > (next[file] ?? 0));
-    const credit = over.length > 0 && moved ? moved(over, next) : new Map<string, number>();
-    for (const file of over) next[file] = Math.min(now[file]!, (before[file] ?? 0) + (credit.get(file) ?? 0));
-    records.set(record, Object.fromEntries(Object.entries(next).filter(([, count]) => count > 0).sort(([a], [b]) => a.localeCompare(b))));
+    const next = carried(counts, before, countCodes(diagnostics, codes), changedSince(since, root, new Map()), moved ?? (() => new Map()));
+    records.set(record, Object.fromEntries(Object.entries(next).sort(([a], [b]) => a.localeCompare(b))));
   }
   return records;
 }
@@ -513,17 +543,29 @@ export function carryMoves(root: string, since: string, diagnostics: readonly Di
 }
 
 /**
- * The diagnostics of the lint script in the checkout at `root`, after typecheck: the type-aware rules read the vendor
- * declarations it builds, and give other counts without them.
+ * The diagnostics of the lint script in the checkout at `root` for a command that writes a record (--measure, --moves,
+ * the tighten measure): after the checkout's whole typecheck (scripts/typecheck.ts). Its projects reach files the
+ * declaration build leaves out, the scripts and the tests among them, where a type the checker cannot resolve is an
+ * error type the type-aware rules would count into a record. A typecheck that fails throws, in one line, and nothing is
+ * written. A plain lint only judges, and builds the declarations alone (lintDiagnostics).
  */
 function typedDiagnostics(root: string): Diagnostic[] {
-  const typecheck = Bun.spawnSync([process.execPath, join(root, "scripts", "typecheck.ts")], { cwd: root, stdout: "pipe", stderr: "pipe" });
-  if (typecheck.exitCode !== 0) throw new LintSetupError(`typecheck failed, so lint cannot be measured:\n${typecheck.stdout.toString()}${typecheck.stderr.toString()}`);
+  mustCompile([process.execPath, join("scripts", "typecheck.ts")], root, process.env, "typecheck failed, so lint writes no record (bun scripts/typecheck.ts)");
   return lintDiagnostics(scriptArguments(root), root);
 }
 
 /** The oxlint arguments of the lint script of the checkout at `root`. */
 const scriptArguments = (root: string): string[] => lintArguments(readFileSync(join(root, "package.json"), "utf8"));
+
+/**
+ * Writes into each record of the checkout at `root` the moves since the ratchets' base (ratchetBase, from `env`), as
+ * carryMoves tells them from the lint script's diagnostics (typedDiagnostics), and gives the records it wrote.
+ */
+export function writeMoves(root: string = repo, env: Record<string, string | undefined> = process.env): string[] {
+  const since = ratchetBase(env, gitAt(root));
+  if (since === null) throw new LintSetupError("no base to tell a move from: set RATCHET_BASE or fetch origin/main");
+  return carryMoves(root, since, typedDiagnostics(root), scriptArguments(root));
+}
 
 /** Each file's count in `category` as the lint script reads the checkout at `root` (typedDiagnostics). */
 export function lintCounts(category: string, root: string = repo): Record<string, number> {
@@ -547,11 +589,7 @@ if (import.meta.main) {
     if (!CEILINGS.some(({ category }) => category === args[1])) throw new Error(`--measure takes a held category: ${CEILINGS.map(({ category }) => category).join(", ")}`);
     console.log(JSON.stringify(judged(() => lintCounts(args[1]!)), null, 2));
   } else if (args[0] === "--moves") {
-    const written = judged(() => {
-      const since = ratchetBase();
-      if (since === null) throw new LintSetupError("no base to tell a move from: set RATCHET_BASE or fetch origin/main");
-      return carryMoves(repo, since, typedDiagnostics(repo), scriptArguments(repo));
-    });
+    const written = judged(() => writeMoves());
     console.log(written.length ? `lint: wrote the moves into ${written.join(", ")}` : "lint: no record changed");
   } else {
     const failures = judged(() => lint(args));
