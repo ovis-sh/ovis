@@ -64,8 +64,8 @@ export function renderedCodexAnswer(screen: string, candidates: Candidate[]): st
   if (!block?.bulleted) return null;
   const letters = normalizeDisplay(block.text);
   if (letters.length < 64) return null;
-  const answers = candidates.map((candidate) => answersOf(turnsOf(candidate)).slice(-8));
-  const owner = answers.findIndex((texts) => texts.some((answer) => {
+  const answers = candidates.map((candidate) => answersOf(turnsOf(candidate)));
+  const owner = answers.findIndex((texts) => texts.slice(-8).some((answer) => {
     if (!answer.includes("](") && !answer.includes("\x60\x60\x60") && !/^[-*+] /m.test(answer)) return false;
     const anchor = answerAnchor(withoutFences(answer));
     return anchor !== null && letters.includes(anchor.anchor) && completedAnswerMatches(answer, block.text, "web");
@@ -88,6 +88,8 @@ export async function verifyRenderedCodexMatch(input: {
   loadedKeys: () => Promise<Set<string> | null>;
   historyTail: (path: string) => string;
   shownScreen: (text: string) => string;
+  readPane?: () => Promise<{ text: string }>;
+  readProcesses?: () => Promise<{ key: string }>;
 }): Promise<{ path: string; how: "inferred" } | "unmatched" | null> {
   const rendered = renderedCodexAnswer(input.screenText, input.candidates);
   if (rendered === null) return "unmatched";
@@ -104,12 +106,14 @@ export async function verifyRenderedCodexMatch(input: {
     }
   }
   if (!active.has(rendered) || active.size > HELD_THREAD_LIMIT) return null;
-  const extra = [...active].filter((path) => !input.paths.includes(path));
+  const allPaths = [...new Set([...input.paths, ...active])];
   try {
-    const [now, running] = await Promise.all([paneRead({ paneId: input.paneId, source: "recent", lines: 400, stripAnsi: true }), codexProcessesOf(input.paneId)]);
+    const readPane = input.readPane ?? (() => paneRead({ paneId: input.paneId, source: "recent", lines: 400, stripAnsi: true }));
+    const readProcesses = input.readProcesses ?? (() => codexProcessesOf(input.paneId));
+    const [now, running] = await Promise.all([readPane(), readProcesses()]);
     if (running.key !== input.processes || input.shownScreen(now.text) !== input.shownScreen(input.screenText)) return null;
-    const all = [...input.candidates, ...extra.map((path) => ({ path, text: input.historyTail(path) }))];
-    if (extra.length && renderedCodexAnswer(input.screenText, all) !== rendered) return null;
+    const all = allPaths.map((path) => ({ path, text: input.historyTail(path) }));
+    if (renderedCodexAnswer(input.screenText, all) !== rendered) return null;
   } catch { return null; }
   return { path: rendered, how: "inferred" };
 }

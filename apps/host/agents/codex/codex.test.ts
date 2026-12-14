@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { Database } from "bun:sqlite";
 import { renderedCodexAnswer, codexHistoryTail, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, resumedThread, unansweredCodexQuestions, rolloutThread, readRange, defaultCodexHome } from "./codex.ts";
+import { verifyRenderedCodexMatch } from "./codex-rendered.ts";
 import { sameDirectory, storedCwds, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { splitTurn } from "../../../web/src/lib/workBlocks.ts";
@@ -971,6 +972,43 @@ describe("Codex rollout resolution", () => {
     expect(renderedCodexAnswer(screen.replace("• I checked", "› I checked"), [own])).toBeNull();
     expect(renderedCodexAnswer(screen.replace("remaining", "previous"), [own])).toBeNull();
     expect(renderedCodexAnswer(screen.replace("• I checked", "• Ran echo\n  └ I checked"), [own])).toBeNull();
+    // An older competing answer in a peer (>8 replies back) still makes the rendering ambiguous.
+    const olderPeer = {
+      path: "older-peer",
+      text: jsonl(
+        message("assistant", answer("https://example.org/older"), "final_answer"),
+        ...Array.from({ length: 10 }, (_, idx) => message("assistant", `Later unrelated reply number ${idx + 1}.`, "final_answer")),
+      ),
+    };
+    expect(renderedCodexAnswer(screen, [own, olderPeer])).toBeNull();
+  });
+
+  it("revalidates existing peer rollouts after the pane/process reread in verifyRenderedCodexMatch", async () => {
+    const answer = (url: string) => `**I checked [the report](${url}).** The latest run covered all the pending changes.\n\nThe remaining checks will finish after the next scheduled build.`;
+    const shown = "I checked the report. The latest run covered all the pending changes.\n\n  The remaining checks will finish after the next scheduled build.";
+    const screen = `› Check progress\n\n▸ Worked for 7s • 09:55\n\n• ${shown}\n\n› Ask Codex to do anything`;
+    const ownText = jsonl(message("assistant", answer("https://example.org/own"), "final_answer"));
+    const peerInitial = jsonl(message("assistant", "Unrelated initial answer in peer.", "final_answer"));
+    const peerUpdated = jsonl(message("assistant", answer("https://example.org/peer"), "final_answer"));
+    let peerText = peerInitial;
+    const result = await verifyRenderedCodexMatch({
+      paneId: "p1",
+      processes: "codex:1",
+      screenText: screen,
+      paths: ["own", "peer"],
+      candidates: [{ path: "own", text: ownText }, { path: "peer", text: peerInitial }],
+      open: new Set(["own", "peer"]),
+      home: "/tmp/codex-home",
+      loadedKeys: async () => new Set(["own", "peer"]),
+      historyTail: (path) => path === "own" ? ownText : peerText,
+      shownScreen: (text) => text,
+      readPane: async () => {
+        peerText = peerUpdated;
+        return { text: screen };
+      },
+      readProcesses: async () => ({ key: "codex:1" }),
+    });
+    expect(result).toBeNull();
   });
 
   it("matches an answer that links a file, which Codex shows as the label and a path relative to the cwd", () => {
