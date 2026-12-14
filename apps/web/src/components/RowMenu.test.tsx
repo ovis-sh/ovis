@@ -106,6 +106,14 @@ describe("how the row menu closes from outside it", () => {
     return { left: Number.parseFloat(pos.style.left || "0"), top: Number.parseFloat(pos.style.top || "0") };
   };
 
+  const waitUntil = async (ready: () => boolean): Promise<void> => {
+    const deadline = Date.now() + 1000;
+    while (!ready() && Date.now() < deadline) {
+      await frame();
+      await act(async () => { await Promise.resolve(); });
+    }
+  };
+
   it("follows a shifted desktop row through a chat scroll, then closes when the row scrolls out of view", async () => {
     const list = node();
     list.style.overflowX = "visible";
@@ -116,11 +124,7 @@ describe("how the row menu closes from outside it", () => {
     const anchor = node(list);
     anchor.getBoundingClientRect = () => new page.window.DOMRect(left, top, 120, 20);
     await draw(false, anchor, { point: { x: 240, y: 110 } });
-    const flush = async () => {
-      await frame();
-      await act(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 0)); });
-    };
-    await flush();
+    await waitUntil(() => positionOf()?.left === 240 && positionOf()?.top === 110);
     const menu = () => [...document.querySelectorAll<HTMLElement>('[role="menu"]')];
     const scroll = (target: HTMLElement) => act(async () => {
       target.dispatchEvent(new window.Event("scroll"));
@@ -130,7 +134,7 @@ describe("how the row menu closes from outside it", () => {
     top = 132;
     left = 224;
     await scroll(list);
-    await flush();
+    await waitUntil(() => positionOf()?.left === 252 && positionOf()?.top === 142);
     expect(closes).toBe(0);
     expect(positionOf()).toEqual({ left: 252, top: 142 });
 
@@ -172,14 +176,12 @@ describe("how the row menu closes from outside it", () => {
     anchor.getBoundingClientRect = () => new page.window.DOMRect(212, 600, 120, 20);
     menuHeight = 250;
     await draw(false, anchor);
-    await frame();
-    await act(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 0)); });
+    await waitUntil(() => positionOf()?.top === 346);
     expect(positionOf()?.top).toBe(346);
 
     menuHeight = 500;
     await act(async () => { window.dispatchEvent(new window.Event("resize")); });
-    await frame();
-    await act(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 0)); });
+    await waitUntil(() => positionOf()?.top === 96);
     expect(positionOf()?.top).toBe(96);
   });
 });

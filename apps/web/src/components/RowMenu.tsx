@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { Check, type LucideIcon } from "lucide-react";
@@ -48,10 +48,13 @@ interface Props {
 }
 
 const EDGE = 8;
-const VIEWPORT_BOUNDARY: Element[] = [];
 const POPOVER_ITEMS = '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
 const SHEET_ITEMS = '.row-sheet-item, .row-sheet-aside, .row-sheet-cancel';
 const CHOSEN = '.row-sheet-item[aria-checked="true"]';
+
+const renderMenuButton = ({ "aria-disabled": ariaDisabled, ...props }: ComponentPropsWithoutRef<"button">) => (
+  <button type="button" {...props} aria-disabled={ariaDisabled === true || ariaDisabled === "true" ? "true" : undefined} />
+);
 
 const anchors = new WeakMap<Element, HTMLElement>();
 export function rowMenuAnchor(node: Element): HTMLElement | null {
@@ -87,6 +90,18 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
   const alertId = useId();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const closed = useRef(false);
+  const closeOnce = useCallback(() => {
+    if (closed.current) return;
+    closed.current = true;
+    onCloseRef.current();
+  }, []);
+  const [viewport, setViewport] = useState(() => ({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }));
+  useEffect(() => {
+    const sync = (): void => setViewport({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, []);
   // a sheet's head scrolls past its share of the screen (RowMenu.css). While it does, a keyboard has to reach the
   // rest of its words: it is a named region and a stop of Tab, and its other keys scroll it
   const head = useRef<HTMLDivElement>(null);
@@ -121,7 +136,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
   // Close a desktop popover when its anchor detaches or scrolls outside a clipping ancestor.
   useLayoutEffect(() => {
     if (sheet) return;
-    if (!anchor.isConnected) { onCloseRef.current(); return; }
+    if (!anchor.isConnected) { closeOnce(); return; }
     const origin = anchor.getBoundingClientRect();
     const hasGeometry = origin.width > 0 || origin.height > 0 || origin.left !== 0 || origin.top !== 0;
     const clips: { readonly parent: HTMLElement; readonly x: boolean; readonly y: boolean }[] = [];
@@ -133,12 +148,12 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
     }
     let frame = 0;
     const watch = (): void => {
-      if (!anchor.isConnected || (hasGeometry && isAnchorHidden(anchor, clips))) { onCloseRef.current(); return; }
+      if (!anchor.isConnected || (hasGeometry && isAnchorHidden(anchor, clips))) { closeOnce(); return; }
       frame = window.requestAnimationFrame(watch);
     };
     frame = window.requestAnimationFrame(watch);
     return () => window.cancelAnimationFrame(frame);
-  }, [anchor, sheet]);
+  }, [anchor, closeOnce, sheet]);
 
   // Intercept Escape at window capture so window-level Escape shortcuts (e.g. sidebar selection clear) stay behind the menu.
   useEffect(() => {
@@ -146,11 +161,11 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
       if (event.key !== "Escape") return;
       event.stopPropagation();
       event.preventDefault();
-      onCloseRef.current();
+      closeOnce();
     };
     window.addEventListener("keydown", onEscape, true);
     return () => window.removeEventListener("keydown", onEscape, true);
-  }, []);
+  }, [closeOnce]);
 
   // Focus the first popover item once mounted so keyboard navigation and typeahead start on it.
   useEffect(() => {
@@ -187,6 +202,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
   // Restore focus synchronously on unmount so a menu action that mounts an autoFocus input (e.g. inline rename)
   // keeps focus rather than having an async microtask focus return blur and cancel it.
   useLayoutEffect(() => () => {
+    closed.current = true;
     if (typeAheadFocused()) return;
     const target = restoreFocusTo === undefined ? anchor : restoreFocusTo;
     if (target?.isConnected) target.focus({ preventScroll: true });
@@ -225,16 +241,17 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
   const runSheet = (item: RowMenuItem): void => {
     if (item.disabled) return;
     if (item.keepOpen) handOff.current = items.indexOf(item);
-    else onClose();
+    else closeOnce();
     item.run();
   };
   const runDesktop = (item: RowMenuItem): void => {
     if (item.disabled) return;
     if (item.keepOpen) handOff.current = items.indexOf(item);
+    else closeOnce();
     item.run();
   };
-  const runAside = (aside: NonNullable<RowMenuItem["aside"]>, closeNow: boolean): void => {
-    if (closeNow) onClose();
+  const runAside = (aside: NonNullable<RowMenuItem["aside"]>): void => {
+    closeOnce();
     aside.run();
   };
 
@@ -250,7 +267,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
             details.event.stopPropagation();
             details.event.preventDefault();
           }
-          onClose();
+          closeOnce();
         }}
       >
         <Dialog.Portal>
@@ -258,7 +275,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
             className={`modal-scrim${overModal ? " is-over-modal" : ""}`}
             onPointerDown={(event) => { pressedScrim.current = event.target === event.currentTarget; }}
             onMouseDown={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}
-            onClick={(event) => { if (event.target === event.currentTarget && pressedScrim.current) onClose(); }}
+            onClick={(event) => { if (event.target === event.currentTarget && pressedScrim.current) closeOnce(); }}
           >
             <Dialog.Popup
               ref={setSurface}
@@ -294,7 +311,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
                   return (
                     <div key={item.id} className={`row-sheet-line${item.divider ? " has-divider" : ""}${item.current ? " is-current" : ""}`}>
                       {button}
-                      <button type="button" className="row-sheet-aside" aria-label={aside.label} title={aside.label} onMouseDown={keepFocus} onClick={() => runAside(aside, true)}>
+                      <button type="button" className="row-sheet-aside" aria-label={aside.label} title={aside.label} onMouseDown={keepFocus} onClick={() => runAside(aside)}>
                         <aside.icon aria-hidden="true" />
                       </button>
                     </div>
@@ -324,13 +341,13 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
       </>
     );
     const shared = {
-      render: <button type="button" />,
+      render: renderMenuButton,
       nativeButton: true as const,
       "data-item": item.id,
       label: item.label,
       className: itemClass,
       disabled: item.disabled,
-      closeOnClick: !item.keepOpen,
+      closeOnClick: false,
       "aria-current": item.current ? ("true" as const) : undefined,
       title: item.title,
       onClick: () => runDesktop(item),
@@ -346,13 +363,14 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
         {control}
         {item.aside && (
           <Menu.Item
-            render={<button type="button" />}
+            render={renderMenuButton}
             nativeButton
+            closeOnClick={false}
             label={item.aside.label}
             className="menu-item row-menu-aside"
             aria-label={item.aside.label}
             title={item.aside.label}
-            onClick={() => runAside(item.aside!, false)}
+            onClick={() => runAside(item.aside!)}
           >
             <item.aside.icon aria-hidden="true" />
             <span className="menu-item-main">{item.aside.label}</span>
@@ -381,7 +399,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
           details.event.stopPropagation();
           details.event.preventDefault();
         }
-        onClose();
+        closeOnce();
       }}
     >
       <Menu.Portal>
@@ -392,7 +410,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
           side="bottom"
           align={point ? "start" : align}
           sideOffset={point ? 0 : 4}
-          collisionBoundary={VIEWPORT_BOUNDARY}
+          collisionBoundary={viewport}
           collisionPadding={collisionPadding}
           collisionAvoidance={point ? { side: "shift", align: "shift", fallbackAxisSide: "none" } : { side: "flip", align: "shift", fallbackAxisSide: "none" }}
         >
@@ -405,7 +423,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
             onKeyDown={(event) => {
               if (event.key === "Tab") {
                 event.preventDefault();
-                onClose();
+                closeOnce();
               }
             }}
           >
