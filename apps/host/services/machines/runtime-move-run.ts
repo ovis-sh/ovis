@@ -104,14 +104,15 @@ async function runHeldMove(stateDir: string, port: JournalKey, id: string, plan:
       }
       if (busy !== null || !now) throw new MoveAbort("agent_busy", `${pane.pane_id} ${verdict.agent}: ${busy?.reason ?? "gone"}`);
       // the conversation shown is the one ended: one switched to since (or started on a fresh pane) would be lost or reopened wrong
-      if (verdict.kind === "resume" ? now.session !== verdict.session_id : now.session !== null) throw new MoveAbort("plan_changed");
+      const expectedSession = verdict.kind === "resume" ? verdict.session_id : (verdict.session_id ?? null);
+      if (now.session !== expectedSession) throw new MoveAbort("plan_changed");
       // only into an input box read empty: unreadable is not empty
       if (await source.inputEmpty(pane.pane_id, verdict.agent) !== true) throw new MoveAbort("input_left");
       const command = EXIT_COMMANDS[verdict.agent];
       if (command === undefined) throw new MoveAbort("no_exit_command");
       journal.ended.push({ pane_id: pane.pane_id, agent: verdict.agent, argv: verdict.kind === "resume" ? verdict.argv : [verdict.agent], session: verdict.kind === "resume" ? verdict.session_id : null });
       save();
-      const exit = await source.sendExit(pane.pane_id, verdict.agent, verdict.kind === "resume" ? verdict.session_id : null, command);
+      const exit = await source.sendExit(pane.pane_id, verdict.agent, expectedSession, command);
       // refused, so nothing was typed: it was not ended and a rollback has nothing to put back there
       if (exit !== "sent") { journal.ended.pop(); throw new MoveAbort(exit, `${pane.pane_id} ${verdict.agent}: exit refused`); }
       let gone = false;

@@ -171,6 +171,22 @@ describe("runMove, an agent read busy for a moment", () => {
     });
     expect([j2.state, j2.reason]).toEqual(["rolled_back", "plan_changed"]);
   });
+
+  it("allows a fresh pane whose planned session is unchanged, and aborts if its session changes", async () => {
+    const plannedFresh: MovePlan = {
+      ...plan,
+      panes: plan.panes.map((pane) => pane.pane_id === "c" ? { ...pane, verdict: { kind: "fresh", agent: "codex", session_id: "unlisted" } } : pane),
+    };
+    const same = fakes();
+    same.world.herdr.set("c", { agent: "codex", status: "idle", session: "unlisted", shellInFront: false });
+    const ok = await runMove(stateDir(), PORT, "m1", plannedFresh, same.source, same.destination, same.options);
+    expect([ok.state, ok.reason]).toEqual(["committed", undefined]);
+
+    const changed = fakes();
+    changed.world.herdr.set("c", { agent: "codex", status: "idle", session: "other", shellInFront: false });
+    const aborted = await runMove(stateDir(), PORT, "m2", plannedFresh, changed.source, changed.destination, changed.options);
+    expect([aborted.state, aborted.reason]).toEqual(["rolled_back", "plan_changed"]);
+  });
 });
 
 describe("runMove, a conversation that does not reopen", () => {
