@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
+import { RosterContext, RosterStore } from "../lib/rosterStore.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import type { SidebarActivity } from "../lib/sidebarActivity.tsx";
 import { SidebarRail } from "./SidebarRail.tsx";
@@ -230,5 +231,73 @@ describe("collapsible sidebar icon rail", () => {
     const current = page.container.querySelectorAll<HTMLButtonElement>('.sidebar-rail-list .sidebar-rail-item[aria-current="true"]');
     expect(current).toHaveLength(1);
     expect(current[0]!.getAttribute("aria-label")).toContain("release");
+  });
+
+  it("subscribes to live RosterStore pane detail updates when a background agent becomes blocked or failed without a structural change", async () => {
+    const store = new RosterStore();
+    const withPane = (patch: Partial<HerdrPane>): Machine[] => [{
+      id: "local",
+      name: "workstation",
+      kind: "local",
+      enabled: true,
+      state: "connected",
+      error: null,
+      snapshot: {
+        protocol: 22,
+        version: "test",
+        agents: [],
+        workspaces: [{ workspace_id: "w1", label: "checkout-api", active_tab_id: "w1:t1", number: 1, tab_count: 1, pane_count: 2, focused: true, agent_status: "working", worktree: null }],
+        tabs: [{ tab_id: "w1:t1", workspace_id: "w1", label: "", number: 1, pane_count: 2, focused: true, agent_status: "working" }],
+        panes: [
+          { ...makePane("p1", "w1", "Idempotent payments", "claude", "working"), ...patch },
+          makePane("p2", "w1", "release"),
+        ],
+        layouts: [],
+      },
+    } as Machine];
+
+    const structuralMachines = withPane({});
+    store.setMachines(structuralMachines);
+    const initialShape = store.structure();
+
+    // Pass the structural machine list (as App.tsx does) without stubbing activity.
+    await page.render(createElement(
+      RosterContext.Provider,
+      { value: store },
+      createElement(SettingsProvider, null, createElement(SidebarRail, {
+        machines: structuralMachines,
+        selectedMachineId: "local",
+        selectedPaneId: "p2",
+        newDisabled: false,
+        onExpand: () => {},
+        onNew: () => {},
+        onSelect: () => {},
+        onPalette: () => {},
+        onSettings: () => {},
+      })),
+    ));
+
+    const firstButton = () => page.container.querySelector<HTMLButtonElement>(".sidebar-rail-list .sidebar-rail-item")!;
+    expect(firstButton().getAttribute("aria-label")).toContain("Agent Working");
+    expect(firstButton().querySelector('[data-status="working"]')).not.toBeNull();
+
+    // Detail-only status update: working -> blocked (no structural roster change).
+    await act(async () => {
+      store.setMachines(withPane({ agent_status: "blocked" }));
+    });
+    expect(store.structure()).toBe(initialShape);
+    expect(firstButton().getAttribute("aria-label")).toContain("Agent Needs you");
+    expect(firstButton().getAttribute("title")).toContain("Agent Needs you");
+    expect(firstButton().textContent).toContain("?");
+    expect(firstButton().querySelector('[data-status="blocked"]')).not.toBeNull();
+
+    // Detail-only failure update: blocked -> failed (turn_failed, still no structural change).
+    await act(async () => {
+      store.setMachines(withPane({ agent_status: "idle", turn_failed: true }));
+    });
+    expect(store.structure()).toBe(initialShape);
+    expect(firstButton().getAttribute("aria-label")).toContain("Agent Failed");
+    expect(firstButton().getAttribute("title")).toContain("Agent Failed");
+    expect(firstButton().querySelector('[data-status="failed"]')).not.toBeNull();
   });
 });

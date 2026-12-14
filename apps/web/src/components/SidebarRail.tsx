@@ -3,6 +3,7 @@ import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { rosterPanes } from "../lib/dagPane.ts";
 import { useT } from "../lib/i18n.ts";
 import { machineOnline } from "../lib/relay/pcSession.ts";
+import { useRosterMachines } from "../lib/rosterStore.ts";
 import { useSettings } from "../lib/settings.ts";
 import { useSidebarActivity, type SidebarActivity } from "../lib/sidebarActivity.tsx";
 import { knownStatus } from "../lib/status.ts";
@@ -57,12 +58,13 @@ export function SidebarRail({
 }: SidebarRailProps) {
   const t = useT();
   const { settings } = useSettings();
+  const liveMachines = useRosterMachines(machines);
   const contextActivity = useSidebarActivity();
   const resolvedActivity = activity ?? contextActivity;
   const machineRow = useMachineRow();
   const entries: RailEntry[] = [];
 
-  for (const machine of machines) {
+  for (const machine of liveMachines) {
     const snapshot = machine.snapshot;
     if (!snapshot) continue;
     const online = machineOnline(machine);
