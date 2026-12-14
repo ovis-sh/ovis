@@ -70,7 +70,8 @@ describe("supervisor Rust PTY host install and state dir migration", () => {
       ${start}
       ${afterStart}
     `);
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("OVIS_")));
+    // an old launcher's settings in the runner's own environment would point the supervisor outside the fixture
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("OVIS_") && !name.startsWith("HERDR_WEB_")));
     const child = Bun.spawn([process.execPath, script], { env: { ...env, ...launcherEnv, XDG_CONFIG_HOME: config,
       PORT: String(port), HOST: "127.0.0.1", HERDR_SOCKET: join(directory, "herdr.sock"), OVIS_AUTO_UPDATE: "0" },
     stdout: "pipe", stderr: "pipe" });
