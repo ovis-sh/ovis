@@ -19,6 +19,10 @@ subscriptions, timers and handlers' actual arguments. No server, socket or herdr
 a disposable copy, rewrites only relative import paths to the original dependencies, imports
 that copy and removes its directory. There are no production test hooks.
 
+The bounded runs describe one herdr lifetime. A replacement *stream* in COL-5 still
+belongs to that herdr. The collector, hub and alert tests separately change the daemon
+identity across a read, a frame, a verification or an alert timer and reuse a pane ID.
+
 **Described:** `herdr.ts` supplies both I/O dependencies. Each subscribe gets a new connection
 with an immutable filter. Its start both activates the filter and delivers the acknowledgement;
 until then no status events are queued. `pane_not_found` is possible only for a batch containing
@@ -80,7 +84,8 @@ fires (`ticks`). Rest is `idle` except `backstop` (`done`). Each run's `expect` 
 changes. `WRONG` or a missing mutation site is a failure.
 
 1. Walk the printed path. For each packet, check the filter, FIFO, close/ACK and frame shape
-   against `subscribeEvents` in `apps/host/herdr/client.ts`. For a snapshot, find its request,
+   against `subscribeEvents` in `apps/host/herdr/client.ts` and the socket subscription it reaches,
+   `socketSubscribe` in `apps/host/herdr/legacy/socket.ts`. For a snapshot, find its request,
    source revision, answer, outstanding generation and settle timer. Only I/O and timer
    boundaries admit another step. Check the oracle's obligation against the rules above;
    a later baseline is neither a done alert nor evidence that an older event never arrived.

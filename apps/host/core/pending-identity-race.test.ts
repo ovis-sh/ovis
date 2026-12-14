@@ -1,10 +1,11 @@
+import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import * as claudeStore from "../agents/claude/claude-store.ts";
+import * as claudeSessions from "../agents/claude/claude-sessions.ts";
 import * as client from "../herdr/client.ts";
 import * as opencode from "../panes/opencode-native.ts";
 import * as pi from "../agents/pi/pi.ts";
@@ -13,42 +14,54 @@ import * as processStart from "../platform/process-start.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 
-afterEach(() => { mock.restore(); });
+afterEach(() => { forgetAbsentClaudePanes([]); mock.restore(); });
 
 type PendingFrame = Extract<ServerMessage, { type: "pending-messages" }>;
 
+const allowWrite = async (guard?: () => boolean, confirm?: () => Promise<boolean>) => {
+  if ((confirm && !await confirm()) || (guard && !guard())) throw new client.HerdrError("cancelled", "write cancelled");
+};
+
 it.each([
-  { hold: "birth", call: 2, label: "the birth read before the paste", writes: [] as string[], state: "held" },
-  { hold: "birth", call: 6, label: "the birth read before Enter", writes: ["paste 41001"] as string[], state: "uncertain" },
-  { hold: "screen", call: 2, label: "the screen read before the paste", writes: [] as string[], state: "held" },
-  { hold: "catalog", call: 1, label: "the catalog read before the paste", writes: [] as string[], state: "held" },
-])("keeps a queued message from an agent that replaces its target during $label", async ({ hold, call, writes: expected, state }) => {
+  { hold: "birth", label: "the birth read before the paste", writes: [] as string[], state: "held" },
+  { hold: "birth after paste", label: "the birth read before Enter", writes: ["paste 41001"] as string[], state: "uncertain" },
+  { hold: "screen", label: "the screen read before the paste", writes: [] as string[], state: "held" },
+  { hold: "catalog", label: "the catalog read before the paste", writes: [] as string[], state: "held" },
+])("keeps a queued message from an agent that replaces its target during $label", async ({ hold, writes: expected, state }) => {
   const reached = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const settled = Promise.withResolvers<PendingFrame>();
-  let births = 0;
-  let screens = 0;
-  let catalogs = 0;
+  const writes: string[] = [];
+  let draining = false;
+  // An unresolved Pi lookup adds foreground reads. Stop at the actual drain or paste boundary.
+  const pause = async () => { draining = false; reached.resolve(); await release.promise; };
   let foreground = [{ pid: 41001, name: "gjc", argv: ["gjc"] }];
   spyOn(processStart, "processStartedAtAsync").mockImplementation(async (pid: number) => {
-    if (++births === call && hold === "birth") { reached.resolve(); await release.promise; return 1_000; }
+    if (draining && hold === (writes.length ? "birth after paste" : "birth")) await pause();
     return pid === 41001 ? 1_000 : 2_000;
   });
   spyOn(client, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: foreground }));
   spyOn(client, "paneRead").mockImplementation(async () => {
-    if (++screens === call && hold === "screen") { reached.resolve(); await release.promise; }
+    if (draining && hold === "screen") await pause();
     return { text: "" } as Awaited<ReturnType<typeof client.paneRead>>;
   });
   const skillsToType = opencode.openCodeSkillsToType;
   spyOn(opencode, "openCodeSkillsToType").mockImplementation(async (...args: Parameters<typeof skillsToType>) => {
-    if (++catalogs === call && hold === "catalog") { reached.resolve(); await release.promise; }
+    if (draining && hold === "catalog") await pause();
     return await skillsToType(...args);
   });
-  const writes: string[] = [];
-  spyOn(client, "paneSendText").mockImplementation(async () => { writes.push(`paste ${foreground[0]!.pid}`); });
-  spyOn(client, "paneSendKeys").mockImplementation(async (_pane: string, keys: string[]) => { writes.push(`${keys.join("+")} ${foreground[0]!.pid}`); });
+  spyOn(client, "paneSendText").mockImplementation(async (_pane, _text, _socket, guard, confirm) => {
+    await allowWrite(guard, confirm);
+    writes.push(`paste ${foreground[0]!.pid}`);
+  });
+  spyOn(client, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard, confirm) => {
+    await allowWrite(guard, confirm);
+    writes.push(`${keys.join("+")} ${foreground[0]!.pid}`);
+  });
 
   const pane = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "gjc", agent_status: "working", cwd: "/tmp", focused: false, revision: 0 } as HerdrPane;
+  const lookup = Promise.withResolvers<typeof pane>();
+  spyOn(client, "agentGet").mockReturnValue(lookup.promise);
   const owner = {
     data: connectionData({ deviceId: undefined, readOnly: false }),
     getBufferedAmount: () => 0,
@@ -71,6 +84,8 @@ it.each([
   });
 
   await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "FOLLOWUP", payload: "FOLLOWUP", delivery: "queue" });
+  lookup.resolve(pane);
+  draining = true;
   pane.agent_status = "idle";
   delivery.pending.status("p", "idle");
   delivery.drainPending("p");
@@ -88,25 +103,24 @@ it.each([
 // PID stays in front, so only the session it names tells the message's target went (#2279). `misses` reads after the
 // switch find no session, as a record caught while being rewritten does, before `to` is read.
 it.each([
+  { when: "box", to: "A", misses: 0, label: "a stable input-box read (control)", writes: ["paste", "Enter"] as string[], state: "removed" },
   { when: "box", to: "B", misses: 0, label: "the input-box read before the paste, to a readable session", writes: [] as string[], state: "held" },
   { when: "box", to: null, misses: 0, label: "the input-box read before the paste, to an unreadable session", writes: [] as string[], state: "held" },
-  { when: "box", to: "A", misses: 1, label: "the input-box read before the paste, unreadable for one read (control)", writes: ["paste", "Enter"] as string[], state: "removed" },
+  { when: "box", to: "A", misses: 1, label: "the input-box read before the paste, unreadable for one read", writes: [] as string[], state: "held" },
   { when: "paste", to: "B", misses: 0, label: "the paste, to a readable session", writes: ["paste"] as string[], state: "uncertain" },
   { when: "paste", to: null, misses: 0, label: "the paste, to an unreadable session", writes: ["paste"] as string[], state: "uncertain" },
-  { when: "paste", to: "A", misses: 1, label: "the paste, unreadable for one read (control)", writes: ["paste", "Enter"] as string[], state: "removed" },
-  // the window left (herdr cannot compare and write in one step): a switch during the process read that closes the
-  // last check before the paste reaches the paste, and the check before Enter withholds the Enter
-  { when: "after check", to: "B", misses: 0, label: "the process read that closes the last check before the paste", writes: ["paste"] as string[], state: "uncertain" },
+  { when: "paste", to: "A", misses: 1, label: "the paste, unreadable for one read", writes: ["paste"] as string[], state: "uncertain" },
+  { when: "after check", to: "B", misses: 0, label: "the process read that closes the last check before the paste", writes: [] as string[], state: "held" },
   { when: "replaced before paste", to: "A", misses: 0, label: "the last session read before the paste, to another process", writes: [] as string[], state: "held" },
   { when: "replaced before Enter", to: "A", misses: 0, label: "the last session read before Enter, to another process", writes: ["paste"] as string[], state: "uncertain" },
   { when: "enter", to: "B", misses: 0, label: "the screen read before Enter, to a readable session", writes: ["paste"] as string[], state: "uncertain" },
   { when: "enter", to: null, misses: 0, label: "the screen read before Enter, to an unreadable session", writes: ["paste"] as string[], state: "uncertain" },
-  { when: "enter", to: "A", misses: 1, label: "the screen read before Enter, unreadable for one read (control)", writes: ["paste", "Enter"] as string[], state: "removed" },
+  { when: "enter", to: "A", misses: 1, label: "the screen read before Enter, unreadable for one read", writes: ["paste"] as string[], state: "uncertain" },
 ])("keeps a queued Claude message from another session the same process switched to during $label (#2279)", async ({ when, to, misses: miss, writes: expected, state }) => {
   const settled = Promise.withResolvers<PendingFrame>();
   let session: string | null = "A";
   let misses = 0;
-  const sessionReads = spyOn(claudeStore, "claudeForegroundSession").mockImplementation(async () => {
+  const sessionReads = spyOn(claudeSessions, "claudeForegroundSession").mockImplementation(async () => {
     if (boxReads >= 3 && !pasted) checked = true;
     const closing = when === "replaced before paste" ? boxReads >= 3 && !pasted && ++lookups === 1
       : when === "replaced before Enter" && pasted && ++lookups === 2;
@@ -134,12 +148,13 @@ it.each([
     return { text: "" } as Awaited<ReturnType<typeof client.paneRead>>;
   });
   const writes: string[] = [];
-  spyOn(client, "paneSendText").mockImplementation(async () => {
+  spyOn(client, "paneSendText").mockImplementation(async (_id, _text, _socket, guard, confirm) => {
+    await allowWrite(guard, confirm);
     writes.push("paste");
     pasted = true;
     if (when === "paste") switchSession();
   });
-  spyOn(client, "paneSendKeys").mockImplementation(async (_pane: string, keys: string[]) => { writes.push(...keys); });
+  spyOn(client, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard, confirm) => { await allowWrite(guard, confirm); writes.push(...keys); });
 
   const pane = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "claude", agent_status: "working", cwd: "/tmp", focused: false, revision: 0 } as HerdrPane;
   const owner = {
@@ -163,6 +178,7 @@ it.each([
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 1_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   });
 
+  await foregroundChoice("p");
   await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "FOLLOWUP", payload: "FOLLOWUP", delivery: "queue" });
   expect(delivery.pending.list(owner, "p")).toMatchObject([{ state: "queued" }]);
   expect(sessionReads).toHaveBeenCalled();
@@ -183,7 +199,8 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
   "Pi enqueue session unknown", "idle Pi enqueue session unknown", "workspace first message changes Pi session",
    "workspace first message has no Pi session proof", "foreground changes during Pi proof", "Pi backend session evidence disappears",
    "Pi retry session still unknown", "Pi retry session changes during paste", "Pi owner closed during enqueue proof",
-   "Pi owner detached during enqueue proof"] as const)(
+   "Pi owner detached during enqueue proof", "reported Pi navigates before paste", "reported Pi navigates during paste",
+   "reported Pi loses its live branch", "reported Pi loses only its native report"] as const)(
   "rechecks queued Pi delivery when capture retries and the pane becomes %s", async (change) => {
     const root = mkdtempSync(join(tmpdir(), "ovis-pi-capture-race-"));
     try {
@@ -191,7 +208,8 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
       writeFileSync(path, JSON.stringify({ type: "session", version: 3, id: "session" }) + "\n"
         + JSON.stringify({ type: "message", id: "base", parentId: null, message: { role: "assistant", content: [] } }));
       const pane: Pick<HerdrPane, "pane_id" | "terminal_id" | "agent" | "agent_status" | "agent_session"> = { pane_id: "p", terminal_id: "p", agent: "pi", agent_status: "working" };
-      if (change === "Pi backend session evidence disappears") {
+      const reported = change.startsWith("reported Pi");
+      if (change === "Pi backend session evidence disappears" || reported) {
         pane.agent_session = { agent: "pi", source: "herdr:pi", kind: "path", value: path };
       }
       const frames: ServerMessage[] = [], writes: string[] = [];
@@ -215,6 +233,7 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
       spyOn(client, "paneRead").mockResolvedValue({ text: "" } as Awaited<ReturnType<typeof client.paneRead>>);
       spyOn(client, "paneSendText").mockImplementation(async () => {
         writes.push("paste");
+        if (change === "reported Pi navigates during paste") navigate();
         if (change === "Pi switched during paste #4232" || change === "Pi retry session changes during paste") switchSession();
       });
       spyOn(client, "paneSendKeys").mockImplementation(async (_pane, keys, _options, allowed) => {
@@ -222,7 +241,12 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
         writes.push(...keys);
       });
       const written = statSync(path, { bigint: true });
-      const resolved = spyOn(pi, "piTranscriptPath").mockResolvedValue({ path, agentDir: null, identity: `${written.dev}:${written.ino}` });
+      const file = { path, agentDir: null, identity: `${written.dev}:${written.ino}` };
+      const resolved = spyOn(pi, "piTranscriptPath").mockResolvedValue(reported
+        ? { ...file, selection: { generation: "original", leaf: "base" } } : file);
+      function navigate(): void {
+        resolved.mockResolvedValue({ ...file, selection: { generation: "returned", leaf: "base" } });
+      }
       const capture = piDelivery.capturePiDeliveryAnchorRetrying;
       let waits = 0;
       spyOn(piDelivery, "capturePiDeliveryAnchorRetrying").mockImplementation((file, allowMissing, expected) =>
@@ -290,6 +314,9 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
         delete pane.agent_session;
         switchSession();
       }
+      if (change === "reported Pi navigates before paste") navigate();
+      if (change === "reported Pi loses its live branch") resolved.mockResolvedValue(file);
+      if (change === "reported Pi loses only its native report") delete pane.agent_session;
       if (change === "foreground changes during Pi proof") resolved.mockImplementationOnce(async () => {
         foreground = [{ pid: 41002, name: "pi" }];
         return { path, agentDir: null, identity: `${written.dev}:${written.ino}` };
@@ -300,7 +327,7 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
       await settled.promise;
       await serialize("p", () => {});
 
-      if (change === "same-process Pi session changed #4232" || first || unknown
+      if (change === "same-process Pi session changed #4232" || first || unknown || (reported && change !== "reported Pi navigates during paste")
         || change === "foreground changes during Pi proof" || change === "Pi backend session evidence disappears") {
         expect(writes).toEqual([]);
         const observed = first
@@ -330,7 +357,7 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
         }
         return;
       }
-      if (change === "Pi switched during paste #4232") {
+      if (change === "Pi switched during paste #4232" || change === "reported Pi navigates during paste") {
         expect(writes).toEqual(["paste"]);
         expect(delivery.pending.list(owner, "p")).toMatchObject([{ state: "uncertain", error: { code: "submit_changed" } }]);
         return;

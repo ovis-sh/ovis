@@ -1,5 +1,5 @@
 /** Connection-owned pending messages survive navigation, but never a lost connection. */
-import "./test-herdr.ts";
+import { CLAUDE_RECORDER } from "./claude-recorder.ts";
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +11,10 @@ import { herdrRpc, paneSplit, tabCreate, tabRename, workspaceClose, workspaceCre
 import type { ClientMessage, PendingMessage, ServerMessage } from "../packages/protocol/protocol.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { chromePath } from "./chrome-path.ts";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 
+await ensureBuiltClient("pending-pane-switch-regression");
+await import("./test-herdr.ts");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "herdr-pending-switch-")));
 const workspaces: string[] = [];
 let server: ReturnType<typeof createServer> | undefined;
@@ -36,8 +39,17 @@ try {
   const script = join(root, "record.cjs");
   const log = join(root, "input.jsonl");
   copyFileSync(process.execPath, program); chmodSync(program, 0o755);
-  writeFileSync(script, `const fs=require("node:fs");const out=process.argv[2];process.stdin.setRawMode(true);process.stdin.resume();process.stdout.write("\\x1b[?2004h\\n› Message\\n",()=>fs.writeFileSync(out,""));process.stdin.on("data",c=>fs.appendFileSync(out,JSON.stringify(c.toString("utf8"))+"\\n"));`);
-  await herdrRpc("pane.send_text", { pane_id: pane, text: `exec '${program}' '${script}' '${log}'\n` });
+  writeFileSync(script, `
+    const fs = require("node:fs");
+    const out = process.argv[2];
+    ${CLAUDE_RECORDER}
+    recordClaudeSession();
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdout.write("\\x1b[?2004h\\n› Message\\n", () => fs.writeFileSync(out, ""));
+    process.stdin.on("data", c => fs.appendFileSync(out, JSON.stringify(c.toString("utf8")) + "\\n"));
+  `);
+  await herdrRpc("pane.send_text", { pane_id: pane, text: `exec env CLAUDE_CONFIG_DIR='${root}' '${program}' '${script}' '${log}'\n` });
   await until(() => existsSync(log), "the owned foreground agent records input");
   const bytes = () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string).join("");
   // An explicit observation interval, bounded and checked throughout, proves a negative:
@@ -48,7 +60,7 @@ try {
     assert.equal(bytes(), expected, label);
   };
   await herdrRpc("pane.report_agent", { pane_id: pane, source: "manual", agent: "claude", state: "working" });
-  server = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "state"), usage: new UsageService(undefined, []) });
+  server = createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", token: "", stateDir: join(root, "state"), usage: new UsageService(undefined, []) });
   browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox", "--accept-lang=en-US"] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US" });
   await context.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "chat", alertsOn: false })));

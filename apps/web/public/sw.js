@@ -300,7 +300,7 @@ self.addEventListener("fetch", (event) => {
         }
         const response = await fetch(request);
         if (response.ok && response.type === "basic" && !isPage(response)) {
-          cache.put(request, response.clone());
+          void cache.put(request, response.clone());
         }
         return response;
       })(),
@@ -348,7 +348,7 @@ async function closeEarlierAlerts(tag, earlier) {
   }
 }
 
-// Answer buttons (#2916): an alert for a question the server found answerable whole (apps/host/services/notify/push.ts
+// Answer buttons (#2916): an alert for a question the server found answerable whole (apps/host/services/notify/push-payload.ts
 // promptActions) carries its options as buttons. A tap answers through POST /api/pane/prompt/answer
 // with the prompt's id, so the server's own check decides: a prompt that changed or was answered on
 // another device takes nothing, and a new alert says so; its tap opens the pane. Only the worker a

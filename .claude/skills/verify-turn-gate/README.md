@@ -31,7 +31,8 @@ its paste and before its Enter, which the second rule takes into account.
   every step calls its methods. Nothing of `next`, `claim`, `committing`, `settle`, `apply`,
   `observe`, `expire`, `hold`, `holdPane`, `move`, `forget` or `resend` is written twice.
 - **Described: the callers.** Which methods are called in which order, and where an `await` lets
-  something else in, is copied from `apps/host/core/pending.ts`, `status.ts`, `server-core.ts` and
+  something else in, is copied from `apps/host/core/pending.ts`, `pending-dispatch.ts`, `pending-frames.ts`, `status.ts`, `status-collector.ts`,
+  `server-core.ts`, `session-manager.ts`, `agent-controller.ts` and
   `apps/host/agents/codex/codex-steering.ts` into the steps of `explore.ts`. The comment of each step in `explore.ts`
   names its code.
 - **Described: the agent and herdr.** What an agent does with an Enter, when herdr reads it, and
@@ -106,6 +107,10 @@ behave differently, say so to the maintainer first.
   carry that order.
 
 ## What the check assumes
+
+When a run permits the pane to end, it also permits replacement of the whole herdr. That
+step calls the real `PendingInputs.replaced`, retires every old row and invalidates the
+old delivery leases. It does not count a replacement as evidence that a turn finished.
 
 - **Bounds.** One pane, and in `gate-two-pages` and `turns-moved` the id it gets when herdr moves
   it once. Three messages from one page, or two messages from two pages in those two runs, each
