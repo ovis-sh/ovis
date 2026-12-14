@@ -52,7 +52,12 @@ describe("the command palette on a PC the Herdr app lays out", () => {
     else Reflect.deleteProperty(globalThis, "HTMLElement");
   });
 
-  const listed = (): string[] => [...page.container.querySelectorAll('[class="menu-item-main"]')]
+  const oneInDoc = <E extends Element = HTMLElement>(selector: string): E => {
+    const found = document.querySelectorAll<E>(selector);
+    if (found.length !== 1) throw new Error(`Expected 1 element matching ${selector}, found ${found.length}`);
+    return found[0]!;
+  };
+  const listed = (): string[] => [...document.querySelectorAll('[class="menu-item-main"]')]
     .filter((node) => node.childNodes.length === 1 && node.firstChild?.nodeType === 3).map((node) => node.textContent ?? "");
 
   function addDialog(): void {
@@ -76,13 +81,13 @@ describe("the command palette on a PC the Herdr app lays out", () => {
 
   it("keeps the footer's path line when a settings action replaces a pane under the pointer", async () => {
     await rows(TUI, "p1", "theme");
-    const path = () => page.one(".palette-footer-path");
+    const path = () => oneInDoc(".palette-footer-path");
     expect([...path().childNodes]).toEqual([]);
     const first = page.window.document.querySelector('[data-section="settings-pages"] [role="option"]');
     if (!first) throw new Error("No settings option");
     await act(async () => { first.dispatchEvent(new page.window.MouseEvent("mousemove", { bubbles: true })); });
     expect([...path().childNodes]).toEqual([]);
-    expect([...page.one(".palette-footer-place").childNodes].map((node) => node.nodeType === 3 ? node.textContent : node)).toEqual(["Appearance"]);
+    expect([...oneInDoc(".palette-footer-place").childNodes].map((node) => node.nodeType === 3 ? node.textContent : node)).toEqual(["Appearance"]);
   });
 
   it("lists Close pane where App offers it, and not when opened over another dialog, where it would close the pane under it", async () => {
@@ -126,7 +131,7 @@ describe("the command palette on a PC the Herdr app lays out", () => {
     expect(await rows(TUI, "p1", ">sort workspaces", actionsOf(TUI, { sortWorkspacesByName: null }), snapshot, true)).toEqual([]);
     expect(await rows(TUI, "p1", ">sort workspaces", sorting(TUI), { ...snapshot, workspaces: snapshot.workspaces.slice(0, 1) }, true)).toEqual([]);
     await rows(TUI, "p1", ">sort workspaces", sorting(TUI), snapshot, true);
-    await act(async () => { page.one<HTMLElement>('[class="menu-item-main"]').closest("button")!.click(); });
+    await act(async () => { oneInDoc<HTMLElement>('[class="menu-item-main"]').closest("button")!.click(); });
     expect(sorted).toEqual(["local"]);
   });
 
@@ -142,7 +147,7 @@ describe("the command palette on a PC the Herdr app lays out", () => {
     expect(await rows(TUI, "p1", ">", pages)).toContain("Open a page on this PC…");
     const listed = await rows(TUI, "p1", "localhost:8448/#/repository", pages);
     expect(listed[0]).toBe("Open localhost:8448/#/repository");
-    await act(async () => page.one("#palette-item-0").click());
+    await act(async () => oneInDoc("#palette-item-0").click());
     expect(opened).toEqual(["http://localhost:8448/#/repository"]);
     expect(await rows(TUI, "p1", "localhost:7317", pages)).not.toContain("Open localhost:7317");
     expect(await rows(TUI, "p1", "localhost:8448")).not.toContain("Open localhost:8448");
