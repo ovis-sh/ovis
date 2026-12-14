@@ -1079,13 +1079,14 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       const sessions = identity.agent === kind
         ? { session: identity.session, codexSelection: identity.codexSelection, claudeSelection: submittedClaude, agySelection: identity.agySelection,
           omoSession: identity.omoSession ?? null, claudeSession: identity.claudeSession ?? null } : { session: null };
-      const target: PendingIdentity = { agent: kind, terminalId: pane.terminal_id, ...sessions, ...launchedProcess };
+      // hc can still report Codex as idle after the shell returns. Remote process IDs cannot pin a send here.
+      const unverifiedLaunch = kind === "codex" && processes?.other_machine ? FIRST_MESSAGE_UNVERIFIED : undefined;
+      const target: PendingIdentity = { agent: kind, terminalId: pane.terminal_id, ...sessions, ...launchedProcess, unverifiedLaunch };
       const noPiSession = kind === "pi" && identity.agent === null
         ? PI_SESSION_UNKNOWN : await pinPiSession(submitted, target, identity.agent === kind && recognized);
       // After the last await, a pane that ended has nothing left to discard this message later.
       ended();
-      // hc can still report Codex as idle after the shell returns. Remote process IDs cannot pin a send here.
-      if (kind === "codex" && processes?.other_machine) ask.fault ??= FIRST_MESSAGE_UNVERIFIED;
+      if (unverifiedLaunch) ask.fault ??= unverifiedLaunch;
       const attended = page !== undefined && present(page) && !ask.left;
       const item = pending.enqueue(FIRST_MESSAGE_OWNER, paneId, nextFirstRequestId--, text, null,
         target, false, false, attended ? ask.fault ?? noPiSession : FIRST_MESSAGE_UNATTENDED);
