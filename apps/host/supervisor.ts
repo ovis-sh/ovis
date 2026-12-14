@@ -17,9 +17,10 @@ import { boundedStop, installMissingRustHost } from "./services/updates/rust-hos
 
 /**
  * The checkout of a herdr plugin's launcher from before the rename, when that launcher started this very release (#6546):
- * it names its checkout HERDR_WEB_SOURCE_ROOT and runs the release current.json names under its own spelling of the
- * state dir. Taken only where that spelling is the state dir checked here; any other start (a launcher from after the
- * rename, that launcher's rescue of the previous release, a stale old setting) runs from this release as before.
+ * it names its checkout by its old SOURCE_ROOT setting (legacy-env.ts) and runs the release current.json names under
+ * its own spelling of the state dir. Taken only where that spelling is the state dir checked here; any other start (a
+ * launcher from after the rename, that launcher's rescue of the previous release, a stale old setting) runs from this
+ * release as before.
  */
 function legacyCheckout(appStateDir: string, port: number): { root: string; stateDir: string } | null {
   if (legacyLaunch === null || !sameDir(legacyLaunch.stateDir, appStateDir)) return null;

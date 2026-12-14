@@ -46,10 +46,10 @@ export function adoptLegacyEnv(env: Record<string, string | undefined>): string[
 
 /**
  * A herdr plugin checkout's launcher from before the rename (0.4.x's server/managed.ts) still starts the active release's
- * server/supervisor.ts after each update. It names its checkout HERDR_WEB_SOURCE_ROOT, never OVIS_SOURCE_ROOT or
- * OVIS_LAUNCHER, and takes a release only when current.json records it under the state dir by its own spelling
- * (HERDR_WEB_STATE_DIR, else the old name, often the link the state dir's move left). Read before adoptLegacyEnv moves
- * HERDR_WEB_STATE_DIR; null for any other start (#6546).
+ * server/supervisor.ts after each update. It names its checkout by the old prefix's SOURCE_ROOT, never OVIS_SOURCE_ROOT
+ * or OVIS_LAUNCHER, and takes a release only when current.json records it under the state dir by its own spelling
+ * (the old prefix's STATE_DIR, else the old name, often the link the state dir's move left). Read before adoptLegacyEnv
+ * moves that STATE_DIR; null for any other start (#6546).
  */
 export function legacyLauncherStart(env: Record<string, string | undefined>): { root: string; stateDir: string } | null {
   const root = env[`${LEGACY_PREFIX}SOURCE_ROOT`];
