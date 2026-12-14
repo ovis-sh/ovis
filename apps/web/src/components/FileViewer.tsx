@@ -152,7 +152,7 @@ function CopyLinkButton({ href, menuItem = false, className, onDone }: { href: s
     onDone?.();
   };
   return menuItem
-    ? <Menu.Item render={renderMenuButton} nativeButton className={MORE_ITEM_CLASS} onClick={() => void copy()}><Link2 aria-hidden="true" />{label}</Menu.Item>
+    ? <Menu.Item render={renderMenuButton} nativeButton closeOnClick={false} className={MORE_ITEM_CLASS} onClick={() => void copy()}><Link2 aria-hidden="true" />{label}</Menu.Item>
     : <button type="button" className={className} aria-label={label} title={label} onClick={() => void copy()}>
       {copied ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}
     </button>;
