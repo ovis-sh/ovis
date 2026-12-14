@@ -3934,6 +3934,12 @@ describe("pi's dialogs", () => {
       expect(labels(prompt)).toEqual(["Yes", "No"]);
       expect(parseInteractivePrompt("pi", screen + "\nMore output")).toBeNull();
     }
+    expect(labels(parseInteractivePrompt("pi", dialog + "worktree: release/1.2\nusage: 12%\nbranch: fix/chat-2"))).toEqual(["Yes", "No"]);
+    for (const name of ["[--help]", "[deleted]", "???", "--help", "release..test", "foo.lock", "a//b", "HEAD"]) {
+      expect(parseInteractivePrompt("pi", dialog + `worktree: ${name}\nusage: 12%`)).toBeNull();
+      expect(parseInteractivePrompt("pi", dialog + `worktree: main\nusage: 12%\nbranch: ${name}`)).toBeNull();
+    }
+    expect(parseInteractivePrompt("pi", dialog + "branch: dev\nusage: 12%")).toBeNull();
     expect(parseInteractivePrompt("pi", dialog + status.join("\n") + "\nusage: 20%")).toBeNull();
     expect(parseInteractivePrompt("pi", dialog + "worktree: main\n> next\nusage: 12%")).toBeNull();
     expect(parseInteractivePrompt("pi", dialog + "worktree: main\nError: command failed")).toBeNull();
@@ -6058,6 +6064,34 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
   const dialog = (title: string, rows: string[], at: number) =>
     `────────────────────────────────────────\n\n ${title}\n\n${rows.map((row, index) => `${index === at ? " → " : "   "}${row}`).join("\n")}\n ↑↓ navigate  enter select  escape/ctrl+c cancel\n────────────────────────────────────────${FOOTER}`;
   const ALLOW = ["Allow once", "Always allow", "Block"];
+
+  test.skipIf(process.platform === "win32")("refuses a stale Yes when branch output follows OmO usage", async () => {
+    const screen = dialog("Allow upload?", ["Yes", "No"], 0) + "TPS 129.5 tok/s. Cache hit 96.8%, 615.2s\n";
+    for (const output of ["branch: [--help]", "branch: [deleted]", "branch: ???", "worktree: --help", "branch: dev"]) {
+      await withPane("pi", "idle", screen, async (pane) => {
+        const prompt = (await card())!;
+        expect(prompt.kind).toBe("approval");
+        pane.screen += output + "\n";
+        expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
+        expect(pane.sent).toEqual([]);
+      });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("sends Yes for OmO's usage and team rows in order", async () => {
+    const select = dialog("Allow upload?", ["Yes", "No"], 0);
+    const compact = select.replace(FOOTER, "\n~/project • 7.8K/200K (3.9%) (auto) ...\n");
+    const team = "TPS 129.5 tok/s. Cache hit 96.8%, 615.2s\nteam:abc123:omo-\n";
+    for (const screen of [select, compact]) {
+      await withPane("pi", "idle", screen + team, async (pane) => {
+        const prompt = (await card())!;
+        expect(prompt.kind).toBe("approval");
+        expect(prompt.options.map(option => option.label)).toEqual(["Yes", "No"]);
+        expect(await answer(prompt.id, { option_index: 0 })).toMatchObject({ status: 200 });
+        expect(pane.sent).toEqual(["enter"]);
+      });
+    }
+  });
 
   test("offers no card and sends no key once pi has ended under its dialog's last screen", async () => {
     // pi's last dialog stays on the screen with one line of whatever came next under its footer, which reads
