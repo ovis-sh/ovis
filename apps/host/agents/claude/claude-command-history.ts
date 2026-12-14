@@ -25,6 +25,7 @@ interface Entry {
   checkedAt: number;
   lastGrewAt: number;
   dirtySince: number;
+  scanNext: boolean;
   checks: number;
   wanted: number;
   waiters: number;
@@ -106,7 +107,7 @@ export function commandHistory(path: string, limit: number, schedule = true, nee
     }
     entry = {
       path, session: basename(path, ".jsonl"), version, limit, offset: 0, skipping: false, cutAt: null, spans: [], checked: null, checkedThrough: 0, checkedFrom: -Infinity, checkedTick: -Infinity, check: null,
-      checkedAt: -Infinity, lastGrewAt: -Infinity, dirtySince: -Infinity, checks: 0, wanted: 0, waiters: 0, ends: [], queued: false, listeners: new Set(), failures: 0, retryAt: 0, timer: null, turns: 0, restarts: 0, leasing: null,
+      checkedAt: -Infinity, lastGrewAt: -Infinity, dirtySince: -Infinity, scanNext: false, checks: 0, wanted: 0, waiters: 0, ends: [], queued: false, listeners: new Set(), failures: 0, retryAt: 0, timer: null, turns: 0, restarts: 0, leasing: null,
     };
   }
   entries.set(path, entry);
@@ -259,8 +260,10 @@ function due(entry: Entry, now: number): "scan" | "check" | number | null {
   if (entry.offset < target && (entry.cutAt === null || entry.version.size > entry.cutAt)) {
     // A watcher's scan chases an end that can grow on every read: what it has scanned is checked first once it
     // has gone unverified for MAX_UNVERIFIED_MS, or appends arriving faster than the scan would hold it off for good.
+    if (entry.waiters > 0 || entry.scanNext) return "scan";
+    const doubtful = (entry.cutAt !== null && entry.offset < entry.cutAt) || (entry.checked !== null && entry.checkedFrom - entry.checked.mtimeMs < RACY_MS);
     const dirtyAt = entry.dirtySince > now ? now : entry.dirtySince;
-    const overdue = entry.spans.length > 0 && dirtyAt !== -Infinity && now >= Math.max(entry.checkedAt + CHECK_INTERVAL_MS, dirtyAt + MAX_UNVERIFIED_MS);
+    const overdue = entry.spans.length > 0 && dirtyAt !== -Infinity && now >= Math.max(entry.checkedAt + CHECK_INTERVAL_MS, dirtyAt + (doubtful ? CHECK_INTERVAL_MS : MAX_UNVERIFIED_MS));
     return overdue ? "check" : "scan";
   }
   if (entry.checked !== null && entry.checkedThrough >= entry.offset && sameVersion(entry.checked, entry.version)) {
@@ -471,6 +474,7 @@ function restart(entry: Entry): void {
   entry.skipping = false;
   entry.cutAt = null;
   entry.spans = [];
+  entry.scanNext = false;
   entry.checked = null;
   entry.checkedThrough = 0;
   entry.checkedFrom = -Infinity;
@@ -483,6 +487,7 @@ function restart(entry: Entry): void {
 }
 
 function scan(entry: Entry, bytes: Buffer, stop: number): void {
+  entry.scanNext = false;
   entry.cutAt = null;
   let from = 0;
   if (entry.skipping) {
@@ -572,6 +577,7 @@ async function check(entry: Entry, file: TranscriptFile, now: HistoryVersion, st
     entry.checkedThrough = entry.offset;
     entry.checkedFrom = pass.at;
     entry.checkedTick = pass.tick;
+    entry.scanNext = entry.offset < entry.version.size;
     entry.dirtySince = sameVersion(pass.version, entry.version) ? -Infinity : Date.now();
   }
   return true;

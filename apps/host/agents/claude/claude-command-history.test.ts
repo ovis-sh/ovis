@@ -1053,7 +1053,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     } finally { tracker.stop(); clock.mockRestore(); forgetSubagents(); }
   }, 15_000);
 
-  it("cuts I/O by >70% across 35 constant background append passes while keeping bounded prefix verification (#5607)", async () => {
+  it("cuts window I/O by >70% in the polling-only control (no elapsed watch timers) (#5607)", async () => {
     const s = fixture("large.jsonl");
     const line = json({ type: "progress", value: "x".repeat(4096) });
     const body = line.repeat(Math.round((21.13 * 1024 * 1024) / line.length));
@@ -1097,6 +1097,52 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       expect(windows).toBeLessThan(250);
     } finally { clock.mockRestore(); }
   }, 15_000);
+
+  // main 601f016d2e, same 35 writes, including timers due before each write.
+  for (const [interval, mainBytes, saving] of [
+    [5_500, 841_998_794, 10],
+    [2_000, 310_210_082, 20],
+  ] as const) {
+    it(`saves at least ${saving}% of window bytes at ${interval} ms with live watch timers (#5607)`, async () => {
+      const s = fixture("large.jsonl");
+      const line = json({ type: "progress", value: "x".repeat(4096) });
+      const body = line.repeat(Math.round((21.13 * 1024 * 1024) / line.length));
+      const old = Math.floor(Date.now() / 1000) - 60;
+      writeFileSync(s.path, body);
+      utimesSync(s.path, old, old);
+      controlledClock();
+      let bytes = 0, windows = 0, prefixes = 0;
+      wrapReads((_, work) => (file) => work({
+        ...file,
+        window: async (position, length) => {
+          const raw = await file.window(position, length);
+          if (position === 0) prefixes++;
+          windows++;
+          bytes += raw.length;
+          return raw;
+        },
+      }));
+      const initial = await waitCommandHistory(s.path, body.length);
+      expect(initial).toMatchObject({ complete: true, through: body.length });
+      bytes = windows = prefixes = 0;
+      release.push(watchCommandHistory(s.path, () => {})!);
+      for (let pass = 1; pass <= 35; pass++) {
+        for (let elapsed = 0; elapsed < interval; elapsed += 500) {
+          jest.advanceTimersByTime(500);
+          await commandHistorySettled();
+        }
+        appendFileSync(s.path, json({ type: "progress", value: pass }));
+        const now = Date.now() / 1000;
+        utimesSync(s.path, now, now);
+        expect(commandHistory(s.path, body.length, true)).toMatchObject({ complete: true, ends: [] });
+        await commandHistorySettled();
+      }
+      // Each 5.5 s gap permits a quiet check; 2 s traffic still needs periodic checks.
+      expect(prefixes).toBeGreaterThanOrEqual(interval === 5_500 ? 34 : 4);
+      expect(bytes).toBeLessThanOrEqual(mainBytes * (100 - saving) / 100);
+      expect(windows).toBeLessThan(interval === 5_500 ? 800 : 300);
+    }, 15_000);
+  }
 
   it("matches full-read parity on explicit waits across rewrite+grow, beyond-budget removal, active appends, and racy watches (#5607)", async () => {
     const block = json({ type: "progress", value: "x".repeat(4096) }).repeat(256);
@@ -1267,6 +1313,9 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     patchAt(s.path, 0, notice("suite"));
     let clockNow = Date.now();
     const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
+    const timer0 = performance.now(), time0 = clockNow;
+    const timing = spyOn(performance, "now").mockImplementation(() => timer0 + (clockNow - time0));
+    release.push(() => timing.mockRestore());
     let appends = 0;
     let prefixAt: number | null = null;
     wrapReads((name, work) => (file) => work({
@@ -1290,9 +1339,8 @@ describe("incremental state machine parity and I/O (#5607)", () => {
         commandHistory(s.path, s.limit(), true);
         await commandHistorySettled();
       }
-      // Byte zero is read again by MAX_UNVERIFIED_MS plus one check interval: 20 s, 400 reads.
-      expect(prefixAt).not.toBeNull();
-      expect(prefixAt!).toBeLessThanOrEqual(400);
+      // The first prefix read starts after 15,000 / 50 suffix reads.
+      expect<number | null>(prefixAt).toBe(300);
       for (let pass = 0; pass < 10 && !commandHistory(s.path, s.limit(), false)!.ends.length; pass++) {
         commandHistory(s.path, s.limit(), true);
         await commandHistorySettled();
@@ -1300,6 +1348,66 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       expect(commandHistory(s.path, s.limit(), false)!.ends.map((end) => end.id)).toEqual(["suite"]);
     } finally { clock.mockRestore(); }
   }, 15_000);
+
+  async function overdueHistory(prefixMiB: number, tailMiB: number) {
+    const s = fixture();
+    const page = "{}\n".padStart(1024).repeat(1024);
+    writeFileSync(s.path, page.repeat(prefixMiB));
+    const old = Math.floor(Date.now() / 1000) - 60;
+    utimesSync(s.path, old, old);
+    const prefix = s.limit();
+    expect(await waitCommandHistory(s.path, prefix)).toMatchObject({ complete: true, through: prefix });
+    await commandHistorySettled();
+    controlledClock();
+    const wall = Date.now(), tick = performance.now();
+    const perf = spyOn(performance, "now").mockImplementation(() => tick + (Date.now() - wall));
+    release.push(() => perf.mockRestore());
+    appendFileSync(s.path, notice("tail") + page.repeat(tailMiB));
+    commandHistory(s.path, s.limit(), false);
+    jest.advanceTimersByTime(15_000);
+    return { ...s, prefix };
+  }
+
+  it("reads an explicit waiter's suffix before an overdue prefix check (#5607)", async () => {
+    const s = await overdueHistory(20, 17);
+    wrapReads((_, work) => (file) => work({
+      ...file,
+      window: async (position, length) => {
+        const raw = await file.window(position, length);
+        if (position < s.prefix) jest.advanceTimersByTime(575);
+        return raw;
+      },
+    }));
+    const result = await waitCommandHistory(s.path, s.limit(), 10_000);
+    await commandHistorySettled();
+    expect(result).toMatchObject({ through: s.limit(), ends: [{ id: "tail" }] });
+  });
+
+  it("reserves the next lease for suffix progress after a long check (#5607)", async () => {
+    const s = await overdueHistory(2, 0);
+    let leases = 0, firstTailLease = 0;
+    wrapReads((_, work) => {
+      const lease = ++leases;
+      // This wrapper runs before read() starts the lease's 10 s budget.
+      if (lease > 1 && lease <= 5) jest.advanceTimersByTime(16_000);
+      return (file) => work({
+        ...file,
+        window: async (position, length) => {
+          const raw = await file.window(position, length);
+          if (position >= s.prefix && !firstTailLease) firstTailLease = lease;
+          if (lease <= 5) {
+            appendFileSync(s.path, "{}\n");
+            jest.advanceTimersByTime(3_000);
+          }
+          return raw;
+        },
+      });
+    });
+    release.push(watchCommandHistory(s.path, () => {})!);
+    await commandHistorySettled();
+    expect(firstTailLease).toBe(2);
+    expect(commandHistory(s.path, s.limit(), false)).toMatchObject({ complete: true, ends: [{ id: "tail" }] });
+  });
 
   it("verifies the prefix on explicit Chat Tasks refresh even while concurrent appends arrive (#5607)", async () => {
     const old = Math.floor(Date.now() / 1000) - 60;
