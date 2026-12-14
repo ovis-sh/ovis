@@ -1,3 +1,5 @@
+import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
+import * as claudeSessions from "../agents/claude/claude-sessions.ts";
 // The queue's turn gate (#4118): once the queue has typed a message and its Enter, it types no further message of the
 // pane until statuses that came after that Enter have shown the turn to start and to finish. A pane with Codex in
 // front and one page, as in pending-left-lease.test.ts: the real createPendingDelivery, PendingInputs and
@@ -8,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import * as codexRuntime from "../approvals/codex.ts";
+import * as codexSend from "../agents/codex/codex-send.ts";
 import { CodexServers } from "../approvals/codex-servers.ts";
 import { ApprovalHub } from "../approvals/hub.ts";
 import type { StatusCollectorDeps } from "../herdr-host/collector.ts";
@@ -23,7 +26,7 @@ import { useStatusFixtures, claude, handlers, originalCollector } from "./status
 
 const { hub, root } = useStatusFixtures();
 
-afterEach(() => { mock.restore(); });
+afterEach(() => { forgetAbsentClaudePanes([]); mock.restore(); });
 
 type Row = { id: string; state: string; text: string; error?: { code: string } };
 const steeringPanel = (entry: string) => `• Working (2s • esc to interrupt)\n• Messages to be submitted after next tool call (press esc to interrupt and send immediately)\n  ↳ ${entry}\n› Ask Codex to do anything\n  gpt-6.1 default · /workspace\n`;
@@ -37,10 +40,20 @@ function pane(argv: string[] = ["codex"], options: Record<string, unknown> = {})
   spyOn(processStart, "processStartedAtAsync").mockImplementation(async () => 1000);
   spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "codex", argv }] }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
   spyOn(herdr, "paneRead").mockImplementation(async () => { on.read?.(++reads); return { text: now.screen } as Awaited<ReturnType<typeof herdr.paneRead>>; });
-  // as herdrRpc does: the guard is asked right before the write, and a refused write sends nothing
-  const refused = (guard?: () => boolean): void => { if (guard && !guard()) throw new herdr.HerdrError("cancelled", "the write was withheld"); };
-  spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard) => { on.beforeWrite?.("paste"); refused(guard); typed.push(text.replace("\u001b[200~", "paste:").replace("\u001b[201~", "")); });
-  spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard) => { on.beforeWrite?.("key"); refused(guard); typed.push(keys.join(",")); on.keys?.(keys); });
+  // As on the connected socket, confirm ownership before the synchronous guard.
+  const beforeWrite = async (write: "paste" | "key", guard?: () => boolean, confirm?: () => Promise<boolean>) => {
+    on.beforeWrite?.(write);
+    if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "the write was withheld");
+  };
+  spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard, confirm) => {
+    await beforeWrite("paste", guard, confirm);
+    typed.push(text.replace("\u001b[200~", "paste:").replace("\u001b[201~", ""));
+  });
+  spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard, confirm) => {
+    await beforeWrite("key", guard, confirm);
+    typed.push(keys.join(","));
+    on.keys?.(keys);
+  });
   const frames: { type: string; removed?: unknown[] }[] = [];
   const page = { data: connectionData({ deviceId: undefined, readOnly: false }), getBufferedAmount: () => 0, send: (value: string) => { frames.push(JSON.parse(value)); queueMicrotask(() => on.frame?.()); return 1; } };
   let tail: Promise<unknown> = Promise.resolve();
@@ -177,6 +190,7 @@ it.each(["unchanged", "resumed", "unknown", "paste", "key", "learned before Ente
   if (!learned) d.now.session = selectedThread("first");
   let selection = "first";
   spyOn(codexRuntime, "servedSelection").mockImplementation(() => selection ? { threadId: "thread", selection } : null);
+  spyOn(codexSend, "confirmCodexMessage").mockImplementation(async (_pane, identity) => !!selection && identity.codexSelection === selection);
   d.event("working");
   await d.queue("follow-up");
   if (when === "resumed") { selection = "resumed"; d.now.session = selectedThread(selection); }
@@ -1013,6 +1027,8 @@ it("treats an uncertain row as waiting so a queued submit is refused instead of 
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   } as unknown as Parameters<typeof createPendingDelivery>[0]);
   page.data.attached.set("p", { keepSize: false });
+  spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue("session-a");
+  await foregroundChoice("p");
   // Queue X while held, then Send now fails right after paste (before committing), leaving X uncertain with no committed gate.
   await delivery.pendingFrames.submit(page as never, { type: "submit", id: 1, pane_id: "p", text: "X", payload: "X", delivery: "hold" } as never);
   const xRow = (delivery.pending.list(page as never, "p") as Row[])[0]!;

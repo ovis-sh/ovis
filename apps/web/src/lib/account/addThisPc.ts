@@ -50,8 +50,8 @@ export async function thisPcInNoAccount(): Promise<boolean> {
  * Opens this PC's approve-here pairing window again and nothing else: no directory call, so nothing is listed
  * and no device of the account is rung. Returns the PC's ID for wait resumption and the window ID for cleanup.
  */
-export async function reopenAddWindow(): Promise<{ readonly serverId: string | null; readonly windowId: string | undefined }> {
-  const { url, windowId } = await openAddWindow();
+export async function reopenAddWindow(windows?: AddPcWindows): Promise<{ readonly serverId: string | null; readonly windowId: string | undefined }> {
+  const { url, windowId } = await openAddWindow(windows);
   try { return { serverId: decodeOffer(url)?.server_id ?? null, windowId }; }
   catch { return { serverId: null, windowId }; }
 }
@@ -71,10 +71,26 @@ export function closeAddWindow(windowId?: string): Promise<{ readonly ok: true }
   return sent;
 }
 
-async function openAddWindow(): Promise<{ readonly url: string; readonly windowId: string | undefined }> {
+export class AddPcWindows {
+  readonly ids = new Set<string>();
+  joined = false;
+
+  constructor(first?: string) {
+    if (first !== undefined) this.ids.add(first);
+  }
+}
+
+async function openAddWindow(windows?: AddPcWindows): Promise<{ readonly url: string; readonly windowId: string | undefined }> {
   for (let seen: Promise<unknown> | null = null; seen !== closing;) { seen = closing; await seen; }
+  // Only windows known before dispatch are certainly older. Overlapping requests can reach the host in either order.
+  const knownBeforeDispatch = windows ? [...windows.ids] : [];
   const { url, window_id } = await requestRelayLink({ localOnly: true });
-  return { url, windowId: typeof window_id === "string" && /^[0-9a-f]{32}$/.test(window_id) ? window_id : undefined };
+  const windowId = typeof window_id === "string" && /^[0-9a-f]{32}$/.test(window_id) ? window_id : undefined;
+  if (windows && windowId !== undefined) {
+    for (const id of knownBeforeDispatch) windows.ids.delete(id);
+    windows.ids.add(windowId);
+  }
+  return { url, windowId };
 }
 
 /**
@@ -105,7 +121,10 @@ export interface AddPcWaiting {
   readonly serverId: string;
   readonly account: string;
   readonly listedAt: number;
+  readonly windows: AddPcWindows;
 }
+
+const waitingInTab = new WeakMap<Storage, AddPcWaiting>();
 
 function tabStorage(): Storage | null {
   try { return typeof window === "undefined" ? null : window.sessionStorage ?? null; } catch { return null; }
@@ -133,10 +152,18 @@ const time = (value: unknown): value is number => typeof value === "number" && N
 
 export function readAddPcWaiting(): AddPcWaiting | null {
   try {
-    const kept = JSON.parse(tabStorage()?.getItem(WAITING_KEY) ?? "null") as Partial<Record<keyof AddPcWaiting, unknown>> | null;
+    const tab = tabStorage();
+    if (tab === null) return null;
+    const kept = JSON.parse(tab.getItem(WAITING_KEY) ?? "null") as Partial<Record<keyof AddPcWaiting, unknown>> | null;
     if (kept === null || typeof kept !== "object") return null;
     const { name, until, serverId, account, listedAt } = kept;
-    return typeof name === "string" && time(until) && text(serverId) && text(account) && time(listedAt) ? { name: name.slice(0, 48), until, serverId, account, listedAt } : null;
+    if (typeof name !== "string" || !time(until) || !text(serverId) || !text(account) || !time(listedAt)) return null;
+    const current = waitingInTab.get(tab);
+    const windows = current?.until === until && current.serverId === serverId && current.account === account
+      ? current.windows : new AddPcWindows();
+    const waiting = { name: name.slice(0, 48), until, serverId, account, listedAt, windows };
+    waitingInTab.set(tab, waiting);
+    return waiting;
   } catch { return null; }
 }
 
@@ -149,8 +176,15 @@ export function onAddPcWaiting(heard: (waiting: AddPcWaiting | null) => void): (
 
 export function keepAddPcWaiting(waiting: AddPcWaiting | null): void {
   try {
-    if (waiting === null) tabStorage()?.removeItem(WAITING_KEY);
-    else tabStorage()?.setItem(WAITING_KEY, JSON.stringify(waiting));
+    const tab = tabStorage();
+    if (tab !== null && waiting === null) {
+      waitingInTab.delete(tab);
+      tab.removeItem(WAITING_KEY);
+    } else if (tab !== null && waiting !== null) {
+      const { windows: _, ...marker } = waiting;
+      tab.setItem(WAITING_KEY, JSON.stringify(marker));
+      waitingInTab.set(tab, waiting);
+    }
   } catch { /* a full or blocked storage: the screen only loses its resume */ }
   for (const heard of [...watchers]) heard(waiting);
 }
@@ -220,14 +254,14 @@ export function labelTaken(label: string, serverId: string, listed: readonly { r
  * PC of the account has, the given one too, throws PcNameTaken before anything is written. A wait's own listing again
  * (`for`) keeps the name it was listed under and asks nothing.
  */
-export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor | undefined; as?: ListedAs; opened?: (windowId: string) => void; name?: string }): Promise<ListedPc> {
+export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor | undefined; as?: ListedAs; windows?: AddPcWindows; opened?: (windowId: string) => void; name?: string }): Promise<ListedPc> {
   const wait = options.for;
   const as = options.as;
   // asked before the window: one is never opened on another PC than the wait's
   if (wait !== undefined && !await pcAnswers(wait.serverId)) throw new AddPcWaitOver("pc");
   // stopped while that was asked: no window is asked for after Stop waiting closed it
   if (wait !== undefined && !wait.running()) throw new AddPcWaitOver("ended");
-  const { url, windowId } = await openAddWindow();
+  const { url, windowId } = await openAddWindow(options.windows);
   if (windowId !== undefined) options.opened?.(windowId);
   const offer = decodeOffer(url);
   if (offer === null) throw new Error("This PC's pairing link did not parse");
