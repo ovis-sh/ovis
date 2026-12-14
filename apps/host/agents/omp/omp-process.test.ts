@@ -1,6 +1,6 @@
 import { expect, it, spyOn } from "bun:test";
-import { processEnviron } from "../omo/omo.ts";
-import { PROBE_STARTED, createOmpProcessProbe, ompRoutingEnviron, processStartTicks } from "./omp-process.ts";
+import { processEnviron } from "../../platform/process-env.ts";
+import { PROBE_STARTED, createOmpProcessProbe, ompRoutingEnviron, processStartTicks } from "../common/process-memory.ts";
 
 // The probe answers null, by design, for a process in uninterruptible sleep or one whose memory
 // cannot be read in time. A bun target spends its first milliseconds, longer on a loaded PC, paging
@@ -10,7 +10,7 @@ const READ_MS = 30_000;
 const helper = (js: string) => [process.execPath, "-e", `console.log(${JSON.stringify(PROBE_STARTED)}); ${js}`];
 async function startedShell(args: string[], env?: Record<string, string>) {
   const argv = ["/bin/sh", "-c", "echo READY; read _", "sh", ...args];
-  const target = Bun.spawn(argv, { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const target = Bun.spawn(argv, { ...(env === undefined ? {} : { env }), stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   const reader = target.stdout.getReader();
   const decoder = new TextDecoder();
   let said = "";
