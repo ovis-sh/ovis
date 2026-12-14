@@ -3750,6 +3750,55 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
     await expect(paneTranscript(root, home, labelledSnapshot())).rejects.toMatchObject({ message: "no_session_path" });
   });
 
+  // With the hook row kept, it reads as a queued prompt and cuts the reply: the text above it alone matched the
+  // launch folder's conversation, which Codex had not loaded, while a third loaded thread asked the same prompt.
+  for (const quoted of [false, true]) heldIt(`never opens the launch folder's reply that ends where a quoted hook line begins, above a ${quoted ? "quoted" : "native"} tip (#5564)`, async () => {
+    const prompt = "Quote the survey notes and any status messages in full.";
+    const lead = "The ridge survey followed the old trail across the northern slopes, where the team counted eleven cairns.";
+    const hook = "↳ Hook · Stop completed";
+    const rest = "The notes end with the weather at the summit.";
+    finishedRollout(path, thread, [[prompt, lead]]);
+    const picked = `${lead}\n\n${hook}\nextra\n\n${rest}`;
+    elsewhereThread(other, finishedRecords(prompt, quoted ? `${picked}\n${voiceTip}` : picked));
+    const third = "01a16b22-7e1f-7072-8897-d5e46a0d5f9a";
+    elsewhereThread(third, finishedRecords(prompt, "The notes hold no status messages at all."));
+    foreground = picker;
+    screen = [...finishedTurn(prompt, [`• ${lead}`, "", `  ${hook}`, "  extra", "", `  ${rest}`, `  ${voiceTip}`]), ...idle].join("\n");
+    await loaded(other, third);
+    expect(await resolve()).toBeNull();
+    await expect(paneTranscript(root, home, labelledSnapshot())).rejects.toMatchObject({ message: "no_session_path" });
+  });
+
+  // Codex 0.177.4 rotates its tips; two seen live under a finished answer, as its binary holds them (the key as drawn)
+  const rotatingTips = ["└ Tip: Use /fork to branch the current chat into a new one.", "└ Tip: Press ^r to search previously entered prompts."];
+  for (const tip of rotatingTips) heldIt(`keeps a unique linked reply above another Codex tip with a different loaded peer: ${tip} (#5564)`, async () => {
+    finishedRollout(path, thread, [[tipPrompt, linkedReply]]);
+    elsewhereThread(other, finishedRecords("What changed?", "The report is ready."));
+    foreground = picker;
+    screen = tippedScreen().replace(voiceTip, tip);
+    await loaded(thread, other);
+    expect(await resolve()).toBe(path);
+  });
+
+  heldIt("keeps a unique linked reply above a Codex tip that wraps (#5564)", async () => {
+    finishedRollout(path, thread, [[tipPrompt, linkedReply]]);
+    elsewhereThread(other, finishedRecords("What changed?", "The report is ready."));
+    foreground = picker;
+    screen = tippedScreen().replace(voiceTip, "└ Tip: Run codex mcp add openaiDeveloperDocs --url https://developers.openai.com/mcp to enable the\n    OpenAI documentation MCP in Codex.");
+    await loaded(thread, other);
+    expect(await resolve()).toBe(path);
+  });
+
+  heldIt("weighs a picked conversation that quotes another Codex tip before caching a folder match (#5564)", async () => {
+    finishedRollout(path, thread, [[tipPrompt, linkedReply]]);
+    elsewhereThread(other, finishedRecords(tipPrompt, `${linkedReply}\n${rotatingTips[0]}`));
+    foreground = picker;
+    screen = tippedScreen().replace(voiceTip, rotatingTips[0]!);
+    await loaded(other);
+    await expect(paneTranscript(root, home, labelledSnapshot())).rejects.toMatchObject({ message: "no_session_path" });
+    expect(await codexOpenRollout(root, root, home)).toBeNull();
+  });
+
   heldIt("refuses a visible suffix that also ends a clipped reply quoting the voice tip (#5564)", async () => {
     finishedRollout(path, thread, [[tipPrompt, clippedTail]]);
     conversationB([[tipPrompt, `The survey started at dawn. ${clippedTail}\n${voiceTip}`]]);
@@ -3764,6 +3813,15 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
     conversationB([[voiceTip, "Use the keyboard shortcut."]]);
     foreground = picker;
     screen = clippedTip();
+    await loaded(thread);
+    expect(await resolve()).toBe(path);
+  });
+
+  heldIt("keeps a unique clipped reply above another Codex tip (#5564)", async () => {
+    finishedRollout(path, thread, [[tipPrompt, `The survey started at dawn. ${clippedTail}`]]);
+    conversationB([["What changed?", "The report is ready."]]);
+    foreground = picker;
+    screen = clippedTip().replace(voiceTip, rotatingTips[1]!);
     await loaded(thread);
     expect(await resolve()).toBe(path);
   });

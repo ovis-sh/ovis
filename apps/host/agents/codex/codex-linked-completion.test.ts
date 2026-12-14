@@ -59,7 +59,7 @@ test("reads the finished reply above the Codex voice tip (#5564)", () => {
   expect(matchCodexTranscript(tipped, [own])).toBe("own");
   expect(matchCodexTranscript(tipped.replace("start or stop", "start or\n    stop"), [own])).toBe("own");
   expect(matchCodexTranscript(tipped, [own, candidate("other")])).toBeNull();
-  expect(matchCodexTranscript(tipped.replace("stop a voice", "record a voice"), [own])).toBeNull();
+  expect(matchCodexTranscript(tipped.replace("stop a voice", "record a voice"), [own])).toBe("own");
   expect(matchCodexTranscript(tipped.replace("to sign in.", "to sign out."), [own])).toBeNull();
 
   const short = candidate("own", "OK");
@@ -80,6 +80,44 @@ test("reads the finished reply above the Codex voice tip (#5564)", () => {
   expect(footedTailTranscript(clipped, [literal, candidate("other", tail)], owners)).toBeNull();
   expect(footedTailTranscript(clipped, [long, candidate("other", tail)], owners)).toBeNull();
   expect(footedTailTranscript(clipped, [long, candidate("other", `${tail}\n${tip.trim()}`)], owners)).toBeNull();
+});
+
+// Tips Codex 0.177.4 draws under a finished answer, as its binary holds them (code drawn plain, a key as the TUI
+// shows it): the ones seen live, and the longest one there
+const codexTips = [
+  "When plugins are enabled, use /plugins to browse plugins.",
+  "Use /status to see the current model, approvals, token usage, and more.",
+  "Use /fork to branch the current chat into a new one.",
+  "Use /export to save your conversation as Markdown.",
+  "Press f3 to search this conversation.",
+  "When signed in with ChatGPT, use /usage to check your account usage and access available usage limit resets.",
+  "Press ^r to search previously entered prompts.",
+  "When voice is available, use /voice settings to choose which voice Codex uses in voice mode.",
+  "When voice is available, use /voice to start or stop a voice conversation.",
+  "Run codex mcp add openaiDeveloperDocs --url https://developers.openai.com/mcp to enable the OpenAI documentation MCP in Codex.",
+];
+const tipRows = (text: string, width: number): string => {
+  const rows: string[] = [];
+  let row = "  └ Tip:";
+  for (const word of text.split(" ")) {
+    if (row.length + 1 + word.length > width && row.trim() !== "") { rows.push(row); row = "   "; }
+    row += ` ${word}`;
+  }
+  return [...rows, row].join("\n");
+};
+
+test("reads the finished reply above any Codex tip, on one row or wrapped, and lets a quoted one compete (#5564)", () => {
+  const reply = "The ridge survey followed the old trail across the northern slopes, where the team counted eleven cairns.";
+  const owners = new Set(["own"]);
+  for (const text of codexTips) for (const width of [160, 48]) {
+    const tipped = screen.replace("to sign in.", `to sign in.\n${tipRows(text, width)}`);
+    expect(matchCodexTranscript(tipped, [candidate("own")])).toBe("own");
+    expect(matchCodexTranscript(tipped, [candidate("own"), candidate("other", `${answer}\n└ Tip: ${text}`)])).toBeNull();
+    expect(matchCodexTranscript(withTip(reply).replace(tip, tipRows(text, width)), [candidate("own", reply)])).toBe("own");
+    expect(matchCodexTranscript(withTip(reply).replace(tip, tipRows(text, width)), [candidate("own", reply), candidate("other", `${reply}\n└ Tip: ${text}`)])).toBeNull();
+    expect(footedShortTranscript(withTip("OK").replace(tip, tipRows(text, width)), [candidate("own", "OK")], owners)).toBe("own");
+    expect(footedShortTranscript(withTip("OK").replace(tip, tipRows(text, width)), [candidate("own", "OK"), candidate("other", `OK\n└ Tip: ${text}`)], owners)).toBeNull();
+  }
 });
 
 test("recognizes every integer percentage from zero to 100 in either notice order", () => {
