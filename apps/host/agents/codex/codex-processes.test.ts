@@ -3808,16 +3808,29 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
   });
 
   // Read without its hook rows, the short reply is the launch folder's; read with them, the loaded conversation's
-  heldIt("refuses a short reply read without its hook rows while a loaded conversation ended on it with them, above a tip (#5564)", async () => {
+  // Codex draws no fence lines, and a real Stop hook's message under the tip leaves the reply as kept no longer the quoting one's
+  for (const variant of ["plain", "fenced", "Stop hook below a native tip", "Stop hook below a quoted tip"] as const) heldIt(`refuses a short reply read without its hook rows while a loaded conversation ended on it with them, above a tip (${variant}) (#5564)`, async () => {
     const hook = "↳ Hook · Stop completed";
     const asked = "Print BEGIN, this status, and END:";
     finishedRollout(path, thread, [[asked, "BEGIN\n\nEND"]]);
-    elsewhereThread(other, finishedRecords(`${asked}\n${hook}`, `BEGIN\n\n${hook}\n\nEND`));
+    const quoted = variant === "fenced" ? `BEGIN\n\n\`\`\`text\n${hook}\n\`\`\`\n\nEND` : `BEGIN\n\n${hook}\n\nEND`;
+    elsewhereThread(other, finishedRecords(`${asked}\n${hook}`, variant === "Stop hook below a quoted tip" ? `${quoted}\n${voiceTip}` : quoted));
     foreground = picker;
-    screen = [`› ${asked}`, `  ${hook}`, "", "• BEGIN", "", `  ${hook}`, "", "  END", `  ${voiceTip}`, "", footer, ...idle].join("\n");
+    const stop = variant.startsWith("Stop hook") ? ["", `  ${hook}`, "  ran the project's stop-check"] : [];
+    screen = [`› ${asked}`, `  ${hook}`, "", "• BEGIN", "", `  ${hook}`, "", "  END", `  ${voiceTip}`, ...stop, "", footer, ...idle].join("\n");
     await loaded(other);
     expect(await resolve()).toBeNull();
     expect(await codexOpenRollout(root, root, home)).toBeNull();
+  });
+
+  heldIt("keeps a unique short reply above a tip with a Stop hook's message below it (#5564)", async () => {
+    const asked = "Print BEGIN and END:";
+    finishedRollout(path, thread, [[asked, "BEGIN\n\nEND"]]);
+    elsewhereThread(other, finishedRecords("What changed?", "The report is ready."));
+    foreground = picker;
+    screen = [`› ${asked}`, "", "• BEGIN", "", "  END", `  ${voiceTip}`, "", "  ↳ Hook · Stop completed", "  ran the project's stop-check", "", footer, ...idle].join("\n");
+    await loaded(thread, other);
+    expect(await resolve()).toBe(path);
   });
 
   // Codex 0.177.4 rotates its tips; two seen live under a finished answer, as its binary holds them (the key as drawn)
