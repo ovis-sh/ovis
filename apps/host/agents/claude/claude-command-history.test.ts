@@ -926,23 +926,34 @@ describe("incremental state machine parity and I/O (#5607)", () => {
   };
 
   // A finished history slice re-polls the tracker through `pollAsync` (#5891), so the next slice starts after the
-  // settle that used to cover it: poll until a whole poll leaves no history work queued or running.
+  // settle that used to cover it. A poll this helper starts can lose to a newer one a slice's watch started, so it
+  // awaits every outstanding poll, and returns once no poll is running and no history work is queued or running.
   async function settleStatus(tracker: ClaudeSubagentStatus): Promise<void> {
-    for (let round = 0; round < 64; round++) {
-      await commandHistorySettled();
-      await tracker.pollAsync();
-      const size = commandHistorySize();
-      if (size.waiting === 0 && !size.draining) return;
-    }
+    const polls = new Set<Promise<void>>();
+    const spy = spyOn(tracker, "pollAsync").mockImplementation(function (this: ClaudeSubagentStatus, ...args) {
+      const poll = ClaudeSubagentStatus.prototype.pollAsync.apply(this, args);
+      polls.add(poll);
+      void poll.finally(() => polls.delete(poll));
+      return poll;
+    });
+    try {
+      for (let round = 0; round < 64; round++) {
+        await commandHistorySettled();
+        await tracker.pollAsync();
+        while (polls.size > 0) await Promise.all([...polls]);
+        const size = commandHistorySize();
+        if (size.waiting === 0 && !size.draining && polls.size === 0) return;
+      }
+    } finally { spy.mockRestore(); }
     throw new Error("command history still reading after 64 polls");
   }
 
-  function makeSubagentTranscript(ids: readonly string[], body: string, mtimeSec: number) {
+  // `base` is the clock the test dates its completions from: a launch dated from a later clock would come after them.
+  function makeSubagentTranscript(ids: readonly string[], body: string, mtimeSec: number, base: number) {
     const root = mkdtempSync(join(tmpdir(), "ovis-history-probe-"));
     roots.push(root);
     const dir = join(root, "session", "subagents");
     mkdirSync(dir, { recursive: true });
-    const base = Date.now() - 60_000;
     const atIso = (step: number) => new Date(base + step * 1000).toISOString();
     writeFileSync(join(dir, "agent-review.meta.json"), json({ description: "review", agentType: "reviewer", toolUseId: "toolu_review" }));
     const agentLines = ids.map((id) => {
@@ -970,7 +981,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     });
     const block = json({ type: "progress", value: "x".repeat(4096) }).repeat(256);
     const body = ids.map((id) => noticeAt(id, 900 * 1024)).join("") + block.repeat(17);
-    const { path } = makeSubagentTranscript(ids, body, old);
+    const { path } = makeSubagentTranscript(ids, body, old, base);
     forgetSubagents();
     const pane = { pane_id: "p", agent: "claude", cwd: "/work", agent_status: "idle", focused: false, revision: 1 } as HerdrPane;
     const tracker = new ClaudeSubagentStatus({ resolve: async () => ({ path, startedAt: null }), onChange: () => {} });
@@ -1017,7 +1028,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     const middle = block.repeat(3);
     const tail = block.repeat(17);
     const body = middle + missingLine + tail;
-    const { path } = makeSubagentTranscript(["suite"], body, old);
+    const { path } = makeSubagentTranscript(["suite"], body, old, base);
     forgetSubagents();
     const pane = { pane_id: "p", agent: "claude", cwd: "/work", agent_status: "idle", focused: false, revision: 1 } as HerdrPane;
     const tracker = new ClaudeSubagentStatus({ resolve: async () => ({ path, startedAt: null }), onChange: () => {} });
@@ -1136,7 +1147,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       let clockNow = Date.now();
       const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
       const tick = Math.floor(clockNow / 1000);
-      const { path } = makeSubagentTranscript(["suite"], missingAt + tail, tick);
+      const { path } = makeSubagentTranscript(["suite"], missingAt + tail, tick, base);
       forgetSubagents();
       const pane = { pane_id: "p", agent: "claude", cwd: "/work", agent_status: "idle", focused: false, revision: 1 } as HerdrPane;
       const tracker = new ClaudeSubagentStatus({ resolve: async () => ({ path, startedAt: null }), onChange: () => {} });
@@ -1173,7 +1184,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
 
     // 1) Continuous 2 s appends after a mid-file rewrite: must catch within MAX_UNVERIFIED_MS (by pass 10 = 20 s).
     {
-      const { path } = makeSubagentTranscript(["suite"], body, old);
+      const { path } = makeSubagentTranscript(["suite"], body, old, base);
       forgetSubagents();
       let clockNow = Date.now();
       const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
@@ -1195,7 +1206,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
 
     // 2) Truncate/refill + streaming partial last line: partial line is doubt and verifies on CHECK_INTERVAL_MS (by pass 4 = 8 s).
     {
-      const { path } = makeSubagentTranscript(["suite"], body, old);
+      const { path } = makeSubagentTranscript(["suite"], body, old, base);
       forgetSubagents();
       let clockNow = Date.now();
       const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
@@ -1216,7 +1227,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
 
     // 3) Second isolated rewrite + append after a clean quiet check: still caught in 6 s (no multi-step backoff).
     {
-      const { path } = makeSubagentTranscript(["suite"], body, old);
+      const { path } = makeSubagentTranscript(["suite"], body, old, base);
       forgetSubagents();
       let clockNow = Date.now();
       const clock = spyOn(Date, "now").mockImplementation(() => clockNow);
@@ -1255,7 +1266,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     const middle = block.repeat(3);
     const tail = block.repeat(17);
     const body = middle + missingLine + tail;
-    const { path } = makeSubagentTranscript(["suite"], body, old);
+    const { path } = makeSubagentTranscript(["suite"], body, old, base);
     forgetSubagents();
     try {
       const before = (await scanClaudeTasks({ path, live: true, startedAt: null })).find((task) => task.id === "suite")?.status;
