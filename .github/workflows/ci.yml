@@ -527,7 +527,7 @@ jobs:
               wait -n -p done_pid "${worker_pids[@]}" || true
               next_pids=()
               for pid in "${worker_pids[@]}"; do
-                if [ -n "$done_pid" ]; then
+                if [ -n "${done_pid:-}" ]; then
                   [ "$pid" = "$done_pid" ] || next_pids+=("$pid")
                 elif kill -0 "$pid" 2>/dev/null; then
                   next_pids+=("$pid")
@@ -542,10 +542,14 @@ jobs:
           wait || true
           failed=()
           for (( i = 0; i < idx; i++ )); do
-            read -r status elapsed file <"$logs/$i.meta"
+            if [ -r "$logs/$i.meta" ]; then
+              read -r status elapsed file <"$logs/$i.meta"
+            else
+              status=1 elapsed=0 file="slot-$i (missing meta)"
+            fi
             if [ "$status" != 0 ]; then
               echo "::group::FAILED hc $HC_VERSION $file (${elapsed}s)"
-              cat "$logs/$i.log"
+              [ -r "$logs/$i.log" ] && cat "$logs/$i.log"
               echo "::endgroup::"
               failed+=("hc $HC_VERSION $file")
             fi
@@ -632,9 +636,6 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ -d /cache/git/repo.git ]; then
-            git fetch --no-tags --depth=1 /cache/git/repo.git '+refs/tags/v*:refs/tags/v*' '+refs/tags/remote-v*:refs/tags/remote-v*' || true
-          fi
           git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*' '+refs/tags/remote-v*:refs/tags/remote-v*'
           if [ -n "$BASE_SHA" ]; then git fetch --no-tags --depth=1 origin "$BASE_SHA" || true; fi
           bun scripts/release-guards.ts --base "$BASE_SHA"

@@ -260,11 +260,15 @@ function installChromium(): string {
   return path;
 }
 
+function scriptsGraphIncomplete(files: ReadonlySet<string>, cache: ReadonlyMap<string, FileImports>): boolean {
+  return [...files].some((file) => file.startsWith("scripts/") && cache.get(file)?.whole === false);
+}
+
 export function needsShellBuild(scripts: readonly string[], root = repo): boolean {
   const cache = new Map<string, FileImports>();
   return scripts.some((script) => {
     const { files } = importClosure(root, script, cache);
-    return [...files].some((file) => file.startsWith("scripts/") && (file === "scripts/pages-static.ts" || readFileSync(join(root, file), "utf8").includes("dist-shell")));
+    return scriptsGraphIncomplete(files, cache) || [...files].some((file) => file.startsWith("scripts/") && (file === "scripts/pages-static.ts" || readFileSync(join(root, file), "utf8").includes("dist-shell")));
   });
 }
 
@@ -272,7 +276,7 @@ export function needsDemoBuild(scripts: readonly string[], root = repo): boolean
   const cache = new Map<string, FileImports>();
   return scripts.some((script) => {
     const { files } = importClosure(root, script, cache);
-    return files.has("scripts/demo-build.ts") || [...files].some((file) => file.startsWith("scripts/") && readFileSync(join(root, file), "utf8").includes("HERDR_DEMO_BUILD"));
+    return scriptsGraphIncomplete(files, cache) || files.has("scripts/demo-build.ts") || [...files].some((file) => file.startsWith("scripts/") && readFileSync(join(root, file), "utf8").includes("HERDR_DEMO_BUILD"));
   });
 }
 
