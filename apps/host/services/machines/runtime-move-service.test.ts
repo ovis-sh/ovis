@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MovePane, MovePlan } from "../../../../packages/protocol/runtime-move.ts";
+import * as client from "../../herdr/client.ts";
+import { inputController } from "../../terminal/input-ledger.ts";
 import { HerdrError } from "../../herdr/client.ts";
 import { herdrSource, sameShape } from "./runtime-move-service.ts";
 import { sessionAwarePane, withAgentSessions } from "./runtime-move-agents.ts";
@@ -311,4 +313,44 @@ describe("native work during a move", () => {
       expect({ sent, exit }).toEqual({ sent: [agent === "omo" ? "/quit" : "/exit"], exit: "sent" });
     });
   }
+});
+
+it.each(["work", "other session", "extra input", "unchanged"] as const)("checks OmO again between /quit and Enter: %s", async (change) => {
+  const keys: string[] = [];
+  const rule = "─".repeat(70);
+  const screen = spyOn(client, "paneRead").mockResolvedValue({
+    pane_id: "p", tab_id: "t", workspace_id: "w", revision: 0, source: "detection", format: "text", truncated: false,
+    text: [rule, change === "extra input" ? "❯ /quit more" : "❯ /quit", rule, "project"].join("\n"),
+  });
+  const paste = spyOn(inputController, "sendText").mockImplementation(async (_writer, _id, text, options) => {
+    if (options?.confirm && !await options.confirm()) throw new HerdrError("cancelled", "refused");
+    keys.push(text);
+  });
+  const press = spyOn(inputController, "sendKeys").mockImplementation(async (_writer, _id, typed, options) => {
+    if (options?.confirm && !await options.confirm()) throw new HerdrError("cancelled", "refused");
+    keys.push(...typed);
+  });
+  const read = async () => ({
+    agent: "omo", agent_status: keys.length && change === "work" ? "working" : "idle",
+    agent_session: { agent: "omo", kind: "id", source: "ovis:omo", value: keys.length && change === "other session" ? "next" : "original" },
+  });
+  try {
+    const source = herdrSource(() => false, async () => true, inline, undefined, read);
+    const answer = await source.sendExit("p", "omo", "original", "/quit").catch(() => "partial");
+    expect([answer, keys]).toEqual(change === "unchanged" ? ["sent", ["/quit", "enter"]] : ["partial", ["/quit"]]);
+  } finally { press.mockRestore(); paste.mockRestore(); screen.mockRestore(); }
+});
+
+it("does not send /exit if Agy starts a task while waiting for write admission", async () => {
+  let busy = false;
+  const sent: string[] = [];
+  const prompt = spyOn(inputController, "promptAgent").mockImplementation(async (_writer, _pane, text, _guard, confirm) => {
+    busy = true;
+    if (confirm && !await confirm()) throw new HerdrError("cancelled", "refused");
+    sent.push(text);
+  });
+  try {
+    const source = herdrSource(() => false, async () => true, inline, undefined, async () => ({ agent: "agy", agent_status: busy ? "working" : "idle" }));
+    expect([await source.sendExit("p", "agy", null, "/exit"), sent]).toEqual(["agent_busy", []]);
+  } finally { prompt.mockRestore(); }
 });
