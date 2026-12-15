@@ -266,3 +266,46 @@ it("asks for an OmO session the pane holds itself, never one the chat would gues
     expect(bound.panes[0]).toMatchObject({ agent: "omo", agent_session: { value: "" } });
   } finally { for (const spy of spies) spy.mockRestore(); }
 });
+
+describe("native work during a move", () => {
+  const file = join(sessions, "2026-12-09T09-33-26-030Z_s-held.jsonl");
+  writeFileSync(file, JSON.stringify({ type: "session", id: "s-held" }) + "\n");
+  const pane = (agent: string, session?: string) => ({
+    pane_id: "p", terminal_id: "term", tab_id: "tab", workspace_id: "w", focused: true, revision: 0,
+    agent, agent_status: "idle" as const, cwd: "/w",
+    agent_session: session ? { source: "herdr:antigravity_cli", agent, kind: "id", value: session } : null,
+  });
+  const inspect = async (agent: "agy" | "omo", activity: "working" | "blocked" | "idle" | null, report?: string) => {
+    const raw = pane(agent === "omo" ? "claude" : "agy", report);
+    const readers = {
+      agyStore: async () => ({ session: "s-held", activity, owner: "pid-123" }),
+      agyFresh: async () => false,
+      runsOmo: async () => agent === "omo",
+      omoSessionOf: async () => ({ path: file, pending: null, activity, owner: "pid-234" }),
+    };
+    const snapshot = { version: "0.9.5", protocol: 22, workspaces: [], tabs: [], layouts: [], agents: [], panes: [raw] };
+    const bound = await withAgentSessions(snapshot, readers);
+    const sent: string[] = [];
+    const record = async (_id: string, text: string) => { sent.push(text); };
+    const source = herdrSource(() => false, async () => true, inline, record,
+      (id) => sessionAwarePane(id, async () => raw, readers, async () => [raw]), record);
+    const exit = await source.sendExit("p", agent, report ?? "s-held", agent === "omo" ? "/quit" : "/exit");
+    return { bound: bound.panes[0]!, sent, exit };
+  };
+
+  it("holds a reported Agy conversation that disagrees with the current lock owner", async () => {
+    const { bound, sent, exit } = await inspect("agy", "idle", "previous");
+    expect({ session: bound.agent_session?.value, sent, exit }).toEqual({ session: "", sent: [], exit: "plan_changed" });
+  });
+
+  for (const agent of ["agy", "omo"] as const) {
+    it.each(["working", "blocked", null] as const)("does not end " + agent + " when native activity is %s and herdr says idle", async (activity) => {
+      const { bound, sent, exit } = await inspect(agent, activity);
+      expect({ status: bound.agent_status, sent, exit }).toEqual({ status: activity ?? "unknown", sent: [], exit: "agent_busy" });
+    });
+    it("ends " + agent + " once its held session is idle", async () => {
+      const { sent, exit } = await inspect(agent, "idle", agent === "agy" ? "s-held" : undefined);
+      expect({ sent, exit }).toEqual({ sent: [agent === "omo" ? "/quit" : "/exit"], exit: "sent" });
+    });
+  }
+});
