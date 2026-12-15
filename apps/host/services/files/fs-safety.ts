@@ -637,7 +637,7 @@ export function verifyMountForHandle(
   }
 
   const relUnderEntry = posix.relative(entry.mountPoint, heldPath);
-  if (relUnderEntry.startsWith("..") || relUnderEntry.startsWith("/")) {
+  if (relUnderEntry === ".." || relUnderEntry.startsWith("../") || relUnderEntry.startsWith("/")) {
     throw new FileSafetyError(403, "bind_mount_refused", "Handle relative mount path could not be verified.");
   }
   const fsPath = posix.join(entry.mountRoot, relUnderEntry);
@@ -834,6 +834,45 @@ function openSegmentSafely(
   }
 }
 
+function walkDirectoryFromFsRoot(
+  canonicalTarget: string,
+  platform: NodeJS.Platform,
+  ops: FsOps,
+  forRead: boolean,
+): Held | null {
+  const p = pathOps(platform);
+  const parsed = p.parse(canonicalTarget);
+  const fsRoot = parsed.root;
+  if (!fsRoot) {
+    throw new FileSafetyError(403, "forbidden_root", "Workspace root could not be opened safely.");
+  }
+  const rest = canonicalTarget.slice(fsRoot.length).split(platform === "win32" ? "\\" : "/").filter(Boolean);
+  let current: Held;
+  try {
+    current = ops.openDirectory(fsRoot, rest.length > 0 || !forRead);
+  } catch (error) {
+    if (isNotFoundError(error)) return null;
+    throw new FileSafetyError(403, "forbidden_root", "Workspace root could not be opened safely.");
+  }
+  try {
+    for (let i = 0; i < rest.length; i += 1) {
+      const seg = rest[i]!;
+      const walkThis = i < rest.length - 1 || !forRead;
+      const next = openSegmentSafely(current, seg, "directory", walkThis);
+      if (next === null) {
+        current.close();
+        return null;
+      }
+      current.close();
+      current = next;
+    }
+    return current;
+  } catch (error) {
+    try { current.close(); } catch { }
+    throw error;
+  }
+}
+
 /**
  * Opens `rootDir` as a verified workspace root (never following a symlink/junction at `rootDir` to a
  * protected target, refusing roots that are a protected directory, its ancestor, or inside it, and
@@ -846,6 +885,7 @@ function openVerifiedRoot(
   ops: FsOps,
   includeAncestors: boolean,
   forRead: boolean,
+  walkFromRoot: boolean,
 ): { held: Held; stat: HeldStat; path: string } | null {
   const p = pathOps(platform);
   const absoluteRoot = p.resolve(rootDir);
@@ -859,18 +899,26 @@ function openVerifiedRoot(
   for (const seen of chain.seenPaths) {
     checkProtectedOverlap(seen, null, protectedEntries, platform, ops, includeAncestors, "forbidden_root");
   }
-  const canonicalTarget = platform === "win32" ? chain.resolved : canonicalizeExistingOrNearest(chain.resolved, platform, ops);
+  let canonicalTarget = platform === "win32" ? chain.resolved : canonicalizeExistingOrNearest(chain.resolved, platform, ops);
+  if (platform === "win32" && walkFromRoot) {
+    try { canonicalTarget = stripWindowsDevicePrefix(ops.realpath(chain.resolved)); } catch { }
+  }
   checkProtectedOverlap(canonicalTarget, null, protectedEntries, platform, ops, includeAncestors, "forbidden_root");
 
-  let held: Held;
-  try {
-    held = ops.openDirectory(canonicalTarget, !forRead);
-  } catch (error) {
-    if (isSymlinkError(error)) {
-      throw new FileSafetyError(403, "symlink_refused", "Workspace root cannot be a symbolic link or reparse point.");
+  let held: Held | null;
+  if (walkFromRoot) {
+    held = walkDirectoryFromFsRoot(canonicalTarget, platform, ops, forRead);
+    if (held === null) return null;
+  } else {
+    try {
+      held = ops.openDirectory(canonicalTarget, !forRead);
+    } catch (error) {
+      if (isSymlinkError(error)) {
+        throw new FileSafetyError(403, "symlink_refused", "Workspace root cannot be a symbolic link or reparse point.");
+      }
+      if (isNotFoundError(error)) return null;
+      throw new FileSafetyError(403, "forbidden_root", "Workspace root could not be opened safely.");
     }
-    if (isNotFoundError(error)) return null;
-    throw new FileSafetyError(403, "forbidden_root", "Workspace root could not be opened safely.");
   }
 
   try {
@@ -882,6 +930,9 @@ function openVerifiedRoot(
     const heldPath = held.path();
     if (heldPath === null || isUnlinkedHeldPath(heldPath, platform)) {
       throw new FileSafetyError(403, "path_unverifiable", "Workspace root path could not be verified.");
+    }
+    if (normalizeForCompare(heldPath, platform) !== normalizeForCompare(canonicalTarget, platform)) {
+      throw new FileSafetyError(403, "forbidden_root", "Workspace root moved while being opened.");
     }
     checkProtectedOverlap(heldPath, stat.identity, protectedEntries, platform, ops, includeAncestors, "forbidden_root");
     verifyMountForHandle(stat, heldPath, protectedEntries, platform, ops, includeAncestors);
@@ -935,6 +986,7 @@ export function openVerifiedUnderRoot(
     ops,
     includeAncestors,
     as === "directory" && relSegments.length === 0,
+    policy.openDirectory === undefined,
   );
   if (openedRoot === null) return null;
 

@@ -1,15 +1,15 @@
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, parse, type PlatformPath, relative as relativePath, resolve, sep } from "node:path";
 
 import type { FileInfo, FileKind } from "../../../../packages/protocol/protocol.ts";
 import { pagePolicy } from "../../../../packages/protocol/web-policy.ts";
 import { fileTask, type FileOperation } from "../../platform/file-pool.ts";
-import { closeWindowsHandle, readWindowsRawHandle, type Held, type HeldStat } from "../../platform/held-open.ts";
+import { closeWindowsHandle, type Held, type HeldStat } from "../../platform/held-open.ts";
 import { filesNamed } from "./files.ts";
 import { jsonResponse } from "../../platform/http.ts";
 import { otherHostsShare } from "../../platform/windows-share.ts";
-import { descriptorBody, EMBED_PAGE_BYTES, keepPageMedia, mimeOf, openAuthorized, pageFileHooks, release, STREAM_CHUNK_BYTES, watchPageMedia } from "./file-page.ts";
+import { descriptorBody, EMBED_PAGE_BYTES, keepPageMedia, mimeOf, pageFileHooks, release, STREAM_CHUNK_BYTES, watchPageMedia } from "./file-page.ts";
 import { FileSafetyError, type FileSafetyPolicy, openVerifiedAbsolute, openVerifiedPath, sameOrInside, type SerializedFileSafetyRefusal, serializeRefusal, validateRelativeSegments } from "./fs-safety.ts";
 
 export { pagePolicy };
@@ -61,21 +61,6 @@ export function kindFrom(mime: string, head: () => Uint8Array | null): FileKind 
   if (TEXT_TYPES.test(mime)) return "text";
   const bytes = head();
   return bytes === null || bytes.includes(0) ? "binary" : "text";
-}
-
-function kindOf(mime: string, path: string, opened: number | null = null): FileKind {
-  return kindFrom(mime, () => {
-    let fd: number | null = null;
-    try {
-      if (opened === null) fd = openSync(path, "r");
-      const buffer = Buffer.alloc(SNIFF_BYTES);
-      return buffer.subarray(0, readSync(opened ?? fd!, buffer, 0, SNIFF_BYTES, 0));
-    } catch {
-      return null;
-    } finally {
-      if (fd !== null) closeSync(fd);
-    }
-  });
 }
 
 /** Describes an already-opened, verified file handle without re-opening or re-statting by path. */
@@ -170,31 +155,58 @@ export async function locateFileInFolder(input: string, folder: string, anyForm 
 }
 
 /**
- * The file at `path` described from a descriptor shown to lie in `folder` (`openAuthorized`), with
- * the folder as it resolves; null for anything else.
+ * The file at `path` described directly from the verified handle shown to lie in `folder`, with
+ * the folder as it resolves; null for anything else. Never re-opens by raw pathname after checking.
  */
 export function describeWithin(path: string, folder: string, cell?: Int32Array<SharedArrayBuffer>, policy?: FileSafetyPolicy): { info: FileInfo; within: string } | null {
   let within: string;
   try { within = realpathSync(folder); } catch { return null; }
-  // Run full handle-based verification first so protected folders, hardlinks, cross-mount, and sensitive names are enforced.
+  const effectivePolicy: FileSafetyPolicy = pageFileHooks.afterResolve === undefined
+    ? (policy ?? {})
+    : {
+      ...policy,
+      beforeSegmentOpen: (seg, isLeaf) => {
+        policy?.beforeSegmentOpen?.(seg, isLeaf);
+        if (isLeaf) pageFileHooks.afterResolve?.(path);
+      },
+    };
   let verified;
   try {
-    verified = openVerifiedPath(path, within, "file", policy);
+    verified = openVerifiedPath(path, within, "file", effectivePolicy);
   } catch {
     return null;
   }
   if (verified === null) return null;
-  verified.handle.close();
 
-  const file = openAuthorized(path, [within], true, cell);
-  if (file === null) return null;
-  // nothing here opens the path again: the type comes from its name, the rest from the descriptor
+  let detachedFd: number | null = null;
+  let detachedWin: bigint | null = null;
+  let detached = false;
   try {
-    const mime = mimeOf(path);
-    const modified = fstatSync(file.fd).mtime.toISOString();
-    return { info: { path, name: basename(path), size: file.size, modified, mime, kind: kindOf(mime, path, file.fd) }, within };
-  } catch { return null; } finally {
-    if (cell === undefined || Atomics.compareExchange(cell, 0, file.fd, -1) === file.fd) release(file.fd);
+    if (!sameOrInside(verified.path, within, process.platform)) return null;
+    const info = fileInfoFromHeld(verified.handle, verified.stat, verified.path);
+    if (cell !== undefined || pageFileHooks.afterAuthorize !== undefined) {
+      const raw = verified.handle.detachHandle();
+      detached = true;
+      if (raw.kind === "fd") {
+        detachedFd = raw.fd;
+        if (cell !== undefined) Atomics.store(cell, 0, raw.fd);
+        pageFileHooks.opened?.(raw.fd);
+      } else {
+        detachedWin = raw.handle;
+      }
+      pageFileHooks.afterAuthorize?.(path);
+    }
+    return { info, within };
+  } catch {
+    return null;
+  } finally {
+    if (detachedFd !== null) {
+      if (cell === undefined || Atomics.compareExchange(cell, 0, detachedFd, -1) === detachedFd) release(detachedFd);
+    } else if (detachedWin !== null) {
+      try { closeWindowsHandle(detachedWin); } catch { }
+    } else if (!detached) {
+      verified.handle.close();
+    }
   }
 }
 
@@ -211,7 +223,9 @@ export interface OpenedVerifiedFile {
   rendered: RenderedPage | null;
 }
 
-export type VerifiedOpenTaskResult = { ok: OpenedVerifiedFile } | { refused: SerializedFileSafetyRefusal } | null;
+export type VerifiedOpenTaskResult = { ok: OpenedVerifiedFile } | { refused: SerializedFileSafetyRefusal } | { failed: true } | null;
+
+export type ReadWinHandleOperation = FileOperation<"read-win-handle", { readonly handle: bigint; readonly position: number; readonly length: number }, Uint8Array<ArrayBuffer> | null>;
 
 export type InfoOperation = FileOperation<"info", { readonly path: string; readonly stateDir?: string | undefined; readonly extraStateDirs?: readonly string[] | undefined }, FileInfo | null>;
 export type NamedOperation = FileOperation<"named", { readonly path: string; readonly stateDir?: string | undefined; readonly extraStateDirs?: readonly string[] | undefined }, FileInfo[]>;
@@ -227,6 +241,7 @@ export type VerifiedOpenOperation = FileOperation<"open-verified", {
   readonly download: boolean;
   readonly media: PageMedia | null;
   readonly opened?: Int32Array<SharedArrayBuffer>;
+  readonly openedWin?: BigInt64Array<SharedArrayBuffer>;
   readonly fastDiskMs?: number | undefined;
   readonly stateDir?: string | undefined;
   readonly extraStateDirs?: readonly string[] | undefined;
@@ -379,37 +394,60 @@ const askCollection = () => {
   Bun.gc(false);
 };
 
-/** Streams `length` bytes from `start` directly off a verified Windows `HANDLE`, closing it once done/cancelled. */
+/**
+ * Streams `length` bytes from `start` off a verified Windows `HANDLE` on the file worker pool so
+ * `ReadFile` never blocks the server thread; defers closing the handle if cancelled mid-read.
+ */
 function windowsHandleBody(handle: bigint, start: number, length: number): ReadableStream<Uint8Array> {
   let position = start;
   let left = length;
   let closed = false;
+  let reading = false;
+  let closePending = false;
   const finish = () => {
     if (closed) return;
+    if (reading) {
+      closePending = true;
+      return;
+    }
     closed = true;
     try { closeWindowsHandle(handle); } catch { }
   };
   return new ReadableStream<Uint8Array>({
-    pull(controller) {
+    async pull(controller) {
+      if (closed || closePending) {
+        finish();
+        return;
+      }
       if (left === 0) {
         finish();
         controller.close();
         return;
       }
       const chunkLen = Math.min(STREAM_CHUNK_BYTES, left);
-      const buffer = Buffer.allocUnsafe(chunkLen);
-      let got: number;
+      reading = true;
+      let chunk: Uint8Array<ArrayBuffer> | null;
       try {
-        got = readWindowsRawHandle(handle, buffer, 0, chunkLen, position);
-        if (got === 0) throw new Error("the file ended before it was read");
+        chunk = await fileTask({ op: "read-win-handle", handle, position, length: chunkLen });
       } catch (error) {
+        reading = false;
         finish();
-        controller.error(error);
+        if (!closePending) controller.error(error);
         return;
       }
-      position += got;
-      left -= got;
-      controller.enqueue(buffer.subarray(0, got));
+      reading = false;
+      if (closePending) {
+        finish();
+        return;
+      }
+      if (chunk === null || chunk.byteLength === 0) {
+        finish();
+        controller.error(new Error("the file ended before it was read"));
+        return;
+      }
+      position += chunk.byteLength;
+      left -= chunk.byteLength;
+      controller.enqueue(chunk);
       if (left === 0) {
         finish();
         controller.close();
@@ -444,7 +482,7 @@ export interface RenderedPage { html: Uint8Array<ArrayBuffer> | null; grants: Pa
 export interface OpenedFile { size: number; range: [number, number] | "unsatisfiable" | null; bytes: Uint8Array<ArrayBuffer> | null; fd: number | null; winHandle?: bigint | null | undefined; fast: boolean }
 
 export type RenderOperation = FileOperation<"render", { readonly path: string; readonly media: PageMedia | null; readonly within?: string | null; readonly stateDir?: string | undefined; readonly extraStateDirs?: readonly string[] | undefined }, RenderedPage>;
-export type OpenOperation = FileOperation<"open", { readonly path: string; readonly get: { range: string | null; ifRange: boolean } | null; readonly opened?: Int32Array<SharedArrayBuffer>; readonly fastDiskMs?: number | undefined; readonly within?: string | null | undefined; readonly stateDir?: string | undefined; readonly extraStateDirs?: readonly string[] | undefined }, OpenedFile | null>;
+export type OpenOperation = FileOperation<"open", { readonly path: string; readonly get: { range: string | null; ifRange: boolean } | null; readonly opened?: Int32Array<SharedArrayBuffer>; readonly openedWin?: BigInt64Array<SharedArrayBuffer>; readonly fastDiskMs?: number | undefined; readonly within?: string | null | undefined; readonly stateDir?: string | undefined; readonly extraStateDirs?: readonly string[] | undefined }, OpenedFile | null>;
 
 function responseFromOpened(
   info: FileInfo,
@@ -604,6 +642,7 @@ export async function serveVerifiedRoute(options: {
     }, request.signal);
     if (opened === null) return null;
     if ("refused" in opened) return refusalResponse(opened.refused);
+    if ("failed" in opened) return gone();
     const { ok } = opened;
     if (ok.rendered !== null) {
       if (ok.rendered.html === null) return gone();
@@ -640,5 +679,6 @@ declare module "../../platform/file-pool.ts" {
     "open": OpenOperation;
     "stat-verified": VerifiedStatOperation;
     "open-verified": VerifiedOpenOperation;
+    "read-win-handle": ReadWinHandleOperation;
   }
 }

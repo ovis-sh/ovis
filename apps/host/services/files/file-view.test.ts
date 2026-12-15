@@ -10,9 +10,33 @@ import { setFilePoolOptions } from "../../platform/file-pool.ts";
 import { runFileTask } from "./file-tasks.ts";
 import { clearFileCache, filesNamed } from "./files.ts";
 
+let isolatedStateRoot = "";
+let savedStateEnv: Record<string, string | undefined> = {};
+
 // pageFileHooks reach the thread they are set on alone: the tasks here run on it, not on file threads
-beforeAll(() => setFilePoolOptions({ inline: runFileTask }));
-afterAll(() => setFilePoolOptions());
+beforeAll(() => {
+  isolatedStateRoot = mkdtempSync(join(tmpdir(), "ovis-file-view-state-"));
+  savedStateEnv = {
+    OVIS_STATE_DIR: process.env["OVIS_STATE_DIR"],
+    XDG_CONFIG_HOME: process.env["XDG_CONFIG_HOME"],
+    APPDATA: process.env["APPDATA"],
+    HOME: process.env["HOME"],
+  };
+  process.env["OVIS_STATE_DIR"] = join(isolatedStateRoot, "ovis");
+  process.env["XDG_CONFIG_HOME"] = join(isolatedStateRoot, "xdg");
+  process.env["APPDATA"] = join(isolatedStateRoot, "appdata");
+  process.env["HOME"] = isolatedStateRoot;
+  setFilePoolOptions({ inline: runFileTask });
+});
+afterAll(() => {
+  setFilePoolOptions();
+  for (const [key, value] of Object.entries(savedStateEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  savedStateEnv = {};
+  if (isolatedStateRoot) rmSync(isolatedStateRoot, { recursive: true, force: true });
+});
 
 const live = new Set<number>();
 const closedTwice: number[] = [];

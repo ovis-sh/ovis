@@ -245,7 +245,7 @@ export function socketSubscribe(socketPath: string, id: string, subscriptions: H
         onData(chunk);
       },
       error(_sock, err) {
-        if (!closed) handlers.onError?.(new HerdrError("socket_error", scrubAbsolutePaths(err?.message ?? "herdr socket error")));
+        if (!closed) handlers.onError?.(new HerdrError("socket_error", err?.message ?? "herdr socket error"));
       },
       close() {
         if (!closed) {
@@ -267,7 +267,7 @@ export function socketSubscribe(socketPath: string, id: string, subscriptions: H
       sock.write(`${JSON.stringify({ id, method: "events.subscribe", params: { subscriptions } })}\n`);
     })
     .catch((err: Error) => {
-      handlers.onError?.(new HerdrError("connect_failed", scrubAbsolutePaths(err.message)));
+      handlers.onError?.(new HerdrError("connect_failed", err.message));
       // a connect that never opened never closes either: report it as closed, or a
       // subscriber that retries on close (the status collector) waits forever after
       // one failed reconnect, e.g. while herdr restarts

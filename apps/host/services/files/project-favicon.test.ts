@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,9 +27,30 @@ function git(cwd: string, ...args: string[]): void {
   if (res.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr.toString()}`);
 }
 
+let savedEnv: Record<string, string | undefined> = {};
+
+beforeEach(() => {
+  const isolated = tempDir("ovis-favicon-state-");
+  savedEnv = {
+    OVIS_STATE_DIR: process.env["OVIS_STATE_DIR"],
+    XDG_CONFIG_HOME: process.env["XDG_CONFIG_HOME"],
+    APPDATA: process.env["APPDATA"],
+    HOME: process.env["HOME"],
+  };
+  process.env["OVIS_STATE_DIR"] = join(isolated, "ovis");
+  process.env["XDG_CONFIG_HOME"] = join(isolated, "xdg");
+  process.env["APPDATA"] = join(isolated, "appdata");
+  process.env["HOME"] = isolated;
+});
+
 afterEach(() => {
   clearProjectFaviconCache();
   setProjectFaviconCacheTtl();
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  savedEnv = {};
   for (const dir of tempRoots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 

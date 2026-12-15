@@ -12,7 +12,7 @@ import type { CommandsOperation } from "../../panes/commands.ts";
 import type { RecordTailOperation } from "../../panes/record-cards.ts";
 import { type LettaOutputOperation, lettaToolOutputIn } from "../../agents/letta/letta.ts";
 import type { FileOpName } from "../../platform/file-pool.ts";
-import type { Held } from "../../platform/held-open.ts";
+import { readWindowsRawHandle, type Held } from "../../platform/held-open.ts";
 import {
   describeWithin,
   fileInfo,
@@ -29,6 +29,7 @@ import {
   type OpenOperation,
   type PageMedia,
   type PageMediaGrant,
+  type ReadWinHandleOperation,
   type RenderedPage,
   type RenderOperation,
   type VerifiedOpenOperation,
@@ -49,7 +50,7 @@ type Operations =
   | InfoOperation | NamedOperation | WithinOperation | DescribeOperation | WalkOperation | DocumentsOperation
   | AgyCatalogOperation | GrokHistoryOperation | RecordTailOperation | AgyPendingOperation | HermesPendingOperation | LettaOutputOperation
   | ClaudeTasksOperation | CommandsOperation | RenderOperation | OpenOperation | TextReadOperation
-  | VerifiedStatOperation | VerifiedOpenOperation;
+  | VerifiedStatOperation | VerifiedOpenOperation | ReadWinHandleOperation;
 
 type OperationsByName = { [Operation in Operations as Operation["request"]["op"]]: Operation };
 type RequestByName = { [Name in keyof OperationsByName]: OperationsByName[Name]["request"] };
@@ -88,10 +89,11 @@ const handlers: FileTaskHandlers = {
   "claude-tasks": (task) => wholeClaudeSubagents(task.path, task.live, Date.now(), task.since, Date.now() + CLAUDE_TASKS_READ_MS, Date.now, task.history ?? null),
   "commands": (task) => paneCommands(task.agent, task.cwd, task.home, task.roots, task.version, task.serverEnv),
   "render": (task) => render(task.path, task.media, task.within ?? null, task),
-  "open": (task) => open(task.path, task.get, task.opened, task.fastDiskMs ?? FAST_DISK_MS, task.within ?? null, task),
+  "open": (task) => open(task.path, task.get, task.opened, task.openedWin, task.fastDiskMs ?? FAST_DISK_MS, task.within ?? null, task),
   "text-read": (task) => textTask(() => readEditableText(task.path, task.cwd, scopeToPolicy(task))),
   "stat-verified": (task) => statVerified(task.path, task.root, scopeToPolicy(task)),
-  "open-verified": (task) => openVerified(task.path, task.root, task.get, task.render, task.download, task.media, task.opened, task.fastDiskMs ?? FAST_DISK_MS, task),
+  "open-verified": (task) => openVerified(task.path, task.root, task.get, task.render, task.download, task.media, task.opened, task.openedWin, task.fastDiskMs ?? FAST_DISK_MS, task),
+  "read-win-handle": (task) => readWinHandle(task.handle, task.position, task.length),
 };
 
 export function runFileTask<Name extends FileOpName>(task: FileTask<Name>): ResultByName[Name] {
@@ -100,6 +102,7 @@ export function runFileTask<Name extends FileOpName>(task: FileTask<Name>): Resu
 }
 
 export function transferablesOf(result: FileTaskResult): ArrayBuffer[] {
+  if (result instanceof Uint8Array) return [result.buffer as ArrayBuffer];
   if (result !== null && typeof result === "object") {
     if ("html" in result && result.html !== null) return [result.html.buffer];
     if ("bytes" in result && result.bytes !== null) return [result.bytes.buffer];
@@ -137,6 +140,8 @@ function render(path: string, media: PageMedia | null, withinDir: string | null,
         if (verified.stat.size > EMBED_PAGE_BYTES) return { html: null, grants };
         const bytes = readHeldExact(verified.handle, verified.stat.size, 0);
         if (bytes === null) return { html: null, grants };
+        const after = verified.handle.stat();
+        if (after.size !== verified.stat.size || after.mtimeNs !== verified.stat.mtimeNs) return { html: null, grants };
         const html = renderHtmlWithLocalFiles(Buffer.from(bytes).toString("utf8"), verified.path, media, (grant) => grants.push(grant));
         return { html: new TextEncoder().encode(html), grants };
       } finally {
@@ -167,6 +172,20 @@ function readHeldExact(handle: Held, length: number, start: number): Uint8Array<
   return out;
 }
 
+function readWinHandle(handle: bigint, position: number, length: number): Uint8Array<ArrayBuffer> | null {
+  if (length <= 0) return new Uint8Array(new ArrayBuffer(0));
+  const buffer = Buffer.allocUnsafe(length);
+  try {
+    const got = readWindowsRawHandle(handle, buffer, 0, length, position);
+    if (got <= 0) return null;
+    const out = new Uint8Array(new ArrayBuffer(got));
+    out.set(buffer.subarray(0, got));
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Single-open verified file read / range / render directly from the handle that passed every safety check.
  */
@@ -178,6 +197,7 @@ function openVerified(
   download: boolean,
   media: PageMedia | null,
   openedCell: Int32Array<SharedArrayBuffer> | undefined,
+  openedWinCell: BigInt64Array<SharedArrayBuffer> | undefined,
   fastDiskMs: number,
   scope: FileSafetyScope,
 ): VerifiedOpenTaskResult {
@@ -197,7 +217,9 @@ function openVerified(
     const info = fileInfoFromHeld(handle, stat, canonicalPath);
     if (renderPage && !download && isHtmlPage(info) && info.size <= EMBED_PAGE_BYTES) {
       const bytes = readHeldExact(handle, info.size, 0);
-      if (bytes === null) return null;
+      if (bytes === null) return { failed: true };
+      const after = handle.stat();
+      if (after.size !== stat.size || after.mtimeNs !== stat.mtimeNs) return { failed: true };
       const grants: PageMediaGrant[] = [];
       const html = renderHtmlWithLocalFiles(Buffer.from(bytes).toString("utf8"), canonicalPath, media, (grant) => grants.push(grant));
       return {
@@ -223,7 +245,7 @@ function openVerified(
     const length = end - start + 1;
     if (length <= STREAM_CHUNK_BYTES) {
       const bytes = readHeldExact(handle, length, start);
-      if (bytes === null) return null;
+      if (bytes === null) return { failed: true };
       return { ok: { info, size, range, bytes, fd: null, winHandle: null, fast: false, rendered: null } };
     }
 
@@ -231,7 +253,7 @@ function openVerified(
     // for streaming (or `/proc/self/fd` on Linux fast disks) — NEVER re-open by raw pathname.
     const probe = Buffer.allocUnsafe(Math.min(PROBE_BYTES, length));
     const probed = handle.read(probe, 0, probe.byteLength, start);
-    if (probed === 0 && length > 0) return null;
+    if (probed === 0 && length > 0) return { failed: true };
     const isFast = performance.now() - began < fastDiskMs;
     const raw = handle.detachHandle();
     detached = true;
@@ -251,6 +273,7 @@ function openVerified(
         },
       };
     }
+    if (openedWinCell !== undefined) Atomics.store(openedWinCell, 0, raw.handle);
     return {
       ok: {
         info,
@@ -264,7 +287,7 @@ function openVerified(
       },
     };
   } catch {
-    return null;
+    return { failed: true };
   } finally {
     if (!detached) {
       try { handle.close(); } catch { }
@@ -276,7 +299,7 @@ function openVerified(
  * Legacy `op: "open"` handler used by direct `fileResponse` calls and tests: always opens through
  * verified handles (never raw `openSync` or closing `fd` to re-open `info.path`).
  */
-function open(path: string, get: { range: string | null; ifRange: boolean } | null, opened: Int32Array<SharedArrayBuffer> | undefined, fastDiskMs: number, withinDir: string | null, scope: FileSafetyScope): OpenedFile | null {
+function open(path: string, get: { range: string | null; ifRange: boolean } | null, opened: Int32Array<SharedArrayBuffer> | undefined, openedWin: BigInt64Array<SharedArrayBuffer> | undefined, fastDiskMs: number, withinDir: string | null, scope: FileSafetyScope): OpenedFile | null {
   const began = performance.now();
   const policy = scopeToPolicy(scope);
   if (withinDir !== null) {
@@ -368,6 +391,7 @@ function open(path: string, get: { range: string | null; ifRange: boolean } | nu
       pageFileHooks.opened?.(raw.fd);
       return { size, range, bytes: null, fd: raw.fd, fast: isFast && process.platform === "linux" };
     }
+    if (openedWin !== undefined) Atomics.store(openedWin, 0, raw.handle);
     return { size, range, bytes: null, fd: null, winHandle: raw.handle, fast: false };
   } catch {
     return null;

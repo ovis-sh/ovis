@@ -20,7 +20,7 @@ describe("file routes", () => {
   const error = async (response: Response) => [response.status, ((await response.json()) as { error: { code: string } }).error.code];
 
   beforeAll(() => {
-    rootDir = mkdtempSync(join(tmpdir(), "ovis-file-routes-"));
+    rootDir = realpathSync(mkdtempSync(join(tmpdir(), "ovis-file-routes-")));
     stateDir = join(rootDir, "state");
     folder = join(rootDir, "project");
     mkdirSync(join(folder, "public"), { recursive: true });

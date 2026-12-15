@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import {
   heldOpenPlatform,
+  ntStatusToErrnoCode,
   openHeldDirectory,
   parseDarwinStatfs,
   parseLinuxFdinfoMountId,
@@ -191,8 +192,38 @@ describe("held-open platform primitives", () => {
       } finally {
         file.close();
       }
+      // Opening an ordinary directory as a file throws EISDIR on Windows (FILE_NON_DIRECTORY_FILE)
+      // and opens a directory fd (stat().directory === true) on POSIX so callers treat both as a miss.
+      if (process.platform === "win32") {
+        let dirErr: NodeJS.ErrnoException | undefined;
+        try {
+          held.open("sub", "file");
+        } catch (error) {
+          dirErr = error as NodeJS.ErrnoException;
+        }
+        expect(dirErr?.code).toBe("EISDIR");
+      } else {
+        const subAsFile = held.open("sub", "file");
+        try {
+          expect(subAsFile.stat().directory).toBe(true);
+          expect(subAsFile.stat().file).toBe(false);
+        } finally {
+          subAsFile.close();
+        }
+      }
     } finally {
       held.close();
     }
+  });
+
+  it("maps Windows NtCreateFile NTSTATUS codes to POSIX errno codes", () => {
+    expect(ntStatusToErrnoCode(0xc00000ba)).toBe("EISDIR");
+    expect(ntStatusToErrnoCode(0xc0000034)).toBe("ENOENT");
+    expect(ntStatusToErrnoCode(0xc000003a)).toBe("ENOENT");
+    expect(ntStatusToErrnoCode(0xc0000103)).toBe("ENOTDIR");
+    expect(ntStatusToErrnoCode(0x8000002d)).toBe("ELOOP");
+    expect(ntStatusToErrnoCode(0xc0000275)).toBe("ELOOP");
+    expect(ntStatusToErrnoCode(0xc0000022)).toBe("EACCES");
+    expect(ntStatusToErrnoCode(0)).toBeUndefined();
   });
 });

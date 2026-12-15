@@ -96,7 +96,7 @@ describe("fs-safety (#6520 all 11 alias & TOCTOU cases)", () => {
     const { workspace, outside, policy } = makeLayout();
     const parkedDir = join(workspace, "sub.parked");
 
-    // Intermediate segment swapped to symlink right before opening it.
+    // Intermediate segment swapped to symlink (or NTFS junction on Windows) right before opening it.
     expectSafetyError(
       () =>
         openVerifiedUnderRoot(workspace, ["sub", "inside.txt"], "file", {
@@ -104,26 +104,64 @@ describe("fs-safety (#6520 all 11 alias & TOCTOU cases)", () => {
           beforeSegmentOpen: (seg, isLeaf) => {
             if (seg === "sub" && !isLeaf) {
               renameSync(join(workspace, "sub"), parkedDir);
-              symlinkSync(outside, join(workspace, "sub"));
+              symlinkSync(outside, join(workspace, "sub"), process.platform === "win32" ? "junction" : "dir");
             }
           },
         }),
       "symlink_refused",
     );
-    unlinkSync(join(workspace, "sub"));
+    if (process.platform === "win32") rmSync(join(workspace, "sub"), { recursive: true, force: true });
+    else unlinkSync(join(workspace, "sub"));
     renameSync(parkedDir, join(workspace, "sub"));
 
-    // Leaf segment swapped to symlink right before opening it.
+    // Leaf segment swapped to symlink right before opening it (skip native creation on Windows if unprivileged).
+    let supportsNativeFileSymlink = true;
+    if (process.platform === "win32") {
+      const probe = join(workspace, "sym-probe.txt");
+      try {
+        symlinkSync(join(outside, "escape.txt"), probe, "file");
+        unlinkSync(probe);
+      } catch {
+        supportsNativeFileSymlink = false;
+      }
+    }
+    if (supportsNativeFileSymlink) {
+      expectSafetyError(
+        () =>
+          openVerifiedUnderRoot(workspace, ["sub", "inside.txt"], "file", {
+            ...policy,
+            beforeSegmentOpen: (seg, isLeaf) => {
+              if (seg === "inside.txt" && isLeaf) {
+                unlinkSync(join(workspace, "sub", "inside.txt"));
+                symlinkSync(join(outside, "escape.txt"), join(workspace, "sub", "inside.txt"));
+              }
+            },
+          }),
+        "symlink_refused",
+      );
+    }
+
+    // Platform-independent ELOOP refusal check on leaf open (covers Windows without symlink privilege).
+    const mockRoot = fakeHeld({
+      path: "/work",
+      stat: { identity: "8:1", device: "8", mountId: "10", links: 2, file: false, directory: true, size: 0, mtimeMs: 0, mtimeNs: 0n },
+    });
+    const eloopRoot: Held = {
+      ...mockRoot,
+      open: () => { throw Object.assign(new Error("ELOOP"), { code: "ELOOP" }); },
+    };
     expectSafetyError(
       () =>
-        openVerifiedUnderRoot(workspace, ["sub", "inside.txt"], "file", {
-          ...policy,
-          beforeSegmentOpen: (seg, isLeaf) => {
-            if (seg === "inside.txt" && isLeaf) {
-              unlinkSync(join(workspace, "sub", "inside.txt"));
-              symlinkSync(join(outside, "escape.txt"), join(workspace, "sub", "inside.txt"));
-            }
-          },
+        openVerifiedUnderRoot("/work", ["swapped.txt"], "file", {
+          platform: "linux",
+          stateDir: "/home/u/.config/ovis",
+          homeDir: "/home/u",
+          env: { HOME: "/home/u", OVIS_STATE_DIR: "/home/u/.config/ovis" },
+          readMountInfo: () => "10 1 8:1 / / rw - ext4 /dev/sda1 rw\n",
+          openDirectory: () => eloopRoot,
+          lstat: (p) => (p === "/work" ? { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false, dev: 8n, ino: 1n } : undefined),
+          realpath: (p) => p,
+          readdir: () => [],
         }),
       "symlink_refused",
     );
@@ -516,14 +554,56 @@ describe("fs-safety (#6520 all 11 alias & TOCTOU cases)", () => {
     expect(openVerifiedAbsolute(join(workspace, "sub"), "file", policy)).toBeNull();
   });
 
-  it("11. scrubs POSIX, Windows, UNC, and named-pipe absolute paths from error strings", () => {
+  it("11. scrubs POSIX, Windows, UNC, and named-pipe absolute paths (including spaces) from error strings", () => {
     expect(scrubAbsolutePaths("cannot reach herdr at /home/alice/.config/herdr/herdr.sock: ENOENT"))
       .toBe("cannot reach herdr at <path>: ENOENT");
+    expect(scrubAbsolutePaths("open '/home/Alice Smith/private/key' failed"))
+      .toBe("open '<path>' failed");
+    expect(scrubAbsolutePaths("cannot reach herdr at /home/Alice Smith/private/herdr.sock: ENOENT"))
+      .toBe("cannot reach herdr at <path>: ENOENT");
     expect(scrubAbsolutePaths("open failed: C:\\Users\\alice\\AppData\\Roaming\\herdr\\herdr.sock"))
+      .toBe("open failed: <path>");
+    expect(scrubAbsolutePaths("open failed: C:\\Users\\Alice Smith\\Documents\\secret.txt"))
       .toBe("open failed: <path>");
     expect(scrubAbsolutePaths("pipe error \\\\.\\pipe\\C:\\Users\\alice\\herdr.sock"))
       .toBe("pipe error <path>");
     expect(scrubAbsolutePaths("share failed \\\\fileserver\\secret\\key.pem"))
       .toBe("share failed <path>");
+  });
+
+  it("allows an ordinary '..notes.txt' file directly under a Linux mount point and pins swapped roots", () => {
+    const mountInfo = "10 1 8:1 / / rw - ext4 /dev/sda1 rw\n20 10 8:2 / /work rw - ext4 /dev/sda2 rw\n";
+    const basePolicy: FileSafetyPolicy = {
+      platform: "linux",
+      stateDir: "/home/u/.config/ovis",
+      homeDir: "/home/u",
+      env: { HOME: "/home/u", OVIS_STATE_DIR: "/home/u/.config/ovis" },
+      readMountInfo: () => mountInfo,
+      lstat: (p) => (p === "/work" ? { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false, dev: 8n, ino: 1n } : undefined),
+      realpath: (p) => p,
+      readdir: () => [],
+    };
+    const dotDotLeaf = fakeHeld({
+      path: "/work/..notes.txt",
+      stat: { identity: "8:2", device: "8", mountId: "20", links: 1, file: true, directory: false, size: 4, mtimeMs: 0, mtimeNs: 0n },
+    });
+    const workRoot = fakeHeld({
+      path: "/work",
+      stat: { identity: "8:1", device: "8", mountId: "20", links: 2, file: false, directory: true, size: 0, mtimeMs: 0, mtimeNs: 0n },
+      children: { "..notes.txt": dotDotLeaf },
+    });
+    const ok = openVerifiedUnderRoot("/work", ["..notes.txt"], "file", { ...basePolicy, openDirectory: () => workRoot });
+    expect(ok).not.toBeNull();
+    ok?.handle.close();
+
+    // If the opened root handle reports a different path than canonicalTarget (swapped ancestor), refuse.
+    const movedRoot = fakeHeld({
+      path: "/somewhere-else",
+      stat: { identity: "8:9", device: "8", mountId: "10", links: 2, file: false, directory: true, size: 0, mtimeMs: 0, mtimeNs: 0n },
+    });
+    expectSafetyError(
+      () => openVerifiedUnderRoot("/work", ["..notes.txt"], "file", { ...basePolicy, openDirectory: () => movedRoot }),
+      "forbidden_root",
+    );
   });
 });

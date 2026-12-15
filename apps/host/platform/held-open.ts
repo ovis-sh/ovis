@@ -418,6 +418,26 @@ function openUnderWindowsDirectoryRaw(
   return { status: result, handle: opened.readBigInt64LE(0) };
 }
 
+/** Maps Windows NTSTATUS codes from `NtCreateFile` to standard POSIX errno names when known. */
+export function ntStatusToErrnoCode(status: number): string | undefined {
+  switch (status >>> 0) {
+    case 0xc00000ba: // STATUS_FILE_IS_A_DIRECTORY
+      return "EISDIR";
+    case 0xc0000034: // STATUS_OBJECT_NAME_NOT_FOUND
+    case 0xc000003a: // STATUS_OBJECT_PATH_NOT_FOUND
+      return "ENOENT";
+    case 0xc0000103: // STATUS_NOT_A_DIRECTORY
+      return "ENOTDIR";
+    case 0x8000002d: // STATUS_STOPPED_ON_SYMLINK
+    case 0xc0000275: // STATUS_REPARSE_POINT_ENCOUNTERED
+      return "ELOOP";
+    case 0xc0000022: // STATUS_ACCESS_DENIED
+      return "EACCES";
+    default:
+      return undefined;
+  }
+}
+
 /**
  * Opens the entry `name` of the directory `root` is a handle on, by NtCreateFile relative to that handle, so no path is
  * looked up again and nothing put in the directory's place since reaches it; never through a reparse point (the entry
@@ -431,7 +451,10 @@ export function openUnderWindowsDirectory(
   const { status, handle } = openUnderWindowsDirectoryRaw(root, name, options);
   if (status !== 0) {
     if (handle !== 0n && handle !== INVALID_HANDLE_VALUE) windowsApi().kernel.CloseHandle(handle);
-    throw new Error(`NtCreateFile refused ${name}: 0x${(status >>> 0).toString(16)}`);
+    const err = new Error(`NtCreateFile refused ${name}: 0x${(status >>> 0).toString(16)}`) as NodeJS.ErrnoException;
+    const code = ntStatusToErrnoCode(status);
+    if (code !== undefined) err.code = code;
+    throw err;
   }
   return handle;
 }

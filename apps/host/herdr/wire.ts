@@ -92,7 +92,7 @@ export interface Served { wire: HerdrWire; address: string; registration: { read
 function socketError(error: unknown): HerdrError {
   let message = "herdr socket error";
   try { if (error instanceof Error && typeof error.message === "string") message = error.message; } catch {}
-  return new HerdrError("socket_error", message);
+  return new HerdrError("socket_error", scrubAbsolutePaths(message));
 }
 
 const ERROR_KINDS = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "HerdrError", "AbortError"]);
@@ -168,7 +168,7 @@ export function wireSubscription(served: Served, id: string, subscriptions: Herd
   }
   // nothing is awaited from here to the hand-over: a registration that ended (or another took the place of) gets nothing
   if (registrationAt(served.address) !== served.registration) {
-    end(new HerdrError("connect_failed", "cannot reach herdr: it is no longer served"));
+    end(new HerdrError("connect_failed", `cannot reach herdr at ${served.address}: it is no longer served`));
     return { close() { closed = true; ended = true; } };
   }
   try {
@@ -191,7 +191,7 @@ export function wireSubscription(served: Served, id: string, subscriptions: Herd
       onClose: () => end(),
     });
   } catch (error) {
-    end(new HerdrError("connect_failed", scrubAbsolutePaths(error instanceof Error ? error.message : String(error))));
+    end(new HerdrError("connect_failed", error instanceof Error ? error.message : String(error)));
   }
   if (closeWanted) closeInner();
   return {

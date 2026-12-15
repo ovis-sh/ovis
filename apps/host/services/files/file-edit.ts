@@ -104,10 +104,36 @@ function readUpTo(fd: number, limit: number): Buffer {
   return buffer.subarray(0, filled);
 }
 
-/** The file `requested` names, opened as one inside `root` (`openVerifiedUnderRoot` + `openAuthorized`): its real path, identity and bytes. */
+/**
+ * Finds the relative path from `root` (canonical workspace folder) to `requested` without following
+ * any symlink inside the workspace: if `requested` names the workspace through an alias of an
+ * ancestor (e.g. `/work/link/a.txt` where `/work/link -> /work/real`, or macOS `/var` -> `/private/var`),
+ * matches the shortest ancestor prefix of `requested` whose realpath equals `root` and slices after it.
+ */
+function relativeUnderCanonicalRoot(requested: string, root: string): string | null {
+  const direct = relative(root, requested);
+  if (direct !== "" && direct !== ".." && !direct.startsWith(`..${sep}`) && !isAbsolute(direct)) {
+    return direct;
+  }
+  const parsed = parse(requested);
+  if (!parsed.root) return null;
+  const parts = requested.slice(parsed.root.length).split(sep).filter(Boolean);
+  let prefix = parsed.root;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    prefix = i === 0 ? `${parsed.root}${parts[i]!}` : `${prefix}${sep}${parts[i]!}`;
+    let realPrefix: string;
+    try { realPrefix = realpathSync(prefix); } catch { continue; }
+    if (realPrefix === root) {
+      return parts.slice(i + 1).join(sep);
+    }
+  }
+  return null;
+}
+
+/** The file `requested` names, opened as one inside `root` (`openVerifiedUnderRoot`): its real path, identity and bytes. */
 function readCurrent(requested: string, root: string, policy?: FileSafetyPolicy): { file: string; stat: BigIntStats; bytes: Buffer } {
-  const rel = relative(root, requested);
-  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  const rel = relativeUnderCanonicalRoot(requested, root);
+  if (rel === null) {
     throw new TextEditRefused(403, "outside_pane", "Only a file inside the pane's folder can be edited");
   }
   let segments: string[];

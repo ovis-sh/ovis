@@ -49,10 +49,11 @@ export function badRequest(code: string, message: string): Response {
  */
 export function scrubAbsolutePaths(message: string): string {
   return message
-    .replace(/\\\\[.?]\\[^\s"'`,;)}\]]+/g, "<path>")
-    .replace(/\\\\[^\s"'`,;)}\]\\]+\\[^\s"'`,;)}\]]+/g, "<path>")
-    .replace(/\b[A-Za-z]:\\[^\s"'`,;)}\]]*/g, "<path>")
-    .replace(/(^|[\s"'`(:=])\/(?:[^\s"'`,;:)}\]]+)/g, "$1<path>");
+    .replace(/(["'`])(?:\\\\[.?]\\|\\\\[^\\"'`\r\n]+\\|[A-Za-z]:\\|\/)[^"'`\r\n]*\1/g, "$1<path>$1")
+    .replace(/\\\\[.?]\\(?:[^\s"'`,;)}\]]+(?:[ \t]+[^\s"'`,;)}\]]*(?=\\))*)[^\s"'`,;)}\]]*/g, "<path>")
+    .replace(/\\\\[^\s"'`,;)}\]\\]+\\(?:[^\s"'`,;)}\]]+(?:[ \t]+[^\s"'`,;)}\]]*(?=\\))*)[^\s"'`,;)}\]]*/g, "<path>")
+    .replace(/\b[A-Za-z]:\\(?:[^\s"'`,;)}\]]+(?:[ \t]+[^\s"'`,;)}\]]*(?=\\))*)[^\s"'`,;)}\]]*/g, "<path>")
+    .replace(/(^|[\s"'`(:=])\/(?:[^\s"'`,;:)}\]]+(?:[ \t]+[^\s"'`,;:)}\]]*(?=\/))*)[^\s"'`,;:)}\]]*/g, "$1<path>");
 }
 
 export async function readJsonObject<T extends object = Record<string, unknown>>(request: Request): Promise<T | Response> {
