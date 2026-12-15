@@ -74,6 +74,8 @@ export interface TerminalMount {
   lastActivity: number;
   idleTimer: number | null;
   idleReleased: boolean;
+  drainingWaitList: boolean;
+  unreadyRetainRecorded: boolean;
   unreadWatched: { pane: string; owner: number; frames: number } | null;
   typedChord: string | null;
   composedChord: { letter: string; chord: string } | null;

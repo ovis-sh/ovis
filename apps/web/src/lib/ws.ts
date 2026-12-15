@@ -1032,6 +1032,15 @@ export class HerdrSocket {
   /** `typedAt`: when the keys were captured (markTyped), for keys that waited; see takesKey */
   sendKeys(paneId: string, keys: string[], typedAt?: number): boolean { return wsInput.sendKeys(this.conn, this.ports, paneId, keys, typedAt); }
 
+  /** Local-only diagnostic breadcrumb for user input held while a pane resumes or awaits input-ready. */
+  recordResumeHold(
+    kind: "resume_held" | "resume_released",
+    detail: { elapsed_ms?: number; pending?: number; result?: "ok" | "refused" } = {},
+    incident = false,
+  ): void {
+    this.trace.record(kind, detail, incident);
+  }
+
   /** inputs this page sent to a pane over any path (keys, lines, composer sends, secrets): typing drawn ahead of its echo
    *  (terminalInput/predict.ts) stops once one it did not type left */
   inputCount(paneId: string): number { return this.inputsSent.get(paneId) ?? 0; }
