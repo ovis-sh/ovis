@@ -17,6 +17,7 @@ import { LazySurface } from "./components/LazySurface.tsx";
 import { SettingsDialog } from "./components/lazySurfaces.ts";
 import { FileViewer, RepoDiffViewer } from "./components/lazyViewers.ts";
 import { useT } from "./lib/i18n.ts";
+import { optimisticRoster } from "./lib/optimisticRoster.ts";
 import type { useSettings } from "./lib/settings.ts";
 import type { useHiddenMachines } from "./lib/hiddenMachines.ts";
 import type { useAccessState } from "./lib/useAccess.ts";
@@ -100,6 +101,7 @@ export interface AppDialogsProps {
   retrySettingsSave: ReturnType<typeof usePreferencesSync>["retry"];
   fileEditable: boolean;
   load: ReturnType<typeof useRosterLoader>["load"];
+  afterTabCreate: ReturnType<typeof useRosterLoader>["afterTabCreate"];
   enableNotifications: ReturnType<typeof useNotificationSwitch>["enableNotifications"];
   selectTarget: ReturnType<typeof useSelectTarget>["selectTarget"];
   selectTargetRef: ReturnType<typeof useSelectTarget>["selectTargetRef"];
@@ -127,7 +129,7 @@ export function AppDialogs({
   filePanelAvailable, paletteOpen, paletteQuery, setPaletteOpen, filesOpen, setFilesOpen, filesDocked, viewing, openFile, closeFile, diffViewing, closeDiff, releaseDiff,
   presentation, fileDocked, webPage, openDiffFile, reportFileKind, toggleFilePresentation, diffPaneObserving, settingsOpen, settingsLinkPage, settingsLinkSection,
   settingsSection, closeSettings, onSettingsPage, newSessionOpen, newPrefill, setNewFields, newSessionPending, newTab, sessionHistory, worktreeFor, setWorktreeFor,
-  settingsSaveError, settingsSavePaused, settingsSaveRetrying, retrySettingsSave, fileEditable, load, enableNotifications, selectTarget, selectTargetRef, selectedPane,
+  settingsSaveError, settingsSavePaused, settingsSaveRetrying, retrySettingsSave, fileEditable, load, afterTabCreate, enableNotifications, selectTarget, selectTargetRef, selectedPane,
   picturesByDefault, view, pickView, unsentFor, closeUnsent, recover, actions, sidebarMachines, closeNewSession, closeSessionHistory, recentResumes, rememberResume,
   sessionHistoryWorkspace, filesDialog
 }: AppDialogsProps) {
@@ -153,7 +155,8 @@ export function AppDialogs({
           if (agentStarted) actions.agentStarted(newSessionMachineId, paneId);
           if (messageWaits) pickView(newSessionMachineId, paneId, "chat", null);
           selectTarget(newSessionMachineId, paneId);
-          void load();
+          afterTabCreate(() => optimisticRoster.isProvisionalPane(newSessionMachineId, paneId)
+            || !machinesRef.current.find((m) => m.id === newSessionMachineId)?.snapshot?.panes.some((p) => p.pane_id === paneId));
         }}
       /></MachineContext.Provider>
       {sessionHistory && sessionHistoryWorkspace && <MachineContext.Provider value={sessionHistory.machineId}><SessionHistory
@@ -211,9 +214,12 @@ export function AppDialogs({
         <FileViewer key={fileViewerKey(viewing)} path={viewing.path} paneId={viewing.paneId} onClose={closeFile} onOpen={(path) => openFile({ ...viewing, path, presentation })} onKind={reportFileKind} onTogglePresentation={toggleFilePresentation} keyboardActive={!settingsOpen} editable={fileEditable} />
       </LazySurface></MachineContext.Provider>}
       {worktreeFor && <WorktreeRequestDialog request={worktreeFor} onClose={() => setWorktreeFor(null)} onOpenPane={(paneId) => { setWorktreeFor(null); selectTarget(worktreeFor.machineId, paneId); }} onOpened={(opened) => {
+        const machineId = worktreeFor.machineId;
         setWorktreeFor(null);
-        if (opened.agent_started === true) actions.agentStarted(worktreeFor.machineId, opened.pane_id);
-        selectTarget(worktreeFor.machineId, opened.pane_id);
+        if (opened.agent_started === true) actions.agentStarted(machineId, opened.pane_id);
+        selectTarget(machineId, opened.pane_id);
+        afterTabCreate(() => optimisticRoster.isProvisionalPane(machineId, opened.pane_id)
+          || !machinesRef.current.find((m) => m.id === machineId)?.snapshot?.panes.some((p) => p.pane_id === opened.pane_id));
       }} />}
       {unsentFor && <UnsentTextDialog machines={machines} target={unsentFor} canRecover={unsentFor.pane.agent != null} onClose={closeUnsent} onRecover={recover} />}
       <CommandPalette key={selectedMachineId} machines={sidebarMachines} onSelect={selectTarget} open={paletteOpen} initialQuery={paletteQuery} onClose={() => setPaletteOpen(false)} snapshot={snapshot} online={selectedMachine?.state === "connected"} selectedPaneId={selectedPaneId}
