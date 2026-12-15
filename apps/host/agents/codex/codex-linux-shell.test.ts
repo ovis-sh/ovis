@@ -135,6 +135,72 @@ describe("linuxShellCodex and codexProcessesOf Linux shell_pid fallback", () => 
     expect(linuxShellCodex(100, proc)).toEqual([{ pid: 201, argv: ["node", "/opt/codex/bin/codex.js"] }]);
   });
 
+  it("preserves the npm launcher + native Codex child case when the launcher itself leads tpgid or is shell_pid", () => {
+    const { proc: shellProc } = makeFakeProc([
+      { pid: 100, name: "bash", parent: 1, group: 100, session: 100, tty: 34817, front: 200, birth: 1000, cmdline: "/bin/bash\0", children: [200] },
+      { pid: 200, name: "node", parent: 100, group: 200, session: 100, tty: 34817, front: 200, birth: 1010, cmdline: "node\0/opt/codex/bin/codex.js\0", children: [201] },
+      { pid: 201, name: "codex", parent: 200, group: 200, session: 100, tty: 34817, front: 200, birth: 1020, cmdline: "/opt/codex/vendor/codex\0" },
+    ]);
+    expect(linuxShellCodex(100, shellProc)).toEqual([{ pid: 200, argv: ["node", "/opt/codex/bin/codex.js"] }]);
+
+    const { proc: directProc } = makeFakeProc([
+      { pid: 400, name: "node", parent: 1, group: 400, session: 400, tty: 34817, front: 400, birth: 1000, cmdline: "node\0/opt/codex/bin/codex.js\0", children: [401] },
+      { pid: 401, name: "codex", parent: 400, group: 400, session: 400, tty: 34817, front: 400, birth: 1010, cmdline: "/opt/codex/vendor/codex\0" },
+    ]);
+    expect(linuxShellCodex(400, directProc)).toEqual([{ pid: 400, argv: ["node", "/opt/codex/bin/codex.js"] }]);
+  });
+
+  it("ignores a Codex app-server helper child in tpgid under a Codex leader", () => {
+    const { proc } = makeFakeProc([
+      { pid: 100, name: "bash", parent: 1, group: 100, session: 100, tty: 34817, front: 200, birth: 1000, cmdline: "/bin/bash\0", children: [200] },
+      { pid: 200, name: "codex", parent: 100, group: 200, session: 100, tty: 34817, front: 200, birth: 1010, cmdline: "/usr/bin/codex\0--remote\0unix:///tmp/c.sock\0", children: [201] },
+      { pid: 201, name: "codex", parent: 200, group: 200, session: 100, tty: 34817, front: 200, birth: 1020, cmdline: "/usr/bin/codex\0app-server\0--listen\0unix:///tmp/c.sock\0" },
+    ]);
+    expect(linuxShellCodex(100, proc)).toEqual([{ pid: 200, argv: ["/usr/bin/codex", "--remote", "unix:///tmp/c.sock"] }]);
+  });
+
+  it("fails closed when Codex itself leads an ambiguous foreground group", () => {
+    // Two independent Codex siblings in the same foreground group (e.g. pipeline `codex | codex`).
+    const { proc: siblingProc } = makeFakeProc([
+      { pid: 100, name: "bash", parent: 1, group: 100, session: 100, tty: 34817, front: 200, birth: 1000, cmdline: "/bin/bash\0", children: [200, 201] },
+      { pid: 200, name: "codex", parent: 100, group: 200, session: 100, tty: 34817, front: 200, birth: 1010, cmdline: "/usr/bin/codex\0" },
+      { pid: 201, name: "codex", parent: 100, group: 200, session: 100, tty: 34817, front: 200, birth: 1015, cmdline: "/usr/bin/codex\0" },
+    ]);
+    expect(linuxShellCodex(100, siblingProc)).toEqual([]);
+
+    // Native Codex leader with another independent native Codex child in tpgid.
+    const { proc: nestedNativeProc } = makeFakeProc([
+      { pid: 100, name: "bash", parent: 1, group: 100, session: 100, tty: 34817, front: 200, birth: 1000, cmdline: "/bin/bash\0", children: [200] },
+      { pid: 200, name: "codex", parent: 100, group: 200, session: 100, tty: 34817, front: 200, birth: 1010, cmdline: "/usr/bin/codex\0", children: [201] },
+      { pid: 201, name: "codex", parent: 200, group: 200, session: 100, tty: 34817, front: 200, birth: 1020, cmdline: "/usr/bin/codex\0" },
+    ]);
+    expect(linuxShellCodex(100, nestedNativeProc)).toEqual([]);
+
+    // npm launcher leader alongside an unrelated sibling native Codex (not its child).
+    const { proc: unrelatedSiblingProc } = makeFakeProc([
+      { pid: 100, name: "bash", parent: 1, group: 100, session: 100, tty: 34817, front: 200, birth: 1000, cmdline: "/bin/bash\0", children: [200, 201] },
+      { pid: 200, name: "node", parent: 100, group: 200, session: 100, tty: 34817, front: 200, birth: 1010, cmdline: "node\0/opt/codex/bin/codex.js\0" },
+      { pid: 201, name: "codex", parent: 100, group: 200, session: 100, tty: 34817, front: 200, birth: 1015, cmdline: "/usr/bin/codex\0" },
+    ]);
+    expect(linuxShellCodex(100, unrelatedSiblingProc)).toEqual([]);
+
+    // npm launcher leader with two native Codex children.
+    const { proc: twoNativeChildrenProc } = makeFakeProc([
+      { pid: 100, name: "bash", parent: 1, group: 100, session: 100, tty: 34817, front: 200, birth: 1000, cmdline: "/bin/bash\0", children: [200] },
+      { pid: 200, name: "node", parent: 100, group: 200, session: 100, tty: 34817, front: 200, birth: 1010, cmdline: "node\0/opt/codex/bin/codex.js\0", children: [201, 202] },
+      { pid: 201, name: "codex", parent: 200, group: 200, session: 100, tty: 34817, front: 200, birth: 1020, cmdline: "/opt/codex/vendor/codex\0" },
+      { pid: 202, name: "codex", parent: 200, group: 200, session: 100, tty: 34817, front: 200, birth: 1025, cmdline: "/opt/codex/vendor/codex\0" },
+    ]);
+    expect(linuxShellCodex(100, twoNativeChildrenProc)).toEqual([]);
+
+    // Direct launch (Case A) with a second independent native Codex in tpgid.
+    const { proc: directAmbiguousProc } = makeFakeProc([
+      { pid: 400, name: "codex", parent: 1, group: 400, session: 400, tty: 34817, front: 400, birth: 1000, cmdline: "/usr/bin/codex\0", children: [401] },
+      { pid: 401, name: "codex", parent: 400, group: 400, session: 400, tty: 34817, front: 400, birth: 1010, cmdline: "/usr/bin/codex\0" },
+    ]);
+    expect(linuxShellCodex(400, directAmbiguousProc)).toEqual([]);
+  });
+
   it("fails closed when the shell is at its prompt, even if a background Codex exists", () => {
     const { proc } = makeFakeProc([
       { pid: 100, name: "bash", parent: 1, group: 100, session: 100, tty: 34817, front: 100, birth: 1000, cmdline: "/bin/bash\0", children: [200] },

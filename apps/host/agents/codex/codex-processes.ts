@@ -110,12 +110,43 @@ function sameLinuxShell(owner: LinuxProcessStat, after: LinuxProcessStat | null)
     && after.session === owner.session;
 }
 
+interface LinuxCodexCandidate {
+  readonly pid: number;
+  readonly argv: string[];
+  readonly stat: LinuxProcessStat;
+}
+
+function isCodexForegroundCandidate(argv: readonly string[]): boolean {
+  return isCodexExecutable(argv) && codexAppServerSocket(argv) === null;
+}
+
+/**
+ * Accept either a single Codex process in the foreground group, or the recognized npm-launcher +
+ * native-child pair (`isCodexInterpreter` parent with its single native Codex child). Any other
+ * combination of multiple Codex processes in the same foreground group is ambiguous and rejected.
+ */
+function resolveUniqueLinuxCodex(candidates: readonly LinuxCodexCandidate[]): {
+  readonly primary: LinuxCodexCandidate;
+  readonly verify: readonly LinuxCodexCandidate[];
+} | null {
+  if (candidates.length === 1) return { primary: candidates[0]!, verify: candidates };
+  if (candidates.length !== 2) return null;
+  const [first, second] = candidates;
+  const firstIsInterpreter = isCodexInterpreter(first!.argv[0] ?? "");
+  const secondIsInterpreter = isCodexInterpreter(second!.argv[0] ?? "");
+  if (firstIsInterpreter === secondIsInterpreter) return null;
+  const launcher = firstIsInterpreter ? first! : second!;
+  const native = firstIsInterpreter ? second! : first!;
+  return native.stat.parent === launcher.pid ? { primary: launcher, verify: [launcher, native] } : null;
+}
+
 /**
  * On Linux, herdr-core can report `shell_pid` with an empty `foreground_processes` list when
  * Codex disables dumpability (`PR_SET_DUMPABLE=0`). Recover either a directly launched Codex
  * (`shell_pid` leads its own foreground process group) or a unique Codex in the shell's active
  * terminal foreground process group (`tpgid`), verifying session, TTY, process group, parent,
- * start time, and stability across reads. Fail closed on ambiguity or unreadable procfs.
+ * start time, foreground uniqueness, and stability across reads. Fail closed on ambiguity or
+ * unreadable procfs.
  */
 export function linuxShellCodex(
   shellPid: number,
@@ -136,32 +167,27 @@ export function linuxShellCodex(
     && stat.tty === owner.tty
     && stat.birth >= owner.birth;
 
+  const visited = new Set<number>([shellPid]);
+  const queue: number[] = [shellPid];
+  const candidates: LinuxCodexCandidate[] = [];
+
   if (tpgid === shellPid) {
     if (owner.group !== shellPid) return [];
     const argv = readLinuxCmdline(shellPid, proc);
-    if (argv === null || !isCodexExecutable(argv)) return [];
-    return sameLinuxProcess(owner, readLinuxStat(shellPid, proc)) ? [{ pid: shellPid, argv }] : [];
-  }
-
-  const leader = readLinuxStat(tpgid, proc);
-  if (leader !== null) {
-    if (!matchesForegroundMember(leader)) return [];
-    const argv = readLinuxCmdline(tpgid, proc);
-    if (argv === null) return [];
-    if (isCodexExecutable(argv)) {
-      return sameLinuxProcess(leader, readLinuxStat(tpgid, proc))
-        && sameLinuxShell(owner, readLinuxStat(shellPid, proc))
-        ? [{ pid: tpgid, argv }] : [];
+    if (argv === null || !isCodexForegroundCandidate(argv)) return [];
+    candidates.push({ pid: shellPid, argv, stat: owner });
+  } else {
+    const leader = readLinuxStat(tpgid, proc);
+    if (leader !== null) {
+      if (!matchesForegroundMember(leader)) return [];
+      const argv = readLinuxCmdline(tpgid, proc);
+      if (argv === null) return [];
+      visited.add(tpgid);
+      queue.push(tpgid);
+      if (isCodexForegroundCandidate(argv)) candidates.push({ pid: tpgid, argv, stat: leader });
     }
   }
 
-  const visited = new Set<number>([shellPid]);
-  const queue: number[] = [shellPid];
-  if (leader !== null) {
-    visited.add(tpgid);
-    queue.push(tpgid);
-  }
-  const candidates: { pid: number; argv: string[]; stat: LinuxProcessStat }[] = [];
   let scanned = 0;
 
   while (queue.length > 0) {
@@ -177,20 +203,19 @@ export function linuxShellCodex(
       if (stat.parent !== parent || !matchesForegroundMember(stat)) continue;
       const argv = readLinuxCmdline(childPid, proc);
       if (argv === null) return [];
-      if (isCodexExecutable(argv)) {
+      if (isCodexForegroundCandidate(argv)) {
         candidates.push({ pid: childPid, argv, stat });
-        if (candidates.length > 1) return [];
-        continue;
+        if (candidates.length > 2) return [];
       }
       queue.push(childPid);
     }
   }
 
-  if (candidates.length !== 1) return [];
-  const [only] = candidates;
-  if (!sameLinuxProcess(only!.stat, readLinuxStat(only!.pid, proc))
+  const resolved = resolveUniqueLinuxCodex(candidates);
+  if (resolved === null) return [];
+  if (!resolved.verify.every((entry) => sameLinuxProcess(entry.stat, readLinuxStat(entry.pid, proc)))
     || !sameLinuxShell(owner, readLinuxStat(shellPid, proc))) return [];
-  return [{ pid: only!.pid, argv: only!.argv }];
+  return [{ pid: resolved.primary.pid, argv: resolved.primary.argv }];
 }
 
 /**
