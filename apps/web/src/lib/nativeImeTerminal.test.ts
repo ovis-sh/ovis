@@ -232,6 +232,7 @@ describe("late Android native IME signals re-run the terminal resize path (#3328
       barKeyRef: ref(null),
       baseFontRef: ref(13),
       pinchingRef: ref(false),
+      readsDragsRef: ref(false),
       cachedRef: ref(false),
       watchedRef: ref(false),
       cachedReleaseRef: ref(false),
