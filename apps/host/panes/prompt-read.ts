@@ -288,16 +288,17 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
       // Skipping writes no reply. A new call can replace the current question even after a cursor move.
       if (unanswered.at(-1)?.key !== source.latest || !unanswered.some(question => question.key === source.key)) return false;
     }
-    // The cursor or draft can change while the pane's rollout is being resolved.
-    if (!matchesScreen(await liveScreen(paneId))) return false;
-    if (await rollout() !== source.path) return false;
-    const screen = await liveScreen(paneId);
-    if (!matchesScreen(screen)) return false;
+    // Resolve the owner after each viewport. Two conversations can show identical menus.
+    const ownedScreen = async () => {
+      const screen = await liveScreen(paneId);
+      return matchesScreen(screen) && await rollout() === source.path ? screen : null;
+    };
+    if (await ownedScreen() === null) return false;
     if (beforeServed === undefined) {
-      // Standalone Codex has no selection token. Keep the whole viewport stable
-      // across the owner check, including edits made outside Ovis.
-      if (await rollout() !== source.path || await liveScreen(paneId) !== screen) return false;
-    }
+      // Without a selection token, require a stable viewport across the lookup too.
+      const screen = await ownedScreen();
+      if (screen === null || await ownedScreen() !== screen) return false;
+    } else if (!matchesScreen(await liveScreen(paneId))) return false;
     const after = statSync(source.path);
     if (before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs) return false;
     // Another Ovis client's key can precede its repaint.
