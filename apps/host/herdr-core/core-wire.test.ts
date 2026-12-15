@@ -564,6 +564,26 @@ describe("herdr-core adapter", () => {
     expect(paintedScreen(paint, 3)).toBe("@effect\u001b[38;5;4m \u001b[48;5;0m  \u001b[0m\ntyped\u001b[0m\u001b[7m\u001b[0m");
   });
 
+  it("coalesces concurrent visible ANSI pane.read calls for the same pane onto one watch-only attach (#5616)", async () => {
+    const paint = "\u0018\u001b[!p\u001b[H\u001b[2J\u001b[0mhello\r\n\u001b[?9001l";
+    const { socket, cores } = await setup([terminal("t1", { rows: 4 })], {
+      "terminal.attach": async () => {
+        await Bun.sleep(20);
+        const core = cores.at(-1)!;
+        const channel = core.channel();
+        core.replyTail = encodeFrame(channel, FRAME_DATA, paint);
+        return { channel, terminal: terminal("t1", { rows: 4 }) };
+      },
+    });
+    const [a, b, c] = await Promise.all([
+      paneRead({ paneId: "t1", source: "visible", format: "ansi" }, socket),
+      paneRead({ paneId: "t1", source: "visible", format: "ansi" }, socket),
+      paneRead({ paneId: "t1", source: "visible", format: "ansi" }, socket),
+    ]);
+    expect([a.text, b.text, c.text]).toEqual(["\u001b[0mhello", "\u001b[0mhello", "\u001b[0mhello"]);
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.attach")).toHaveLength(1);
+  });
+
   it("types an answer's text and keys as automatic input, which hc holds as no person's draft, and anything else as typed (#5518)", async () => {
     const { socket, cores } = await setup([terminal("t1")], {
       hello: () => ({ features: [AUTOMATIC_INPUT_FEATURE] }),

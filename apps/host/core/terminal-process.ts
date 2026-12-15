@@ -275,7 +275,18 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
       const attachment: MirrorAttachment = { kind: "mirror", ready: true, process: undefined as unknown as MirrorSession, unscreened: new Set(), ...state };
       if (command) attachment.fit = { command, terminal: terminalId, socket, epoch: 0, blocked: new Map(), passiveMirrors: new Set() };
       attachments.set(paneId, attachment);
+      const hasActiveMirrorViewer = (): boolean => {
+        if (attachments.get(paneId) !== attachment) return false;
+        const recipients = attachment.fit?.lease?.granted ? attachment.fit.passiveMirrors : attachment.clients;
+        for (const client of recipients) {
+          if (!connectionOf(client).closing && client.readyState === WebSocket.OPEN) return true;
+        }
+        return false;
+      };
       const mirror = new MirrorSession({
+        paneId,
+        startPaused: true,
+        hasViewers: hasActiveMirrorViewer,
         cols: spawnCols,
         rows: spawnRows,
         size: async () => {

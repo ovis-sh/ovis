@@ -367,12 +367,22 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
   /**
    * hc's text read of the screen with its colors (paintedScreen): hc reads text only, so this is the
    * first paint of a watch-only attach. No paint, or a paint of another shape, answers the plain
-   * text, as a read without colors.
+   * text, as a read without colors. Concurrent requests for the same pane share one in-flight
+   * attach channel rather than opening duplicate streams to hc (#5616).
    */
-  const coloredScreen = async (paneId: string): Promise<string> => {
-    const { paint, rows } = await watchedPaint(paneId);
-    const screen = paint === null ? null : paintedScreen(paint, rows);
-    return screen ?? (await hc.call("terminal.read", { terminal: paneId, lines: 0 })).text;
+  const coloredReads = new Map<string, Promise<string>>();
+  const coloredScreen = (paneId: string): Promise<string> => {
+    const inFlight = coloredReads.get(paneId);
+    if (inFlight) return inFlight;
+    const running = (async () => {
+      const { paint, rows } = await watchedPaint(paneId);
+      const screen = paint === null ? null : paintedScreen(paint, rows);
+      return screen ?? (await hc.call("terminal.read", { terminal: paneId, lines: 0 })).text;
+    })().finally(() => {
+      if (coloredReads.get(paneId) === running) coloredReads.delete(paneId);
+    });
+    coloredReads.set(paneId, running);
+    return running;
   };
 
   /**
