@@ -74,6 +74,14 @@ async function received(recorder: Recorder, from: number, count: number): Promis
   throw new Error(`no ${count} Enter(s) within 5s: ${JSON.stringify(chunks(recorder).slice(from))}`);
 }
 
+async function receivedText(recorder: Recorder, from: number, expected: string): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    if (typed(recorder, from).includes(expected)) return;
+    await Bun.sleep(50);
+  }
+  throw new Error(`no ${JSON.stringify(expected)} within 5s: ${JSON.stringify(chunks(recorder).slice(from))}`);
+}
+
 async function recorder(label: string, program: string, screen = "", env = ""): Promise<Recorder> {
   const created = await herdrRpc<{ workspace: { workspace_id: string }; root_pane: { pane_id: string } }>(
     "workspace.create", { label: `ovis-test-submit-${label}`, cwd: root, focus: false },
@@ -993,7 +1001,8 @@ describe("WebSocket submit", () => {
       expect(await socket.result(130)).toMatchObject({ ok: false, code: "input_draft", box: "! echo [Image #1 " });
       socket.send({ type: "submit", id: 131, pane_id: agent.pane, text: "chat", payload: "chat", send_anyway: true });
       expect(await socket.result(131)).toMatchObject(replaced ? { ok: false, code: "submit_partial" } : { ok: true });
-      if (!replaced) await received(agent, from, 1);
+      if (replaced) await receivedText(agent, from, paste("chat"));
+      else await received(agent, from, 1);
       expect(typed(agent, from)).toBe(paste("chat") + (replaced ? "" : "\r"));
       expect(text).toHaveBeenCalledTimes(1);
     } finally {

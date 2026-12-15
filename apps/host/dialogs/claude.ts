@@ -2,6 +2,7 @@ import type { DialogReader } from "./registry.ts";
 import { pickerPlan } from "./interaction-plan.ts";
 import { parseClaudeModelSwitch } from "./claude-model-switch.ts";
 import { type InteractivePromptAnswer, type InteractivePromptStep } from "../../../packages/protocol/protocol.ts";
+import { displayWidth } from "../../../packages/protocol/secret-prompt.ts";
 import { piActiveTab } from "./pi-ask-tabs.ts";
 import { ANSI_RE, onePerPass, type CardWords, KEY, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, type TypedEditorAnswer, SELECTED_RE, SOLID_RULE_RE, cleanLine, editorRowsMatch, englishOf, findLastIndex, finishPrompt, own, isDivider, joinWrapped, keySteps, listNames, listRows, menuRows, navigationKeys, nearestQuestion, normalizeText, parseNumberedRows, screenWidth, sequentialRows, sliderKeys, wrapped } from "./shared.ts";
 
@@ -947,9 +948,9 @@ function parseClaudeHeld(screen: string, sent: string | null, working: boolean):
   const footer = lines.slice(bottom + 1).map(cleanLine).filter(Boolean);
   if (footer.length > 8 || footer.some((line) => line.startsWith("❯"))) return null;
   // Ignore shorter or indented dividers inside a draft (e.g. "────────"); stop only at a full-width box rule.
-  const bottomWidth = cleanLine(lines[bottom]!).length;
+  const bottomWidth = displayWidth(cleanLine(lines[bottom]!));
   let top = bottom - 1;
-  while (top >= 0 && !(!/^\s/.test(lines[top]!) && (isDivider(lines[top]!) || /^─{2,}\s.*─$/.test(cleanLine(lines[top]!))) && cleanLine(lines[top]!).length >= bottomWidth)) top -= 1;
+  while (top >= 0 && !(!/^\s/.test(lines[top]!) && (isDivider(lines[top]!) || /^─{2,}\s.*─$/.test(cleanLine(lines[top]!))) && displayWidth(cleanLine(lines[top]!)) >= bottomWidth)) top -= 1;
   if (top < 0 || bottom - top > 40) return null;
   const box = lines.slice(top + 1, bottom).map((line) => line.replace(/\s+$/, ""));
   if (!/^\s*❯/.test(box[0] ?? "")) return null;

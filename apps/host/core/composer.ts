@@ -25,7 +25,7 @@ import { commandDataRoute, sendCommandAsData } from "../panes/command-data-send.
 import { processStartedAt } from "../platform/process-start.ts";
 import { isOmpProcess, ompLoadsIntegration } from "../agents/omp/omp.ts";
 import { processEnviron } from "../platform/process-env.ts";
-import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, historyEndShowsLive, viewportShowsLive } from "../agents/claude/claude-input.ts";
+import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
 import { bindCommandProcess, heldCandidate, lastChatSubmitted, noteCommandEvidence, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt } from "../panes/prompt-read.ts";
@@ -460,24 +460,36 @@ async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined
 
 type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined };
 
+/** `closeMention` / `closeBackslash` append a protective trailing space that hc's text read trims at row end. */
+const protectiveSpaceTrimmed = (pasted: string): string | undefined =>
+  /(?:(?:^|\s)@\S+|\\) $/.test(pasted) ? pasted.slice(0, -1) : undefined;
+
 export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false): Promise<boolean> {
   const [before, colors] = await claudeBoxReads(paneId);
   const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
   if (screen !== before || maskedPrompt(screen, cols) || registry.waits("claude", screen)) return false;
   const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
+  const trimmedPasted = pasted !== undefined ? protectiveSpaceTrimmed(pasted) : undefined;
   const prompt = parseInteractivePrompt("claude", screen);
   // Claude can leave its old invisible-character hint over our paste. Only our exact draft may take Enter.
-  if (prompt && !(pasted !== undefined && isClaudeHeld(prompt) && prompt.body === pasted
-    && claudeClearableDraft(screen, colors) === pasted)) return false;
+  if (prompt && !(pasted !== undefined && isClaudeHeld(prompt)
+    && (prompt.body === pasted || prompt.body === trimmedPasted)
+    && (claudeClearableDraft(screen, colors) === pasted
+      || (trimmedPasted !== undefined && claudeClearableDraft(screen, colors) === trimmedPasted)))) return false;
   if (requireBox && !await visibleClaudePrompt(paneId, screen)) return false;
   const draft = claudeInputDraft(screen, colors);
   if (expected && "clear" in expected) return claudeClearableDraft(screen, colors) === expected.clear;
   if (expected && "restored" in expected) return draft && colors !== null && claudeDraftRows(screen) === expected.restored;
   if (expected && "box" in expected) return draft && claudeDraftRows(screen) === expected.box;
-  if (expected?.over) return draft && claudeDraftRows(screen) === expected.over + expected.pasted;
+  if (expected?.over) {
+    return draft && (claudeSendAnywayMatches(screen, expected.over, expected.pasted)
+      || (trimmedPasted !== undefined && claudeSendAnywayMatches(screen, expected.over, trimmedPasted)));
+  }
   if (!draft) return !expected || (claudeInputBoxContent(screen) ?? "❯") === "❯";
   if (!expected) return false;
-  return claudeRestoredDraft(screen, colors, expected.pasted, true) !== null;
+  return claudeRestoredDraft(screen, colors, expected.pasted, true) !== null
+    || (trimmedPasted !== undefined && claudeRestoredDraft(screen, colors, trimmedPasted, true) !== null)
+    || claudeFoldedPasteMatches(screen, expected.pasted);
 }
 
 /** The chat's own last message, which Claude put back folded into one paste placeholder, by Claude's own records (#3563). */

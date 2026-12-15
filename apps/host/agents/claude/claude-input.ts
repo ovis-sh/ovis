@@ -116,8 +116,8 @@ function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width
   let end = plain.length - 1;
   while (end >= 0 && !rule(plain[end]!)) end--;
   if (end < 0) return null;
-  const width = plain[end]!.trim().length;
-  const boxRule = (line: string): boolean => rule(line) && !/^\s/.test(line) && line.trim().length >= width;
+  const width = displayWidth(plain[end]!.trim());
+  const boxRule = (line: string): boolean => rule(line) && !/^\s/.test(line) && displayWidth(line.trim()) >= width;
   let start = end - 1;
   while (start >= 0 && !boxRule(plain[start]!)) start--;
   if (start < 0) return "clipped";
@@ -235,6 +235,56 @@ export function claudeDraftRows(live: string): string | null {
 /** Claude Code's placeholder for a paste or an image it folded, whole: `[Pasted text #1 +12 lines]`, `[Pasted text #1]`, `[Image #1]`, `[...Truncated text #1 +40 lines...]`. */
 const FOLDED_WHOLE = /\[(?:Pastedtext#\d+(?:\+\d+lines?)?|Image#\d+)\]|\[\.\.\.Truncatedtext#\d+(?:\+\d+lines?)?\.\.\.\]/;
 const FOLDED_START = /\[(?:Pastedtext#\d+|Image#\d+|(?:\.\.\.)?Truncatedtext#\d+)/;
+const FOLDED_PASTE_ONLY = /^\[(?:Pastedtext#\d+(?:\+(\d+)lines?)?|\.\.\.Truncatedtext#\d+\+(\d+)lines?\.\.\.)\]$/;
+const FOLDED_SINGLE_LINE_MIN = 800;
+
+/** Whether the live box holds only a single folded text placeholder consistent with `pasted`. */
+export function claudeFoldedPasteMatches(live: string, pasted: string): boolean {
+  const box = claudeInputBox(live);
+  if (box === null || box === "clipped" || !box.plain[0]?.startsWith("❯")) return false;
+  const compact = [withoutIdePill(box.plain[0]!.slice(1)), ...box.plain.slice(1)].join("").replace(/[\s\u00a0]+/g, "");
+  const match = FOLDED_PASTE_ONLY.exec(compact);
+  if (match === null) return false;
+  const normalized = pasted.replace(/\r\n?/g, "\n");
+  const extraLines = normalized.split("\n").length - 1;
+  const shownLines = match[1] ?? match[2];
+  if (shownLines !== undefined) return extraLines > 0 && Number(shownLines) === extraLines;
+  return extraLines === 0 && normalized.length >= FOLDED_SINGLE_LINE_MIN;
+}
+
+/**
+ * Whether `live` holds `over + pasted` after Claude echoes a Send anyway paste, allowing terminal
+ * display wraps (with optional 2-space continuation indent) while still rejecting edits or extra
+ * spaces/newlines on short rows.
+ */
+export function claudeSendAnywayMatches(live: string, over: string, pasted: string): boolean {
+  const box = claudeInputBox(live);
+  if (box === null || box === "clipped") return false;
+  const rawRows = box.raw.map(boxRowText);
+  if (rawRows.join("\n") === over + pasted) return true;
+  const text = (over + pasted).replace(/\u00a0/g, " ");
+  const rows = rawRows.map((row) => row.replace(/\u00a0/g, " "));
+  let at = new Set([0]);
+  rows.forEach((rawRow, index) => {
+    const next = new Set<number>();
+    const candidates = index > 0 && rawRow.startsWith("  ") ? [rawRow, rawRow.slice(2)] : [rawRow];
+    const prevWidth = index > 0 ? displayWidth(box.plain[index - 1]!) : 0;
+    for (const row of candidates) {
+      const firstWord = row.match(/^\S+/)?.[0] ?? "";
+      const wordWrap = index > 0 && row.length > 0 && (prevWidth >= box.width - 1 || (firstWord.length > 0 && prevWidth + 1 + displayWidth(firstWord) > box.width));
+      const charWrap = index > 0 && row.length > 0 && prevWidth >= box.width - 1;
+      for (const from of at) {
+        const starts = index === 0 ? [from]
+          : text[from] === "\n" ? [from + 1]
+            : text[from] === " " ? (wordWrap ? [from, from + 1] : [])
+              : charWrap ? [from] : [];
+        for (const start of starts) if (text.startsWith(row, start)) next.add(start + row.length);
+      }
+    }
+    at = next;
+  });
+  return at.has(text.length);
+}
 
 /**
  * Claude wraps its box at the pane's width, also inside a placeholder, between words or inside one, any number of
@@ -300,11 +350,14 @@ export function claudeRestoredDraft(live: string, colors: string | null, sent: s
   let at = new Set([0]);
   rows.forEach((row, index) => {
     const next = new Set<number>();
-    // A short row followed by another row can be an edit. At a write only the right edge permits a soft wrap.
-    const wrap = index > 0 && row.length > 0 && (!forWrite || displayWidth(box.plain[index - 1]!) >= box.width - 1);
+    // A short row followed by another row can be an edit. At a write only a wrap forced by the right edge permits a soft wrap.
+    const prevWidth = index > 0 ? displayWidth(box.plain[index - 1]!) : 0;
+    const firstWord = row.match(/^\S+/)?.[0] ?? "";
+    const charWrap = index > 0 && row.length > 0 && (!forWrite || prevWidth >= box.width - 1);
+    const wordWrap = charWrap || (index > 0 && row.length > 0 && firstWord.length > 0 && prevWidth + 1 + displayWidth(firstWord) > box.width);
     for (const from of at) {
       const starts = index === 0 ? [from] : text[from] === "\n" ? [from + 1]
-        : !wrap ? [] : text[from] === " " ? [from, from + 1] : [from];
+        : text[from] === " " ? (wordWrap ? [from, from + 1] : []) : charWrap ? [from] : [];
       for (const start of starts) if (text.startsWith(row, start)) next.add(start + row.length);
     }
     at = next;
@@ -338,9 +391,9 @@ export function claudeBoxRows(screen: string): number | null {
   let end = plain.length - 1;
   while (end >= 0 && !rule(plain[end]!)) end--;
   if (end < 0) return null;
-  const width = plain[end]!.trim().length;
+  const width = displayWidth(plain[end]!.trim());
   let start = end - 1;
-  while (start >= 0 && !(rule(plain[start]!) && !/^\s/.test(plain[start]!) && plain[start]!.trim().length >= width)) start--;
+  while (start >= 0 && !(rule(plain[start]!) && !/^\s/.test(plain[start]!) && displayWidth(plain[start]!.trim()) >= width)) start--;
   return start < 0 ? null : plain.length - start;
 }
 
