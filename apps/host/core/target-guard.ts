@@ -344,7 +344,7 @@ export function withFinalConfirm(writer: Writer, confirm?: () => Promise<boolean
       ...writer,
       targetGuard: {
         ...base,
-        confirm: async () => await base.confirm!() && await confirm(),
+        confirm: async () => await confirm() && await base.confirm!() && await confirm(),
       },
     },
   };
