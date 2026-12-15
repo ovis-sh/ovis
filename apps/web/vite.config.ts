@@ -58,7 +58,9 @@ function legacyCssLayer(): Plugin {
       const match = /(?:^|\/)apps\/web\/src\/(.+\.css)$/.exec(normalized);
       if (!match) return null;
       const rel = match[1]!;
-      if (rel === "tailwind.css" || rel.startsWith("fonts/") || rel === "components/PaneTerminal.css") return null;
+      if (rel === "tailwind.css" || rel.startsWith("fonts/") || rel === "components/PaneTerminal.css"
+        || rel === "fork/styles.css" || rel === "fork/component-overrides.css"
+        || rel === "fork/chat/chat.css" || rel === "fork/chat/composer.css") return null;
       return { code: `@layer legacy {\n${code}\n}\n`, map: null };
     },
   };

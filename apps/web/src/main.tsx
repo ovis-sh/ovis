@@ -32,7 +32,7 @@ import "./lib/viewport.ts";
 import { watchSheetExits } from "./lib/sheets.ts";
 import { startFoldRail } from "./lib/foldRail.ts";
 import { bootAssistantCall } from "./fork/assistant/callPage.ts";
-// Import these separately so Vite can put each one in the legacy CSS layer.
+// Import fork override sheets separately after all components; vite.config.ts leaves them unlayered so they override Tailwind utilities.
 import "./fork/chat/chat.css";
 import "./fork/chat/composer.css";
 import "./fork/component-overrides.css";
