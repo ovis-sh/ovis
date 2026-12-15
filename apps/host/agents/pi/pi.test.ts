@@ -10,6 +10,7 @@ import {
   piUnwrittenHeaderId, unwrittenSession, windowsPanePiProcesses,
 } from "./pi.ts";
 import { piAskActivity } from "./pi-ask-bridge.ts";
+import { resolvePiRuns } from "./pi-subagents.ts";
 import * as herdr from "../../herdr/client.ts";
 import { lockWindowsOwnerOnlyAcl } from "../../platform/windows-private-acl.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
@@ -1091,5 +1092,34 @@ it("lets keys reach a pane with nothing in front when herdr cannot say so again,
     mock.restore();
     if (before === undefined) delete process.env["PI_CODING_AGENT_DIR"]; else process.env["PI_CODING_AGENT_DIR"] = before;
     rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+it("names the subagent runs' owner from the same pi lookup as the transcript it found", async () => {
+  const profile = join(root, "runs-owner-profile");
+  const sessions = join(profile, "sessions", "--runs-project--");
+  mkdirSync(sessions, { recursive: true });
+  const written = join(sessions, "2026-12-15T00-38-21-094Z_01a271fc-78a5-7355-89c4-74ca6503684f.jsonl");
+  writeFileSync(written, "{\"type\":\"session\"}\n");
+  mkdirSync(join(profile, "herdr-web-ui-ask"), { mode: 0o700 });
+  const piPid = 25424;
+  const server = serveTestPiBridge(join(profile, "herdr-web-ui-ask", `${piPid}.sock`), piPid,
+    () => Response.json({ version: 1, pid: piPid, sessionFile: written, flows: [], openCalls: [] }), "win32");
+  const node = "C:\\Users\\u\\fnm\\node.exe";
+  const rows: ProcessRow[] = [
+    { pid: 21832, parent: 21284, path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", commandLine: "powershell.exe -NoExit", started: 100 },
+    { pid: 25128, parent: 21832, path: "C:\\Users\\u\\herdr-core.exe", commandLine: "herdr-core.exe __resume resume.json", started: 110 },
+    { pid: piPid, parent: 25128, path: node, commandLine: `"${node}" "C:\\Users\\u\\fnm\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\bundle\\cli.js"`, started: 130 },
+  ];
+  // herdr names the wrapper in front: only the Windows lookup finds pi below it
+  spyOn(herdr, "paneProcessInfo").mockResolvedValue({ shell_pid: 21832, foreground_processes: [{ pid: 25128, argv: ["C:\\Users\\u\\herdr-core.exe", "__resume", "resume.json"] }] } as never);
+  try {
+    expect(await resolvePiRuns({ pane_id: "runs-pane" } as never, {
+      agent: { agent: "pi", agent_status: "idle" } as never, platform: "win32", processTable: async () => rows,
+      environOf: () => [`PI_CODING_AGENT_DIR=${profile}`], home: root,
+    })).toMatchObject({ path: written, owner: String(piPid) });
+  } finally {
+    mock.restore();
+    await server.stop(true);
   }
 });

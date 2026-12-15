@@ -47,7 +47,7 @@ export const PI_NPM_ENTRY = /(^|[\\/])node_modules[\\/]@earendil-works[\\/]pi-co
 
 type PiProcess = { pid?: number; name?: string; argv?: readonly string[] | null; cwd?: string | null };
 type PiProcessInfoLike = { shell_pid?: number | null; foreground_processes?: readonly PiProcess[] };
-type PiTranscriptOptions = {
+export type PiTranscriptOptions = {
   agent?: Awaited<ReturnType<typeof agentGet>> | null;
   processInfo?: PiProcessInfoLike | null | undefined;
   processes?: readonly PiProcess[];
@@ -61,6 +61,8 @@ type PiTranscriptOptions = {
   onForegroundPi?: (() => void) | undefined;
   /** A file-only legacy bridge cannot identify the branch for Chat. */
   requireBranch?: boolean;
+  /** The pane's pi processes this lookup went by, for a caller that names one of them alongside its answer. */
+  onResolved?: ((pis: readonly { pid: number; cwd?: string | null }[]) => void) | undefined;
   home?: string;
   platform?: NodeJS.Platform;
   processTable?: (fresh?: boolean) => Promise<readonly ProcessRow[] | null>;
@@ -681,6 +683,7 @@ export async function piTranscriptPath(
     : await panePidsAndPis(info, options, false, syntheticList);
   if (absent && resolved.pis === null) return null;
   const piProcesses: VerifiedPiProcess[] = resolved.pis ?? [];
+  options.onResolved?.(piProcesses);
   const platform = options.platform ?? process.platform;
   if (piProcesses.length > 0) options.onForegroundPi?.();
   // the pis just resolved, not the pane snapshot they were resolved from
