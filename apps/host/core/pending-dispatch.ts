@@ -392,7 +392,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       let enterMark = pending.mark(paneId);
       let beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
       let copilotWorking: boolean | undefined;
-      if (native && agent === "copilot") {
+      if (native && agent === "copilot" && (context.working || beforeEnter.working)) {
         let prompt = copilotAfterPaste(beforeEnter.screen);
         for (let attempt = 0; prompt === "waiting" && attempt < 6 && !cardWaiting(paneId); attempt++) {
           await Bun.sleep(50);

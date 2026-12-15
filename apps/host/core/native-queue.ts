@@ -1,4 +1,5 @@
 import { inputRowState, screenFromAnsi } from "../../../packages/protocol/input-row.ts";
+import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { checkQueueEditor, type QueueAgent } from "../../../packages/protocol/submit.ts";
 import { openCodeFlagVersion, openCodeInstalledVersion } from "../agents/opencode/opencode-service.ts";
 import { opencodeSessionOnScreen } from "../agents/opencode/opencode.ts";
@@ -33,7 +34,12 @@ export function copilotAfterPaste(screen: string): "idle" | "working" | "waiting
   return text && /\bctrl\+(?:enter|q) enqueue\b/iu.test(footer) ? "working" : null;
 }
 
-export function queueEditorWorking(agent: string | null, screen: string): boolean {
+export function queuePane(pane: HerdrPane, agent: string | null, screen: string): HerdrPane {
+  if (pane.agent_status !== "idle" && pane.agent_status !== "done") return pane;
+  return queueEditorWorking(agent, screen) ? { ...pane, agent_status: "working" } : pane;
+}
+
+function queueEditorWorking(agent: string | null, screen: string): boolean {
   if (!checkQueueEditor(agent)) return false;
   const rows = screen.trimEnd().split(/\r?\n/u);
   if (agent === "copilot") return COPILOT_BUSY.test(rows.at(-1) ?? "");

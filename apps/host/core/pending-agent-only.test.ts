@@ -164,9 +164,9 @@ it("sends no shortcut when Copilot did not show taking the paste", async () => {
   expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pasted_not_sent" });
 });
 
-it("uses plain Enter when Copilot is back at its interactive prompt", async () => {
+it.each(["interactive", "plain"])("uses plain Enter when Copilot is idle (%s prompt)", async mode => {
   const d = delivery({ pid: 41001, name: "copilot" }, "idle", undefined, "copilot");
-  d.screen(readFileSync(join(import.meta.dir, "../fixtures/copilot-1.0.109-composer.txt"), "utf8"));
+  d.screen(mode === "plain" ? "fixture ready" : readFileSync(join(import.meta.dir, "../fixtures/copilot-1.0.109-composer.txt"), "utf8"));
   await d.submit(1, "queue", "follow up", { queue_agent: "copilot" });
   expect(d.writes).toEqual([nativePaste, "Enter"]);
 });
