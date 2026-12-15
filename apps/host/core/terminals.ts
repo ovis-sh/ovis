@@ -9,7 +9,7 @@ import { OUTPUT_HARD_BYTES, OUTPUT_HIGH_BYTES, OUTPUT_LOW_BYTES, OUTPUT_STALL_MS
 import { OutputZstd } from "../terminal/output-zstd.ts";
 import { offersZstd, TERMINAL_ZSTD_MIN_BYTES } from "../../../packages/protocol/terminal-zstd.ts";
 import { backlog, broadcastMessage, type Client, connectionOf, send } from "./connections.ts";
-import { ATTACH_HELD_MESSAGE, ATTACH_READ_RACE_RE, ATTACH_RETRY_MAX_MS, ATTACH_RETRY_MS, createSpawnAttachment, type MirrorAttachment, type PaneAttachment, type PtyAttachment } from "./terminal-process.ts";
+import { ATTACH_HELD_MESSAGE, ATTACH_READ_RACE_RE, ATTACH_RETRY_MAX_MS, ATTACH_RETRY_MS, createSpawnAttachment, hasOpenMirrorViewer, type MirrorAttachment, type PaneAttachment, type PtyAttachment } from "./terminal-process.ts";
 import { WindowsControl } from "../terminal/windows-control.ts";
 import { inputLedger, type Read, typingOf } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
@@ -167,15 +167,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     if (attachments.get(paneId) !== attachment || reconciling.get(attachment) !== pass) return;
     if (attachment.kind === "mirror") {
       const stream = attachment.fit?.lease?.session;
-      const recipients = attachment.fit?.lease?.granted ? attachment.fit.passiveMirrors : attachment.clients;
-      let hasMirrorViewer = false;
-      for (const client of recipients) {
-        if (!connectionOf(client).closing && client.readyState === WebSocket.OPEN) {
-          hasMirrorViewer = true;
-          break;
-        }
-      }
-      if (paused || !hasMirrorViewer) attachment.process.pause();
+      if (paused || !hasOpenMirrorViewer(attachment)) attachment.process.pause();
       else attachment.process.resume();
       if (paused) stream?.pause();
       else stream?.resume();
