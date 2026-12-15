@@ -897,6 +897,8 @@ it("refuses malformed, oversized, or symlinked Windows pi bridge endpoint files"
       JSON.stringify({ version: 1, pid: 999, port: 70000, token }),
       JSON.stringify({ version: 1, pid: 999, port: 1234, token: "short" }),
       JSON.stringify({ version: 1, pid: 999, port: 1234, token: "z".repeat(64) }),
+      // another pid's record under this pid's name
+      JSON.stringify({ version: 1, pid: 998, port: 1234, token }),
       " ".repeat(5000),
     ]) {
       writeFileSync(file, bad);

@@ -107,7 +107,8 @@ function piProcessPaths(environ: readonly string[], home: string, cwd: string) {
 
 const WINDOWS_ENDPOINT_MAX_BYTES = 4096;
 
-function parseWindowsBridgeEndpoint(text: string): PiBridgeWindowsEndpoint | null {
+/** The endpoint record in `<pid>.sock`, or null: malformed, or another pid's record under this one's name. */
+function parseWindowsBridgeEndpoint(text: string, socket: string): PiBridgeWindowsEndpoint | null {
   let value: unknown;
   try { value = JSON.parse(text); } catch { return null; }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
@@ -117,7 +118,7 @@ function parseWindowsBridgeEndpoint(text: string): PiBridgeWindowsEndpoint | nul
   const port = record["port"];
   const token = record["token"];
   if (version !== PI_ASK_BRIDGE_VERSION) return null;
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return null;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0 || basename(socket) !== `${pid}.sock`) return null;
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535) return null;
   if (typeof token !== "string" || !/^[0-9a-f]{64}$/i.test(token)) return null;
   return { version: PI_ASK_BRIDGE_VERSION, pid, port, token };
@@ -127,7 +128,7 @@ function readWindowsBridgeEndpoint(socket: string, checkShare: boolean): PiBridg
   if (checkShare && otherHostsShare(socket, [userHome(), piAgentDir()])) return null;
   if (process.platform === "win32") {
     const bytes = readWindowsOwnerOnlyFile(socket, WINDOWS_ENDPOINT_MAX_BYTES);
-    return bytes === null ? null : parseWindowsBridgeEndpoint(bytes.toString("utf8"));
+    return bytes === null ? null : parseWindowsBridgeEndpoint(bytes.toString("utf8"), socket);
   }
   let fd: number | undefined;
   try {
@@ -146,7 +147,7 @@ function readWindowsBridgeEndpoint(socket: string, checkShare: boolean): PiBridg
       offset += read;
     }
     if (offset !== opened.size) return null;
-    return parseWindowsBridgeEndpoint(buffer.subarray(0, offset).toString("utf8"));
+    return parseWindowsBridgeEndpoint(buffer.subarray(0, offset).toString("utf8"), socket);
   } catch {
     return null;
   } finally {
@@ -160,7 +161,7 @@ async function readWindowsBridgeEndpointAsync(socket: string, checkShare: boolea
   if (checkShare && otherHostsShare(socket, [userHome(), piAgentDir()])) return null;
   if (process.platform === "win32") {
     const bytes = readWindowsOwnerOnlyFile(socket, WINDOWS_ENDPOINT_MAX_BYTES);
-    return bytes === null ? null : parseWindowsBridgeEndpoint(bytes.toString("utf8"));
+    return bytes === null ? null : parseWindowsBridgeEndpoint(bytes.toString("utf8"), socket);
   }
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
@@ -178,7 +179,7 @@ async function readWindowsBridgeEndpointAsync(socket: string, checkShare: boolea
       offset += bytesRead;
     }
     if (offset !== opened.size) return null;
-    return parseWindowsBridgeEndpoint(buffer.subarray(0, offset).toString("utf8"));
+    return parseWindowsBridgeEndpoint(buffer.subarray(0, offset).toString("utf8"), socket);
   } catch {
     return null;
   } finally {
