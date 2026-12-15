@@ -162,7 +162,8 @@ export function isCurrent(usage: ShownUsage): boolean {
  * sign-in apart from the one read here (Cursor's app, Copilot's editor), and a hub's account signs
  * in in the hub.
  */
-export function canSignInAgain(usage: ProviderUsage): boolean {
+export function canSignInAgain(usage: ShownUsage): boolean {
+  if (usage.problemFromHub) return false;
   return usage.problem === "expired" && (usage.id === "claude" || usage.id === "codex") && !isHubAccount(usage);
 }
 
@@ -256,11 +257,14 @@ export type ShownUsage = ProviderUsage & {
   readonly mergedSources?: "local+hub";
   /** True when this PC's own sign-in expired while the merged hub row still supplied current limits. */
   readonly localExpiredFallback?: true;
+  /** True when a merged row carries a hub credential's problem while its stable key is the local sign-in's. */
+  readonly problemFromHub?: true;
 };
 
 function usageHealthTier(usage: ShownUsage): number {
   const numbers = hasNumbers(usage);
-  if (usage.problem === null && numbers) return 3;
+  if (usage.problem === null && numbers) return 4;
+  if (isCurrent(usage) && numbers) return 3;
   if (usage.problem === null) return 2;
   return numbers ? 1 : 0;
 }
@@ -275,9 +279,10 @@ function usageCheckedAtMs(usage: ShownUsage): number {
 function isBetterReading(candidate: ShownUsage, current: ShownUsage): boolean {
   const tierDiff = usageHealthTier(candidate) - usageHealthTier(current);
   if (tierDiff !== 0) return tierDiff > 0;
-  const timeDiff = usageCheckedAtMs(candidate) - usageCheckedAtMs(current);
-  if (timeDiff !== 0) return timeDiff > 0;
-  // On ties, prefer this PC's own reading over a hub reading.
+  const candidateAt = usageCheckedAtMs(candidate);
+  const currentAt = usageCheckedAtMs(current);
+  if (candidateAt !== currentAt) return candidateAt > currentAt;
+  // On ties (including equal missing timestamps), prefer this PC's own reading over a hub reading.
   return !isHubAccount(candidate) && isHubAccount(current);
 }
 
@@ -319,6 +324,7 @@ export function mergeDuplicateUsage(providers: readonly ShownUsage[]): ShownUsag
     const stableKey = localEntries[0]?.key ?? entries[0]!.key;
     const localExpired = localEntries.some((entry) => entry.problem === "expired");
     const localExpiredFallback = hasBoth && localExpired && isHubAccount(winner) && winner.problem === null && hasNumbers(winner);
+    const problemFromHub = hasBoth && isHubAccount(winner) && winner.problem !== null && !localExpired;
     const plan = winner.plan ?? entries.find((entry) => entry.plan !== null)?.plan ?? null;
     const account = winner.account ?? entries.find((entry) => entry.account !== null)?.account ?? null;
     const resets = winner.resets ?? entries.find((entry) => entry.resets !== undefined)?.resets;
@@ -332,6 +338,7 @@ export function mergeDuplicateUsage(providers: readonly ShownUsage[]): ShownUsag
       ...(credits !== undefined ? { credits } : {}),
       ...(hasBoth ? { mergedSources: "local+hub" as const } : {}),
       ...(localExpiredFallback ? { localExpiredFallback: true as const } : {}),
+      ...(problemFromHub ? { problemFromHub: true as const } : {}),
     };
   });
 }

@@ -489,5 +489,49 @@ describe("usage meters", () => {
     const [single] = mergeDuplicateUsage([hubCodex]);
     expect(single?.key).toBe("codex:cliproxy:codex-me.json");
     expect(single?.mergedSources).toBeUndefined();
+
+    // A current recorded local reading ranks ahead of a failed hub reading with retained numbers
+    const recordedLocal: ProviderUsage = {
+      id: "claude", key: "claude:acct-2", account: "me@example.com", plan: "max",
+      windows: [window(42, "session")], problem: "expired", checked_at: new Date(NOW - 120_000).toISOString(),
+      recorded: { by: "omp", stale: false, signed_in: true }, same_account: "tag-claude-2",
+    };
+    const expiredHubWithRetained: ProviderUsage = {
+      id: "claude", key: "claude:cliproxy:claude-me.json", account: "me@example.com", plan: "max",
+      windows: [window(10, "session")], problem: "expired", checked_at: new Date(NOW - 60_000).toISOString(),
+      same_account: "tag-claude-2",
+    };
+    const [recordedWin] = mergeDuplicateUsage([expiredHubWithRetained, recordedLocal]);
+    expect(recordedWin).toMatchObject({ windows: [window(42, "session")], recorded: { by: "omp", stale: false, signed_in: true } });
+    expect(isCurrent(recordedWin!)).toBe(true);
+
+    // Equal missing timestamps (-Infinity) still tie-break in favor of the local row so local renewal stays available
+    const neverReadHubFailed: ProviderUsage = {
+      id: "codex", key: "codex:cliproxy:codex-never.json", account: "me@example.com", plan: "pro",
+      windows: [], problem: "failed", checked_at: null, same_account: "tag-codex-1",
+    };
+    const neverReadLocalExpired: ProviderUsage = {
+      id: "codex", key: "codex:user-1__ws-1", account: "me@example.com", plan: "pro",
+      windows: [], problem: "expired", checked_at: null, same_account: "tag-codex-1",
+    };
+    const [tieBroken] = mergeDuplicateUsage([neverReadHubFailed, neverReadLocalExpired]);
+    expect(tieBroken?.problem).toBe("expired");
+    expect(canSignInAgain(tieBroken!)).toBe(true);
+
+    // A hub expiration winning over a non-expired local failure must not offer local renewal using the local key
+    const failedLocalNoNumbers: ProviderUsage = {
+      id: "codex", key: "codex:user-1__ws-1", account: "me@example.com", plan: "pro",
+      windows: [], problem: "failed", checked_at: null, same_account: "tag-codex-1",
+    };
+    const expiredHubNumbers: ProviderUsage = {
+      id: "codex", key: "codex:cliproxy:codex-me.json", account: "me@example.com", plan: "pro",
+      windows: [window(15, "week")], problem: "expired", checked_at: new Date(NOW).toISOString(),
+      same_account: "tag-codex-1",
+    };
+    const [hubExpiredWin] = mergeDuplicateUsage([failedLocalNoNumbers, expiredHubNumbers]);
+    expect(hubExpiredWin?.key).toBe("codex:user-1__ws-1");
+    expect(hubExpiredWin?.problem).toBe("expired");
+    expect(hubExpiredWin?.problemFromHub).toBe(true);
+    expect(canSignInAgain(hubExpiredWin!)).toBe(false);
   });
 });
