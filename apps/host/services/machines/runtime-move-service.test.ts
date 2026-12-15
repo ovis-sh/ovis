@@ -202,7 +202,7 @@ it("counts OmO's exit as typed once it is in the box, though its Enter fails", a
   const refused = new HerdrError("cancelled", "the guard refused");
   // the paste went through, Enter was refused: the exit sits in the box, so no "nothing was typed" answer
   const afterPaste = herdrSource(() => false, async () => true, inline, undefined, omo, async (_pane, _text, _guard, pasted) => { pasted?.(); throw refused; });
-  expect(await afterPaste.sendExit("p1", "omo", "s-omo", "/quit").then((answer) => `answered ${answer}`, (error: Error) => error.message)).toContain("typed, its Enter not pressed");
+  expect(await afterPaste.sendExit("p1", "omo", "s-omo", "/quit").then((answer) => `answered ${answer}`, (error: Error) => error.message)).toContain("typed, but Enter was not confirmed");
   // refused before anything was pasted: nothing was typed
   const beforePaste = herdrSource(() => false, async () => true, inline, undefined, omo, async () => { throw refused; });
   expect(await beforePaste.sendExit("p1", "omo", "s-omo", "/quit")).toBe("agent_busy");
@@ -353,4 +353,11 @@ it("does not send /exit if Agy starts a task while waiting for write admission",
     const source = herdrSource(() => false, async () => true, inline, undefined, async () => ({ agent: "agy", agent_status: busy ? "working" : "idle" }));
     expect([await source.sendExit("p", "agy", null, "/exit"), sent]).toEqual(["agent_busy", []]);
   } finally { prompt.mockRestore(); }
+});
+
+it("keeps the owner of a ready pane while a different pane holds up the move", () => {
+  const snapshot = plan([{ pane_id: "p", cwd: "/w", name: null, verdict: { kind: "fresh", agent: "omo" } }, shown.panes[0]!]);
+  const original = new Map([["p", "pending:one"]]);
+  expect(sameShape(snapshot, snapshot, original, original)).toBe(true);
+  expect(sameShape(snapshot, snapshot, original, new Map([["p", "pending:two"]]))).toBe(false);
 });

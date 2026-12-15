@@ -312,6 +312,14 @@ describe("Agy's input box, as the move reads it", () => {
     expect(promptBoxEmpty("● answer\n  more output\n", ">")).toBeNull();
   });
 
+  it("requires Agy's resting footer even when its input line is blank", () => {
+    const idle = screen(">");
+    for (const row of ["esc to cancel", "? for shortcuts · 1 task(s) · /tasks", "Confirm action", ""]) {
+      expect(promptBoxEmpty(idle.replace(/\? for shortcuts.*/, row), ">")).toBeNull();
+    }
+    expect(promptBoxEmpty(idle + "esc to cancel   auto · Gemini 4 Neon · high", ">")).toBeNull();
+  });
+
   it("takes a fresh Agy's grey hint for an empty box, and typed text for a draft", () => {
     const hint = screen("> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)");
     expect(promptBoxEmpty(hint, ">")).toBe(false);

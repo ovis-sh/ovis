@@ -28,7 +28,8 @@ it.skipIf(process.platform === "win32")("confirms the Agy conversation locked by
     try {
       expect((await child.stdout.getReader().read()).done).toBeFalse();
       expect(await resumedAgentPid("agy", paneId, other, socket)).toBeNull();
-      expect(await resumedAgentPid("agy", paneId, wanted, socket)).toBe(child.pid);
+      expect(await resumedAgentPid("agy", paneId, wanted, socket, realpathSync(dir))).toBe(child.pid);
+      expect(await resumedAgentPid("agy", paneId, wanted, socket, join(dir, "other-store"))).toBeNull();
       expect(await resumedAgentPid("agy", paneId, wanted)).toBeNull();
     } finally {
       info.mockRestore();
@@ -63,7 +64,8 @@ it("confirms only a single live OmO holder for the destination pane, even with a
       expect(await resumedAgentPid("omo", paneId, other, socket)).toBeNull();
       hold(wanted, started);
       expect(await resumedAgentPid("omo", paneId, other, socket)).toBeNull();
-      expect(await resumedAgentPid("omo", paneId, wanted, socket)).toBe(pid);
+      expect(await resumedAgentPid("omo", paneId, wanted, socket, dir)).toBe(pid);
+      expect(await resumedAgentPid("omo", paneId, wanted, socket, join(dir, "other-store"))).toBeNull();
       expectedSocket = undefined;
       expect(await resumedAgentPid("omo", paneId, wanted)).toBe(pid);
       expectedSocket = socket;
