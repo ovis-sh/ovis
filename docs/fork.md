@@ -21,6 +21,14 @@ This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ov
 
 `8fc9780fe` replaces the fork's desktop-only lone-pane header rule with upstream's More menu on both phone and desktop. `414c3b6e5` replaces the old minimap layout styles. The fork's shared card appearance and global tooltips stay.
 
+### Self-audit
+
+- Reviewed all 20 conflict resolutions and the dropped-line candidates in the merge report. Helper title sizing moved to row utilities, hidden rows use the upstream title and layout helpers, and the office dock retains its transparent rows. Removed the unused menu footer. Bun resolved `prosemirror-view` to `1.44.4` when regenerating the lockfile.
+- New on the merge: `359af3f83` completes the native IME fixture, `37be4ccaf` restores the fork pull request dialog build after upstream removed its stylesheet, and `c3635f4eb` keeps the palette test checking the same mark and badge after the portal move. `2c9a32fa4` fixes the new dialog regression fixture's types.
+- The fork grouped-tabs browser check caught the missing fork styles. `0c370955b` loads the individual sheets at the client entry point so Vite's layer pass does not nest their imports. `32ac5ac47` sends the phone pointer release to the held tab after the Base UI sheet hides it from role queries. The browser check still asserts the visible count order and phone selection; no check was removed or weakened. The short Chromium scratch path stayed inside this run's temporary directory.
+- All five quick checks passed, as did 779 scoped tests, 54 browser-runner tests and the nine scoped browser scripts after the grouped-tabs rerun.
+- `git diff --check 414c3b6e5 HEAD` found no added whitespace errors. Compared with the fork parent, Git shows one blank line at EOF already in upstream's prompt test. No debug code or scratch files were added to the branch.
+
 ## Upstream sync to 4f18b019a
 
 | Conflict | Resolution |
