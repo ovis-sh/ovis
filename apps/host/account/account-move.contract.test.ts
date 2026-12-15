@@ -501,12 +501,12 @@ test.skipIf(process.platform !== "win32")("a Windows read handle delays the bind
 });
 
 test("account move clamps Retry-After seconds and HTTP dates to SERVICE_RETRY_MAX_MS (#5688)", async () => {
-  const captureRetryDelay = async (status: 429 | 503, retryAfter: string): Promise<number> => {
+  const captureRetryDelay = async (status: 429 | 503, retryAfter: () => string): Promise<number> => {
     const f = await fixture();
     await f.ready();
     f.faults.pass = () => Response.json(
       { error: { code: "rate_limited", message: "Try again later" } },
-      { status, headers: { "retry-after": retryAfter } },
+      { status, headers: { "retry-after": retryAfter() } },
     );
     try {
       using scheduled = spyOn(globalThis, "setTimeout");
@@ -523,10 +523,10 @@ test("account move clamps Retry-After seconds and HTTP dates to SERVICE_RETRY_MA
     }
   };
 
-  expect(await captureRetryDelay(429, "999999999")).toBe(SERVICE_RETRY_MAX_MS);
-  expect(await captureRetryDelay(503, "Fri, 31 Dec 9999 23:59:59 GMT")).toBe(SERVICE_RETRY_MAX_MS);
-  expect(await captureRetryDelay(503, "12")).toBe(12_000);
-  const nearDate = new Date(Date.now() + 15_000).toUTCString();
+  expect(await captureRetryDelay(429, () => "999999999")).toBe(SERVICE_RETRY_MAX_MS);
+  expect(await captureRetryDelay(503, () => "Fri, 31 Dec 9999 23:59:59 GMT")).toBe(SERVICE_RETRY_MAX_MS);
+  expect(await captureRetryDelay(503, () => "12")).toBe(12_000);
+  const nearDate = () => new Date(Date.now() + 15_000).toUTCString();
   const nearDelay = await captureRetryDelay(429, nearDate);
   expect(nearDelay).toBeGreaterThanOrEqual(13_000);
   expect(nearDelay).toBeLessThanOrEqual(16_000);
