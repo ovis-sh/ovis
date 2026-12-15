@@ -124,7 +124,11 @@ describe("file threads", () => {
     expect(part!.bytes!.length).toBe(10);
     expect(await fileTask({ op: "open", path: big, get: { range: `bytes=${300 * 1024}-`, ifRange: false } })).toMatchObject({ range: "unsatisfiable", bytes: null, fd: null });
     expect(await fileTask({ op: "open", path: big, get: null })).toMatchObject({ size: 300 * 1024, bytes: null, fd: null });
-    expect(await fileTask({ op: "open", path: big, get: whole })).toMatchObject({ size: 300 * 1024, range: null, bytes: null, fd: null, fast: true });
+    const fast = await fileTask({ op: "open", path: big, get: whole });
+    expect(fast).toMatchObject({ size: 300 * 1024, range: null, bytes: null, fast: process.platform === "linux" });
+    expect(typeof fast!.fd).toBe("number");
+    expect(fstatSync(fast!.fd!).size).toBe(300 * 1024);
+    closeSync(fast!.fd!);
     const stream = await fileTask({ op: "open", path: big, get: whole, fastDiskMs: -1 });
     expect(stream).toMatchObject({ range: null, bytes: null, fast: false });
     expect(fstatSync(stream!.fd!).size).toBe(300 * 1024);

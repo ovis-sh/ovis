@@ -1,4 +1,5 @@
 import { makeLineReader } from "../../../../packages/hc/line-reader.ts";
+import { scrubAbsolutePaths } from "../../platform/http.ts";
 import { type Admission, checkedHerdrSocket, type EventFrame, type HandOff, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "../channel.ts";
 
 /**
@@ -108,7 +109,7 @@ export function socketCall(socketPath: string, id: string, method: string, param
   const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;
   const onData = makeLineReader(limit, handleLine, (bytes) => invalid(`over the ${limit}-byte line limit`, bytes));
   const connectFailed = (err: Error) => finish(() =>
-    reject(new HerdrError("connect_failed", `cannot reach herdr at ${socketPath}: ${err.message}`)));
+    reject(new HerdrError("connect_failed", `cannot reach herdr: ${scrubAbsolutePaths(err.message)}`)));
   let writing = false;
   const writeRequest = async () => {
     if (writing || settled || socket === null || request !== null && written === request.length) return;
@@ -143,7 +144,7 @@ export function socketCall(socketPath: string, id: string, method: string, param
     } catch (error) {
       // A connected failure must not be mistaken for proof that no request was sent:
       // prompt answers treat connect_failed as permission to retry the same asking.
-      finish(() => reject(new HerdrError("socket_error", (error as Error)?.message ?? "herdr socket error")));
+      finish(() => reject(new HerdrError("socket_error", scrubAbsolutePaths((error as Error)?.message ?? "herdr socket error"))));
     } finally {
       writing = false;
     }
@@ -159,7 +160,7 @@ export function socketCall(socketPath: string, id: string, method: string, param
         void writeRequest();
       },
       error(_sock, err) {
-        finish(() => reject(new HerdrError("socket_error", err?.message ?? "herdr socket error")));
+        finish(() => reject(new HerdrError("socket_error", scrubAbsolutePaths(err?.message ?? "herdr socket error"))));
       },
       close() {
         finish(() => reject(new HerdrError("closed", `herdr closed the connection before answering ${method}`)));
@@ -244,7 +245,7 @@ export function socketSubscribe(socketPath: string, id: string, subscriptions: H
         onData(chunk);
       },
       error(_sock, err) {
-        if (!closed) handlers.onError?.(new HerdrError("socket_error", err?.message ?? "herdr socket error"));
+        if (!closed) handlers.onError?.(new HerdrError("socket_error", scrubAbsolutePaths(err?.message ?? "herdr socket error")));
       },
       close() {
         if (!closed) {
@@ -266,7 +267,7 @@ export function socketSubscribe(socketPath: string, id: string, subscriptions: H
       sock.write(`${JSON.stringify({ id, method: "events.subscribe", params: { subscriptions } })}\n`);
     })
     .catch((err: Error) => {
-      handlers.onError?.(new HerdrError("connect_failed", err.message));
+      handlers.onError?.(new HerdrError("connect_failed", scrubAbsolutePaths(err.message)));
       // a connect that never opened never closes either: report it as closed, or a
       // subscriber that retries on close (the status collector) waits forever after
       // one failed reconnect, e.g. while herdr restarts

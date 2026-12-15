@@ -819,16 +819,14 @@ describe("page files read through the descriptor that was validated", () => {
     }
   });
 
-  it.skipIf(windows)("draws a page that is itself a link, taking its files from the folder it leads to", async () => {
+  it.skipIf(windows)("refuses a page that is itself a symlink instead of following it", async () => {
     const { root, site } = layout();
     mkdirSync(join(root, "pages", "sub"), { recursive: true });
     writeFileSync(join(root, "pages", "real.html"), `<img id="pic" src="sub/f.png">`);
     writeFileSync(join(root, "pages", "sub", "f.png"), png("BESIDE-THE-TARGET"));
     const linked = join(site, "linked.html");
     symlinkSync(join(root, "pages", "real.html"), linked);
-    const response = await fileResponse(fileInfo(linked)!, false, true, null);
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain(`src="data:image/png;base64,${png("BESIDE-THE-TARGET").toString("base64")}"`);
+    expect(fileInfo(linked)).toBeNull();
   });
 
   it.skipIf(windows)("refuses a page opened through a folder that was a link only while it was opened", async () => {

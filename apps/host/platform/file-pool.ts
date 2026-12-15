@@ -1,11 +1,13 @@
 import { closeSync } from "node:fs";
 
 import { threadEntry } from "./entries.ts";
+import { closeWindowsHandle } from "./held-open.ts";
 
 /** The names shared with the worker; request and result shapes belong to the producers. */
 export type FileOpName =
   | "info" | "named" | "within" | "describe" | "walk" | "documents" | "agy-catalog" | "grok-history" | "record-tail"
-  | "agy-pending" | "hermes-pending" | "letta-output" | "claude-tasks" | "commands" | "render" | "open" | "text-read";
+  | "agy-pending" | "hermes-pending" | "letta-output" | "claude-tasks" | "commands" | "render" | "open" | "text-read"
+  | "stat-verified" | "open-verified";
 
 export type FileOperation<Name extends FileOpName, Fields extends object, Result> = {
   readonly request: { readonly op: Name } & Readonly<Fields>;
@@ -164,9 +166,10 @@ function runTask(task: PoolTask, signal?: AbortSignal, onRun?: () => void): Prom
   if (signal?.aborted) return Promise.reject(new FileBusyError("the request was cancelled"));
   // the thread names the descriptor it opens here at once, so one never answered (a thread that
   // failed or was ended mid-task) can still be closed (`abandon`)
-  if (task.op === "open" || task.op === "describe") task = { ...task, opened: openedCell() };
+  if (task.op === "open" || task.op === "open-verified" || task.op === "describe") task = { ...task, opened: openedCell() };
   return new Promise((done, fail) => {
-    const deadline = task.op === "commands" ? options.scanDeadlineMs : task.op === "render" || task.op === "walk" || task.op === "documents" || task.op === "claude-tasks" || task.op === "agy-catalog" || task.op === "grok-history" || task.op === "agy-pending" || task.op === "hermes-pending" || task.op === "letta-output" || task.op === "text-read" ? options.longDeadlineMs : options.deadlineMs;
+    const isLongOpen = task.op === "open-verified" && "render" in task && (task as { render?: boolean }).render === true;
+    const deadline = task.op === "commands" ? options.scanDeadlineMs : isLongOpen || task.op === "render" || task.op === "walk" || task.op === "documents" || task.op === "claude-tasks" || task.op === "agy-catalog" || task.op === "grok-history" || task.op === "agy-pending" || task.op === "hermes-pending" || task.op === "letta-output" || task.op === "text-read" ? options.longDeadlineMs : options.deadlineMs;
     const pending: Pending = { task, done, fail, settled: false, timer: setTimeout(() => expire(pending, "the file system did not answer in time"), deadline), ...(onRun ? { onRun } : {}) };
     if (signal !== undefined) {
       const cancel = () => expire(pending, "the request was cancelled");
@@ -271,9 +274,23 @@ function next(thread: Thread): void {
   idle.push(thread);
 }
 
+function closeOpenedResult(value: unknown): void {
+  if (value == null || typeof value !== "object") return;
+  if ("fd" in value && typeof value.fd === "number") {
+    try { closeSync(value.fd); } catch { }
+  }
+  if ("winHandle" in value && typeof value.winHandle === "bigint") {
+    try { closeWindowsHandle(value.winHandle); } catch { }
+  }
+}
+
 function discard(task: PoolTask, result: unknown): void {
-  if (task.op === "open" && result != null && typeof result === "object" && "fd" in result && typeof result.fd === "number") {
-    try { closeSync(result.fd); } catch { }
+  if (task.op === "open") {
+    closeOpenedResult(result);
+    return;
+  }
+  if (task.op === "open-verified" && result != null && typeof result === "object" && "ok" in result) {
+    closeOpenedResult((result as { ok?: unknown }).ok);
   }
 }
 
@@ -284,7 +301,7 @@ function openedCell(): Int32Array<SharedArrayBuffer> {
 }
 
 function abandon(task: PoolTask): void {
-  if ((task.op !== "open" && task.op !== "describe") || task.opened === undefined) return;
+  if ((task.op !== "open" && task.op !== "open-verified" && task.op !== "describe") || task.opened === undefined) return;
   const fd = Atomics.exchange(task.opened, 0, -1);
   if (fd < 0) return;
   try { closeSync(fd); } catch { }
