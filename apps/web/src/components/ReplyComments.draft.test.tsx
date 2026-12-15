@@ -351,7 +351,7 @@ describe("ReplyCommentsChip UiPopover lifecycle", () => {
   beforeEach(() => {
     key = `ovis:reply-comments:${crypto.randomUUID()}`;
     page = openPage("http://ovis.test/");
-    for (const prop of ["localStorage", "HTMLElement", "Element", "Node", "ResizeObserver", "MutationObserver"] as const) {
+    for (const prop of ["localStorage", "ResizeObserver", "MutationObserver"] as const) {
       saved.set(prop, Object.getOwnPropertyDescriptor(globalThis, prop));
       Object.defineProperty(globalThis, prop, { configurable: true, value: (page.window as unknown as Record<string, unknown>)[prop] });
     }

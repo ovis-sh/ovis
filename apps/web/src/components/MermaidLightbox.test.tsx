@@ -5,16 +5,12 @@ import * as settingsModule from "../lib/settings.ts";
 import { DEFAULT_SETTINGS } from "../lib/settings-model.ts";
 import { MermaidLightbox } from "./MermaidLightbox.tsx";
 
-const domGlobals = ["HTMLElement", "Element", "Node", "MutationObserver"] as const;
-const saved = new Map<string, PropertyDescriptor | undefined>();
+let savedMutationObserver: PropertyDescriptor | undefined;
 let page: Page;
 
 beforeEach(() => {
   page = openPage("https://ovis.test/");
-  for (const key of domGlobals) saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, writable: true, value: page.window.HTMLElement });
-  Object.defineProperty(globalThis, "Element", { configurable: true, writable: true, value: page.window.Element });
-  Object.defineProperty(globalThis, "Node", { configurable: true, writable: true, value: page.window.Node });
+  savedMutationObserver = Object.getOwnPropertyDescriptor(globalThis, "MutationObserver");
   Object.defineProperty(globalThis, "MutationObserver", { configurable: true, writable: true, value: page.window.MutationObserver });
   spyOn(settingsModule, "useSettings").mockImplementation(() => ({
     settings: DEFAULT_SETTINGS,
@@ -23,13 +19,14 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await page.close();
-  mock.restore();
-  for (const [key, descriptor] of saved) {
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    await page.close();
+  } finally {
+    mock.restore();
+    if (savedMutationObserver) Object.defineProperty(globalThis, "MutationObserver", savedMutationObserver);
+    else Reflect.deleteProperty(globalThis, "MutationObserver");
+    savedMutationObserver = undefined;
   }
-  saved.clear();
 });
 
 describe("MermaidLightbox UiDialog controls", () => {
