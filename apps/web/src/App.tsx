@@ -9,7 +9,7 @@ import { authenticate, declinePendingKey, fetchAgentKinds, movePaneBeside, share
 import { useOptimisticMachines } from "./lib/optimisticRoster.ts";
 import { prefetchAgentKinds } from "./lib/dialogCache.ts";
 import { warmPaneSwitch } from "./lib/hoverPrefetch.ts";
-import { openGroupItems, useGroupClosedWhenEmpty, useMoreMenu } from "./lib/moreMenu.ts";
+import { hostedAccountItems, openGroupItems, useGroupClosedWhenEmpty, useMoreMenu } from "./lib/moreMenu.ts";
 import { displayPaneTitle, tabPaneTitle } from "./components/SidebarParts.tsx";
 import { endSignIn } from "./lib/signOut.ts";
 import { type PaneActions } from "./components/PaneCanvas.tsx";
@@ -86,7 +86,9 @@ import { InstallHint } from "./components/InstallHint.tsx";
 import { DesktopAppHint } from "./components/DesktopAppHint.tsx";
 import { DevicePairedNotice, DeviceRemovedNotice } from "./components/DevicePairedNotice.tsx";
 import { UnconfirmedPcNotices } from "./components/UnconfirmedPcNotices.tsx";
-import { hostedAccountItems } from "./components/AccountHead.tsx";
+import "./components/RelayShell.css";
+import "./components/AccountPcs.css";
+import "./components/AccountMethods.css";
 import { useHostedSignIn } from "./lib/account/hostedSignIn.ts";
 import { ownWindowHere } from "./lib/account/addThisPc.ts";
 import { desktopAccount } from "./lib/account/desktop.ts";
@@ -649,8 +651,6 @@ export function App() {
     ...paneMoreItems.filter((item) => !(foldFind && item.id === "search-conversation") && (!foldPane || item.id.startsWith("pane:")))
       .map((item, index) => index === 0 ? { ...item, divider: true } : item),
     ...(foldPane && more ? [{ id: "pane-group", label: t("Pane and tab…"), icon: PanelsTopLeft, divider: true, run: () => openMoreGroup("pane", more.anchor) }] : []),
-    // a phone's account and Sign out of the hosted app, last, as the overview's foot had it: a desktop has them in
-    // Settings → Devices and PCs, which the account line opens
     ...(isSheetWidth ? hostedAccountItems(hostedSignIn, t, () => { setSettingsLinkPage("environments"); setSettingsLinkSection("account"); setSettingsOpen(true); }) : []),
   ];
 
