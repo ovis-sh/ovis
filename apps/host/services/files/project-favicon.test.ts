@@ -15,8 +15,12 @@ function tempDir(prefix: string): string {
 }
 
 function git(cwd: string, ...args: string[]): void {
+  const env = { ...testGitEnv() };
+  delete env["GIT_DIR"];
+  delete env["GIT_WORK_TREE"];
+  delete env["GIT_INDEX_FILE"];
   const res = Bun.spawnSync(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-C", cwd, ...args], {
-    env: testGitEnv(),
+    env,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -70,37 +74,31 @@ describe("findProjectFavicon", () => {
       expect(mainIcon?.path).toBe(join(repo, "public", "favicon.svg"));
       const callsAfterMain = statSpy.mock.calls.length;
 
-      // Second worktree reuses the shared repo candidate and only stats 1 candidate (not 33).
+      // Second worktree uses the shared hint to bound its scan to [0..hintIdx] while preserving priority.
       const wtIcon = await findProjectFavicon(wt);
       expect(wtIcon?.path).toBe(join(wt, "public", "favicon.svg"));
-      expect(statSpy.mock.calls.length - callsAfterMain).toBe(1);
+      expect(statSpy.mock.calls.length - callsAfterMain).toBeLessThan(10);
     } finally {
       statSpy.mockRestore();
     }
   });
 
-  it("shares negative (no-favicon) results across worktrees with 0 stat calls", async () => {
+  it("does not treat a sibling worktree's negative result or lower-priority icon as authoritative", async () => {
     const base = tempDir("ovis-favicon-none-");
     const repo = join(base, "repo");
-    const wt = join(base, "wt-none");
+    const wt = join(base, "wt-own");
     mkdirSync(repo, { recursive: true });
     writeFileSync(join(repo, "README.md"), "# none\n");
     git(repo, "init", "-q", "-b", "main");
     git(repo, "add", ".");
     git(repo, "commit", "-q", "-m", "init");
-    git(repo, "worktree", "add", "-q", "-b", "empty", wt);
+    git(repo, "worktree", "add", "-q", "-b", "feature-icon", wt);
+    writeFileSync(join(wt, "favicon.svg"), "<svg/>");
 
-    const statSpy = spyOn(fsp, "stat");
-    try {
-      expect(await findProjectFavicon(repo)).toBeNull();
-      const callsAfterMain = statSpy.mock.calls.length;
-
-      // Second worktree gets the shared negative result immediately with 0 stat calls.
-      expect(await findProjectFavicon(wt)).toBeNull();
-      expect(statSpy.mock.calls.length).toBe(callsAfterMain);
-    } finally {
-      statSpy.mockRestore();
-    }
+    expect(await findProjectFavicon(repo)).toBeNull();
+    // Sibling worktree with its own favicon still finds it despite main checkout having none.
+    const wtIcon = await findProjectFavicon(wt);
+    expect(wtIcon?.path).toBe(join(wt, "favicon.svg"));
   });
 
   it("returns null for relative paths and respects TTL expiration", async () => {

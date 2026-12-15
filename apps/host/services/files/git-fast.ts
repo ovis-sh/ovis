@@ -12,6 +12,7 @@ import type { RepoDiffRepository } from "../../../../packages/protocol/protocol.
 const FAST_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MAX_WALK_DEPTH = 64;
 const MAX_PACKED_REFS_BYTES = 8 * 1024 * 1024;
+const MAX_META_BYTES = 64 * 1024;
 const MAX_REF_DIRS = 64;
 const MAX_LOOSE_REFS = 128;
 const COARSE_TICK_MS = 50;
@@ -24,6 +25,8 @@ export interface FastGitInfo {
 
 function readTrimmed(path: string): string | null {
   try {
+    const st = statSync(path, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.size > MAX_META_BYTES) return null;
     return readFileSync(path, "utf8").trim();
   } catch {
     return null;

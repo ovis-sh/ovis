@@ -225,6 +225,11 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     return running;
   };
   const snapshot = async (): Promise<SessionSnapshot> => (await read()).shown;
+  /** A read guaranteed to begin after a mutation has committed, never reusing a pre-write in-flight read. */
+  const freshSnapshot = (): Promise<SessionSnapshot> => {
+    invalidatePlaces(true);
+    return snapshot();
+  };
   /** The read, for a call that changes the layout Ovis keeps in labels: refused where the Herdr app arranges this core. */
   const ownRead = async (): Promise<Awaited<ReturnType<typeof read>>> => {
     const found = await read();
@@ -247,7 +252,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
 
   /** How herdr answers a layout call: the tab's layout after it, and its focused pane. */
   const outcome = async (paneId: string, changed: boolean, reason: string | null) => {
-    const shown = await snapshot();
+    const shown = await freshSnapshot();
     const tabId = shown.panes.find((pane) => pane.pane_id === paneId)?.tab_id;
     const layout = shown.layouts.find((candidate) => candidate.tab_id === tabId);
     if (!layout) throw new AdapterError("pane_not_found", `pane ${paneId} not found`);
@@ -859,7 +864,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     // Order lives in Ovis's document; Other terminals and a helper's tab follow what they follow
     async "tab.move"(params) {
       const { workspace } = await layouts.moveTab(paneIdOf(params, "tab_id"), params["insert_index"]);
-      return { type: "tab_list", tabs: (await snapshot()).tabs.filter((candidate) => candidate.workspace_id === workspace) };
+      return { type: "tab_list", tabs: (await freshSnapshot()).tabs.filter((candidate) => candidate.workspace_id === workspace) };
     },
     async "workspace.move"(params) {
       await layouts.moveWorkspace(paneIdOf(params, "workspace_id"), params["insert_index"]);
@@ -884,7 +889,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         const tabId = paneIdOf(destination, "tab_id");
         const within = await layouts.edit(moveBesideEdit(paneId, tabId, targetId, split));
         const left = within.reason === "cross_tab" ? await layouts.moveIntoTab(paneId, tabId, targetId, split) : null;
-        const after = await snapshot();
+        const after = await freshSnapshot();
         const moved = after.panes.find((candidate) => candidate.pane_id === paneId);
         if (!moved) throw new AdapterError("pane_not_found", `pane ${paneId} not found`);
         const changed = within.changed || left !== null;
@@ -894,7 +899,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       const workspaceId = paneIdOf(destination, "workspace_id");
       const tabName = typeof destination["label"] === "string" ? destination["label"] : "";
       const pane = await guardedLayouts(beforeWrite).moveToNewTab(paneId, workspaceId, tabName);
-      const after = await snapshot();
+      const after = await freshSnapshot();
       const moved = after.panes.find((candidate) => candidate.pane_id === paneId);
       if (!moved) throw new AdapterError("internal", `hc relabeled ${paneId}, but it is not in the snapshot`);
       return { move_result: { pane: moved, ...closed(after, pane) } };
@@ -1066,17 +1071,29 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         }
       }
       if (!useGitRemove) {
-        // Atomic rename to a sibling hidden trash path (~0.2ms so existsSync(checkout) === false immediately),
-        // then prune git metadata and unlink the trash directory asynchronously in the background.
-        const trash = join(dirname(facts.checkout_path), `.ovis-trash-${process.pid}-${crypto.randomUUID()}`);
-        const renamed = await rename(facts.checkout_path, trash).then(() => true, () => false);
-        if (renamed) {
-          const pruned = await git(facts.repo_root, ["worktree", "prune"]);
-          if (!pruned.ok) {
-            await rename(trash, facts.checkout_path).catch(() => {});
-            throw new AdapterError("worktree_remove_failed", pruned.stderr || `git could not prune ${facts.checkout_path}`);
+        // Targeted fast path: verify `now.git_dir` sits directly under `<repo_key>/worktrees/`,
+        // atomically rename the checkout to a sibling hidden trash path (~0.2ms so existsSync === false),
+        // remove ONLY this worktree's admin entry (never pruning unrelated worktrees), verify removal,
+        // and unlink the trash directory asynchronously in the background.
+        const worktreesAdminParent = realPath(join(facts.repo_key, "worktrees"));
+        const targetAdminDir = realPath(now.git_dir);
+        const isScopedAdminDir = dirname(targetAdminDir) === worktreesAdminParent && targetAdminDir !== worktreesAdminParent;
+        if (isScopedAdminDir) {
+          const trash = join(dirname(facts.checkout_path), `.ovis-trash-${process.pid}-${crypto.randomUUID()}`);
+          const renamed = await rename(facts.checkout_path, trash).then(() => true, () => false);
+          if (renamed) {
+            try {
+              await rm(targetAdminDir, { recursive: true, force: false });
+              if (existsSync(targetAdminDir)) throw new Error(`worktree metadata still present at ${targetAdminDir}`);
+            } catch (error) {
+              await rename(trash, facts.checkout_path).catch(() => {});
+              const detail = error instanceof Error ? error.message : String(error);
+              throw new AdapterError("worktree_remove_failed", `git could not remove metadata for ${facts.checkout_path}: ${detail}`);
+            }
+            void rm(trash, { recursive: true, force: true }).catch(() => {});
+          } else {
+            useGitRemove = true;
           }
-          void rm(trash, { recursive: true, force: true }).catch(() => {});
         } else {
           useGitRemove = true;
         }

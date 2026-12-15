@@ -174,10 +174,13 @@ interface CachedPullRequest {
 }
 
 const prCache = new Map<string, CachedPullRequest>();
-const prInFlight = new Map<string, Promise<PullRequestView>>();
+const prInFlight = new Map<string, { readonly repoKey: string; readonly promise: Promise<PullRequestView> }>();
+const prRepoGeneration = new Map<string, number>();
 
 export function clearPullRequestCache(): void {
   prCache.clear();
+  prInFlight.clear();
+  prRepoGeneration.clear();
 }
 
 export function setPullRequestCacheTtl(freshMs = PR_CACHE_FRESH_TTL_MS, staleMs = PR_CACHE_STALE_TTL_MS): void {
@@ -199,8 +202,12 @@ function pullRequestCacheIdentity(cwd: string, options: PullRequestOptions): { k
 }
 
 function invalidatePullRequestRepo(repoKey: string): void {
+  prRepoGeneration.set(repoKey, (prRepoGeneration.get(repoKey) ?? 0) + 1);
   for (const [key, entry] of prCache) {
     if (entry.repoKey === repoKey) prCache.delete(key);
+  }
+  for (const [key, entry] of prInFlight) {
+    if (entry.repoKey === repoKey) prInFlight.delete(key);
   }
 }
 
@@ -256,17 +263,21 @@ async function fetchPullRequestView(cwd: string, options: PullRequestOptions): P
 
 function startPullRequestFetch(key: string, repoKey: string, cwd: string, options: PullRequestOptions): Promise<PullRequestView> {
   const running = prInFlight.get(key);
-  if (running !== undefined) return running;
-  const promise = fetchPullRequestView(cwd, options).then((view) => {
-    if (prFreshTtlMs > 0 || prStaleTtlMs > 0) {
-      lruPut(prCache, key, { view, repoKey, cachedAt: Date.now() }, PR_CACHE_MAX);
-    }
-    return view;
-  }).finally(() => {
-    if (prInFlight.get(key) === promise) prInFlight.delete(key);
-  });
-  prInFlight.set(key, promise);
-  return promise;
+  if (running !== undefined) return running.promise;
+  const gen = prRepoGeneration.get(repoKey) ?? 0;
+  const entry = {
+    repoKey,
+    promise: fetchPullRequestView(cwd, options).then((view) => {
+      if ((prRepoGeneration.get(repoKey) ?? 0) === gen && (prFreshTtlMs > 0 || prStaleTtlMs > 0)) {
+        lruPut(prCache, key, { view, repoKey, cachedAt: Date.now() }, PR_CACHE_MAX);
+      }
+      return view;
+    }).finally(() => {
+      if (prInFlight.get(key) === entry) prInFlight.delete(key);
+    }),
+  };
+  prInFlight.set(key, entry);
+  return entry.promise;
 }
 
 /** GET /api/workspace/pr: the pull request of the branch checked out in `cwd`. */

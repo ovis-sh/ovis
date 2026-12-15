@@ -68,22 +68,39 @@ function hasNonAscii(value: string): boolean {
 }
 
 async function scanFavicon(resolvedRoot: string, repoKey: string | null): Promise<{ candidate: string | null; icon: FileInfo | null }> {
-  // Check repo-shared cache first (all worktrees of the same git repo share `repoKey`).
+  // Use a sibling checkout's positive candidate as a priority-preserving hint: check [0..hintIdx]
+  // in parallel so any higher-priority override in this checkout still wins, while skipping lower-
+  // priority candidates when the hint hits. Never skip scanning based on a sibling's negative result.
+  let hintIdx = -1;
   if (repoKey !== null && cacheTtlMs > 0) {
     const shared = repoCache.get(repoKey);
     if (shared !== undefined && Date.now() < shared.expiresAt) {
       lruPut(repoCache, repoKey, shared, REPO_CACHE_MAX);
-      if (shared.candidate === null) return { candidate: null, icon: null };
-      const direct = await statImageFile(join(resolvedRoot, shared.candidate));
-      if (direct !== null) return { candidate: shared.candidate, icon: direct };
+      if (shared.candidate !== null) {
+        hintIdx = FAVICON_CANDIDATES.indexOf(shared.candidate as (typeof FAVICON_CANDIDATES)[number]);
+      }
     }
   }
-
-  // Parallel non-blocking stat across all candidates (replaces 33 sequential worker-pool roundtrips).
-  const results = await Promise.all(FAVICON_CANDIDATES.map((candidate) => statImageFile(join(resolvedRoot, candidate))));
-  for (let index = 0; index < results.length; index++) {
-    const found = results[index];
-    if (found != null) return { candidate: FAVICON_CANDIDATES[index]!, icon: found };
+  if (hintIdx >= 0) {
+    const prefix = FAVICON_CANDIDATES.slice(0, hintIdx + 1);
+    const prefixResults = await Promise.all(prefix.map((candidate) => statImageFile(join(resolvedRoot, candidate))));
+    for (let index = 0; index < prefixResults.length; index++) {
+      const found = prefixResults[index];
+      if (found != null) return { candidate: prefix[index]!, icon: found };
+    }
+    const suffix = FAVICON_CANDIDATES.slice(hintIdx + 1);
+    const suffixResults = await Promise.all(suffix.map((candidate) => statImageFile(join(resolvedRoot, candidate))));
+    for (let index = 0; index < suffixResults.length; index++) {
+      const found = suffixResults[index];
+      if (found != null) return { candidate: suffix[index]!, icon: found };
+    }
+  } else {
+    // Parallel non-blocking stat across all candidates (replaces 33 sequential worker-pool roundtrips).
+    const results = await Promise.all(FAVICON_CANDIDATES.map((candidate) => statImageFile(join(resolvedRoot, candidate))));
+    for (let index = 0; index < results.length; index++) {
+      const found = results[index];
+      if (found != null) return { candidate: FAVICON_CANDIDATES[index]!, icon: found };
+    }
   }
 
   // Fallback for non-ASCII roots whose on-disk form differs (macOS NFD/NFC).

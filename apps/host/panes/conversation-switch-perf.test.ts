@@ -73,11 +73,11 @@ describe("conversation switch optimizations", () => {
       expect(first.source).toBe("claude-transcript");
       expect(agentGetCalls).toBe(0);
 
-      // Warm / unchanged repeat read (e.g. 304 check or switch-back): only 1 sessionSnapshot, 0 agent.get.
+      // Warm / unchanged repeat read still rechecks pane binding while skipping agent.get completely.
       const before = snapshotCalls;
       const second = await paneConversation(pane.pane_id);
       expect(second.version).toBe(first.version);
-      expect(snapshotCalls - before).toBe(1);
+      expect(snapshotCalls - before).toBe(2);
       expect(agentGetCalls).toBe(0);
     } finally {
       snapshot.mockRestore();

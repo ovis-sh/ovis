@@ -695,6 +695,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       messages.attach();
       session.connect();
       syncSocketState();
+      const poll = window.setInterval(syncSocketState, 1000);
 
       const typing = createTyping(m);
       typing.attach();
@@ -806,6 +807,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         m.disposed = true;
         term.options.disableStdin = true;
         pendingScopeRef.current = null;
+        window.clearInterval(poll);
         offSocketOpen();
         offCarrierSync();
         offCarrierLostSync();

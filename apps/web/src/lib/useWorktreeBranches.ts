@@ -64,6 +64,7 @@ export function useWorktreeBranches(snapshot: SessionSnapshot | null, online: bo
     const repositories = worktreeRepositories(workspaces);
     const unmarkedIds = unmarkedKey === "" ? [] : unmarkedKey.split("\n");
     if (!online || !visible || owner.refused || (repositories.length === 0 && unmarkedIds.length === 0)) {
+      if (!visible) owner.fullPollNeeded = true;
       if (!online || owner.refused) {
         owner.cache.invalidate();
         owner.polledRepos.clear();

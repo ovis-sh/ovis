@@ -250,7 +250,26 @@ export function scanPaneCommands(agent: string | null | undefined, cwd: string |
   const cached = cacheTtlMs > 0 ? commandCache.get(key) : undefined;
   if (cached !== undefined) {
     if (Date.now() < cached.expiresAt) {
-      return stampPaths(cached.paths).then((currentStamp) => {
+      const remaining = Math.max(0, COMMANDS_WAIT_MS - (performance.now() - began));
+      const raced = new Promise<string>((resolve, reject) => {
+        if (signal?.aborted) { reject(new FileBusyError("the request was cancelled")); return; }
+        let done = false;
+        const finish = (run: () => void) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
+          run();
+        };
+        const onAbort = () => finish(() => reject(new FileBusyError("the request was cancelled")));
+        const timer = setTimeout(() => finish(() => reject(new FileBusyError("reading the commands took too long"))), remaining);
+        signal?.addEventListener("abort", onAbort, { once: true });
+        void stampPaths(cached.paths).then(
+          (stamp) => finish(() => resolve(stamp)),
+          (error) => finish(() => reject(error)),
+        );
+      });
+      return raced.then((currentStamp) => {
         if (signal?.aborted) throw new FileBusyError("the request was cancelled");
         if (currentStamp === cached.stamp) {
           storeCommandCache(key, cached);

@@ -72,7 +72,7 @@ import { agyInterruptedAtRest, readsStartScreen, startScreenMetadata } from "../
 import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { codexOutputText } from "../agents/codex/codex-transcript-parser.ts";
-import { writtenSessions, copilotBindings, remember, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince, transcriptRevisions } from "./transcript-state.ts";
+import { writtenSessions, copilotBindings, remember, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
 import { withKnownClaudePane } from "../agents/claude/transcript-claude.ts";
 import { copilotHistoryIdentity, RevisionUnchecked, authorizedFile, pageFile, readSettled, transcriptStream, readStream, windowStart, readAuthorized } from "./transcript-stream.ts";
 import { copilotTranscriptPath, type ResolvedTranscript, type NativeTranscript, resolveTranscript, paneTranscript } from "./transcript-paths.ts";
@@ -196,25 +196,6 @@ async function bottomViewport(paneId: string): Promise<string> {
   const text = await paneRead({ paneId, source: "visible", format: "text", timeoutMs: 2_000 }).then((read) => read.text, () => "");
   const after = text === "" ? null : await scroll();
   return after?.offset_from_bottom === 0 && after.max_offset_from_bottom === before.max_offset_from_bottom ? text : "";
-}
-
-/**
- * Returns a lightweight `(dev, ino, size, mtimeMs, ctimeMs)` stamp when `path` is already settled
- * in `transcriptRevisions` with matching file metadata, or null when a cold/changed file needs settling.
- */
-function settledFileStamp(path: string): string | null {
-  const prev = transcriptRevisions.get(path);
-  if (prev === undefined) return null;
-  try {
-    const stat = statSync(path);
-    if (!stat.isFile()) return null;
-    const identity = `${stat.dev}:${stat.ino}`;
-    const changed = `${stat.mtimeMs}:${stat.ctimeMs}`;
-    if (prev.identity !== identity || prev.size !== stat.size || prev.changed !== changed) return null;
-    return `${identity}:${stat.size}:${changed}`;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -389,16 +370,6 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   let answer: RecognizedConversation;
   // what Agy had written before its page is read: a stop its screen shows later is told only if it has written nothing since
   const agyWritten = transcript.source === "agy-transcript" ? agyWriteStamp(transcript.path) : null;
-  // When the file was already settled before readSettled and stayed identical across it (e.g. 304 Not
-  // Modified or switching back to an unchanged session), skip the redundant second paneTranscript().
-  // pi-transcript (branch selection) and kimi-transcript (Windows owner check) always re-verify.
-  const preSettledStamp = transcript.source !== "copilot-transcript"
-    && transcript.source !== "pi-transcript"
-    && transcript.source !== "kimi-transcript"
-    && transcript.source !== "agy-transcript"
-    && transcript.source !== "muse-transcript"
-    ? settledFileStamp(transcript.path)
-    : null;
   try {
     const settled = await readSettled({ path: transcript.path, checkWindow: transcript.source === "muse-transcript", live, noLinks: transcript.source === "agy-transcript" }, () => {
       rememberPaneRead(paneId, transcript.path);
@@ -493,30 +464,27 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   // and that resolution's own failure or not-begun session is the answer.
   if (transcript.source !== "copilot-transcript") {
     if (!live() || rebound(paneId, transcript)) throw new ConversationUnavailable("no_session_id");
-    const unchangedSinceSettle = preSettledStamp !== null && settledFileStamp(transcript.path) === preSettledStamp;
-    if (!unchangedSinceSettle) {
-      let fresh: NativeTranscript;
-      const kimiFreshAfter = transcript.source === "kimi-transcript" ? windowsTableWatermark() : undefined;
-      try {
-        const freshSnapshot = await sessionSnapshot();
-        const freshPane = freshSnapshot.panes.find((candidate) => candidate.pane_id === paneId);
-        const freshKnown = freshPane ? snapshotProcessInfo(freshPane) : undefined;
-        fresh = await withKnownClaudePane(freshPane, () =>
-          paneTranscript(paneId, codexHome, freshSnapshot, devinDbPath, opencodeDb, hermesHome, grokHome, museData, freshKnown, undefined, true, kimiFreshAfter),
-        );
-      } catch (error) {
-        if (error instanceof ConversationNotStarted) return await onNotStarted(error);
-        throw error;
-      }
-      if (fresh.source !== transcript.source || fresh.path !== transcript.path || !live()) throw new ConversationUnavailable("no_session_id");
-      if (transcript.source === "pi-transcript" && fresh.source === "pi-transcript") {
-        if (fresh.piFile !== transcript.piFile || !!fresh.piSelection !== !!transcript.piSelection) throw new ConversationReadPending();
-        if (fresh.piSelection?.generation !== transcript.piSelection?.generation
-          || fresh.piSelection?.leaf !== transcript.piSelection?.leaf) throw new PiBranchMoved();
-      }
-      if (transcript.source === "kimi-transcript" && fresh.source === "kimi-transcript" && transcript.kimiOwner !== fresh.kimiOwner) {
-        throw new ConversationUnavailable("no_session_id");
-      }
+    let fresh: NativeTranscript;
+    const kimiFreshAfter = transcript.source === "kimi-transcript" ? windowsTableWatermark() : undefined;
+    try {
+      const freshSnapshot = await sessionSnapshot();
+      const freshPane = freshSnapshot.panes.find((candidate) => candidate.pane_id === paneId);
+      const freshKnown = freshPane ? snapshotProcessInfo(freshPane) : undefined;
+      fresh = await withKnownClaudePane(freshPane, () =>
+        paneTranscript(paneId, codexHome, freshSnapshot, devinDbPath, opencodeDb, hermesHome, grokHome, museData, freshKnown, undefined, true, kimiFreshAfter),
+      );
+    } catch (error) {
+      if (error instanceof ConversationNotStarted) return await onNotStarted(error);
+      throw error;
+    }
+    if (fresh.source !== transcript.source || fresh.path !== transcript.path || !live()) throw new ConversationUnavailable("no_session_id");
+    if (transcript.source === "pi-transcript" && fresh.source === "pi-transcript") {
+      if (fresh.piFile !== transcript.piFile || !!fresh.piSelection !== !!transcript.piSelection) throw new ConversationReadPending();
+      if (fresh.piSelection?.generation !== transcript.piSelection?.generation
+        || fresh.piSelection?.leaf !== transcript.piSelection?.leaf) throw new PiBranchMoved();
+    }
+    if (transcript.source === "kimi-transcript" && fresh.source === "kimi-transcript" && transcript.kimiOwner !== fresh.kimiOwner) {
+      throw new ConversationUnavailable("no_session_id");
     }
   }
   const identity = resolved.source === "agy-transcript" || resolved.source === "copilot-transcript" || resolved.source === "letta-transcript" || resolved.source === "kimi-transcript" ? resolved.path
