@@ -101,7 +101,7 @@ export interface DrawnAgentList {
 }
 
 let drawnAgents: (() => DrawnAgentList | null) | null = null;
-let stepped: { source: "list" | "fallback"; order: readonly AgentTarget[]; target: AgentTarget } | null = null;
+let stepped: { order: readonly AgentTarget[]; target: AgentTarget } | null = null;
 
 function sameAgent(a: AgentTarget | null, b: AgentTarget | null): boolean {
   return a !== null && b !== null && a.machineId === b.machineId && a.paneId === b.paneId;
@@ -195,22 +195,21 @@ export function adjacentAgent(order: readonly AgentTarget[], current: AgentTarge
  * sits inside a folded group (`all` vs `visible`).
  */
 export function stepAgent(list: DrawnAgentList | null, fallback: () => readonly AgentTarget[], current: AgentTarget | null, direction: -1 | 1): AgentTarget | null {
-  const source = list === null ? "fallback" : "list";
-  const resolved: DrawnAgentList = list ?? (() => {
-    const rows = fallback();
-    return { visible: rows, all: rows };
-  })();
-  const { visible, all } = resolved;
+  if (list === null) {
+    stepped = null;
+    return adjacentAgent(fallback(), current, direction);
+  }
+  const { visible, all } = list;
   const visibleKeys = new Set(visible.map(agentKey));
 
-  if (stepped !== null && stepped.source === source && sameAgent(current, stepped.target)) {
+  if (stepped !== null && sameAgent(current, stepped.target)) {
     const order = mergeTourOrder(stepped.order, visible);
     const index = order.findIndex((row) => sameAgent(row, current));
     if (index >= 0) {
       for (let offset = 1; offset < order.length; offset++) {
         const candidate = order[(index + direction * offset + order.length * 2) % order.length]!;
         if (visibleKeys.has(agentKey(candidate)) && !sameAgent(candidate, current)) {
-          stepped = { source, order, target: candidate };
+          stepped = { order, target: candidate };
           return candidate;
         }
       }
@@ -231,6 +230,6 @@ export function stepAgent(list: DrawnAgentList | null, fallback: () => readonly 
       return null;
     })()
     : adjacentAgent(visible, current, direction);
-  stepped = next === null ? null : { source, order: visible, target: next };
+  stepped = next === null ? null : { order: visible, target: next };
   return next;
 }

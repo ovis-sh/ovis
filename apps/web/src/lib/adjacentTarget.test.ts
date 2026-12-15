@@ -150,6 +150,15 @@ describe("stepAgent", () => {
     // List folds (null): fallback [a, b, c] steps a -> b, whereas keeping list order [b, a, c] would step a -> c
     expect(stepAgent(null, () => [a, b, c], a, 1)).toEqual(b);
   });
+
+  it("follows fresh fallback order immediately when pins change without an Agents list", () => {
+    let fallback: AgentTarget[] = [a, b, c];
+    expect(stepAgent(null, () => fallback, a, 1)).toEqual(b);
+    syncAgentStep(b);
+    // Pinning b in Workspaces-only puts b first: Next should step to a, not retain stale [a, b, c]
+    fallback = [b, a, c];
+    expect(stepAgent(null, () => fallback, b, 1)).toEqual(a);
+  });
 });
 
 function machine(id: string, state: Machine["state"], panes: { pane_id: string; workspace_id: string; agent?: string }[]): Machine {
