@@ -15,6 +15,7 @@ import type { UsageService } from "../services/usage/usage.ts";
 import { claudeBoxReads, freeAgentInput, freeClaudeBox } from "./composer.ts";
 import { ovisWriter } from "../terminal/input-ledger.ts";
 import { claudeInputEmpty } from "../agents/claude/claude-input.ts";
+import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
 import { promptBoxEmpty, promptBoxHintOnly } from "../agents/common/start-screen.ts";
 import { type Client, createConnections, type SocketData } from "./connections.ts";
 import { createInputLane } from "./input.ts";
@@ -167,7 +168,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       if (agent === "agy") {
         try {
           const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
-          const empty = promptBoxEmpty(screen, ">");
+          const empty = promptBoxEmpty(screen, ">", "", isCustomAgyStatusRow);
           if (empty !== false) return empty;
           // a fresh Agy shows a grey hint in its box: its colors tell it from typed text. herdr's detection read drops
           // them even as ansi, the visible screen keeps them (a scrolled view shows no box row of the same text: a draft).

@@ -8,7 +8,7 @@ import type { MoveEndPreviousOffer, MoveEndPreviousResponse, MovePlan, MovePlanR
 import { agentLaunch } from "../../panes/agent-launch.ts";
 import { beginPersonResume, storedSessionOfLaunch } from "../../panes/session-resume.ts";
 import { freeAgentName } from "../../panes/agent-name.ts";
-import { type agentPrompt, HerdrError, layoutSetSplitRatio, paneGet, paneProcessInfo, paneRename, paneSplitForMove, sessionSnapshot, tabCreate, tabRename, workspaceCreate } from "../../herdr/client.ts";
+import { type agentPrompt, HerdrError, layoutSetSplitRatio, paneGet, paneProcessInfo, paneRead, paneRename, paneSplitForMove, sessionSnapshot, tabCreate, tabRename, workspaceCreate } from "../../herdr/client.ts";
 import { ovisWriter, inputController } from "../../terminal/input-ledger.ts";
 import { startCoreWire } from "../../herdr-core/core-wire.ts";
 import { HcConnection } from "../../../../packages/hc/connection.ts";
@@ -28,6 +28,7 @@ import { endableShells, endShells, hcPreviousMoveCore, lookAtCore, previousMove,
 import type { SessionHistoryOptions } from "../../panes/session-history.ts";
 import { MOVE_LABEL } from "../../herdr-core/core-wire-parts.ts";
 import { moveAgentReaders, sessionAwarePane, withAgentSessions, type MoveTrackers } from "./runtime-move-agents.ts";
+import { promptBoxEmpty } from "../../agents/common/start-screen.ts";
 import { resumedAgentPid } from "./runtime-move-confirm.ts";
 
 const WAIT_LOOK_MS = 2_000;
@@ -157,26 +158,30 @@ export function herdrAtSocket(socket: string): HerdrAt {
   };
 }
 
-/**
- * Types `text` into the pane and presses Enter, each refused once `guard` says no; `pasted` is told once the text is in,
- * so a later failure is known to have left it in the box.
- */
-async function typeLine(paneId: string, text: string, guard: () => boolean, pasted: () => void = () => {}): Promise<void> {
-  await inputController.sendText(ovisWriter("agent"), paneId, text, { guard });
+// OmO refuses herdr's agent.prompt. Check the holder at both writes and submit only the exit we pasted.
+async function typeLine(paneId: string, text: string, guard: () => boolean, pasted: () => void, confirm: () => Promise<boolean>): Promise<void> {
+  const writer = ovisWriter("agent");
+  await inputController.sendText(writer, paneId, text, { guard, confirm });
   pasted();
-  await inputController.sendKeys(ovisWriter("agent"), paneId, ["enter"], { guard });
+  await inputController.sendKeys(writer, paneId, ["enter"], { guard, confirm: async () => {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const screen = await paneRead({ paneId, source: "detection", format: "text" });
+      if (promptBoxEmpty(screen.text, "❯", text)) return confirm();
+      if (!promptBoxEmpty(screen.text, "❯")) return false;
+      await Bun.sleep(30);
+    }
+    return false;
+  } });
 }
-
-/** OmO's exit pasted into its box and its Enter not pressed: written, so no "nothing was typed" answer stands for it */
-class PartlyTyped extends Error {}
 
 export function herdrSource(
   holdsPending: (paneId: string) => boolean,
   inputEmpty: MoveSource["inputEmpty"],
   lane: InputLane,
-  prompt: typeof agentPrompt = (target, text, _socketPath, guard) => inputController.promptAgent(ovisWriter("agent"), target, text, guard),
-  read: (paneId: string) => Promise<Pick<PaneInfo, "agent" | "agent_status" | "agent_session">> = (paneId) => sessionAwarePane(paneId),
+  prompt: typeof agentPrompt = (target, text, _socketPath, guard, _handOff, confirm) => inputController.promptAgent(ovisWriter("agent"), target, text, guard, confirm),
+  read: (paneId: string) => Promise<Pick<PaneInfo, "agent" | "agent_status" | "agent_session"> & { moveOwner?: string }> = (paneId) => sessionAwarePane(paneId),
   type: typeof typeLine = typeLine,
+  owners?: ReadonlyMap<string, string>,
 ): MoveSource {
   return {
     pane: (paneId) => paneNow(read, paneId),
@@ -191,22 +196,29 @@ export function herdrSource(
     sendExit: (paneId, agent, session, command) => lane(paneId, async () => {
       if (holdsPending(paneId)) return "agent_busy";
       if (await inputEmpty(paneId, agent) !== true) return "input_left";
-      const now = await read(paneId).catch(() => null);
-      if (now == null || now.agent !== agent || (now.agent_status !== "idle" && now.agent_status !== "done")) return "agent_busy";
-      if (session !== null && now.agent_session?.value !== session) return "plan_changed";
-      // planned with no conversation: one the pane holds by now, or one that cannot be read, would be lost by its end
-      if (session === null && REOPEN_OR_STOP.has(agent) && now.agent_session) return "plan_changed";
+      const native = REOPEN_OR_STOP.has(agent);
+      const check = async () => {
+        const now = await read(paneId).catch(() => null);
+        if (!now || now.agent !== agent || (now.agent_status !== "idle" && now.agent_status !== "done")) return "agent_busy";
+        if (native && owners && (!now.moveOwner || owners.get(paneId) !== now.moveOwner)) return "plan_changed";
+        if ((session !== null || native) && (now.agent_session?.value ?? null) !== session) return "plan_changed";
+        return null;
+      };
+      const refused = await check();
+      if (refused) return refused;
+      const guard = () => !holdsPending(paneId);
+      const confirm = async () => await check() === null && guard();
       try {
-        // herdr's agent.prompt refuses an OmO pane ("no longer the pane foreground process": herdr names it pi, its
-        // process is omo), so OmO's exit is typed into the box read empty above, then Enter. Once the text is in, a failed
-        // Enter is no refusal: the exit sits in the box, and the move must count the pane as written to
         if (agent === "omo") {
           let pasted = false;
-          await type(paneId, command, () => !holdsPending(paneId), () => { pasted = true; }).catch((error: unknown) => {
+          await type(paneId, command, guard, () => { pasted = true; }, async () =>
+            (pasted || await inputEmpty(paneId, agent) === true) && await confirm()).catch((error: unknown) => {
             if (!pasted) throw error;
-            throw new PartlyTyped(`OmO's exit was typed, its Enter not pressed: ${error instanceof Error ? error.message : String(error)}`);
+            throw new Error("OmO's exit was typed, but Enter was not confirmed.", { cause: error });
           });
-        } else await prompt(paneId, command, undefined, () => !holdsPending(paneId));
+        } else if (agent === "agy") {
+          await prompt(paneId, command, undefined, guard, undefined, async () => await inputEmpty(paneId, agent) === true && await confirm());
+        } else await prompt(paneId, command, undefined, guard);
       } catch (error) {
         if (!(error instanceof HerdrError)) throw error;
         // nothing was typed only when this side sent nothing (the guard refused, herdr was never
@@ -486,7 +498,7 @@ export function moveService(given: MoveServiceOptions): MoveService {
   let ending = false;
   let stopped = false;
   let generation = 0;
-  let confirmed: MovePlan | null = null;
+  let confirmed: { plan: MovePlan; owners: Map<string, string> } | null = null;
   const tries = new Map<string, { shell: number; group: number; at: number }>();
   const deps = options.stopDeps ?? herdrStopDeps(herdrAt);
   const facts: MoveFacts = {
@@ -559,13 +571,8 @@ export function moveService(given: MoveServiceOptions): MoveService {
       if (now.revision !== current.revision) { status = { state: "rolled_back", reason: "plan_changed", left: [] }; return; }
       if (sourceMoved()) { status = { state: "rolled_back", reason: "source_changed", left: [] }; return; }
       const from = sourceEndpoint();
-      const source = options.source ?? herdrSource(options.holdsPending, options.inputEmpty, options.lane, undefined, async (paneId) => {
-        const pane = await sessionAwarePane(paneId, paneGet, readers);
-        if (pane.agent && REOPEN_OR_STOP.has(pane.agent) && (!pane.moveOwner || owners.get(paneId) !== pane.moveOwner)) {
-          return { ...pane, agent_status: "unknown" };
-        }
-        return pane;
-      });
+      const source = options.source ?? herdrSource(options.holdsPending, options.inputEmpty, options.lane, undefined,
+        (paneId) => sessionAwarePane(paneId, paneGet, readers), undefined, owners);
       // an import acts on nothing in herdr: no source to type into or start agents in
       const journal = await runMove(options.stateDir, key, id, current, importing ? null : source, destination, {
         ...importing ? {} : { switchRuntime: options.switchRuntime },
@@ -595,7 +602,7 @@ export function moveService(given: MoveServiceOptions): MoveService {
   let droppedPlan: MovePlan | null = null;
   /** an import's wait ended before anything was built: its lock let go, the reason said */
   const endWait = (reason: "source_changed" | "herdr_stopped"): void => {
-    if (reason === "source_changed") droppedPlan = confirmed;
+    if (reason === "source_changed") droppedPlan = confirmed?.plan ?? null;
     generation++;
     if (timer) clearTimeout(timer);
     timer = null;
@@ -615,12 +622,13 @@ export function moveService(given: MoveServiceOptions): MoveService {
     if (status.state !== "waiting") return;
     try {
       if (unavailable() !== null || options.switching()) { status = { state: "idle" }; release(); return; }
-      const current = await plan();
+      const owners = new Map<string, string>();
+      const current = await plan(owners);
       if (wait !== generation || status.state !== "waiting") return;
       if (current.ready) {
         // only what was shown moves: a pane, tab or conversation that is new or changed asks again, except
         // that a pane shown busy or needing the person may since hold any conversation of its own agent, or a shell
-        if (confirmed && !sameShape(confirmed, current)) { status = { state: "rolled_back", reason: "plan_changed", left: [] }; release(); return; }
+        if (confirmed && !sameShape(confirmed.plan, current, confirmed.owners, owners)) { status = { state: "rolled_back", reason: "plan_changed", left: [] }; release(); return; }
         await go(current);
         return;
       }
@@ -816,7 +824,8 @@ export function moveService(given: MoveServiceOptions): MoveService {
           if (found === null) return "unavailable";
           try { pinned = identityOf(found); } catch { return "unavailable"; }
         }
-        const current = await plan();
+        const owners = new Map<string, string>();
+        const current = await plan(owners);
         if (current.revision !== revision) return "plan_changed";
         // a new start after a move that ended or stopped (a finished import's included, its terminals all gone, as the look
         // above found): only once the start is good, set aside, never deleted. Only the journal shown, under its lock: one
@@ -839,7 +848,7 @@ export function moveService(given: MoveServiceOptions): MoveService {
           throw error;
         }
         if (current.ready) { void go(current); return null; }
-        confirmed = current;
+        confirmed = { plan: current, owners };
         tries.clear();
         offer = null;
         const wait = ++generation;
@@ -955,7 +964,7 @@ export function moveService(given: MoveServiceOptions): MoveService {
   };
 }
 
-export function sameShape(shown: MovePlan, now: MovePlan): boolean {
+export function sameShape(shown: MovePlan, now: MovePlan, approved?: ReadonlyMap<string, string>, current?: ReadonlyMap<string, string>): boolean {
   if (JSON.stringify(shown.workspaces) !== JSON.stringify(now.workspaces)) return false;
   const before = new Map(shown.panes.map((pane) => [pane.pane_id, pane]));
   return now.panes.length === shown.panes.length && now.panes.every((pane) => {
@@ -963,6 +972,7 @@ export function sameShape(shown: MovePlan, now: MovePlan): boolean {
     if (!was || was.cwd !== pane.cwd || was.name !== pane.name) return false;
     const agentOf = (verdict: typeof pane.verdict): string | null => verdict.kind === "shell" ? null : verdict.kind === "busy" ? verdict.agent : verdict.agent;
     if (was.verdict.kind === "busy" || was.verdict.kind === "needs_you") return pane.verdict.kind === "shell" || agentOf(was.verdict) === agentOf(pane.verdict);
+    if (approved?.get(pane.pane_id) !== current?.get(pane.pane_id)) return false;
     return JSON.stringify(was.verdict) === JSON.stringify(pane.verdict);
   });
 }

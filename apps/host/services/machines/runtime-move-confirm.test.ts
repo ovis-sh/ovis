@@ -27,10 +27,10 @@ it.skipIf(process.platform === "win32")("confirms the Agy conversation locked by
       : undefined);
     try {
       expect((await child.stdout.getReader().read()).done).toBeFalse();
-      expect(await resumedAgentPid("agy", paneId, other, socket)).toBeNull();
+      expect(await resumedAgentPid("agy", paneId, other, socket, dir)).toBeNull();
       expect(await resumedAgentPid("agy", paneId, wanted, socket, realpathSync(dir))).toBe(child.pid);
       expect(await resumedAgentPid("agy", paneId, wanted, socket, join(dir, "other-store"))).toBeNull();
-      expect(await resumedAgentPid("agy", paneId, wanted)).toBeNull();
+      expect(await resumedAgentPid("agy", paneId, wanted, undefined, dir)).toBeNull();
     } finally {
       info.mockRestore();
       child.kill();
@@ -61,20 +61,20 @@ it("confirms only a single live OmO holder for the destination pane, even with a
     const env = spyOn(processEnv, "processEnviron").mockReturnValue([`OMO_CODING_AGENT_DIR=${dir}`]);
     try {
       hold(other, started - 60_000);
-      expect(await resumedAgentPid("omo", paneId, other, socket)).toBeNull();
+      expect(await resumedAgentPid("omo", paneId, other, socket, dir)).toBeNull();
       hold(wanted, started);
-      expect(await resumedAgentPid("omo", paneId, other, socket)).toBeNull();
+      expect(await resumedAgentPid("omo", paneId, other, socket, dir)).toBeNull();
       expect(await resumedAgentPid("omo", paneId, wanted, socket, dir)).toBe(pid);
       expect(await resumedAgentPid("omo", paneId, wanted, socket, join(dir, "other-store"))).toBeNull();
       expectedSocket = undefined;
-      expect(await resumedAgentPid("omo", paneId, wanted)).toBe(pid);
+      expect(await resumedAgentPid("omo", paneId, wanted, undefined, dir)).toBe(pid);
       expectedSocket = socket;
       foreground.push({ pid: pid + 1, name: "omo", argv: ["omo"] });
       hold(other, started, pid + 1);
-      expect(await resumedAgentPid("omo", paneId, wanted, socket)).toBeNull();
+      expect(await resumedAgentPid("omo", paneId, wanted, socket, dir)).toBeNull();
       foreground.pop();
       hold(other, started);
-      expect(await resumedAgentPid("omo", paneId, wanted, socket)).toBeNull();
+      expect(await resumedAgentPid("omo", paneId, wanted, socket, dir)).toBeNull();
     } finally {
       env.mockRestore();
       start.mockRestore();

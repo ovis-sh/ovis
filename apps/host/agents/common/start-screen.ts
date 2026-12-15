@@ -204,19 +204,23 @@ const AGY_EFFORT = new RegExp(`^(?:${EFFORT}|extra-low)$`, "u");
  * last two full rules bound it, and between them stands the prompt mark alone. Null when no such box ends the screen
  * (a dialog, a scrolled view, a panel), so the caller never takes an unread box for empty.
  */
-const PROMPT_BOX_RULE = /^\s*─{10,}\s*$/u;
-export function promptBoxEmpty(screen: string, mark: ">" | "❯"): boolean | null {
+export function promptBoxEmpty(screen: string, mark: ">" | "❯", expected = "", customStatusRow?: (row: string) => boolean): boolean | null {
   const lines = screen.split("\n");
   let bottom = lines.length - 1;
-  while (bottom >= 0 && !PROMPT_BOX_RULE.test(lines[bottom]!)) bottom--;
+  while (bottom >= 0 && !AGY_RULE.test(lines[bottom]!)) bottom--;
   // the status rows under the box: Agy draws one, OmO two or three
   if (bottom < 0 || lines.slice(bottom + 1).filter((line) => line.trim() !== "").length > 4) return null;
   let top = bottom - 1;
-  while (top >= 0 && !PROMPT_BOX_RULE.test(lines[top]!)) top--;
+  while (top >= 0 && !AGY_RULE.test(lines[top]!)) top--;
   if (top < 0) return null;
   const box = lines.slice(top + 1, bottom).filter((line) => line.trim() !== "");
   if (box.length === 0 || !box[0]!.trimStart().startsWith(mark)) return null;
-  return box.length === 1 && box[0]!.trim() === mark;
+  if (mark === ">") {
+    const tail = lines.slice(bottom + 1).filter((line) => line.trim() !== "");
+    if (!/^\s*\? for shortcuts(?:\s|$)/u.test(tail[0] ?? "") || AGY_TASKS_SUFFIX.test(tail[0]!.replace(AGY_USAGE_SUFFIX, ""))) return null;
+    if (tail.length > 1 && (tail.length > 2 || /^\s*esc to cancel/u.test(tail[1]!) || !customStatusRow?.(tail[1]!))) return null;
+  }
+  return box.length === 1 && box[0]!.trim() === (expected ? mark + " " + expected : mark);
 }
 
 /**
@@ -250,24 +254,30 @@ function greyAfter(params: string, grey: boolean): boolean {
 export function promptBoxHintOnly(screen: string, ansi: string, mark: ">" | "❯"): boolean {
   const lines = screen.split("\n");
   let bottom = lines.length - 1;
-  while (bottom >= 0 && !PROMPT_BOX_RULE.test(lines[bottom]!)) bottom--;
+  while (bottom >= 0 && !AGY_RULE.test(lines[bottom]!)) bottom--;
   let top = bottom - 1;
-  while (top >= 0 && !PROMPT_BOX_RULE.test(lines[top]!)) top--;
+  while (top >= 0 && !AGY_RULE.test(lines[top]!)) top--;
   const box = top < 0 ? [] : lines.slice(top + 1, bottom).filter((line) => line.trim() !== "");
   if (box.length !== 1 || !box[0]!.trimStart().startsWith(mark + " ")) return false;
-  const plain = (row: string) => row.replace(/\x1b\[[0-9;]*m/g, "").replace(/\r$/, "");
-  const row = ansi.split("\n").map((line) => line.replace(/\r$/, "")).reverse().find((line) => plain(line).trimEnd() === box[0]!.trimEnd());
-  if (row === undefined) return false;
-  const after = row.slice(row.indexOf(mark) + mark.length);
-  let grey = false, seen = false;
-  for (const part of after.split(/(\x1b\[[0-9;]*m)/)) {
-    const sgr = /^\x1b\[([0-9;]*)m$/.exec(part);
-    if (sgr) { grey = greyAfter(sgr[1]!, grey); continue; }
-    if (part.trim() === "") continue;
-    if (!grey) return false;
-    seen = true;
+  const escape = "\x1b[";
+  const target = box[0]!.trimEnd();
+  for (const line of ansi.split("\n").reverse()) {
+    if (!line.includes(mark)) continue;
+    let plain = "", grey = false, seen = false, typed = false;
+    for (const [i, part] of line.split(escape).entries()) {
+      const sgr = i === 0 ? null : /^([0-9;]*)m/.exec(part);
+      if (i > 0 && !sgr) { typed = true; break; }
+      if (sgr) grey = greyAfter(sgr[1]!, grey);
+      const text = part.slice(sgr?.[0].length ?? 0);
+      const content = plain.includes(mark) ? text : text.slice(text.indexOf(mark) + 1);
+      plain += text;
+      if (!plain.includes(mark) || !content.trim()) continue;
+      if (!grey) typed = true;
+      seen = true;
+    }
+    if (plain.trimEnd() === target) return seen && !typed;
   }
-  return seen;
+  return false;
 }
 
 /** While background tasks run, Agy (1.5.24) ends the status row with `· N task(s) · /tasks` */

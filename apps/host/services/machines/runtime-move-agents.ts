@@ -6,7 +6,7 @@ import { omoSessionForPane } from "../../agents/omo/omo.ts";
 import { paneGet, paneRead, sessionSnapshot } from "../../herdr/client.ts";
 import type { AgentTaskStatus } from "../../panes/agent-tasks.ts";
 import { paneRunsOmo } from "../../panes/transcript-paths.ts";
-import { resumedAgentPid } from "./runtime-move-confirm.ts";
+import { moveStore, resumedAgentPid, sameStore } from "./runtime-move-confirm.ts";
 
 export interface MoveTrackers {
   taskAgents: Pick<AgentTaskStatus, "verifiedAgyCount">;
@@ -30,6 +30,7 @@ export function moveAgentReaders(trackers?: () => MoveTrackers): AgentReaders {
     async agyStore(pane) {
       const store = await readAgyStore(pane);
       if (!store) return null;
+      if (!sameStore(store.root, moveStore("agy"))) throw new Error("Agy uses another store");
       const count = await trackers?.().taskAgents.verifiedAgyCount(pane, store);
       if (!sameAgyStore(store, await readAgyStore(pane))) throw new Error("Agy changed conversation");
       return { session: store.session, owner: JSON.stringify([store.pid, store.started, store.path]),
