@@ -276,7 +276,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
-  it("#6647 + Astra R4 #2: holds queued OmO message when a due tracker refresh switches display from A to B (including Windows without live holder pin)", async () => {
+  it("#6647: holds queued OmO message when a due tracker refresh switches display from A to B (including Windows without live holder pin)", async () => {
     spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
     spyOn(herdr, "paneProcessInfo").mockResolvedValue({
@@ -316,7 +316,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(reply.pending?.error?.code).toBe("pending_target_changed");
   });
 
-  it("#6651 (AGENT-GAP) + Astra #1: fails closed on transitional no-agent snapshot while Agy owns pane, but allows new sends after Agy exits to another agent or shell", async () => {
+  it("#6651 (AGENT-GAP): fails closed on transitional no-agent snapshot while Agy owns pane, but allows new sends after Agy exits to another agent or shell", async () => {
     const root = mkdtempSync(join(tmpdir(), "agy-reuse-"));
     const session = "00000000-0000-4000-8000-000000000009";
     const presenceDir = join(root, "presence");
@@ -336,7 +336,10 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
         pane_id: paneId, shell_pid: 1000, foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }],
       } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
       spyOn(agyPresence, "heldPaths").mockResolvedValue([lockPath]);
-      spyOn(agyPresence, "processIdentity").mockImplementation(() => agyAlive ? { started: "1000" } : null);
+      spyOn(agyPresence, "processIdentity").mockImplementation(() => {
+        if (!agyAlive) throw Object.assign(new Error("process exited"), { code: "ESRCH" });
+        return { started: "1000" };
+      });
       if (process.platform === "linux" || process.platform === "darwin") {
         expect(await agyStore.resolveAgyStore({ agent: "agy", pane_id: paneId })).not.toBeNull();
         expect(agyStore.agyOwnsPane(paneId)).toBe(true);
@@ -346,7 +349,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
         expect(duringAgy.agyOwned).toBe(true);
         expect(() => verifyAgyArrival(duringAgy, { agent: null })).toThrow(/terminal or agent session changed/);
 
-        // 2. Agy exits (process dead) and user starts Codex in the same pane -> new Chat send MUST succeed!
+        // A later submission can use the pane after Agy exits.
         agyAlive = false;
         const afterExit = captureSubmittedTarget(paneId, false, () => null, false);
         expect(afterExit.agyOwned).toBe(false);
@@ -363,7 +366,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     }
   });
 
-  it("Astra #2: rejects a delayed Codex image-path submission when the thread switches while awaiting the serialized lane", async () => {
+  it("rejects a delayed Codex image-path submission when the thread switches while awaiting the serialized lane", async () => {
     spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
     spyOn(herdr, "paneProcessInfo").mockResolvedValue({
@@ -417,7 +420,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
-  it("Astra #3: queued Agy writer checks agyVisit synchronously after stillInFront catches a same-PID conversation switch", async () => {
+  it("queued Agy writer checks agyVisit synchronously after stillInFront catches a same-PID conversation switch", async () => {
     let visit = "visit-1";
     spyOn(agyStore, "agyVisit").mockImplementation(() => visit);
     spyOn(agyStore, "agyOwnsPane").mockReturnValue(true);
@@ -502,7 +505,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       expect(visit2).toBeDefined();
       expect(visit2).not.toBe(visit1);
 
-      // 3. Restore original inode A and observe again -> MUST mint visit3 !== visit1 (no ABA!)
+      // Restoring the original file must not restore its old visit.
       renameSync(ledgerPath, otherB);
       renameSync(backupA, ledgerPath);
       const s3 = await agyStore.resolveAgyStore(pane);
@@ -547,7 +550,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(outcome2).toBe("unconfirmed");
     expect(pressed).toEqual([]);
 
-    // Case 3 (Astra #4): another client types a draft during the second async accepted() probe -> Alt+M is withheld!
+    // A second receipt read can race a draft typed by another client.
     const draftScreen = `● Running\n▸ hello (alt+m to send immediately)\n${BAR}\n> unfinished draft\n${BAR}\n`;
     let screen = queuedScreen;
     let probeCount = 0;
@@ -562,9 +565,11 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       },
       press: async (key) => { pressed3.push(key); },
       restarting: () => {},
-      now: () => (t3 += 400),
-      wait: async () => {},
+      now: () => t3,
+      wait: async (ms) => { t3 += ms; },
     });
+    expect(probeCount).toBeGreaterThanOrEqual(2);
+    expect(screen).toBe(draftScreen);
     expect(outcome3).toBe("queued");
     expect(pressed3).toEqual([]);
   });
@@ -624,7 +629,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(frames.find((f) => f.type === "pending-result" && f.id === 2)).toMatchObject({ ok: false, code: "agy_send_now_queued" });
   });
 
-  it("Astra R2 #1: allows standalone Codex slash commands (/resume <id>, /compact) through pendingFrames while rejecting unproven served sessions and non-command null tokens", async () => {
+  it("allows standalone Codex /resume and /compact but refuses a served command without a selection", async () => {
     spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
     spyOn(codexApprovals, "servedSelection").mockReturnValue(null);
@@ -675,7 +680,6 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(frames.find((f) => f.type === "submit-result" && f.id === 2)).toMatchObject({ ok: true });
     expect(writes).toEqual(["prompt:/resume fixture-session", "prompt:/compact"]);
 
-    // Unproven served ovis:codex slash command MUST still be rejected.
     paneSource = "ovis:codex";
     await delivery.pendingFrames.submit(owner as never, {
       type: "submit", id: 3, pane_id: "p", text: "/compact", payload: "/compact", delivery: "immediate",
@@ -684,7 +688,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(writes).toEqual(["prompt:/resume fixture-session", "prompt:/compact"]);
   });
 
-  it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("Astra R2 #2: clears Agy ownership when processIdentity throws ENOENT after exit and returns correlated refusal on EACCES", async () => {
+  it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("clears Agy ownership when processIdentity throws ENOENT after exit and returns correlated refusal on EACCES", async () => {
     const root = mkdtempSync(join(tmpdir(), "agy-enoent-"));
     const session = "00000000-0000-4000-8000-000000000011";
     const presenceDir = join(root, "presence");
@@ -750,7 +754,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     }
   });
 
-  it("Astra R2 #3: withholds Pi Enter if Pi switches branches on the same PID during the final foreground lookup", async () => {
+  it("withholds Pi Enter if Pi switches branches on the same PID during the final foreground lookup", async () => {
     let branchGen = "gen-A";
     spyOn(piMod, "piTranscriptPath").mockImplementation(async () => ({
       path: "/tmp/pi-session.jsonl",
@@ -796,12 +800,11 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     } as never);
     await settled();
 
-    // Paste landed on branch A, then branch switched to B during Enter's final foreground lookup -> Enter MUST be withheld!
     expect(writes).toEqual(["paste:\u001b[200~for branch A\u001b[201~"]);
     expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "submit_changed" });
   });
 
-  it("Astra R3 #1: rejects a delayed OmO message when OmO exits to a shell while awaiting the serialized lane", async () => {
+  it("rejects a delayed OmO message when OmO exits to a shell while awaiting the serialized lane", async () => {
     spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
     let exitedToShell = false;
@@ -845,7 +848,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
-  it.skipIf(process.platform === "win32")("Astra R3 #2: queued OmO transport guard receives the verified pane cwd even when tracker has no session yet", async () => {
+  it.skipIf(process.platform === "win32")("queued OmO transport guard receives the verified pane cwd even when tracker has no session yet", async () => {
     spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
     spyOn(herdr, "paneProcessInfo").mockResolvedValue({
@@ -900,7 +903,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(seenCwds.every((cwd) => cwd === "/work/project")).toBe(true);
   });
 
-  it("Astra R3 #3 + R4 #1: accepts recognized interactive shells and herdr-core default Windows PowerShell prompt hook while rejecting arbitrary commands", async () => {
+  it("accepts recognized interactive shells and herdr-core default Windows PowerShell prompt hook while rejecting arbitrary commands", async () => {
     const HC_SHELL = [
       "powershell.exe", "-NoExit", "-Command",
       "$global:__hc_prompt = $function:prompt; function global:prompt { $p = & $global:__hc_prompt; $p }",
@@ -951,7 +954,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(submitted).toEqual(["dir"]);
   });
 
-  it.skipIf(process.platform === "win32")("Astra R3 #4: re-verifies live OmO ownership before native /efforts mutation and refuses without falling back to typing", async () => {
+  for (const change of ["query", "connect"]) it.skipIf(process.platform === "win32")(`refuses /efforts without typing when OmO changes sessions during ${change}`, async () => {
     spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
     spyOn(herdr, "paneProcessInfo").mockResolvedValue({
@@ -969,14 +972,16 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     spyOn(omoPaneSocketMod, "omoPaneSocket").mockResolvedValue("/tmp/omo-fake.sock");
 
     const controlCalls: string[] = [];
-    spyOn(omoControl, "omoControlCall").mockImplementation(async (_sock, req) => {
+    spyOn(omoControl, "omoControlCall").mockImplementation(async (_sock, req, mayWrite, _timeout, confirm) => {
       const type = String(req["type"]);
-      controlCalls.push(type);
       if (type === "get_available_thinking_levels") {
-        // Same-PID session switch from A to B during the async level query!
-        liveSession = "session-B";
+        controlCalls.push(type);
+        if (change === "query") liveSession = "session-B";
         return { success: true, data: { levels: ["off", "low", "high"] } };
       }
+      if (change === "connect") liveSession = "session-B";
+      if ((confirm && !await confirm()) || (mayWrite && !mayWrite())) return "unsent";
+      controlCalls.push(type);
       return { success: true };
     });
 
@@ -1004,12 +1009,13 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       type: "submit", id: 1, pane_id: "p", text: "/efforts high", payload: "/efforts high", delivery: "immediate",
     } as never);
 
+    expect(liveSession).toBe("session-B");
     expect(controlCalls).toEqual(["get_available_thinking_levels"]);
     expect(typed).toEqual([]);
     expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
-  it("#6665 + Astra R4 #3: parses a live Pi dialog above a compact meter and rejects it once a new input prompt appears below the meter", () => {
+  it("#6665: parses a live Pi dialog above a compact meter and rejects it once a new input prompt appears below the meter", () => {
     const liveScreen = [
       "Run shell command?",
       "",
@@ -1019,9 +1025,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       "~/app • 1.2k/200k (0.6%)",
     ].join("\n");
     const staleScreen = `${liveScreen}\n❯ next`;
-    // Live dialog MUST parse first (non-vacuous control).
     expect(parsePrompt("pi", liveScreen)).not.toBeNull();
-    // Stale dialog with a new prompt below the compact meter MUST be rejected.
     expect(parsePrompt("pi", staleScreen)).toBeNull();
   });
 
@@ -1065,14 +1069,13 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       const menu = parsePrompt("codex", openMenu(0))!;
       expect(menu.responder).toBe("codex-async-question");
 
-      // Control: stable rollout + stable cursor -> true
       activeScreen = openMenu(0);
       activeRollout = rolloutA;
       pathReads = 0;
       screenReads = 0;
       expect(await queuedQuestionCurrent("p", queued, { menu, cursor: 0 })).toBe(true);
 
-      // Case 1 (#6691): pane switches rollout A -> B during liveScreen while A's file stays unchanged -> false!
+      // The menu looks identical and the first rollout stays unchanged.
       activeScreen = openMenu(0);
       activeRollout = rolloutA;
       pathReads = 0;
@@ -1081,7 +1084,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       expect(await queuedQuestionCurrent("p", queued, { menu, cursor: 0 })).toBe(false);
       switchRolloutOnRead = false;
 
-      // Case 2 (Astra R4 #4): cursor moves 0 -> 1 during the second queuePath lookup -> false!
+      // The cursor moves while resolving the same rollout again.
       activeScreen = openMenu(0);
       activeRollout = rolloutA;
       pathReads = 0;
@@ -1093,7 +1096,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     }
   });
 
-  it("Astra R5 #1: keeps ambiguous fallback Enter timeouts uncertain under command_key instead of returning FALLBACK_ENTER_WITHHELD_MESSAGE", async () => {
+  it("keeps ambiguous fallback Enter timeouts uncertain under command_key instead of returning FALLBACK_ENTER_WITHHELD_MESSAGE", async () => {
     const pane = { pane_id: "p", terminal_id: "t1", agent: null, agent_status: "idle", agent_session: null, cwd: "/w" };
     let enterBehavior: "timeout" | "cancelled" = "timeout";
     const writes: string[] = [];
@@ -1160,7 +1163,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     });
   });
 
-  it("Astra R5 #2: rejects busy Windows shells (non-console descendants or unreadable process table) at admission and transport confirm", async () => {
+  it("rejects busy Windows shells (non-console descendants or unreadable process table) at admission and transport confirm", async () => {
     const shellRow = { pid: 41000, parent: 1, path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", commandLine: "powershell.exe", started: 1000 };
     const conhostRow = { pid: 41001, parent: 41000, path: "C:\\Windows\\System32\\conhost.exe", commandLine: "conhost.exe", started: 1001 };
     const childRow = { pid: 41002, parent: 41000, path: "C:\\Program Files\\nodejs\\node.exe", commandLine: "node.exe agent.js", started: 1002 };
@@ -1231,7 +1234,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     }
   });
 
-  it("Astra R5 #3: rejects Windows OmO sends when omo.sessionOf switches or clears after admission", async () => {
+  it("rejects Windows OmO sends when omo.sessionOf switches or clears after admission", async () => {
     const platformDesc = Object.getOwnPropertyDescriptor(process, "platform")!;
     Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
     try {
@@ -1294,7 +1297,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     }
   });
 
-  it("Astra R5 #4: withholds Agy steering alt+m when a draft is typed during writer.targetGuard.confirm()", async () => {
+  it("withholds Agy steering alt+m when a draft is typed during writer.targetGuard.confirm()", async () => {
     const pane = { pane_id: "p", terminal_id: "t1", agent: "agy", agent_status: "working", agent_session: null, cwd: "/w" };
     const cleanQueuedScreen = [
       "Thinking…",
@@ -1381,7 +1384,9 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(frames.find((f) => f.type === "pending-result" && f.id === 2)).toMatchObject({ ok: false, code: "submit_changed" });
   });
 
-  for (const replacement of ["bash", "node"]) it.skipIf(process.platform === "win32")(`#6654: checks the program at paste time when bash becomes ${replacement} with the same PID`, async () => {
+  for (const scenario of ["stable", "replaced", "expired before paste", "expired after paste"]) it.skipIf(process.platform === "win32")(`#6654: rechecks a shell with the same PID at paste time (${scenario})`, async () => {
+    const now = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(now);
     spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
     const currentPid = 41000;
@@ -1403,10 +1408,12 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       writes.push(keys.join(",") + ":" + program);
     });
     spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _sock, guard, confirm) => {
-      program = replacement;
+      if (scenario === "replaced") program = "node";
+      if (scenario === "expired before paste") clock.mockReturnValue(now + 5001);
       if (confirm && !await confirm()) throw new herdr.HerdrError("cancelled", "withheld");
       if (guard && !guard()) throw new herdr.HerdrError("cancelled", "withheld");
       writes.push(`paste:${text}:${program}`);
+      if (scenario === "expired after paste") clock.mockReturnValue(now + 5001);
     });
 
     const submitText = createSubmitText({
@@ -1427,12 +1434,15 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     await delivery.pendingFrames.submit(owner as never, {
       type: "submit", id: 1, pane_id: "p", text: "do work", payload: "do work", delivery: "immediate",
     } as never);
-    if (replacement === "bash") {
+    if (scenario === "stable" || scenario === "expired after paste") {
       expect(writes).toEqual(["paste:do work:bash", "Enter:bash"]);
+      expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: true });
       return;
     }
     expect(writes).toEqual([]);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({
+      ok: false, code: scenario === "replaced" ? "pending_target_changed" : "submit_timeout",
+    });
   });
 
   it("#6667: Send now stays unconfirmed when Agy goes idle after Enter with a partial log", async () => {
