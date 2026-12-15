@@ -180,10 +180,10 @@ function near(job: OmoJob, startedAt: number): boolean {
   return startedAt >= job.at - LOOKBACK_MS && startedAt <= job.at + SKEW_MS;
 }
 
-/** Binds `job` to the newest loose listing of its id near its answer, if any. */
+/** Binds `job` to the unique loose listing of its id near its answer, if any. */
 function bindLoose(jobs: OmoJobs, job: OmoJob): { jobs: OmoJobs; job: OmoJob } {
-  let best: { id: string; startedAt: number; at: number } | undefined;
-  for (const seen of jobs.loose ?? []) if (seen.id === job.id && near(job, seen.startedAt) && (!best || seen.startedAt > best.startedAt)) best = seen;
+  const matches = (jobs.loose ?? []).filter((seen) => seen.id === job.id && near(job, seen.startedAt));
+  const best = matches.length === 1 ? matches[0] : undefined;
   if (!best) return { jobs, job };
   return { jobs: { ...jobs, loose: jobs.loose!.filter((seen) => seen !== best) }, job: { ...job, startedAt: best.startedAt } };
 }
@@ -278,7 +278,20 @@ function bindListed(jobs: OmoJobs, items: readonly { id: string; startedAt: numb
   const told = jobsOf(next).filter((job) => job.id === items[0]!.id && job.startedAt === undefined);
   const owned = onlyMatching(items, told, (job, startedAt) => near(job, startedAt) && (job.ended === undefined || startedAt <= job.ended.at));
   if (owned === null) return next;
-  for (const [index, job] of owned) next = replaced(next, { ...job, startedAt: items[index]!.startedAt });
+  for (const [index, job] of owned) {
+    const startedAt = items[index]!.startedAt;
+    if (job.ended?.status === "ended" && job.ended.rank === undefined) {
+      // ended speculatively when a same-id start arrived before any list; this complete list still shows it running
+      const { ended: _speculative, ...reopened } = job;
+      next = {
+        ...next,
+        ended: next.ended.filter((each) => each.seq !== job.seq),
+        running: [...next.running, { ...reopened, startedAt }].slice(-RUNNING_LIMIT),
+      };
+    } else {
+      next = replaced(next, { ...job, startedAt });
+    }
+  }
   let rest = items.filter((_, index) => !owned.some(([taken]) => taken === index));
   const waiting = (next.unconfirmed ?? []).filter((job) => job.id === items[0]!.id && job.startedAt === undefined);
   const confirmed = onlyMatching(rest, waiting, (job, startedAt) => near(job, startedAt));

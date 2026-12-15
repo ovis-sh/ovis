@@ -302,11 +302,27 @@ describe("review follow-ups", () => {
     life(60, [sessions([item("bash_1", 50)])]),
   ]);
 
-  it("match a reused id's starts across the whole list, the same whatever its order", () => {
+  it("match a reused id's starts across the whole list, the same whatever its order, reopening a listed job", () => {
+    const at51 = play([started(1, "bash_1"), started(50, "bash_1"), life(51, [sessions([item("bash_1", 1), item("bash_1", 50)])])]);
+    expect(omoJobCount(at51, null)).toBe(2);
+    expect(jobs(at51)).toEqual([["bash_1", 1, "running"], ["bash_1", 50, "running"]]);
+
     const forward = both(item("bash_1", 1), item("bash_1", 50));
     const backward = both(item("bash_1", 50), item("bash_1", 1));
     expect(jobs(forward)).toEqual([["bash_1", 1, "ended"], ["bash_1", 50, "running"]]);
+    expect(forward.ended[0]?.ended?.at).toBe(T0 + 60_000);
     expect(jobs(backward)).toEqual(jobs(forward));
+  });
+
+  it("defer loose binding when two loose starts fit an arriving answer so the live start is not wrongly ended", () => {
+    const state = play([
+      life(50, [sessions([item("bash_1", 1), item("bash_1", 50)])]),
+      started(51, "bash_1"),
+      started(130, "bash_1"),
+      life(131, [sessions([item("bash_1", 1)])]),
+    ]);
+    // 51s answer fit both 1s and 50s so it waited; 130s uniquely took 50s, then 131s bound 51s to 1s (reopened) and ended 50s
+    expect(jobs(state)).toEqual([["bash_1", 1, "running"], ["bash_1", 50, "ended"]]);
   });
 
   it("bind none of a reused id's starts that two jobs could each own, and end neither from the lists", () => {
