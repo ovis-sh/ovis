@@ -477,7 +477,9 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       await page.waitForFunction(async () => await navigator.clipboard.readText() === "HIST-300", undefined, { timeout: 5000 });
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "HIST-300");
       await page.evaluate(() => navigator.clipboard.writeText("paste-from-selection"));
-      await strip.getByRole("button", { name: "Paste", exact: true }).tap();
+      const menuPaste = strip.getByRole("button", { name: "Paste", exact: true });
+      assert.match(await menuPaste.innerText(), /Terminal/);
+      await menuPaste.tap();
       await page.waitForFunction(() => JSON.stringify(window.historyFixture.inputs).includes("paste-from-selection"), undefined, { timeout: 5000 });
       await strip.waitFor({ state: "detached" });
       await holdWord();

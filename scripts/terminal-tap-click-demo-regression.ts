@@ -101,6 +101,24 @@ await withDemoBrowser({ tempPrefix: "terminal-tap-click-demo-", afterTransport: 
       }
       console.log(`PASS ${name}: a tap on a 3x phone reaches the program on the tapped cell`);
       const draft = page.getByRole("textbox", { name: "Terminal input line" });
+      await draft.fill("unfinished");
+      const paste = "row1\nrow2";
+      const field = page.locator(".pane-frame.is-current .xterm-helper-textarea");
+      await field.focus();
+      const prior = await typed();
+      await field.evaluate((el, text) => {
+        const data = new DataTransfer();
+        data.setData("text/plain", text);
+        el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+      }, paste);
+      const review = page.getByRole("alertdialog");
+      await review.waitFor();
+      assert.equal(await typed(), prior, "grid paste waits for review even with the input line open");
+      await review.getByRole("button", { name: "Paste", exact: true }).tap();
+      await page.waitForFunction(() => window.tapFixture.inputs.some((frame) => frame.text?.includes("row2")));
+      assert.equal((await typed()).slice(prior.length), "row1\rrow2", "only the grid receives the approved paste");
+      assert.equal(await draft.inputValue(), "unfinished");
+      await draft.fill("");
       const read = page.getByRole("button", { name: "Reading mode", exact: true });
       const arrows = page.locator('.key-bar [data-key="panel:arrows"]');
       const toggle = page.locator('.key-bar [data-key="direct"]');

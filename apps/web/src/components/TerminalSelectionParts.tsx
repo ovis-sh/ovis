@@ -15,7 +15,7 @@ export interface TerminalSelectionRowProps {
   machineId: string;
   title: string | null;
   selectionQuote: TerminalSelectionOffer;
-  onPaste: (() => void) | undefined;
+  paste: { target: string; run: () => void } | undefined;
   touchHandles: TouchSelectionHandles | null;
   paneRef: RefObject<string | null>;
   chatViewRef: RefObject<boolean>;
@@ -27,7 +27,7 @@ export interface TerminalSelectionRowProps {
   setNativeSelectText: (text: string | null) => void;
 }
 
-export function TerminalSelectionRow({ paneId, machineId, title, selectionQuote, touchHandles, onPaste, paneRef, chatViewRef, termRef, cancelTouchRef, captureNativeSelectTextRef, selectionSheetGeneration, noteClipboard, setNativeSelectText }: TerminalSelectionRowProps) {
+export function TerminalSelectionRow({ paneId, machineId, title, selectionQuote, touchHandles, paste, paneRef, chatViewRef, termRef, cancelTouchRef, captureNativeSelectTextRef, selectionSheetGeneration, noteClipboard, setNativeSelectText }: TerminalSelectionRowProps) {
   const t = useT();
   const menu = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -81,11 +81,12 @@ export function TerminalSelectionRow({ paneId, machineId, title, selectionQuote,
         }}>
         {selectionQuote.action === "copy" ? <><ClipboardCheck aria-hidden="true" />{t("Copy")}</> : <><Quote aria-hidden="true" />{t("Quote in message")}</>}
       </button>
-      {touchHandles && onPaste && (
+      {touchHandles && paste && (
         <button type="button" className="terminal-banner terminal-banner-action terminal-quote"
-          onClick={() => { cancelTouchRef.current(); onPaste(); }}>
+          aria-label={t("Paste")} aria-description={paste.target}
+          onClick={() => { cancelTouchRef.current(); paste.run(); }}>
           <ClipboardPaste aria-hidden="true" />
-          {t("Paste")}
+          <span className="flex flex-col leading-tight">{t("Paste")}<span className="text-xs text-text-dim">{paste.target}</span></span>
         </button>
       )}
       {touchHandles && (

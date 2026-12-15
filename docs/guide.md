@@ -516,8 +516,9 @@ On a phone:
   reorder every key, register a combination such as Ctrl+W, add editing keys or F1–F12, or restore
   the default row.
 - Hold a word in the terminal to select it. Drag either handle to adjust the selection, then tap
-  **Copy** or **Select text**. **Paste** goes to the input line when it is open, or to the terminal
-  when you type directly. If the program has bracketed paste off, each line break can run a
+  **Copy** or **Select text**. The **Paste** button shows its destination. It uses the input line
+  when open and the terminal otherwise. A keyboard paste goes to the focused field, so tap the
+  input line first to edit a draft. If the program has bracketed paste off, each line break can run a
   command. Check each ↵ in the preview, including one at the end, before tapping **Paste**.
   Ovis refuses a direct paste in this case if the text also contains tabs, other control characters
   or text direction controls. Open **Input line** to paste and edit the text before sending it.

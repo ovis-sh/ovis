@@ -664,8 +664,8 @@ export function PaneTerminal({
   const reading = readingPane !== null && readingPane === readTarget;
   const canPaste = !reading && active && presented && shown && keyboardControlUsable && !follow && !unsupported
     && !released && !secretActive && !linePasting && !lineComposing && nativeSelectText === null;
-  const canReviewPaste = canPaste && coarse && !chatView && directTyping;
-  useLayoutEffect(() => { setPasteReview(null); }, [machineId, outputTarget, canReviewPaste]);
+  const canReviewPaste = canPaste && coarse && !chatView;
+  useLayoutEffect(() => { setPasteReview(null); }, [machineId, outputTarget, canReviewPaste, directTyping]);
   const reviewPaste = useCallback((review: TerminalPasteReview) => {
     setPasteReview((previous) => previous ?? review);
   }, []);
@@ -843,7 +843,7 @@ export function PaneTerminal({
   const selectionRow = paneId !== null && !chatView && selectionQuote?.pane === paneId &&
     <TerminalSelectionRow paneId={paneId} machineId={machineId} title={title} selectionQuote={selectionQuote} touchHandles={touchHandles} paneRef={paneRef} chatViewRef={chatViewRef}
       termRef={termRef} cancelTouchRef={cancelTouchRef} captureNativeSelectTextRef={captureNativeSelectTextRef} selectionSheetGeneration={selectionSheetGeneration} noteClipboard={noteClipboard} setNativeSelectText={setNativeSelectText}
-      onPaste={canPaste ? pasteFromBar : undefined} />;
+      paste={canPaste ? { target: inputLine ? t("Input line") : t("Terminal"), run: pasteFromBar } : undefined} />;
 
   const findBarShown = presented && findOpen && !chatView && paneId !== null;
   const terminalKeyBarShown = presented && paneId !== null && !reading && !secretField && !observing && !chatView && (!foldKeys || keysOpen);
