@@ -47,6 +47,7 @@ interface MachineOverlay {
   readonly provWorkspaces: Map<string, ProvisionalWorkspaceEntry>;
   readonly provTabs: Map<string, ProvisionalTabEntry>;
   readonly provPanes: Map<string, ProvisionalPaneEntry>;
+  readonly nullObserved: Set<string>;
   readonly adoptedTerminals: Map<string, string>;
   readonly snapshotCache: WeakMap<SessionSnapshot, { version: number; result: SessionSnapshot }>;
 }
@@ -79,6 +80,7 @@ function emptyOverlay(): MachineOverlay {
     provWorkspaces: new Map(),
     provTabs: new Map(),
     provPanes: new Map(),
+    nullObserved: new Set(),
     adoptedTerminals: new Map(),
     snapshotCache: new WeakMap(),
   };
@@ -118,6 +120,7 @@ function pruneExpired(overlay: MachineOverlay, now: number): boolean {
   for (const [key, entry] of overlay.provPanes) {
     if (now - entry.at > PROVISIONAL_TTL_MS) {
       overlay.provPanes.delete(key);
+      overlay.nullObserved.delete(key);
       changed = true;
     }
   }
@@ -453,6 +456,7 @@ export class OptimisticRosterStore {
     overlay.workspaces.delete(opts.workspaceId);
     overlay.tabs.delete(tabId);
     overlay.panes.delete(opts.paneId);
+    overlay.nullObserved.delete(opts.paneId);
     overlay.adoptedTerminals.delete(opts.paneId);
 
     const workspace: HerdrWorkspace = {
@@ -518,6 +522,7 @@ export class OptimisticRosterStore {
     const tabId = opts.tabId || provisionalTabId(opts.paneId);
     overlay.tabs.delete(tabId);
     overlay.panes.delete(opts.paneId);
+    overlay.nullObserved.delete(opts.paneId);
     overlay.adoptedTerminals.delete(opts.paneId);
 
     const tab: HerdrTab = {
@@ -568,6 +573,7 @@ export class OptimisticRosterStore {
     const overlay = this.overlay(machineId);
     const now = Date.now();
     overlay.panes.delete(opts.paneId);
+    overlay.nullObserved.delete(opts.paneId);
     overlay.adoptedTerminals.delete(opts.paneId);
 
     const pane: HerdrPane = {
@@ -640,8 +646,12 @@ export class OptimisticRosterStore {
    */
   stableTerminalId(machineId: string, paneId: string | null | undefined, terminalId: string | null | undefined): string | null {
     this.syncScope();
-    if (!paneId || !terminalId) return null;
+    if (!paneId) return null;
     const overlay = this.machines.get(machineId);
+    if (!terminalId) {
+      if (overlay?.provPanes.has(paneId)) overlay.nullObserved.add(paneId);
+      return null;
+    }
     if (!overlay) return terminalId;
     const adopted = overlay.adoptedTerminals.get(paneId);
     if (adopted === undefined) return terminalId;
@@ -679,7 +689,10 @@ export class OptimisticRosterStore {
         for (const [paneId] of overlay.provPanes) {
           const realPane = paneById.get(paneId);
           if (realPane) {
-            if (realPane.terminal_id) overlay.adoptedTerminals.set(paneId, realPane.terminal_id);
+            if (realPane.terminal_id && overlay.nullObserved.has(paneId)) {
+              overlay.adoptedTerminals.set(paneId, realPane.terminal_id);
+            }
+            overlay.nullObserved.delete(paneId);
             overlay.provPanes.delete(paneId);
             const syntheticTab = provisionalTabId(paneId);
             if (overlay.provTabs.delete(syntheticTab)) changed = true;

@@ -75,7 +75,7 @@ export interface TabStripProps {
   snapshot: SessionSnapshot;
   workspace: WorkspaceInfo;
   selectedPane: PaneInfo;
-  onSelectPane: (paneId: string) => void;
+  onSelectPane: (paneId: string, focusInput?: boolean) => void;
   /**
    * The user's picks of a pane so far, from anywhere on the page (App's `picks`), for the strip of the page's own
    * selection: a split view's other halves pick without it. A close answered after one opens nothing: herdr can publish
@@ -559,7 +559,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
       } else if (!beside) {
         const afterSnapshot = optimisticRoster.applyToSnapshot(machineId, beforeSnapshot);
         const fallback = paneAfterClose(beforeSnapshot, afterSnapshot, selectedPane.pane_id, null, (scope, id) => lastViewedPane(scope, machineId, id));
-        if (fallback) onSelectPane(fallback);
+        if (fallback) onSelectPane(fallback, false);
         focusWorkspaceListToggle();
       }
     } else if (beside && stripFocused) {

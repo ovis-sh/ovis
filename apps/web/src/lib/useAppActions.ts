@@ -231,14 +231,17 @@ export function useAppActions({
           ahead?.drop();
           throw reason;
         }
-        optimisticRoster.injectProvisionalTab(found.machineId, {
-          workspaceId: found.workspace.workspace_id,
-          paneId: created.pane_id,
-          tabId: (created as { tab_id?: string }).tab_id,
-          label: null,
-          cwd: found.cwd,
-          agent: null,
-        });
+        const alreadyInRoster = machinesRef.current.find((machine) => machine.id === found.machineId)?.snapshot?.panes.some((pane) => pane.pane_id === created.pane_id) === true;
+        if (!alreadyInRoster) {
+          optimisticRoster.injectProvisionalTab(found.machineId, {
+            workspaceId: found.workspace.workspace_id,
+            paneId: created.pane_id,
+            tabId: (created as { tab_id?: string }).tab_id,
+            label: null,
+            cwd: found.cwd,
+            agent: null,
+          });
+        }
         afterTabCreate(() => optimisticRoster.isProvisionalPane(found.machineId, created.pane_id)
           || !machinesRef.current.find((machine) => machine.id === found.machineId)?.snapshot?.panes.some((pane) => pane.pane_id === created.pane_id));
         const still = selectionStill(asked, selectionRef.current);

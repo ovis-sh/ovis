@@ -336,7 +336,7 @@ export function useSelectPane({ pendingLink, pendingFile, setLinkLanded, selecti
     setNotificationViewTarget(null); setTerminalPeek(null);
     if (leaves) setHeaderNote(noteAfterSelection);
     setAutoSelected(!focusInput);
-    setDrawerOpen(false);
+    if (focusInput) setDrawerOpen(false);
   }, []);
   return { selectPane };
 }

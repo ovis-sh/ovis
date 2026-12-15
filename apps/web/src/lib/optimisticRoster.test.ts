@@ -158,4 +158,31 @@ describe("OptimisticRosterStore", () => {
     });
     expect(projected.panes.some((p) => p.pane_id === "w-wt:p1" && p.cwd === "/repo-wt/feat-fast")).toBe(true);
   });
+
+  it("keeps terminalId stable when provisional pane transitions to real server terminal, and never flips an already-real terminal back to null", () => {
+    const store = new OptimisticRosterStore();
+    const base = makeSnapshot();
+
+    // Case 1: HTTP returns before SSE -> provisional pane renders with terminal_id "".
+    store.injectProvisionalTab("local", { workspaceId: "w1", paneId: "w1:p-fast", tabId: "w1:t-fast" });
+    expect(store.stableTerminalId("local", "w1:p-fast", "")).toBeNull();
+    const withRealFast: SessionSnapshot = {
+      ...base,
+      panes: [...base.panes, { pane_id: "w1:p-fast", workspace_id: "w1", tab_id: "w1:t-fast", terminal_id: "term-fast", revision: 1, focused: false, agent_status: "idle" }],
+    };
+    store.reconcileMachines([{ id: "local", name: "Local", state: "connected", snapshot: withRealFast } as never]);
+    expect(store.stableTerminalId("local", "w1:p-fast", "term-fast")).toBeNull();
+    expect(store.stableTerminalId("local", "w1:p-fast", "term-restarted")).toBe("term-restarted");
+
+    // Case 2: SSE arrives before HTTP -> real pane already rendered with "term-race".
+    store.injectProvisionalTab("local", { workspaceId: "w1", paneId: "w1:p-race", tabId: "w1:t-race" });
+    expect(store.stableTerminalId("local", "w1:p-race", "term-race")).toBe("term-race");
+    const withRealRace: SessionSnapshot = {
+      ...base,
+      panes: [...base.panes, { pane_id: "w1:p-race", workspace_id: "w1", tab_id: "w1:t-race", terminal_id: "term-race", revision: 1, focused: false, agent_status: "idle" }],
+    };
+    store.reconcileMachines([{ id: "local", name: "Local", state: "connected", snapshot: withRealRace } as never]);
+    // Must stay "term-race" rather than flipping to null and forcing a detach/re-attach mid-typing.
+    expect(store.stableTerminalId("local", "w1:p-race", "term-race")).toBe("term-race");
+  });
 });

@@ -440,7 +440,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     if (!activePane || !closingSet.has(activePane.workspace_id)) return;
     const after = optimisticRoster.applyToSnapshot(machineId, before);
     const fallback = paneAfterClose(before, after, selectedPaneId, null, (scope, id) => lastViewedPane(scope, machineId, id));
-    if (fallback) actions.selectPane(fallback);
+    if (fallback) actions.selectPane(fallback, false);
   };
   const leaveOptimistic = (closingWorkspaceIds: readonly string[], repoKey: string | undefined, close: () => Promise<void>): void => {
     const handle = optimisticRoster.tombstoneWorkspaces(machineId, closingWorkspaceIds);
