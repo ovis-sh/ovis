@@ -5,7 +5,7 @@ import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { RenderBoundary } from "./RenderBoundary.tsx";
 import { UiDialog } from "./ui/Dialog.tsx";
 
-export type LazySurfaceMode = "docked" | "modal" | "page";
+export type LazySurfaceMode = "docked" | "modal" | "page" | "sheet";
 
 /** Escape closes the surface while its chunk loads or after it failed, as the surface itself would once drawn. */
 function useEscapeClose(onClose: (() => void) | undefined): void {
@@ -25,7 +25,7 @@ function useEscapeClose(onClose: (() => void) | undefined): void {
 const NOOP = (): void => {};
 
 /** A modal fallback owns the keyboard as the dialog it stands for will: Tab stays inside until that dialog mounts. */
-function ModalFallback({ onClose, children }: { onClose?: (() => void) | undefined; children: ReactNode }) {
+function ModalFallback({ mode, onClose, children }: { mode: "modal" | "sheet"; onClose?: (() => void) | undefined; children: ReactNode }) {
   const surface = useRef<HTMLDivElement>(null);
   const setSurface = useCallback((node: HTMLDivElement | null) => {
     surface.current = node;
@@ -37,7 +37,7 @@ function ModalFallback({ onClose, children }: { onClose?: (() => void) | undefin
     <UiDialog
       open
       onClose={onClose ?? NOOP}
-      manageBack={false}
+      manageBack={mode === "sheet"}
       disablePointerDismissal={!onClose}
       surfaceRef={setSurface}
       initialFocus={() => surface.current?.querySelector<HTMLElement>("button:not(:disabled)") ?? surface.current}
@@ -66,13 +66,13 @@ function LazyLoadError({ mode, hidden, onClose }: { mode: LazySurfaceMode; hidde
 
   if (mode === "docked") return <aside className="file-panel relative flex flex-col w-[var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] flex-[0_0_var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] min-w-0 min-h-0 border-l border-border bg-surface-canvas @container/file-panel">{card}</aside>;
   if (mode === "page") return <main className="file-reader h-full flex flex-col min-w-0">{card}</main>;
-  return <ModalFallback onClose={onClose}>{card}</ModalFallback>;
+  return <ModalFallback mode={mode} onClose={onClose}>{card}</ModalFallback>;
 }
 
 function LazyLoading({ mode, hidden, onClose }: { mode: LazySurfaceMode; hidden?: boolean | undefined; onClose?: (() => void) | undefined }) {
   const t = useT();
   // a dialog asked for and dismissed before its chunk came stays closed: the key is not lost to the wait
-  useEscapeClose(mode === "modal" && !hidden ? onClose : undefined);
+  useEscapeClose((mode === "modal" || mode === "sheet") && !hidden ? onClose : undefined);
   if (hidden) return null;
   const noteClass = "file-viewer-note mt-[var(--space-3)] mx-0 mb-0 text-text-dim text-sm pointer-coarse:text-dense-row text-center";
   if (mode === "docked") {
@@ -90,7 +90,7 @@ function LazyLoading({ mode, hidden, onClose }: { mode: LazySurfaceMode; hidden?
     );
   }
   return (
-    <ModalFallback onClose={onClose}>
+    <ModalFallback mode={mode} onClose={onClose}>
       <p className={noteClass} role="status">{t("Opening…")}</p>
     </ModalFallback>
   );
