@@ -138,7 +138,7 @@ export async function readRawSnapshot(hub: RawSnapshotHub, current = hub.lifetim
     toldClaudePrompts.delete(paneId);
     toldFailures.delete(paneId);
     codexAlertTurn.delete(paneId);
-    hearAgy(paneId, null, "idle");
+    if (newest) hearAgy(paneId, null, "idle");
   }
   for (const pane of named.panes) {
     if ((agentRead.get(pane.pane_id) ?? 0) > read) continue;
@@ -146,7 +146,7 @@ export async function readRawSnapshot(hub: RawSnapshotHub, current = hub.lifetim
     agentNow.set(pane.pane_id, pane.agent ?? null);
     agentRead.set(pane.pane_id, read);
     hearClaude(pane.pane_id, pane.agent, pane.agent_status, false);
-    hearAgy(pane.pane_id, pane.agent, pane.agent_status);
+    if (newest) hearAgy(pane.pane_id, pane.agent, pane.agent_status);
   }
   if (!remoteHc && !hub.stopped) {
     void hub.claudeAgents.refresh(named.panes).catch(() => undefined).then(() => hub.stopped || !current() ? undefined : hub.plans.refresh(named.panes)).catch(() => undefined);

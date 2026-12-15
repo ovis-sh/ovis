@@ -192,3 +192,19 @@ it("stops Agy looks when a pane disappears from a fresh snapshot or herdr is rep
     expect(waiting).toHaveLength(2);
   } finally { reads.mockRestore(); jest.useRealTimers(); }
 });
+
+it("does not let a stale snapshot revive an Agy look for a pane omitted by a newer snapshot", async () => {
+  jest.useFakeTimers();
+  const h = hub();
+  const { waiting, reads } = heldReads();
+  try {
+    h.herdrSays(pane("working"));
+    const finishStale = await h.heldSnapshot();
+    // a newer snapshot omits the pane and finishes first
+    h.herdrSays();
+    await h.snapshot();
+    await finishStale();
+    jest.advanceTimersByTime(10_000);
+    expect(waiting).toHaveLength(0);
+  } finally { reads.mockRestore(); jest.useRealTimers(); }
+});

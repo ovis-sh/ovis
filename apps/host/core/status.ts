@@ -373,6 +373,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     void read.finally(() => agyReads.delete(read));
   }
   async function readAgyScreen(paneId: string, look: { issued: number; taken: number }, number: number): Promise<void> {
+    const askedAt = Date.now();
     let atRest: boolean | null;
     try { atRest = agyStatusRowAtRest((await paneRead({ paneId, source: "detection", format: "text" })).text); } catch { atRest = null; }
     // looks ended or begun again since, or a newer read already taken: this one tells nothing now
@@ -380,7 +381,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     look.taken = number;
     if ((atRest === true) === agyAtRest.has(paneId)) return;
     if (atRest === true) agyAtRest.add(paneId); else agyAtRest.delete(paneId);
-    reportStatus(paneId, restingAgy(paneId, "working"), "agy");
+    reportStatus(paneId, restingAgy(paneId, "working"), "agy", { askedAt });
   }
   /** Agy read working (an event or a snapshot): its screen is looked at until it reads something else; any other agent or status ends the looks. */
   function hearAgy(paneId: string, agent: string | null | undefined, status: AgentStatus): void {
