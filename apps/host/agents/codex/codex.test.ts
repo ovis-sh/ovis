@@ -24,6 +24,12 @@ const message = (role: string, text: string, phase?: string) => item({
 });
 const jsonl = (...records: unknown[]) => records.map((record) => JSON.stringify(record)).join("\n");
 
+it("hides Codex's injected side boundary and preserves identical text typed by a person", () => {
+  const boundary = message("user", "Side conversation boundary.\n\nEverything before this boundary is inherited history from the parent thread.");
+  expect(parseCodexTranscript(jsonl({ ...boundary, metadata: { client_authored: false } }))).toEqual([]);
+  expect(parseCodexTranscript(jsonl({ ...boundary, metadata: { client_authored: true } }))).toHaveLength(1);
+});
+
 const CLOCK_THREAD_CPUTIME_ID_LINUX = 3;
 const CLOCK_THREAD_CPUTIME_ID_DARWIN = 16;
 

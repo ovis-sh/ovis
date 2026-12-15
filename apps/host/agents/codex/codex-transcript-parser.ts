@@ -270,6 +270,8 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
       if (payload.type === "message") {
         if (payload.role === "user") {
           const content = Array.isArray(payload.content) ? payload.content : [{ type: "input_text", text: payload.content }];
+          if ((record(entry.metadata).client_authored === false || record(payload.metadata).client_authored === false)
+            && string(record(content[0]).text).startsWith("Side conversation boundary.\n\nEverything before this boundary is inherited history")) continue;
           const skills = content.flatMap((block) => {
             const skill = selectedSkill(string(record(block).text));
             return skill ? [skill] : [];
