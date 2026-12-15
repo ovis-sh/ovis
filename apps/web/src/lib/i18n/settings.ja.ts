@@ -134,7 +134,7 @@ export const SETTINGS_JA: Record<string, string> = {
   "Lean|key bar layout": "シンプル",
   "Basic|key bar layout": "基本",
   "Custom|key bar layout": "カスタム",
-  "Choose a key bar layout for this device. Lean floats above the keyboard. Tap Input line next to Esc to edit before sending. Basic fills the screen width. Choose Custom to return to a layout you edited.": "この端末のキーバーの配置を選びます。シンプルはキーボードの上に浮かぶ丸い1行です。Esc の横にある入力欄ボタンで送信前に編集できます。基本は画面の幅いっぱいの行です。編集した配置はカスタムを選ぶと元に戻ります。",
+  "Choose a key bar layout for this device. Lean floats above the keyboard with Quick replies and Paste. Tap Input line next to Esc to edit before sending. Basic fills the screen width. Choose Custom to return to a layout you edited.": "この端末のキーバーの配置を選びます。シンプルはキーボードの上に浮かぶ1行にクイック返信と貼り付けを表示します。Esc の横にある入力欄ボタンで送信前に編集できます。基本は画面の幅いっぱいの行です。編集した配置はカスタムを選ぶと元に戻ります。",
   "A short buzz on each key bar key.": "キーバーのキーを押すたびに短く振動します。",
   "Double-tap the terminal to paste": "ターミナルをダブルタップで貼り付け",
   "Keys over the keyboard in Chat": "チャットでキーボードの上にキー列",
