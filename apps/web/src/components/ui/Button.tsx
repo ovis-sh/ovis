@@ -19,11 +19,11 @@ const VARIANT_CLASS: Record<Exclude<ButtonVariant, "icon">, string> = {
   default:
     "bg-[var(--control-bg)] border-[var(--control-border)] shadow-[var(--control-shadow)] text-text-strong hover:enabled:bg-hover hover:enabled:border-border-strong",
   primary:
-    "btn-primary bg-primary border-primary shadow-none text-primary-text hover:enabled:bg-primary-hover hover:enabled:border-primary-hover",
+    "btn-primary bg-primary border-primary text-primary-text hover:enabled:bg-primary-hover hover:enabled:border-primary-hover",
   danger:
-    "btn-danger bg-danger-tint border-status-blocked shadow-none text-danger-text hover:enabled:bg-danger-tint hover:enabled:border-status-blocked",
+    "btn-danger bg-danger-tint border-status-blocked text-danger-text hover:enabled:bg-danger-tint hover:enabled:border-status-blocked",
   ghost:
-    "btn-ghost bg-transparent border-transparent shadow-none text-text hover:enabled:bg-[var(--tab-hover-bg)] hover:enabled:border-transparent",
+    "btn-ghost bg-transparent border-transparent text-text hover:enabled:bg-[var(--tab-hover-bg)] hover:enabled:border-transparent",
 };
 
 export function Button({
