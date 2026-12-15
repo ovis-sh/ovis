@@ -1821,6 +1821,16 @@ describe("herdr-core adapter, new and closed terminals", () => {
     expect(cores[0]!.calls.map(call => call.method)).not.toContain("terminal.get");
   });
 
+  it("rejects tab creation if the pane supplying the worktree label has since finished", async () => {
+    const raw = JSON.stringify({ repo_key: "r", repo_name: "repo", repo_root: "/repo", checkout_path: "/repo", is_linked_worktree: false });
+    const source = terminal("t1", { labels: { "herdr.space": "S", "herdr.tab": "A", "ovis.worktree": raw } });
+    const { socket, runs } = await living([source], {
+      ...NO_DOC, "terminal.get": () => ({ ...source, state: "finished" }),
+    });
+    await expect(tabCreate({ workspaceId: "S", cwd: "/elsewhere" }, socket, () => true)).rejects.toMatchObject({ code: "pane_not_found" });
+    expect(runs).toHaveLength(0);
+  });
+
   it("copies the first valid raw worktree label in displayed order from the tab's layout read", async () => {
     const label = (id: string) => JSON.stringify({ repo_key: "r", repo_name: "repo", repo_root: "/repo", checkout_path: "/repo", is_linked_worktree: false, git_id: id, extra: "kept" });
     const { socket, runs, cores } = await living([
