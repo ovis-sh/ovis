@@ -15,7 +15,7 @@ import { LOCALE_TAGS, setCurrentLanguage } from "./i18n/current.ts";
 import type { AlertPrefs } from "../../../../packages/protocol/notify-policy.ts";
 import { chatFontStack, sanitizeFontFamily } from "./fontFamily.ts";
 import { fontScale, uiFontStack } from "./typography.ts";
-import { sanitizeKeyBarItems, withControls, withHistoryKey, type KeyBarItem } from "./keyBar.ts";
+import { sanitizeKeyBarItems, withControls, withHistoryKey, withSendKey, type KeyBarItem } from "./keyBar.ts";
 import { applyThemeEntry, CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY, DARK_QUERY, DEFAULT_MARKDOWN_STYLE, defaultThemeSetting, MARKDOWN_STYLE_STORAGE_KEY, MARKDOWN_STYLES, readStoredAppearance, resolveTheme, savedMarkdownStyle, SETTINGS_STORAGE_KEY, THEMES_STORAGE_KEY, type MarkdownStyle, type ResolvedTheme, type ThemeSetting } from "./themeBoot.ts";
 import { DEFAULT_SETTINGS, isDictationLanguage, type Density, type DictationLanguage, type Palette, type SidebarLists, type Settings, type VoiceButton } from "./settings-model.ts";
 import { sanitizeFileFontBase, sanitizeKeyBarRevision, sanitizeSettings } from "./settings-sanitize.ts";
@@ -338,19 +338,23 @@ function readKeyBar(fallback: Pick<Settings, "keyBarItems" | "keyBarCustomItems"
   const keyBarRevision = sanitizeKeyBarRevision(readStorageJson(KEY_BAR_REVISION_STORAGE_KEY));
   const stored = readStorageJson(KEY_BAR_STORAGE_KEY);
   const withAllControls = (items: KeyBarItem[] | null): KeyBarItem[] | null => items === null ? null : withControls(items);
+  const withSend = (items: KeyBarItem[] | null): KeyBarItem[] | null => items === null ? null : withSendKey(items);
   if (typeof stored !== "object" || stored === null || !Array.isArray((stored as { items?: unknown }).items)) {
-    return { keyBarItems: withControls(withHistoryKey(fallback.keyBarItems)), keyBarCustomItems: withAllControls(fallback.keyBarCustomItems), keyBarOwnKeys, keyBarRevision };
+    return { keyBarItems: withSendKey(withControls(withHistoryKey(fallback.keyBarItems))), keyBarCustomItems: withSend(withAllControls(fallback.keyBarCustomItems)), keyBarOwnKeys, keyBarRevision };
   }
   const { keyBarItems, keyBarCustomItems } = sanitizeSettings({ keyBarItems: (stored as { items: unknown }).items, keyBarCustomItems: (stored as { custom?: unknown }).custom });
   const marked = (stored as { history?: unknown }).history === true;
   const controlled = (stored as { controls?: unknown }).controls === true;
+  const hasSend = (stored as { send?: unknown }).send === true;
   const mirror = plainKeyBarItems(keyBarItems);
   const olderEdit = barInMain && JSON.stringify(mirror) !== JSON.stringify(plainKeyBarItems(fallback.keyBarItems));
   const items = olderEdit ? fallback.keyBarItems : keyBarItems;
   const withHistory = marked ? items : withHistoryKey(items);
+  const withControlsApplied = controlled && !olderEdit ? withHistory : withControls(withHistory);
+  const customWithControls = controlled ? keyBarCustomItems : withAllControls(keyBarCustomItems);
   return {
-    keyBarItems: controlled && !olderEdit ? withHistory : withControls(withHistory),
-    keyBarCustomItems: controlled ? keyBarCustomItems : withAllControls(keyBarCustomItems),
+    keyBarItems: hasSend && !olderEdit ? withControlsApplied : withSendKey(withControlsApplied),
+    keyBarCustomItems: hasSend ? customWithControls : withSend(customWithControls),
     keyBarOwnKeys,
     keyBarRevision,
   };
@@ -560,7 +564,7 @@ function writeSettings(settings: Settings): { saved: boolean; keyBarRevision: nu
     // the earlier key's true would come back under a reset to null
     if (window.localStorage.getItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY) !== null) window.localStorage.removeItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY);
     window.localStorage.setItem(ENTER_SENDS_STORAGE_KEY, JSON.stringify(mirrored.enterSends));
-    window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems, history: true, controls: true }));
+    window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems, history: true, controls: true, send: true }));
     window.localStorage.setItem(KEY_BAR_REVISION_STORAGE_KEY, JSON.stringify(keyBarRevision));
     main["keyBarItems"] = plainKeyBarItems(mirrored.keyBarItems);
     delete main["keyBarCustomItems"];
