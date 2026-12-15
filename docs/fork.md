@@ -1,6 +1,25 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `4f18b019a99bcbc5822282aaaff1f06cf7f20871`. The starting-file inventory and older verification entries below describe earlier syncs and use paths from those revisions.
+This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `414c3b6e5526151eeb0ab4427a5912667fc9c50d`. The starting-file inventory and older verification entries below describe earlier syncs and use paths from those revisions.
+
+## Upstream sync to 414c3b6e5
+
+| Conflict | Resolution |
+| --- | --- |
+| `apps/host/core/connections.test.ts` | Test gauge coalescing alongside the device Open event. |
+| `apps/host/herdr-core/core-wire-answers.ts` | Keep named synthetic workspaces alongside upstream's remote-pane filtering. |
+| `apps/web/src/App.tsx`, `apps/web/src/AppPaneSlots.tsx`, `apps/web/src/lib/useSelection.ts` | Keep Places, Computer and hidden selection. Use upstream's keyboard handoff, notice slot and lone-pane actions in More. |
+| `apps/web/src/components/AgentSidebar.css`, `apps/web/src/components/AgentSidebar.tsx`, `apps/web/src/components/Sidebar.tsx` | Carry helpers, office faces, speech state and tree lines onto the utility classes and synced row titles. Hidden agents still share the row body. |
+| `apps/web/src/components/ChatMinimap.css`, `apps/web/src/components/ChatMinimap.tsx` | Drop the old stylesheet and keep the preview's shared floating-card style. |
+| `apps/web/src/components/CommandPalette.tsx`, `apps/web/src/components/ConversationSearch.tsx`, `apps/web/src/components/Droplet.tsx` | Retain fork agent faces with upstream's layout. |
+| `apps/web/src/components/FilePanelResizer.tsx` | Keep panel-specific width rules with the upstream drag preview. |
+| `apps/web/src/components/MachineSidebar.tsx` | Carry Computer, Places, folded branch hints and the full office onto the new styles and auto-label search. |
+| `apps/web/src/components/RowMenu.tsx` | Keep the optional terminal switch in the Base UI menu and sheet. Drop the unused menu footer. |
+| `apps/web/src/components/SettingsDialog.tsx` | Use upstream's focus handling with the Fork page, settings search and assistant settings. |
+| `apps/web/src/components/TabStrip.tsx` | Keep group counts, hidden job handling and sheet avatars with styled tabs. |
+| `bun.lock`, `scripts/ci-browser-timings.json` | Regenerate the upstream lockfile with Bun. Keep new shard timings without the two browser scripts excluded by the fork. |
+
+`8fc9780fe` replaces the fork's desktop-only lone-pane header rule with upstream's More menu on both phone and desktop. `414c3b6e5` replaces the old minimap layout styles. The fork's shared card appearance and global tooltips stay.
 
 ## Upstream sync to 4f18b019a
 

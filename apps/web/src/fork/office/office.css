@@ -44,10 +44,26 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-/* the office's footer is transparent, so its rows take no hover fill either */
-@media (hover: hover) {
-  .fork-office + .fork-hidden-dock .agent-item:has(> .agent-row:enabled):hover { --row-fill: transparent; background: transparent; }
+.fork-hidden-agents { margin: 0; padding: 0; list-style: none; }
+.fork-hidden-agents .agent-background-toggle,
+.fork-hidden-agents .agent-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--side-row);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: transparent;
+  text-align: start;
 }
+.fork-hidden-agents .agent-background-toggle { width: 100%; color: var(--text-dim); font-size: var(--fs-meta); }
+.fork-hidden-agents .agent-item { position: relative; display: flex; align-items: center; padding-inline-end: var(--space-6); }
+.fork-hidden-agents .agent-item.is-offline { opacity: 0.5; }
+.fork-hidden-agents .agent-row { flex: 1 1 auto; }
+.agents-sidebar:not(.is-one-line) .fork-hidden-agents .agent-row { display: grid; min-height: var(--side-row-2); }
+.fork-hidden-agents .agent-actions { display: flex; flex: none; }
 .fork-office + .fork-hidden-dock .agent-background-label {
   position: sticky;
   top: 0;
