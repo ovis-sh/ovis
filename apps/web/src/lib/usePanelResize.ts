@@ -24,10 +24,15 @@ export function usePanelResize(panel: PanelWidth, { width, onResize }: ResizerPr
   const [dragging, setDragging] = useState(false);
   const [shown, setShown] = useState(width ?? panel.min);
   const [limit, setLimit] = useState(() => panel.max(window.innerWidth, 0));
-  const sidebar = () => panel === filePanel ? ref.current?.closest(".app-body")?.querySelector(".sidebar") : null;
+  const body = () => panel === filePanel ? ref.current?.closest(".app-body") : null;
+  const maxWidth = () => {
+    // A peeking sidebar overlays the pane and takes no space from the dock.
+    const docked = body()?.querySelector(".sidebar:not(.is-peek)");
+    return panel.max(window.innerWidth, docked?.getBoundingClientRect().width ?? 0);
+  };
   const measure = () => {
     const actual = ref.current?.parentElement?.getBoundingClientRect().width ?? 0;
-    const max = panel.max(window.innerWidth, sidebar()?.getBoundingClientRect().width ?? 0);
+    const max = maxWidth();
     const pixels = Math.min(max, panel === filePanel ? Math.floor(actual) : Math.round(actual));
     if (pixels > 0) setShown(pixels);
     setLimit(max);
@@ -37,7 +42,8 @@ export function usePanelResize(panel: PanelWidth, { width, onResize }: ResizerPr
   useLayoutEffect(() => { measure(); }, [width, panel]);
   useEffect(() => {
     const element = ref.current!.parentElement!;
-    const neighbor = sidebar();
+    // Pinning a peek can resize the pane without changing the sidebar's own width.
+    const neighbor = body()?.querySelector(":scope > .pane-column");
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(element);
     if (neighbor) observer?.observe(neighbor);
@@ -91,7 +97,7 @@ export function usePanelResize(panel: PanelWidth, { width, onResize }: ResizerPr
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
     const state = drag.current;
     if (state?.pointerId !== event.pointerId) return;
-    const next = clampWidth(panel, state.startWidth + (event.clientX - state.startX) * panel.direction, limit);
+    const next = clampWidth(panel, state.startWidth + (event.clientX - state.startX) * panel.direction, maxWidth());
     if (next === (state.next ?? Math.round(state.startWidth))) return;
     state.next = next;
     if (!state.app) return onResize(next);
@@ -111,8 +117,9 @@ export function usePanelResize(panel: PanelWidth, { width, onResize }: ResizerPr
     const handle = event.currentTarget;
     if (handle.isConnected && handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
     if (state.next !== null) {
-      state.app?.style.setProperty(panel.property, `${state.next}px`);
-      commit(state.next);
+      const next = clampWidth(panel, state.next, maxWidth());
+      state.app?.style.setProperty(panel.property, `${next}px`);
+      commit(next);
     }
     state.release();
   }

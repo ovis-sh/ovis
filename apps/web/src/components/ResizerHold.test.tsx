@@ -45,6 +45,43 @@ describe("edge resizers", () => {
     return new page.window.PointerEvent(type, { bubbles: true, button: 0, buttons: type === "pointerdown" || type === "pointermove" ? 1 : 0, pointerId, clientX }) as unknown as Event;
   }
 
+  it("does not subtract a sidebar peek from the docked panel's available width", async () => {
+    Object.defineProperty(page.window, "innerWidth", { configurable: true, value: 1200 });
+    await page.render(<SettingsProvider><div className="app sidebar-collapsed"><div className="app-body">
+      <aside className="sidebar is-peek" />
+      <aside className="file-panel"><FilePanelResizer width={600} onResize={() => {}} /></aside>
+    </div></div></SettingsProvider>);
+    page.one(".sidebar").getBoundingClientRect = () => new DOMRect(0, 0, 300, 800);
+    page.one(".file-panel").getBoundingClientRect = () => new DOMRect(600, 0, 600, 800);
+    act(() => { page.window.dispatchEvent(new page.window.Event("resize")); });
+    const handle = page.one(".file-panel-resizer");
+    expect(handle.getAttribute("aria-valuenow")).toBe("600");
+    expect(handle.getAttribute("aria-valuemax")).toBe("720");
+  });
+
+  it("applies the current sidebar width on release before the next resize notification", async () => {
+    const sizes: (number | null)[] = [];
+    await page.render(<SettingsProvider><div className="app"><div className="app-body">
+      <aside className="sidebar" />
+      <aside className="file-panel"><FilePanelResizer width={400} onResize={size => sizes.push(size)} /></aside>
+    </div></div></SettingsProvider>);
+    let sidebarWidth = 300;
+    page.one(".sidebar").getBoundingClientRect = () => new DOMRect(0, 0, sidebarWidth, 800);
+    page.one(".file-panel").getBoundingClientRect = () => new DOMRect(880, 0, 400, 800);
+    act(() => { page.window.dispatchEvent(new page.window.Event("resize")); });
+    const handle = page.one<HTMLDivElement>(".file-panel-resizer");
+    wireCapture(handle);
+    act(() => {
+      handle.dispatchEvent(pointer("pointerdown", 1, 880));
+      handle.dispatchEvent(pointer("pointermove", 1, 680));
+      sidebarWidth = 520;
+      handle.dispatchEvent(pointer("pointerup", 1, 680));
+    });
+    expect(sizes).toEqual([440]);
+    expect(page.window.localStorage.getItem("ovis:file-panel-width")).toBe("440");
+    expect(page.one<HTMLElement>(".app").style.getPropertyValue("--file-panel-user-w")).toBe("440px");
+  });
+
   it("reports both edges within their limits at half-pixel widths and reserves space for the terminal", async () => {
     Object.defineProperty(page.window, "innerWidth", { configurable: true, value: 981 });
     const sizes: (number | null)[] = [];
