@@ -72,8 +72,9 @@ import { ConversationSearch, type RevealResult } from "./ConversationSearch.tsx"
 import { WorkingMark } from "./WorkingSpark.tsx";
 import { CHAT_ABANDONED_CLS, CHAT_COMPACT_SUMMARY_CLS, CHAT_COMPACT_TEXT_CLS, CHAT_OUTCOME_ACTION_CLS } from "./chatClasses.ts";
 
-import { type ChatState, type ChatRow, type TranscriptRow, EMPTY_STATE, EMPTY_LIVE_TURN } from "./chatViewState.ts";
+import { type ChatState, type ChatRow, type TranscriptRow, EMPTY_STATE, EMPTY_LIVE_TURN, onlyAssistantTailChanged } from "./chatViewState.ts";
 import { createLiveChatTail, ChatTranscriptRow } from "./ChatTranscriptRow.tsx";
+import { CodexHistoryDialog } from "./CodexHistoryDialog.tsx";
 import { FailureLine, ChatFallback } from "./ChatFallback.tsx";
 import { useShownConversation } from "./useShownConversation.ts";
 import { useConversationReads } from "./useConversationReads.ts";
@@ -242,6 +243,11 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const openMarkdownImage = useCallback((image: GalleryImage) => openViewer([image], 0), [openViewer]);
   const closeViewer = useCallback(() => setViewer(null), []);
   const fileNames = useFileNameLookup(paneId, cwd, finishId);
+  const [historyPane, setHistoryPane] = useState<string | null>(null);
+  const codexPane = agent === "codex" && interactive && !watching && connected && !ended && paneVisible && !covered
+    ? paneStorageId(machineId, paneId) : null;
+  useEffect(() => { setHistoryPane(null); }, [codexPane, agentSession]);
+  const viewCodex = codexPane === null ? undefined : () => { onCloseSearch?.(); setHistoryPane(codexPane); };
   const [loaded, setLoaded] = useState(false);
   const presentationRef = useRef(presentationKey); presentationRef.current = presentationKey;
   const finishRef = useRef({ epoch: finishEpoch, id: finishId, status: agentStatus });
@@ -681,7 +687,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     mergeLiveStreamTail(lastTranscriptTurn, drawTranscript ? liveStream : null, finishedBeforeSend),
   [drawTranscript, lastTranscriptTurn, liveStream, finishedBeforeSend]);
   const lastShownIndex = shownTurns.length - (syntheticAssistant ? 0 : 1);
-  const liveTurn = lastShownTurn !== lastTranscriptTurn ? lastShownTurn : undefined;
   const stats = useMemo(() => loaded && state.source === "conversation" ? sessionStats(shownTurns, olderCursor === null, transcriptBytes) : null,
     [loaded, state.source, shownTurns, olderCursor, transcriptBytes]);
   const statsView = useRef(Symbol("chat view")).current;
@@ -773,19 +778,24 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     return answer < 0 ? rows : rows.map((row, index) => index === answer ? { ...row, beforeUser: true } : row);
   }, [syntheticKey, shownTurns.length, transcriptRows, waitingShown]);
   const [liveTail] = useState(createLiveChatTail);
+  const committedRows = useRef(timelineRows);
+  const listRows = useMemo(() => !manualLayout.current && !selecting.current && onlyAssistantTailChanged(committedRows.current, timelineRows)
+    ? committedRows.current : timelineRows, [timelineRows]);
+  const liveTurn = listRows !== timelineRows || lastShownTurn !== lastTranscriptTurn ? lastShownTurn : undefined;
   const liveRowKey = syntheticKey ?? rowSlots[lastShownIndex]?.key;
   // Publish after the matching list/snapshot commits, before paint. A delta must not
   // propagate context through the list, and a stale overlay must not paint on a new row.
   useLayoutEffect(() => {
+    committedRows.current = listRows;
     if (syntheticKey !== null) syntheticSlotRef.current = { scope: syntheticScope, slot: syntheticSlot };
     if (beforeFirstRecord && syntheticKey !== null) firstReplyKey.current = syntheticKey;
     liveTail.publish(liveRowKey, liveTurn);
-  }, [liveTail, liveRowKey, liveTurn, syntheticKey, syntheticScope, syntheticSlot, beforeFirstRecord]);
+  }, [liveTail, liveRowKey, liveTurn, listRows, syntheticKey, syntheticScope, syntheticSlot, beforeFirstRecord]);
   const rowPositions = useMemo(() => {
     const positions = new Map<string, number>();
-    timelineRows.forEach((row, index) => positions.set(row.key, index));
+    listRows.forEach((row, index) => positions.set(row.key, index));
     return positions;
-  }, [timelineRows]);
+  }, [listRows]);
   const revealTurn = useChatRestore({
     connected, conversationRefresh, error, history, loadOlder, loaded, machineId, navigated, newestFailed, olderCount,
     olderCursor, olderGeneration, olderState, outcomes, outcomesRead, pagingAway, paneId, pollPrompt, prependAnchor,
@@ -916,7 +926,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     activityReserved, answerOnlyLive, showBackgroundWait, empty, prompt, greeted, blank,
     ended, agentSessionLastSeen, t]);
   const transcript = useMemo(() => ChatTimeline === null ? null : <ChatTimeline
-    rows={timelineRows}
+    rows={listRows}
     positions={rowPositions}
     scope={timelineScope}
     source={state.conversationSource}
@@ -934,7 +944,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     onFollowed={followed}
     onOpen={readOpened}
     renderRow={renderTurn}
-  />, [ChatTimeline, timelineRows, rowPositions, timelineScope, state.conversationSource, rowMemories, header, footer, logLabel,
+  />, [ChatTimeline, listRows, rowPositions, timelineScope, state.conversationSource, rowMemories, header, footer, logLabel,
     onTimelineScroll, followed, readOpened, renderTurn]);
   const jumpBase = "btn chat-new-messages chat-virtual-jump border-border-input hover:enabled:border-border-input z-[var(--z-popover)] bottom-[calc(var(--space-2)+var(--composer-over,0px))] left-1/2 min-h-[var(--control-h)] -translate-x-1/2 shadow-pop [&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] [@media(pointer:coarse)]:touch-manipulation";
   const jump = newMessages ? <button type="button" className={jumpBase} onClick={() => scrollToBottom("reader")}>{t("New messages")} <ArrowDown aria-hidden="true" /></button>
@@ -958,11 +968,11 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       : <div className="chat-view" ref={scroller} onScroll={() => onScroll()} role="log" aria-live="off" aria-label={logLabel}>
       <div className="chat-transcript" data-conversation-source={state.conversationSource}>
         <ChatFallback paneId={paneId} agent={agent} visible={visible} messages={state.messages} scrollback={state.scrollback} outcomes={outcomes} restored={restored} actions={outcomeActions} skills={skillMatcher}
-          unavailable={state.hint !== undefined ? undefined : state.unavailable} onOpenTerminal={openTerminal} />
+          unavailable={state.hint !== undefined ? undefined : state.unavailable} onOpenTerminal={openTerminal} onViewCodex={viewCodex} />
         {footer}
       </div>
     </div>}
-    {state.source === "conversation" && <ChatMinimap rows={timelineRows} positions={rowPositions} scroller={scroller} onJump={jumpToTurn} onWheel={minimapWheel} />}
+    {state.source === "conversation" && <ChatMinimap rows={listRows} positions={rowPositions} scroller={scroller} onJump={jumpToTurn} onWheel={minimapWheel} />}
     {jump}
     {/* only a pane this device may send to takes quotes and comments: they go with its next message */}
     {state.source === "conversation" && interactive && !ended && <ReplyCommentAction scroller={scroller} storageKey={replyCommentsKey(paneStorageId(machineId, paneId))} paneKey={quotable ? paneStorageId(machineId, paneId) : null} />}
@@ -982,6 +992,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       onPendingAnswerDone?.(paneId, prompt.id);
     }} />, promptDock)}
   {viewer !== null && <ImageLightbox images={viewer.images} index={viewer.index} onClose={closeViewer} />}
-  {onCloseSearch && <ConversationSearch paneId={paneId} agent={agent} historyId={historyId} title={title} onClose={onCloseSearch} onPick={revealTurn} />}
+  {historyPane !== null && historyPane === codexPane && <CodexHistoryDialog paneId={paneId} onClose={() => setHistoryPane(null)} />}
+  {onCloseSearch && <ConversationSearch onViewCodex={viewCodex} paneId={paneId} agent={agent} historyId={historyId} title={title} onClose={onCloseSearch} onPick={revealTurn} />}
   </ToolPathRootContext.Provider></ImageViewerContext.Provider></ChatHistoryContext.Provider></ChatPaneContext.Provider></FileNameLookupContext.Provider></ChatMarkdownImages>;
 });
