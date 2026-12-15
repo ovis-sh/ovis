@@ -183,6 +183,9 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
   let context: PiSessionContext | undefined;
   let repaint: (() => void) | undefined;
   let server: Server | null = null;
+  // the start still waiting for its listener, and how many stops there were: a stop meanwhile leaves nothing listening
+  let starting: Promise<void> | null = null;
+  let stops = 0;
   let publishedEndpoint: string | null = null;
 
   events.on(PI_ASK_EVENTS.started, (data) => {
@@ -429,7 +432,16 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
     context = next;
     repaint = undefined;
     holdRenderer(next);
-    if (server !== null || (platform !== "win32" && Buffer.byteLength(socketPath) > PI_ASK_SOCKET_PATH_MAX)) return;
+    const opened = stops;
+    // a start still waiting for its listener goes first, and this one goes by what it left
+    while (starting !== null) await starting;
+    if (stops !== opened || server !== null || (platform !== "win32" && Buffer.byteLength(socketPath) > PI_ASK_SOCKET_PATH_MAX)) return;
+    const run = listen(opened);
+    starting = run;
+    try { await run; } finally { if (starting === run) starting = null; }
+  };
+
+  const listen = async (opened: number): Promise<void> => {
     const directory = dirname(socketPath);
     try {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -446,7 +458,7 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
           listening.listen(0, "127.0.0.1", () => { listening.off("error", fail); done(); });
         });
         const address = listening.address();
-        if (typeof address !== "object" || address === null || typeof address.port !== "number") {
+        if (stops !== opened || typeof address !== "object" || address === null || typeof address.port !== "number") {
           await new Promise<void>((done) => listening.close(() => done()));
           return;
         }
@@ -474,6 +486,11 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
         listening.once("error", fail);
         listening.listen(socketPath, () => { listening.off("error", fail); done(); });
       });
+      if (stops !== opened) {
+        await new Promise<void>((done) => listening.close(() => done()));
+        removeSocket();
+        return;
+      }
       chmodSync(socketPath, 0o600);
       publishedEndpoint = null;
       listening.unref();
@@ -485,6 +502,7 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
   };
 
   const stop = async (): Promise<void> => {
+    stops++;
     const closing = server;
     const record = publishedEndpoint;
     server = null;

@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect as tcpConnect } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { PI_ASK_EVENTS, type PiAskBridgeState, type PiBridgeCommands, type PiBridgeModelReply, type PiBridgeModelState, type PiBridgeWindowsEndpoint } from "../../../packages/protocol/pi-ask-bridge.ts";
 import { fetchPiBridge, ownSocket } from "../agents/pi/pi.ts";
 import { createPiAskBridge, piAgentDir, type PiAskBridge, type PiEventBus, type PiModelHost } from "./pi-ask.ts";
@@ -328,6 +328,26 @@ describe("pi-ask bridge extension", () => {
     await Promise.all(stopping);
     expect(rawResponse).not.toContain("sessionFile");
     if (rawResponse !== "") expect(rawResponse).toMatch(/^HTTP\/1\.1 401 /);
+  });
+
+  it("publishes nothing when pi shuts down while the bridge is still starting", async () => {
+    for (const platform of ["win32", process.platform] as NodeJS.Platform[]) {
+      const path = platform === "win32" ? join(mkdtempSync(join(tmpdir(), "pab-stop-")), "herdr-web-ui-ask", "4242.sock") : socketPath();
+      if (platform === "win32") roots.push(dirname(dirname(path)));
+      const bridge = createPiAskBridge({ events: bus(), socketPath: path, pid: 4242, platform });
+      bridges.push(bridge);
+      // session_start, then session_shutdown before the listener is up
+      const starting = bridge.start(ui());
+      await bridge.stop();
+      await starting;
+      expect(existsSync(path)).toBe(false);
+      // a new session's start right behind the shutdown waits for the first start, then serves the new session
+      const first = bridge.start(ui());
+      await bridge.stop();
+      await bridge.start(ui("/sessions/two.jsonl"));
+      await first;
+      expect((await (await fetchPiBridge(path, "/v1/state", {}, platform)).json() as PiAskBridgeState).sessionFile).toBe("/sessions/two.jsonl");
+    }
   });
 
   it("lists the commands pi's extensions registered, from pi's own list, and none when pi cannot say (#1448)", async () => {
