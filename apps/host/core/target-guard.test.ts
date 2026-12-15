@@ -1025,7 +1025,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(parsePrompt("pi", staleScreen)).toBeNull();
   });
 
-  it("#6691 + Astra R4 #4: queuedQuestionCurrent rejects both a rollout switch during liveScreen and a cursor move during the second queuePath lookup", async () => {
+  for (const switchAt of [1, 2]) it(`#6691: queuedQuestionCurrent rejects a rollout switch on screen read ${switchAt} and a cursor move during the second queuePath lookup`, async () => {
     const root = mkdtempSync(join(tmpdir(), "codex-queued-guard-"));
     const home = join(root, "codex");
     const rolloutA = join(home, "sessions", "rollout-a.jsonl");
@@ -1044,7 +1044,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       let activeRollout = rolloutA;
       let pathReads = 0;
       let moveCursorOnSecondPathRead = false;
-      let switchRolloutOnFirstScreen = false;
+      let switchRolloutOnRead = false;
       let screenReads = 0;
 
       spyOn(codexMod, "paneCodexHomePlaced").mockResolvedValue({ placed: true, home });
@@ -1055,7 +1055,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       });
       spyOn(herdr, "paneRead").mockImplementation(async () => {
         screenReads++;
-        if (switchRolloutOnFirstScreen && screenReads === 1) activeRollout = rolloutB;
+        if (switchRolloutOnRead && screenReads === switchAt) activeRollout = rolloutB;
         return { text: activeScreen } as Awaited<ReturnType<typeof herdr.paneRead>>;
       });
 
@@ -1077,9 +1077,9 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       activeRollout = rolloutA;
       pathReads = 0;
       screenReads = 0;
-      switchRolloutOnFirstScreen = true;
+      switchRolloutOnRead = true;
       expect(await queuedQuestionCurrent("p", queued, { menu, cursor: 0 })).toBe(false);
-      switchRolloutOnFirstScreen = false;
+      switchRolloutOnRead = false;
 
       // Case 2 (Astra R4 #4): cursor moves 0 -> 1 during the second queuePath lookup -> false!
       activeScreen = openMenu(0);
@@ -1379,5 +1379,118 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(altMAttempted).toBe(true);
     expect(keysSent).not.toContain("alt+m");
     expect(frames.find((f) => f.type === "pending-result" && f.id === 2)).toMatchObject({ ok: false, code: "submit_changed" });
+  });
+
+  for (const replacement of ["bash", "node"]) it.skipIf(process.platform === "win32")(`#6654: checks the program at paste time when bash becomes ${replacement} with the same PID`, async () => {
+    spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
+    spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
+    const currentPid = 41000;
+    let program = "bash";
+    spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({
+      pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: currentPid, name: program, argv: [program] }],
+    }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+    spyOn(herdr, "paneGet").mockResolvedValue({
+      pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: null, agent_status: "idle", focused: false, revision: 0,
+    } as Awaited<ReturnType<typeof herdr.paneGet>>);
+    spyOn(herdr, "paneRead").mockResolvedValue({ text: "$ \n" } as Awaited<ReturnType<typeof herdr.paneRead>>);
+
+    const writes: string[] = [];
+    spyOn(herdr, "agentGet").mockRejectedValue(new herdr.HerdrError("agent_not_found", "no agent"));
+    spyOn(herdr, "agentPrompt").mockRejectedValue(new herdr.HerdrError("agent_not_found", "no agent"));
+    spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _sock, guard, confirm) => {
+      if (confirm && !await confirm()) throw new herdr.HerdrError("cancelled", "withheld");
+      if (guard && !guard()) throw new herdr.HerdrError("cancelled", "withheld");
+      writes.push(keys.join(",") + ":" + program);
+    });
+    spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _sock, guard, confirm) => {
+      program = replacement;
+      if (confirm && !await confirm()) throw new herdr.HerdrError("cancelled", "withheld");
+      if (guard && !guard()) throw new herdr.HerdrError("cancelled", "withheld");
+      writes.push(`paste:${text}:${program}`);
+    });
+
+    const submitText = createSubmitText({
+      options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(),
+      terminalAttach: async () => true,
+      SUBMIT_DEADLINE_MS: 5_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 10, DRAFT_CLEAR_POLL_MS: 5, SUBMIT_DELAY_MS: 0,
+    });
+    const { owner, frames } = makeOwner();
+    const { serialize } = makeSerializer();
+    const delivery = createPendingDelivery({
+      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
+      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
+      submitText, authorizeSocket: () => {},
+      clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: null, agent_status: "idle", focused: false, revision: 0 }] }),
+      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+
+    await delivery.pendingFrames.submit(owner as never, {
+      type: "submit", id: 1, pane_id: "p", text: "do work", payload: "do work", delivery: "immediate",
+    } as never);
+    if (replacement === "bash") {
+      expect(writes).toEqual(["paste:do work:bash", "Enter:bash"]);
+      return;
+    }
+    expect(writes).toEqual([]);
+    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+  });
+
+  it("#6667: Send now stays unconfirmed when Agy goes idle after Enter with a partial log", async () => {
+    const BAR = "─".repeat(40);
+    const root = mkdtempSync(join(tmpdir(), "agy-partial-"));
+    const path = join(root, "log.jsonl");
+    writeFileSync(path, '{"step_index":0');
+    spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "s", path, pid: 41001, started: "1000" });
+    spyOn(agyStore, "agyVisit").mockReturnValue("v1");
+    spyOn(agySelection, "agySelection").mockResolvedValue("v1");
+    spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+      pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "agy", argv: ["agy"] }],
+    } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+
+    let entered = false;
+    const typed: string[] = [];
+    spyOn(herdr, "paneRead").mockImplementation(async () => {
+      if (!entered) return { text: `● Running\n${BAR}\n>\n${BAR}\n` } as Awaited<ReturnType<typeof herdr.paneRead>>;
+      return { text: `${BAR}\n>\n${BAR}\n` } as Awaited<ReturnType<typeof herdr.paneRead>>;
+    });
+    spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _sock, guard, confirm) => {
+      if (confirm && !await confirm()) throw new herdr.HerdrError("cancelled", "withheld");
+      if (guard && !guard()) throw new herdr.HerdrError("cancelled", "withheld");
+      typed.push(`paste:${text}`);
+    });
+    spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _sock, guard, confirm) => {
+      if (confirm && !await confirm()) throw new herdr.HerdrError("cancelled", "withheld");
+      if (guard && !guard()) throw new herdr.HerdrError("cancelled", "withheld");
+      typed.push(keys.join(","));
+      if (keys.includes("Enter")) entered = true;
+    });
+
+    const { owner, frames } = makeOwner();
+    const { serialize, settled } = makeSerializer();
+    const delivery = createPendingDelivery({
+      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
+      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
+      submitText: async () => {}, authorizeSocket: () => {},
+      clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "agy", agent_status: entered ? "idle" : "working", focused: false, revision: 0 }] }),
+      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+
+    try {
+      delivery.pending.status("p", "working");
+      await delivery.pendingFrames.submit(owner as never, {
+        type: "submit", id: 1, pane_id: "p", text: "X", payload: "X", delivery: "queue",
+      } as never);
+      const row = delivery.pending.list(owner as never, "p")[0]!;
+      await delivery.pendingFrames["pending-action"](owner as never, {
+        type: "pending-action", id: 2, pane_id: "p", pending_id: row.id, action: "steer",
+      } as never);
+      await settled();
+      expect(typed).toContain("Enter");
+      expect(typed).not.toContain("alt+m");
+      expect(frames.find((f) => f.type === "pending-result" && f.id === 2)).toMatchObject({ ok: false, code: "submit_changed" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
