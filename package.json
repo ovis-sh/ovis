@@ -42,7 +42,7 @@
     "test:det": "bun scripts/verify-det.ts",
     "test:unit": "bun scripts/ci-tests.ts unit",
     "test:integration": "bun scripts/ci-tests.ts integration",
-    "test:ui": "bun scripts/no-heavy-here.ts 'bun run test:ui' && bun run build && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-terminal-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-ime-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-access-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-settings-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-terminal-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-layout-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/sticky-modifiers-regression.ts",
+    "test:ui": "bun scripts/no-heavy-here.ts 'bun run test:ui' && bun run build && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-queue-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-uploads-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-terminal-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-ime-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-access-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-settings-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-terminal-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-layout-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-usage-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-alerts-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-updates-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-mobile-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-typing-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-tabs-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-sizes-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/ui-contexts-split-regression.ts && OVIS_TEST_CLIENT_DIR=dist bun scripts/sticky-modifiers-regression.ts",
     "generate:types": "bun run scripts/generate-protocol-types.ts",
     "generate:themes": "bun run scripts/generate-themes.ts",
     "generate:case-folding": "bun run scripts/generate-case-folding.ts",
@@ -62,6 +62,7 @@
     "@sindresorhus/slugify": "2.2.1",
     "@tanstack/highlight": "1.2.12",
     "base64-js": "1.5.1",
+    "diff": "9.0.0",
     "fzstd": "0.1.1",
     "jsonc-parser": "3.3.1",
     "katex": "0.18.9",
@@ -77,6 +78,7 @@
     "web-push": "3.6.7"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
     "@types/bun": "1.4.5",
     "@types/markdown-it": "14.2.0",
     "@types/react": "19.3.3",
@@ -88,6 +90,7 @@
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "playwright-core": "1.65.2",
+    "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
     "typescript-api": "npm:typescript@6.0.3",
     "vite": "8.4.1"

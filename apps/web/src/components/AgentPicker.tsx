@@ -5,7 +5,8 @@ import type { AgentKind } from "../../../../packages/protocol/protocol.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { nativeModalOver } from "../lib/useFocusTrap.ts";
 import { AgentMark } from "./AgentMark.tsx";
-import "./AgentPicker.css";
+import { cn } from "./ui/cn.ts";
+import { menuItemClasses, menuSurfaceClasses } from "./ui/menuClasses.ts";
 
 const SHELL_LABEL = "Shell";
 
@@ -39,7 +40,7 @@ export interface AgentPickerProps {
 }
 
 function OptionMark({ kind }: { kind: string }) {
-  return kind ? <AgentMark agent={kind} size={16} /> : <span className="agent-picker-shell"><Terminal aria-hidden="true" /></span>;
+  return kind ? <AgentMark agent={kind} size={16} /> : <span className="agent-picker-shell inline-flex flex-none"><Terminal className="h-[var(--icon-size-md)] w-[var(--icon-size-md)] text-text-dim" aria-hidden="true" /></span>;
 }
 
 /**
@@ -171,11 +172,11 @@ export const AgentPicker = forwardRef<HTMLButtonElement, AgentPickerProps>(funct
   };
 
   return (
-    <div className="agent-picker" ref={rootRef}>
+    <div className="agent-picker relative [&_.agent-mark]:inline-flex [&_.agent-mark]:flex-none" ref={rootRef}>
       <button
         ref={ref}
         type="button"
-        className="select agent-picker-trigger"
+        className="select agent-picker-trigger flex w-full cursor-pointer items-center gap-2 text-left disabled:cursor-default disabled:opacity-60"
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -187,16 +188,22 @@ export const AgentPicker = forwardRef<HTMLButtonElement, AgentPickerProps>(funct
         onKeyDown={onKeyDown}
       >
         <OptionMark kind={selected.kind} />
-        <span className="agent-picker-label">{selected.label}</span>
-        <ChevronDown className="agent-picker-chevron" aria-hidden="true" />
+        <span className="agent-picker-label min-w-0 flex-auto truncate">{selected.label}</span>
+        <ChevronDown className="agent-picker-chevron h-[var(--icon-size-md)] w-[var(--icon-size-md)] flex-none text-text-dim" aria-hidden="true" />
       </button>
       {open && (
-        <div id={listId} className="menu agent-picker-menu" role="listbox" aria-labelledby={labelledBy} style={place}>
+        <div id={listId} className={menuSurfaceClasses("agent-picker-menu fixed z-[var(--z-popover)] overscroll-contain", { overflow: "y-auto" })} role="listbox" aria-labelledby={labelledBy} style={place}>
           {options.map((option, index) => (
             <div
               id={`${listId}-${index}`}
               key={option.kind || "shell"}
-              className="menu-item"
+              className={menuItemClasses(
+                cn(
+                  "shrink-0 aria-selected:[&_.menu-item-main]:font-[var(--fw-selected)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]",
+                  index === active ? "bg-hover text-text-strong" : "bg-transparent text-text",
+                ),
+                { bg: "custom", color: "custom", selected: false },
+              )}
               role="option"
               aria-selected={index === selectedIndex}
               aria-label={option.kind !== "" && hints[option.kind] !== undefined ? `${option.label}: ${hints[option.kind]}` : undefined}
@@ -213,7 +220,13 @@ export const AgentPicker = forwardRef<HTMLButtonElement, AgentPickerProps>(funct
           {addAgent && addIndex !== null && (
             <div
               id={`${listId}-${addIndex}`}
-              className="menu-item agent-picker-add"
+              className={menuItemClasses(
+                cn(
+                  "agent-picker-add mt-1 shrink-0 border-t border-border [@media(pointer:coarse)]:min-h-[var(--touch-target)]",
+                  active === addIndex ? "bg-hover text-text-strong" : "bg-transparent text-text-dim",
+                ),
+                { bg: "custom", color: "custom", selected: false },
+              )}
               role="option"
               aria-selected={false}
               data-active={active === addIndex || undefined}
@@ -221,7 +234,7 @@ export const AgentPicker = forwardRef<HTMLButtonElement, AgentPickerProps>(funct
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => choose(addIndex)}
             >
-              <span className="agent-picker-shell"><Plus aria-hidden="true" /></span>
+              <span className="agent-picker-shell inline-flex flex-none"><Plus className="h-[var(--icon-size-md)] w-[var(--icon-size-md)] text-text-dim" aria-hidden="true" /></span>
               <span className="menu-item-main">{addAgent.label}</span>
             </div>
           )}

@@ -122,9 +122,9 @@ describe("parseMarkdown", () => {
     try {
       const draw = (source: string): string => renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(Markdown, { children: source }) }));
       expect(draw("$x^2$ costs $5 and $10")).toMatch(/^(?:(?!katex).)*class="katex"(?:(?!class="katex").)*\$5 and \$10/s);
-      expect(draw("$$\na \\unknowncommand\nb\n$$")).toContain('<span class="markdown-math-source">$$\na \\unknowncommand\nb\n$$</span>');
-      expect(draw("$$\\unknowncommand$$")).toContain('<span class="markdown-math-source">$$\\unknowncommand$$</span>');
-      expect(draw("$$\n\\unknowncommand\n$$")).toContain('<span class="markdown-math-source">$$\n\\unknowncommand\n$$</span>');
+      expect(draw("$$\na \\unknowncommand\nb\n$$")).toMatch(/<span class="markdown-math-source(?:\s[^"]*)?">\$\$\na \\unknowncommand\nb\n\$\$<\/span>/);
+      expect(draw("$$\\unknowncommand$$")).toMatch(/<span class="markdown-math-source(?:\s[^"]*)?">\$\$\\unknowncommand\$\$<\/span>/);
+      expect(draw("$$\n\\unknowncommand\n$$")).toMatch(/<span class="markdown-math-source(?:\s[^"]*)?">\$\$\n\\unknowncommand\n\$\$<\/span>/);
       expect(draw("```math\n\\unknowncommand\n```")).toContain("<pre");
       for (const source of ["$$\nx^2\n$$", "```math\nx^2\n```"]) {
         const html = draw(source);
@@ -245,7 +245,7 @@ describe("inline markdown", () => {
       const html = renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(OpenFileContext.Provider, {
         value: () => {}, children: createElement(Markdown, { children: citation }),
       }) }));
-      expect(html).toContain('<button type="button" class="markdown-file" title="Open /tmp/My report.pdf"><span>My report.pdf</span></button>');
+      expect(html).toMatch(/<button type="button" class="markdown-file(?:\s[^"]*)?" title="Open \/tmp\/My report\.pdf"><span>My report\.pdf<\/span><\/button>/);
       expect(html).not.toContain("codex-file-citation");
     } finally {
       if (languages) Object.defineProperty(navigator, "languages", languages);
@@ -839,14 +839,14 @@ describe("numbered lists as agents write them", () => {
       [undefined, [{ type: "text", value: "plain" }]],
     ]);
     const html = render("1. step\n   - [x] done\n   - [ ] open");
-    const done = /<li class="markdown-task"><span class="markdown-task-box" role="checkbox" aria-checked="true" aria-disabled="true" aria-labelledby="([^"]+)"><svg[^]*?<\/svg><\/span><span id="([^"]+)"><span>done<\/span><\/span><\/li>/.exec(html);
+    const done = /<li class="markdown-task(?:\s[^"]*)?"><span class="markdown-task-box(?:\s[^"]*)?" role="checkbox" aria-checked="true" aria-disabled="true" aria-labelledby="([^"]+)"><svg[^]*?<\/svg><\/span><span id="([^"]+)"><span>done<\/span><\/span><\/li>/.exec(html);
     expect(done?.[1]).toBe(done?.[2]!);
-    const open = /<li class="markdown-task"><span class="markdown-task-box" role="checkbox" aria-checked="false" aria-disabled="true" aria-labelledby="([^"]+)"><\/span><span id="([^"]+)"><span>open<\/span><\/span><\/li>/.exec(html);
+    const open = /<li class="markdown-task(?:\s[^"]*)?"><span class="markdown-task-box(?:\s[^"]*)?" role="checkbox" aria-checked="false" aria-disabled="true" aria-labelledby="([^"]+)"><\/span><span id="([^"]+)"><span>open<\/span><\/span><\/li>/.exec(html);
     expect(open?.[1]).toBe(open?.[2]!);
     expect(done).not.toBeNull();
     expect(open).not.toBeNull();
     expect(open?.[1]).not.toBe(done?.[1]);
-    expect(render("- [ ]")).toContain('<span class="markdown-task-box" role="checkbox" aria-checked="false" aria-disabled="true" aria-label="Empty task"></span>');
+    expect(render("- [ ]")).toMatch(/<span class="markdown-task-box(?:\s[^"]*)?" role="checkbox" aria-checked="false" aria-disabled="true" aria-label="Empty task"><\/span>/);
   });
 
   it("keeps one list across blank lines between its items", () => {
@@ -937,7 +937,7 @@ describe("numbered lists as agents write them", () => {
     const source = "1. first\n\n   | a | b |\n   |---|---|\n   | 1 | 2 |\n\n1. second\n1. third";
     expect(lists(source)).toEqual([{ start: 1, items: 3 }]);
     const html = render(source);
-    expect(html).toContain('<ol class="markdown-list"><li><span>first</span><div class="markdown-table-card"><div class="markdown-table-wrap"><table>');
+    expect(html).toMatch(/<ol class="markdown-list"><li><span>first<\/span><div class="markdown-table-card(?:\s[^"]*)?"><div class="markdown-table-wrap(?:\s[^"]*)?"><table>/);
     expect(html.match(/<ol/g)).toHaveLength(1);
   });
 
@@ -958,7 +958,7 @@ describe("numbered lists as agents write them", () => {
       { type: "paragraph", lines: [[{ value: "After the table." }], [{ value: "And more." }]] },
       { type: "paragraph", lines: [[{ value: "Another paragraph." }]] },
     ]);
-    expect(render(source)).toMatch(/<\/table><\/div><div class="markdown-table-bar">.*<\/div><\/div><p>/);
+    expect(render(source)).toMatch(/<\/table><\/div><div class="markdown-table-bar(?:\s[^"]*)?">.*<\/div><\/div><p>/);
   });
 
   it("ends the list at a quote after an item's table, as before tables nested", () => {
@@ -1032,7 +1032,7 @@ describe("file paths in output", () => {
 
   it("opens the files a log in a plain code block names, and leaves code in a language alone", () => {
     const plain = render(createElement(Markdown, { children: `\`\`\`\n${LOG}\n\`\`\`` }), opener);
-    expect(plain).toContain(`<button type="button" class="markdown-file" title="Open /tmp/editor-shot/t00000.png">/tmp/editor-shot/t00000.png</button> (1600, 1000)`);
+    expect(plain).toMatch(/<button type="button" class="markdown-file(?:\s[^"]*)?" title="Open \/tmp\/editor-shot\/t00000\.png">\/tmp\/editor-shot\/t00000\.png<\/button> \(1600, 1000\)/);
     expect(plain).not.toContain("Open image/png");
     const code = render(createElement(Markdown, { children: "```ts\nimport { a } from \"./lib/a.ts\";\n```" }), opener);
     expect(code).not.toContain("markdown-file");
@@ -1043,7 +1043,7 @@ describe("file paths in output", () => {
 
   it("links a tool output's paths, keeping its text, and leaves a huge output plain", () => {
     const html = render(createElement("pre", null, linkFilePaths(LOG, opener)), opener);
-    expect(html).toBe(`<pre><button type="button" class="markdown-file" title="Open /tmp/editor-shot/t00000.png">/tmp/editor-shot/t00000.png</button> (1600, 1000) -&gt; (1255, 960)\ndisplay image 1: [image/png]</pre>`);
+    expect(html).toMatch(/^<pre><button type="button" class="markdown-file(?:\s[^"]*)?" title="Open \/tmp\/editor-shot\/t00000\.png">\/tmp\/editor-shot\/t00000\.png<\/button> \(1600, 1000\) -&gt; \(1255, 960\)\ndisplay image 1: \[image\/png\]<\/pre>$/);
     expect(linkFilePaths("no paths here", opener)).toBe("no paths here");
     const huge = `${"x".repeat(FILE_LINK_LIMIT)} /tmp/a/b.png`;
     expect(linkFilePaths(huge, opener)).toBe(huge);
@@ -1240,6 +1240,79 @@ describe("a table cell's <br>", () => {
   it("normalizes image alt text alongside fallback while leaving code spans, math and escaped breaks as written", () => {
     expect(cell("![A<br>B](missing.png)")).toMatchObject([{ type: "image", alt: "A\nB" }]);
     expect(cell("![`a<br>b` $c<br>d$ e\\<br>f g<br>h](missing.png)")).toMatchObject([{ type: "image", alt: "`a<br>b` $c<br>d$ e\\<br>f g\nh" }]);
+    expect(cell("![**`a<br>b`** *$c<br>d$* ~~x<br>y `e<br>f`~~](missing.png)")).toMatchObject([
+      { type: "image", alt: "**`a<br>b`** *$c<br>d$* ~~x\ny `e<br>f`~~" },
+    ]);
+    expect(tableCellBreaks([{ type: "image", alt: "[a<br>b `c<br>d`](https://example.com)", src: "missing.png", fallback: [] }])).toMatchObject([
+      { type: "image", alt: "[a\nb `c<br>d`](https://example.com)" },
+    ]);
+  });
+
+  it("scopes cell line-break styling to chat tables and keeps leading breaks outside nowrap link leads", () => {
+    const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
+    Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
+    let chatHtml: string;
+    let previewHtml: string;
+    try {
+      chatHtml = renderToStaticMarkup(createElement(SettingsProvider, {
+        children: createElement(Markdown, { children: "| h | i |\n| --- | --- |\n| [<br>Title](https://example.com) | x |" }),
+      }));
+      const blocks = parsePreviewMarkdown("| h | i |\n| --- | --- |\n| A&#10;B | x |");
+      previewHtml = renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(ParsedMarkdown, { blocks }) }));
+    } finally {
+      if (languages) Object.defineProperty(navigator, "languages", languages);
+      else Reflect.deleteProperty(navigator, "languages");
+    }
+    expect(chatHtml).toContain('data-cell-breaks=""');
+    expect(previewHtml).not.toContain("data-cell-breaks");
+    expect(chatHtml).not.toMatch(/<span class="markdown-link-lead(?:\s[^"]*)?"><span class="markdown-link-icon is-web(?:\s[^"]*)?" aria-hidden="true">/);
+    expect(chatHtml).toContain("<span>\nTitle</span>");
+  });
+
+  it("handles backslash parity consistently across escaped pipes, <br>, and inline formatting", () => {
+    const cases: [string, string][] = [
+      ["a<br>b", "a\nb"],
+      ["a\\<br>b", "a\\<br>b"],
+      ["a\\\\<br>b", "a\\\\\nb"],
+      ["a\\\\\\<br>b", "a\\\\\\<br>b"],
+      ["**a\\\\<br>b**", "a\\\\\nb"],
+    ];
+    for (const [input, expected] of cases) {
+      const nodes = cell(input);
+      const text = nodes[0]?.type === "strong" ? (nodes[0].children[0] as { value: string }).value : (nodes[0] as { value: string }).value;
+      expect(text).toBe(expected);
+    }
+  });
+
+  it("keeps ordered list numbering across a heading followed by an indented quote, and ignores non-ATX indented headings", () => {
+    const withQuote = parseMarkdown("1. first\n   ## Title ##\n   > quote\n1. second");
+    expect(withQuote).toHaveLength(1);
+    const list = withQuote[0] as ListBlock;
+    expect(list.type).toBe("list");
+    expect(list.items).toHaveLength(2);
+    expect(list.items[0]!.blocks).toMatchObject([
+      { type: "heading", level: 2, content: [{ type: "text", value: "Title" }] },
+      { type: "blockquote", blocks: [{ type: "paragraph", lines: [[{ type: "text", value: "quote" }]] }] },
+    ]);
+
+    const withOutdentedQuote = parseMarkdown("1. first\n   ## Title\n   > inside\n  > outside\n1. second");
+    expect(withOutdentedQuote).toHaveLength(3);
+    expect(withOutdentedQuote[0]).toMatchObject({
+      type: "list",
+      items: [{ blocks: [{ type: "heading", level: 2 }, { type: "blockquote", blocks: [{ type: "paragraph", lines: [[{ type: "text", value: "inside" }]] }] }] }],
+    });
+    expect(withOutdentedQuote[1]).toMatchObject({
+      type: "blockquote",
+      blocks: [{ type: "paragraph", lines: [[{ type: "text", value: "outside" }]] }],
+    });
+
+    // 4 spaces (after a 5-col marker) and tab+space are rejected by top-level ATX_HEADING, so they do not split the list
+    const fourSpaces = parseMarkdown("100. first\n    ## Not Top Heading\n101. second");
+    expect(fourSpaces).toHaveLength(1);
+    expect((fourSpaces[0] as ListBlock).items).toHaveLength(2);
+    const tabIndent = parseMarkdown("1. first\n \t## Not Top Heading\n2. second");
+    expect(tabIndent).toHaveLength(1);
+    expect((tabIndent[0] as ListBlock).items).toHaveLength(2);
   });
 
   it("scans long runs of spaces in linear time", () => {

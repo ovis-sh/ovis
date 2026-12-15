@@ -1,4 +1,5 @@
 import { RosterContext, useRosterMachines } from "./lib/rosterStore.ts";
+import { cn } from "./components/ui/cn.ts";
 import { PagePcs } from "./components/PagePcs.tsx";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bell, CircleHelp, FolderOpen, Link, PanelsTopLeft, Search, TextSearch } from "lucide-react";
@@ -114,6 +115,7 @@ import { useConnectionChip, useServerMessageHandler } from "./lib/useConnectionC
 import { connectionWord, useHeaderConnection } from "./lib/headerConnection.ts";
 import { useRestoreHeld } from "./lib/pageRestore.ts";
 import { StatusBar } from "./components/StatusBar.tsx";
+import { NoticeSlot } from "./components/NoticeSlot.tsx";
 import { PcLoadStatus } from "./components/MachineStats.tsx";
 import { SessionSummaryContext, type SessionSummary, nextWaitingTarget, pageTitle, sessionCountsAcross, setIconBadge, tabPosition, useDrawerDialog, useWaitingRosters } from "./lib/headerSessions.ts";
 import { carryMovedPane, movedView } from "./lib/paneMove.ts";
@@ -431,7 +433,7 @@ export function App() {
     if (reload) window.location.reload();
   }, [auth?.via, clearPendingKeys, loadHealth, t]);
 
-  const { selectedMachineRef, selectTarget, selectTargetRef, picks } = useSelectTarget({ selectedMachineId, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setDrawerOpen, setOutputStopped, setNotificationViewTarget, setTerminalPeek, pendingLink, pendingFile, setLinkLanded, selectionHint, selectionSince, rosterSeq, snapshot, selectedMachine, selectedPaneId, setHeaderNote, linkTick, movingPanes, onPick: () => { setupGuide.stepAside(); } });
+  const { selectedMachineRef, selectTarget, selectTargetRef, picks, takesKeyboard } = useSelectTarget({ selectedMachineId, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setDrawerOpen, setOutputStopped, setNotificationViewTarget, setTerminalPeek, pendingLink, pendingFile, setLinkLanded, selectionHint, selectionSince, rosterSeq, snapshot, selectedMachine, selectedPaneId, setHeaderNote, linkTick, movingPanes, onPick: () => { setupGuide.stepAside(); } });
 
   const { selectPane } = useSelectPane({ pendingLink, pendingFile, setLinkLanded, selectionHint, selectedPaneId, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, setDrawerOpen, setHeaderNote, onPick: (id, leaves) => {
     if (fapOpenRef.current) closeFapSurface();
@@ -601,8 +603,8 @@ export function App() {
   const { tabsInHeader, sheet: tabSheet, toggle: toggleTabSheet, close: closeTabSheet } = useTabSheet(selectedPane !== null && !guideShown ? JSON.stringify([selectedMachineId, selectedPane.workspace_id]) : null);
   const cramped = useMediaQuery(CRAMPED_QUERY);
   const classicStripInHeader = (wideScreen ? !splitOn && !tabsInHeader : tabsInHeader) && !guideShown && snapshot !== null && selectedPane !== null && selectedWorkspace !== null;
-  // from 769px a lone pane's tab strip sits in the header beside More: More lists the pane's actions and the pane draws no ⋯ of its own
-  const paneHeadInMore = wideScreen && classicStripInHeader && selectedPane !== null
+  // A lone pane draws no header of its own: fold its actions into More so nothing disappears.
+  const paneHeadInMore = selectedPane !== null
     && rosterPanes(snapshot?.panes.filter((item) => item.tab_id === selectedPane.tab_id) ?? []).length === 1;
   const paneMenuInMore = selectedPane !== null
     && (paneHeadInMore || tabRowHidden(cramped, snapshot?.tabs.filter((tab) => tab.workspace_id === selectedPane.workspace_id).length ?? 0, tabsInHeader));
@@ -765,7 +767,7 @@ export function App() {
     <RosterActivity listed={machines} shown={sidebarMachines} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId}
       presentedPaneId={presentedPaneId} panePresence={panePresence}
       onOpen={(machineId, paneId) => { if (fapOpenRef.current) closeFapSurface(); selectTarget(machineId, paneId); }}>
-    <MachineSessionsProvider sessions={machineSessions} machineIds={machines.map((machine) => machine.id)}><MachineContext.Provider value={selectedMachineId}><AppLayoutContext.Provider value={appLayout}><div className={`app${sidebarCollapsed ? " sidebar-collapsed" : ""}${glassHeader ? " has-glass-header" : ""}`} style={sidebarWidth === null && filePanelWidth === null ? undefined : {
+    <MachineSessionsProvider sessions={machineSessions} machineIds={machines.map((machine) => machine.id)}><MachineContext.Provider value={selectedMachineId}><AppLayoutContext.Provider value={appLayout}><div className={cn("app [--file-panel-shown-w:min(max(320px,min(var(--file-panel-user-w,min(42vw,560px)),60vw)),calc(100vw-var(--sidebar-shown-w)-320px))] flex flex-col h-[var(--app-height,100dvh)]", sidebarCollapsed ? "sidebar-collapsed [--sidebar-shown-w:0px]" : "[--sidebar-shown-w:min(var(--sidebar-user-w,var(--sidebar-w)),50vw)]", glassHeader && "has-glass-header [@media(max-width:768px)]:[--header-over:calc(var(--header-h)+env(safe-area-inset-top,0px))] [:root[data-fold-cover][data-fold-rail]_&]:[--header-over:0px]")} style={sidebarWidth === null && filePanelWidth === null ? undefined : {
       ...(sidebarWidth === null ? {} : { "--sidebar-user-w": `${sidebarWidth}px` }),
       ...(filePanelWidth === null ? {} : { "--file-panel-user-w": `${filePanelWidth}px` }),
     } as CSSProperties}>
@@ -789,7 +791,7 @@ export function App() {
         fapAvailable={fapActivated} fapOpen={fapOpen} onToggleFap={toggleFapSurface} />
 
       <PanePressContext.Provider value={pressPane}>
-      <div className="app-body">
+      <div className="app-body flex flex-auto min-h-0">
         {wideScreen && sidebarCollapsed && (
           <SidebarRail
             machines={sidebarMachines}
@@ -803,10 +805,10 @@ export function App() {
             onSettings={() => setSettingsOpen(true)}
           />
         )}
-        <aside id="workspace-drawer" className={`sidebar${drawerOpen ? " is-open" : ""}${sidebarPeeking ? " is-peek" : ""}`} role={drawerModal ? "dialog" : undefined} aria-modal={drawerModal ? true : undefined} tabIndex={drawerModal ? -1 : undefined} aria-label={drawerModal ? t("Workspace list") : undefined}
+        <aside id="workspace-drawer" className={cn("sidebar relative flex flex-col w-[var(--sidebar-shown-w)] flex-[0_0_var(--sidebar-shown-w)] min-h-0 bg-nav border-r [border-right-width:var(--hairline)] border-[var(--divider)] pl-[env(safe-area-inset-left,0px)] [:root[data-fold-rail=left]_&]:pl-0 [&>.sidebar-shell]:bg-nav [@media(max-width:768px)]:fixed [@media(max-width:768px)]:top-[calc(var(--header-h)+env(safe-area-inset-top,0px))] [:root[data-fold-cover][data-fold-rail]_&]:top-[calc(var(--fold-cover-bar-h)+env(safe-area-inset-top,0px))] [@media(max-width:768px)]:bottom-0 [@media(max-width:768px)]:left-0 [@media(max-width:768px)]:z-[var(--z-drawer)] [@media(max-width:768px)]:w-[min(80vw,calc(var(--sidebar-w)-var(--space-5)))] [@media(max-width:768px)]:touch-pan-y [@media(max-width:768px)]:shadow-drawer [@media(max-width:768px)]:[&[role=dialog]:focus]:outline-none", drawerOpen ? "is-open [@media(max-width:768px)]:[transform:translateX(0)] [@media(max-width:768px)]:visible [@media(max-width:768px)]:motion-safe:[transition:transform_var(--dur-base)_var(--ease-out),visibility_0s_linear_0s]" : "[@media(max-width:768px)]:[transform:translateX(-100%)] [@media(max-width:768px)]:invisible [@media(max-width:768px)]:motion-safe:[transition:transform_var(--dur-base)_var(--ease-out),visibility_0s_linear_var(--dur-base)]", sidebarCollapsed && !sidebarPeeking && "[@media(min-width:769px)]:hidden", sidebarPeeking && "is-peek [@media(min-width:769px)]:flex [@media(min-width:769px)]:fixed [@media(min-width:769px)]:top-[calc(var(--header-h)+env(safe-area-inset-top,0px))] [@media(min-width:769px)]:bottom-0 [@media(min-width:769px)]:left-0 [@media(min-width:769px)]:z-[var(--z-drawer)] [@media(min-width:769px)]:w-[min(var(--sidebar-user-w,var(--sidebar-w)),50vw)] [@media(min-width:769px)]:shadow-drawer")} role={drawerModal ? "dialog" : undefined} aria-modal={drawerModal ? true : undefined} tabIndex={drawerModal ? -1 : undefined} aria-label={drawerModal ? t("Workspace list") : undefined}
           aria-owns={drawerModal ? "drawer-toggle" : undefined} ref={drawerRef} {...peekSidebarHandlers} onPointerOver={preloadSidebarSettings} onFocus={preloadSidebarSettings}>
-          {drawerHead && <button type="button" className="visually-hidden drawer-close" aria-controls="workspace-drawer" aria-expanded="true" onClick={() => setDrawerOpen(false)}>{t("Close workspace list")}</button>}
-          {listError && <div className="error-state" role="alert"><p>{listError}</p><button className="btn" onClick={() => void load()}>{t("Retry")}</button></div>}
+          {drawerHead && <button type="button" className="visually-hidden drawer-close focus-visible:static focus-visible:flex focus-visible:items-center focus-visible:w-auto focus-visible:h-[var(--control-h)] focus-visible:mt-[var(--space-2)] focus-visible:mx-[var(--space-3)] focus-visible:mb-0 focus-visible:px-[var(--space-3)] focus-visible:overflow-visible focus-visible:[clip:auto] focus-visible:bg-elevated focus-visible:border focus-visible:[border-width:var(--hairline)] focus-visible:border-border focus-visible:rounded-md focus-visible:text-text-strong" aria-controls="workspace-drawer" aria-expanded="true" onClick={() => setDrawerOpen(false)}>{t("Close workspace list")}</button>}
+          {listError && <div className="error-state m-[var(--space-2)] p-[var(--space-3)] border [border-width:var(--hairline)] border-status-blocked rounded-md bg-danger-tint" role="alert"><p>{listError}</p><button className="btn" onClick={() => void load()}>{t("Retry")}</button></div>}
           <RenderBoundary resetKey={null} fallback={(retry) => <RegionCrash message={t("The sidebar can't be shown.")} retry={retry} />}>
             <CrashProbe region="sidebar" />
             <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={(machineId, paneId) => { if (fapOpen) closeFapSurface(); selectTarget(machineId, paneId); }} closeDrawer={() => setDrawerOpen(false)} onUsageLogin={(paneId) => { selectTarget("local", paneId, "terminal"); void load(); }} onSetup={(machine, update = false) => { setUpdateRemote(update); setMachineDialog(machine); }} onNew={openNewOn}
@@ -816,37 +818,20 @@ export function App() {
           <SidebarResizer width={sidebarWidth} onResize={setSidebarWidth} />
         </aside>
 
-        <div className={`scrim${drawerOpen ? " is-open" : ""}`} aria-hidden="true" onClick={() => setDrawerOpen(false)} />
+        <div className={cn("scrim hidden [@media(max-width:768px)]:block [@media(max-width:768px)]:fixed [@media(max-width:768px)]:inset-x-0 [@media(max-width:768px)]:bottom-0 [@media(max-width:768px)]:top-[calc(var(--header-h)+env(safe-area-inset-top,0px))] [:root[data-fold-cover][data-fold-rail]_&]:top-[calc(var(--fold-cover-bar-h)+env(safe-area-inset-top,0px))] [@media(max-width:768px)]:z-[var(--z-scrim)] [@media(max-width:768px)]:bg-scrim [@media(max-width:768px)]:touch-none [@media(max-width:768px)]:motion-safe:[transition:opacity_var(--dur-base)_var(--ease-out)]", drawerOpen ? "is-open [@media(max-width:768px)]:opacity-100 [@media(max-width:768px)]:pointer-events-auto" : "[@media(max-width:768px)]:opacity-0 [@media(max-width:768px)]:pointer-events-none")} aria-hidden="true" onClick={() => setDrawerOpen(false)} />
 
         <OpenFileContext.Provider value={selectedPaneId !== null ? viewFile : null}>
         <WebPanelContext.Provider value={openWebPage}>
-        <div ref={paneColumnRef} className={`pane-column${chatShown ? " is-chat" : ""}${hasTabMenu ? " has-tab-menu" : ""}`} inert={drawerModal || undefined}>
-        <UpdateNotice updates={updates} onOpen={() => { setSettingsSection("updates"); setSettingsOpen(true); }} />
-        <RestoreNotice />
-        <DesktopUpdateNotice update={desktopUpdate} />
-        <TelemetryNotice enabled={locked === false && setupGuide.settled && !guideShown} onOpen={() => { setSettingsLinkPage("about"); setSettingsLinkSection("telemetry"); setSettingsOpen(true); }} />
+        <div ref={paneColumnRef} className={cn("pane-column flex flex-auto flex-col min-w-0 min-h-0", chatShown && "is-chat", hasTabMenu && "has-tab-menu")} inert={drawerModal || undefined}>
+        {/* Actionable PC and pairing requests always render directly, never folded into NoticeSlot. */}
         <MachineActionBanner machines={machines} onSetup={(machine, update = false) => { setDrawerOpen(false); setUpdateRemote(update); setMachineDialog(machine); }} />
-        {layoutNotice && <p className="pane-notice" role="alert">{layoutNotice}</p>}
-        {/* the last answer that got through: a listener does not stop because herdr's ping failed */}
-        {exposure && !(exposureDirect && directNotice.dismissed) && <LanExposureNotice host={exposure.host} direct={exposureDirect} onOpen={() => { setSettingsLinkPage("environments"); setSettingsOpen(true); }} onDismiss={directNotice.dismiss} />}
-        {relayNoticeInfo && !relayNotice.dismissed && <RelayNotice notice={relayNoticeInfo} onOpen={() => { setSettingsLinkPage("environments"); setSettingsLinkSection("account"); setSettingsOpen(true); }} onDismiss={relayNotice.dismiss} />}
-        {health !== null && <MoveSuggestion key={health.web_ui?.server_id ?? ""} pc={health.web_ui?.server_id ?? ""} enabled={locked === false && auth?.role === "drive" && setupGuide.settled && !guideShown && selectedMachineId === LOCAL_MACHINE} onStarted={() => { setSettingsLinkPage("runtime"); setSettingsOpen(true); }} />}
-        <SecurityNotice machineId={selectedMachineId} pc={selectedMachine?.name} row={selectedMachine} />
-        <PushHealthNotice onRepair={repairNotifications} onOpen={() => { setSettingsLinkPage("alerts"); setSettingsOpen(true); }} />
-        <InstallHint />
-        <DesktopAppHint />
-        {setupGuide.guide !== null && setupGuide.paused && <SetupGuideResume onResume={setupGuide.resume} />}
         {prompts.length > 0 && <RelayPairingPrompt pairings={prompts} onDecided={rereadOwnJoins} />}
         <RemotePairingPrompt pairings={remotePairings} pcName={machines.find((machine) => machine.id === "local")?.name} />
-        {/* always there: it keeps what an approval left to say after its request is gone from this PC */}
-        {pairedNotices.length > 0 && <DevicePairedNotice events={pairedNotices} onDismiss={dismissPairedNotice} onOpen={(event) => { dismissPairedNotice(event); setSettingsLinkPage("environments"); setSettingsOpen(true); }} />}
         {/* the hosted app's sign-in again comes back to this page, which goes on with the add */}
         {health !== null && <UnconfirmedPcNotices enabled={machineSessions.peek("local")?.socket?.accountOpensAll() === true}
           onSignInAgain={hostedSignIn?.signInAgain} />}
         {/* The PC's pending-redemptions stream owns the list; a decline response can arrive after a newer event. */}
         <PendingKeys pending={ownWindow ? [] : pendingKeys} onDecline={(id) => { void declinePendingKey(id).catch((error: unknown) => console.warn("Ovis: the device was not declined", error instanceof Error ? error.name : error)); }} />
-        {removedNotices.length > 0 && <DeviceRemovedNotice events={removedNotices} onDismiss={dismissRemovedNotice} />}
-        {setupGuide.guide === null && <FirstStartHints active={locked === false} />}
         {setupGuide.guide !== null && !fapOpen && <MachineContext.Provider value="local"><LazySurface mode="page" hidden={setupGuide.paused} onClose={setupGuide.close} resetKey={setupGuide.guide.step}><SetupGuide auth={auth} security={security} opensAll={machineSessions.peek("local")?.socket?.accountOpensAll() === true} onEnableAlerts={enableNotifications} settingsOpen={settingsOpen} pushOn={pushOn} sharedSettingsKnown={sharedSettingsKnown} notifications={notifications} hidden={setupGuide.paused} state={setupGuide.guide} dispatch={setupGuide.dispatch} onClose={setupGuide.close} onOpenSettings={(page) => { setSettingsLinkPage(page); setSettingsOpen(true); }}
           onOpenTelemetry={() => { setSettingsLinkPage("about"); setSettingsLinkSection("telemetry"); setSettingsOpen(true); }}
           // the tab was just made: picked before the roster has it, the pick would be released as a closed pane
@@ -883,7 +868,7 @@ export function App() {
         <AppPaneSlots
           apple={apple} settings={settings} resolvedEntry={resolvedEntry} auth={auth} machines={machines} selectedMachineId={selectedMachineId}
           selectedMachine={selectedMachine} snapshot={snapshot} viewOnly={viewOnly} selectedPaneId={selectedPaneId} terminalPeek={terminalPeek}
-          setTerminalPeek={setTerminalPeek} endPeek={endPeek} autoSelected={autoSelected} wideScreen={wideScreen} viewPicks={viewPicks} split={split}
+          setTerminalPeek={setTerminalPeek} endPeek={endPeek} autoSelected={autoSelected} takesKeyboard={takesKeyboard} wideScreen={wideScreen} viewPicks={viewPicks} split={split}
           lastKeyAtRef={lastKeyAtRef} paneDragging={paneDragging} paneAreaRef={paneAreaRef} tabDrag={tabDrag} paneControls={paneControls} findRequest={findRequest}
           searchRequest={searchRequest} requestSearch={requestSearch} searchable={searchable} renameRequest={renameRequest} clearRenameRequest={clearRenameRequest}
           closeTabRequest={closeTabRequest} clearCloseTabRequest={clearCloseTabRequest} paneActionsRef={paneActionsRef} openFile={openFile} setConnected={setConnected}
@@ -895,6 +880,26 @@ export function App() {
           paneDragLeave={paneDragLeave} paneDrop={paneDrop} dividers={dividers} resizeDivider={resizeDivider} gridPreview={gridPreview} actions={actions}
           tabsInHeader={tabsInHeader} tabSheet={tabSheet} closeTabSheet={closeTabSheet} classicStripInHeader={classicStripInHeader} paneHeadInMore={paneHeadInMore}
           paneSplit={paneSplit} />}
+        <NoticeSlot>
+          <SecurityNotice machineId={selectedMachineId} pc={selectedMachine?.name} row={selectedMachine} />
+          <RestoreNotice />
+          {layoutNotice && <p className="pane-notice flex-none m-0 py-[var(--space-1)] px-[var(--space-3)] border-b [border-bottom-width:var(--hairline)] border-border text-status-blocked text-xs" role="alert">{layoutNotice}</p>}
+          {/* the last answer that got through: a listener does not stop because herdr's ping failed */}
+          {exposure && !(exposureDirect && directNotice.dismissed) && <LanExposureNotice host={exposure.host} direct={exposureDirect} onOpen={() => { setSettingsLinkPage("environments"); setSettingsOpen(true); }} onDismiss={directNotice.dismiss} />}
+          {relayNoticeInfo && !relayNotice.dismissed && <RelayNotice notice={relayNoticeInfo} onOpen={() => { setSettingsLinkPage("environments"); setSettingsLinkSection("account"); setSettingsOpen(true); }} onDismiss={relayNotice.dismiss} />}
+          <PushHealthNotice onRepair={repairNotifications} onOpen={() => { setSettingsLinkPage("alerts"); setSettingsOpen(true); }} />
+          {/* always there: it keeps what an approval left to say after its request is gone from this PC */}
+          {pairedNotices.length > 0 && <DevicePairedNotice events={pairedNotices} onDismiss={dismissPairedNotice} onOpen={(event) => { dismissPairedNotice(event); setSettingsLinkPage("environments"); setSettingsOpen(true); }} />}
+          {removedNotices.length > 0 && <DeviceRemovedNotice events={removedNotices} onDismiss={dismissRemovedNotice} />}
+          <UpdateNotice updates={updates} onOpen={() => { setSettingsSection("updates"); setSettingsOpen(true); }} />
+          <DesktopUpdateNotice update={desktopUpdate} />
+          {health !== null && <MoveSuggestion key={health.web_ui?.server_id ?? ""} pc={health.web_ui?.server_id ?? ""} enabled={locked === false && auth?.role === "drive" && setupGuide.settled && !guideShown && selectedMachineId === LOCAL_MACHINE} onStarted={() => { setSettingsLinkPage("runtime"); setSettingsOpen(true); }} />}
+          {setupGuide.guide !== null && setupGuide.paused && <SetupGuideResume onResume={setupGuide.resume} />}
+          <TelemetryNotice enabled={locked === false && setupGuide.settled && !guideShown} onOpen={() => { setSettingsLinkPage("about"); setSettingsLinkSection("telemetry"); setSettingsOpen(true); }} />
+          <InstallHint />
+          <DesktopAppHint />
+          {setupGuide.guide === null && <FirstStartHints active={locked === false} />}
+        </NoticeSlot>
         {statusBarShown && selectedPane && <SessionSummaryContext.Consumer>{({ waiting, openNext, crumb }) => crumb && <StatusBar machineId={selectedMachineId} workspaceId={selectedPane.workspace_id}
            machine={crumb.machine} logoutWarning={singlePcLogoutWarning} place={crumb.folder === null ? crumb.workspace : `${crumb.workspace} › ${crumb.folder}`} path={crumb.path}
           session={sessionShort.length > 0 ? sessionShort.join(" · ") : null}

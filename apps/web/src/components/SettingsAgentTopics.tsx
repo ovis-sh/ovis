@@ -95,7 +95,7 @@ export function PermissionsPage({ watching }: { watching: boolean }) {
   return (
     <SettingsBare.Provider value="rows">
       {/* the one action for every agent, small at the list's head: the riskiest choice is not the page's first control */}
-      {!watching && <div className="agents-head" data-section="skip-all">
+      {!watching && <div className="agents-head flex items-center justify-end gap-3 [.settings-search-page>&]:hidden [&_.btn]:inline-flex [&_.btn]:items-center [&_.btn]:gap-[var(--space-1-5)] [&_.btn_svg]:w-[var(--icon-size-md)] [&_.btn_svg]:h-[var(--icon-size-md)]" data-section="skip-all">
         <button type="button" className="btn btn-ghost" onClick={() => setConfirming(true)}><ShieldOff aria-hidden="true" />{t("Skip confirmations for every agent")}…</button>
       </div>}
       <SettingsGroup section="agent-permissions">
@@ -178,16 +178,16 @@ export function UsagePage({ watching }: { watching: boolean }) {
           ? <p className="settings-item settings-hint" role="status">{usage.loading ? t("Loading…") : t("No accounts yet.")}</p>
           // each account as the popover draws it: its name, plan and the PC that read it, then a bar per limit
           : providers.map((entry) => (
-            <section key={entry.key} className={`settings-item usage-provider usage-settings-account${entry.recorded?.stale ? " is-stale" : ""}`} aria-label={entry.account === null ? PROVIDER_NAME[entry.id] : `${PROVIDER_NAME[entry.id]} · ${entry.account}`}>
-              <header className="usage-provider-head">
+            <section key={entry.key} className={`settings-item usage-provider usage-settings-account${entry.recorded?.stale ? " is-stale" : ""} flex flex-col gap-[var(--space-1-5)] m-0 pt-2 first:border-t-0`} aria-label={entry.account === null ? PROVIDER_NAME[entry.id] : `${PROVIDER_NAME[entry.id]} · ${entry.account}`}>
+              <header className="usage-provider-head flex items-center gap-2 min-w-0">
                 <AgentMark agent={PROVIDER_MARK[entry.id]} size={16} />
-                <span className="usage-provider-name">{PROVIDER_NAME[entry.id]}</span>
-                {entry.plan && <span className="usage-plan">{entry.plan}</span>}
-                {entry.account && <span className="usage-account" title={entry.account}>{entry.account}</span>}
-                <span className="usage-read-on" title={entry.readOn?.pc}>{entry.readOn === undefined ? t("this PC") : entry.readOn.pc}</span>
+                <span className="usage-provider-name text-text-strong text-sm font-semibold">{PROVIDER_NAME[entry.id]}</span>
+                {entry.plan && <span className="usage-plan inline-flex items-center h-[var(--chip-h)] px-2 border border-border rounded-pill text-text-dim font-mono text-2xs capitalize">{entry.plan}</span>}
+                {entry.account && <span className="usage-account flex-auto min-w-0 overflow-hidden text-text-dim text-2xs text-right text-ellipsis whitespace-nowrap" title={entry.account}>{entry.account}</span>}
+                <span className="usage-read-on ml-auto min-w-0 max-w-[40%] overflow-hidden text-text-dim text-xs text-ellipsis whitespace-nowrap" title={entry.readOn?.pc}>{entry.readOn === undefined ? t("this PC") : entry.readOn.pc}</span>
               </header>
               <UsageProblemNote usage={entry} />
-              {entry.windows.length === 0 && !entry.credits && !entry.resets ? <p className="usage-note">{t("No limits read")}</p> : <UsageWindowRows usage={entry} now={now} count={settings.usageCount} />}
+              {entry.windows.length === 0 && !entry.credits && !entry.resets ? <p className="usage-note m-0 text-text-dim text-sm">{t("No limits read")}</p> : <UsageWindowRows usage={entry} now={now} count={settings.usageCount} />}
             </section>
           ))}
       </SettingsGroup>}

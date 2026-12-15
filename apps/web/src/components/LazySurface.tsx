@@ -1,9 +1,9 @@
-import { Suspense, useEffect, useRef, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useT } from "../lib/i18n.ts";
 import { clearFilesFolder } from "../lib/paletteFolders.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
-import { useFocusTrap } from "../lib/useFocusTrap.ts";
 import { RenderBoundary } from "./RenderBoundary.tsx";
+import { UiDialog } from "./ui/Dialog.tsx";
 
 export type LazySurfaceMode = "docked" | "modal" | "page";
 
@@ -22,13 +22,29 @@ function useEscapeClose(onClose: (() => void) | undefined): void {
   }, [onClose]);
 }
 
+const NOOP = (): void => {};
+
 /** A modal fallback owns the keyboard as the dialog it stands for will: Tab stays inside until that dialog mounts. */
 function ModalFallback({ onClose, children }: { onClose?: (() => void) | undefined; children: ReactNode }) {
-  const surface = useFocusTrap<HTMLDivElement>(true);
+  const surface = useRef<HTMLDivElement>(null);
+  const setSurface = useCallback((node: HTMLDivElement | null) => {
+    surface.current = node;
+    if (!node || node.contains(document.activeElement)) return;
+    const first = node.querySelector<HTMLElement>("button:not(:disabled)");
+    (first ?? node).focus({ preventScroll: true });
+  }, []);
   return (
-    <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.(); }}>
-      <div ref={surface} className="modal" role="dialog" aria-modal="true" tabIndex={-1}>{children}</div>
-    </div>
+    <UiDialog
+      open
+      onClose={onClose ?? NOOP}
+      manageBack={false}
+      disablePointerDismissal={!onClose}
+      surfaceRef={setSurface}
+      initialFocus={() => surface.current?.querySelector<HTMLElement>("button:not(:disabled)") ?? surface.current}
+      tabIndex={-1}
+    >
+      {children}
+    </UiDialog>
   );
 }
 
@@ -39,17 +55,17 @@ function LazyLoadError({ mode, hidden, onClose }: { mode: LazySurfaceMode; hidde
   if (hidden) return null;
 
   const card = (
-    <div className="error-state" role="alert">
-      <p className="error-message">{t("Ovis could not load. Check your connection, then try again.")}</p>
-      <div className="app-crash-actions">
+    <div className="error-state m-[var(--space-2)] p-[var(--space-3)] border [border-width:var(--hairline)] border-status-blocked rounded-md bg-danger-tint" role="alert">
+      <p className="error-message m-0 mb-[var(--space-3)] text-sm text-danger-text [overflow-wrap:anywhere]">{t("Ovis could not load. Check your connection, then try again.")}</p>
+      <div className="app-crash-actions flex flex-wrap gap-[var(--space-2)]">
         <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>{t("Reload app")}</button>
         {onClose && <button type="button" className="btn" onClick={onClose}>{t("Close")}</button>}
       </div>
     </div>
   );
 
-  if (mode === "docked") return <aside className="file-panel">{card}</aside>;
-  if (mode === "page") return <main className="file-reader">{card}</main>;
+  if (mode === "docked") return <aside className="file-panel relative flex flex-col w-[var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] flex-[0_0_var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] min-w-0 min-h-0 border-l border-border bg-surface-canvas @container/file-panel">{card}</aside>;
+  if (mode === "page") return <main className="file-reader h-full flex flex-col min-w-0">{card}</main>;
   return <ModalFallback onClose={onClose}>{card}</ModalFallback>;
 }
 
@@ -58,23 +74,24 @@ function LazyLoading({ mode, hidden, onClose }: { mode: LazySurfaceMode; hidden?
   // a dialog asked for and dismissed before its chunk came stays closed: the key is not lost to the wait
   useEscapeClose(mode === "modal" && !hidden ? onClose : undefined);
   if (hidden) return null;
+  const noteClass = "file-viewer-note mt-[var(--space-3)] mx-0 mb-0 text-text-dim text-sm pointer-coarse:text-dense-row text-center";
   if (mode === "docked") {
     return (
-      <aside className="file-panel" role="status" aria-busy="true">
-        <p className="file-viewer-note">{t("Opening…")}</p>
+      <aside className="file-panel relative flex flex-col w-[var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] flex-[0_0_var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] min-w-0 min-h-0 border-l border-border bg-surface-canvas @container/file-panel" role="status" aria-busy="true">
+        <p className={`${noteClass} px-[var(--space-3)]`}>{t("Opening…")}</p>
       </aside>
     );
   }
   if (mode === "page") {
     return (
-      <main className="file-reader">
-        <p className="file-viewer-note" role="status">{t("Opening…")}</p>
+      <main className="file-reader h-full flex flex-col min-w-0">
+        <p className={noteClass} role="status">{t("Opening…")}</p>
       </main>
     );
   }
   return (
     <ModalFallback onClose={onClose}>
-      <p className="file-viewer-note" role="status">{t("Opening…")}</p>
+      <p className={noteClass} role="status">{t("Opening…")}</p>
     </ModalFallback>
   );
 }
