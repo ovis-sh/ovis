@@ -257,6 +257,12 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             const withheld = prepareCommandSend(context.pane, text, context.screen);
             if (withheld?.withheld) { noteSubmitted(message.pane_id, text, withheld); return { ok: true }; }
             typedDuringStart();
+            if (context.identity.agent === null) {
+              // A queue request has no shell fallback. Preserve evidence that Pi left while it waited.
+              await submitted?.target;
+              submitted?.watchNonPi(context.identity);
+              throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
+            }
             const noPiSession = await pinPiSession(submitted, context.identity, context.agentInFront, context.processes);
             const omoArrivalMismatch = arrival.omoDisplayedSession !== null && context.identity.omoSession !== arrival.omoDisplayedSession ? TARGET_CHANGED : undefined;
             const initialHold = noPiSession ?? omoUnpinnedFault(context.identity) ?? omoArrivalMismatch;
@@ -266,7 +272,6 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             const cardBlocked = context.cardBlocked || cardWaiting(message.pane_id);
             let waited = false;
             if (!context.working && !held && !cardBlocked) {
-              if (context.identity.agent === null) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
               // A request that raced the turn's finish still needs cancellable
               // paste + Enter; agent.prompt commits its key inside herdr.
               // A held message is never typed by arriving after the turn: it waits for Send now.

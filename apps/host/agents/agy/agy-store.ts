@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { heldPaths, LOCK, processIdentity } from "./agy-presence.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneProcessInfo } from "../../herdr/client.ts";
+import { probeProcess } from "../../platform/process-owner.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { descendantProcesses, forgetWindowsProcessTable, type ProcessRow } from "../../platform/windows-processes.ts";
 import { windowsHolders } from "../../platform/windows-restart-manager.ts";
@@ -33,8 +34,8 @@ export function agyStoreFromLocks(paths: readonly string[]): Pick<AgyStore, "roo
     const path = join(root, "brain", session, ".system_generated", "logs", "transcript_full.jsonl");
     // An unwritten ledger needs the catalog check in transcript-paths. A redirected ledger
     // must not reach either the task poller or a control lookup, even before Chat reads it.
-    const ledger = lstatSync(path, { throwIfNoEntry: false });
-    if (ledger && (!ledger.isFile() || ledger.nlink !== 1 || realpathSync(path) !== path)) return null;
+    const ledger = lstatSync(path, { throwIfNoEntry: false, bigint: true });
+    if (ledger && (!ledger.isFile() || ledger.nlink !== 1n || realpathSync(path) !== path)) return null;
     const ledgerIdentity = ledger ? `${ledger.dev}:${ledger.ino}` : null;
     return { root, session, path, ledgerIdentity };
   } catch { return null; }
@@ -217,37 +218,28 @@ export function agyVisit(paneId: string): string | undefined {
   return visits.get(paneId)?.id;
 }
 
-/**
- * True only when an active Agy store (whose process is still alive with the same birth identity)
- * currently owns `paneId`. If that process exited, ownership is cleared and the visit advances so
- * in-flight messages bound to the old Agy still fail closed while new sends in the reused pane succeed.
- */
+/** Keep the visit until the owner exits or the PID belongs to another process. */
 export function agyOwnsPane(paneId: string): boolean {
   const entry = visits.get(paneId);
   if (!entry?.store) return false;
-  let live: { started: string } | null;
+  const { pid, started } = entry.store;
   try {
-    live = processIdentity(entry.store.pid);
+    const live = processIdentity(pid);
+    if (live?.started === started) return true;
+    // A failed macOS sysctl and an exited process both have no start time.
+    if (live === null && probeProcess(pid) !== "absent") throw new Error("Could not verify the Agy process");
   } catch (error) {
-    // Missing /proc/<pid>/stat means the Agy process exited: clear ownership and advance the visit ID.
-    // Re-throw unexpected OS errors so captureTarget fails closed as a correlated refusal.
-    if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ESRCH")) {
-      visits.set(paneId, { store: null, id: crypto.randomUUID() });
-      return false;
-    }
-    throw error;
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code !== "ENOENT" && code !== "ESRCH") throw error;
   }
-  if (live?.started !== entry.store.started) {
-    visits.set(paneId, { store: null, id: crypto.randomUUID() });
-    return false;
-  }
-  return true;
+  releaseAgyPane(paneId, entry.id);
+  return false;
 }
 
-/** Clear active Agy ownership after a confirmed non-Agy foreground takes the pane, advancing the visit ID. */
-export function releaseAgyPane(paneId: string): void {
+/** A delayed foreground check can release only the visit it observed. */
+export function releaseAgyPane(paneId: string, visit: string | undefined): void {
   const entry = visits.get(paneId);
-  if (!entry?.store) return;
+  if (!entry?.store || entry.id !== visit) return;
   visits.set(paneId, { store: null, id: crypto.randomUUID() });
 }
 
@@ -335,5 +327,5 @@ export async function agyFreshSession(pane: Pick<HerdrPane, "agent" | "pane_id">
 
 export function sameAgyStore(a: AgyStore, b: AgyStore | null): boolean {
   return b !== null && a.pid === b.pid && a.started === b.started && a.path === b.path
-    && (a.ledgerIdentity === undefined || b.ledgerIdentity === undefined || a.ledgerIdentity === b.ledgerIdentity);
+    && a.ledgerIdentity === b.ledgerIdentity;
 }

@@ -76,7 +76,7 @@ export function verifyAgyArrival(
   const currentVisit = agyVisit(submitted.paneId);
   if (submitted.agyOwned) {
     if (identity.agent !== "agy") {
-      if (confirmedOtherForeground) releaseAgyPane(submitted.paneId);
+      if (confirmedOtherForeground) releaseAgyPane(submitted.paneId, submitted.agyVisit);
       throw new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message);
     }
     if (currentVisit !== submitted.agyVisit) {

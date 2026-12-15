@@ -8,7 +8,7 @@ import { ompTranscriptPath, paneRunsOmo } from "./transcript-paths.ts";
 import { ConversationNotStarted } from "../agents/common/conversation-shared.ts";
 import { codexTranscriptPath, paneCodexHomePlaced, unansweredCodexQuestions } from "../agents/codex/codex.ts";
 import { HerdrError, paneRead, paneScrollInfo } from "../herdr/client.ts";
-import { ovisWriter, admitted, inputController } from "../terminal/input-ledger.ts";
+import { ovisWriter, admitted, inputController, inputLedger } from "../terminal/input-ledger.ts";
 import { piTranscriptPath } from "../agents/pi/pi.ts";
 import type { OmoAsks } from "../agents/common/omo-ask.ts";
 import { ompCallPrompt, ompFormPrompt, ompMarkdownPrompt, ompStepPrompt } from "../agents/omp/omp-ask.ts";
@@ -265,10 +265,11 @@ async function queuePath(paneId: string, cwd: string, codexHome?: string): Promi
 
 type QueueTarget = "collapsed" | { menu: ParsedPrompt; cursor: number; draft?: string | undefined; answered?: boolean };
 
-/** Resolving a rollout can outlast the menu. Read the input focus after the conversation and call. */
+/** A queued key needs both the original rollout and the expected menu, cursor and draft. */
 export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt, target: QueueTarget): Promise<boolean> {
   const source = queueSources.get(queued);
   if (!source) return false;
+  const rollout = () => queuePath(paneId, source.cwd, source.home);
   const matchesScreen = (screen: string): boolean => {
     if (target === "collapsed") return queuedQuestionCount(screen) === source.count;
     const shown = parsePrompt("codex", screen);
@@ -278,7 +279,8 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
   };
   try {
     const beforeServed = servedSelection(paneId)?.selection;
-    if (await queuePath(paneId, source.cwd, source.home) !== source.path) return false;
+    const beforeInput = inputLedger.mark(paneId);
+    if (await rollout() !== source.path) return false;
     const before = statSync(source.path);
     if (rolloutHeader(source.path)?.id !== source.thread) return false;
     if (target === "collapsed" || !target.answered) {
@@ -286,18 +288,16 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
       // Skipping writes no reply. A new call can replace the current question even after a cursor move.
       if (unanswered.at(-1)?.key !== source.latest || !unanswered.some(question => question.key === source.key)) return false;
     }
-    const firstScreen = await liveScreen(paneId);
-    if (!matchesScreen(firstScreen)) return false;
-    // Re-verify pane ownership AFTER the viewport read so switching from conversation A to B
-    // during liveScreen cannot match B's identical menu against A's unchanged rollout file (#6691).
-    if (await queuePath(paneId, source.cwd, source.home) !== source.path) return false;
-    // Revalidate the live menu/cursor/draft AFTER the second ownership lookup so a cursor move,
-    // queue closure, or draft edit during queuePath cannot commit a key on a stale viewport.
-    const finalScreen = await liveScreen(paneId);
+    // The cursor or draft can change while the pane's rollout is being resolved.
+    if (!matchesScreen(await liveScreen(paneId))) return false;
+    if (await rollout() !== source.path) return false;
+    if (!matchesScreen(await liveScreen(paneId))) return false;
+    // Standalone Codex has no selection token. Another rollout can show the same menu.
+    if (beforeServed === undefined && await rollout() !== source.path) return false;
     const after = statSync(source.path);
     if (before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs) return false;
-    if (servedSelection(paneId)?.selection !== beforeServed) return false;
-    return matchesScreen(finalScreen);
+    // Another Ovis client's key can precede its repaint.
+    return servedSelection(paneId)?.selection === beforeServed && inputLedger.mark(paneId) === beforeInput;
   } catch { return false; }
 }
 

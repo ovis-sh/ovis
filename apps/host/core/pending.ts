@@ -768,7 +768,11 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       }
       const info = pinned ? await readForeground(paneId, pinned.agent) : await paneProcessInfo(paneId);
       const foreground = info?.foreground_processes ?? [];
-      if (pid != null && !foreground.some((entry) => entry.pid === pid)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+      // An exec can replace the shell without changing its PID or start time.
+      const matches = pinned?.agent === null
+        ? isKnownShellForeground(info, pid) && (process.platform !== "win32" || !info?.other_machine)
+        : pid == null || foreground.some((entry) => entry.pid === pid);
+      if (!matches) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
       return foreground;
     };
     // /clear and /resume switch Claude's session in the same process, so its PID in front says nothing of the

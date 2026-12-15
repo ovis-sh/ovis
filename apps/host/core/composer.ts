@@ -606,10 +606,12 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       refused = changedTarget();
       return false;
     };
-    const mayType = (): boolean => {
+    const mayType = (check = authorize): boolean => {
       if (!currentCodex()) return false;
-      try { authorize(); writeStarted = true; return true; } catch (error) { refused = error; return false; }
+      try { check(); writeStarted = true; return true; } catch (error) { refused = error; return false; }
     };
+    // hc asks more than once before handing over the paste. Its Enter must still go after the deadline.
+    const mayStart = () => mayType(inTime);
     const writerRefusal = () => activeWriter.kind === "ovis" ? activeWriter.targetGuard?.refusal?.() : undefined;
     const refusal = (error: unknown): never => { throw refused ?? writerRefusal() ?? error; };
     const firstWriteFailure = (error: unknown): never => {
@@ -978,9 +980,9 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         if (target && pane) {
           // agent.prompt owns its delayed Enter. Claude can switch the conversation in that gap.
           const selected = pane;
-          const allowed = () => {
+          const allowed = (check = authorize) => {
             try { requireTarget(selected); } catch (error) { refused = error; return false; }
-            return target.current() && mayType();
+            return target.current() && mayType(check);
           };
           const confirm = (pasted: boolean) => target.confirm(async () => {
             const live = await paneGet(paneId);
@@ -998,7 +1000,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           inTime();
           bindCommandProcess(paneId, command, seen, pane);
           const paste = `\u001b[200~${closeMention(sent)}\u001b[201~`;
-          const delivery = inputController.sendText(activeWriter, paneId, paste, { confirm: () => confirm(false), guard: allowed }).catch((error: unknown) => {
+          const delivery = inputController.sendText(activeWriter, paneId, paste, { confirm: () => confirm(false), guard: () => allowed(inTime) }).catch((error: unknown) => {
             if (error instanceof HerdrError && error.code === "cancelled" && refused === undefined) {
               refused = new HerdrError("pending_target_changed", "Check Claude's conversation in the terminal.");
             }
@@ -1030,7 +1032,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
             refused = new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending.");
             return false;
           };
-          const delivery = inputController.promptAgent(activeWriter, paneId, closeMention(sent), mayType, confirm).catch(firstWriteFailure);
+          const delivery = inputController.promptAgent(activeWriter, paneId, closeMention(sent), mayStart, confirm).catch(firstWriteFailure);
           bindCommandProcess(paneId, command, seen, pane);
           await delivery;
           // herdr's prompt already sent the Enter that queues a working Grok's follow-up. A failure
@@ -1072,7 +1074,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       const shaped = await mirrorInput(closeMention(payload), async () => await terminalAttach() ? null : await paneAgentOf(paneId));
       const beforePaste = pickerAgent !== undefined && pickerAgent !== "codex" ? await freeAgentPicker(paneId, pickerAgent) : undefined;
       inTime();
-      await settlePaste(inputController.sendText(activeWriter, paneId, shaped, { guard: mayType, confirm: codexTarget ? confirmTarget : undefined }).catch(firstWriteFailure));
+      await settlePaste(inputController.sendText(activeWriter, paneId, shaped, { guard: fromTerminal ? mayType : mayStart, confirm: codexTarget ? confirmTarget : undefined }).catch(firstWriteFailure));
       if (pickerAgent !== undefined) {
         try {
           if (pickerAgent === "codex") await freeCodexInput(paneId);

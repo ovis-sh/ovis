@@ -469,7 +469,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       let statusAtRead = pending.current(paneId);
       // Always track Agy status events during steering even when pre-Enter receipt capture failed (#6667).
       const receiptMark = beforeEnter.identity.agent === "agy" ? pending.mark(paneId) : undefined;
-      let steeringPane = beforeEnter.pane;
+      let steeringContext = beforeEnter;
       // For Agy steering, run the live composer check AFTER writer.targetGuard.confirm() (Agy selection +
       // foreground PID/birth) so it is the final async I/O before sync visit/status/ledger checks and Alt+M.
       const steeringWriter = beforeEnter.identity.agent === "agy" && writer.kind === "ovis" && writer.targetGuard
@@ -496,13 +496,13 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           // pendingContext and noMaskedPrompt prevents Alt+M (#6667).
           const freshScreen = await noMaskedPrompt(paneId, lease.cols(), identity);
           statusAtRead = status;
-          steeringPane = current.pane;
+          steeringContext = current;
           currentPane = current.pane;
           return { agent: current.identity.agent, working: current.working, screen: freshScreen };
         },
         accepted: agyAnchor ? async () => {
           const sampled = agyAnchor.observedSize > agyAnchor.size;
-          const accepted = await agyDeliveryAccepted(steeringPane, agyAnchor, closeMention(sent));
+          const accepted = await agyDeliveryAccepted(steeringContext.pane, agyAnchor, closeMention(sent));
           authorizePending(owner, paneId, lease);
           if (agyVisit(paneId) !== agyAnchor.visit) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
           if (sampled && agyAnchor.rejected) throw new Error("Agy receipt could not be verified");
@@ -523,7 +523,17 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
             && (!agyAnchor || agyLogStillAtProbe(agyAnchor)),
         }),
       });
-      if (steeringOutcome === "unconfirmed") {
+      // Agy can finish while the pre-Enter snapshot is being captured. In that case
+      // steering never starts, so only a receipt for this Enter can confirm the send.
+      let unconfirmed = steeringOutcome === "unconfirmed";
+      if (agyTracked && !steeringContext.working) {
+        if (!agyAnchor) unconfirmed = true;
+        else if (!beforeEnter.working) {
+          const accepted = await agyDeliveryAccepted(beforeEnter.pane, agyAnchor, closeMention(sent));
+          unconfirmed = accepted !== true || !allowed() || agyVisit(paneId) !== agyAnchor.visit;
+        }
+      }
+      if (unconfirmed) {
         watch?.cancel();
         return { ok: false, code: "submit_changed", message: "Pending-message delivery could not be confirmed. Check the terminal before sending again.", keepTurnGate: true };
       }
