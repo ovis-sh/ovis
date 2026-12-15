@@ -74,6 +74,7 @@ export function RepoChanges({ paneId, directory, onOpenDiff }: RepoChangesProps)
   const pickerRef = useRef<HTMLDivElement>(null);
   const refsRef = useRef<HTMLDivElement>(null);
   const baseInputRef = useRef<HTMLInputElement>(null);
+  const highlighted = useRef<RepoDiffRefs["refs"][number] | undefined>(undefined);
   const baseLabelId = useId();
 
   // Reset while rendering, so the read below never starts the last target's branch comparison here.
@@ -280,8 +281,11 @@ export function RepoChanges({ paneId, directory, onOpenDiff }: RepoChangesProps)
       {scope === "branch" && (
         <Autocomplete.Root items={options} filter={null} itemToStringValue={(ref) => refName(ref.name)}
           value={baseRef} onValueChange={setBaseRef} required openOnInputClick autoHighlight="always" keepHighlight loopFocus={false}
+          onItemHighlighted={(ref) => { highlighted.current = ref; }}
           open={pickerOpen} onOpenChange={(open, details) => {
             if (details.reason === "outside-press") details.cancel();
+            // A drag from the trigger commits the highlighted row on mouseup without a click.
+            else if (details.reason === "item-press" && details.event.type === "mouseup" && highlighted.current) pick(highlighted.current);
             else openPicker(open);
           }}>
           <form className="repo-changes-commits repo-changes-base-form grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-end p-2 border-b border-border" onSubmit={compareBranch}>
