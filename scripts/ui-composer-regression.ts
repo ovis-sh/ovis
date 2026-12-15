@@ -703,9 +703,7 @@ export async function uiComposerFiles(m: UiShared, s: UiSetup, a: UiDesktopPage)
     // Set near-limit drafts directly without Playwright's beforeinput(insertText), which long-paste interception attaches as a file.
     const setDraft = (value: string) => composer.evaluate((element: HTMLTextAreaElement, text: string) => {
       element.focus();
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-      if (setter) setter.call(element, text);
-      else element.value = text;
+      Reflect.set(HTMLTextAreaElement.prototype, "value", text, element);
       element.setSelectionRange(text.length, text.length);
       element.dispatchEvent(new Event("input", { bubbles: true }));
     }, value);

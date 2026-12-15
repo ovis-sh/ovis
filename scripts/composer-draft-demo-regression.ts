@@ -528,6 +528,7 @@ await withComposerFitDemo(async ({ app, browser, withCard }) => {
             }
           }
           const endKey = process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End";
+          await box.evaluate((node: HTMLTextAreaElement) => { node.focus(); node.setSelectionRange(0, 0); });
           await box.press(endKey);
           await page.waitForFunction(() => {
             const node = document.querySelector<HTMLTextAreaElement>(".composer-text")!;

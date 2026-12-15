@@ -236,9 +236,7 @@ export async function withComposerFitDemo(
 async function setComposerDraft(box: Locator, text: string): Promise<void> {
   await box.evaluate((node: HTMLTextAreaElement, value: string) => {
     node.focus();
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-    if (setter) setter.call(node, value);
-    else node.value = value;
+    Reflect.set(HTMLTextAreaElement.prototype, "value", value, node);
     node.setSelectionRange(value.length, value.length);
     node.dispatchEvent(new Event("input", { bubbles: true }));
   }, text);
