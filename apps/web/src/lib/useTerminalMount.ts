@@ -45,6 +45,11 @@ import type { PredictiveEcho, PredictStatus } from "./terminalInput/predict.ts";
 import { sessionLeases, type LeaseTimers, type SessionLeases } from "./terminalInput/typingLease.ts";
 import { predictionStatus } from "./predictionStatus.ts";
 
+export interface TerminalPasteReview {
+  text: string;
+  confirm(): void;
+}
+
 export type TerminalSelectionOffer = { pane: string; text: string; range: { start: number; end: number } | null; action?: "copy" };
 
 export interface TerminalMountDeps {
@@ -186,6 +191,7 @@ export interface TerminalMountDeps {
   /** set here: the key bar's Paste with typing going straight to the terminal, text pasted into the grid as a paste
    * is (bracketed when the program asked); false when the pane cannot take it now */
   gridPasteRef: RefObject<(text: string) => boolean>;
+  reviewPaste: (review: TerminalPasteReview) => void;
   watchingRef: RefObject<boolean>;
   wheelStateRef: RefObject<{ speed: number; omoQuestion: boolean; }>;
 }

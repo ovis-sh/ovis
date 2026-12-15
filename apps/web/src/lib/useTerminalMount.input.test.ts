@@ -9,7 +9,7 @@ import { NO_STICKY_MODIFIERS, terminalChord } from "./keys.ts";
 import { TOUCH_STROKE_CLAIMED } from "./touchClaim.ts";
 import { terminalScreen } from "./terminalScreen.ts";
 import { dispatchTouch, FakeSocket, PANE, terminalMountHarness } from "./useTerminalMount.fixture.ts";
-import type { TerminalSelectionOffer } from "./useTerminalMount.ts";
+import type { TerminalPasteReview, TerminalSelectionOffer } from "./useTerminalMount.ts";
 
 type Listener = [target: string, type: string, name: string, capture: boolean];
 
@@ -448,6 +448,90 @@ describe("useTerminalMount input controllers", () => {
       term.input("한");
       expect(setInputError).toHaveBeenCalledTimes(1);
       expect(ws.sent.slice(sent).filter((frame) => frame.type === "input" || frame.type === "keys")).toEqual([]);
+    });
+
+    it("holds a phone paste through the final Enter until the user confirms once", async () => {
+      const offers: TerminalPasteReview[] = [];
+      const { deps, ws, term, receivePty } = await mountTerminal({ coarse: true, deps: { reviewPaste: (offer) => offers.push(offer) } });
+      const inputs = () => ws.sent.filter((frame) => frame.type === "input").map((frame) => frame.text);
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: { getData: () => "echo 한글\n" } });
+      term.textarea!.dispatchEvent(paste);
+      expect(inputs()).toEqual([]);
+      expect(paste.defaultPrevented).toBe(true);
+      expect(offers).toHaveLength(1);
+      offers[0]!.confirm();
+      offers[0]!.confirm();
+      expect(inputs()).toEqual(["echo 한글\r"]);
+      deps.gridPasteRef.current("alpha\r\nbeta");
+      expect(inputs()).toEqual(["echo 한글\r"]);
+      expect(offers).toHaveLength(2);
+      offers[1]!.confirm();
+      expect(inputs()).toEqual(["echo 한글\r", "alpha\rbeta"]);
+      deps.gridPasteRef.current("single");
+      await receivePty("\x1b[?2004h");
+      deps.gridPasteRef.current("line\n");
+      expect(inputs().slice(2)).toEqual(["single", "\x1b[200~line\r\x1b[201~"]);
+      expect(offers).toHaveLength(2);
+    });
+
+    it("keeps keyboard clipboard insertions out of the input buffer when there was no paste event", async () => {
+      const offers: TerminalPasteReview[] = [];
+      const { term, ws, deps } = await mountTerminal({ coarse: true, deps: { reviewPaste: (offer) => offers.push(offer) } });
+      const field = term.textarea!;
+      const before = (data: string, cancelable: boolean) => field.dispatchEvent(
+        new InputEvent("beforeinput", { inputType: "insertText", bubbles: true, cancelable, data }),
+      );
+      const key = { key: "a\nb", keyCode: 0, bubbles: true, cancelable: true };
+      field.dispatchEvent(new KeyboardEvent("keydown", key));
+      const press = new KeyboardEvent("keypress", key);
+      Object.defineProperty(press, "charCode", { value: 97 });
+      field.dispatchEvent(press);
+      expect(before("a\nb", true)).toBe(false);
+      field.dispatchEvent(new KeyboardEvent("keyup", key));
+      field.value = "cmd\n";
+      field.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", bubbles: true, data: field.value }));
+      expect(field.value).toBe("");
+      before("x\ny", false);
+      for (const data of ["x", null, "y"]) {
+        field.value = "x\ny";
+        field.dispatchEvent(new InputEvent("input", { inputType: "insertText", bubbles: true, data }));
+      }
+      expect(field.value).toBe("");
+      deps.gridPasteRef.current("run\x1b[A\n");
+      expect(offers.map((offer) => offer.text)).toEqual(["a\nb", "cmd\n", "x\ny"]);
+      expect(ws.sent.filter((frame) => frame.type === "input")).toEqual([]);
+    });
+
+    it("discards a paste superseded by new typing and leaves desktop paste direct", async () => {
+      const offers: TerminalPasteReview[] = [];
+      const { deps, ws, term } = await mountTerminal({ coarse: true, deps: { reviewPaste: (offer) => offers.push(offer) } });
+      deps.gridPasteRef.current("one\ntwo");
+      term.input("x");
+      offers[0]!.confirm();
+      deps.coarseRef.current = false;
+      deps.gridPasteRef.current("a\nb");
+      expect(offers).toHaveLength(1);
+      expect(ws.sent.filter((frame) => frame.type === "input").map((frame) => frame.text)).toEqual(["x", "a\rb"]);
+    });
+
+    it("never sends a reviewed paste after the input lease changed or the prompt became private", async () => {
+      const offers: TerminalPasteReview[] = [];
+      const { deps, ws, receivePty } = await mountTerminal({ coarse: true, deps: { reviewPaste: (offer) => offers.push(offer) } });
+      deps.gridPasteRef.current("a\r");
+      await act(async () => {
+        ws.receive({ type: "input-ready", pane_id: PANE, ready: false });
+        ws.receive({ type: "input-ready", pane_id: PANE, ready: true });
+      });
+      offers[0]!.confirm();
+      deps.gridPasteRef.current("b\n");
+      await receivePty("\x1b[?2004h");
+      offers[1]!.confirm();
+      await receivePty("\x1b[?2004l");
+      deps.gridPasteRef.current("c\n");
+      deps.secretRef.current = "Password";
+      offers[2]!.confirm();
+      expect(ws.sent.filter((frame) => frame.type === "input")).toEqual([]);
     });
 
     it("the key bar's Paste types into the grid", async () => {
