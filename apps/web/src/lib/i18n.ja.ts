@@ -57,6 +57,7 @@ const BASE: Record<string, string> = {
   "View only": "表示のみ",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "貼り付けていません: ファイルのパスに改行があり、ターミナルが Enter として受け取ります。",
   "Attach files": "ファイルを添付",
+  "Send": "送信",
   "Sign out": "サインアウト",
 
   "Account": "アカウント",
@@ -189,6 +190,7 @@ const BASE: Record<string, string> = {
   "Live terminal: coming to Windows PCs once herdr can attach there": "ライブターミナル: herdr が Windows でアタッチに対応したら使えます",
   "soon": "近日",
   "Terminal": "ターミナル",
+  "Open Terminal": "ターミナルを開く",
   "herdr {version} · protocol {protocol}": "herdr {version} · プロトコル {protocol}",
   "herdr-core {version} · protocol {protocol}": "herdr-core {version} · プロトコル {protocol}",
   "live": "接続中",

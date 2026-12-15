@@ -58,6 +58,7 @@ const BASE: Record<string, string> = {
   "Open PC": "打开 PC",
   "View only": "仅查看",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "未粘贴：文件路径中含有换行，终端会将其当作 Enter。",
+  "Send": "发送",
   "Attach files": "附加文件",
   "Sign out": "退出登录",
 
@@ -191,6 +192,7 @@ const BASE: Record<string, string> = {
   "Live terminal: coming to Windows PCs once herdr can attach there": "实时终端：待 herdr 支持在 Windows 上附加终端后开放",
   "soon": "即将",
   "Terminal": "终端",
+  "Open Terminal": "打开终端",
   "herdr {version} · protocol {protocol}": "herdr {version} · 协议 {protocol}",
   "herdr-core {version} · protocol {protocol}": "herdr-core {version} · 协议 {protocol}",
   "live": "已连接",

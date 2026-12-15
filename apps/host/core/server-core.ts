@@ -1,7 +1,8 @@
 import type { WebSocketHandler } from "bun";
+import { setImmediate } from "node:timers/promises";
 import type { PaneContext, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
-import { ping, HerdrError } from "../herdr/client.ts";
+import { paneRead, ping, HerdrError } from "../herdr/client.ts";
 import { windowsControlBinary } from "../terminal/windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { heldCoreEndpoint } from "../herdr-core/runtime.ts";
@@ -15,6 +16,8 @@ import type { UsageService } from "../services/usage/usage.ts";
 import { claudeBoxReads, freeAgentInput, freeClaudeBox } from "./composer.ts";
 import { ovisWriter } from "../terminal/input-ledger.ts";
 import { claudeInputEmpty } from "../agents/claude/claude-input.ts";
+import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
+import { promptBoxEmpty, promptBoxHintOnly } from "../agents/common/start-screen.ts";
 import { type Client, createConnections, type SocketData } from "./connections.ts";
 import { createInputLane } from "./input.ts";
 import { createLeaseFrames } from "./lease-frames.ts";
@@ -76,8 +79,8 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   const { serialize, settleAfterTyping, lastTyped, typedInto, personTyped, inputFrames } = createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime: sessions.captureLifetime, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
 
   const { pending, holdPending, holdPendingPane, movePendingPane, drainPending, pendingFrames, queueFirstMessage, askFirstMessage,
-    attached, closeConnection, reconcilePiDeliveries, reconcileCodexDeliveries } = agents.delivery({
-    clients, attachments, sight, serialize, lastTyped, typedInto, terminalAttach,
+    attached, resumeQueued, closeConnection, stopPending, reconcilePiDeliveries, reconcileCodexDeliveries } = agents.delivery({
+    clients, devices, attachments, sight, serialize, lastTyped, typedInto, terminalAttach,
     authorizeSocket: client => authorizeSocket(client),
     deliverySnapshot: () => status.deliverySnapshot(),
     omo: { sessionOf: paneId => status.omo.sessionOf(paneId) },
@@ -102,13 +105,29 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); } });
   // the hub's one herdr lifetime: a pane ID the herdr before used names no pane of the next one
   sessions.lifetime.onReplace(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); });
-  const { push, alertWebhook, clientSnapshot, passiveSnapshot, currentHerdrLifetime, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = status;
+  const { push, alertWebhook, currentHerdrLifetime, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = status;
+  function batchUntilReadStarts(read: () => Promise<SessionSnapshot>) {
+    let queued: Promise<SessionSnapshot> | undefined;
+    return () => queued ??= setImmediate().then(() => {
+      queued = undefined;
+      if (stopped) throw new HerdrError("connect_failed", "The status hub stopped");
+      return read();
+    });
+  }
+  const clientSnapshot = batchUntilReadStarts(status.clientSnapshot);
+  const passiveSnapshot = batchUntilReadStarts(status.passiveSnapshot);
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
     typingLease: leaseAuthority,
     herdrFailure: options.herdrFailure,
     accountEnabled: options.accountOpensAll,
-    clients, present, stopped: () => stopped, admit, setRole: (client, mode) => { setRole(client, mode); if (mode === "observe") { releaseFit(client); typingLeases.leave(client.data.connectionId); } }, watchable: () => capabilities().attach === "pty-cli", terminalHistory: () => capabilities().attach !== "pty-cli", terminalModes: () => capabilities().attach === "hc", watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime: currentHerdrLifetime, browserSnapshot, countVisit, drainOutput,
+    clients, present, stopped: () => stopped, admit,
+    setRole: (client, mode) => {
+      setRole(client, mode);
+      if (mode === "observe") { releaseFit(client); typingLeases.leave(client.data.connectionId); }
+      else for (const paneId of client.data.attached.keys()) resumeQueued(client, paneId);
+    },
+    watchable: () => capabilities().attach === "pty-cli", terminalHistory: () => capabilities().attach !== "pty-cli", terminalModes: () => capabilities().attach === "hc", watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime: currentHerdrLifetime, browserSnapshot, countVisit, drainOutput,
     // each frame type by name, with the handler of the module that owns it: anything else on a frame object never
     // becomes a frame a client can send, and a type named twice fails the build instead of replacing a handler
     frames: {
@@ -159,6 +178,24 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     },
     holdsPending: (paneId: string): boolean => pending.holds(paneId),
     inputEmpty: async (paneId: string, agent: string): Promise<boolean | null> => {
+      // Agy's and OmO's input boxes are read from the live screen (start-screen.ts promptBoxEmpty)
+      if (agent === "omo") {
+        try { return promptBoxEmpty((await paneRead({ paneId, source: "detection", format: "text" })).text, "❯"); } catch { return false; }
+      }
+      if (agent === "agy") {
+        try {
+          const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
+          const empty = promptBoxEmpty(screen, ">", "", isCustomAgyStatusRow);
+          if (empty !== false) return empty;
+          // a fresh Agy shows a grey hint in its box: its colors tell it from typed text. herdr's detection read drops
+          // them even as ansi, the visible screen keeps them (a scrolled view shows no box row of the same text: a draft).
+          // The colors are read last, after the text is read again unchanged: typing the hint's own words between the
+          // two reads leaves the text as it was but takes the grey away, which this last read sees
+          if ((await paneRead({ paneId, source: "detection", format: "text" })).text !== screen) return false;
+          const ansi = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
+          return promptBoxHintOnly(screen, ansi, ">");
+        } catch { return false; }
+      }
       if (agent !== "claude") return null;
       try { return claudeInputEmpty(...await claudeBoxReads(paneId)); } catch { return false; }
     },
@@ -173,6 +210,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     },
     stop(beforeTerminals: () => void): Promise<void> | undefined {
       stopped = true;
+      stopPending();
       stopConversationDeltas();
       conversations.stop();
       promptWatch.stop();

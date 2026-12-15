@@ -39,9 +39,15 @@ import { HeldQueue, heldRowNotes } from "./HeldQueue.tsx";
 import { paneNoticeItems } from "./paneNotices.tsx";
 import type { TouchSelectionHandles } from "../lib/touchSelection.ts";
 import { SecretInput } from "./SecretInput.tsx";
-import { ChatView } from "./ChatView.tsx";
+import "./ChatView.css";
+import "./ChatTimeline.css";
+import "./AnimatedHeight.css";
+import "./PromptCard.css";
+import type { ChatViewProps } from "./ChatView.tsx";
+import { ChatViewLoadError, useChatView } from "./chatViewLoader.ts";
 import { RenderBoundary } from "./RenderBoundary.tsx";
 import { Composer } from "./Composer.tsx";
+import { COMPOSER_GREETING_BASE_CLS } from "./composerClasses.ts";
 import { ComposerNotices } from "./ComposerNotices.tsx";
 import { PendingMessages } from "./PendingMessages.tsx";
 import type { AgentStatus, ClientRole, PlanSummary } from "../../../../packages/protocol/protocol.ts";
@@ -55,6 +61,7 @@ import { KeyBarMic } from "./KeyBarMic.tsx";
 import type { TerminalColors } from "../lib/themes.ts";
 import { learnFromSend } from "../lib/tabLabels.ts";
 import { useT } from "../lib/i18n.ts";
+import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { keyboardUp } from "../lib/keyboard.ts";
 import { keyboardControl } from "../lib/keyboardControl.ts";
 import { OpenFileContext } from "../lib/filePaths.ts";
@@ -148,6 +155,23 @@ function isDemoWatch(): boolean {
 
 /** Chat's own key row (Settings, off by default): what picking from an agent's menu or stopping it takes */
 const CHAT_KEY_ROW: readonly KeyBarItem[] = ["Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter"].map((key) => ({ type: "key", key }));
+
+function ChatView({ searchRequest, ...props }: Omit<ChatViewProps, "onCloseSearch"> & { searchRequest: number }) {
+  const View = useChatView();
+  const [dismissedSearch, setDismissedSearch] = useState(searchRequest);
+  const closeSearch = useCallback(() => setDismissedSearch(searchRequest), [searchRequest]);
+  const visible = props.visible !== false && !props.covered;
+  useEffect(() => { if (!visible) closeSearch(); }, [visible, closeSearch]);
+  if (View instanceof ChatViewLoadError) throw View;
+  if (View === null) return <OpeningChat />;
+  return <View {...props} onCloseSearch={visible && searchRequest > dismissedSearch ? closeSearch : null} />;
+}
+
+function OpeningChat() {
+  const t = useT();
+  const words = useAnnouncedText(t("Opening…"));
+  return <div className="chat-view"><p className="chat-inline-state" role="status">{words}</p></div>;
+}
 
 export function PaneTerminal({
   presentationKey,
@@ -709,6 +733,7 @@ export function PaneTerminal({
   const [claims, setClaims] = useState(0);
   const onSendClaim = useCallback((delta: 1 | -1) => setClaims((current) => current + delta), []);
   const composerMounted = chatComposerMounted({ presented, paneId, chatMounted, secretActive, observing, ended });
+  const chatAgent = agent ?? (chatMetadata?.pane === paneId && chatMetadata.source === "gemini-transcript" ? "gemini" : null);
   const greetingDue = chatView && paneId !== null && agent !== null && !secretActive && !observing && !ended && claims === 0
     && showsGreeting({ memory: greetingMemory(paneStorageId(machineId, paneId)), agentStatus, queued: queued.length + pending.length, folder });
   const greeted = greetingDue && greetingRoom;
@@ -840,10 +865,12 @@ export function PaneTerminal({
           enabled={presented && connected && outputReady && !chatView && !held && !ended && !released && !unsupported}
           interactive={!viewOnly && !secretActive && !viewportSearching} search={searchState} onError={setInputError} />}
         {paneId !== null && chatMounted && (
-          <RenderBoundary resetKey={paneId} fallback={(retry) => (
+          <RenderBoundary resetKey={paneId} fallback={(retry, error) => (
             <div className="chat-view"><div className="chat-empty" role="alert">
               <p>{t("The chat can't be shown. The terminal still works.")}</p>
-              <button type="button" className="btn" onClick={retry}>{t("Try again")}</button>
+              {error instanceof ChatViewLoadError
+                ? onOpenTerminal && <button type="button" className="btn" onClick={onOpenTerminal}>{t("Open Terminal")}</button>
+                : <button type="button" className="btn" onClick={retry}>{t("Try again")}</button>}
             </div></div>
           )}>
           {/* A confirmed Codex selection owns the transcript and cards. Legacy session hints can
@@ -870,7 +897,7 @@ export function PaneTerminal({
             navigation={chatNavigation}
             connected={connected}
             ended={ended}
-            agent={agent}
+            agent={chatAgent}
             agentStatus={agentStatus}
             backgroundWait={backgroundWait}
             backgroundWaitLine={!composerMounted}
@@ -933,7 +960,7 @@ export function PaneTerminal({
           inert={peek !== null}
           autoFocus={active && !autoSelected && !coarse}
           active={active}
-          agent={agent}
+          agent={chatAgent}
           agentStatus={agentStatus}
           codexTarget={codexTarget}
           backgroundTasks={backgroundTasks}
@@ -953,9 +980,9 @@ export function PaneTerminal({
           role={viewOnly ? "observe" : role}
           onOpenHistory={historyOffered ? onOpenHistory : undefined}
           greeting={greetingDue ? (
-            <div className={`composer-greeting${greeted ? "" : " is-out"}`} ref={greetingRef} aria-hidden={greeted ? undefined : true}>
-              <p className="composer-greeting-title">{t("What should {agent} do in {folder}?", { agent: agentDisplayLabel(agent), folder })}</p>
-              <p className="composer-greeting-where">{machineName && <bdi>{machineName}</bdi>}{machineName && cwd ? " · " : ""}{cwd && <bdi>{cwd}</bdi>}</p>
+            <div className={`${COMPOSER_GREETING_BASE_CLS}${greeted ? "" : " is-out invisible"}`} ref={greetingRef} aria-hidden={greeted ? undefined : true}>
+              <p className="composer-greeting-title m-0 text-text-strong text-display font-semibold tracking-[var(--tracking-display)] leading-[var(--lh-tight)]">{t("What should {agent} do in {folder}?", { agent: agentDisplayLabel(agent), folder })}</p>
+              <p className="composer-greeting-where mt-[var(--space-2)] mb-0 text-text-dim text-sm">{machineName && <bdi>{machineName}</bdi>}{machineName && cwd ? " · " : ""}{cwd && <bdi>{cwd}</bdi>}</p>
             </div>
           ) : null}
           waitingAnswer={waitingAnswer}
@@ -982,6 +1009,7 @@ export function PaneTerminal({
         modifiers={modifiers} lockedModifiers={lockedModifiers} onToggleModifier={toggleModifier} items={settings.keyBarItems}
         {...(coarse ? { directTyping, onToggleDirect: () => { commitComposing(); toggleDirect(); }, directDisabled: lineComposing || viewOnly, onPaste: pasteFromBar, pasteDisabled: linePasting || viewOnly,
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
+        {...(coarse && directTyping ? { onSend: () => pressKey({ type: "key", key: "Enter" }, false) } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
         replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}
         haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active} onPanelTop={setPanelTop}
