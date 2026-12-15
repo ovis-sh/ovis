@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import type { HerdrSocket } from "./ws.ts";
 import type { useSettings } from "./settings.ts";
 import type { Settings } from "./settings-model.ts";
@@ -90,18 +90,23 @@ export function useKeyBarInput({ machineId, settings, updateSettings, coarse, di
     if (sent !== false) void sent.then((result) => { if (result !== true) setInputError(result); });
   }, [commitComposing, sendTerminalLine]);
   const floatingBar = coarse && keyBarFloats(settings.keyBarItems, settings.keyBarCustomStyle);
-  const lineForOneUse = useRef(false);
-  // a line that did not open (a word still composing) or was put away otherwise leaves no use pending
-  useEffect(() => { if (directTyping) lineForOneUse.current = false; });
+  const lineForOneUse = useRef<symbol | null>(null);
+  const linePane = paneRef.current;
+  useLayoutEffect(() => () => { lineForOneUse.current = null; }, [machineId, linePane]);
+  useLayoutEffect(() => {
+    if (directTyping || !activeRef.current || !lineRef.current) lineForOneUse.current = null;
+  });
   const openLineForOneUse = useCallback(() => {
-    lineForOneUse.current = keyBarLayoutOf(settings.keyBarItems) === "lean"
+    const once = keyBarLayoutOf(settings.keyBarItems) === "lean"
       || !settings.keyBarItems.some((item) => item.type === "control" && item.control === "direct");
+    lineForOneUse.current = once ? Symbol() : null;
     toggleDirect();
   }, [settings.keyBarItems, toggleDirect]);
-  const endLineUse = useCallback((sent: false | Promise<true | string>): false | Promise<true | string> => {
-    if (sent !== false && lineForOneUse.current) void sent.then((result) => {
-      if (result !== true || !lineForOneUse.current) return;
-      lineForOneUse.current = false;
+  const endLineUse = useCallback((sent: Typed): Typed => {
+    const opening = lineForOneUse.current;
+    if (sent !== false && opening !== null) void sent.then((result) => {
+      if (result !== true || lineForOneUse.current !== opening) return;
+      lineForOneUse.current = null;
       updateSettings({ terminalInputMode: "direct" });
     });
     return sent;

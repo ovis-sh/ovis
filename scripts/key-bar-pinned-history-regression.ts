@@ -13,11 +13,25 @@ const evidence = process.env.UI_EVIDENCE_DIR || null;
 interface Frame { type: string; pane_id?: string; text?: string; keys?: string[] }
 interface Point { x: number; y: number }
 
+declare global {
+  interface Window {
+    holdLineResult?: boolean;
+    releaseLineResult?: () => void;
+  }
+}
+
 const record = `<script>(() => {
   const Demo = window.WebSocket;
   window.keyBarFrames = [];
   window.WebSocket = function (url, protocols) {
     const socket = new Demo(url, protocols);
+    const push = socket.push.bind(socket);
+    socket.push = (frame) => {
+      if (window.holdLineResult && (frame.type === "submit-result" || frame.type === "insert-result")) {
+        window.holdLineResult = false;
+        window.releaseLineResult = () => { delete window.releaseLineResult; push(frame); };
+      } else push(frame);
+    };
     const send = socket.send.bind(socket);
     socket.send = (raw) => {
       const frame = JSON.parse(String(raw));
@@ -197,6 +211,26 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     console.log("PASS a line Lean's History opened goes away once it is sent, back to Direct typing");
 
     const toggle = row.getByRole("button", { name: "Input line", exact: true });
+    for (const action of ["Send to the terminal", "Insert text without Enter"]) {
+      await history.tap();
+      await line.tap();
+      await field.fill("echo previous");
+      await page.evaluate(() => { window.holdLineResult = true; });
+      await page.getByRole("button", { name: action, exact: true }).tap();
+      await page.waitForFunction(() => window.releaseLineResult !== undefined);
+      await toggle.tap();
+      await field.waitFor({ state: "detached" });
+      await history.tap();
+      await line.tap();
+      await field.fill("echo next");
+      await page.evaluate(() => window.releaseLineResult!());
+      await page.waitForFunction(() => document.querySelector(".terminal-input-send:disabled") === null);
+      assert.equal(await toggle.getAttribute("aria-pressed"), "true", `a delayed ${action} result keeps the new recall open`);
+      assert.equal(await field.inputValue(), "echo next");
+      await field.press("Enter");
+      await field.waitFor({ state: "detached", timeout: 5_000 });
+    }
+    console.log("PASS a late Send or Insert acknowledgement closes only its own recalled input line");
     await toggle.tap();
     await field.fill("echo original");
     await field.press("Enter");
