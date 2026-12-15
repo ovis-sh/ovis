@@ -1053,6 +1053,26 @@ it("leaves out a Windows pi in a console of its own, which another window shows,
   expect(await pids([shell, ...window, ...own])).toEqual([]);
 });
 
+it("takes a Windows pi only on the line of what herdr names in front, not a background one beside it", async () => {
+  const node = "C:\\Users\\u\\fnm\\node.exe";
+  const pi = `"${node}" "C:\\Users\\u\\fnm\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\bundle\\cli.js"`;
+  const shell: ProcessRow = { pid: 21832, parent: 21284, path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", commandLine: "powershell.exe -NoExit", started: 100 };
+  // a pi started in the background from the pane's shell
+  const launcher: ProcessRow = { pid: 23000, parent: 21832, path: "C:\\Windows\\System32\\cmd.exe", commandLine: "cmd.exe /c pi.CMD", started: 150 };
+  const background: ProcessRow = { pid: 23001, parent: 23000, path: node, commandLine: pi, started: 151 };
+  const editor: ProcessRow = { pid: 22000, parent: 21832, path: "C:\\Program Files\\Vim\\vim.exe", commandLine: "vim.exe notes.txt", started: 200 };
+  const tool: ProcessRow = { pid: 24000, parent: 23001, path: "C:\\Windows\\System32\\cmd.exe", commandLine: "cmd.exe /c dir", started: 300 };
+  const pids = async (foreground: { pid: number; argv: string[] }, rows: ProcessRow[]) =>
+    (await windowsPanePiProcesses({ shell_pid: 21832, foreground_processes: [foreground] }, async () => rows))?.map((entry) => entry.pid);
+
+  // an editor in front: the pi beside it is not the pane's
+  expect(await pids({ pid: 22000, argv: ["vim.exe", "notes.txt"] }, [shell, launcher, background, editor])).toEqual([]);
+  // pi running a tool, which herdr names in front: pi is on its line
+  expect(await pids({ pid: 24000, argv: ["cmd.exe", "/c", "dir"] }, [shell, launcher, background, tool])).toEqual([23001]);
+  // herdr naming only the shell: the shell's whole console, as before
+  expect(await pids({ pid: 21832, argv: ["powershell.exe", "-NoExit"] }, [shell, launcher, background])).toEqual([23001]);
+});
+
 it("lets keys reach a pane with nothing in front when herdr cannot say so again, as before the Windows bridge", async () => {
   const profile = mkdtempSync(join(tmpdir(), "pia-"));
   mkdirSync(join(profile, "herdr-web-ui-ask"), { mode: 0o700 });

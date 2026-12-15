@@ -416,7 +416,10 @@ function ownConsoles(rows: readonly ProcessRow[]): ReadonlySet<number> {
  * in `foreground_processes` (or omit argv on a direct-launched pi) while the `node.exe` running pi sits
  * at or below those roots in the process table. Returns the nearest pi process(es) at or below the pane's
  * foreground/shell roots, or null when the process table cannot be read. A pi below a root counts only in
- * the pane's console: neither it nor a process between the root and it has a console of its own.
+ * the pane's console: neither it nor a process between the root and it has a console of its own. Where herdr
+ * names something in front besides the shell, a lone pi counts only on that thing's line (it, what it runs, or
+ * what runs it, as a pi running a tool): one started in the background beside an editor in front is not the
+ * pane's. Several pis are all returned, and every caller then refuses them.
  */
 export async function windowsPanePiProcesses(
   info: PiProcessInfoLike | null | undefined,
@@ -460,7 +463,23 @@ export async function windowsPanePiProcesses(
       if (inPaneConsole(entry.pid, rootPid)) consider(entry.pid, entry.argv);
     }
   }
-  return nearestPiProcesses(rows, candidates);
+  const nearest = nearestPiProcesses(rows, candidates);
+  const named = [...roots].filter((pid) => pid !== info?.shell_pid);
+  if (nearest.length !== 1 || named.length === 0) return nearest;
+  const line = new Set<number>();
+  for (const pid of named) {
+    line.add(pid);
+    for (const entry of descendantProcesses(rows, pid)) line.add(entry.pid);
+    // what runs it, up the table: a parent that started after its child holds an earlier owner's number
+    for (let at = pid, steps = 0; steps <= rows.length; steps++) {
+      const row = byPid.get(at);
+      const parent = row === undefined ? undefined : byPid.get(row.parent);
+      if (row === undefined || parent === undefined || (row.started !== undefined && parent.started !== undefined && row.started < parent.started)) break;
+      line.add(parent.pid);
+      at = parent.pid;
+    }
+  }
+  return line.has(nearest[0]!.pid) ? nearest : [];
 }
 
 async function panePidsAndPis(
