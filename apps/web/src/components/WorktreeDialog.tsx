@@ -145,7 +145,7 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
     if (mode !== "create") return;
     let cancelled = false;
     const latest = agentReads.current();
-    fetchAgentKindsCached(machineId, fetchAgentKinds).then(
+    fetchAgentKindsCached(machineId, fetchAgentKinds, { force: true }).then(
       (next) => {
         if (cancelled || !latest()) return;
         setAgents(next);

@@ -237,7 +237,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     if (cachedKinds !== null) setAgents(cachedKinds);
     let cancelled = false;
     const latest = agentReads.current();
-    void fetchAgentKindsCached(machineId, fetchAgentKinds)
+    void fetchAgentKindsCached(machineId, fetchAgentKinds, { force: true })
       .then((next) => {
         if (cancelled || !latest()) return;
         setAgents(next);
