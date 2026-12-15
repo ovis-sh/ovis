@@ -291,9 +291,13 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
     // The cursor or draft can change while the pane's rollout is being resolved.
     if (!matchesScreen(await liveScreen(paneId))) return false;
     if (await rollout() !== source.path) return false;
-    if (!matchesScreen(await liveScreen(paneId))) return false;
-    // Standalone Codex has no selection token. Another rollout can show the same menu.
-    if (beforeServed === undefined && await rollout() !== source.path) return false;
+    const screen = await liveScreen(paneId);
+    if (!matchesScreen(screen)) return false;
+    if (beforeServed === undefined) {
+      // Standalone Codex has no selection token. Keep the whole viewport stable
+      // across the owner check, including edits made outside Ovis.
+      if (await rollout() !== source.path || await liveScreen(paneId) !== screen) return false;
+    }
     const after = statSync(source.path);
     if (before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs) return false;
     // Another Ovis client's key can precede its repaint.

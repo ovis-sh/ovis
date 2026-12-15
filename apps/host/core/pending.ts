@@ -395,10 +395,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     if (identity.agent !== "pi") {
       // A label alone cannot rule out Pi. A confirmed writer can proceed, subject to later foreground evidence.
       if (!confirmed) await submitted.target;
-      // When herdr names no agent, require a known interactive shell rather than an unknown interpreter like bare node (#6654).
-      // On Windows, also verify no non-console descendant runs below that shell.
-      if (identity.agent === null && (identity.processPid == null
-        || !isKnownShellForeground(processes, identity.processPid)
+      if (identity.agent === null && (!isKnownShellForeground(processes, identity.processPid)
         || !await windowsShellIdle(identity.processPid, processes))) {
         throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
       }
@@ -927,9 +924,6 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     return { pane, identity: current, working: current.agent !== null && (pane.agent_status === "working" || collapsed), screen, processes, held: holder, collapsed, agentInFront, cardBlocked: waitingCard };
   }
 
-  // Every Chat/pending writer carries the unified transport-boundary target guard (foreground PID/birth
-  // plus live Codex/OmO/Agy/Claude/Pi invariants) so immediate, queued, fallback, and multi-key writes
-  // share one non-bypassable gate (#6646, #6651, #6659, #6671).
   const messageWriter: MessageWriter = (source, owner, paneId, identity, targetOptions) =>
     createTargetWriter(source, owner.data.connectionId, paneId, identity, {
       omoRequiresLivePin,
