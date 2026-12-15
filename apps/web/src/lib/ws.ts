@@ -191,6 +191,11 @@ export class HerdrSocket {
     return `${this.conn.connectionEpoch}:${this.conn.roleChanges}:${this.conn.leaseChanges.get(paneId) ?? 0}`;
   }
 
+  /** Identifies the current readiness and link stretch for `paneId`; advances on attach, readiness, role, connection, or link cycles. */
+  inputStretch(paneId: string): string {
+    return `${this.inputLease(paneId)}:${this.conn.linkChanges}`;
+  }
+
   private changeLease(paneId: string): void {
     this.conn.leaseChanges.set(paneId, (this.conn.leaseChanges.get(paneId) ?? 0) + 1);
   }
@@ -349,6 +354,7 @@ export class HerdrSocket {
     this.conn.socket = null;
     this.clearConnectTimer();
     this.clearLiveness();
+    if (this.conn.linkUpAt !== null) this.conn.linkChanges += 1;
     this.conn.linkUpAt = null;
     this.conn.answeredOffline = false;
     wsInput.loseUnconfirmed(this.conn);
@@ -447,6 +453,7 @@ export class HerdrSocket {
     if (this.conn.lossNoted || typeof navigator === "undefined" || navigator.onLine !== false || deviceLocal(this.url)) return;
     this.conn.lossNoted = true;
     this.conn.linkUpAt = null;
+    this.conn.linkChanges += 1;
     const socket = this.conn.socket;
     if (this.conn.probeTimer !== null && socket !== null) {
       window.clearTimeout(this.conn.probeTimer);
@@ -468,6 +475,7 @@ export class HerdrSocket {
     }
     this.conn.linkUpAt = ++keyClock;
     this.conn.lossNoted = false;
+    this.conn.linkChanges += 1;
   }
 
   private async probeSettled(socket: OvisChannel): Promise<boolean> {

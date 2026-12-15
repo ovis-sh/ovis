@@ -216,7 +216,7 @@ export function createTerminalOutput(m: TerminalMount) {
   const retireOutput = (): void => {
     m.outputOwner++;
     m.unreadWatched = null;
-    m.unreadyRetainRecorded = false;
+    m.unreadyRetainStretch = null;
     invalidateArrowModes();
     outputFrames.length = 0;
     outputHead = 0;

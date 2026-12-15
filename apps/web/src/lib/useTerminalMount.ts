@@ -345,7 +345,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         outputGeneration: 0, outputOwner: 0, arrowModeEpoch: 0, arrowModeWitness: null, touchWheelDispatching: false,
         recovery: createOutputRecovery(() => invalidateArrowModes()), deferredAttach: false,
         viewBuffer: null, viewBytes: 0, viewDropped: false, inputWasReady: false, promptUnknownFor: null,
-        lastActivity: 0, idleTimer: null, idleReleased: false, drainingWaitList: false, unreadyRetainRecorded: false, unreadWatched: null,
+        lastActivity: 0, idleTimer: null, idleReleased: false, drainingWaitList: false, unreadyRetainStretch: null, unreadWatched: null,
         typedChord: null, composedChord: null, hangulUnderModifier: false, beganMark: null, pinch: null, pinchWatchPending: false,
         outputFramesReceived: 0, ownInputs: 0, foreignGrids: 0,
         syncInputViewport: () => syncInputViewport(),
@@ -688,9 +688,9 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         }
         if (ready && !m.inputWasReady) {
           m.lastActivity = performance.now();
-          m.unreadyRetainRecorded = false;
           armIdle();
         }
+        if (ready) m.unreadyRetainStretch = null;
         // input no longer taken: what was typed before goes unanswered (no key leaves while it is not taken)
         if (!ready && m.inputWasReady) term.dropPredictions();
         m.inputWasReady = ready;

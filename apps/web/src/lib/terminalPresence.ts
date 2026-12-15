@@ -220,7 +220,7 @@ export function createPresence(m: TerminalMount) {
     }
     cachedReleaseRef.current = false;
     m.viewDropped = false;
-    m.unreadyRetainRecorded = false;
+    m.unreadyRetainStretch = null;
     setInputReady(false);
     setOutputReady(false);
     if (!observeRef.current && !chatViewRef.current && shownRef.current && !keyboardHolds(true)) {

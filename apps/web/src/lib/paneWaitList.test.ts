@@ -171,4 +171,56 @@ describe("PaneWaitList hold diagnostics and hint", () => {
     expect(h.sent).toEqual([{ text: "ls" }]);
     expect(h.ends).toEqual([{ count: 1, waitedMs: RESUME_HOLD_HINT_MS + 100, result: "ok" }]);
   });
+
+  it("measures hold wait and hint delay from the first held key rather than an empty provisional list start", () => {
+    let clock = 1_000;
+    let currentPane: string | null = "p1";
+    let nextTimerId = 1;
+    const timers = new Map<number, { at: number; run: () => void }>();
+    const sent: Item[] = [];
+    const ends: HoldOutcome[] = [];
+    const hints: boolean[] = [];
+    const list = new PaneWaitList<Item>({
+      current: () => currentPane,
+      secretNow: () => false,
+      draftHeld: () => false,
+      send: (_pane, item) => { sent.push(item); return true; },
+      retain: () => {},
+      gateOpen: () => true,
+      // Simulate monotonic sub-millisecond clock ticks between consecutive reads.
+      now: () => { clock += 0.01; return clock; },
+      setTimer: (run, ms) => {
+        const id = nextTimerId++;
+        timers.set(id, { at: clock + ms, run });
+        return () => { timers.delete(id); };
+      },
+      isUserInput: (item) => item.automatic !== true,
+      onHoldEnd: (outcome) => { ends.push(outcome); },
+      onHoldHint: (visible) => { hints.push(visible); },
+    });
+
+    list.carrier({ state: "provisional", attempt: 1, deadline: 5_000, now: () => clock });
+    clock = 1_400;
+    list.push({ text: "x" }, false);
+    expect(hints).toEqual([]);
+
+    clock = 1_410;
+    list.carrier({ state: "proven", attempt: 1 });
+    expect(hints).toEqual([]);
+    expect(sent).toEqual([{ text: "x" }]);
+    expect(ends).toEqual([{ count: 1, waitedMs: 10, result: "ok" }]);
+    currentPane = null;
+  });
+
+  it("honors an explicit historical typeahead timestamp for hint delay and wait duration", () => {
+    const h = harness();
+    // Captured 300ms before the wait list started (past RESUME_HOLD_HINT_MS).
+    h.list.start("p1", h.now() - 300);
+    h.list.push({ text: "a" }, false);
+    expect(h.hints).toEqual([true]);
+    h.advance(50);
+    h.list.flush();
+    expect(h.hints).toEqual([true, false]);
+    expect(h.ends).toEqual([{ count: 1, waitedMs: 350, result: "ok" }]);
+  });
 });

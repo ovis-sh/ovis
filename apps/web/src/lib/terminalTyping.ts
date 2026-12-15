@@ -374,9 +374,12 @@ export function createTyping(m: TerminalMount) {
   // what the pane could not take: told, or held for review (`secretNow`: a masked prompt is on screen now)
   const retainTyped = (current: string, typed: Typed, secretNow: boolean): void => {
     if (!m.drainingWaitList && typed.automatic !== true && socket.connected && socket.state !== "probing"
-      && !socket.canInput(current) && !heldRef.current && !observeRef.current && !m.unreadyRetainRecorded) {
-      m.unreadyRetainRecorded = true;
-      socket.recordResumeHold("resume_held", { pending: 1, result: "refused" }, true);
+      && !socket.canInput(current) && !heldRef.current && !observeRef.current) {
+      const stretch = `${current}:${socket.inputStretch(current)}`;
+      if (m.unreadyRetainStretch !== stretch) {
+        m.unreadyRetainStretch = stretch;
+        socket.recordResumeHold("resume_held", { pending: 1, result: "refused" }, true);
+      }
     }
     if (typed.chord) {
       // Shortcuts are never retained as offline text: a chord the terminal cannot take now

@@ -6,6 +6,7 @@ import { applyToDraft, EMPTY_DRAFT, type InputDraft } from "./draft.ts";
 import { TERMINAL_FAILED_EVENT } from "./ghostty/terminal.ts";
 import * as herdrUi from "./herdrUi.ts";
 import { NO_STICKY_MODIFIERS, terminalChord } from "./keys.ts";
+import { MachineSessionRegistry } from "./machineSession.ts";
 import { IDLE_RELEASE_MS, RESUME_HOLD_HINT_MS } from "./paneTerminalShared.ts";
 import { TOUCH_STROKE_CLAIMED } from "./touchClaim.ts";
 import { terminalScreen } from "./terminalScreen.ts";
@@ -713,6 +714,43 @@ describe("useTerminalMount input controllers", () => {
         ["resume_held", { pending: 1, result: "refused" }, true],
         ["resume_held", { pending: 1, result: "refused" }, true],
       ]);
+    });
+
+    it("records a fresh resume_held for a second brief offline stretch even when readiness polls miss the gap", async () => {
+      const traceCalls: Array<[string, Record<string, unknown>, boolean]> = [];
+      spies.push(spyOn(HerdrSocket.prototype, "recordResumeHold").mockImplementation((kind, detail, incident) => {
+        traceCalls.push([kind, detail ?? {}, incident ?? false]);
+      }));
+      let online = true;
+      const originalOnLine = Object.getOwnPropertyDescriptor(page().window.navigator, "onLine");
+      Object.defineProperty(page().window.navigator, "onLine", { configurable: true, get: () => online });
+      const sharedSessions = new MachineSessionRegistry();
+      // Connect the shared session first so HerdrSocket's online listener runs before useTerminalMount's onOnline.
+      sharedSessions.get("remote-pc").connect();
+      try {
+        const { term } = await mountTerminal({ deps: { machineId: "remote-pc", machineSessions: sharedSessions } });
+        // 1st brief offline stretch (no "ping" feature, so link drops without probing and without a poll).
+        online = false;
+        term.input("\x1b[D");
+        term.input("\x1b[D");
+        expect(traceCalls).toEqual([["resume_held", { pending: 1, result: "refused" }, true]]);
+
+        // Link recovers via browser online event before any 1s poll runs; inputWasReady stays true throughout.
+        online = true;
+        globalThis.window.dispatchEvent(new Event("online"));
+
+        // 2nd brief offline stretch must record its own refused resume_held event.
+        online = false;
+        term.input("\x1b[D");
+        expect(traceCalls).toEqual([
+          ["resume_held", { pending: 1, result: "refused" }, true],
+          ["resume_held", { pending: 1, result: "refused" }, true],
+        ]);
+      } finally {
+        sharedSessions.closeAll();
+        if (originalOnLine) Object.defineProperty(page().window.navigator, "onLine", originalOnLine);
+        else Reflect.deleteProperty(page().window.navigator, "onLine");
+      }
     });
 
     it("refreshes idle activity on window focus and does not idle-release before server features confirm watch", async () => {

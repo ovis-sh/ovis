@@ -22,7 +22,8 @@ interface Waiting<T> {
   readonly pane: string;
   readonly items: T[];
   readonly since: number;
-  readonly startedAt: number;
+  /** Explicit timestamp of previously captured type-ahead input; null for an empty list started before typing. */
+  readonly capturedSince: number | null;
   readonly proof?: AwaitedProof;
   userCount: number;
   heldSince: number | null;
@@ -73,7 +74,7 @@ export class PaneWaitList<T> {
       this.waiting.userCount += 1;
       if (this.waiting.userCount === 1) {
         const now = this.host.now();
-        this.waiting.heldSince = this.waiting.since < this.waiting.startedAt ? this.waiting.since : now;
+        this.waiting.heldSince = this.waiting.capturedSince ?? now;
         this.host.onHoldStart?.(1);
         if (this.host.onHoldHint) {
           const remaining = RESUME_HOLD_HINT_MS - (now - this.waiting.heldSince);
@@ -149,11 +150,20 @@ export class PaneWaitList<T> {
   }
 
   /** Starts a list for `pane`, ending one that waits already, with one timer: its own limit, or the attempt's deadline when earlier. */
-  start(pane: string, since = this.host.now(), proof?: AwaitedProof): void {
+  start(pane: string, since?: number, proof?: AwaitedProof): void {
     this.fail();
-    const startedAt = this.host.now();
-    this.waiting = { pane, items: [], since, startedAt, userCount: 0, heldSince: null, ...proof ? { proof } : {} };
-    const limit = RESUME_INPUT_WAIT_MS - (startedAt - since);
+    const now = this.host.now();
+    const startedAt = since ?? now;
+    this.waiting = {
+      pane,
+      items: [],
+      since: startedAt,
+      capturedSince: since ?? null,
+      userCount: 0,
+      heldSince: null,
+      ...proof ? { proof } : {},
+    };
+    const limit = RESUME_INPUT_WAIT_MS - (now - startedAt);
     this.cancelTimer = this.host.setTimer(() => { this.cancelTimer = null; this.fail(); },
       Math.max(0, proof ? Math.min(limit, proof.deadline - proof.now()) : limit));
   }
@@ -163,7 +173,7 @@ export class PaneWaitList<T> {
     const pane = this.host.current();
     if (notice.state === "provisional") {
       // a pane with a held draft does not wait: its draft takes every later key
-      if (pane !== null && !this.host.draftHeld(pane)) this.start(pane, this.host.now(), notice);
+      if (pane !== null && !this.host.draftHeld(pane)) this.start(pane, undefined, notice);
       return;
     }
     if (this.waiting?.proof?.attempt !== notice.attempt) return;
