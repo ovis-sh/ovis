@@ -29,7 +29,7 @@ function PhonePreview({ keyboard, bar }: { keyboard: boolean; bar: "keys" | "fol
 
 /** a layout on a tiny phone: a terminal, the bar as the phone draws it (Lean floats as one rounded row, the others
  *  sit flat and run off the edge where they scroll, the keyboard key pinned at the start and a trailing Send pinned at the end), and the keyboard under it */
-function LayoutPreview({ items, floating }: { items: readonly KeyBarItem[]; floating: boolean }) {
+function LayoutPreview({ items, floating, trailingSend }: { items: readonly KeyBarItem[]; floating: boolean; trailingSend: boolean }) {
   // the row slides like the phone's: a finger scrolls it natively, a mouse drags it
   const drag = useRef<{ x: number; left: number } | null>(null);
   const onPointerDown = (event: ReactPointerEvent<HTMLSpanElement>): void => {
@@ -45,9 +45,7 @@ function LayoutPreview({ items, floating }: { items: readonly KeyBarItem[]; floa
   const iconCapClass = `key-bar-mock-cap inline-flex flex-none items-center justify-center w-[2.2em] h-[2.2em] border text-text font-mono text-xs leading-none [&_svg]:w-[1.1em] [&_svg]:h-[1.1em] ${floating ? "border-transparent rounded-pill bg-hover" : "border-border rounded-xs"}`;
   const sendCapClass = "key-bar-mock-cap inline-flex flex-none items-center justify-center w-[2.2em] h-[2.2em] text-xs leading-none";
   const sendFaceClass = "inline-flex items-center justify-center w-[1.7em] h-[1.7em] rounded-pill bg-primary text-primary-text [&_svg]:w-[0.95em] [&_svg]:h-[0.95em]";
-  const last = items.at(-1);
-  const trailingSend = last?.type === "control" && last.control === "send";
-  const rowItems = trailingSend ? items.slice(0, -1) : items;
+  const rowItems = trailingSend ? items.filter((item) => !(item.type === "control" && item.control === "send")) : items;
   return (
     <span className="key-bar-mock flex flex-col gap-[var(--space-1-5)] w-full max-w-[22.5rem] pt-2 px-2 pb-0 border border-border border-b-0 rounded-t-lg bg-elevated overflow-hidden" data-floating={floating ? "" : undefined} aria-hidden="true">
       <span className="key-bar-mock-screen flex flex-col gap-1 py-1 px-[var(--space-half)]">
@@ -130,6 +128,8 @@ export function KeyBarLayoutPreview() {
   const current = keyBarLayoutOf(settings.keyBarItems);
   const items = current === "custom" ? settings.keyBarItems : KEY_BAR_LAYOUT_ITEMS[current];
   const direct = settings.terminalInputMode !== "line";
+  const last = items.at(-1);
+  const trailingSend = direct && last?.type === "control" && last.control === "send";
   // Attach files shows on the bar only while its setting is on and typing goes straight in; Send hides while the input line has its own (PaneTerminal.tsx)
   const shown = items.filter((item) => {
     if (item.type !== "control") return true;
@@ -139,7 +139,7 @@ export function KeyBarLayoutPreview() {
   });
   return (
     <div className="key-bar-preview flex justify-center pt-2 px-3 pb-3">
-      <LayoutPreview items={shown} floating={keyBarFloats(settings.keyBarItems, settings.keyBarCustomStyle)} />
+      <LayoutPreview items={shown} floating={keyBarFloats(settings.keyBarItems, settings.keyBarCustomStyle)} trailingSend={trailingSend} />
     </div>
   );
 }

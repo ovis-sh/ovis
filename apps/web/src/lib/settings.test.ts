@@ -193,11 +193,14 @@ describe("saved theme migration", () => {
     expect(loadSettings().keyBarItems).toEqual([...CONTROLS, ...withoutControls(moved)]);
   });
 
-  it("adds Send to fixed layouts stored before Send existed, and keeps a bar saved without Send", () => {
+  it("adds Send to fixed layouts stored before Send existed, and keeps a bar saved without Send even after an older tab rewrites ovis:key-bar", () => {
     const leanWithoutSend = KEY_BAR_LEAN_ITEMS.filter((item) => !(item.type === "control" && item.control === "send"));
     records.set("ovis:key-bar", JSON.stringify({ items: leanWithoutSend, custom: null, history: true, controls: true }));
     expect(loadSettings().keyBarItems).toEqual(KEY_BAR_LEAN_ITEMS);
     saveSettings(sanitizeSettings({ ...loadSettings(), keyBarItems: leanWithoutSend }));
+    expect(loadSettings().keyBarItems).toEqual(leanWithoutSend);
+    // an older tab rewrites ovis:key-bar without the send marker: the separate key preserves the removal
+    records.set("ovis:key-bar", JSON.stringify({ items: leanWithoutSend, custom: null, history: true, controls: true }));
     expect(loadSettings().keyBarItems).toEqual(leanWithoutSend);
   });
 

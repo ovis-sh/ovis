@@ -21,10 +21,13 @@ describe("KeyBar pinned slots and customizable Send", () => {
   });
 
   afterEach(async () => {
-    await page.close();
-    for (const [name, descriptor] of kept) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
+    try {
+      for (const [name, descriptor] of kept) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+      }
+    } finally {
+      await page.close();
     }
   });
 
