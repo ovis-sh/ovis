@@ -118,6 +118,37 @@ describe("UsageAccountDialog and UsageSignInDialog keyboard focus over Settings"
     expect(active?.textContent).toBe("Connect a hub first");
   });
 
+  it("keeps focus on an active input inside editHub when background provider loading fails", async () => {
+    const pending = Promise.withResolvers<Response>();
+    fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(() => pending.promise, { preconnect: () => {} }),
+    );
+
+    await page.render(
+      <SettingsProvider>
+        <UsageAccountDialog
+          editHub
+          hub={{ configured: true, url: "http://localhost:8317", ok: true, problem: null }}
+          onHubChanged={() => {}}
+          onAccountsChanged={() => {}}
+          onLocalLogin={() => {}}
+          onClose={() => {}}
+        />
+      </SettingsProvider>,
+    );
+
+    const keyInput = document.querySelector<HTMLInputElement>("#usage-hub-key")!;
+    expect(keyInput).not.toBeNull();
+    await act(async () => { keyInput.focus(); });
+    expect(document.activeElement).toBe(keyInput);
+
+    await act(async () => {
+      pending.reject(new Error("providers unavailable"));
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(keyInput);
+  });
+
   it("moves focus into UsageSignInDialog immediately while startup request is pending over a parent dialog, and Escape closes only UsageSignInDialog", async () => {
     const pending = Promise.withResolvers<Response>();
     fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
