@@ -43,6 +43,19 @@ describe("touchSelection", () => {
     } finally { term.dispose(); }
   });
 
+  it("stops at a word separator on either side of a soft wrap", async () => {
+    const term = await testTerminal({ cols: 8, rows: 8 });
+    try {
+      term.write("abc foo(bar\r\nabcd foo(bar\r\nsrc/file.ts\r\nab한글（bar");
+      const screen = viewRows(term);
+      const word = (row: number, col: number) => touchWord(screen, 8, " ()（", { row, col });
+      expect(word(1, 1)).toEqual({ start: { row: 1, col: 0 }, end: { row: 1, col: 2 } });
+      expect(word(2, 6)).toEqual({ start: { row: 2, col: 5 }, end: { row: 2, col: 7 } });
+      expect(word(5, 1)).toEqual({ start: { row: 4, col: 0 }, end: { row: 5, col: 2 } });
+      expect(word(7, 1)).toEqual({ start: { row: 7, col: 0 }, end: { row: 7, col: 2 } });
+    } finally { term.dispose(); }
+  });
+
   it("extends the whole word in either direction, with single-cell whitespace and punctuation anchors", async () => {
     const term = await testTerminal();
     try {
