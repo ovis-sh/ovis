@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { readdir, rmdir, stat } from "node:fs/promises";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -69,6 +69,47 @@ export function sshVerboseLine(line: string): boolean {
  */
 export function forwardSaysReady(client: { git?: boolean }, platform: NodeJS.Platform = process.platform): boolean {
   return client.git === true || platform !== "win32";
+}
+
+/**
+ * Whether direct-mode forward() redirects ssh's stderr to a private file instead of a pipe.
+ * On native Windows, Bun's stderr pipe causes Windows' ssh.exe to hang after writing only the
+ * first bind-failure line, so a lost local port is never detected; a file receives all lines.
+ */
+export function forwardUsesStderrFile(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "win32";
+}
+
+export const MAX_FORWARD_PORT_RETRIES = 3;
+
+const LIVE_FORWARD_FAILURE = /(?:^|\n)Could not request local forwarding\./i;
+const PARTIAL_FORWARD_FAILURE = /(?:^|\n)(?:channel_setup_fwd_listener_tcpip: cannot listen to port:\s*\d+|bind \[[^\]]+\]:\d+:\s*(?:Address already in use|Permission denied|Only one usage of each socket address))/i;
+
+/**
+ * Whether ssh's stderr reports that a direct-mode local forward failed to bind its local port,
+ * as opposed to an authentication, host-key, or network failure.
+ */
+export function isLocalForwardBindFailure(stderr: string): boolean {
+  const normalized = stderr.replace(/\r/g, "");
+  return LIVE_FORWARD_FAILURE.test(normalized) || PARTIAL_FORWARD_FAILURE.test(normalized);
+}
+
+function removeFileBestEffort(path: string): void {
+  try { rmSync(path, { force: true }); } catch {}
+}
+
+function readNewFileBytes(path: string, offset: number, maxChunk = 65_536): Uint8Array {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, "r");
+    const buf = Buffer.allocUnsafe(maxChunk);
+    const read = readSync(fd, buf, 0, maxChunk, offset);
+    return read > 0 ? buf.subarray(0, read) : new Uint8Array(0);
+  } catch {
+    return new Uint8Array(0);
+  } finally {
+    if (fd !== undefined) try { closeSync(fd); } catch {}
+  }
 }
 
 /**
@@ -155,13 +196,23 @@ export function stdioSocketForward(version: string): boolean {
   return major > 9 || (major === 9 && minor >= 4);
 }
 
-function listening(port: number): Promise<boolean> {
+function listening(port: number, host = "127.0.0.1", timeoutMs = 1000, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
   const { promise, resolve } = Promise.withResolvers<boolean>();
-  const socket = connect({ host: "127.0.0.1", port });
-  const done = (open: boolean) => { socket.destroy(); resolve(open); };
+  const socket = connect({ host, port });
+  let settled = false;
+  const onAbort = () => done(false);
+  const done = (open: boolean) => {
+    if (settled) return;
+    settled = true;
+    signal?.removeEventListener("abort", onAbort);
+    socket.destroy();
+    resolve(open);
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   socket.once("connect", () => done(true));
   socket.once("error", () => done(false));
-  socket.setTimeout(1000, () => done(false));
+  socket.setTimeout(timeoutMs, () => done(false));
   return promise;
 }
 
@@ -255,6 +306,7 @@ export interface SshForward {
 }
 
 class SshCommandInterrupted extends Error {}
+class LocalForwardBindError extends Error {}
 
 /**
  * The master's answer to a cancel, which comes with exit 0 either way (OpenSSH 9.6 and 10.3): saying nothing, it cancelled;
@@ -285,6 +337,8 @@ export class SshConnection {
   private client = sshClient();
   /** whether this ssh says a direct-mode forward is bound (forwardSaysReady): Windows' own OpenSSH says nothing */
   private saysReady = forwardSaysReady(this.client);
+  /** whether direct-mode forward() redirects ssh's stderr to a private file instead of a pipe (Windows) */
+  private stderrToFile = forwardUsesStderrFile();
   private master: Subprocess | null = null;
   private children = new Set<Subprocess>();
   private tunnels = new Set<Subprocess>();
@@ -616,37 +670,85 @@ export class SshConnection {
     if (CONFIG_FORWARD.test(await this.exec([this.client.ssh, "-G", ...this.options(false), this.target.destination]))) {
       throw new Error(`The SSH config for ${this.target.destination} sets LocalForward, RemoteForward or DynamicForward, which the web UI on Windows cannot switch off. Use a host alias without them.`);
     }
+    let lastBindError: LocalForwardBindError | undefined;
+    for (let attempt = 1; attempt <= MAX_FORWARD_PORT_RETRIES; attempt++) {
+      try {
+        return await this.forwardDirectOnce(remoteHost, remotePort, requireReady, bind, told);
+      } catch (error) {
+        if (!(error instanceof LocalForwardBindError) || this.closed) throw error;
+        lastBindError = error;
+      }
+    }
+    throw new Error(`SSH port forward failed after ${MAX_FORWARD_PORT_RETRIES} attempts: ${lastBindError?.message || "local port could not be bound"}`, { cause: lastBindError });
+  }
+  private async forwardDirectOnce(remoteHost: string, remotePort: number, requireReady: boolean, bind: string, told: boolean): Promise<SshForward> {
     const port = await unusedPort(bind);
     // close() may have run while the port was found: it ended only the children it saw, so none may start after it
     if (this.closed) throw new Error("SSH connection closed");
+    const host = listenHost(bind);
+    if (!told && this.stderrToFile && await listening(port, host, 20)) {
+      if (this.closed) throw new Error("SSH connection closed");
+      throw new LocalForwardBindError("local port was taken before ssh could bind it");
+    }
+    if (this.closed) throw new Error("SSH connection closed");
     const spec = `${bind}:${port}:${remoteHost}:${remotePort}`;
-    const proc = Bun.spawn([...this.direct(undefined, false), ...(told ? ["-v"] : []), "-N", "-T", "-o", "ExitOnForwardFailure=yes", "-L", spec, this.target.destination], { stdin: "ignore", stdout: "ignore", stderr: "pipe", env: this.askEnv() });
+    const args = [...this.direct(undefined, false), ...(told ? ["-v"] : []), "-N", "-T", "-o", "ExitOnForwardFailure=yes", "-L", spec, this.target.destination];
+    let stderrPath: string | null = null;
+    if (this.stderrToFile) {
+      stderrPath = join(this.makeDir(), `fwd-${randomBytes(8).toString("hex")}.stderr`);
+      closeSync(openSync(stderrPath, "wx", 0o600));
+    }
+    let proc: Subprocess<"ignore", "ignore", "pipe"> | Subprocess<"ignore", "ignore", ReturnType<typeof Bun.file>>;
+    try {
+      proc = stderrPath
+        ? Bun.spawn(args, { stdin: "ignore", stdout: "ignore", stderr: Bun.file(stderrPath), env: this.askEnv() })
+        : Bun.spawn(args, { stdin: "ignore", stdout: "ignore", stderr: "pipe", env: this.askEnv() });
+    } catch (error) {
+      if (stderrPath) removeFileBestEffort(stderrPath);
+      throw error;
+    }
     this.tunnels.add(proc);
+    const cleanupStderr = () => { if (stderrPath) removeFileBestEffort(stderrPath); };
     const stop = async () => {
       if (this.tunnels.delete(proc)) proc.kill();
       await proc.exited;
+      cleanupStderr();
     };
-    const forward = {
+    const forward: SshForward = {
       port,
       listening: () => !this.closed && this.tunnels.has(proc) && proc.exitCode === null && proc.signalCode === null,
       close: stop,
     };
-    void proc.exited.then(() => {
-      if (!this.tunnels.delete(proc) || this.closed || requireReady) return;
-      this.broken = true;
-      this.onExit?.();
-    });
+    const armExitWatcher = () => {
+      void proc.exited.then(() => {
+        cleanupStderr();
+        if (!this.tunnels.delete(proc) || this.closed || requireReady) return;
+        this.broken = true;
+        this.onExit?.();
+      });
+    };
+    if (stderrPath) {
+      await this.waitForDirectForwardFile(proc, stderrPath, bind, port, host, remoteHost, remotePort, told, stop);
+      armExitWatcher();
+      return forward;
+    }
+    const pipeProc = proc as Subprocess<"ignore", "ignore", "pipe">;
     if (!told) {
-      const stderr = new Response(proc.stderr).text();
+      const stderr = new Response(pipeProc.stderr).text().catch(() => "");
       // ssh opens the local port only once it authenticated and the forward stands, but another program here may have
       // taken the port first: what answers proves it holds the bridge's token before it is sent (MachineManager.tunnel)
       const until = Date.now() + 25_000;
-      while (!(await listening(port))) {
-        if (this.closed) throw new Error("Connection cancelled");
-        if (proc.exitCode !== null || proc.signalCode !== null) throw new Error((await stderr).trim() || "SSH port forward failed");
-        if (Date.now() > until) { proc.kill(); throw new Error("SSH port forward timed out"); }
+      while (!(await listening(port, host))) {
+        if (this.closed) { await stop(); throw new Error("Connection cancelled"); }
+        if (pipeProc.exitCode !== null || pipeProc.signalCode !== null) {
+          this.tunnels.delete(pipeProc);
+          const detail = (await stderr).trim() || "SSH port forward failed";
+          throw isLocalForwardBindFailure(detail) ? new LocalForwardBindError(detail) : new Error(detail);
+        }
+        if (Date.now() > until) { await stop(); throw new Error("SSH port forward timed out"); }
         await Bun.sleep(100);
       }
+      armExitWatcher();
       return forward;
     }
     // Something listening on the port proves nothing: another process on this PC may have taken it
@@ -667,7 +769,7 @@ export class SshConnection {
       let partial = "";
       let said = "";
       let named = false;
-      for await (const chunk of proc.stderr) {
+      for await (const chunk of pipeProc.stderr) {
         const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n");
         partial = lines.pop()!.slice(-4096);
         for (const line of lines) {
@@ -675,21 +777,147 @@ export class SshConnection {
           else if (line.includes(own) || line.includes(ownIpv6)) named = true;
           else if (named && line.includes("Entering interactive session.")) ready.resolve();
         }
+        const live = said + (sshVerboseLine(partial) ? "" : partial.replace(/\r$/, ""));
+        if (LIVE_FORWARD_FAILURE.test(live.replace(/\r/g, ""))) {
+          ready.reject(new LocalForwardBindError(live.trim() || "SSH port forward failed"));
+          return;
+        }
       }
-      ready.reject(new Error(said.trim() || "SSH port forward failed"));
+      const rest = (partial + decoder.decode()).replace(/\r$/, "");
+      if (rest && !sshVerboseLine(rest)) said = (said + rest + "\n").slice(-8192);
+      const detail = said.trim() || "SSH port forward failed";
+      ready.reject(isLocalForwardBindFailure(detail) ? new LocalForwardBindError(detail) : new Error(detail));
     })().catch((error: unknown) => ready.reject(error));
     let timedOut = false;
     // a ProxyCommand child that outlives the kill can hold stderr open: neither the timeout nor a close waits for it
-    const timer = setTimeout(() => { timedOut = true; proc.kill(); ready.reject(new Error("SSH port forward timed out")); }, 25_000);
+    const timer = setTimeout(() => { timedOut = true; pipeProc.kill(); ready.reject(new Error("SSH port forward timed out")); }, 25_000);
     this.pending.add(ready.reject);
     try { await ready.promise; }
     catch (error) {
-      if (requireReady) await stop();
-      if (this.closed) throw new Error("Connection cancelled");
+      if (this.closed) {
+        if (this.tunnels.delete(pipeProc)) pipeProc.kill();
+        throw new Error("Connection cancelled");
+      }
+      await stop();
       if (timedOut) throw new Error("SSH port forward timed out");
       throw error;
     } finally { clearTimeout(timer); this.pending.delete(ready.reject); }
+    armExitWatcher();
     return forward;
+  }
+  private async waitForDirectForwardFile(
+    proc: Subprocess,
+    stderrPath: string,
+    bind: string,
+    port: number,
+    host: string,
+    remoteHost: string,
+    remotePort: number,
+    told: boolean,
+    stop: () => Promise<void>,
+  ): Promise<void> {
+    const own = `Local connections to ${bind}:${port} forwarded to remote address ${remoteHost}:${remotePort}`;
+    const ownIpv6 = bind === "[::1]" ? own.replace("[::1]", "::1") : own;
+    const decoder = new TextDecoder();
+    let offset = 0;
+    let partial = "";
+    let said = "";
+    let named = false;
+    let readyFromLog = false;
+    let partialFailAt: number | null = null;
+
+    const drainStderr = (flush = false): void => {
+      for (;;) {
+        const chunk = readNewFileBytes(stderrPath, offset);
+        if (chunk.byteLength === 0) break;
+        offset += chunk.byteLength;
+        const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n");
+        partial = lines.pop()!.slice(-4096);
+        for (const line of lines) {
+          if (!told || !sshVerboseLine(line)) said = (said + line.replace(/\r$/, "") + "\n").slice(-8192);
+          else if (line.includes(own) || line.includes(ownIpv6)) named = true;
+          else if (named && line.includes("Entering interactive session.")) readyFromLog = true;
+        }
+      }
+      if (flush) {
+        const rest = (partial + decoder.decode()).replace(/\r$/, "");
+        partial = "";
+        if (rest && (!told || !sshVerboseLine(rest))) said = (said + rest + "\n").slice(-8192);
+      }
+    };
+
+    const currentSaid = (): string => {
+      const rest = partial.replace(/\r$/, "");
+      return rest && (!told || !sshVerboseLine(rest)) ? (said + rest) : said;
+    };
+
+    let cancelled = false;
+    const cancelWake = Promise.withResolvers<void>();
+    const onCancel = () => { cancelled = true; cancelWake.resolve(); };
+    this.pending.add(onCancel);
+
+    // Probe the port concurrently when !told so a slow Windows loopback SYN timeout on a closed
+    // port never stalls detection of a forward failure written to stderrPath.
+    let portOpen = false;
+    const probeAbort = new AbortController();
+    const portWake = Promise.withResolvers<void>();
+    const doneWake = Promise.withResolvers<void>();
+    const probeLoop = !told ? (async () => {
+      while (!probeAbort.signal.aborted) {
+        if (await listening(port, host, 1000, probeAbort.signal)) {
+          portOpen = true;
+          portWake.resolve();
+          return;
+        }
+        if (!probeAbort.signal.aborted) await Promise.race([Bun.sleep(50), cancelWake.promise, doneWake.promise]);
+      }
+    })() : Promise.resolve();
+
+    const until = Date.now() + 25_000;
+    try {
+      for (;;) {
+        if (cancelled || this.closed) {
+          if (this.tunnels.delete(proc)) proc.kill();
+          void proc.exited.then(() => removeFileBestEffort(stderrPath));
+          throw new Error("Connection cancelled");
+        }
+        const exited = proc.exitCode !== null || proc.signalCode !== null;
+        drainStderr(exited);
+        const text = currentSaid();
+        const normalized = text.replace(/\r/g, "");
+        if (LIVE_FORWARD_FAILURE.test(normalized)) {
+          await stop();
+          throw new LocalForwardBindError(text.trim() || "SSH port forward failed");
+        }
+        if (PARTIAL_FORWARD_FAILURE.test(normalized)) {
+          partialFailAt ??= Date.now();
+          if (Date.now() - partialFailAt >= 150) {
+            await stop();
+            throw new LocalForwardBindError(text.trim() || "SSH port forward failed");
+          }
+        }
+        if (exited) {
+          await stop();
+          const detail = text.trim() || "SSH port forward failed";
+          throw isLocalForwardBindFailure(detail) ? new LocalForwardBindError(detail) : new Error(detail);
+        }
+        if (partialFailAt === null && (told ? readyFromLog : portOpen)) {
+          return;
+        }
+        if (Date.now() > until) {
+          await stop();
+          throw new Error("SSH port forward timed out");
+        }
+        const races: Promise<unknown>[] = [Bun.sleep(25), proc.exited, cancelWake.promise];
+        if (!told && !portOpen) races.push(portWake.promise);
+        await Promise.race(races);
+      }
+    } finally {
+      probeAbort.abort();
+      doneWake.resolve();
+      this.pending.delete(onCancel);
+      void probeLoop;
+    }
   }
   /**
    * A Unix socket on the PC (its owner's recovery socket) reached at a socket in this connection's own folder, which only
@@ -807,9 +1035,11 @@ export class SshConnection {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    this.master?.kill();
-    for (const child of this.children) child.kill();
-    for (const tunnel of this.tunnels) tunnel.kill();
+    const dir = this.dir;
+    const killed: Subprocess[] = [];
+    if (this.master) { this.master.kill(); killed.push(this.master); }
+    for (const child of this.children) { child.kill(); killed.push(child); }
+    for (const tunnel of this.tunnels) { tunnel.kill(); killed.push(tunnel); }
     this.tunnels.clear();
     for (const reject of this.pending) reject(new Error("Connection cancelled"));
     for (const stop of this.closers) stop();
@@ -818,6 +1048,14 @@ export class SshConnection {
     this.askServer.close();
     this.typed.clear(); this.answers.clear();
     this.unsettled.clear();
-    if (this.dir) rmSync(this.dir, { recursive: true, force: true });
+    if (dir) {
+      try { rmSync(dir, { recursive: true, force: true }); }
+      catch {
+        // On Windows, a killed ssh tunnel can still hold its stderr file open briefly until exit.
+        void Promise.allSettled(killed.map((proc) => proc.exited)).then(() => {
+          try { rmSync(dir, { recursive: true, force: true }); } catch {}
+        });
+      }
+    }
   }
 }
