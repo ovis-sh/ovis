@@ -120,9 +120,14 @@ export function UsageSignInDialog({ request, onOpenTerminal, onSignedIn, onClose
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [login, provider, again, t]);
 
+  const nextFocusTarget = (): HTMLElement | null =>
+    surface.current?.querySelector<HTMLElement>(
+      ".account-step-content input:not(:disabled), .account-step-content a[href], .account-step-content button:not(:disabled)",
+    ) ?? surface.current;
+
   useLayoutEffect(() => {
-    (surface.current?.querySelector<HTMLElement>(".account-step-content input, .account-step-content a, .account-step-content button") ?? surface.current)?.focus();
-  }, [phase.kind, prompt?.url, prompt?.wants_code, surface]);
+    nextFocusTarget()?.focus();
+  }, [phase.kind, prompt?.url, prompt?.wants_code]);
 
   const sendCode = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -222,7 +227,8 @@ export function UsageSignInDialog({ request, onOpenTerminal, onSignedIn, onClose
       open
       onClose={close}
       surfaceRef={surface}
-      initialFocus={false}
+      initialFocus={nextFocusTarget}
+      tabIndex={-1}
       className="usage-account-dialog usage-sign-in-dialog"
       aria-labelledby="usage-sign-in-title"
     >

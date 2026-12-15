@@ -42,9 +42,11 @@ export function UsageAccountDialog({ editHub, provider: preset = null, hub, onHu
   }, [t, preset, editHub]);
   const surface = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const nextFocusTarget = (): HTMLElement | null =>
+    content.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled)") ?? surface.current;
   useLayoutEffect(() => {
-    (content.current?.querySelector<HTMLElement>("input, button") ?? surface.current)?.focus();
-  }, [step, providers]);
+    nextFocusTarget()?.focus();
+  }, [step, providers, error]);
   const done = () => { onAccountsChanged(); onClose(); };
   let title: string;
   let body: ReactNode;
@@ -112,7 +114,8 @@ export function UsageAccountDialog({ editHub, provider: preset = null, hub, onHu
       open
       onClose={onClose}
       surfaceRef={surface}
-      initialFocus={false}
+      initialFocus={nextFocusTarget}
+      tabIndex={-1}
       className="usage-account-dialog"
       aria-labelledby="usage-account-title"
     >
