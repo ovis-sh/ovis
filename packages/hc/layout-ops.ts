@@ -408,12 +408,14 @@ export class LayoutStore {
   /** The worktree label of a workspace's terminals as written, for a terminal joining it; none for a workspace outside git. */
   async worktreeLabelOf(shown: SessionSnapshot, workspaceId: string, terminals?: readonly HcTerminal[]): Promise<Record<string, string>> {
     if (!shown.workspaces.find((workspace) => workspace.workspace_id === workspaceId)?.worktree) return {};
-    // Git can supply the displayed facts even when no terminal carries a label. A tab's fresh
-    // terminal.list already has the original labels, in a different order than the shown panes.
+    // Git can supply the displayed facts even when no terminal carries a label. Only use
+    // terminal.list to rule out panes. A label's source may have exited or changed since.
     const listed = terminals && new Map(terminals.map((terminal) => [terminal.address, terminal]));
     for (const pane of shown.panes) {
       if (pane.workspace_id !== workspaceId) continue;
-      const { labels } = listed?.get(pane.pane_id) ?? await this.options.terminal(pane.pane_id);
+      const candidate = listed?.get(pane.pane_id);
+      if (candidate && !labeledWorktree(candidate.labels)) continue;
+      const { labels } = await this.options.terminal(pane.pane_id);
       if (labels && labeledWorktree(labels)) return { [WORKTREE_LABEL]: labels[WORKTREE_LABEL]! };
     }
     return {};
