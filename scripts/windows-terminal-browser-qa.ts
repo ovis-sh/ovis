@@ -55,7 +55,9 @@ try {
       await waitUntil(async () => !(await text()).includes("WIN-HISTORY-120"), "mirror paints older history");
       console.log("PASS native Windows PowerShell wheel scrolls history and repaints the mirror");
 
-      await paneScroll(pane, 0);
+      const jump = page.locator(".terminal-jump-bottom");
+      await jump.click();
+      await jump.waitFor({ state: "detached" });
       await waitUntil(async () => (await text()).includes("P".repeat(100)), "native prompt returns before resizing");
       // The desktop viewport holds the whole grid, so the mount rests at its top: only the follow after
       // the short mount settles can bring the prompt's rows into view. A position written once
