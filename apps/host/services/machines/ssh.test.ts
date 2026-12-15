@@ -466,32 +466,7 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       try { process.kill(pid, 0); return true; } catch { return false; }
     };
 
-    it("detects a lost forward port from a private stderr file even when ssh hangs, kills it, and retries with a fresh port", async () => {
-      const { root, ssh, ask, calls } = fixture({ FAKE_WIN_STDERR_HANG: "1" });
-      await ssh.start(ask("unused"));
-      (ssh as unknown as { stderrToFile: boolean }).stderrToFile = true;
-      let exited = false;
-      ssh.onExit = () => { exited = true; };
-      cleanups.push(squatReleasedPorts(() => {}, true));
-      const forward = await ssh.forward(7317);
-      const forwardCalls = calls().filter((line) => line.includes(" -L "));
-      expect(forwardCalls).toHaveLength(2);
-      const stats = readFileSync(join(root, "stderr-stats"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { file: boolean; mode: number });
-      expect(stats).toHaveLength(2);
-      expect(stats.every((entry) => entry.file && entry.mode === 0o600)).toBe(true);
-      const hungPids = readFileSync(join(root, "hung-pids"), "utf8").trim().split("\n").map(Number);
-      expect(hungPids).toHaveLength(1);
-      expect(isAlive(hungPids[0]!)).toBe(false);
-      // Only the active attempt's stderr file remains while the forward is open; attempt 1's was cleaned up.
-      expect(stderrFilesIn(ssh)).toHaveLength(1);
-      expect(forward.listening()).toBe(true);
-      expect(ssh.connected()).toBe(true);
-      expect(exited).toBe(false);
-      await forward.close();
-      expect(stderrFilesIn(ssh)).toHaveLength(0);
-    }, 5_000);
-
-    it("detects a hanging ssh bind failure from the stderr file when ssh says nothing of readiness, kills it, and retries", async () => {
+    it("detects a lost forward port from a private stderr file even when Windows ssh hangs, kills it, and retries with a fresh port", async () => {
       const { root, ssh, ask, calls } = fixture({ FAKE_WIN_STDERR_HANG: "1", FAKE_FAIL_BINDS: "1" });
       await ssh.start(ask("unused"));
       ssh["saysReady"] = false;
@@ -499,11 +474,20 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       let exited = false;
       ssh.onExit = () => { exited = true; };
       const forward = await ssh.forward(7317);
-      expect(calls().filter((line) => line.includes(" -L "))).toHaveLength(2);
+      const forwardCalls = calls().filter((line) => line.includes(" -L "));
+      expect(forwardCalls).toHaveLength(2);
+      // Quiet stderr-file mode never passes -v and sets LogLevel=ERROR so the file stays empty after startup.
+      expect(forwardCalls.every((line) => !line.includes(" -v ") && line.includes("LogLevel=ERROR"))).toBe(true);
+      const stats = readFileSync(join(root, "stderr-stats"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { file: boolean; mode: number });
+      expect(stats).toHaveLength(2);
+      expect(stats.every((entry) => entry.file && entry.mode === 0o600)).toBe(true);
       const hungPids = readFileSync(join(root, "hung-pids"), "utf8").trim().split("\n").map(Number);
       expect(hungPids).toHaveLength(1);
       expect(isAlive(hungPids[0]!)).toBe(false);
-      expect(stderrFilesIn(ssh)).toHaveLength(1);
+      // Only the active attempt's stderr file remains while the forward is open, and it stays empty.
+      const files = stderrFilesIn(ssh);
+      expect(files).toHaveLength(1);
+      expect(readFileSync(join(ssh["dir"], files[0]!), "utf8")).toBe("");
       expect(forward.listening()).toBe(true);
       expect(ssh.connected()).toBe(true);
       expect(exited).toBe(false);
@@ -511,7 +495,22 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       expect(stderrFilesIn(ssh)).toHaveLength(0);
     }, 5_000);
 
-    it("recovers on a fresh port when another program takes the first released port and ssh says nothing of readiness (Windows stderr-file mode)", async () => {
+    it("retries a lost local port in verbose pipe mode without creating an unbounded stderr file", async () => {
+      const { ssh, ask, calls } = fixture();
+      await ssh.start(ask("unused"));
+      let exited = false;
+      ssh.onExit = () => { exited = true; };
+      cleanups.push(squatReleasedPorts(() => {}, true));
+      const forward = await ssh.forward(7317, true);
+      expect(calls().filter((line) => line.includes(" -L "))).toHaveLength(2);
+      expect(stderrFilesIn(ssh)).toHaveLength(0);
+      expect(forward.listening()).toBe(true);
+      expect(ssh.connected()).toBe(true);
+      expect(exited).toBe(false);
+      await forward.close();
+    }, 5_000);
+
+    it("recovers on a fresh port when another program takes the first released port in Windows stderr-file mode", async () => {
       const { ssh, ask } = fixture({ FAKE_WIN_STDERR_HANG: "1" });
       await ssh.start(ask("unused"));
       ssh["saysReady"] = false;
@@ -528,10 +527,10 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
     }, 5_000);
 
     it("stops after 3 port-bind attempts, kills every hanging ssh, removes all temp stderr files, and throws a clear error", async () => {
-      const { root, ssh, ask, calls } = fixture({ FAKE_WIN_STDERR_HANG: "1" });
+      const { root, ssh, ask, calls } = fixture({ FAKE_WIN_STDERR_HANG: "1", FAKE_FAIL_BINDS: "3" });
       await ssh.start(ask("unused"));
+      ssh["saysReady"] = false;
       (ssh as unknown as { stderrToFile: boolean }).stderrToFile = true;
-      cleanups.push(squatReleasedPorts(() => {}));
       await expect(ssh.forward(7317)).rejects.toThrow(/after 3 attempts[\s\S]*Could not request local forwarding\./);
       expect(calls().filter((line) => line.includes(" -L "))).toHaveLength(3);
       const hungPids = readFileSync(join(root, "hung-pids"), "utf8").trim().split("\n").map(Number);
@@ -541,11 +540,11 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       expect(ssh.connected()).toBe(true);
     }, 5_000);
 
-    for (const [label, saysReady] of [["verbose", true], ["quiet", false]] as const) it(`does not retry a non-port-bind SSH error (${label} stderr-file mode)`, async () => {
+    for (const [label, saysReady, stderrToFile] of [["verbose pipe", true, false], ["quiet stderr-file", false, true]] as const) it(`does not retry a non-port-bind SSH error (${label} mode)`, async () => {
       const { ssh, ask, calls } = fixture({ FAKE_TUNNEL_ERROR: "pc@pc.example: Permission denied (publickey)." });
       await ssh.start(ask("unused"));
       ssh["saysReady"] = saysReady;
-      (ssh as unknown as { stderrToFile: boolean }).stderrToFile = true;
+      (ssh as unknown as { stderrToFile: boolean }).stderrToFile = stderrToFile;
       await expect(ssh.forward(7317)).rejects.toThrow("Permission denied (publickey).");
       expect(calls().filter((line) => line.includes(" -L "))).toHaveLength(1);
       expect(stderrFilesIn(ssh)).toHaveLength(0);
@@ -554,6 +553,7 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
     it("cleans up the temp stderr file and connection folder when closed with an active stderr-file forward", async () => {
       const { ssh, ask } = fixture({ FAKE_WIN_STDERR_HANG: "1" });
       await ssh.start(ask("unused"));
+      ssh["saysReady"] = false;
       (ssh as unknown as { stderrToFile: boolean }).stderrToFile = true;
       const forward = await ssh.forward(7317);
       const dir = ssh["dir"];
@@ -634,10 +634,12 @@ describe("which ssh says a forward is bound", () => {
     ]);
   });
 
-  it("redirects direct-mode forward stderr to a file only on Windows, with a 3-attempt retry cap", () => {
-    expect(forwardUsesStderrFile("win32")).toBe(true);
-    expect(forwardUsesStderrFile("linux")).toBe(false);
-    expect(forwardUsesStderrFile("darwin")).toBe(false);
+  it("redirects direct-mode forward stderr to a file only for Windows' own OpenSSH, never for Git for Windows' verbose pipe", () => {
+    expect(forwardUsesStderrFile({}, "win32")).toBe(true);
+    expect(forwardUsesStderrFile({ git: false }, "win32")).toBe(true);
+    expect(forwardUsesStderrFile({ git: true }, "win32")).toBe(false);
+    expect(forwardUsesStderrFile({}, "linux")).toBe(false);
+    expect(forwardUsesStderrFile({}, "darwin")).toBe(false);
     expect(MAX_FORWARD_PORT_RETRIES).toBe(3);
   });
 
