@@ -746,7 +746,7 @@ export function App() {
   const moreCrumbGoal = sessionLines?.goal ?? null;
   const openNewOn = useCallback((id: string): void => { setNewSessionMachineId(id); setNewTab(null); setNewSessionOpen(true); setDrawerOpen(false); }, []);
   const machineIds = useMemo(() => machines.map((machine) => machine.id), [machines]);
-  const onRosterOpen = useCallback((machineId: string, paneId: string | null): void => { if (fapOpenRef.current) closeFapSurface(); selectTarget(machineId, paneId); }, [closeFapSurface, selectTarget]);
+  const onRosterOpen = useCallback((machineId: string, paneId: string | null, focusInput = true): void => { if (fapOpenRef.current) closeFapSurface(); selectTarget(machineId, paneId, undefined, false, focusInput); }, [closeFapSurface, selectTarget]);
   const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
   const onSidebarUsageLogin = useCallback((paneId: string): void => { selectTarget("local", paneId, "terminal"); void load(); }, [selectTarget, load]);
   const onSidebarSetup = useCallback((machine: Machine, update = false): void => { setUpdateRemote(update); setMachineDialog(machine); }, []);

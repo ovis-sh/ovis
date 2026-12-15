@@ -150,16 +150,19 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
     lastStoredSelection.current = { machineId, paneId };
     storeSelection(machineId, paneId);
   }, []);
-  const selectTarget = useCallback((machineId: string, paneId: string | null, view?: PaneView, keepNote = false) => {
+  const selectTarget = useCallback((machineId: string, paneId: string | null, view?: PaneView, keepNote = false, focusInput = true) => {
     const samePane = machineId === selectedMachineRef.current && paneId === selectedPaneRef.current;
-    if (!samePane) startPaneTiming(keepNote || paneId === null ? null : paneStorageId(machineId, paneId));
-    picks.current += 1;
-    onPickRef.current?.(paneId);
+    if (!samePane) startPaneTiming(keepNote || !focusInput || paneId === null ? null : paneStorageId(machineId, paneId));
+    if (focusInput) {
+      picks.current += 1;
+      onPickRef.current?.(paneId);
+    }
     // Only another PC mounts a new terminal (and socket), which reports its own state. A pane
     // on the same PC keeps the connected socket, which never reports again: resetting here
     // left the header on "reconnecting" after every pane switch.
     if (machineId !== selectedMachineRef.current) { setConnected(false); setConnectedBefore(false); }
-    setSelectedMachineId(machineId); setSelectedPaneId(paneId); setAutoSelected(false); setDrawerOpen(false);
+    setSelectedMachineId(machineId); setSelectedPaneId(paneId); setAutoSelected(!focusInput);
+    if (focusInput) setDrawerOpen(false);
     setOutputStopped(false);
     setNotificationViewTarget(view && paneId !== null ? { machine_id: machineId, pane_id: paneId, view } : null);
     setTerminalPeek(null);
