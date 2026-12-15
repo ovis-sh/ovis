@@ -110,6 +110,7 @@ const DIFF_DEL_CLS = "chat-diff-del bg-[color-mix(in_srgb,var(--status-blocked)_
 const DIFF_HEAD_CLS = "chat-diff-head py-[2px] bg-[color-mix(in_srgb,var(--bg-elevated)_65%,transparent)] text-text-dim font-semibold";
 const DIFF_LINE_CLS = "chat-diff-line block px-[var(--space-3)] min-w-max";
 const DIFF_PRE_CLS = "chat-diff block m-0 py-[var(--space-1)] font-mono text-xs leading-[var(--lh-code)] whitespace-pre overflow-x-auto max-h-[calc(var(--row-h)*6)] overflow-y-auto";
+const EDIT_SCRIPT_PRE_CLS = `chat-tool-io ${DIFF_PRE_CLS} w-full px-0 border-[length:var(--hairline)] border-solid border-border rounded-md bg-panel text-text`;
 const DIFF_CARD_CLS = "chat-diff-card w-full overflow-hidden border-[length:var(--hairline)] border-solid border-border-strong rounded-lg bg-bg";
 const DIFF_CARD_HEAD_CLS = "chat-diff-card-head flex items-center justify-between gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-2)] border-b-[length:var(--hairline)] border-b-border bg-panel";
 
@@ -292,7 +293,7 @@ function ToolInputView({ part, integrated = false }: { part: ToolPartType; integ
     {sendUserFile.files.map((file, index) => <ToolFile key={`${index}:${file}`} path={file} />)}
   </div>;
   const editScript = str("input");
-  if (editScript !== undefined) return <pre className={`${CHAT_TOOL_IO_CLS} ${DIFF_PRE_CLS}`}>{editScript.split("\n").map((line, index) => <span key={index} className={ompEditLineClass(line)}>{line}{"\n"}</span>)}</pre>;
+  if (editScript !== undefined) return <pre className={EDIT_SCRIPT_PRE_CLS}>{editScript.split("\n").map((line, index) => <span key={index} className={ompEditLineClass(line)}>{line}{"\n"}</span>)}</pre>;
   const content = str("content") ?? (filePath !== undefined ? str("Content") : undefined);
   if (content !== undefined) return <div className={CHAT_TOOL_IO_CLS}>{filePath !== undefined && <ToolFile path={filePath} />}<pre>{content}</pre></div>;
   if (filePath !== undefined) {
@@ -347,7 +348,7 @@ function useWholeOutput(ref: string | undefined): { text: string | null; state: 
 type ImageThumbLayout = "user-1" | "user-2" | "user-3-first" | "user-3" | "tool-single" | "tool-multi";
 
 const IMAGE_THUMB_BASE =
-  "chat-user-image relative p-0 overflow-hidden border-[length:var(--hairline)] border-solid border-border bg-elevated cursor-zoom-in max-w-full min-w-0 [&_img]:block [&:has(>.image-slot.is-loading,>.image-slot.is-failed)]:w-full";
+  "chat-user-image relative p-0 overflow-hidden border-[length:var(--hairline)] border-solid border-border bg-elevated cursor-zoom-in max-w-full min-w-0 [&_img]:block";
 
 const IMAGE_THUMB_LAYOUTS: Record<ImageThumbLayout, string> = {
   "user-1":
@@ -359,7 +360,7 @@ const IMAGE_THUMB_LAYOUTS: Record<ImageThumbLayout, string> = {
   "user-3":
     "block w-full h-full rounded-md [&_img]:w-full [&_img]:h-full [&_img]:max-h-none [&_img]:object-cover [&_.image-slot.is-loading]:block [&_.image-slot.is-loading]:w-full [&_.image-slot.is-loading]:h-full [&_.image-slot.is-loading]:max-h-none [&_.image-slot.is-loading]:aspect-auto [&_.image-slot.is-failed]:block [&_.image-slot.is-failed]:w-full [&_.image-slot.is-failed]:h-full [&_.image-slot.is-failed]:max-h-none [&_.image-slot.is-failed]:aspect-auto",
   "tool-single":
-    "block rounded-lg [&_img]:w-auto [&_img]:h-auto [&_img]:max-w-full [&_img]:max-h-[var(--chat-image-max-h)] [&_img]:object-contain [&_.image-slot.is-loading]:block [&_.image-slot.is-loading]:w-full [&_.image-slot.is-loading]:max-h-[var(--chat-image-max-h)] [&_.image-slot.is-loading]:aspect-video [&_.image-slot.is-failed]:block [&_.image-slot.is-failed]:w-full [&_.image-slot.is-failed]:max-h-[var(--chat-image-max-h)] [&_.image-slot.is-failed]:aspect-video",
+    "block rounded-lg [&_img]:w-auto [&_img]:h-auto [&_img]:max-w-full [&_img]:max-h-[var(--chat-image-max-h)] [&_img]:object-contain [&:has(>.image-slot.is-loading,>.image-slot.is-failed)]:w-full [&_.image-slot.is-loading]:block [&_.image-slot.is-loading]:w-full [&_.image-slot.is-loading]:max-h-[var(--chat-image-max-h)] [&_.image-slot.is-loading]:aspect-video [&_.image-slot.is-failed]:block [&_.image-slot.is-failed]:w-full [&_.image-slot.is-failed]:max-h-[var(--chat-image-max-h)] [&_.image-slot.is-failed]:aspect-video",
   "tool-multi":
     "block rounded-lg [&_img]:w-auto [&_img]:h-auto [&_img]:max-w-full [&_img]:max-h-[var(--chat-image-max-h)] [&_img]:object-contain [&:has(>.image-slot.is-loading,>.image-slot.is-failed)]:w-[calc((100%-var(--space-2))/2)] [&_.image-slot.is-loading]:block [&_.image-slot.is-loading]:w-full [&_.image-slot.is-loading]:max-h-[var(--chat-image-max-h)] [&_.image-slot.is-loading]:aspect-video [&_.image-slot.is-failed]:block [&_.image-slot.is-failed]:w-full [&_.image-slot.is-failed]:max-h-[var(--chat-image-max-h)] [&_.image-slot.is-failed]:aspect-video",
 };
