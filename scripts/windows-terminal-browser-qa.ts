@@ -74,13 +74,14 @@ try {
       await waitUntil(async () => (await text()).includes("> Q"), "new native output after wheel pan");
       assert.ok(await host.evaluate((element) => element.scrollTop) < beforeWheelPan - 30, "new output does not undo local wheel panning");
       console.log("PASS native Windows mirror preserves local wheel panning across output");
-      await page.setViewportSize({ width: 390, height: 844 });
+      await page.setViewportSize({ width: 390, height: 1000 });
+      await waitUntil(async () => await host.evaluate((element) => element.scrollHeight <= element.clientHeight + 1),
+        "the phone-width grid fits vertically so the wheel reaches native history");
       await waitUntil(async () => (await text()).includes("P".repeat(100)), "long native prompt");
       const cdp = await context.newCDPSession(page);
       const box = (await host.boundingBox())!;
       const x = box.x + box.width / 2;
       const y = box.y + box.height / 2;
-      await host.evaluate((element) => { element.scrollTop = 0; });
       const writesBeforeTap = scrollWrites;
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -118,6 +119,7 @@ try {
       await waitUntil(async () => ((await paneScrollInfo(pane))?.offset_from_bottom ?? 0) > 0, "touch scrolls native history");
       console.log("PASS native Windows PowerShell touch scrolls history");
       await page.waitForFunction(() => document.querySelector("[data-touch-fling]") === null, undefined, { polling: 50, timeout: 15_000 });
+      await page.setViewportSize({ width: 390, height: 844 });
       await paneScroll(pane, 0);
       await waitUntil(async () => (await text()).includes("P".repeat(100)), "return to prompt");
       await page.locator(".xterm-helper-textarea").focus();
