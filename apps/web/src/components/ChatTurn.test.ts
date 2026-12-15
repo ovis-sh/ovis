@@ -70,7 +70,13 @@ describe("a bash-mode command", () => {
   it("shows the command, then what it printed, and the output of a failed one as an error", () => {
     const html = render([{ kind: "shell", command: "ls missing", stdout: "", stderr: "ls: missing: No such file or directory" }], { live: false }, "user");
     expect(html).toContain('<code>ls missing</code>');
-    expect(html).toMatch(/<pre class="chat-tool-io[^"]* chat-shell-stderr[^"]*">ls: missing: No such file or directory<\/pre>/);
+    const stderrMatch = /<pre class="([^"]*)">ls: missing: No such file or directory<\/pre>/.exec(html);
+    expect(stderrMatch).not.toBeNull();
+    const stderrClasses = (stderrMatch?.[1] ?? "").split(/\s+/);
+    expect(stderrClasses).toContain("chat-tool-io");
+    expect(stderrClasses).toContain("chat-shell-stderr");
+    expect(stderrClasses).toContain("text-status-blocked");
+    expect(stderrClasses).not.toContain("text-text");
     expect(render([{ kind: "shell", command: "true" }], { live: false }, "user")).not.toContain("<pre");
     expect(render([{ kind: "shell", command: "true", stdout: "", stderr: "" }], { live: false }, "user")).not.toContain("<pre");
   });

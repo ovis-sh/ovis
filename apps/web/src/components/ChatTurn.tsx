@@ -2,6 +2,7 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { Bell, BookOpen, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleQuestionMark, Copy, FileDiff, Hourglass, GitBranch, SquareTerminal, Target, Users, type LucideProps } from "lucide-react";
 
 import {
+  CHAT_AGENT_META_BASE_CLS,
   CHAT_AGENT_META_BTN_CLS,
   CHAT_BUBBLE_BODY_CAPPED_CLS,
   CHAT_BUBBLE_BODY_FOLDED_CLS,
@@ -15,8 +16,10 @@ import {
   CHAT_COPY_ERROR_CLS,
   CHAT_FRESH_FADE_CLS,
   CHAT_OUTCOME_ACTION_CLS,
+  CHAT_SHELL_STDERR_CLS,
   CHAT_TASK_RESULT_COPY_CLS,
   CHAT_TOOL_IO_CLS,
+  chatToolIoCls,
   CHAT_TURN_CLS,
   CHAT_TURN_META_BASE_CLS,
   CHAT_TURN_META_TOUCH_HIDDEN_CLS,
@@ -344,7 +347,7 @@ function TaskResultRow({ task, onOpenChange }: { task: OmoTaskResult; onOpenChan
       <ChevronRight className={`chat-task-result-caret w-[var(--icon-size-sm)] h-[var(--icon-size-sm)] mt-[var(--space-px-3)] flex-none text-text-dim transition-[transform,opacity] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none group-hover/thead:opacity-90 ${open ? "rotate-90 opacity-85" : "opacity-55"}`} aria-hidden="true" />
     </button>
     <AnimatedHeight open={open} animateContent={false}>
-      <div className="chat-task-result-body mt-[var(--space-1)] mb-[var(--space-2)] ml-[calc(var(--space-1)+var(--space-2))] py-[var(--space-1)] pr-[var(--space-2)] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-solid border-border wrap-anywhere">
+      <div className="chat-task-result-body mt-[var(--space-1)] mb-[var(--space-2)] ml-[calc(var(--space-1)+var(--space-2))] py-[var(--space-1)] pr-[var(--space-2)] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-l-border wrap-anywhere">
         {showFullCmdHeader && <div className="chat-task-result-cmd flex items-start gap-[var(--space-2)] mb-[var(--space-2)] py-[var(--space-1-5)] pr-[var(--space-2)] pl-[var(--space-2-5)] border-[length:var(--hairline)] border-solid border-border rounded-md bg-[color-mix(in_srgb,var(--bg-elevated)_55%,var(--bg-panel))]">
           <span className={CHAT_CMD_PROMPT_CLS} aria-hidden="true">$</span>
           <pre className={CHAT_CMD_LINE_CLS}>{linkFilePaths(task.title, openFile)}</pre>
@@ -357,7 +360,7 @@ function TaskResultRow({ task, onOpenChange }: { task: OmoTaskResult; onOpenChan
           </div>
           {copyFailed && <p className={CHAT_COPY_ERROR_CLS} role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
           {isCommand
-            ? <pre className={`${CHAT_TOOL_IO_CLS} chat-task-result-output max-h-none overflow-visible`}>{linkFilePaths(task.result, openFile)}</pre>
+            ? <pre className={`${chatToolIoCls({ unbounded: true })} chat-task-result-output`}>{linkFilePaths(task.result, openFile)}</pre>
             : <Markdown>{taskResultMarkdown(task.result)}</Markdown>}
         </> : <>
           {copyFailed && <p className={CHAT_COPY_ERROR_CLS} role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
@@ -428,7 +431,7 @@ function TeammateMessageRow({ message, stateKey }: { message: TeammateMessage; s
       <ChevronRight className={`chat-task-result-caret w-[var(--icon-size-sm)] h-[var(--icon-size-sm)] mt-[var(--space-px-3)] flex-none text-text-dim transition-[transform,opacity] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none group-hover/thead:opacity-90 ${open ? "rotate-90 opacity-85" : "opacity-55"}`} aria-hidden="true" />
     </button>
     <AnimatedHeight open={open} animateContent={false}>
-      <div className="chat-task-result-body mt-[var(--space-1)] mb-[var(--space-2)] ml-[calc(var(--space-1)+var(--space-2))] py-[var(--space-1)] pr-[var(--space-2)] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-solid border-border wrap-anywhere">
+      <div className="chat-task-result-body mt-[var(--space-1)] mb-[var(--space-2)] ml-[calc(var(--space-1)+var(--space-2))] py-[var(--space-1)] pr-[var(--space-2)] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-l-border wrap-anywhere">
         {copyPayload.length > 0 && <div className="chat-task-result-body-head flex items-center justify-between gap-[var(--space-2)] mb-[var(--space-1)]">
           <span className="chat-task-result-body-label text-text-dim text-2xs font-medium tracking-[var(--tracking-caps)] uppercase">{t("Output")}</span>
           <CopyButton className={CHAT_TASK_RESULT_COPY_CLS} text={copyPayload} label={t("Copy output")} onResult={(ok) => setCopyFailed(!ok)} />
@@ -514,13 +517,13 @@ function NoticeRow({ notice, time, fresh }: { notice: Extract<ConversationPart, 
       <ChevronRight className={`chat-task-result-caret w-[var(--icon-size-sm)] h-[var(--icon-size-sm)] mt-[var(--space-px-3)] flex-none text-text-dim transition-[transform,opacity] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none group-hover/thead:opacity-90 ${open ? "rotate-90 opacity-85" : "opacity-55"}`} aria-hidden="true" />
     </button>
     <AnimatedHeight open={open} animateContent={false}>
-      <div className="chat-task-result-body mt-[var(--space-1)] mb-[var(--space-2)] ml-[calc(var(--space-1)+var(--space-2))] py-[var(--space-1)] pr-[var(--space-2)] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-solid border-border wrap-anywhere">
+      <div className="chat-task-result-body mt-[var(--space-1)] mb-[var(--space-2)] ml-[calc(var(--space-1)+var(--space-2))] py-[var(--space-1)] pr-[var(--space-2)] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-l-border wrap-anywhere">
         {notice.text.length > 0 && <div className="chat-task-result-body-head flex items-center justify-between gap-[var(--space-2)] mb-[var(--space-1)]">
           <span className={`chat-task-result-body-label text-2xs font-medium tracking-[var(--tracking-caps)] uppercase ${isError ? "text-status-blocked" : "text-text-dim"}`}>{t(isError ? "Error" : "Output")}</span>
           <CopyButton className={CHAT_TASK_RESULT_COPY_CLS} text={notice.text} label={t("Copy output")} onResult={(ok) => setCopyFailed(!ok)} />
         </div>}
         {copyFailed && <p className={CHAT_COPY_ERROR_CLS} role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
-        <pre className={`${CHAT_TOOL_IO_CLS} chat-notice-text max-h-none overflow-visible m-0 font-mono text-xs whitespace-pre-wrap wrap-anywhere`}>{linkFilePaths(notice.text, openFile)}</pre>
+        <pre className={`${chatToolIoCls({ unbounded: true })} chat-notice-text`}>{linkFilePaths(notice.text, openFile)}</pre>
       </div>
     </AnimatedHeight>
   </section>;
@@ -555,7 +558,7 @@ function GoalWaitRow({ wait }: { wait: GoalWait }) {
   const sources = goalWaitSources(wait).map(([kind, n]) => goalWaitSource(t, kind, n));
   const what = sources.length === 0 ? t("background work") : new Intl.ListFormat(locale, { type: "conjunction" }).format(sources);
   const time = new Date(wait.due_at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
-  return <p className="chat-goal-wait flex items-center gap-[var(--space-2)] my-[var(--space-4)] text-text-dim text-sm before:content-[''] before:flex-[1_1_var(--space-4)] before:border-t-[length:var(--hairline)] before:border-solid before:border-border after:content-[''] after:flex-[1_1_var(--space-4)] after:border-t-[length:var(--hairline)] after:border-solid after:border-border [&_svg]:w-[var(--icon-size-xs)] [&_svg]:h-[var(--icon-size-xs)] [&_svg]:me-[var(--space-1)] [&_svg]:align-[-1px] [&>span]:flex-[0_1_auto] [&>span]:min-w-0 [&>span]:text-center"><span><Hourglass aria-hidden="true" />{t("Goal waits on {what} · continues around {time}", { what, time })}</span></p>;
+  return <p className="chat-goal-wait flex items-center gap-[var(--space-2)] my-[var(--space-4)] text-text-dim text-sm before:content-[''] before:flex-[1_1_var(--space-4)] before:border-t-[length:var(--hairline)] before:border-t-border after:content-[''] after:flex-[1_1_var(--space-4)] after:border-t-[length:var(--hairline)] after:border-t-border [&_svg]:w-[var(--icon-size-xs)] [&_svg]:h-[var(--icon-size-xs)] [&_svg]:me-[var(--space-1)] [&_svg]:align-[-1px] [&>span]:flex-[0_1_auto] [&>span]:min-w-0 [&>span]:text-center"><span><Hourglass aria-hidden="true" />{t("Goal waits on {what} · continues around {time}", { what, time })}</span></p>;
 }
 
 const TURN_FILES_PREVIEW_LIMIT = 3;
@@ -590,7 +593,7 @@ function TurnFilesSummary({ parts }: { parts: readonly ConversationPart[] }) {
   const showTotalStats = hasAnyStats && (totalAdded > 0 || totalRemoved > 0);
   const fileBtnBase = "chat-turn-file-btn group/fbtn flex items-center gap-[var(--space-2)] w-full min-h-[calc(var(--control-h)-2px)] px-[var(--space-2)] py-[var(--space-1)] border-[length:var(--hairline)] border-solid border-transparent rounded-md bg-transparent text-text font-mono text-xs text-left select-text [-webkit-touch-callout:default] transition-[border-color,background-color,color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:px-[var(--space-3)] [@media(pointer:coarse)]:touch-manipulation";
   return <section className={`chat-turn-files${expanded ? " is-open overflow-hidden border-border rounded-lg bg-panel" : " border-transparent rounded-md bg-transparent"} w-full flex flex-col mt-[var(--space-1)] border-[length:var(--hairline)] border-solid transition-[border-color,background-color] duration-[var(--dur-fast)] ease-out`} aria-label={heading}>
-    <button type="button" className={`chat-turn-files-head flex items-center gap-[var(--space-2)] w-full min-h-[var(--control-h)] [@media(pointer:fine)]:min-h-[28px] [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation border-0 text-text-dim text-xs font-medium text-left cursor-pointer transition-[background-color,color] duration-[var(--dur-fast)] ease-out hover:bg-hover hover:text-text focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[-2px] ${expanded ? "px-[var(--space-3)] py-[var(--space-1)] rounded-none border-b-[length:var(--hairline)] border-solid border-border bg-[color-mix(in_srgb,var(--bg-elevated)_40%,var(--bg-panel))]" : "px-[var(--space-1)] py-0 rounded-md bg-transparent"}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+    <button type="button" className={`chat-turn-files-head flex items-center gap-[var(--space-2)] w-full min-h-[var(--control-h)] [@media(pointer:fine)]:min-h-[28px] [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation border-0 text-text-dim text-xs font-medium text-left cursor-pointer transition-[background-color,color] duration-[var(--dur-fast)] ease-out hover:bg-hover hover:text-text focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[-2px] ${expanded ? "px-[var(--space-3)] py-[var(--space-1)] rounded-none border-b-[length:var(--hairline)] border-b-border bg-[color-mix(in_srgb,var(--bg-elevated)_40%,var(--bg-panel))]" : "px-[var(--space-1)] py-0 rounded-md bg-transparent"}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       <FileDiff className="chat-turn-files-icon flex-none w-[var(--fs-sm)] h-[var(--fs-sm)] text-text-dim" aria-hidden="true" />
       <span className="chat-turn-files-title flex-none text-text-strong font-semibold whitespace-nowrap">{heading}</span>
       {!expanded && <span className="chat-turn-files-preview inline-flex items-center gap-[var(--space-1)] flex-1 min-w-0 overflow-hidden" aria-hidden="true">
@@ -683,14 +686,14 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
   if (ended !== undefined) return <TaskResultsSection tasks={ended.tasks} time={time} fresh={arriving} />;
   const notice = turn.parts.find((part): part is Extract<ConversationPart, { kind: "notice" }> => part.kind === "notice");
   // a stop (Esc): a quiet line where the turn stopped, as Claude Code's own terminal draws it
-  if (notice?.source === "stopped") return <p className="chat-goal-wait chat-stopped flex items-center gap-[var(--space-2)] my-[var(--space-4)] text-text-dim text-sm before:content-[''] before:flex-[1_1_var(--space-4)] before:border-t-[length:var(--hairline)] before:border-solid before:border-border after:content-[''] after:flex-[1_1_var(--space-4)] after:border-t-[length:var(--hairline)] after:border-solid after:border-border [&>span]:flex-[0_1_auto] [&>span]:min-w-0 [&>span]:text-center"><span>{t("Stopped|chat")}{time !== null && <> · {time}</>}</span></p>;
+  if (notice?.source === "stopped") return <p className="chat-goal-wait chat-stopped flex items-center gap-[var(--space-2)] my-[var(--space-4)] text-text-dim text-sm before:content-[''] before:flex-[1_1_var(--space-4)] before:border-t-[length:var(--hairline)] before:border-t-border after:content-[''] after:flex-[1_1_var(--space-4)] after:border-t-[length:var(--hairline)] after:border-t-border [&>span]:flex-[0_1_auto] [&>span]:min-w-0 [&>span]:text-center"><span>{t("Stopped|chat")}{time !== null && <> · {time}</>}</span></p>;
   if (notice !== undefined) return <NoticeRow notice={notice} time={turn.ts === null ? null : <TurnTime ts={turn.ts} focusable={false} />} fresh={arriving} />;
   const shell = turn.parts.find((part): part is Extract<ConversationPart, { kind: "shell" }> => part.kind === "shell");
   if (shell !== undefined) {
     return <article className={`${CHAT_TURN_USER_CLS} chat-shell`} {...metaTap}>
       <p className="chat-shell-command flex items-center gap-[var(--space-2)] max-w-full m-0 text-text-dim [&>svg]:w-[var(--fs-md)] [&>svg]:h-[var(--fs-md)] [&>svg]:flex-none [&>code]:min-w-0 [&>code]:wrap-anywhere [&>code]:text-text-strong [&>code]:text-sm"><SquareTerminal aria-hidden="true" /><code>{shell.command}</code></p>
       {shell.stdout && <pre className={CHAT_TOOL_IO_CLS}>{shell.stdout}</pre>}
-      {shell.stderr && <pre className={`${CHAT_TOOL_IO_CLS} chat-shell-stderr text-status-blocked`}>{shell.stderr}</pre>}
+      {shell.stderr && <pre className={CHAT_SHELL_STDERR_CLS}>{shell.stderr}</pre>}
       <div className={`${CHAT_TURN_META_BASE_CLS}${touchHide}`}>{time}</div>
       {outcome !== null && <OutcomeChip outcome={outcome} actions={outcomeActions} />}
     </article>;
@@ -753,7 +756,7 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
         ? <Markdown key={`answer:${work.at.get(item.part)}`} skills={skills} visualizations streaming={item.part === streaming} seen={seen.current}>{item.part.text}</Markdown>
         : <FailedRequests key={`failed:${work.at.get(item.parts[0]!)}`} at={work.at.get(item.parts[0]!)!} parts={item.parts} followed={work.at.get(item.parts.at(-1)!)! < turn.parts.length - 1} live={live} />))}
     {hasTools && <TurnFilesSummary parts={turn.parts} />}
-    {answerText.length > 0 && <div className={`${CHAT_TURN_META_BASE_CLS}${touchHide} chat-agent-meta gap-[var(--space-2)] [@media(pointer:coarse)]:gap-0 [&_time]:ml-[var(--space-1)]`}>
+    {answerText.length > 0 && <div className={`${CHAT_AGENT_META_BASE_CLS}${touchHide}`}>
       {/* a mouse reads one copy glyph and the words "Plain text"; touch reads the two formats */}
       <CopyButton className={CHAT_AGENT_META_BTN_CLS} text={answerText} label={t("Copy as markdown")} onResult={copied}><span className="chat-meta-fmt [@media(hover:hover)_and_(pointer:fine)_and_(not_(any-pointer:coarse))]:hidden">MD</span></CopyButton>
       <CopyButton className={`${CHAT_AGENT_META_BTN_CLS} chat-meta-plain [@media(hover:hover)_and_(pointer:fine)_and_(not_(any-pointer:coarse))]:text-xs [@media(hover:hover)_and_(pointer:fine)_and_(not_(any-pointer:coarse))]:font-normal [@media(hover:hover)_and_(pointer:fine)_and_(not_(any-pointer:coarse))]:tracking-normal [@media(hover:hover)_and_(pointer:fine)_and_(not_(any-pointer:coarse))]:[&:not(.is-copied)_svg]:hidden`} getText={() => plainText(answerText)} label={t("Copy as plain text")} onResult={copied}><span className="chat-meta-fmt [@media(hover:hover)_and_(pointer:fine)_and_(not_(any-pointer:coarse))]:hidden">TXT</span><span className="chat-meta-word hidden [@media(hover:hover)_and_(pointer:fine)_and_(not_(any-pointer:coarse))]:inline">{t("Plain text")}</span></CopyButton>

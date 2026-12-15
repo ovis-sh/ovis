@@ -477,7 +477,7 @@ function CodeBlock({ language, value, state }: { language: string; value: string
   const lineCount = value.length === 0 ? 0 : value.replace(/\n$/, "").split("\n").length;
   return (
     <div className={`markdown-code${wrapped ? " is-wrapped [&_.hl-code]:whitespace-pre-wrap [&_.hl-code]:wrap-anywhere [&_.hl-code_code]:whitespace-pre-wrap [&_.hl-code_code]:wrap-anywhere" : ""} w-full mb-[var(--space-3)] overflow-hidden border-[length:var(--hairline)] border-solid border-border-strong rounded-xl bg-[color-mix(in_srgb,var(--bg-panel)_60%,var(--bg))] [.chat-bubble_&]:bg-panel text-text [&_.hl-note]:select-none [&_.hl-code]:px-[var(--space-4)] [&_.hl-code]:py-[var(--space-3)] [&_.hl-code]:text-sm [&_.hl-code]:leading-[var(--lh-code)] [.chat-compact-text_&_.hl-code]:text-xs [.chat-compact-text_&_.hl-code]:leading-[var(--lh-base)]`} ref={block} data-state={state}>
-      <div className="markdown-code-header min-h-[calc(var(--control-h)-var(--space-1))] py-[var(--space-1)] pr-[var(--space-2)] pl-[var(--space-3)] flex items-center justify-between gap-[var(--space-2)] border-b-[length:var(--hairline)] border-solid border-border bg-panel text-text-dim font-mono text-2xs select-none motion-reduce:transition-none">
+      <div className="markdown-code-header min-h-[calc(var(--control-h)-var(--space-1))] py-[var(--space-1)] pr-[var(--space-2)] pl-[var(--space-3)] flex items-center justify-between gap-[var(--space-2)] border-b-[length:var(--hairline)] border-b-border bg-panel text-text-dim font-mono text-2xs select-none motion-reduce:transition-none">
         <span className="markdown-code-meta inline-flex items-center gap-[var(--space-2)] min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
           <span>{fenceTitle ?? fenceLang}</span>
           {fenceTitle !== null && parsedLang !== "" && parsedLang !== "text" && <span className="markdown-code-lang text-text-dim opacity-75">{parsedLang}</span>}
@@ -632,7 +632,7 @@ function BlockquoteBlock({ blocks }: { blocks: MarkdownBlock[] }) {
     : alert.kind === "warning" ? t("Warning")
     : t("Caution");
   return (
-    <div role="note" className={`markdown-alert is-${alert.kind} mb-[var(--space-3)] px-[var(--space-3)] py-[var(--space-2)] border-l-2 border-solid rounded-r-md [&>:last-child]:mb-0 ${ALERT_BOX_TONES[alert.kind]}`} data-markdown-alert={alert.kind}>
+    <div role="note" className={`markdown-alert is-${alert.kind} mb-[var(--space-3)] px-[var(--space-3)] py-[var(--space-2)] border-l-2 rounded-r-md [&>:last-child]:mb-0 ${ALERT_BOX_TONES[alert.kind]}`} data-markdown-alert={alert.kind}>
       <p className={`markdown-alert-title flex items-center gap-[6px] m-0 mb-[var(--space-1)] text-xs font-semibold [&_svg]:flex-none [&_svg]:w-[14px] [&_svg]:h-[14px] ${ALERT_TITLE_TONES[alert.kind]}`}><Icon aria-hidden="true" /><span>{label}</span></p>
       {alert.blocks.length > 0 && <Blocks blocks={alert.blocks} />}
     </div>

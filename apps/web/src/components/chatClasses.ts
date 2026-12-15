@@ -28,8 +28,20 @@ export const CHAT_BUBBLE_BODY_CAPPED_CLS =
 export const CHAT_BUBBLE_BODY_FOLDED_CLS =
   "[mask-image:linear-gradient(currentColor_calc(100%-var(--chat-fs-body)*var(--lh-prose)),transparent)]";
 
+const CHAT_TURN_META_SHARED_CLS =
+  "chat-turn-meta min-h-[var(--chip-h)] flex items-center text-text-dim text-meta transition-opacity duration-[var(--dur-fast)] ease-out motion-reduce:transition-none";
+
+const CHAT_TURN_META_REVEAL_CLS =
+  "opacity-0 pointer-events-none group-focus-within/turn:opacity-100 group-focus-within/turn:pointer-events-auto group-hover/turn:opacity-100 group-hover/turn:pointer-events-auto [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:fine)_and_(any-pointer:coarse)]:opacity-100 [@media(pointer:fine)_and_(any-pointer:coarse)]:pointer-events-auto";
+
 export const CHAT_TURN_META_BASE_CLS =
-  "chat-turn-meta min-h-[var(--chip-h)] flex items-center gap-[var(--space-1)] text-text-dim text-meta opacity-0 pointer-events-none transition-opacity duration-[var(--dur-fast)] ease-out motion-reduce:transition-none group-focus-within/turn:opacity-100 group-focus-within/turn:pointer-events-auto group-hover/turn:opacity-100 group-hover/turn:pointer-events-auto [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:fine)_and_(any-pointer:coarse)]:opacity-100 [@media(pointer:fine)_and_(any-pointer:coarse)]:pointer-events-auto";
+  `${CHAT_TURN_META_SHARED_CLS} ${CHAT_TURN_META_REVEAL_CLS} gap-[var(--space-1)]`;
+
+export const CHAT_AGENT_META_BASE_CLS =
+  `${CHAT_TURN_META_SHARED_CLS} ${CHAT_TURN_META_REVEAL_CLS} chat-agent-meta gap-[var(--space-2)] [@media(pointer:coarse)]:gap-0 [&_time]:ml-[var(--space-1)]`;
+
+export const CHAT_TURN_META_WAITING_CLS =
+  `${CHAT_TURN_META_SHARED_CLS} gap-[var(--space-1)] opacity-100 pointer-events-none group-focus-within/turn:pointer-events-auto group-hover/turn:pointer-events-auto [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:fine)_and_(any-pointer:coarse)]:pointer-events-auto [@media(pointer:coarse)]:flex-none`;
 
 /** On coarse pointers, hide a turn's meta visually until the turn is tapped (`data-meta-open`) or focused. */
 export const CHAT_TURN_META_TOUCH_HIDDEN_CLS =
@@ -52,8 +64,21 @@ export const CHAT_AGENT_META_BTN_CLS =
 export const CHAT_OUTCOME_ACTION_CLS =
   "chat-outcome-action min-h-[var(--chip-h)] px-[var(--space-1)] border-0 rounded-sm bg-transparent text-text-strong text-xs cursor-pointer hover:bg-hover [@media(pointer:coarse)]:min-h-[var(--touch-target)]";
 
-export const CHAT_TOOL_IO_CLS =
-  "chat-tool-io w-full max-h-[calc(var(--row-h)*5)] m-0 px-[var(--space-3)] py-[var(--space-2)] overflow-auto border-[length:var(--hairline)] border-solid border-border rounded-md bg-panel text-text font-mono text-xs leading-[var(--lh-base)] whitespace-pre-wrap wrap-anywhere [&_pre]:m-0 [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere [&_p]:m-0 [&_p]:whitespace-pre-wrap [&_p]:wrap-anywhere [&>:not(:first-child):not(.markdown-file)]:mt-[var(--space-2)]";
+const CHAT_TOOL_IO_CORE_CLS =
+  "chat-tool-io w-full m-0 px-[var(--space-3)] font-mono text-xs leading-[var(--lh-base)] whitespace-pre-wrap wrap-anywhere [&_pre]:m-0 [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere [&_p]:m-0 [&_p]:whitespace-pre-wrap [&_p]:wrap-anywhere [&>:not(:first-child):not(.markdown-file)]:mt-[var(--space-2)]";
+
+/** Mutually exclusive layout/surface/tone classes for `.chat-tool-io` so Tailwind utility order never collides. */
+export function chatToolIoCls(opts?: { unbounded?: boolean; integrated?: boolean; error?: boolean }): string {
+  const heightOverflow = opts?.unbounded ? "max-h-none overflow-visible" : "max-h-[calc(var(--row-h)*5)] overflow-auto";
+  const frame = opts?.integrated
+    ? "pt-[var(--space-1)] pb-[var(--space-2)] border-0 rounded-none bg-transparent"
+    : "py-[var(--space-2)] border-[length:var(--hairline)] border-solid border-border rounded-md bg-panel";
+  const tone = opts?.error ? "text-status-blocked" : "text-text";
+  return `${CHAT_TOOL_IO_CORE_CLS} ${heightOverflow} ${frame} ${tone}`;
+}
+
+export const CHAT_TOOL_IO_CLS = chatToolIoCls();
+export const CHAT_SHELL_STDERR_CLS = `${chatToolIoCls({ error: true })} chat-shell-stderr`;
 
 export const CHAT_CMD_COPY_CLS =
   "icon-button chat-cmd-copy flex-none w-[var(--pointer-target)] h-[var(--pointer-target)] rounded-sm text-text-dim [&_svg]:w-[var(--fs-sm)] [&_svg]:h-[var(--fs-sm)] [&.is-copied]:text-status-done";
@@ -71,13 +96,17 @@ export const WORK_ROW_DIFFSTAT_CLS =
   "work-row-diffstat flex-none inline-flex items-center gap-[var(--space-1)] px-[var(--space-1)] rounded-sm bg-[color-mix(in_srgb,var(--bg-elevated)_55%,transparent)] font-mono text-2xs font-medium [font-variant-numeric:var(--font-numeric)] whitespace-nowrap";
 
 export const CHAT_CODE_MORE_CLS =
-  "markdown-code-more w-full min-h-[var(--control-h)] px-[var(--space-3)] border-0 border-t-[length:var(--hairline)] border-solid border-border bg-transparent text-text-dim font-mono text-meta text-left cursor-pointer select-none hover:bg-hover hover:text-text [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation";
+  "markdown-code-more w-full min-h-[var(--control-h)] px-[var(--space-3)] border-0 border-t-[length:var(--hairline)] border-t-border bg-transparent text-text-dim font-mono text-meta text-left cursor-pointer select-none hover:bg-hover hover:text-text [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation";
+
+const CHAT_COMPACT_BASE_CLS = "chat-compact text-text-dim text-sm group/compact";
 
 export const CHAT_COMPACT_CLS =
-  "chat-compact my-[calc(var(--space-4)-(var(--pointer-target)-var(--chip-h))/2)] [@media(pointer:coarse)]:my-[calc(var(--space-4)-(var(--touch-target)-var(--chip-h))/2)] text-text-dim text-sm group/compact";
+  `${CHAT_COMPACT_BASE_CLS} my-[calc(var(--space-4)-(var(--pointer-target)-var(--chip-h))/2)] [@media(pointer:coarse)]:my-[calc(var(--space-4)-(var(--touch-target)-var(--chip-h))/2)]`;
+
+export const CHAT_ABANDONED_CLS = `${CHAT_COMPACT_BASE_CLS} chat-abandoned my-[var(--space-2)]`;
 
 export const CHAT_COMPACT_SUMMARY_CLS =
-  "flex items-center gap-[var(--space-2)] min-h-[var(--pointer-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation cursor-pointer list-none [&::-webkit-details-marker]:hidden before:content-[''] before:flex-1 before:border-t-[length:var(--hairline)] before:border-solid before:border-border after:content-[''] after:flex-1 after:border-t-[length:var(--hairline)] after:border-solid after:border-border [&_.chat-time]:flex-none";
+  "flex items-center gap-[var(--space-2)] min-h-[var(--pointer-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation cursor-pointer list-none [&::-webkit-details-marker]:hidden before:content-[''] before:flex-1 before:border-t-[length:var(--hairline)] before:border-t-border after:content-[''] after:flex-1 after:border-t-[length:var(--hairline)] after:border-t-border [&_.chat-time]:flex-none";
 
 export const CHAT_COMPACT_TEXT_CLS =
   "chat-compact-text mt-[var(--space-2)] p-[var(--space-3)] border-[length:var(--hairline)] border-solid border-border rounded-lg";
@@ -85,11 +114,20 @@ export const CHAT_COMPACT_TEXT_CLS =
 export const CHAT_FRESH_FADE_CLS =
   "data-[fresh=true]:transition-opacity data-[fresh=true]:duration-[var(--dur-base)] data-[fresh=true]:ease-out data-[fresh=true]:starting:opacity-0 data-[fresh=true]:motion-reduce:transition-none";
 
+const WORK_HEAD_COMMON_CLS =
+  "group/head flex items-center gap-[var(--space-2)] w-full min-h-[var(--control-h)] [@media(pointer:fine)]:min-h-[28px] [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation px-[var(--space-1)] border-0 rounded-md bg-transparent text-text-dim text-left transition-[background-color,color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none";
+
 export const WORK_BLOCK_HEAD_CLS =
-  "work-block-head group/head flex items-center gap-[var(--space-2)] w-full min-h-[var(--control-h)] [@media(pointer:fine)]:min-h-[28px] [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation px-[var(--space-1)] border-0 rounded-md bg-transparent text-text-dim text-sm text-left cursor-pointer transition-[background-color,color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none hover:[--work-shimmer-surface:var(--bg-hover)] hover:bg-hover hover:text-text";
+  `work-block-head ${WORK_HEAD_COMMON_CLS} text-sm cursor-pointer hover:[--work-shimmer-surface:var(--bg-hover)] hover:bg-hover hover:text-text`;
+
+export const WORK_PENDING_HEAD_CLS =
+  `work-block-head ${WORK_HEAD_COMMON_CLS} text-sm cursor-default [--work-shimmer-surface:var(--surface-card)]`;
 
 export const WORK_ROW_HEAD_CLS =
-  "work-row-head group/head flex items-center gap-[var(--space-2)] w-full min-h-[var(--control-h)] [@media(pointer:fine)]:min-h-[28px] [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation px-[var(--space-1)] border-0 rounded-md bg-transparent text-text-dim font-mono text-xs text-left cursor-pointer transition-[background-color,color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none hover:[--work-shimmer-surface:var(--bg-hover)] hover:bg-hover hover:text-text aria-expanded:bg-[color-mix(in_srgb,var(--bg-elevated)_55%,transparent)] aria-expanded:text-text";
+  `work-row-head ${WORK_HEAD_COMMON_CLS} font-mono text-xs cursor-pointer hover:[--work-shimmer-surface:var(--bg-hover)] hover:bg-hover hover:text-text aria-expanded:bg-[color-mix(in_srgb,var(--bg-elevated)_55%,transparent)] aria-expanded:text-text`;
 
-export const WORK_ROW_CARET_CLS =
-  "work-row-caret flex-none inline-flex items-center justify-center w-[var(--fs-sm)] h-[var(--fs-sm)] text-text-dim opacity-50 transition-opacity duration-[var(--dur-fast)] ease-out motion-reduce:transition-none group-aria-expanded/head:opacity-85 group-hover/head:opacity-90 [&_svg]:w-full [&_svg]:h-full";
+const WORK_CARET_COMMON_CLS =
+  "work-row-caret flex-none inline-flex items-center justify-center w-[var(--fs-sm)] h-[var(--fs-sm)] text-text-dim transition-opacity duration-[var(--dur-fast)] ease-out motion-reduce:transition-none group-aria-expanded/head:opacity-85 group-hover/head:opacity-90 [&_svg]:w-full [&_svg]:h-full";
+
+export const WORK_BLOCK_CARET_CLS = `${WORK_CARET_COMMON_CLS} opacity-50`;
+export const WORK_ROW_CARET_CLS = `${WORK_CARET_COMMON_CLS} ml-auto opacity-35`;

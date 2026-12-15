@@ -45,7 +45,10 @@ import {
   CHAT_CMD_PROMPT_CLS,
   CHAT_CODE_MORE_CLS,
   CHAT_TOOL_IO_CLS,
+  chatToolIoCls,
+  WORK_BLOCK_CARET_CLS,
   WORK_BLOCK_HEAD_CLS,
+  WORK_PENDING_HEAD_CLS,
   WORK_ROW_CARET_CLS,
   WORK_ROW_DIFFSTAT_CLS,
   WORK_ROW_HEAD_CLS,
@@ -108,7 +111,7 @@ const DIFF_HEAD_CLS = "chat-diff-head py-[2px] bg-[color-mix(in_srgb,var(--bg-el
 const DIFF_LINE_CLS = "chat-diff-line block px-[var(--space-3)] min-w-max";
 const DIFF_PRE_CLS = "chat-diff block m-0 py-[var(--space-1)] font-mono text-xs leading-[var(--lh-code)] whitespace-pre overflow-x-auto max-h-[calc(var(--row-h)*6)] overflow-y-auto";
 const DIFF_CARD_CLS = "chat-diff-card w-full overflow-hidden border-[length:var(--hairline)] border-solid border-border-strong rounded-lg bg-bg";
-const DIFF_CARD_HEAD_CLS = "chat-diff-card-head flex items-center justify-between gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-2)] border-b-[length:var(--hairline)] border-solid border-border bg-panel";
+const DIFF_CARD_HEAD_CLS = "chat-diff-card-head flex items-center justify-between gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-2)] border-b-[length:var(--hairline)] border-b-border bg-panel";
 
 function ompEditLineClass(line: string): string | undefined {
   if (line.startsWith("+-") || line.startsWith("-") || /^(CUT|REM)\b/.test(line)) return DIFF_DEL_CLS;
@@ -263,7 +266,7 @@ function ToolInputView({ part, integrated = false }: { part: ToolPartType; integ
       <pre className={CHAT_CMD_LINE_CLS}>{linkFilePaths(command, open)}</pre>
       <CommandCopyButton command={command} />
     </div>
-    {commandMeta !== undefined && <p className="chat-cmd-meta m-0 px-[var(--space-3)] py-[var(--space-1)] border-t-[length:var(--hairline)] border-solid border-border text-text-dim text-2xs">{commandMeta}</p>}
+    {commandMeta !== undefined && <p className="chat-cmd-meta m-0 px-[var(--space-3)] py-[var(--space-1)] border-t-[length:var(--hairline)] border-t-border text-text-dim text-2xs">{commandMeta}</p>}
   </div>;
   const oldString = str("old_string") ?? (str("Replacement") !== undefined ? str("Target") : undefined);
   const newString = str("new_string") ?? (str("Target") !== undefined ? str("Replacement") : undefined);
@@ -552,7 +555,7 @@ function ToolOutputText({ stateKey, output, whole, integrated = false }: { state
   }, [expanded]);
   return <>
     {/* the head of a folded output links its paths as the whole text finds them: a path the fold cuts stays text */}
-    <pre ref={box} tabIndex={-1} className={`${CHAT_TOOL_IO_CLS} chat-tool-result${whole ? " is-whole" : ""} max-h-none overflow-visible${integrated ? " border-0 rounded-none bg-transparent pt-[var(--space-1)]" : ""}`}>{linkFilePaths(output, openFile, folded ? fold.head.length : output.length)}{folded && tail.findable && <span ref={tail.ref} className="chat-tool-result-tail block">{output.slice(fold.head.length)}</span>}</pre>
+    <pre ref={box} tabIndex={-1} className={`${chatToolIoCls({ unbounded: true, integrated })} chat-tool-result${whole ? " is-whole" : ""}`}>{linkFilePaths(output, openFile, folded ? fold.head.length : output.length)}{folded && tail.findable && <span ref={tail.ref} className="chat-tool-result-tail block">{output.slice(fold.head.length)}</span>}</pre>
     {fold !== null && <button ref={more} type="button" className={`${CHAT_CODE_MORE_CLS} chat-tool-result-more`} aria-expanded={expanded}
       onClick={(event) => { folding.current = expanded; revealing.current = !expanded && event.detail === 0; setExpanded(!expanded); }}>
       {expanded ? t("Show less") : fold.lines !== null ? t("Show all {n} lines", { n: fold.lines }) : t("Show all {size} characters", { size: formatTokens(output.length) })}
@@ -604,7 +607,6 @@ function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: Tool
   const iconTone = part.error ? "text-status-blocked" : running ? "text-status-working" : (TOOL_ICON_TONES[iconKind] ?? "text-text-dim");
   const nameTone = part.error ? "text-status-blocked" : verb !== null ? "text-text-dim" : "text-text";
   const failedCls = "work-row-failed flex-none px-[var(--space-1)] rounded-sm bg-status-blocked-tint text-status-blocked font-ui text-2xs font-semibold whitespace-nowrap";
-  const rowCaretCls = `${WORK_ROW_CARET_CLS} ml-auto opacity-35`;
   return <div className={`work-row${part.error ? " is-error" : ""}${running ? " is-running" : ""} relative flex flex-col`}>
     <div className="work-row-line flex items-center gap-[var(--space-2)]">
       <button type="button" className={`${WORK_ROW_HEAD_CLS} flex-1 min-w-0`} aria-expanded={open} title={renamed ? (summary.length > 0 ? `${part.name} · ${summary}` : part.name) : undefined} onClick={() => setOpen(!open)} {...focus}>
@@ -617,12 +619,12 @@ function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: Tool
         {/* after a verb, or the agent's own sentence, the word follows it: "Ran pnpm test failed", not "Ran failed pnpm test" */}
         {part.error && (narration || verb !== null) && <>{" "}<span className={failedCls}>{t("failed")}</span></>}
         {stateWord !== null && <>{" "}<span className={state === "error" ? failedCls : `work-row-state is-${state} flex-none px-[var(--space-1)] rounded-sm shadow-[inset_0_0_0_var(--hairline)_var(--border)] text-text-dim font-ui text-2xs font-semibold whitespace-nowrap`}>{stateWord}</span></>}
-        <span className={rowCaretCls} aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
+        <span className={WORK_ROW_CARET_CLS} aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
       </button>
       {/* opened, the row shows its pictures larger in its detail */}
       {!open && <LineImages paneId={paneId} images={images} />}
     </div>
-    {open && <div className={`work-row-detail${unifiedCmd ? " is-cmd-shell" : ""} flex flex-col gap-[var(--space-2)] mt-[var(--space-1)] mb-[var(--space-2)] ml-[var(--space-3)] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-solid border-border`}>{(verb !== null || name !== part.name) && <p className="work-row-tool m-0 text-text-dim font-mono text-xs wrap-anywhere">{part.name}</p>}{unifiedCmd ? <div className={`chat-cmd-shell${part.error ? " is-error border-[color-mix(in_srgb,var(--status-blocked)_55%,var(--border))]" : " border-border-strong"} w-full overflow-hidden border-[length:var(--hairline)] border-solid rounded-lg bg-bg`}><ToolInputView part={part} integrated /><ToolImages paneId={paneId} part={part} />{hasOutput && <section className={`${TOOL_OUTPUT_SECTION_CLS} is-integrated border-t-[length:var(--hairline)] border-solid border-border`}><div className={`${TOOL_OUTPUT_HEAD_CLS} pt-[var(--space-1)] pr-[var(--space-2)] pb-0 pl-[var(--space-3)]`}><h4>{t(part.error ? "Error" : "Output")}</h4>{output.length > 0 && <OutputCopyButton text={output} />}</div>{output.length > 0 && <ToolOutputText key={whole.text !== null ? `whole:${part.output_ref ?? ""}` : "preview"} stateKey={`${stateKey}:${whole.text !== null ? `whole:${part.output_ref ?? ""}` : "output"}`} output={output} whole={whole.text !== null} integrated />}{canLoad && <button type="button" className="btn btn-ghost chat-tool-more mt-[var(--space-1)] text-xs" disabled={whole.state === "loading"} onClick={whole.load}>{t(whole.state === "loading" ? "Loading the whole output…" : whole.state === "failed" ? "Couldn't load the whole output — retry" : "Show the whole output ({size} characters)", { size: formatTokens(part.output_size ?? 0) })}</button>}</section>}</div> : <>{attempt ? <RawToolInput part={part} /> : <ToolInputView part={part} />}<ToolImages paneId={paneId} part={part} />{hasOutput && <section className={TOOL_OUTPUT_SECTION_CLS}><div className={TOOL_OUTPUT_HEAD_CLS}><h4>{t(part.error ? "Error" : "Output")}</h4>{output.length > 0 && <OutputCopyButton text={output} />}</div>{/* each whole output folds on its own, whatever the preview or an earlier one was: another element, another key */}
+    {open && <div className={`work-row-detail${unifiedCmd ? " is-cmd-shell" : ""} flex flex-col gap-[var(--space-2)] mt-[var(--space-1)] mb-[var(--space-2)] ml-[var(--space-3)] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-l-border`}>{(verb !== null || name !== part.name) && <p className="work-row-tool m-0 text-text-dim font-mono text-xs wrap-anywhere">{part.name}</p>}{unifiedCmd ? <div className={`chat-cmd-shell${part.error ? " is-error border-[color-mix(in_srgb,var(--status-blocked)_55%,var(--border))]" : " border-border-strong"} w-full overflow-hidden border-[length:var(--hairline)] border-solid rounded-lg bg-bg`}><ToolInputView part={part} integrated /><ToolImages paneId={paneId} part={part} />{hasOutput && <section className={`${TOOL_OUTPUT_SECTION_CLS} is-integrated border-t-[length:var(--hairline)] border-t-border`}><div className={`${TOOL_OUTPUT_HEAD_CLS} pt-[var(--space-1)] pr-[var(--space-2)] pb-0 pl-[var(--space-3)]`}><h4>{t(part.error ? "Error" : "Output")}</h4>{output.length > 0 && <OutputCopyButton text={output} />}</div>{output.length > 0 && <ToolOutputText key={whole.text !== null ? `whole:${part.output_ref ?? ""}` : "preview"} stateKey={`${stateKey}:${whole.text !== null ? `whole:${part.output_ref ?? ""}` : "output"}`} output={output} whole={whole.text !== null} integrated />}{canLoad && <button type="button" className="btn btn-ghost chat-tool-more mt-[var(--space-1)] text-xs" disabled={whole.state === "loading"} onClick={whole.load}>{t(whole.state === "loading" ? "Loading the whole output…" : whole.state === "failed" ? "Couldn't load the whole output — retry" : "Show the whole output ({size} characters)", { size: formatTokens(part.output_size ?? 0) })}</button>}</section>}</div> : <>{attempt ? <RawToolInput part={part} /> : <ToolInputView part={part} />}<ToolImages paneId={paneId} part={part} />{hasOutput && <section className={TOOL_OUTPUT_SECTION_CLS}><div className={TOOL_OUTPUT_HEAD_CLS}><h4>{t(part.error ? "Error" : "Output")}</h4>{output.length > 0 && <OutputCopyButton text={output} />}</div>{/* each whole output folds on its own, whatever the preview or an earlier one was: another element, another key */}
       {output.length > 0 && <ToolOutputText key={whole.text !== null ? `whole:${part.output_ref ?? ""}` : "preview"} stateKey={`${stateKey}:${whole.text !== null ? `whole:${part.output_ref ?? ""}` : "output"}`} output={output} whole={whole.text !== null} />}
       {canLoad && <button type="button" className="btn btn-ghost chat-tool-more mt-[var(--space-1)] text-xs" disabled={whole.state === "loading"} onClick={whole.load}>
         {t(whole.state === "loading" ? "Loading the whole output…" : whole.state === "failed" ? "Couldn't load the whole output — retry" : "Show the whole output ({size} characters)", { size: formatTokens(part.output_size ?? 0) })}
@@ -656,9 +658,9 @@ function TodoGroupRow({ paneId, group, stateKeyOf }: { paneId: string; group: To
       {/* the counts beside it are never the part a narrow row cuts */}
       {group.pending > 0 && <>{" "}<span className="work-row-state is-pending flex-none px-[var(--space-1)] rounded-sm shadow-[inset_0_0_0_var(--hairline)_var(--border)] text-text-dim font-ui text-2xs font-semibold whitespace-nowrap">{t("{n} pending", { n: group.pending })}</span></>}
       {group.failed > 0 && <>{" "}<span className="work-row-failed flex-none px-[var(--space-1)] rounded-sm bg-status-blocked-tint text-status-blocked font-ui text-2xs font-semibold whitespace-nowrap">{t("{n} failed", { n: group.failed })}</span></>}
-      <span className={`${WORK_ROW_CARET_CLS} ml-auto opacity-35`} aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
+      <span className={WORK_ROW_CARET_CLS} aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
     </button>
-    {open && <div className="work-row-detail work-todo-detail flex flex-col gap-[var(--space-2)] mt-[var(--space-1)] mb-[var(--space-2)] ml-[var(--space-3)] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-solid border-border">
+    {open && <div className="work-row-detail work-todo-detail flex flex-col gap-[var(--space-2)] mt-[var(--space-1)] mb-[var(--space-2)] ml-[var(--space-3)] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-l-border">
       <p className="work-todo-caption m-0 text-text-dim text-xs wrap-anywhere">{caption}</p>
       {items !== null && (items.length > 0 ? <TodoList items={items} compact /> : <p className="work-todo-caption m-0 text-text-dim text-xs wrap-anywhere">{t("The list is empty.")}</p>)}
       <section className="work-todo-attempts flex flex-col [&>h4]:m-0 [&>h4]:mb-[var(--space-1)] [&>h4]:text-text-dim [&>h4]:text-meta [&>h4]:font-semibold [&>h4]:uppercase [&>h4]:tracking-[var(--tracking-caps)]" aria-label={t("Every update, in order")}>
@@ -676,7 +678,7 @@ function ThinkingRow({ text, stateKey, defaultOpen }: { text: string; stateKey: 
   return <div className="work-row work-row-thinking relative flex flex-col"><button type="button" className={WORK_ROW_HEAD_CLS} aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className="work-row-icon is-thinking flex-none inline-flex items-center justify-center w-[16px] h-[16px] [&_svg]:w-[14px] [&_svg]:h-[14px] text-text-dim" aria-hidden="true"><Brain /></span>
       <span className="work-row-name flex-none italic text-text-dim font-medium">{t("thinking")}</span>
-      <span className={`${WORK_ROW_CARET_CLS} ml-auto opacity-35`} aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
+      <span className={WORK_ROW_CARET_CLS} aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
     </button>
     {open && <div className="work-row-detail work-thinking-text flex flex-col gap-[var(--space-2)] mt-[var(--space-1)] mb-[var(--space-2)] ml-[var(--space-3)] px-[var(--space-3)] py-[var(--space-2)] border-[length:var(--hairline)] border-solid border-border rounded-md bg-[color-mix(in_srgb,var(--bg-panel)_65%,transparent)] text-text-dim text-sm italic leading-[var(--lh-base)] whitespace-pre-wrap wrap-anywhere">{text}</div>}
   </div>;
@@ -685,7 +687,7 @@ function ThinkingRow({ text, stateKey, defaultOpen }: { text: string; stateKey: 
 export function PendingWorkHead({ title, className = "", reserved = false, startedAt = null }: { title: string; className?: string; reserved?: boolean; startedAt?: string | null }) {
   const visibleRef = useVisibleAnimation(!reserved);
   return <div ref={visibleRef} className={`work-block is-live is-pending w-full flex flex-col ${className}`} role="status" aria-hidden={reserved || undefined}>
-    <div className={`${WORK_BLOCK_HEAD_CLS} [--work-shimmer-surface:var(--surface-card)] hover:[--work-shimmer-surface:var(--surface-card)] hover:bg-transparent cursor-default`}><span className={WORK_ROW_CARET_CLS} aria-hidden="true" /><span className="work-block-title flex-[0_1_auto] inline-flex items-center gap-[var(--space-2)] text-text font-medium [font-variant-numeric:var(--font-numeric)] whitespace-nowrap"><WorkingMark prefix="work-block" /><span className="work-block-title-text">{title}</span></span>
+    <div className={WORK_PENDING_HEAD_CLS}><span className={WORK_BLOCK_CARET_CLS} aria-hidden="true" /><span className="work-block-title flex-[0_1_auto] inline-flex items-center gap-[var(--space-2)] text-text font-medium [font-variant-numeric:var(--font-numeric)] whitespace-nowrap"><WorkingMark prefix="work-block" /><span className="work-block-title-text">{title}</span></span>
       {!reserved && <ElapsedBadge startTs={startedAt} />}
     </div>
   </div>;
@@ -748,7 +750,7 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
   return <section ref={visibleRef} className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"} w-full flex flex-col`}>
     <div className="work-block-line flex items-center gap-[var(--space-2)]">
       <button type="button" className={`${WORK_BLOCK_HEAD_CLS} flex-1 min-w-0`} aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className={WORK_ROW_CARET_CLS} aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
+        <span className={WORK_BLOCK_CARET_CLS} aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
         <span className={blockTitleCls}>{live && !waiting && <WorkingMark prefix="work-block" />}<span className="work-block-title-text">{title}</span></span>
         {hasActiveStep && <span className="work-block-active-step inline-flex items-center gap-[5px] flex-[0_1_auto] min-w-0 overflow-hidden text-text font-mono text-xs whitespace-nowrap">
           <span className="work-block-sep flex-none text-text-dim font-ui" aria-hidden="true">·</span>
@@ -765,7 +767,7 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
     {!open && <LineImages paneId={paneId} images={images} strip />}
     {/* the rows open and fold at the block's measured height; folded and settled, they are not drawn */}
     <AnimatedHeight open={open} animateContent={false}>
-      <div className="work-block-rows relative flex flex-col gap-[1px] mt-[var(--space-1)] ml-[10px] py-[2px] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-solid border-[color-mix(in_srgb,var(--border)_75%,transparent)]" onFocus={keepOpen} onPointerDown={keepOpen}>{visible.map((part) =>
+      <div className="work-block-rows relative flex flex-col gap-[1px] mt-[var(--space-1)] ml-[10px] py-[2px] pl-[var(--space-3)] border-l-[length:var(--hairline)] border-l-[color-mix(in_srgb,var(--border)_75%,transparent)]" onFocus={keepOpen} onPointerDown={keepOpen}>{visible.map((part) =>
         part.kind === "thinking" ? <ThinkingRow key={`thinking:${at.get(part)}`} stateKey={`thinking:${at.get(part)}`} text={part.text} defaultOpen={expandThinking} />
           : part.kind === "text" ? <div key={`text:${at.get(part)}`} className={`work-narration pt-[var(--space-1)] pb-[var(--space-2)] ${live ? "text-text" : "text-text-dim"}`}><Markdown>{part.text}</Markdown></div>
             : part.kind === "tool" ? groups.has(part) ? <TodoGroupRow key={groups.get(part)!.id} paneId={paneId} group={groups.get(part)!} stateKeyOf={toolKey} />

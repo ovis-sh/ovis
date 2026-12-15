@@ -71,7 +71,7 @@ import { replyCommentsKey } from "../lib/replyComments.ts";
 import { ReplyCommentAction } from "./ReplyComments.tsx";
 import { ConversationSearch, type RevealResult } from "./ConversationSearch.tsx";
 import { WorkingMark } from "./WorkingSpark.tsx";
-import { CHAT_COMPACT_CLS, CHAT_COMPACT_SUMMARY_CLS, CHAT_COMPACT_TEXT_CLS, CHAT_OUTCOME_ACTION_CLS } from "./chatClasses.ts";
+import { CHAT_ABANDONED_CLS, CHAT_COMPACT_SUMMARY_CLS, CHAT_COMPACT_TEXT_CLS, CHAT_OUTCOME_ACTION_CLS } from "./chatClasses.ts";
 
 import { type ChatState, type ChatRow, type TranscriptRow, EMPTY_STATE, EMPTY_LIVE_TURN } from "./chatViewState.ts";
 import { createLiveChatTail, ChatTranscriptRow } from "./ChatTranscriptRow.tsx";
@@ -851,7 +851,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           its leaf without writing anything, so nothing here could say they were ever there. First
           in the transcript, because paging back would otherwise drop them under their own heading */}
       {state.source === "conversation" && abandoned !== null && abandoned.count > 0 && (
-        <details className={`${CHAT_COMPACT_CLS} chat-abandoned my-[var(--space-2)]`}>
+        <details className={CHAT_ABANDONED_CLS}>
           <summary className={`${CHAT_COMPACT_SUMMARY_CLS} italic`}>{t(abandoned.branches > 1
             ? abandoned.count === 1 ? "{n} earlier turn on {b} branches you navigated away from" : "{n} earlier turns on {b} branches you navigated away from"
             : abandoned.count === 1 ? "{n} earlier turn on a branch you navigated away from" : "{n} earlier turns on a branch you navigated away from",
@@ -867,7 +867,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           {t(olderState === "loading" ? "Loading earlier messages…" : olderState === "failed" ? "Couldn't load earlier messages — retry" : "Earlier messages")}
         </button>
       )}
-      {state.source === "conversation" && olderCursor === null && older.length > 0 && <p className="chat-endcap self-center m-0 text-text-dim text-xs w-full flex items-center gap-[var(--space-2)] before:content-[''] before:flex-1 before:border-t-[length:var(--hairline)] before:border-solid before:border-border after:content-[''] after:flex-1 after:border-t-[length:var(--hairline)] after:border-solid after:border-border">{t("beginning of conversation")}</p>}
+      {state.source === "conversation" && olderCursor === null && older.length > 0 && <p className="chat-endcap self-center m-0 text-text-dim text-xs w-full flex items-center gap-[var(--space-2)] before:content-[''] before:flex-1 before:border-t-[length:var(--hairline)] before:border-t-border after:content-[''] after:flex-1 after:border-t-[length:var(--hairline)] after:border-t-border">{t("beginning of conversation")}</p>}
   </>, [state.source, abandoned, olderCursor, olderState, stale, loadOlder, older.length, t]);
   // the chat's one wait is a live region in the footer from the view's first render, clipped while
   // empty (never display: none); its words land a frame after it (lib/useAnnouncedText.ts).
@@ -921,7 +921,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         {t("Showing the last session OpenCode reported in this pane. OpenCode may show another one now.")}
         {openTerminal && <> <button type="button" className={CHAT_OUTCOME_ACTION_CLS} onClick={openTerminal}>{t("Open Terminal to confirm")}</button></>}
       </p>}
-      {ended && <p className="chat-endcap self-center m-0 text-text-dim text-xs w-full flex items-center gap-[var(--space-2)] before:content-[''] before:flex-1 before:border-t-[length:var(--hairline)] before:border-solid before:border-border after:content-[''] after:flex-1 after:border-t-[length:var(--hairline)] after:border-solid after:border-border">{t("terminal ended")}</p>}
+      {ended && <p className="chat-endcap self-center m-0 text-text-dim text-xs w-full flex items-center gap-[var(--space-2)] before:content-[''] before:flex-1 before:border-t-[length:var(--hairline)] before:border-t-border after:content-[''] after:flex-1 after:border-t-[length:var(--hairline)] after:border-t-border">{t("terminal ended")}</p>}
   </>, [waitWords, sentWaiting, state.source, state.unavailable, waitKey, agent, workStatus, openTerminal, error,
     waiting, errorStatus, retryRead, loaded, stale, showActivity, activity, workBlockLive, activityClass,
     activityReserved, answerOnlyLive, showBackgroundWait, empty, prompt, greeted, blank,
