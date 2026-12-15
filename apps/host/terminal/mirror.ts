@@ -49,6 +49,8 @@ export interface MirrorReadHandle<T> {
   cancel(): void;
   /** Cancels only if still queued (not yet started). Returns true when cancelled before running. */
   cancelQueued(): boolean;
+  /** Promotes a still-queued (not yet started) entry to urgent priority. Returns true if still queued. */
+  promote(): boolean;
 }
 
 interface SchedulerEntry {
@@ -132,9 +134,23 @@ export class MirrorReadScheduler {
       return true;
     };
 
+    const promote = (): boolean => {
+      if (entry.started || entry.cancelled) return false;
+      if (!entry.urgent) {
+        const index = this.normalQueue.indexOf(entry);
+        if (index !== -1) {
+          this.normalQueue.splice(index, 1);
+          entry.urgent = true;
+          this.urgentQueue.push(entry);
+        }
+      }
+      return true;
+    };
+
     return {
       promise,
       cancelQueued,
+      promote,
       cancel: () => {
         if (cancelQueued()) return;
         entry.cancelled = true;
@@ -422,9 +438,16 @@ export class MirrorSession {
       }
       if (outcome.value.skipped) {
         this.reading = false;
-        if (outcome.value.unwatched) {
+        if (outcome.value.unwatched && this.options.hasViewers && !this.options.hasViewers()) {
           this.paused = true;
           this.clearTimer();
+          return;
+        }
+        if (!this.closed && !this.suspended && !this.paused && (!this.options.hasViewers || this.options.hasViewers())) {
+          this.poked = false;
+          this.urgentNext = true;
+          this.delay = active;
+          this.scheduleTick(0);
         }
         return;
       }
@@ -504,7 +527,10 @@ export class MirrorSession {
   poke(): void {
     if (this.closed || this.suspended || this.paused) return;
     this.urgentNext = true;
-    if (this.reading) { this.poked = true; return; }
+    if (this.reading) {
+      if (!this.pendingRead?.promote()) this.poked = true;
+      return;
+    }
     if (this.echoing) return;
     this.echoing = true;
     this.delay = this.options.activeMs ?? MIRROR_ACTIVE_MS;
