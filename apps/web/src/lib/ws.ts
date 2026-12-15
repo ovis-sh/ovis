@@ -3,6 +3,7 @@ import { receiptResumeId } from "./receiptResume.ts";
 import { ACCOUNT_OPENS_ALL_CAPABILITY } from "../../../../packages/protocol/account-devices-api.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
 import { TERMINAL_ZSTD } from "../../../../packages/protocol/terminal-zstd.ts";
+import type { QueueAgent } from "../../../../packages/protocol/submit.ts";
 import type { WriteStamp } from "../../../../packages/protocol/input-ledger.ts";
 import type { LeaseClientFrame } from "../../../../packages/protocol/typing-lease.ts";
 import { reaches, type VouchedFeature } from "../../../../packages/protocol/hop-marks.ts";
@@ -23,7 +24,7 @@ export interface SubmitSelection {
   expectedTarget: string | undefined;
   current: () => boolean;
 }
-export type SubmitDelivery = "immediate" | "queue" | "hold";
+export type SubmitDelivery = "immediate" | "queue" | "hold" | { queueAgent: QueueAgent };
 export type SubmitResult = { ok: true; pending?: PendingMessage; unconfirmed?: true; replayed?: true; typedNow?: true; sendingAt?: string } | { ok: false; code: string; message: string; draft?: string; box?: string };
 
 /**
@@ -191,6 +192,11 @@ export class HerdrSocket {
     return `${this.conn.connectionEpoch}:${this.conn.roleChanges}:${this.conn.leaseChanges.get(paneId) ?? 0}`;
   }
 
+  /** Identifies the current readiness and link stretch for `paneId`; advances on attach, readiness, role, connection, or link cycles. */
+  inputStretch(paneId: string): string {
+    return `${this.inputLease(paneId)}:${this.conn.linkChanges}`;
+  }
+
   private changeLease(paneId: string): void {
     this.conn.leaseChanges.set(paneId, (this.conn.leaseChanges.get(paneId) ?? 0) + 1);
   }
@@ -349,6 +355,7 @@ export class HerdrSocket {
     this.conn.socket = null;
     this.clearConnectTimer();
     this.clearLiveness();
+    if (this.conn.linkUpAt !== null) this.conn.linkChanges += 1;
     this.conn.linkUpAt = null;
     this.conn.answeredOffline = false;
     wsInput.loseUnconfirmed(this.conn);
@@ -447,6 +454,7 @@ export class HerdrSocket {
     if (this.conn.lossNoted || typeof navigator === "undefined" || navigator.onLine !== false || deviceLocal(this.url)) return;
     this.conn.lossNoted = true;
     this.conn.linkUpAt = null;
+    this.conn.linkChanges += 1;
     const socket = this.conn.socket;
     if (this.conn.probeTimer !== null && socket !== null) {
       window.clearTimeout(this.conn.probeTimer);
@@ -468,6 +476,7 @@ export class HerdrSocket {
     }
     this.conn.linkUpAt = ++keyClock;
     this.conn.lossNoted = false;
+    this.conn.linkChanges += 1;
   }
 
   private async probeSettled(socket: OvisChannel): Promise<boolean> {
@@ -1031,6 +1040,15 @@ export class HerdrSocket {
 
   /** `typedAt`: when the keys were captured (markTyped), for keys that waited; see takesKey */
   sendKeys(paneId: string, keys: string[], typedAt?: number): boolean { return wsInput.sendKeys(this.conn, this.ports, paneId, keys, typedAt); }
+
+  /** Local-only diagnostic breadcrumb for user input held while a pane resumes or awaits input-ready. */
+  recordResumeHold(
+    kind: "resume_held" | "resume_released",
+    detail: { elapsed_ms?: number; pending?: number; result?: "ok" | "refused" } = {},
+    incident = false,
+  ): void {
+    this.trace.record(kind, detail, incident);
+  }
 
   /** inputs this page sent to a pane over any path (keys, lines, composer sends, secrets): typing drawn ahead of its echo
    *  (terminalInput/predict.ts) stops once one it did not type left */
