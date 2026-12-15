@@ -1,2 +1,4 @@
 ### Fixed
-- Account-move retries now cap `Retry-After` waits (both integer seconds and HTTP dates) at 60 seconds (`SERVICE_RETRY_MAX_MS`), preventing 32-bit timer overflow and multi-hour stalls when the account service or a proxy answers 429/503 with a large delay.
+- When you move a PC to another account, Ovis now limits the delay requested by the account
+  service to 60 seconds. A large `Retry-After` value could stall the move for hours or cause
+  immediate retries. (by @lostxiaoq)
