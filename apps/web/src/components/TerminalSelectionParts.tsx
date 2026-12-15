@@ -36,22 +36,26 @@ export function TerminalSelectionRow({ paneId, machineId, title, selectionQuote,
     if (!node || !surface || !touchHandles) return;
     const { start, end } = touchHandles;
     const line = surface.parentElement?.querySelector(".terminal-input");
+    const banners = surface.parentElement?.querySelector(".terminal-banners");
     const place = () => {
       const bounds = surface.getBoundingClientRect();
+      const notice = banners?.getBoundingClientRect();
+      const top = notice?.height ? Math.max(0, notice.bottom - bounds.top + 8) : 0;
       const bottom = Math.min(bounds.bottom, line?.getBoundingClientRect().top ?? bounds.bottom) - bounds.top;
       const x = (start.x + end.x - node.offsetWidth) / 2;
       const above = start.y - start.height - node.offsetHeight - 8;
       const below = end.y + (surface.querySelector<HTMLElement>(".terminal-selection-handle")?.offsetHeight ?? 0);
       const limit = bottom - node.offsetHeight;
-      const y = above >= 0 ? above : below <= limit ? below : (start.y + end.y - node.offsetHeight) / 2;
+      const y = above >= top ? above : below <= limit ? below : (start.y + end.y - node.offsetHeight) / 2;
       node.style.left = `${Math.max(0, Math.min(bounds.width - node.offsetWidth, x))}px`;
-      node.style.top = `${Math.max(0, Math.min(limit, y))}px`;
+      node.style.top = `${Math.max(0, Math.min(limit, Math.max(top, y)))}px`;
     };
     place();
     const observer = new ResizeObserver(place);
     observer.observe(surface);
     observer.observe(node);
     if (line) observer.observe(line);
+    if (banners) observer.observe(banners);
     return () => observer.disconnect();
   }, [touchHandles]);
   return (

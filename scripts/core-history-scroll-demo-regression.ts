@@ -453,8 +453,8 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       assert.ok(row);
       const point = { x: row.x + 25, y: row.y + row.height / 2 };
       const cdp = await context.newCDPSession(page);
-      const holdWord = async () => {
-        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+      const holdWord = async (at = point) => {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
         await holdTouch(page);
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       };
@@ -568,6 +568,30 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       await page.waitForFunction(async () => await navigator.clipboard.readText() === "HIST-300", undefined, { timeout: 5000 });
       await overlay.getByRole("button", { name: "Done", exact: true }).tap();
       await overlay.waitFor({ state: "detached", timeout: 5000 });
+      await page.evaluate(() => window.historyFixture.output("\x1b[?2004l"));
+      await settled(page);
+      await page.evaluate(() => navigator.clipboard.writeText("review-this\n"));
+      await pasteKey.tap();
+      const review = page.getByRole("alertdialog", { name: "Paste text with line breaks?" });
+      await review.waitFor({ timeout: 5000 });
+      await page.evaluate(() => window.historyFixture.output("\x1b[?2004h\x1b[6;1Hrollback"));
+      const upper = page.locator(".pane-frame.is-current .ghostty-row", { hasText: "rollback" });
+      const upperBox = await upper.boundingBox({ timeout: 5000 });
+      assert.ok(upperBox);
+      await review.getByRole("button", { name: "Paste", exact: true }).tap();
+      const warning = page.locator(".terminal-banners .terminal-banner", { hasText: "Not pasted" });
+      await warning.waitFor({ timeout: 5000 });
+      assert.ok(!JSON.stringify(await inputs(page)).includes("review-this"), "a paste cannot outlive a change in bracketed paste mode");
+      await holdWord({ x: upperBox.x + 25, y: upperBox.y + upperBox.height / 2 });
+      await copy.waitFor({ timeout: 5000 });
+      const notice = await warning.boundingBox();
+      const actions = await strip.boundingBox();
+      assert.ok(notice && actions && actions.y >= notice.y + notice.height, "the paste warning leaves the selection menu clear");
+      await copy.tap({ timeout: 5000 });
+      await page.waitForFunction(async () => await navigator.clipboard.readText() === "rollback", undefined, { timeout: 5000 });
+      await warning.getByRole("button").tap();
+      await page.evaluate(() => window.historyFixture.output("\x1b[?2004l"));
+      await settled(page);
       // with no long press first, the same flat stroke across the terminal still opens the drawer
       const swipeFrom = { x: row.x + 80, y: row.y + row.height / 2 };
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [swipeFrom] });
