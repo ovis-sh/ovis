@@ -15,7 +15,6 @@ function installTapFixture(): void {
   const screen = `\x1b[?1049h${modes}\x1b[H\x1b[2J${Array.from({ length: 12 }, (_, i) => `TAP-ROW-${i}`).join("\r\n")}\x1b[16t`;
   const state: Window["tapFixture"] = { inputs: [], offset: 0 };
   window.tapFixture = state;
-  // A server whose scrollback can move even while a mouse-reporting program owns the grid.
   const fetch = window.fetch.bind(window);
   window.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);

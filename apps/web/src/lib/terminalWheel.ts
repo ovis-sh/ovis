@@ -56,7 +56,6 @@ export function attachTerminalWheel(term: Pick<GhosttyTerminal, "hasSelection" |
     // OmO consumes wheel reports without acting while a question captures mouse input, so the
     // wheel moves herdr's history itself, as far as the reports below would: one three-line step
     // per event whatever its delta, repeated at the chosen speed for a real wheel only.
-    // Mirrors and reading mode also move history without sending mouse reports.
     if ((mirrored || reading || state.current.omoQuestion) && !event.ctrlKey && !event.shiftKey) {
       event.preventDefault();
       if (event.deltaY !== 0) viewport.scroll(-Math.sign(event.deltaY) * HERDR_MOUSE_SCROLL_LINES * (real(event) ? state.current.speed : 1));
