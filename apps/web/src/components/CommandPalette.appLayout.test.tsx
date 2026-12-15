@@ -81,8 +81,8 @@ describe("the command palette on a PC the Herdr app lays out", () => {
 
   it("shows a status badge beside a pane's mark in search results", async () => {
     await rows(TUI, "p1", "Pane to find");
-    expect(page.one('[data-pane="p2"] .palette-mark').childElementCount).toBe(1);
-    expect(page.one('[data-pane="p2"] .badge').getAttribute("data-status")).toBe("idle");
+    expect(oneInDoc('[data-pane="p2"] .palette-mark').childElementCount).toBe(1);
+    expect(oneInDoc('[data-pane="p2"] .badge').getAttribute("data-status")).toBe("idle");
   });
 
   it("keeps the footer's path line when a settings action replaces a pane under the pointer", async () => {
