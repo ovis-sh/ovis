@@ -16,7 +16,7 @@ type Listener = [target: string, type: string, name: string, capture: boolean];
 /** The hook's own listeners, by the target they are on: other code's listeners there (the terminal's, the socket's) are left out. */
 const HANDLERS: Record<string, ReadonlySet<string>> = {
   host: new Set(["syncInputViewport", "compositionStart", "compositionEnd", "composedUnderModifier", "noteEntry", "onCopy", "onMouseDown",
-    "onPaste", "onTyped", "textBegan", "plainKey", "compositionDone", "onCommandArrow", "onFilePaste", "onDragOver", "onDrop",
+    "onPaste", "onTyped", "textBegan", "plainKey", "releaseEnter", "compositionDone", "onCommandArrow", "onFilePaste", "onDragOver", "onDrop",
     "onTouchClaimed", "onTouchContextMenu", "onTouchStart", "onTouchMove", "onTouchEnd", "onGesture", "onTerminalFailed", "onWheelActivity"]),
   textarea: new Set(["keepText", "noteRefusedText"]),
   window: new Set(["onMouseMove", "onBlur", "onMouseUp", "onLinkKey", "offLinkKey", "onOnline", "onUserEvent", "back", "leave", "onPointer",
@@ -50,6 +50,8 @@ const ADDED: Listener[] = [
   ["host", "compositionstart", "textBegan", true],
   ["host", "paste", "textBegan", true],
   ["host", "keydown", "plainKey", true],
+  ["host", "keyup", "releaseEnter", true],
+  ["host", "blur", "releaseEnter", true],
   ["host", "compositionend", "compositionDone", true],
   ["host", "keydown", "onCommandArrow", false],
   ["host", "paste", "onFilePaste", true],
@@ -118,6 +120,8 @@ const REMOVED: Listener[] = [
   ["host", "compositionstart", "textBegan", true],
   ["host", "paste", "textBegan", true],
   ["host", "keydown", "plainKey", true],
+  ["host", "keyup", "releaseEnter", true],
+  ["host", "blur", "releaseEnter", true],
   ["host", "compositionend", "compositionDone", true],
   ["host", "dragover", "onDragOver", false],
   ["host", "drop", "onDrop", false],
@@ -473,6 +477,50 @@ describe("useTerminalMount input controllers", () => {
       deps.gridPasteRef.current("line\n");
       expect(inputs().slice(2)).toEqual(["single", "\x1b[200~line\r\x1b[201~"]);
       expect(offers).toHaveLength(2);
+    });
+
+    it("reviews a phone keyboard clipboard containing just a line break", async () => {
+      const offers: TerminalPasteReview[] = [];
+      const { term, ws } = await mountTerminal({ coarse: true, deps: { reviewPaste: (offer) => offers.push(offer) } });
+      const field = term.textarea!;
+      const before = new InputEvent("beforeinput", { inputType: "insertText", data: "\n", bubbles: true, cancelable: true });
+      field.dispatchEvent(before);
+      expect(before.defaultPrevented).toBe(true);
+      field.value = "\n";
+      field.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "\r", bubbles: true }));
+      expect(field.value).toBe("");
+      expect(offers.map(({ text }) => text)).toEqual(["\n", "\r"]);
+      expect(ws.sent.filter((frame) => frame.type === "input")).toEqual([]);
+      offers[1]!.confirm();
+      expect(ws.sent.filter((frame) => frame.type === "input").map((frame) => frame.text)).toEqual(["\r"]);
+    });
+
+    it("leaves a phone Enter with the keyboard without exempting a later paste", async () => {
+      const offers: TerminalPasteReview[] = [];
+      const { term, ws } = await mountTerminal({ coarse: true, deps: { reviewPaste: (offer) => offers.push(offer) } });
+      const field = term.textarea!;
+      const down = (key: string, code: string, keyCode: number, isComposing = false) => {
+        const event = new KeyboardEvent("keydown", { key, code, isComposing, bubbles: true, cancelable: true });
+        Object.defineProperty(event, "keyCode", { value: keyCode });
+        field.dispatchEvent(event);
+      };
+      const insert = (inputType = "insertText") => field.dispatchEvent(
+        new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true, data: "\n" }),
+      );
+      down("Enter", "Enter", 13);
+      expect(ws.sent.filter((frame) => frame.type === "input").map((frame) => frame.text)).toEqual(["\r"]);
+      field.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+      expect(insert()).toBe(false);
+      down("Enter", "", 229);
+      expect(insert()).toBe(true);
+      expect(insert("insertFromPaste")).toBe(false);
+      down("Unidentified", "NumpadEnter", 229);
+      expect(insert()).toBe(true);
+      down("Process", "", 229, true);
+      expect(insert()).toBe(true);
+      field.dispatchEvent(new Event("blur"));
+      expect(insert()).toBe(false);
+      expect(offers.map(({ text }) => text)).toEqual(["\n", "\n", "\n"]);
     });
 
     it("keeps keyboard clipboard insertions out of the input buffer when there was no paste event", async () => {

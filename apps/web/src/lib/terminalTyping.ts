@@ -228,6 +228,8 @@ export function createTyping(m: TerminalMount) {
   const onTyped = (): void => cancelTouchRef.current();
   let typingRevision = 0;
   let rejectingEdit = false;
+  let enterDown = false;
+  const releaseEnter = (): void => { enterDown = false; };
   const onKeyboardPaste = (event: Event): void => {
     if (!(event instanceof InputEvent)) return;
     if (event.type === "beforeinput") rejectingEdit = false;
@@ -236,7 +238,10 @@ export function createTyping(m: TerminalMount) {
     if (!field || event.target !== field) return;
     if (!rejectingEdit) {
       const text = event.data ?? event.dataTransfer?.getData("text/plain") ?? "";
-      if (event.inputType === "insertText" && text.length === 1) return;
+      if (enterDown && event.inputType === "insertText" && (text === "\n" || text === "\r")) {
+        if (event.type === "input") releaseEnter();
+        return;
+      }
       if (!reviewPaste(text, event.type === "input")) return;
     }
     event.preventDefault();
@@ -255,6 +260,8 @@ export function createTyping(m: TerminalMount) {
   const textBegan = (): void => { m.beganMark ??= markTyped(); };
   // a plain key starts nothing that comes out later: a composition that let out nothing dates no key after it
   const plainKey = (event: KeyboardEvent): void => {
+    enterDown = event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter" || event.keyCode === 13
+      || (event.keyCode === 229 && (event.isComposing || composingRef.current));
     if (!event.isComposing && event.keyCode !== 229 && !composingRef.current && !compositionCommitPendingRef.current) m.beganMark = null;
   };
   // a composition that ends with nothing let out dates nothing after it (a menu paste comes with no key first)
@@ -617,6 +624,8 @@ export function createTyping(m: TerminalMount) {
     host.addEventListener("compositionstart", textBegan, true);
     host.addEventListener("paste", textBegan, true);
     host.addEventListener("keydown", plainKey, true);
+    host.addEventListener("keyup", releaseEnter, true);
+    host.addEventListener("blur", releaseEnter, true);
     host.addEventListener("compositionend", compositionDone, true);
     host.addEventListener("keydown", onCommandArrow);
     userInputSubscription = term.onUserInput((mouse) => { userTyped = true; userMouse = mouse; });
@@ -661,6 +670,8 @@ export function createTyping(m: TerminalMount) {
     host.removeEventListener("compositionstart", textBegan, true);
     host.removeEventListener("paste", textBegan, true);
     host.removeEventListener("keydown", plainKey, true);
+    host.removeEventListener("keyup", releaseEnter, true);
+    host.removeEventListener("blur", releaseEnter, true);
     host.removeEventListener("compositionend", compositionDone, true);
     host.removeEventListener("dragover", onDragOver);
     host.removeEventListener("drop", onDrop);
