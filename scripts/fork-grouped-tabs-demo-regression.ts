@@ -77,10 +77,12 @@ await withDemoBrowser({
         assert.ok(count.x >= label.x + label.width - 1, `"+N" follows the tab's name (count at ${count.x}px, name ends at ${label.x + label.width}px)`);
         let menu;
         if (width < 768) {
-          await parent.dispatchEvent("pointerdown", { pointerType: "touch", pointerId: 1, clientX: 0, clientY: 0 });
+          // The sheet hides its opener from role queries before the finger lifts.
+          const pressed = await parent.elementHandle();
+          await pressed.dispatchEvent("pointerdown", { pointerType: "touch", pointerId: 1, clientX: 0, clientY: 0 });
           menu = page.getByRole("dialog", { name: "QA parent", exact: true });
           await menu.waitFor();
-          await parent.dispatchEvent("pointerup", { pointerType: "touch", pointerId: 1 });
+          await pressed.dispatchEvent("pointerup", { pointerType: "touch", pointerId: 1 });
         } else {
           await parent.click({ button: "right" });
           menu = page.getByRole("menu", { name: "QA parent", exact: true });

@@ -4,8 +4,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 
-// the faces the tokens name, then styles.css before any component: it holds the primitives
+// tailwind.css first so `@layer theme, base, legacy, components, utilities;` leads the bundled CSS,
+// then the faces the tokens name, then styles.css before any component: it holds the primitives
 // (.btn, .input, .menu…) that component stylesheets override, and Vite emits CSS in import order
+import "./tailwind.css";
 import "./fonts/fonts.css";
 import "./styles.css";
 import { App } from "./App.tsx";
@@ -30,6 +32,10 @@ import "./lib/viewport.ts";
 import { watchSheetExits } from "./lib/sheets.ts";
 import { startFoldRail } from "./lib/foldRail.ts";
 import { bootAssistantCall } from "./fork/assistant/callPage.ts";
+// Import these separately so Vite can put each one in the legacy CSS layer.
+import "./fork/chat/chat.css";
+import "./fork/chat/composer.css";
+import "./fork/component-overrides.css";
 import "./fork/styles.css";
 
 const FileReader = lazyComponent(() => import("./components/FileReader.tsx").then((m) => m.FileReader));

@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { paneStorageId, type Machine } from "../../../../../packages/protocol/machines.ts";
 import { useAgentOwnMenu } from "../../components/agentOwnMenu.ts";
 import { AgentRowBody, agentRowTitle } from "../../components/AgentSidebar.tsx";
@@ -7,6 +7,8 @@ import { RowMenu } from "../../components/RowMenu.tsx";
 import { onRowContextMenu } from "../../components/SidebarParts.tsx";
 import { useT } from "../../lib/i18n.ts";
 import { agentContext, paneMark, sidebarAgents } from "../../lib/sidebarAgents.ts";
+import { shownTabLabels, subscribeTabLabels } from "../../lib/tabLabels.ts";
+import { useSettings } from "../../lib/settings.ts";
 import { paneStatus } from "../../lib/status.ts";
 import { hiddenMachines } from "./hiddenAgents.ts";
 
@@ -14,6 +16,10 @@ export function HiddenAgents({ machines, shown, watching, onSelect }: {
   machines: readonly Machine[]; shown: readonly Machine[]; watching: boolean; onSelect(this: void, machineId: string, paneId: string): void;
 }) {
   const t = useT();
+  const { settings } = useSettings();
+  const firstLines = useSyncExternalStore(subscribeTabLabels, shownTabLabels, shownTabLabels);
+  const labels = settings.autoTabNames ? firstLines : undefined;
+  const oneLine = settings.sidebarRows === "one";
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState<{ key: string; anchor: HTMLElement; point?: { x: number; y: number } | undefined; previousFocus?: HTMLElement | null | undefined } | null>(null);
   const hidden = useMemo(() => hiddenMachines(machines, shown), [machines, shown]);
@@ -35,14 +41,14 @@ export function HiddenAgents({ machines, shown, watching, onSelect }: {
       const key = paneStorageId(machine.id, pane.pane_id);
       const toggleMenu = (anchor: HTMLElement, point?: { x: number; y: number }, previousFocus?: HTMLElement | null): void =>
         setMenu(menu?.key === key ? null : { key, anchor, point, previousFocus });
-      const { title } = agentRowTitle({ machine, entry }, false);
+      const { title } = agentRowTitle({ machine, entry }, oneLine, labels);
       const context = agentContext({ agentLabel: null, title, markAgent: null, machineName: null, workspaceLabel: workspace.label, tabName: null }).filter((part) => part !== title).join(" · ");
       const online = machine.state === "connected";
       return <li className={`agent-item${online ? "" : " is-offline"}`} key={key}
         onMouseDownCapture={(event) => { if (event.button === 2 || (event.button === 0 && event.ctrlKey)) event.preventDefault(); }}
         onContextMenu={(event) => onRowContextMenu(event, toggleMenu)}>
         <button type="button" className="agent-select agent-row" disabled={!online} onClick={() => onSelect(machine.id, pane.pane_id)}>
-          <AgentRowBody mark={paneMark(entry)} markKind={null} title={title} name={entry.agent?.name?.trim() || null} context={context} tokens={[]} status={paneStatus(pane)} muted={false} role={pane.agent_role} />
+          <AgentRowBody mark={paneMark(entry)} markKind={null} title={title} name={entry.agent?.name?.trim() || null} context={context} tokens={[]} status={paneStatus(pane)} muted={false} role={pane.agent_role} oneLine={oneLine} twoLineGrid={!oneLine} online={online} selected={false} picked={false} filterContext={false} stateSaid={false} stateOwn={false} />
         </button>
         <div className="agent-actions">
           <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title })} aria-haspopup="menu" aria-expanded={menu?.key === key} onClick={(event) => toggleMenu(event.currentTarget)}>
@@ -51,7 +57,7 @@ export function HiddenAgents({ machines, shown, watching, onSelect }: {
         </div>
       </li>;
     })}
-    {menu !== null && menuRow !== undefined && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={menu.previousFocus} title={agentRowTitle(menuRow, false).title} onClose={() => setMenu(null)}
+    {menu !== null && menuRow !== undefined && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={menu.previousFocus} title={agentRowTitle(menuRow, oneLine, labels).title} onClose={() => setMenu(null)}
       items={own.items(menuRow, { listed: false })} />}
   </ul></div>;
 }

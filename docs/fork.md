@@ -1,6 +1,33 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `4f18b019a99bcbc5822282aaaff1f06cf7f20871`. The starting-file inventory and older verification entries below describe earlier syncs and use paths from those revisions.
+This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `414c3b6e5526151eeb0ab4427a5912667fc9c50d`. The starting-file inventory and older verification entries below describe earlier syncs and use paths from those revisions.
+
+## Upstream sync to 414c3b6e5
+
+| Conflict | Resolution |
+| --- | --- |
+| `apps/host/core/connections.test.ts` | Test gauge coalescing alongside the device Open event. |
+| `apps/host/herdr-core/core-wire-answers.ts` | Keep named synthetic workspaces alongside upstream's remote-pane filtering. |
+| `apps/web/src/App.tsx`, `apps/web/src/AppPaneSlots.tsx`, `apps/web/src/lib/useSelection.ts` | Keep Places, Computer and hidden selection. Use upstream's keyboard handoff, notice slot and lone-pane actions in More. |
+| `apps/web/src/components/AgentSidebar.css`, `apps/web/src/components/AgentSidebar.tsx`, `apps/web/src/components/Sidebar.tsx` | Carry helpers, office faces, speech state and tree lines onto the utility classes and synced row titles. Hidden agents still share the row body. |
+| `apps/web/src/components/ChatMinimap.css`, `apps/web/src/components/ChatMinimap.tsx` | Drop the old stylesheet and keep the preview's shared floating-card style. |
+| `apps/web/src/components/CommandPalette.tsx`, `apps/web/src/components/ConversationSearch.tsx`, `apps/web/src/components/Droplet.tsx` | Retain fork agent faces with upstream's layout. |
+| `apps/web/src/components/FilePanelResizer.tsx` | Keep panel-specific width rules with the upstream drag preview. |
+| `apps/web/src/components/MachineSidebar.tsx` | Carry Computer, Places, folded branch hints and the full office onto the new styles and auto-label search. |
+| `apps/web/src/components/RowMenu.tsx` | Keep the optional terminal switch in the Base UI menu and sheet. Drop the unused menu footer. |
+| `apps/web/src/components/SettingsDialog.tsx` | Use upstream's focus handling with the Fork page, settings search and assistant settings. |
+| `apps/web/src/components/TabStrip.tsx` | Keep group counts, hidden job handling and sheet avatars with styled tabs. |
+| `bun.lock`, `scripts/ci-browser-timings.json` | Regenerate the upstream lockfile with Bun. Keep new shard timings without the two browser scripts excluded by the fork. |
+
+`8fc9780fe` replaces the fork's desktop-only lone-pane header rule with upstream's More menu on both phone and desktop. `414c3b6e5` replaces the old minimap layout styles. The fork's shared card appearance and global tooltips stay.
+
+### Self-audit
+
+- Reviewed all 20 conflict resolutions and the dropped-line candidates in the merge report. Helper title sizing moved to row utilities, hidden rows use the upstream title and layout helpers, and the office dock retains its transparent rows. Removed the unused menu footer. Bun resolved `prosemirror-view` to `1.44.4` when regenerating the lockfile.
+- New on the merge: `359af3f83` completes the native IME fixture, `37be4ccaf` restores the fork pull request dialog build after upstream removed its stylesheet, and `c3635f4eb` keeps the palette test checking the same mark and badge after the portal move. `2c9a32fa4` fixes the new dialog regression fixture's types.
+- The fork grouped-tabs browser check caught the missing fork styles. `0c370955b` loads the individual sheets at the client entry point so Vite's layer pass does not nest their imports. `32ac5ac47` sends the phone pointer release to the held tab after the Base UI sheet hides it from role queries. The browser check still asserts the visible count order and phone selection; no check was removed or weakened. The short Chromium scratch path stayed inside this run's temporary directory.
+- All five quick checks passed, as did 779 scoped tests, 54 browser-runner tests and the nine scoped browser scripts after the grouped-tabs rerun.
+- `git diff --check 414c3b6e5 HEAD` found no added whitespace errors. Compared with the fork parent, Git shows one blank line at EOF already in upstream's prompt test. No debug code or scratch files were added to the branch.
 
 ## Upstream sync to 4f18b019a
 

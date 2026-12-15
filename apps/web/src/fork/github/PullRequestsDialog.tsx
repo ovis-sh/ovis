@@ -10,7 +10,6 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { createPortal } from "react-dom";
 import { ExternalLink as ExternalLinkIcon, GitPullRequest, X } from "lucide-react";
 
-import "../../components/WorktreeDialog.css";
 import "./PullRequestsDialog.css";
 
 import type { PullRequestEntry, PullRequestListing, WorkspaceInfo, WorktreeOpened } from "../../../../../packages/protocol/protocol.ts";
@@ -115,7 +114,7 @@ export function PullRequestsDialog({ workspace, onClose, onOpened }: Props) {
 
   return createPortal(
     <div className="modal-scrim" onMouseDown={closeFromScrim}>
-      <div ref={surface} className="modal worktree-modal pr-modal" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} onKeyDown={onKeyDown}>
+      <div ref={surface} className="modal pr-modal" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} onKeyDown={onKeyDown}>
         <header className="modal-header">
           <h2 className="modal-title" id={`${id}-title`}>{t("Pull requests · {name}", { name: listing?.repository ?? workspace.label })}</h2>
           <button type="button" className="icon-button" aria-label={t("Close pull requests dialog")} disabled={pending !== null} onClick={onClose}>
@@ -124,18 +123,18 @@ export function PullRequestsDialog({ workspace, onClose, onOpened }: Props) {
         </header>
         <div className="modal-body">
           {listing === null && !error && <p className="field-hint" role="status">{t("Reading pull requests…")}</p>}
-          {listing !== null && listing.pull_requests.length === 0 && <p className="field-hint worktree-empty">{t("No open pull requests.")}</p>}
+          {listing !== null && listing.pull_requests.length === 0 && <p className="field-hint m-0">{t("No open pull requests.")}</p>}
           {listing !== null && listing.pull_requests.length > 0 && (
             <>
               <input ref={search} className="input pr-search" type="search" value={query} placeholder={t("Search pull requests…")} aria-label={t("Search pull requests…")} autoComplete="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
-              {shown.length === 0 ? <p className="field-hint worktree-empty">{t("No pull request matches.")}</p> : (
-                <ul className="worktree-list pr-list">
+              {shown.length === 0 ? <p className="field-hint m-0">{t("No pull request matches.")}</p> : (
+                <ul className="m-0 flex list-none flex-col gap-2 p-0">
                   {shown.map((pr) => <PullRequestRow key={pr.number} pr={pr} busy={pending === pr.number} locked={pending !== null} onAct={() => void act(pr)} />)}
                 </ul>
               )}
             </>
           )}
-          {error && <p className="field-hint worktree-error" role="alert">{error}</p>}
+          {error && <p className="field-hint text-status-blocked [overflow-wrap:anywhere]" role="alert">{error}</p>}
         </div>
         <footer className="modal-footer">
           <button type="button" className="btn btn-ghost" disabled={pending !== null} onClick={onClose}>{t("Close")}</button>
@@ -154,12 +153,12 @@ function PullRequestRow({ pr, busy, locked, onAct }: { pr: PullRequestEntry; bus
   return (
     <li className="pr-row">
       <GitPullRequest aria-hidden="true" className={`pr-icon${pr.draft ? " pr-icon-draft" : ""}`} />
-      <div className="worktree-copy">
+      <div className="pr-copy">
         <ExternalLink kind="link" className="pr-title" href={pr.url}>
           <span>{pr.title}</span>
           <ExternalLinkIcon aria-hidden="true" />
         </ExternalLink>
-        <span className="worktree-path">{`#${pr.number} · ${pr.branch} · ${updated(pr.updated_at)}${pr.author ? ` · ${pr.author}` : ""}`}</span>
+        <span className="overflow-hidden text-ellipsis whitespace-nowrap text-left font-mono text-xs text-text-dim [direction:rtl]">{`#${pr.number} · ${pr.branch} · ${updated(pr.updated_at)}${pr.author ? ` · ${pr.author}` : ""}`}</span>
         <span className="pr-status">
           {pr.draft && <span className="pill">{t("Draft")}</span>}
           {checks[pr.checks] && <span className={`pill pr-checks-${pr.checks}`}>{checks[pr.checks]}</span>}

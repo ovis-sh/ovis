@@ -41,7 +41,7 @@
    level steps in to where the title above it starts */
 .agent-item[data-depth] { --tree-step: calc(var(--space-3) + var(--space-2)); }
 .agent-item[data-depth] .agent-row > .sidebar-mark { display: none; }
-.agent-item[data-depth] .agent-title { font-size: var(--fs-sm); }
+.agent-item:not([data-depth]) > .agent-row { padding-inline-start: 0; }
 .agent-item[data-depth="1"] .agent-row { padding-inline-start: calc(var(--side-box) / 2 + var(--tree-step)); }
 .agent-item[data-depth="2"] .agent-row { padding-inline-start: calc(var(--side-box) / 2 + 2 * var(--tree-step)); }
 
@@ -215,7 +215,7 @@
 .workspace-agent > .fork-helpers-face { inset-inline-start: var(--agent-indent); }
 .workspace-agent[data-depth] { --fork-tree-x: calc(var(--agent-indent) + var(--side-box) / 2); --tree-step: calc(var(--space-3) + var(--space-2)); }
 .workspace-agent[data-depth] .workspace-agent-select > .sidebar-mark { display: none; }
-.workspace-agent[data-depth] .workspace-agent-title { font-size: var(--fs-sm); }
+.workspace-agent > .workspace-agent-select { padding-inline-start: var(--agent-indent); }
 .workspace-agent[data-depth="1"] > .workspace-agent-select { padding-inline-start: calc(var(--fork-tree-x) + var(--tree-step)); }
 .workspace-agent[data-depth="2"] > .workspace-agent-select { padding-inline-start: calc(var(--fork-tree-x) + 2 * var(--tree-step)); }
 .workspace-agent[data-depth] > .workspace-agent-select::after { display: none; }
