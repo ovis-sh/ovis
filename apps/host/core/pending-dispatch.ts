@@ -75,7 +75,7 @@ export type PendingTextDispatch = {
   reservePiReceipt: (owner: Client, identity: PendingIdentity) => PiReceiptReservation<Client> | null;
   piReceiptText: (identity: PendingIdentity, text: string) => string | undefined;
   preparePiReceipt: (paneId: string, identity: PendingIdentity) => Promise<PiDeliveryAnchor | null | undefined>;
-  recordPiTyped: (owner: Client, paneId: string, requestId: number, text: string, identity: PendingIdentity, anchor: PiDeliveryAnchor | null | undefined, reservation?: PiReceiptReservation<Client> | null, template?: boolean) => void;
+  recordPiTyped: (owner: Client, paneId: string, requestId: number, text: string, identity: PendingIdentity, anchor: PiDeliveryAnchor | null | undefined, reservation?: PiReceiptReservation<Client> | null, template?: boolean, receiptKey?: string) => void;
 };
 
 export function createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped }: PendingTextDispatch) {
@@ -89,7 +89,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     let refusedPi: unknown;
     const confirmPi = identity.agent === "pi" ? async () => {
       try {
-        await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity);
+        await noMaskedPrompt(paneId, lease.cols(), identity);
         return true;
       } catch (error) {
         refusedPi = error;
@@ -248,7 +248,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
             const current = await pendingContext(owner, paneId, lease, identity, false, true);
             if (!current.working || current.collapsed || codexDisagrees(current.pane, target.threadId))
               throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
-            await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity);
+            await noMaskedPrompt(paneId, lease.cols(), identity);
           }, () => {
             authorizePending(owner, paneId, lease);
             requireSelection();
@@ -274,7 +274,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       }
       if (Date.now() - arrivedAt > (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS)) throw new HerdrError("submit_timeout", "The pending message waited too long; nothing was typed");
       await stillInFront(paneId, context.identity.processPid, identity, agentOnly, context.pane);
-      await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity, context.pane);
+      await noMaskedPrompt(paneId, lease.cols(), identity, context.pane);
       if (Date.now() - arrivedAt > (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS)) throw new HerdrError("submit_timeout", "The pending message waited too long; nothing was typed");
       authorizePending(owner, paneId, lease);
       if ((automatic || queued) && queueHeld(paneId, true)) {
@@ -298,7 +298,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         }
         : undefined;
       const confirm = (pasted: boolean, pane?: HerdrPane) => claude
-        ? () => claude.confirm(() => claudeInputReady(paneId, lease.sighting.facts().cols, { pasted: pasted ? closeMention(sent) : undefined })).catch(() => false)
+        ? () => claude.confirm(() => claudeInputReady(paneId, lease.cols(), { pasted: pasted ? closeMention(sent) : undefined })).catch(() => false)
         : confirmCodex ?? confirmPi ?? confirmAgy ?? confirmFor(pane);
       // asked by the first write too, as herdr's connection opens: one that opened past the deadline types nothing.
       // Once something is typed, the rest of the message and its Enter go.
@@ -324,14 +324,14 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           const current = await pendingContext(owner, paneId, lease, identity, wrote);
           if (automatic && !wrote && (current.working || queueHeld(paneId, false))) throw new HerdrError("pending_wait", "The agent is working again; this message still waits for its next turn");
           // and the screen last, as before the plain paste: no skill key goes into a masked prompt that came up meanwhile
-          await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity);
+          await noMaskedPrompt(paneId, lease.cols(), identity);
         };
         // the skill-accept key goes on a screen read after revalidate: no masked prompt on it, and still the bound process
         const beforeKey = async (screen: string): Promise<void> => {
-          if (secretPrompt(withoutEscapes(screen), lease.sighting.facts().cols) !== null) {
+          if (secretPrompt(withoutEscapes(screen), lease.cols()) !== null) {
             throw new HerdrError("agent_blocked", "The terminal is waiting for masked input; answer it with the secret-input form first");
           }
-          await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity);
+          await noMaskedPrompt(paneId, lease.cols(), identity);
         };
         const result = await typeWithSkills(text, skills, typing, writes, revalidate, beforeKey).catch((error: unknown) => {
           if (!wrote && error instanceof HerdrError && error.code === "cancelled") notTyped();
@@ -378,7 +378,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       // its Enter only into the agent it was pasted for, never once the shell is in front or Codex's queue collapsed
       if (agentOnly && !beforeEnter.agentInFront) enterRefused(new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message));
       if (agentOnly && beforeEnter.collapsed) enterRefused(new HerdrError("agent_blocked", "The agent is waiting for an answer in the terminal"));
-      await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity, beforeEnter.pane).catch(enterRefused);
+      await noMaskedPrompt(paneId, lease.cols(), identity, beforeEnter.pane).catch(enterRefused);
       // a turn Claude resumed by itself since the paste (a /loop wakeup, a scheduled task, a background task's notice,
       // #3494) holds the queue whatever herdr reads the pane as: read from the transcript after the last of those reads,
       // it turns away an automatic send and one queued and typed at once, whose Enter (Ctrl+Enter, once herdr tells that
@@ -399,7 +399,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       // after the task fires), or that fires while herdr hands the key to the pane
       let refused = false;
       const steeringClaude = steering && beforeEnter.identity.agent === "claude";
-      await (steeringClaude && lease.sighting.windows === true
+      await (steeringClaude && lease.windows === true
         ? inputController.sendText(writer, paneId, WINDOWS_CTRL_ENTER, { confirm: confirm(true, beforeEnter.pane), guard: () => allowed() && !(refused = resumed()) })
         : inputController.sendKeys(writer, paneId, [steeringClaude ? "ctrl+enter" : "Enter"], { confirm: confirm(true, beforeEnter.pane), guard: () => {
           if (!allowed() || (refused = resumed())) return false;
@@ -440,7 +440,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       // This proves only that Ovis committed Enter to Pi, not that Pi accepted, queued or recorded
       // the message. Keep a non-resendable receipt until the bound JSONL active branch appends it.
       if (receiptText !== undefined) {
-        try { recordPiTyped(owner, paneId, requestId, receiptText, identity, piAnchor, piReservation, piTemplate); } catch {}
+        try { recordPiTyped(owner, paneId, requestId, receiptText, identity, piAnchor, piReservation, piTemplate, lease.receiptKey); } catch {}
       }
       let statusAtRead = pending.current(paneId);
       const receiptMark = agyAnchor ? pending.mark(paneId) : undefined;
@@ -450,7 +450,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           const status = pending.current(paneId);
           const current = await pendingContext(owner, paneId, lease, identity, true);
           // no key into a masked prompt that came up during the read's last process check
-          await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity);
+          await noMaskedPrompt(paneId, lease.cols(), identity);
           statusAtRead = status;
           steeringPane = current.pane;
           return { agent: current.identity.agent, working: current.working, screen: current.screen };
