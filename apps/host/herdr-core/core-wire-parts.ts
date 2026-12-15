@@ -10,7 +10,7 @@ import { isRecord } from "../../../packages/hc/record.ts";
 import { onOtherMachine } from "../../../packages/hc/snapshot.ts";
 import type { HcEvent } from "../../../packages/hc/core-model.ts";
 import { AdapterError } from "../../../packages/hc/errors.ts";
-import type { PaneInfo } from "../../../packages/protocol/runtime-api.ts";
+import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 
 /**
  * The label a move from herdr (apps/host/services/machines/runtime-move-run.ts) puts on every terminal it starts, in the
@@ -268,7 +268,7 @@ export class PanePlaces {
   private all = 0;
   /** when an event last named each terminal */
   private readonly named = new Map<string, number>();
-  private kept: { from: number; at: number; panes: Map<string, PaneInfo> } | null = null;
+  private kept: { from: number; at: number; panes: Map<string, HerdrPane> } | null = null;
 
   constructor(private readonly recentMs: number | null) {}
 
@@ -294,7 +294,7 @@ export class PanePlaces {
   }
 
   /** the panes a read begun at `from` found; one begun before the read kept already is older and is not kept */
-  keep(from: number, panes: readonly PaneInfo[]): void {
+  keep(from: number, panes: readonly HerdrPane[]): void {
     if (this.kept && from < this.kept.from) return;
     this.kept = { from, at: Date.now(), panes: new Map(panes.map((pane) => [pane.pane_id, pane])) };
     for (const [terminal, at] of this.named) if (at <= from) this.named.delete(terminal);
@@ -321,7 +321,7 @@ export class PanePlaces {
    * Unlike `pane()`, a turn/status event for this pane leaves its placement valid so `pane.get`/`agent.get`
    * can answer with a single `terminal.get` instead of a full `readCore()`.
    */
-  place(paneId: string): PaneInfo | undefined {
+  place(paneId: string): HerdrPane | undefined {
     const kept = this.kept;
     if (!kept) return undefined;
     const heard = this.hearing > 0 && this.all <= kept.from;
@@ -330,7 +330,7 @@ export class PanePlaces {
   }
 
   /** the pane as the kept read found it, while that still holds; undefined where the core must be read again */
-  pane(paneId: string): PaneInfo | undefined {
+  pane(paneId: string): HerdrPane | undefined {
     const kept = this.kept;
     if (!kept) return undefined;
     const heard = this.hearing > 0 && this.all <= kept.from && (this.named.get(paneId) ?? 0) <= kept.from;

@@ -145,7 +145,7 @@ export function recordWorktreeListing(
   machineId: string,
   workspaceId: string,
   listing: WorktreeListing,
-  lifetime?: string | undefined,
+  lifetime?: string,
 ): void {
   const record: WorktreeEntryRecord = {
     value: listing,

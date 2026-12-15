@@ -9,8 +9,10 @@ describe("terminalPresence warm cached attaches", () => {
     const timers = new Map<number, { delay: number; run: () => void }>();
     let nextId = 10_000;
     const win = page().window;
-    const origSet = win.setTimeout;
-    const origClear = win.clearTimeout;
+    const origSetDesc = Object.getOwnPropertyDescriptor(win, "setTimeout");
+    const origClearDesc = Object.getOwnPropertyDescriptor(win, "clearTimeout");
+    const origSet = Reflect.get(win, "setTimeout") as typeof win.setTimeout;
+    const origClear = Reflect.get(win, "clearTimeout") as typeof win.clearTimeout;
     Object.defineProperty(win, "setTimeout", {
       configurable: true,
       value: (fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
@@ -32,8 +34,10 @@ describe("terminalPresence warm cached attaches", () => {
     return {
       timers,
       restore: () => {
-        Object.defineProperty(win, "setTimeout", { configurable: true, value: origSet });
-        Object.defineProperty(win, "clearTimeout", { configurable: true, value: origClear });
+        if (origSetDesc) Object.defineProperty(win, "setTimeout", origSetDesc);
+        else Object.defineProperty(win, "setTimeout", { configurable: true, value: origSet });
+        if (origClearDesc) Object.defineProperty(win, "clearTimeout", origClearDesc);
+        else Object.defineProperty(win, "clearTimeout", { configurable: true, value: origClear });
       },
     };
   }

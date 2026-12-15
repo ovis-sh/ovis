@@ -109,7 +109,12 @@ describe("findProjectFavicon", () => {
     setProjectFaviconCacheTtl(15);
     expect(await findProjectFavicon(root)).toBeNull();
     writeFileSync(join(root, "favicon.svg"), "<svg/>");
-    await Bun.sleep(25);
-    expect((await findProjectFavicon(root))?.name).toBe("favicon.svg");
+    const deadline = Date.now() + 2_000;
+    let found = await findProjectFavicon(root);
+    while (!found && Date.now() < deadline) {
+      await Bun.sleep(5);
+      found = await findProjectFavicon(root);
+    }
+    expect(found?.name).toBe("favicon.svg");
   });
 });

@@ -312,7 +312,9 @@ describe("pull request caching and in-flight coalescing", () => {
     try {
       await pullRequestView(dir, { gh: fake.gh });
       expect(fake.calls()).toHaveLength(2);
-      await Bun.sleep(25);
+      const staleAt = Date.now() + 20;
+      const ttlDeadline = Date.now() + 2_000;
+      while (Date.now() < staleAt && Date.now() < ttlDeadline) await Bun.sleep(5);
       // Stale hit returns immediately while triggering a single background refresh.
       const stale = await pullRequestView(dir, { gh: fake.gh });
       expect(stale.number).toBe(12);

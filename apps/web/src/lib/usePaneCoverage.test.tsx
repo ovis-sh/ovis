@@ -96,8 +96,8 @@ it("coalesces multiple coverage mutations in the same animation frame into one s
   const document = page.window.document;
   await page.render(createElement(Harness, { contentKey: "pane" }));
   const frames: FrameRequestCallback[] = [];
-  const origRaf = page.window.requestAnimationFrame;
-  const origCaf = page.window.cancelAnimationFrame;
+  const origRaf = Reflect.get(page.window, "requestAnimationFrame") as typeof page.window.requestAnimationFrame;
+  const origCaf = Reflect.get(page.window, "cancelAnimationFrame") as typeof page.window.cancelAnimationFrame;
   Object.defineProperty(page.window, "requestAnimationFrame", {
     configurable: true,
     value: (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; },

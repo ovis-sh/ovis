@@ -51,7 +51,7 @@ it("resolves gitdir directly from .git, computes checkoutFactsOf without worktre
       checkout_path: linked,
       is_linked_worktree: true,
     });
-    expect(linkedFacts.git_dir).toBe(readGitDir(linked));
+    expect(readGitDir(linked)).toBe(linkedFacts.git_dir);
 
     // Cache hit returns the exact same cached object when nothing changed on disk.
     const first = await repositoryOf(repo);

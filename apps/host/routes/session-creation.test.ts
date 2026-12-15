@@ -84,12 +84,14 @@ it("runs GET /api/worktree/inventory with bounded concurrency and reuses listing
   let peak = 0;
   const called: string[] = [];
   const gates = new Map<string, ReturnType<typeof Promise.withResolvers<Awaited<ReturnType<typeof herdr.worktreeList>>>>>();
+  const sixStarted = Promise.withResolvers<void>();
   const listSpy = spyOn(herdr, "worktreeList").mockImplementation(async (workspaceId) => {
     called.push(workspaceId);
     active++;
     peak = Math.max(peak, active);
     const gate = Promise.withResolvers<Awaited<ReturnType<typeof herdr.worktreeList>>>();
     gates.set(workspaceId, gate);
+    if (gates.size === 6) sixStarted.resolve();
     try { return await gate.promise; } finally { active--; }
   });
   const listingFor = (repo: string, mainWs: string, siblingWs?: string): Awaited<ReturnType<typeof herdr.worktreeList>> => ({
@@ -112,7 +114,7 @@ it("runs GET /api/worktree/inventory with bounded concurrency and reuses listing
       },
       () => { throw new Error("unused"); },
     );
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await sixStarted.promise;
     expect(peak).toBe(6);
     gates.get("w1")!.resolve(listingFor("r1", "w1", "w7"));
     for (const id of ["w2", "w3", "w4", "w5", "w6"]) gates.get(id)!.resolve(listingFor(`r${id.slice(1)}`, id));

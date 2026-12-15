@@ -93,7 +93,7 @@ describe("useWorktreeBranches targeted refresh and cache sharing", () => {
   function Probe({ snapshot, unmarked }: { snapshot: SessionSnapshot; unmarked?: ReadonlySet<string> }) {
     const res = useWorktreeBranches(snapshot, true, false, unmarked);
     branchesOut = res.branches;
-    rememberOpenedFn = res.rememberOpened;
+    rememberOpenedFn = (repoKey) => res.rememberOpened(repoKey);
     return null;
   }
 

@@ -19,7 +19,7 @@ import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, rati
 import { checkoutFactsOf, checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, invalidateRepositoryCache, labeledWorktree, readGitDir, realPath, type Checkout, type Repository, repositoryOf, type RepositoryReads, WORKTREE_LABEL, WorktreeError, worktreeFolder, worktreeLabel } from "../../../packages/hc/worktrees.ts";
 import type { PaneInfo, PaneProcessInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
-import type { HerdrWorkspaceWorktree } from "../../../packages/protocol/protocol.ts";
+import type { HerdrPane, HerdrWorkspaceWorktree } from "../../../packages/protocol/protocol.ts";
 import { lostAtHc, AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, namesAgent, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, REMOTE_CHECKOUT_FACTS_WAIT_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
 import type { AdapterOptions } from "./core-wire.ts";
 
@@ -92,6 +92,14 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
    */
   type GitAnswer = { facts: WorkspaceWorktreeInfo; gitId: string | null } | null;
   type GitEntry = { until: number; answer: GitAnswer; asking: Promise<GitAnswer> | null; first: Promise<GitAnswer> | null; waitedOut: boolean; used: number };
+  const invalidatePlaces = (structural = true): void => {
+    if (typeof places?.invalidate === "function") places.invalidate(structural);
+  };
+  const placesHearing = (): boolean => typeof places?.isHearing === "function" && places.isHearing();
+  const placesGeneration = (): number => typeof places?.generation === "function" ? places.generation() : -1;
+  const placedOf = (paneId: string): HerdrPane | undefined => typeof places?.place === "function" ? places.place(paneId) : undefined;
+  const cachedPaneOf = (paneId: string): HerdrPane | undefined => typeof places?.pane === "function" ? places.pane(paneId) : undefined;
+
   const checkoutFacts = new Map<string, GitEntry>();
   const checkoutFactsMs = options.otherMachine ? REMOTE_CHECKOUT_FACTS_MS : CHECKOUT_FACTS_MS;
   const checkoutFactsWaitMs = options.otherMachine ? REMOTE_CHECKOUT_FACTS_WAIT_MS : CHECKOUT_FACTS_WAIT_MS;
@@ -100,7 +108,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       const changed = entry.waitedOut ? answer !== null : entry.until !== 0 && JSON.stringify(answer) !== JSON.stringify(entry.answer);
       Object.assign(entry, { until: Date.now() + checkoutFactsMs, answer, asking: null, waitedOut: false });
       if (changed) {
-        places.invalidate(false);
+        invalidatePlaces(false);
         layoutChanged();
       }
       return answer;
@@ -204,11 +212,11 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
   let next: Promise<ReadResult> | null = null;
   const read = (): Promise<ReadResult> => {
     if (reading !== null) {
-      if (places.isHearing() && places.generation() === reading.gen) return reading.promise;
+      if (placesHearing() && placesGeneration() === reading.gen) return reading.promise;
       next ??= reading.promise.then(() => undefined, () => undefined).then(() => { next = null; return read(); });
       return next;
     }
-    const gen = places.generation();
+    const gen = placesGeneration();
     const running = readOnce();
     const current = { promise: running, gen };
     reading = current;
@@ -247,13 +255,13 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
   };
 
   const host = coreHost(options.otherMachine, platform);
-  const snapshotPaneOf = async (paneId: string, missing = "pane_not_found"): Promise<PaneInfo> => {
+  const snapshotPaneOf = async (paneId: string, missing = "pane_not_found"): Promise<HerdrPane> => {
     const found = (await snapshot()).panes.find((pane) => pane.pane_id === paneId);
     if (!found) throw new AdapterError(missing, `pane ${paneId} not found`);
     return found;
   };
-  const paneOf = async (paneId: string, missing = "pane_not_found"): Promise<PaneInfo> => {
-    const placed = places.place(paneId);
+  const paneOf = async (paneId: string, missing = "pane_not_found"): Promise<HerdrPane> => {
+    const placed = placedOf(paneId);
     if (placed) {
       const [record, hello] = await Promise.all([terminal(paneId, missing), hc.hello()]);
       const shownRecord = options.codexSession && needsJob(record) ? withJob(record) : record;
@@ -270,7 +278,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     }
     return snapshotPaneOf(paneId, missing);
   };
-  const readPanePlace = async (paneId: string): Promise<PaneInfo> => places.pane(paneId) ?? snapshotPaneOf(paneId);
+  const readPanePlace = async (paneId: string): Promise<HerdrPane> => cachedPaneOf(paneId) ?? snapshotPaneOf(paneId);
 
   /**
    * Bytes typed into the terminal, as a person at it would: over an attach at the grid hc says the
@@ -1110,7 +1118,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       console.error(`herdr-core adapter: ${request.method} failed:`, error);
       return { error: { code: "internal", message: `herdr-core could not answer ${request.method}` } };
     } finally {
-      if (isWrite) places.invalidate(isStructural);
+      if (isWrite) invalidatePlaces(isStructural);
     }
   };
 }

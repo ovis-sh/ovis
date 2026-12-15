@@ -1045,23 +1045,27 @@ it("reads pane summaries in parallel with bounded concurrency and preserves requ
   let active = 0;
   let peak = 0;
   const gates = new Map<string, ReturnType<typeof Promise.withResolvers<conversation.RecognizedConversation>>>();
+  const sixStarted = Promise.withResolvers<void>();
+  const eightStarted = Promise.withResolvers<void>();
   const read = spyOn(conversation, "paneConversation").mockImplementation(async (paneId) => {
     active++;
     peak = Math.max(peak, active);
     const gate = Promise.withResolvers<conversation.RecognizedConversation>();
     gates.set(paneId, gate);
+    if (gates.size === 6) sixStarted.resolve();
+    if (gates.size === 8) eightStarted.resolve();
     try { return await gate.promise; } finally { active--; }
   });
   try {
     const ids = Array.from({ length: 8 }, (_, index) => `w:par${index + 1}`);
     const pending = askSummary(ids);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await sixStarted.promise;
     expect(peak).toBe(6);
     for (let index = 5; index >= 0; index--) {
       const id = ids[index]!;
       gates.get(id)!.resolve(said(`msg ${id}`, "2026-11-12T10:00:00Z"));
     }
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await eightStarted.promise;
     for (const id of ids.slice(6)) gates.get(id)!.resolve(said(`msg ${id}`, "2026-11-12T10:00:00Z"));
     const body = await (await pending)!.json() as PaneSummaries;
     expect(Object.keys(body.summaries)).toEqual(ids);

@@ -360,14 +360,16 @@ describe("an events subscription to a runtime served in this process", () => {
   });
 
   it("bypasses focusQueues for close/remove on focusless runtimes and serializes them on focusful runtimes", async () => {
-    const runConcurrent = async (runtime: typeof HERDR | typeof HERDR_CORE) => {
+    const runConcurrent = async (runtime: typeof HERDR, expectBypass: boolean) => {
       serveRuntime(runtime);
       cleanups.push(() => serveRuntime(null));
       const hold = Promise.withResolvers<void>();
+      const removeStarted = Promise.withResolvers<void>();
       const started: string[] = [];
       served(async (method) => {
         started.push(method);
         if (method === "worktree.remove") {
+          removeStarted.resolve();
           await hold.promise;
           return { result: { type: "worktree_removed", workspace_id: "W", path: "/wt", forced: true } };
         }
@@ -377,7 +379,10 @@ describe("an events subscription to a runtime served in this process", () => {
       const closingPane = paneClose("p1", ADDRESS);
       const closingTab = tabClose("t1", ADDRESS);
       const closingWorkspace = workspaceClose("w1", ADDRESS);
-      await Bun.sleep(10);
+      await removeStarted.promise;
+      if (expectBypass) {
+        await Promise.all([closingPane, closingTab, closingWorkspace]);
+      }
       const beforeRelease = [...started];
       hold.resolve();
       await Promise.all([removing, closingPane, closingTab, closingWorkspace]);
@@ -387,8 +392,8 @@ describe("an events subscription to a runtime served in this process", () => {
     };
 
     // On HERDR_CORE (focus: false), close calls do not wait behind a slow worktree.remove.
-    expect(await runConcurrent(HERDR_CORE)).toEqual(["worktree.remove", "pane.close", "tab.close", "workspace.close"]);
+    expect(await runConcurrent(HERDR_CORE, true)).toEqual(["worktree.remove", "pane.close", "tab.close", "workspace.close"]);
     // On HERDR (focus: true), focusQueues still serializes them behind worktree.remove.
-    expect(await runConcurrent(HERDR)).toEqual(["worktree.remove"]);
+    expect(await runConcurrent(HERDR, false)).toEqual(["worktree.remove"]);
   });
 });

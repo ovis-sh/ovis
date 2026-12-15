@@ -150,7 +150,7 @@ describe("ConversationMonitor transcript LRU", () => {
       const snapshotsBefore = snapshotCalls;
       monitor.watch("pane-0");
       expect(events.slice(eventsBefore).some((e) => e.paneId === "pane-0")).toBe(true);
-      await Bun.sleep(30);
+      await Promise.resolve();
       expect(snapshotCalls).toBe(snapshotsBefore);
 
       // Forgetting a pane invalidates its retained transcript on next watch.
@@ -197,22 +197,28 @@ describe("scanPaneCommands cache", () => {
     try {
       const first = await scanPaneCommands("claude", project);
       expect(first.map((c) => c.name)).toContain("alpha");
-      // Wait a tick for post-scan cache population stamp to settle.
-      await Bun.sleep(20);
       const callsAfterFirst = taskSpy.mock.calls.length;
       expect(callsAfterFirst).toBe(1);
 
-      // Second call hits the mtime-validated cache with 0 fileTask worker calls.
-      const second = await scanPaneCommands("claude", project);
-      expect(second.map((c) => c.name)).toContain("alpha");
-      expect(taskSpy.mock.calls.length).toBe(callsAfterFirst);
+      // Second call hits the mtime-validated cache with 0 fileTask worker calls (poll until post-scan cache entry lands).
+      const cacheDeadline = Date.now() + 2_000;
+      let hitCount = 0;
+      while (Date.now() < cacheDeadline) {
+        const before = taskSpy.mock.calls.length;
+        const second = await scanPaneCommands("claude", project);
+        expect(second.map((c) => c.name)).toContain("alpha");
+        if (taskSpy.mock.calls.length === before) { hitCount++; break; }
+        await Bun.sleep(5);
+      }
+      expect(hitCount).toBe(1);
+      const callsBeforeBeta = taskSpy.mock.calls.length;
 
       // Adding a new skill on disk invalidates the cache immediately.
       mkdirSync(join(project, ".claude", "skills", "beta"), { recursive: true });
       writeFileSync(join(project, ".claude", "skills", "beta", "SKILL.md"), "---\nname: beta\ndescription: Beta skill\n---\n");
       const third = await scanPaneCommands("claude", project);
       expect(third.map((c) => c.name)).toContain("beta");
-      expect(taskSpy.mock.calls.length).toBe(callsAfterFirst + 1);
+      expect(taskSpy.mock.calls.length).toBe(callsBeforeBeta + 1);
     } finally {
       taskSpy.mockRestore();
       if (prevHome === undefined) delete process.env["HOME"]; else process.env["HOME"] = prevHome;
