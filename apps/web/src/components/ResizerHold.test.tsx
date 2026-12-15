@@ -6,7 +6,7 @@ import { SettingsProvider } from "../lib/settings.ts";
 import { FilePanelResizer } from "./FilePanelResizer.tsx";
 import { SidebarResizer } from "./SidebarResizer.tsx";
 
-describe("edge resizers release the global resize hold on lostpointercapture", () => {
+describe("edge resizers", () => {
   const descriptors = new Map<string, PropertyDescriptor | undefined>();
   let page: Page;
 
@@ -42,8 +42,64 @@ describe("edge resizers release the global resize hold on lostpointercapture", (
   }
 
   function pointer(type: string, pointerId: number, clientX: number): Event {
-    return new page.window.PointerEvent(type, { bubbles: true, button: 0, pointerId, clientX }) as unknown as Event;
+    return new page.window.PointerEvent(type, { bubbles: true, button: 0, buttons: type === "pointerdown" || type === "pointermove" ? 1 : 0, pointerId, clientX }) as unknown as Event;
   }
+
+  it("reports both edges within their limits at half-pixel widths and reserves space for the terminal", async () => {
+    Object.defineProperty(page.window, "innerWidth", { configurable: true, value: 981 });
+    const sizes: (number | null)[] = [];
+    await page.render(<SettingsProvider><div className="app-body">
+      <aside className="sidebar"><SidebarResizer width={520} onResize={size => sizes.push(size)} /></aside>
+      <aside className="file-panel"><FilePanelResizer width={900} onResize={size => sizes.push(size)} /></aside>
+    </div></SettingsProvider>);
+    const sidebar = page.one<HTMLElement>(".sidebar");
+    const file = page.one<HTMLElement>(".file-panel");
+    sidebar.getBoundingClientRect = () => new DOMRect(0, 0, 490.5, 800);
+    file.getBoundingClientRect = () => new DOMRect(810.5, 0, 170.5, 800);
+    act(() => { page.window.dispatchEvent(new page.window.Event("resize")); });
+    const edge = page.one<HTMLElement>(".file-panel-resizer");
+    expect(page.one(".sidebar-resizer").getAttribute("aria-valuenow")).toBe("490");
+    expect(edge.getAttribute("aria-valuemin")).toBe("170");
+    expect(edge.getAttribute("aria-valuemax")).toBe("170");
+    act(() => { edge.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "End", bubbles: true }) as unknown as Event); });
+    expect(sizes).toEqual([170]);
+  });
+
+  it.each([
+    ["sidebar", SidebarResizer, 397, 477, "ovis:sidebar-width", "--sidebar-user-w"],
+    ["file panel", FilePanelResizer, 883, 803, "ovis:file-panel-width", "--file-panel-user-w"],
+  ] as const)("%s previews a drag from the grip, commits once, and rolls back an interrupted preview", async (_name, Resizer, from, to, key, property) => {
+    const frames: FrameRequestCallback[] = [];
+    Object.defineProperty(page.window, "requestAnimationFrame", { configurable: true, value: (callback: FrameRequestCallback) => frames.push(callback) });
+    const committed: (number | null)[] = [];
+    await page.render(<SettingsProvider><div className="app"><aside>
+      <Resizer width={400} onResize={value => committed.push(value)} />
+    </aside></div></SettingsProvider>);
+    const handle = page.container.querySelector<HTMLDivElement>('[role="separator"]')!;
+    const app = page.container.querySelector<HTMLElement>(".app")!;
+    const left = Resizer === SidebarResizer ? 0 : 880;
+    handle.parentElement!.getBoundingClientRect = () => new DOMRect(left, 0, 400, 800);
+    wireCapture(handle);
+    const send = (type: string, x: number) => act(() => { handle.dispatchEvent(pointer(type, 1, x)); });
+    send("pointerdown", from);
+    send("pointermove", to);
+    frames.pop()?.(0);
+    expect(app.style.getPropertyValue(property)).toBe("480px");
+    expect(committed).toEqual([]);
+    expect(page.window.localStorage.getItem(key)).toBeNull();
+    send("pointerup", to);
+    send("lostpointercapture", to);
+    expect(committed).toEqual([480]);
+    expect(page.window.localStorage.getItem(key)).toBe("480");
+    send("pointerdown", from);
+    send("pointermove", (from + to) / 2);
+    frames.pop()?.(1);
+    expect(app.style.getPropertyValue(property)).toBe("440px");
+    await page.render(null);
+    expect(app.style.getPropertyValue(property)).toBe("480px");
+    expect(committed).toEqual([480]);
+    expect(isLayoutResizing()).toBe(false);
+  });
 
   it.each([
     ["SidebarResizer", () => createElement("div", { className: "app" },
