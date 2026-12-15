@@ -1,7 +1,7 @@
 import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { AttachOutputTail, AttachReverseVideo, AttachStartupProbes, isTakeoverExit } from "../terminal/attach-output.ts";
 import { AttachBatch } from "./attach-batch.ts";
-import { checkedHerdrSocket, faultOf, HerdrError, type HerdrFailureView, herdrSocketPath, paneRead, sessionSnapshot } from "../herdr/client.ts";
+import { checkedHerdrSocket, faultOf, HerdrError, type HerdrFailureView, herdrSocketPath, paneGet, paneRead, sessionSnapshot } from "../herdr/client.ts";
 import { inputLedger, type Read } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
 import type { WindowsControl } from "../terminal/windows-control.ts";
@@ -172,6 +172,7 @@ export interface PtyAttachment extends AttachmentState {
   readonly kind: "pty";
   process: HerdrAttach | CoreAttachSession;
   history?: AttachBatch;
+  paintEnded?: boolean;
   /** A truncated hc replay cannot reconstruct a terminal. These clients have their own ordered output. */
   screens?: Map<Client, {
     ready: boolean;
@@ -233,6 +234,14 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
   relookupFor: number;
 }) {
   async function terminalInfoFor(paneId: string, timeoutMs?: number): Promise<{ terminalId: string; rect: { width: number; height: number } | null }> {
+    if (capabilities().attach === "hc") {
+      const pane = await paneGet(paneId, undefined, timeoutMs);
+      if (pane.restore_error) throw new HerdrError("pane_not_restored", pane.restore_error, false, true);
+      const terminalId = pane.terminal_id;
+      if (!terminalId) throw new HerdrError("no_terminal", `pane ${paneId} has no terminal`);
+      const grid = (pane as HerdrPane).grid;
+      return { terminalId, rect: grid ? { width: grid.cols, height: grid.rows } : null };
+    }
     const snapshot = await sessionSnapshot(undefined, timeoutMs);
     const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
     if (!pane) throw new HerdrError("pane_not_found", `pane ${paneId} not found`);
@@ -495,6 +504,10 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
         clearTimeout(attachment.recovery);
         attachment.recovery = undefined;
         if (attachments.get(paneId) !== attachment) return;
+        if (attachment.clients.size === 0) {
+          closeAttachment(paneId);
+          return;
+        }
         if (code !== 0 && (ATTACH_REFUSING_RE.test(output) || isTakeoverExit(output))) guarded = "";
         else flushGuard();
         // no attach takes input now: a typing lease granted on the old one ends, and only the next one grants again
@@ -627,16 +640,16 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
           void Promise.all([...screens.values()].map(screen => screen.exited)).then(recover);
         } else recover();
       };
-      // herdr-core shares a terminal among its viewers: `hc attach` has no slot to take over
+      // herdr-core shares a terminal among its viewers via coreConnection(): no `hc attach`, no Bun.which PATH scan
       const command = onCore ? hcBin() : process.env["OVIS_HERDR_BIN"] || "herdr";
-      // the PTY host reports a command it cannot exec only as its own exit, which reads as an
-      // ended attach (#925): look it up on the PATH and from the home directory the host uses.
-      if (!Bun.which(command, { PATH: process.env["PATH"] ?? "", cwd: process.env["HOME"] ?? "/" })) {
-        throw new HerdrError("attach_failed", onCore
-          ? command === HC_MOVED
-            ? "herdr-core moved (an update?), and Ovis is looking for it again: try again in a moment"
-            : `hc could not be started: ${command} is not an executable on the server's PATH (set OVIS_HC_BIN to hc's full path)`
-          : `herdr could not be started: ${command} is not an executable on the server's PATH (set OVIS_HERDR_BIN to herdr's full path)`);
+      if (onCore) {
+        if (command === HC_MOVED) {
+          throw new HerdrError("attach_failed", "herdr-core moved (an update?), and Ovis is looking for it again: try again in a moment");
+        }
+      } else if (!Bun.which(command, { PATH: process.env["PATH"] ?? "", cwd: process.env["HOME"] ?? "/" })) {
+        // the PTY host reports a command it cannot exec only as its own exit, which reads as an
+        // ended attach (#925): look it up on the PATH and from the home directory the host uses.
+        throw new HerdrError("attach_failed", `herdr could not be started: ${command} is not an executable on the server's PATH (set OVIS_HERDR_BIN to herdr's full path)`);
       }
       // A resize since this attach started, even one back to its first grid, makes herdr's screens
       // until its redraw for the pty's current grid the wrong size (#2289). Only an update that began
@@ -766,7 +779,10 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
             }
           },
           onPaintEnd: () => {
-            if (attachments.get(paneId) === attachment) history.end();
+            if (attachments.get(paneId) === attachment) {
+              attachment.paintEnded = true;
+              history.end();
+            }
           },
         })
         : herdrTerminalAttach(options);

@@ -50,7 +50,7 @@ import { focusFromMove, HerdrError, sessionSnapshot, subscribeEvents, type Event
 const RECONNECT_MIN_MS = 250;
 const RECONNECT_MAX_MS = 5_000;
 const BACKSTOP_INTERVAL_MS = 60_000;
-const RECONCILE_DEBOUNCE_MS = 500;
+const RECONCILE_DEBOUNCE_MS = 30;
 const SNAPSHOT_RETRY_MS = 5_000;
 /**
  * A snapshot is answered on its own connection and can overtake events herdr sent before it
@@ -540,7 +540,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
         if (before === undefined || resynced) heard.set(pane.pane_id, { status: pane.agent_status, agent: pane.agent ?? null });
         else if (replaying && before.status !== pane.agent_status) replays.push(pane);
       }
-      if (replays.length > 0 || leaving) {
+      if (replays.length > 0) {
         const generation = statusGeneration;
         await new Promise((resolve) => setTimeout(resolve, deps.replaySettleMs));
         if (stopped) return;

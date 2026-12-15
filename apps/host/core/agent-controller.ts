@@ -24,6 +24,7 @@ import { paneProcessRoots, paneTranscript } from "../panes/transcript-paths.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { ovisWriter, admitted, inputController } from "../terminal/input-ledger.ts";
+import { broadcastMessage, type Client } from "./connections.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { readHistory, resumeHistory, type HistoryQuery, type StoreOptions } from "./session-history.ts";
@@ -75,10 +76,17 @@ export class FirstMessageInterrupted extends HerdrError {
 
 /** Resolve the occupant for each operation. Native writes go through the ledger's InputController. */
 export class AgentController {
+  private clients?: Set<Client>;
+
   constructor(private readonly stores: AgentStores & Composer["options"] & Pending["options"], readonly sessions: SessionManager, private readonly shellAgents?: ShellAgentLocator) {}
+
+  broadcastSessionChanged(): void {
+    if (this.clients) broadcastMessage(this.clients, { type: "session-changed" });
+  }
 
   /** Both paths use one pane lane and runtime. The queue must read delivery status, without the display's cards. */
   delivery({ deliverySnapshot, ...input }: Delivery): ReturnType<typeof createPendingDelivery> {
+    this.clients = input.clients;
     const submitText = createSubmitText({ ...input, options: this.stores, currentLifetime: this.sessions.currentHerdrLifetime });
     return createPendingDelivery({
       ...input, options: { ...this.stores, currentLifetime: this.sessions.currentHerdrLifetime }, submitText,
@@ -89,6 +97,15 @@ export class AgentController {
   async available(has: (kind: string) => Promise<boolean>): Promise<AgentKind[]> {
     const kinds = new Set((await agentManifests()).manifests.map((manifest) => manifest.agent));
     const remote = hcMachine() !== null;
+    const probed = new Map<string, Promise<boolean>>();
+    const check = (kind: string): Promise<boolean> => {
+      let pending = probed.get(kind);
+      if (!pending) {
+        pending = has(kind);
+        probed.set(kind, pending);
+      }
+      return pending;
+    };
     const shellStarted = new Set<string>();
     // A different machine of the core has its own PATH. Only its manifests speak for it.
     if (!remote) {
@@ -96,14 +113,16 @@ export class AgentController {
         kinds.add("omp");
         kinds.add("claude");
       }
-      for (const kind of Object.keys(SHELL_AGENTS)) if (await has(kind)) {
+      const shellHits = await Promise.all(Object.keys(SHELL_AGENTS).map(async (kind) => [kind, await check(kind)] as const));
+      for (const [kind, found] of shellHits) if (found) {
         shellStarted.add(kind);
         kinds.add(kind);
       }
     }
-    const agents = await Promise.all([...kinds].map(async kind => ({
+    const pathEnv = process.env["PATH"] ?? "";
+    const agents = await Promise.all([...kinds].map(async (kind) => ({
       kind, label: AGENT_LABELS[kind] ?? kind,
-      ...(!remote && { installed: shellStarted.has(kind) || Bun.which(kind, { PATH: process.env["PATH"] ?? "" }) !== null || await has(kind) }),
+      ...(!remote && { installed: shellStarted.has(kind) || Bun.which(kind, { PATH: pathEnv }) !== null || await check(kind) }),
     })));
     return agents.sort((left, right) => left.label.localeCompare(right.label) || left.kind.localeCompare(right.kind));
   }
@@ -112,8 +131,8 @@ export class AgentController {
     return agentRename(paneId, name);
   }
 
-  launch(paneId: string, agent: AgentLaunch, launched?: (pid: number) => void, resumeLock?: ResumeLock, current = this.sessions.captureLifetime()) {
-    return agentLaunch(paneId, agent, launched, this.shellAgents, { guard: current, ...(resumeLock && { resumeLock }) });
+  launch(paneId: string, agent: AgentLaunch, launched?: (pid: number) => void, resumeLock?: ResumeLock, current = this.sessions.captureLifetime(), cwd?: string | null) {
+    return agentLaunch(paneId, agent, launched, this.shellAgents, { guard: current, ...(resumeLock && { resumeLock }), ...(cwd !== undefined && { cwd }) });
   }
 
   /** Track the requesting page before making the pane. The launch may take a minute and the page can leave meanwhile. */
@@ -128,7 +147,7 @@ export class AgentController {
       const paneId = created.pane_id;
       asked?.at(paneId);
       let pid: number | null = null;
-      const launched = await this.launch(paneId, agent, value => { pid = value; }, undefined, current);
+      const launched = await this.launch(paneId, agent, value => { pid = value; }, undefined, current, target.cwd);
       checkRuntime();
       if (!first || !asked) return { ...created, ...launched };
       if (!launched.agent_started) return { ...created, ...launched, first_message: null };
