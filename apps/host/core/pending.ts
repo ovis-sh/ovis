@@ -17,7 +17,7 @@
 import { type CodexServers } from "../approvals/codex-servers.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
 import { agySelection } from "../panes/agy-selection.ts";
-import { AGENT_PICKER_MESSAGE, CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed, type createSubmitText, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText } from "./composer.ts";
+import { AGENT_PICKER_MESSAGE, CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed, type createSubmitText, maskedPrompt, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText } from "./composer.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
 import type { AttachmentView, TerminalSighting } from "./terminals.ts";
@@ -33,7 +33,6 @@ import { heldCandidate } from "../panes/command-sends.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { claudeAskPending } from "../dialogs/claude.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
-import { secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
 import { PendingInputs, samePendingIdentity, sameProcessBirth, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
 import { processStartedAtAsync } from "../platform/process-start.ts";
 import { agentProcessInFront } from "../panes/agent-process.ts";
@@ -819,7 +818,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       await stillInFront(paneId, pinned.processPid, pinned, false, pane);
     }
     const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
-    if (secretPrompt(screen, cols) !== null) {
+    if (maskedPrompt(screen, cols)) {
       throw new HerdrError("agent_blocked", "The terminal is waiting for masked input; answer it with the secret-input form first");
     }
     const own = pinned?.agent === "codex" ? codexScreenRefusal(screen, parseInteractivePrompt("codex", screen, null, true, [], null), "unknown") : null;
@@ -874,7 +873,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     // the live screen, not the viewport: a pane scrolled into its history still draws its next
     // menu or password prompt at the bottom (apps/host/panes/prompt.ts liveScreen)
     const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
-    if (secretPrompt(screen, lease.cols()) !== null) {
+    if (maskedPrompt(screen, lease.cols())) {
       throw new HerdrError("agent_blocked", "The terminal is waiting for masked input; answer it with the secret-input form first");
     }
     const collapsed = current.agent === "codex" && codexQuestionsCollapsed(screen);
@@ -1314,9 +1313,9 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     if ("row" in lease) return grants.has(message.id);
     if (!lease.accepted || !canMonitorAccess(client)) return false;
     try { authorizeAttachment(client, paneId, lease); } catch { return false; }
-    const cols = lease.cols();
+    // A native terminal can resize the pane after the browser disconnects.
     const grant: PendingLease = { row: item, source: client, current: lease.current, receiptKey: lease.receiptKey,
-      cols: () => attachments.get(paneId)?.cols ?? cols };
+      cols: () => undefined };
     item.lease = grant;
     item.identity.requireProgram = true;
     const release = watchGrant(client, () => {

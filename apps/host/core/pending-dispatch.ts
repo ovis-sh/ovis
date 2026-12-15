@@ -10,7 +10,7 @@ import { claudeWriteTarget, localClaude } from "../agents/claude/claude-selectio
 import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
-import { claudeInputReady, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
+import { claudeInputReady, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
@@ -19,7 +19,6 @@ import { admitted, inputController } from "../terminal/input-ledger.ts";
 import { bindCommandProcess, noteSubmitted, piRunsCommand, piListsTemplate, prepareCommandSend } from "../panes/command-sends.ts";
 import { CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
 import { ANSI_RE } from "../dialogs/shared.ts";
-import { secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
 import type { PendingInputs, PendingIdentity } from "../panes/pending-input.ts";
 import { NO_AGENT_MESSAGE, PASTED_NOT_SENT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import type { PiReceiptCapacity, PiDeliveryAnchor, PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
@@ -328,7 +327,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         };
         // the skill-accept key goes on a screen read after revalidate: no masked prompt on it, and still the bound process
         const beforeKey = async (screen: string): Promise<void> => {
-          if (secretPrompt(withoutEscapes(screen), lease.cols()) !== null) {
+          if (maskedPrompt(withoutEscapes(screen), lease.cols())) {
             throw new HerdrError("agent_blocked", "The terminal is waiting for masked input; answer it with the secret-input form first");
           }
           await noMaskedPrompt(paneId, lease.cols(), identity);
