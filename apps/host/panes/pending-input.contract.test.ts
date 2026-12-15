@@ -87,7 +87,7 @@ describe("connection-owned pending input", () => {
   }, 30_000);
 
   it("binds native delivery to the requested agent and queues plain text with Tab on a working Codex", async () => {
-    const f = await setup("native-codex", "codex", "• Working (2s • esc to interrupt)\n› Ask Codex to do anything\n  ? for shortcuts\n");
+    const f = await setup("native-codex", "codex", "• Working (2s • esc to interrupt)\n› \\x1b[2mAsk Codex to do anything\\x1b[0m\n  ? for shortcuts\n");
     const request = { type: "submit", pane_id: f.pane, text: "follow up", payload: paste("follow up"), delivery: "queue", agent_only: true };
     f.socket.send({ ...request, id: 1, queue_agent: "grok" });
     expect(await f.socket.result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });

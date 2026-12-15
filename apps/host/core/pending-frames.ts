@@ -282,6 +282,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             const held = queueHeld(message.pane_id, false);
             const cardBlocked = context.cardBlocked || cardWaiting(message.pane_id);
             const native = agent !== undefined && canQueueText(agent, text) && (agent !== "claude" || localClaude(agent));
+            if (native && agent === "codex") context.identity.requireEmptyCodexEditor = true;
             let waited = false;
             if (!cardBlocked && (native || (!context.working && !held))) {
               // A request that raced the turn's finish still needs cancellable

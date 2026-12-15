@@ -7,6 +7,7 @@ export interface PendingIdentity {
   session: string | null;
   /** Undefined is unbound, null an unproven binding. A known selection never follows a new thread. */
   codexSelection?: string | null | undefined;
+  requireEmptyCodexEditor?: true;
   agySelection?: string | undefined;
   agyVisit?: string | undefined;
   readonly claudeSelection?: string | undefined;

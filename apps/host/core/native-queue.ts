@@ -50,15 +50,11 @@ function queueEditorWorking(agent: string | null, screen: string): boolean {
 
 export function nativeQueueInput(agent: QueueAgent, context: PendingContextRead, openCodeStateDir?: string): "ready" | "enter" | "draft" | "unknown" {
   const { pane, screen } = context;
-  if (agent === "claude") return "ready";
+  if (agent === "claude" || agent === "codex") return "ready";
   const rows = screen.trimEnd().split(/\r?\n/u).map(line => line.trimEnd());
   if (agent === "agy" && AGY_STATUS.test(rows.at(-2)?.trim() ?? "") && isCustomAgyStatusRow(rows.at(-1) ?? "")) rows.pop();
   const last = rows.at(-1)?.trim() ?? "";
   switch (agent) {
-    case "codex": {
-      const prompt = findLastIndex(rows, line => /^[›»](?: |$)/u.test(line));
-      return prompt >= 0 && rows.length - prompt <= 5 && rows.slice(prompt + 1).some(line => line.includes("? for shortc")) ? "ready" : "unknown";
-    }
     case "pi": {
       const lower = findLastIndex(rows, line => rule.test(line));
       if (lower >= 2 && rows.length - lower <= 4 && /^── [\u2800-\u28FF] .+ ─+$/u.test(rows[lower - 2]!)) {
