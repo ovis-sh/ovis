@@ -11,10 +11,10 @@ import { windowsHolders } from "../../platform/windows-restart-manager.ts";
 export { windowsHolders, type RestartManagerApi } from "../../platform/windows-restart-manager.ts";
 import { agyStartScreenUnused } from "../common/start-screen.ts";
 
-export interface AgyStore { root: string; session: string; path: string; pid: number; started: string }
+export interface AgyStore { root: string; session: string; path: string; pid: number; started: string; ledgerIdentity?: string | null | undefined }
 
 /** Only paths held by the selected process are candidates; directory contents aren't evidence. */
-export function agyStoreFromLocks(paths: readonly string[]): Pick<AgyStore, "root" | "session" | "path"> | null {
+export function agyStoreFromLocks(paths: readonly string[]): Pick<AgyStore, "root" | "session" | "path" | "ledgerIdentity"> | null {
   const locks = new Set<string>();
   for (const path of paths) {
     if (basename(dirname(path)) !== "presence" || !LOCK.test(basename(path))) continue;
@@ -35,7 +35,8 @@ export function agyStoreFromLocks(paths: readonly string[]): Pick<AgyStore, "roo
     // must not reach either the task poller or a control lookup, even before Chat reads it.
     const ledger = lstatSync(path, { throwIfNoEntry: false });
     if (ledger && (!ledger.isFile() || ledger.nlink !== 1 || realpathSync(path) !== path)) return null;
-    return { root, session, path };
+    const ledgerIdentity = ledger ? `${ledger.dev}:${ledger.ino}` : null;
+    return { root, session, path, ledgerIdentity };
   } catch { return null; }
 }
 
@@ -216,12 +217,57 @@ export function agyVisit(paneId: string): string | undefined {
   return visits.get(paneId)?.id;
 }
 
+/**
+ * True only when an active Agy store (whose process is still alive with the same birth identity)
+ * currently owns `paneId`. If that process exited, ownership is cleared and the visit advances so
+ * in-flight messages bound to the old Agy still fail closed while new sends in the reused pane succeed.
+ */
+export function agyOwnsPane(paneId: string): boolean {
+  const entry = visits.get(paneId);
+  if (!entry?.store) return false;
+  let live: { started: string } | null;
+  try {
+    live = processIdentity(entry.store.pid);
+  } catch (error) {
+    // Missing /proc/<pid>/stat means the Agy process exited: clear ownership and advance the visit ID.
+    // Re-throw unexpected OS errors so captureTarget fails closed as a correlated refusal.
+    if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ESRCH")) {
+      visits.set(paneId, { store: null, id: crypto.randomUUID() });
+      return false;
+    }
+    throw error;
+  }
+  if (live?.started !== entry.store.started) {
+    visits.set(paneId, { store: null, id: crypto.randomUUID() });
+    return false;
+  }
+  return true;
+}
+
+/** Clear active Agy ownership after a confirmed non-Agy foreground takes the pane, advancing the visit ID. */
+export function releaseAgyPane(paneId: string): void {
+  const entry = visits.get(paneId);
+  if (!entry?.store) return;
+  visits.set(paneId, { store: null, id: crypto.randomUUID() });
+}
+
 export async function resolveAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">): Promise<AgyStore | null> {
   const id = pane.pane_id;
   const before = visits.get(id);
   const store = await readAgyStore(pane);
   const current = visits.get(id);
-  if (current && (store ? sameAgyStore(store, current.store) : !current.store)) return store;
+  if (current) {
+    if (store ? sameAgyStore(store, current.store) : !current.store) return store;
+    // Allow an unwritten brand-new session to create its initial transcript file without minting a
+    // spurious visit change, while recording its concrete inode so any subsequent replacement (A -> B -> A)
+    // mints fresh monotonic visit IDs and prevents transcript ABA (#6651).
+    if (store && current.store && current.store.ledgerIdentity === null && store.ledgerIdentity != null
+      && store.pid === current.store.pid && store.started === current.store.started && store.path === current.store.path) {
+      if (before !== current) return null;
+      current.store = store;
+      return store;
+    }
+  }
   // An older lookup cannot replace a newer observation.
   if (before !== current) return null;
   visits.set(id, { store, id: crypto.randomUUID() });
@@ -288,5 +334,6 @@ export async function agyFreshSession(pane: Pick<HerdrPane, "agent" | "pane_id">
 }
 
 export function sameAgyStore(a: AgyStore, b: AgyStore | null): boolean {
-  return b !== null && a.pid === b.pid && a.started === b.started && a.path === b.path;
+  return b !== null && a.pid === b.pid && a.started === b.started && a.path === b.path
+    && (a.ledgerIdentity === undefined || b.ledgerIdentity === undefined || a.ledgerIdentity === b.ledgerIdentity);
 }

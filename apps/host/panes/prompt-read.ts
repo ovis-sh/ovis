@@ -19,6 +19,7 @@ import { jsonResponse } from "../platform/http.ts";
 import { claudePlanFile } from "../agents/claude/claude-plan.ts";
 import { showsHeldQuestion } from "../agents/claude/claude-question.ts";
 import { heldBody, type ApprovalDialog, type ApprovalHub } from "../approvals/hub.ts";
+import { servedSelection } from "../approvals/codex.ts";
 import { cmdPending } from "../approvals/cmd-card.ts";
 import { listPendingPermissions, listPendingQuestionForms, openCodePermissionsRead, openCodeService, withShellInput } from "../agents/opencode/opencode-service.ts";
 import { opencodeSessionId } from "../agents/opencode/opencode.ts";
@@ -268,7 +269,15 @@ type QueueTarget = "collapsed" | { menu: ParsedPrompt; cursor: number; draft?: s
 export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt, target: QueueTarget): Promise<boolean> {
   const source = queueSources.get(queued);
   if (!source) return false;
+  const matchesScreen = (screen: string): boolean => {
+    if (target === "collapsed") return queuedQuestionCount(screen) === source.count;
+    const shown = parsePrompt("codex", screen);
+    if (shown?.responder !== "codex-async-question" || shown.id !== target.menu.id || shown.selectedIndex !== target.cursor) return false;
+    return target.draft === undefined ? shown.menuLabels.at(-1) === target.menu.menuLabels.at(-1)
+      : codexAsyncAnswerMatches(screen, target.menu, target.draft);
+  };
   try {
+    const beforeServed = servedSelection(paneId)?.selection;
     if (await queuePath(paneId, source.cwd, source.home) !== source.path) return false;
     const before = statSync(source.path);
     if (rolloutHeader(source.path)?.id !== source.thread) return false;
@@ -277,14 +286,18 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
       // Skipping writes no reply. A new call can replace the current question even after a cursor move.
       if (unanswered.at(-1)?.key !== source.latest || !unanswered.some(question => question.key === source.key)) return false;
     }
-    const screen = await liveScreen(paneId);
+    const firstScreen = await liveScreen(paneId);
+    if (!matchesScreen(firstScreen)) return false;
+    // Re-verify pane ownership AFTER the viewport read so switching from conversation A to B
+    // during liveScreen cannot match B's identical menu against A's unchanged rollout file (#6691).
+    if (await queuePath(paneId, source.cwd, source.home) !== source.path) return false;
+    // Revalidate the live menu/cursor/draft AFTER the second ownership lookup so a cursor move,
+    // queue closure, or draft edit during queuePath cannot commit a key on a stale viewport.
+    const finalScreen = await liveScreen(paneId);
     const after = statSync(source.path);
     if (before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs) return false;
-    if (target === "collapsed") return queuedQuestionCount(screen) === source.count;
-    const shown = parsePrompt("codex", screen);
-    if (shown?.responder !== "codex-async-question" || shown.id !== target.menu.id || shown.selectedIndex !== target.cursor) return false;
-    return target.draft === undefined ? shown.menuLabels.at(-1) === target.menu.menuLabels.at(-1)
-      : codexAsyncAnswerMatches(screen, target.menu, target.draft);
+    if (servedSelection(paneId)?.selection !== beforeServed) return false;
+    return matchesScreen(finalScreen);
   } catch { return false; }
 }
 
