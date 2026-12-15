@@ -80,6 +80,9 @@ refuses), only from a server that serves herdr on the very socket the move came 
 under that session's move lock, and claimed in the journal before the start (`apps/host/services/machines/runtime-move-reopen.ts`).
 A start whose answer was lost is listed apart, for the person to check that pane first.
 
+After an interruption, use **Earlier sessions** to reopen OmO once its copy on herdr-core has ended.
+Ovis cannot target the recorded herdr socket with OmO's shell launcher, so it leaves this step to you.
+
 The journal has one lock, `flock(2)` on `runtime-move-<port>.journal.lock` beside it (`apps/host/services/machines/runtime-move-journal.ts`),
 so servers that reach the state folder by another path or from another namespace still share it.
 A move holds it from its first save to its outcome, and a reopen while it runs, so a journal whose lock
