@@ -32,6 +32,10 @@ import "./lib/viewport.ts";
 import { watchSheetExits } from "./lib/sheets.ts";
 import { startFoldRail } from "./lib/foldRail.ts";
 import { bootAssistantCall } from "./fork/assistant/callPage.ts";
+// Import these separately so Vite can put each one in the legacy CSS layer.
+import "./fork/chat/chat.css";
+import "./fork/chat/composer.css";
+import "./fork/component-overrides.css";
 import "./fork/styles.css";
 
 const FileReader = lazyComponent(() => import("./components/FileReader.tsx").then((m) => m.FileReader));
