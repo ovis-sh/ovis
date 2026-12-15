@@ -1,4 +1,4 @@
-/* the pull requests dialog shares the worktree dialog's shell (WorktreeDialog.css); these are its rows */
+/* The pull requests dialog uses the shared modal shell. */
 .pr-modal {
   width: min(100%, 640px);
 }
@@ -8,8 +8,17 @@
   margin-bottom: var(--space-3);
 }
 
-.pr-list {
-  gap: var(--space-2);
+.pr-search:focus-visible {
+  outline: var(--ring);
+  outline-offset: var(--ring-offset);
+}
+
+.pr-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .pr-row {
@@ -85,6 +94,15 @@
   flex: 0 0 auto;
 }
 
+@media (pointer: coarse), (max-width: 640px) {
+  .pr-modal :is(.input, .btn, .icon-button) {
+    min-height: var(--touch-target);
+    height: var(--touch-target);
+  }
+
+  .pr-modal .icon-button { min-width: var(--touch-target); }
+}
+
 /* a phone: the action takes the row's width under the copy */
 @media (max-width: 600px) {
   .pr-modal {
@@ -95,7 +113,7 @@
     flex-wrap: wrap;
   }
 
-  .pr-row .worktree-copy {
+  .pr-row .pr-copy {
     flex: 1 1 calc(100% - 40px);
   }
 
