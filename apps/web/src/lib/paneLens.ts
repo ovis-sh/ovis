@@ -9,13 +9,14 @@ export function defaultLens(hasAgent: boolean | null, defaultView: DefaultView, 
 
 export function chatComposerMounted(state: {
   presented: boolean;
+  cached?: boolean;
   paneId: string | null;
   chatMounted: boolean;
   secretActive: boolean;
   observing: boolean;
   ended: boolean;
 }): boolean {
-  return state.presented && state.paneId !== null && state.chatMounted && !state.secretActive && !state.observing && !state.ended;
+  return (state.presented || state.cached === true) && state.paneId !== null && state.chatMounted && !state.secretActive && !state.observing && !state.ended;
 }
 
 /**

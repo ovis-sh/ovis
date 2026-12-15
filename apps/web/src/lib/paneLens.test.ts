@@ -57,12 +57,14 @@ describe("PaneLenses", () => {
 describe("chatComposerMounted", () => {
   const base = { presented: true, paneId: "w1:p1", chatMounted: true, secretActive: false, observing: false, ended: false };
 
-  it("is true only when the chat composer is mounted and false while observing, masked, ended, or hidden", () => {
+  it("is true when presented or cached and false while observing, masked, ended, or hidden uncached", () => {
     expect(chatComposerMounted(base)).toBe(true);
+    expect(chatComposerMounted({ ...base, presented: false, cached: true })).toBe(true);
     expect(chatComposerMounted({ ...base, observing: true })).toBe(false);
     expect(chatComposerMounted({ ...base, secretActive: true })).toBe(false);
     expect(chatComposerMounted({ ...base, ended: true })).toBe(false);
     expect(chatComposerMounted({ ...base, presented: false })).toBe(false);
+    expect(chatComposerMounted({ ...base, presented: false, cached: false })).toBe(false);
     expect(chatComposerMounted({ ...base, chatMounted: false })).toBe(false);
     expect(chatComposerMounted({ ...base, paneId: null })).toBe(false);
   });

@@ -1,8 +1,21 @@
 import type { LayoutCell } from "./layoutMap.ts";
 
-export function visitPaneTab(previous: readonly string[], current: string | null, liveTabs: ReadonlySet<string>): readonly string[] {
+export const DESKTOP_PANE_TAB_CACHE_CAP = 10;
+export const COARSE_PANE_TAB_CACHE_CAP = 4;
+
+export function defaultPaneTabCacheCap(): number {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return DESKTOP_PANE_TAB_CACHE_CAP;
+  return window.matchMedia("(pointer: coarse)").matches ? COARSE_PANE_TAB_CACHE_CAP : DESKTOP_PANE_TAB_CACHE_CAP;
+}
+
+export function visitPaneTab(
+  previous: readonly string[],
+  current: string | null,
+  liveTabs: ReadonlySet<string>,
+  cap = defaultPaneTabCacheCap(),
+): readonly string[] {
   const surviving = previous.filter((id) => liveTabs.has(id) && id !== current);
-  return current !== null && liveTabs.has(current) ? [current, ...surviving].slice(0, 4) : surviving.slice(0, 4);
+  return current !== null && liveTabs.has(current) ? [current, ...surviving].slice(0, cap) : surviving.slice(0, cap);
 }
 
 /** Only previously mounted panes survive: new hidden splits must not acquire an attach. */

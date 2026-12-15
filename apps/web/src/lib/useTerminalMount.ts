@@ -10,7 +10,7 @@ import type { ClientRole } from "../../../../packages/protocol/protocol.ts";
 import type { ConversationDeltaFrame } from "./conversationStream.ts";
 import type { Settings } from "./settings-model.ts";
 import type { TerminalColors } from "./themes.ts";
-import { measurableFontStack, openingFontStack, TERMINAL_FONT_STACK } from "./fontFamily.ts";
+import { isFontSettled, measurableFontStack, openingFontStack, TERMINAL_FONT_STACK, terminalFontStack } from "./fontFamily.ts";
 import type { Translate } from "./i18n.ts";
 import { isMacPlatform } from "./shortcuts.ts";
 import { keyboardHoldsGrid, keyboardUp, onKeyboardChange } from "./keyboard.ts";
@@ -176,6 +176,7 @@ export interface TerminalMountDeps {
   t: Translate;
   tRef: RefObject<Translate>;
   termRef: RefObject<GhosttyTerminal | null>;
+  terminalFontFamily?: string;
   terminalFontSize: number;
   updateSettings: (patch: Partial<Settings>) => void;
   uploadFileRef: RefObject<(pane: string, image: Blob) => Promise<string>>;
@@ -191,7 +192,7 @@ export interface TerminalMountDeps {
 
 
 export function useTerminalMount(deps: TerminalMountDeps): void {
-  const { setTerminalHistory, scrollbackBytesRef, predictiveEchoRef, typeAheadRef, activeRef, baseFontRef, chatViewRef, clipboardTimerRef, coarseRef, commitPendingText, draftHeldForRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, keyboardHoldsRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, observeRef, openFileRef, openWebRef, reuseExternalLinkTabRef, colors, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reassertIfStaleRef, secretRef, secretNowRef, sessionRef, setConnected, setConnectedBefore, setConversationPushes, setInputError, setInputReady, setTerminal, sharedGridRef, shownRef, sizesPty, socketRef, syncNativeScrollRef, tRef, termRef, terminalFontSize, wheelStateRef } = deps;
+  const { setTerminalHistory, scrollbackBytesRef, predictiveEchoRef, typeAheadRef, activeRef, baseFontRef, chatViewRef, clipboardTimerRef, coarseRef, commitPendingText, draftHeldForRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, keyboardHoldsRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, observeRef, openFileRef, openWebRef, reuseExternalLinkTabRef, colors, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reassertIfStaleRef, secretRef, secretNowRef, sessionRef, setConnected, setConnectedBefore, setConversationPushes, setInputError, setInputReady, setTerminal, sharedGridRef, shownRef, sizesPty, socketRef, syncNativeScrollRef, tRef, termRef, terminalFontFamily = "", terminalFontSize, wheelStateRef } = deps;
 
     // Where this terminal is: its pane, and whether it is active, presented, shown and not the chat view.
     // Counted on every commit that changes it: an explicit copy still waiting for herdr's text is
@@ -245,7 +246,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // columns of the hero surface go dead. On herdr-core the terminal keeps the history (syncHistory).
         scrollback: 0,
         fontSize: terminalFontSize,
-        fontFamily: measurableFontStack(openingFontStack(TERMINAL_FONT_STACK)),
+        fontFamily: measurableFontStack(openingFontStack(terminalFontFamily !== "" && isFontSettled(terminalFontStack(terminalFontFamily), terminalFontSize) ? terminalFontStack(terminalFontFamily) : TERMINAL_FONT_STACK)),
         theme: { ...colors },
         // a program's own colors suit one background (Claude Code's question titles are #ffffff, near
         // 1:1 on a light palette): xterm moves a foreground under 4.5:1 toward black or white. Dim text
@@ -542,7 +543,11 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       for (const type of ["keydown", "keyup", "mousemove"] as const) window.addEventListener(type, onLinkKey, { capture: true });
       window.addEventListener("blur", offLinkKey);
       void loadHerdrUi();
-      const onOnline = (): void => { if (!herdrUiKnown()) void loadHerdrUi(); };
+      let syncSocketState = (): void => {};
+      const onOnline = (): void => {
+        if (!herdrUiKnown()) void loadHerdrUi();
+        syncSocketState();
+      };
       window.addEventListener("online", onOnline);
 
       const output = createTerminalOutput(m);
@@ -676,15 +681,19 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       };
       const editor = term.textarea;
       editor?.addEventListener("input", noteRefusedText, true);
-      const messages = createSessionListeners(m);
-      messages.attach();
-      session.connect();
-
-      const poll = window.setInterval(() => {
+      syncSocketState = (): void => {
+        if (m.disposed) return;
         setConnected(socket.connected);
         setConversationPushes(socket.conversationPushes());
         noteInputReady();
-      }, 1000);
+      };
+      const offSocketOpen = socket.onBeforeReplay(syncSocketState);
+      const offCarrierSync = socket.onCarrier(syncSocketState);
+      const offCarrierLostSync = socket.onCarrierLost(syncSocketState);
+      const messages = createSessionListeners(m);
+      messages.attach();
+      session.connect();
+      syncSocketState();
 
       const typing = createTyping(m);
       typing.attach();
@@ -796,7 +805,9 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         m.disposed = true;
         term.options.disableStdin = true;
         pendingScopeRef.current = null;
-        window.clearInterval(poll);
+        offSocketOpen();
+        offCarrierSync();
+        offCarrierLostSync();
         observer.disconnect();
         detachKeyboard();
         offLayoutResize();

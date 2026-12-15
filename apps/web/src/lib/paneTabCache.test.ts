@@ -1,13 +1,34 @@
 import { describe, expect, it } from "bun:test";
-import { cachedPaneCells, orderedPaneCells, visitPaneTab } from "./paneTabCache.ts";
+import { cachedPaneCells, COARSE_PANE_TAB_CACHE_CAP, defaultPaneTabCacheCap, DESKTOP_PANE_TAB_CACHE_CAP, orderedPaneCells, visitPaneTab } from "./paneTabCache.ts";
 
 describe("pane tab cache", () => {
-  const liveTabs = new Set(["a", "b", "c", "d", "e"]);
-  it("keeps three previous tabs and promotes a return without duplicates", () => {
+  const liveTabs = new Set(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"]);
+  it("keeps nine previous tabs on desktop and promotes a return without duplicates", () => {
+    const visits = ["j", "i", "h", "g", "f", "e", "d", "c", "b", "a"];
+    expect(visitPaneTab(visits, "k", liveTabs)).toEqual(["k", "j", "i", "h", "g", "f", "e", "d", "c", "b"]);
+    expect(visitPaneTab(visits, "b", liveTabs)).toEqual(["b", "j", "i", "h", "g", "f", "e", "d", "c", "a"]);
+    expect(visitPaneTab(visits, "j", liveTabs)).toEqual(visits);
+  });
+  it("keeps three previous tabs on coarse/mobile pointers and honors explicit caps", () => {
     const visits = ["d", "c", "b", "a"];
-    expect(visitPaneTab(visits, "e", liveTabs)).toEqual(["e", "d", "c", "b"]);
-    expect(visitPaneTab(visits, "b", liveTabs)).toEqual(["b", "d", "c", "a"]);
-    expect(visitPaneTab(visits, "d", liveTabs)).toEqual(visits);
+    expect(visitPaneTab(visits, "e", liveTabs, COARSE_PANE_TAB_CACHE_CAP)).toEqual(["e", "d", "c", "b"]);
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "window");
+    try {
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: { matchMedia: (query: string) => ({ matches: query === "(pointer: coarse)" }) },
+      });
+      expect(defaultPaneTabCacheCap()).toBe(COARSE_PANE_TAB_CACHE_CAP);
+      expect(visitPaneTab(visits, "e", liveTabs)).toEqual(["e", "d", "c", "b"]);
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: { matchMedia: () => ({ matches: false }) },
+      });
+      expect(defaultPaneTabCacheCap()).toBe(DESKTOP_PANE_TAB_CACHE_CAP);
+    } finally {
+      if (saved) Object.defineProperty(globalThis, "window", saved);
+      else Reflect.deleteProperty(globalThis, "window");
+    }
   });
   it("drops closed tabs and leaves unvisited tabs cold", () => {
     expect(visitPaneTab(["c", "b", "a"], "b", new Set(["a", "b", "d"]))).toEqual(["b", "a"]);
