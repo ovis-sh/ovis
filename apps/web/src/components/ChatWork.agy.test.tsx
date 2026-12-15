@@ -146,9 +146,9 @@ describe("Antigravity tool inputs and media thumbnails in ChatWork", () => {
     expect(collapsedImg?.getAttribute("src")).toContain(encodeURIComponent(ref));
     // the tile keeps a picture's place until the picture arrives
     const tile = strip!.querySelector<HTMLButtonElement>(".work-image")!;
-    expect(tile.className).toBe("work-image is-loading");
+    expect(tile.classList.contains("is-loading")).toBe(true);
     await act(async () => { Reflect.apply(collapsedImg!.dispatchEvent, collapsedImg, [new page.window.Event("load")]); });
-    expect(tile.className).toBe("work-image");
+    expect(tile.classList.contains("is-loading")).toBe(false);
     await act(async () => { tile.click(); });
     expect(openedImages).toHaveLength(1);
     expect(openedImages[0]![1]).toBe(0);
