@@ -1078,8 +1078,9 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
         return queuedQuestionCurrent("p", queued, { menu, cursor: 0 });
       };
       expect(await check()).toBe(true);
-      expect(await check({ switchAt: 1 })).toBe(false);
-      expect(await check({ switchAt: 2 })).toBe(false);
+      const views = screenReads;
+      expect(views).toBeGreaterThan(0);
+      for (let switchAt = 1; switchAt <= views; switchAt++) expect(await check({ switchAt })).toBe(false);
       expect(await check({ moveAt: 2 })).toBe(false);
       expect(await check({ moveAt: 3 })).toBe(false);
     } finally {
