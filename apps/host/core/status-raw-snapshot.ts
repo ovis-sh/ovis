@@ -138,6 +138,7 @@ export async function readRawSnapshot(hub: RawSnapshotHub, current = hub.lifetim
     toldClaudePrompts.delete(paneId);
     toldFailures.delete(paneId);
     codexAlertTurn.delete(paneId);
+    hearAgy(paneId, null, "idle");
   }
   for (const pane of named.panes) {
     if ((agentRead.get(pane.pane_id) ?? 0) > read) continue;

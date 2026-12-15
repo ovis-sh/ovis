@@ -161,3 +161,34 @@ it("ends the looks of a pane that closed, moved or runs another agent: their tim
     expect(await shown()).toBe("working");
   } finally { reads.mockRestore(); jest.useRealTimers(); }
 });
+
+it("stops Agy looks when a pane disappears from a fresh snapshot or herdr is replaced", async () => {
+  jest.useFakeTimers();
+  let herdrId = "herdr-1";
+  const h = hub(undefined, undefined, undefined, () => herdrId);
+  const { waiting, reads } = heldReads();
+  try {
+    h.herdrSays(pane("working"));
+    await h.snapshot();
+    expect(waiting).toHaveLength(1);
+    waiting[0]!.answer(atWork);
+    await h.status.agyLooks();
+    // pane omitted from the next fresh snapshot without a paneClosed event: its look interval stops
+    h.herdrSays();
+    await h.snapshot();
+    jest.advanceTimersByTime(10_000);
+    expect(waiting).toHaveLength(1);
+
+    // start a look again, then replace the herdr server: old interval must be cancelled before the map clears
+    h.herdrSays(pane("working"));
+    await h.snapshot();
+    expect(waiting).toHaveLength(2);
+    waiting[1]!.answer(atWork);
+    await h.status.agyLooks();
+    herdrId = "herdr-2";
+    h.herdrSays();
+    await h.snapshot();
+    jest.advanceTimersByTime(10_000);
+    expect(waiting).toHaveLength(2);
+  } finally { reads.mockRestore(); jest.useRealTimers(); }
+});

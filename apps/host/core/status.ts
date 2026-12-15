@@ -345,9 +345,14 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
    * (a dialog, a scrolled view), drops the rest and leaves herdr's word.
    */
   const agyAtRest = lifetime.set<string>();
-  // a replaced herdr names no pane of the last one: each look of it ends with it
-  const agyLooks = lifetime.map<string, { timer: ReturnType<typeof setInterval>; issued: number; taken: number }>();
-  lifetime.onReplace(() => { for (const look of agyLooks.values()) clearInterval(look.timer); });
+  // a replaced herdr names no pane of the last one: cancel timers before clearing the map in one reset step
+  const agyLooks = lifetime.register(
+    new Map<string, { timer: ReturnType<typeof setInterval>; issued: number; taken: number }>(),
+    (looks) => {
+      for (const look of looks.values()) clearInterval(look.timer);
+      looks.clear();
+    },
+  );
   const AGY_LOOK_MS = 2_000;
   function restingAgy(paneId: string, status: AgentStatus): AgentStatus {
     return status === "working" && agentNow.get(paneId) === "agy" && agyAtRest.has(paneId) ? "idle" : status;
