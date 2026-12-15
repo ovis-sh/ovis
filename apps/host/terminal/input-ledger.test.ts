@@ -204,6 +204,32 @@ describe("the recorded sinks", () => {
     expect(inputController.liveRequest("p", writer)).toBe(false);
   });
 
+  test.each(["text", "keys", "prompt"])("rechecks both guards at the %s write after confirmation", async method => {
+    let current = true;
+    let authorized = true;
+    const writer: Writer = {
+      kind: "ovis", source: "composer",
+      targetGuard: { confirm: async () => true, stillCurrent: () => current },
+    };
+    const guard = () => authorized;
+    const handoff = async (allowed?: () => boolean, confirm?: () => Promise<boolean>) => {
+      expect(await confirm?.()).toBe(true);
+      expect(allowed?.()).toBe(true);
+      current = false;
+      expect(allowed?.()).toBe(false);
+      current = true;
+      authorized = false;
+      expect(allowed?.()).toBe(false);
+    };
+    spyOn(herdr, "paneSendText").mockImplementation(async (...args) => handoff(args[3], args[4]));
+    spyOn(herdr, "paneSendKeys").mockImplementation(async (...args) => handoff(args[3], args[4]));
+    spyOn(herdr, "agentPrompt").mockImplementation(async (...args) => handoff(args[3], args[5]));
+    if (method === "text") await inputController.sendText(writer, "p", "x", { guard });
+    else if (method === "keys") await inputController.sendKeys(writer, "p", ["Enter"], { guard });
+    else await inputController.promptAgent(writer, "p", "x", guard);
+    expect(authorized).toBe(false);
+  });
+
   test("hand herdr's client the pane and writer to record at the hand-over, never recording at the guard", async () => {
     const hand = handed();
     const guard = mock(() => true);
