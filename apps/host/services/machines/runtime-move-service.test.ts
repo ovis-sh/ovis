@@ -1,4 +1,6 @@
 import { afterAll, describe, expect, it, spyOn } from "bun:test";
+import * as agyModule from "../../agents/agy/agy-store.ts";
+import * as holder from "./runtime-move-confirm.ts";
 import * as omoModule from "../../agents/omo/omo.ts";
 import * as transcriptPaths from "../../panes/transcript-paths.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +11,7 @@ import * as client from "../../herdr/client.ts";
 import { inputController } from "../../terminal/input-ledger.ts";
 import { HerdrError } from "../../herdr/client.ts";
 import { herdrSource, sameShape } from "./runtime-move-service.ts";
-import { sessionAwarePane, withAgentSessions } from "./runtime-move-agents.ts";
+import { moveAgentReaders, sessionAwarePane, withAgentSessions } from "./runtime-move-agents.ts";
 
 const resting = { activity: "idle", owner: "holder" } as const;
 
@@ -304,6 +306,56 @@ describe("native work during a move", () => {
   });
 
   for (const agent of ["agy", "omo"] as const) {
+    it.each(["holder", "pane", "unchanged"] as const)(agent + " confirms native work before committing the exit (%s)", async (change) => {
+      const raw = pane(agent === "agy" ? "agy" : "pi");
+      const store = { session: "s-held", pid: 23, started: "start", root: sessions, path: file };
+      let busy = false;
+      let confirming = false;
+      let holderRead = false;
+      let initialLock = false;
+      const onHolder = () => {
+        if (!confirming) return;
+        holderRead = true;
+        if (change === "holder") busy = true;
+      };
+      const spies = [
+        spyOn(holder, "moveStore").mockReturnValue(sessions),
+        spyOn(agyModule, "readAgyStore").mockImplementation(async () => {
+          if (confirming && initialLock) onHolder();
+          initialLock = confirming;
+          return store;
+        }),
+        spyOn(omoModule, "omoSessionForPane").mockResolvedValue({ path: file, pending: null }),
+        spyOn(holder, "resumedAgentPid").mockImplementation(async () => { onHolder(); return store.pid; }),
+      ];
+      const trackers = {
+        taskAgents: { verifiedAgyCount: async () => busy ? 1 : 0 },
+        omo: { refresh: async () => {}, moveStatus: async () => busy ? "working" as const : "idle" as const },
+      };
+      const readers = moveAgentReaders(() => trackers);
+      readers.runsOmo = async () => agent === "omo";
+      const get = async () => {
+        if (holderRead && change === "pane") busy = true;
+        return raw;
+      };
+      const writes: string[] = [];
+      const admit = async (text: string, confirm?: () => Promise<boolean>) => {
+        confirming = true;
+        if (confirm && !await confirm()) throw new HerdrError("cancelled", "refused");
+        writes.push(text);
+      };
+      try {
+        const source = herdrSource(() => false, async () => true, inline,
+          async (_id, text, _socket, _guard, _hand, confirm) => admit(text, confirm),
+          (id) => sessionAwarePane(id, get, readers, async () => [raw]),
+          async (_id, text, _guard, pasted, confirm) => { writes.push(text); pasted(); await admit("Enter", confirm); });
+        const answer = await source.sendExit("p", agent, "s-held", agent === "agy" ? "/exit" : "/quit").catch(() => "partial");
+        const allowed = agent === "agy" ? ["sent", ["/exit"]] : ["sent", ["/quit", "Enter"]];
+        const refused = agent === "agy" ? ["agent_busy", []] : ["partial", ["/quit"]];
+        expect([answer, writes]).toEqual(change === "unchanged" ? allowed : refused);
+      } finally { for (const spy of spies) spy.mockRestore(); }
+    });
+
     it.each(["working", "blocked", null] as const)("does not end " + agent + " when native activity is %s and herdr says idle", async (activity) => {
       const { bound, sent, exit } = await inspect(agent, activity);
       expect({ status: bound.agent_status, sent, exit }).toEqual({ status: activity ?? "unknown", sent: [], exit: "agent_busy" });
