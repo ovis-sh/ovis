@@ -166,6 +166,14 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       columns[6] = "› Ask Codex to do anything │›";
       columns[9] = "  ← for agents · ? for shortcuts · ^/ for side │";
       expect(await codexDisplayRollout(current, hint, home)).toMatchObject({ path: file(main) });
+      const working = (text: string) => [
+        { type: "event_msg", payload: { type: "task_started", turn_id: "new" } },
+        { type: "event_msg", payload: { type: "item_completed", turn_id: "new", item: { type: "UserMessage", content: [{ type: "text", text }] } } },
+      ].map(row => JSON.stringify(row)).join("\n") + "\n";
+      writeFileSync(file(side), sideRows + complete("side first", "answer") + working("different question"));
+      expect(await codexDisplayRollout(current, hint, home)).toMatchObject({ path: file(main) });
+      writeFileSync(file(side), sideRows + complete("side first", "answer") + working("parent only"));
+      expect(await codexDisplayRollout(current, hint, home)).toBeNull();
     } finally { read.mockRestore(); snapshot.mockRestore(); }
   });
 

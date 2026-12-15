@@ -35,10 +35,13 @@ export function codexColumns(screen: string): { main: string; side: string; focu
 export function completedExchange(screen: string, candidates: Candidate[]) {
   const shown = footedAnswer(footedView(tipStripped(screen, candidates) ?? screen));
   if (!shown) return null;
+  const question = shown.rows.join("\n");
+  // A side thread inherits the parent's prompts. Only its open turn can still be streaming this reply.
+  if (candidates.some(item => turnOf(item) === true && completedRowsMatch(runningQuestion(item) ?? "", question))) return null;
   const matches = candidates.filter(item => {
     const last = lastTurnOf(item);
     return last?.asked && last.answer && completedTurnOf(item) === last.turn
-      && completedRowsMatch(last.asked, shown.rows.join("\n")) && completedRowsMatch(last.answer, shown.text);
+      && completedRowsMatch(last.asked, question) && completedRowsMatch(last.answer, shown.text);
   });
   return matches.length === 1 ? matches[0] : null;
 }

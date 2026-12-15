@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { codexResumeHint, watchCodexResume } from "./codex-resume-hint.ts";
+import { codexResumeHint, codexResumeObservation, watchCodexResume } from "./codex-resume-hint.ts";
 
 const id = "01a278a1-c871-7bd3-a2a7-56de00127cc1";
 const expected = { pid: 456, time: 1700000000, threadId: id };
@@ -9,6 +9,21 @@ const args = (...words: string[]) => frame(`argv=${words.map(b64).join(",")}`);
 const report = args("/bin/codex", "resume", id);
 const clear = frame("clear=1");
 const get = () => codexResumeHint("pane", "t1");
+
+it("preserves a process clear across pauses without blocking a non-reporting terminal", () => {
+  const watch = watchCodexResume("pane", "t1");
+  try {
+    watch.reset();
+    expect(codexResumeObservation("pane", "t1")).toBeUndefined();
+    watch.feed(clear);
+    watch.reset();
+    expect(codexResumeObservation("pane", "t1")).toEqual({ ...expected, threadId: null });
+    watch.feed(report);
+    expect(get()).toEqual(expected);
+    watch.reset();
+    expect(codexResumeObservation("pane", "t1")).toBeUndefined();
+  } finally { watch.close(); }
+});
 
 it("recognizes Codex resume frames across every split and never holds unrelated output", () => {
   const watch = watchCodexResume("pane", "t1");

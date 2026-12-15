@@ -105,7 +105,9 @@ export function watchCodexResume(paneId: string, terminalId: string) {
     }
   }
   function reset(): void {
-    owner.report = undefined;
+    // Backpressure can discard an older positive hint, but cannot undo this process's explicit clear.
+    const report = typeof owner.report === "string" ? parse(owner.report) : owner.report;
+    owner.report = report?.threadId === null ? report : undefined;
     body = undefined;
     escape = false;
   }
@@ -114,7 +116,9 @@ export function watchCodexResume(paneId: string, terminalId: string) {
     reset,
     close() {
       if (active.get(paneId) === owner) active.delete(paneId);
-      reset();
+      owner.report = undefined;
+      body = undefined;
+      escape = false;
     },
   };
 }

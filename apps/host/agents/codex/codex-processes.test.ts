@@ -2701,6 +2701,8 @@ heldIt("shows a corroborated recovery hint only in Chat and drops a page when th
     here.mockReturnValue(runtime.HERDR_CORE);
     stream.feed(clear);
     await expect(paneConversation(root, home)).rejects.toMatchObject(unavailable);
+    stream.reset();
+    await expect(paneConversation(root, home)).rejects.toMatchObject(unavailable);
     const replacement = await runningCodex(false, { ...process.env, CODEX_HOME: home });
     foreground = [{ pid: replacement.pid, argv: ["codex", "--yolo"] }];
     expect((await paneConversation(root, home)).turns).toHaveLength(2);
@@ -2731,7 +2733,8 @@ heldIt("identifies a unique completed exchange across panes without a report, in
   await loaded(thread, otherId);
   expect(await codexDisplayRollout(pane, hint, home)).toMatchObject({ path, pid: hint.pid });
   expect(await codexDisplayRollout(pane, { ...hint, threadId: otherId }, home)).toBeNull();
-  for (const args of [[], ["--yolo"], ["-s", "workspace-write"], ["resume", otherId]]) {
+  for (const args of [[], ["--yolo"], ["-s", "workspace-write"], ["resume", otherId],
+    ["Explain this repository"], ["resume", otherId, "review"], ["--", "exec"], ["-C", "review", "Explain this repository"]]) {
     foreground = [{ pid: hint.pid, argv: ["codex", ...args] }];
     expect(await codexDisplayRollout(pane, null, home), args.join(" ")).toMatchObject({ path, pid: hint.pid });
   }
@@ -2779,8 +2782,11 @@ heldIt("rejects a Codex resume hint from another process, generation, store or b
   expect(await codexDisplayRollout(pane, hint, join(root, "another"))).toBeNull();
   expect(await codexDisplayProcess(pane, home)).toMatchObject({ pid: hint.pid, home });
   expect(await codexDisplayProcess({ ...pane, agent: "claude" }, home)).toBeNull();
-  foreground = [{ pid: hint.pid, argv: ["codex", "-s", "workspace-write", "exec", "hello"] }];
-  expect(await codexDisplayProcess(pane, home)).toBeNull();
+  for (const args of [["-s", "workspace-write", "exec", "hello"], ["--yolo", "review"], ["-C", "resume", "app-server"],
+    ["--model=custom", "e", "hello"], ["--unknown", "exec"], ["mcp-server"]]) {
+    foreground = [{ pid: hint.pid, argv: ["codex", ...args] }];
+    expect(await codexDisplayProcess(pane, home), args.join(" ")).toBeNull();
+  }
   foreground = [{ pid: hint.pid, argv: ["codex", "--remote", "unix:///tmp/elsewhere"] }];
   expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
 });
