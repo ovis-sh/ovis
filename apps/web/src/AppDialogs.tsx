@@ -154,7 +154,7 @@ export function AppDialogs({
           void load();
         }}
       /></MachineContext.Provider>
-      {sessionHistory && sessionHistoryWorkspace && <MachineContext.Provider value={sessionHistory.machineId}><LazySurface mode="sheet" onClose={closeSessionHistory} resetKey={sessionHistory}><SessionHistory
+      {sessionHistory && sessionHistoryWorkspace && <MachineContext.Provider value={sessionHistory.machineId}><LazySurface mode="sheet" label={t("Earlier sessions…")} onClose={closeSessionHistory} resetKey={sessionHistory}><SessionHistory
         workspace={sessionHistoryWorkspace.workspace}
         machineName={machines.find((m) => m.id === sessionHistory.machineId)?.name}
         panes={sessionHistoryWorkspace.panes}
@@ -175,7 +175,7 @@ export function AppDialogs({
           void load();
         }}
       /></LazySurface></MachineContext.Provider>}
-      {machineDialog && <LazySurface mode="sheet" onClose={closeMachineDialog} resetKey={machineDialog}><MachineDialog updateRemote={updateRemote} machine={machineDialog === "new" ? undefined : machineDialog} preset={machineDialog === "new" ? addPcPreset ?? undefined : undefined} onClose={closeMachineDialog} onConnected={(id) => { closeMachineDialog(); selectTarget(id, null); void load(); }} /></LazySurface>}
+      {machineDialog && <LazySurface mode="sheet" label={machineDialog === "new" ? t("Add PC") : machineDialog.name} onClose={closeMachineDialog} resetKey={machineDialog}><MachineDialog updateRemote={updateRemote} machine={machineDialog === "new" ? undefined : machineDialog} preset={machineDialog === "new" ? addPcPreset ?? undefined : undefined} onClose={closeMachineDialog} onConnected={(id) => { closeMachineDialog(); selectTarget(id, null); void load(); }} /></LazySurface>}
       <Droplet onOpen={(machineId, paneId) => {
         if (!machinesRef.current.find((m) => m.id === machineId)?.snapshot?.panes.some((p) => p.pane_id === paneId)) return;
         // Files lists the pane it was opened on, and would open its paths on the new one

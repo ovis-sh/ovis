@@ -266,7 +266,7 @@ await withDemoBrowser({ tempPrefix: "ovis-phone-back-demo-", prefix: "/" }, asyn
       const addPc = page.locator("dialog.machine-dialog");
       await settings.waitFor({ state: "detached" });
       if (slow) {
-        const opening = page.getByRole("dialog").getByRole("status").filter({ hasText: "Opening…" });
+        const opening = page.getByRole("dialog", { name: "Add PC", exact: true }).getByRole("status").filter({ hasText: "Opening…" });
         try {
           await opening.waitFor({ timeout: 10_000 });
           await entryHeld(page);
