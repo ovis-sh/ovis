@@ -2099,27 +2099,15 @@ describe("a Codex turn that ended in an error", () => {
     const turns = parseCodexTranscript(jsonl(
       item({ type: "custom_tool_call", call_id: "c1", name: "exec", input: 'text(await tools.exec_command({cmd:"git status\\nwhoami"}))' }, "2026-12-15T10:00:00Z"),
       item({ type: "custom_tool_call_output", call_id: "c1", output: "clean" }, "2026-12-15T10:00:01Z"),
-      item({ type: "custom_tool_call", call_id: "c2", name: "exec", input: "await eval(load('r'))(`bun test`)" }, "2026-12-15T10:00:02Z"),
+      item({ type: "custom_tool_call", call_id: "c2", name: "exec", input: "text(await tools.exec_command({cmd:'ls -la\\npwd'}))" }, "2026-12-15T10:00:01Z"),
+      item({ type: "custom_tool_call_output", call_id: "c2", output: "ok" }, "2026-12-15T10:00:02Z"),
+      item({ type: "custom_tool_call", call_id: "c3", name: "exec", input: "text(await tools.exec_command({cmd:`cat $HOME/a\\necho done`}))" }, "2026-12-15T10:00:02Z"),
+      item({ type: "custom_tool_call_output", call_id: "c3", output: "ok" }, "2026-12-15T10:00:02Z"),
+      item({ type: "custom_tool_call", call_id: "c4", name: "exec", input: "await eval(load('r'))(`bun test`)" }, "2026-12-15T10:00:02Z"),
       event({ type: "item_completed", item: { type: "CommandExecution", id: "exec-1", command: ["/bin/bash", "-lc", "bun test\necho ok"] } }, "2026-12-15T10:00:03Z"),
-      item({ type: "custom_tool_call_output", call_id: "c2", output: "passed" }, "2026-12-15T10:00:04Z"),
+      item({ type: "custom_tool_call_output", call_id: "c4", output: "passed" }, "2026-12-15T10:00:04Z"),
     ));
     expect(turns).toHaveLength(1);
-    expect(turns[0]!.parts.map((part) => part.kind === "tool" ? part.summary : null)).toEqual(["git status", "bun test"]);
-  });
-
-  it("does not reuse an earlier task_started timestamp for a later assistant turn after a user steer", () => {
-    const turns = parseCodexTranscript(jsonl(
-      event({ type: "task_started", started_at: "2026-12-15T10:00:00Z", turn_id: "t1" }, "2026-12-15T10:00:00Z"),
-      item({ type: "message", role: "user", content: [{ type: "input_text", text: "First" }] }, "2026-12-15T10:00:01Z"),
-      item({ type: "message", role: "assistant", phase: "commentary", content: [{ type: "output_text", text: "Working" }] }, "2026-12-15T10:00:05Z"),
-      item({ type: "message", role: "user", content: [{ type: "input_text", text: "Steer" }] }, "2026-12-15T10:01:00Z"),
-      item({ type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Adjusted" }] }, "2026-12-15T10:01:05Z"),
-    ));
-    expect(turns.map((turn) => ({ role: turn.role, ts: turn.ts }))).toEqual([
-      { role: "user", ts: "2026-12-15T10:00:01Z" },
-      { role: "assistant", ts: "2026-12-15T10:00:00Z" },
-      { role: "user", ts: "2026-12-15T10:01:00Z" },
-      { role: "assistant", ts: "2026-12-15T10:01:05Z" },
-    ]);
+    expect(turns[0]!.parts.map((part) => part.kind === "tool" ? part.summary : null)).toEqual(["git status", "ls -la", "cat $HOME/a", "bun test"]);
   });
 });

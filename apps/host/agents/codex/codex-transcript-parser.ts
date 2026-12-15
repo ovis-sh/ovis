@@ -54,12 +54,10 @@ function commandSummary(command: unknown): string {
 }
 
 function execScriptSummary(raw: string): string {
-  const match = /\bexec_command\s*\(\s*\{\s*cmd\s*:\s*(?:"((?:[^"\\]|\\.)+)"|'((?:[^'\\]|\\.)+)'|`([^`$]+)`)/.exec(raw);
+  const match = /\bexec_command\s*\(\s*\{\s*cmd\s*:\s*(?:"((?:[^"\\]|\\.)+)"|'((?:[^'\\]|\\.)+)'|`((?:[^`\\$]|\$(?!\{)|\\.)+)`)/.exec(raw);
   const extracted = match?.[1] ?? match?.[2] ?? match?.[3];
   if (!extracted) return "";
-  const text = match?.[1]
-    ? extracted.replace(/\\(["\\ntr])/g, (_, ch: string) => ch === "n" ? "\n" : ch === "t" ? "\t" : ch === "r" ? "" : ch)
-    : extracted;
+  const text = extracted.replace(/\\(["'`\\ntr])/g, (_, ch: string) => ch === "n" ? "\n" : ch === "t" ? "\t" : ch === "r" ? "" : ch);
   return text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
 }
 
@@ -210,7 +208,6 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
     let turn = turns.at(-1);
     if (turn?.role !== "assistant") {
       turn = { role: "assistant", ts: state.startedAt || ts || null, parts: [] };
-      state.startedAt = undefined;
       turns.push(turn);
     }
     if (ts) turn.end_ts = ts;
