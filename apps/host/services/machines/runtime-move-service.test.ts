@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MovePane, MovePlan } from "../../../../packages/protocol/runtime-move.ts";
 import { HerdrError } from "../../herdr/client.ts";
-import { herdrSource, sameShape, sessionAwarePane, withAgentSessions } from "./runtime-move-service.ts";
+import { herdrSource, sameShape } from "./runtime-move-service.ts";
+import { sessionAwarePane, withAgentSessions } from "./runtime-move-agents.ts";
+
+const resting = { activity: "idle", owner: "holder" } as const;
 
 const plan = (panes: MovePane[]): MovePlan => ({ ready: true, revision: "r", workspaces: [{ workspace_id: "w1", name: "ovis", tabs: [{ tab_id: "t1", name: "1", root: { pane: "a" } }] }], panes });
 const shown = plan([
@@ -120,25 +123,25 @@ it("asks the queue again at herdr's write, and counts what herdr refuses before 
   }
 });
 
-it("binds an Agy herdr names no conversation for to the one its store names, and leaves every other pane", async () => {
+it("checks the lock even for a reported Agy conversation and refuses unread sessions", async () => {
   const pane = (pane_id: string, agent: string | null, agent_session: unknown = null) => ({ pane_id, agent, agent_status: "idle", agent_session, tab_id: "t1", workspace_id: "w1", cwd: "/w" }) as never;
   const herdr = { source: "herdr:antigravity_cli", agent: "agy", kind: "id", value: "from-herdr" };
   const snapshot = { workspaces: [], tabs: [], layouts: [], agents: [], panes: [pane("fresh", "agy"), pane("known", "agy", herdr), pane("new", "agy"), pane("lost", "agy"), pane("broken", "agy"), pane("shell", null)] } as never;
   const asked: string[] = [];
   const bound = await withAgentSessions(snapshot, {
-    agyStore: async (each) => { asked.push(each.pane_id); if (each.pane_id === "broken") throw new Error("lock read failed"); return each.pane_id === "fresh" ? { session: "c1" } : null; },
-    agyFresh: async (each) => each.pane_id === "new",
-    runsOmo: async () => false, omoSessionOf: async () => ({ path: null, pending: null }),
+    agyStore: async (each) => { asked.push(each.pane_id); if (each.pane_id === "broken") throw new Error("lock read failed"); return each.pane_id === "fresh" ? { ...resting, session: "c1" } : null; },
+    agyFresh: async (each) => each.pane_id === "new" ? "new-process" : null,
+    runsOmo: async () => false, omoSessionOf: async () => ({ ...resting, path: null, pending: null }),
   });
   // no store, proven to hold none: no conversation; no store and no such proof, or a lookup that failed: one unread ("")
-  expect(bound.panes.map((each) => [each.pane_id, each.agent_session?.value ?? null])).toEqual([["fresh", "c1"], ["known", "from-herdr"], ["new", null], ["lost", ""], ["broken", ""], ["shell", null]]);
-  expect(asked.sort()).toEqual(["broken", "fresh", "lost", "new"]);
+  expect(bound.panes.map((each) => [each.pane_id, each.agent_session?.value ?? null])).toEqual([["fresh", "c1"], ["known", ""], ["new", null], ["lost", ""], ["broken", ""], ["shell", null]]);
+  expect(asked.sort()).toEqual(["broken", "fresh", "known", "lost", "new"]);
 });
 
 it("reads an Agy's status again after its store is looked up, so a turn begun meanwhile is seen", async () => {
   const reads: string[] = ["idle", "working"];
   const get = (async (pane_id: string) => ({ pane_id, agent: "agy", agent_status: reads.shift() ?? "working", agent_session: null })) as never;
-  const pane = await sessionAwarePane("a", get, { agyStore: async () => ({ session: "c1" }), agyFresh: async () => false, runsOmo: async () => false, omoSessionOf: async () => ({ path: null, pending: null }) });
+  const pane = await sessionAwarePane("a", get, { agyStore: async () => ({ ...resting, session: "c1" }), agyFresh: async () => null, runsOmo: async () => false, omoSessionOf: async () => ({ ...resting, path: null, pending: null }) });
   expect(pane).toMatchObject({ agent_status: "working", agent_session: { source: "ovis:agy", value: "c1" } });
   expect(reads).toEqual([]);
 });
@@ -155,14 +158,14 @@ it("names an OmO pane omo and binds it to the session its file names, whatever h
     panes: [pane("omo", "pi"), pane("child", "claude"), pane("unbound", "pi"), pane("unknown", "pi"), pane("failed", "pi"), pane("headless", "pi"), pane("pi", "pi")] } as never;
   const bound = await withAgentSessions(snapshot, {
     agyStore: async () => null,
-    agyFresh: async () => false,
+    agyFresh: async () => null,
     runsOmo: async (id) => id !== "pi",
     omoSessionOf: async (id) => {
       if (id === "failed") throw new Error("process read failed");
       // a session held with nothing written yet; none found at all (several OmOs share the folder); a file with no header
-      if (id === "unbound") return { path: null, pending: "s-new" };
-      if (id === "unknown") return { path: null, pending: null };
-      return { path: id === "headless" ? join(sessions, "no-header.jsonl") : file, pending: null };
+      if (id === "unbound") return { ...resting, path: null, pending: "s-new" };
+      if (id === "unknown") return { ...resting, path: null, pending: null };
+      return { ...resting, path: id === "headless" ? join(sessions, "no-header.jsonl") : file, pending: null };
     },
   });
   // only a session held with nothing in it is none: every lookup that tells nothing is a session unread ("")
@@ -188,7 +191,7 @@ it("reads only an OmO session file's header, however long its transcript", async
   writeFileSync(file, JSON.stringify({ type: "session", version: 3, id: "s-long", cwd: "/w" }) + "\n" + (JSON.stringify({ type: "message", text: "x".repeat(1000) }) + "\n").repeat(5000));
   const pane = { pane_id: "omo", agent: "pi", agent_status: "idle", agent_session: null, tab_id: "t1", workspace_id: "w1", cwd: "/w" } as never;
   const snapshot = { workspaces: [], tabs: [], layouts: [], agents: [], panes: [pane] } as never;
-  const bound = await withAgentSessions(snapshot, { agyStore: async () => null, agyFresh: async () => false, runsOmo: async () => true, omoSessionOf: async () => ({ path: file, pending: null }) });
+  const bound = await withAgentSessions(snapshot, { agyStore: async () => null, agyFresh: async () => null, runsOmo: async () => true, omoSessionOf: async () => ({ ...resting, path: file, pending: null }) });
   expect(bound.panes[0]).toMatchObject({ agent: "omo", agent_session: { value: "s-long" } });
 });
 
@@ -222,19 +225,19 @@ describe("a pane that takes work while the move looks it up", () => {
 
   it("sends no OmO its exit once a turn starts while its session is read", async () => {
     const { get } = world("pi", ["idle", "working"]);
-    const readers = { agyStore: async () => null, agyFresh: async () => false, runsOmo: async () => true, omoSessionOf: async () => ({ path: header, pending: null }) };
+    const readers = { agyStore: async () => null, agyFresh: async () => null, runsOmo: async () => true, omoSessionOf: async () => ({ ...resting, path: header, pending: null }) };
     expect(await exitOf("omo", get, readers, "s-race")).toEqual({ answer: "agent_busy", sent: [] });
   });
 
   it("sends a plain agent no exit once a turn starts while the move asks whether it runs OmO", async () => {
     const { state, get } = world("claude", ["idle"]);
-    const readers = { agyStore: async () => null, agyFresh: async () => false, runsOmo: async () => { state.status = ["working"]; return false; }, omoSessionOf: async () => ({ path: null, pending: null }) };
+    const readers = { agyStore: async () => null, agyFresh: async () => null, runsOmo: async () => { state.status = ["working"]; return false; }, omoSessionOf: async () => ({ ...resting, path: null, pending: null }) };
     expect(await exitOf("claude", get, readers, null)).toEqual({ answer: "agent_busy", sent: [] });
   });
 
   it("binds no OmO session to a pane whose agent changed during the read", async () => {
     const { state, get } = world("pi", ["idle"]);
-    const readers = { agyStore: async () => null, agyFresh: async () => false, runsOmo: async () => true, omoSessionOf: async () => { state.agent = "claude"; return { path: header, pending: null }; } };
+    const readers = { agyStore: async () => null, agyFresh: async () => null, runsOmo: async () => true, omoSessionOf: async () => { state.agent = "claude"; return { ...resting, path: header, pending: null }; } };
     // herdr names another agent now: not named omo, and the session looked up stands for none of it (unread, "")
     expect(await sessionAwarePane("p1", get, readers, async () => [])).toMatchObject({ agent: "claude", agent_session: { value: "" } });
     state.agent = "pi";
@@ -243,10 +246,10 @@ describe("a pane that takes work while the move looks it up", () => {
 
   it("still ends an OmO and a plain agent that stay idle", async () => {
     const omo = world("pi", ["idle"]);
-    expect(await exitOf("omo", omo.get, { agyStore: async () => null, agyFresh: async () => false, runsOmo: async () => true, omoSessionOf: async () => ({ path: header, pending: null }) }, "s-race"))
+    expect(await exitOf("omo", omo.get, { agyStore: async () => null, agyFresh: async () => null, runsOmo: async () => true, omoSessionOf: async () => ({ ...resting, path: header, pending: null }) }, "s-race"))
       .toEqual({ answer: "sent", sent: ["/quit"] });
     const claude = world("claude", ["idle"]);
-    expect(await exitOf("claude", claude.get, { agyStore: async () => null, agyFresh: async () => false, runsOmo: async () => false, omoSessionOf: async () => ({ path: null, pending: null }) }, null))
+    expect(await exitOf("claude", claude.get, { agyStore: async () => null, agyFresh: async () => null, runsOmo: async () => false, omoSessionOf: async () => ({ ...resting, path: null, pending: null }) }, null))
       .toEqual({ answer: "sent", sent: ["/exit"] });
   });
 });
@@ -279,7 +282,7 @@ describe("native work during a move", () => {
     const raw = pane(agent === "omo" ? "claude" : "agy", report);
     const readers = {
       agyStore: async () => ({ session: "s-held", activity, owner: "pid-123" }),
-      agyFresh: async () => false,
+      agyFresh: async () => null,
       runsOmo: async () => agent === "omo",
       omoSessionOf: async () => ({ path: file, pending: null, activity, owner: "pid-234" }),
     };

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import type { MovePlan } from "../../../../packages/protocol/runtime-move.ts";
 import { runMove, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
 import { planMove, type MoveFacts } from "./runtime-move.ts";
-import { herdrSource, sessionAwarePane, withAgentSessions, type AgentReaders } from "./runtime-move-service.ts";
+import { herdrSource } from "./runtime-move-service.ts";
+import { sessionAwarePane, withAgentSessions, type AgentReaders } from "./runtime-move-agents.ts";
 import { journalStatus, readJournal, settleJournal, type MoveJournal } from "./runtime-move-journal.ts";
 
 /** the journal a settle leaves, null for none or one set aside; one a live writer holds fails the test */
@@ -374,6 +375,8 @@ describe("settleJournal", () => {
   });
 });
 
+const resting = { activity: "idle", owner: "holder" } as const;
+
 describe("an Agy, planned and moved", () => {
   // herdr's view of one idle Agy pane "c" that names no conversation, and what Ovis reads of its store
   // `at`: the folder and agent herdr names for the pane at each read, which a test may change during a lookup
@@ -381,7 +384,12 @@ describe("an Agy, planned and moved", () => {
     findResume: MoveFacts["findResume"] = async () => null, at: { cwd: string; agent: string; session?: string } = { cwd: process.cwd(), agent: "agy" }) => {
     const { world, source, destination, options } = fakes();
     world.herdr.set("c", { agent: "agy", status: "idle", session: null, shellInFront: false });
-    const readers: AgentReaders = { agyStore: store, agyFresh: fresh, runsOmo: async () => false, omoSessionOf: async () => ({ path: null, pending: null }) };
+    const readers: AgentReaders = {
+      agyStore: async () => { const found = await store(); return found && { ...found, ...resting }; },
+      agyFresh: async () => await fresh() ? "unused" : null,
+      runsOmo: async () => false,
+      omoSessionOf: async () => ({ ...resting, path: null, pending: null }),
+    };
     const info = { pane_id: "c", terminal_id: "term-c", workspace_id: "w1", tab_id: "w1:t1", focused: false, cwd: process.cwd(), agent: "agy", agent_status: "idle", agent_session: null, revision: 0 } as const;
     const snapshot = { agents: [], layouts: [], panes: [info], protocol: 1, version: "0.9.5",
       tabs: [{ tab_id: "w1:t1", workspace_id: "w1", label: "1", number: 1, pane_count: 1, focused: false, agent_status: "unknown" }],
@@ -506,13 +514,13 @@ function omoMove(readers: AgentReaders, findResume: MoveFacts["findResume"] = as
 }
 
 
-const noAgy = { agyStore: async () => null, agyFresh: async () => false };
+const noAgy = { agyStore: async () => null, agyFresh: async () => null };
 
 describe("an OmO, planned and moved", () => {
   const files = mkdtempSync(join(root, "omo-sessions-"));
   const sessionFile = join(files, "2026-12-14T00-00-00-000Z_s-omo.jsonl");
   writeFileSync(sessionFile, JSON.stringify({ type: "session", version: 3, id: "s-omo", cwd: "/w" }) + "\n");
-  const omoReaders = (found: () => { path: string | null; pending: string | null }): AgentReaders => ({ ...noAgy, runsOmo: async () => true, omoSessionOf: async () => found() });
+  const omoReaders = (found: () => { path: string | null; pending: string | null }): AgentReaders => ({ ...noAgy, runsOmo: async () => true, omoSessionOf: async () => ({ ...found(), ...resting }) });
 
   it("moves a new OmO whose session holds nothing yet, quitting it and starting it afresh", async () => {
     const { world, typed, plan, move } = omoMove(omoReaders(() => ({ path: null, pending: "s-new" })));
@@ -570,7 +578,7 @@ describe("an OmO whose pane changes while its session is looked up at its exit",
   it("ends no OmO planned with none once its folder changed", async () => {
     const at = { cwd: process.cwd(), agent: "pi" };
     let exiting = false;
-    const { typed, plan, move } = omoMove({ ...noAgy, runsOmo: async () => true, omoSessionOf: async () => { if (exiting) at.cwd = "/elsewhere"; return { path: null, pending: "s-new" }; } }, undefined, at);
+    const { typed, plan, move } = omoMove({ ...noAgy, runsOmo: async () => true, omoSessionOf: async () => { if (exiting) at.cwd = "/elsewhere"; return { ...resting, path: null, pending: "s-new" }; } }, undefined, at);
     const planned = await plan();
     expect(planned.panes[0]!.verdict.kind).toBe("fresh");
     exiting = true;
@@ -580,7 +588,7 @@ describe("an OmO whose pane changes while its session is looked up at its exit",
   it("ends no OmO planned to resume once its folder changed", async () => {
     const at = { cwd: process.cwd(), agent: "pi" };
     let exiting = false;
-    const { world, typed, plan, move } = omoMove({ ...noAgy, runsOmo: async () => true, omoSessionOf: async () => { if (exiting) at.cwd = "/elsewhere"; return { path: sessionFile, pending: null }; } }, reopen, at);
+    const { world, typed, plan, move } = omoMove({ ...noAgy, runsOmo: async () => true, omoSessionOf: async () => { if (exiting) at.cwd = "/elsewhere"; return { ...resting, path: sessionFile, pending: null }; } }, reopen, at);
     const planned = await plan();
     expect(planned.panes[0]!.verdict).toMatchObject({ kind: "resume", session_id: "s-omo" });
     world.herdr.set("c", { agent: "omo", status: "idle", session: "s-omo", shellInFront: false });
@@ -591,7 +599,7 @@ describe("an OmO whose pane changes while its session is looked up at its exit",
   it("ends no OmO once another agent took its pane", async () => {
     const at = { cwd: process.cwd(), agent: "pi" };
     let exiting = false;
-    const { typed, plan, move } = omoMove({ ...noAgy, runsOmo: async () => true, omoSessionOf: async () => { if (exiting) at.agent = "claude"; return { path: null, pending: "s-new" }; } }, undefined, at);
+    const { typed, plan, move } = omoMove({ ...noAgy, runsOmo: async () => true, omoSessionOf: async () => { if (exiting) at.agent = "claude"; return { ...resting, path: null, pending: "s-new" }; } }, undefined, at);
     const planned = await plan();
     exiting = true;
     expect([(await move(planned)).reason, typed]).toEqual(["agent_busy", []]);
