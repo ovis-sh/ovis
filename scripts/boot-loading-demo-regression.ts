@@ -117,6 +117,11 @@ await withDemoBrowser({ tempPrefix: "herdr-boot-loading-", serve }, async ({ new
         assert.equal(requests(CHAT_TIMELINE), 0, "a terminal link does not download the chat timeline");
         const view = Promise.withResolvers<void>();
         await page.route(CHAT_VIEW, async (route) => { await view.promise; await route.continue(); });
+        const chat = page.locator(".pane-frame.is-current .chat-view");
+        const requestSearch = async () => {
+          await chat.click({ button: "right", position: { x: 300, y: 200 } });
+          await page.getByText("Search conversation", { exact: true }).click();
+        };
         try {
           const chatButton = page.locator(".view-switch .lens-option.is-chat");
           await Promise.all([
@@ -124,11 +129,25 @@ await withDemoBrowser({ tempPrefix: "herdr-boot-loading-", serve }, async ({ new
             chatButton.hover(),
           ]);
           await chatButton.click();
-          await page.locator(".pane-frame.is-current .chat-view").getByRole("status").filter({ hasText: "Opening…" }).waitFor({ timeout: 10_000 });
+          await chat.getByRole("status").filter({ hasText: "Opening…" }).waitFor({ timeout: 10_000 });
+          await requestSearch();
         } finally {
           view.resolve();
         }
         await page.locator(".pane-frame.is-current [data-chat-row]").first().waitFor();
+        const search = page.getByRole("dialog", { name: "Search conversation" });
+        await search.getByRole("searchbox").waitFor({ timeout: 10_000 });
+        await page.keyboard.press("Escape");
+        await search.waitFor({ state: "detached" });
+        await requestSearch();
+        await search.getByRole("searchbox").waitFor({ timeout: 10_000 });
+        await page.keyboard.press("Escape");
+        await search.waitFor({ state: "detached" });
+        await page.locator(".view-switch .lens-option.is-terminal").click();
+        await page.locator(".pane-frame.is-current .ghostty-row").first().waitFor();
+        await page.locator(".view-switch .lens-option.is-chat").click();
+        await page.locator(".pane-frame.is-current [data-chat-row]").first().waitFor();
+        assert.equal(await search.count(), 0, "returning to Chat does not replay a dismissed search");
         assert.equal(requests(CHAT_VIEW), 1, "opening Chat downloads the view once");
         assert.equal(requests(CHAT_TIMELINE), 1, "the timeline loads alongside the view");
       }
@@ -152,9 +171,12 @@ await withDemoBrowser({ tempPrefix: "herdr-boot-loading-", serve }, async ({ new
     await terminal.waitFor();
     assert.equal(blocked, false, "restoring a desktop terminal does not download Chat");
     await page.locator(".view-switch .lens-option.is-chat").click();
-    await page.locator(".pane-frame.is-current .chat-view").getByRole("button", { name: "Reload app" }).waitFor();
+    const fallback = page.locator(".pane-frame.is-current .chat-view");
+    await fallback.getByRole("button", { name: "Open Terminal" }).waitFor();
     assert.equal(blocked, true, "the Chat request was blocked");
-    await page.locator(".view-switch .lens-option.is-terminal").click();
+    assert.equal(await fallback.getByRole("button", { name: "Reload app" }).count(), 0, "the pane cannot reload other tabs");
+    await page.locator(".update-notice").filter({ hasText: "Save unsent drafts" }).getByRole("button", { name: "Reload app" }).waitFor();
+    await fallback.getByRole("button", { name: "Open Terminal" }).click();
     await terminal.waitFor();
     console.log("PASS a failed Chat download leaves Terminal available");
   } finally {

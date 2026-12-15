@@ -156,10 +156,15 @@ function isDemoWatch(): boolean {
 /** Chat's own key row (Settings, off by default): what picking from an agent's menu or stopping it takes */
 const CHAT_KEY_ROW: readonly KeyBarItem[] = ["Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter"].map((key) => ({ type: "key", key }));
 
-function ChatView(props: ChatViewProps) {
+function ChatView({ searchRequest, ...props }: Omit<ChatViewProps, "onCloseSearch"> & { searchRequest: number }) {
   const View = useChatView();
+  const [dismissedSearch, setDismissedSearch] = useState(searchRequest);
+  const closeSearch = useCallback(() => setDismissedSearch(searchRequest), [searchRequest]);
+  const visible = props.visible !== false && !props.covered;
+  useEffect(() => { if (!visible) closeSearch(); }, [visible, closeSearch]);
   if (View instanceof ChatViewLoadError) throw View;
-  return View === null ? <OpeningChat /> : <View {...props} />;
+  if (View === null) return <OpeningChat />;
+  return <View {...props} onCloseSearch={visible && searchRequest > dismissedSearch ? closeSearch : null} />;
 }
 
 function OpeningChat() {
@@ -864,7 +869,7 @@ export function PaneTerminal({
             <div className="chat-view"><div className="chat-empty" role="alert">
               <p>{t("The chat can't be shown. The terminal still works.")}</p>
               {error instanceof ChatViewLoadError
-                ? <button type="button" className="btn" onClick={() => window.location.reload()}>{t("Reload app")}</button>
+                ? onOpenTerminal && <button type="button" className="btn" onClick={onOpenTerminal}>{t("Open Terminal")}</button>
                 : <button type="button" className="btn" onClick={retry}>{t("Try again")}</button>}
             </div></div>
           )}>
