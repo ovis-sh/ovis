@@ -6,6 +6,8 @@ import { FileGlyph } from "./FileGlyph.tsx";
 import { Skeleton } from "./Skeleton.tsx";
 import { Button } from "./ui/Button.tsx";
 import { cn } from "./ui/cn.ts";
+import { menuItemClasses, menuSurfaceClasses } from "./ui/menuClasses.ts";
+import { segmentedClasses } from "./ui/segmented.ts";
 
 import type { RepoDiffFile, RepoDiffFileList, RepoDiffRefs, RepoDiffScope } from "../../../../packages/protocol/protocol.ts";
 import { changeTree, changeTreeFolders, type ChangeTreeEntry } from "../lib/changeTree.ts";
@@ -239,7 +241,7 @@ export function RepoChanges({ paneId, directory, onOpenDiff }: RepoChangesProps)
   return (
     <div className="repo-changes flex-auto min-h-0 flex flex-col border border-border rounded-md bg-surface-raised overflow-hidden" role="group" aria-label={t("Changes")} aria-busy={load.status === "pending" && !awaitingBase}>
       <div className="repo-changes-bar flex items-center justify-between gap-2 p-1 border-b border-border [@media(max-width:480px)]:flex-wrap">
-        <div className="segmented repo-changes-scopes [@media(max-width:480px)]:flex-[1_1_100%] [@media(max-width:480px)]:[&>button]:flex-auto [@media(max-width:480px)]:[&>button]:px-2" role="group" aria-label={t("Compare")}>
+        <div className={segmentedClasses("repo-changes-scopes [@media(max-width:480px)]:flex-[1_1_100%] [@media(max-width:480px)]:[&>button]:flex-auto [@media(max-width:480px)]:[&>button]:px-2")} role="group" aria-label={t("Compare")}>
           <button type="button" aria-pressed={scope === "workspace"} onClick={() => choose("workspace")}>{t("Working tree")}</button>
           <button type="button" aria-pressed={scope === "staged"} onClick={() => choose("staged")}>{t("Staged")}</button>
           <button type="button" aria-pressed={scope === "commit"} onClick={() => choose("commit")}>{t("Commits")}</button>
@@ -304,18 +306,18 @@ export function RepoChanges({ paneId, directory, onOpenDiff }: RepoChangesProps)
             </div>
             <Button type="submit" variant="primary" className="[@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:h-[var(--touch-target)]" disabled={typed === ""}>{t("Compare")}</Button>
             {pickerOpen && (
-              <Autocomplete.List ref={refsRef} className="menu repo-changes-refs col-span-full max-h-[20rem] overflow-y-auto overscroll-contain shadow-none" aria-labelledby={baseLabelId} aria-busy={refs.status === "pending"}>
+              <Autocomplete.List ref={refsRef} className={menuSurfaceClasses("repo-changes-refs col-span-full max-h-[20rem] overscroll-contain shadow-none", { shadow: "none", overflow: "y-auto" })} aria-labelledby={baseLabelId} aria-busy={refs.status === "pending"}>
                 {refs.status === "pending" && <div className={REFS_NOTE_CLASS} role="status">{t("Loading…")}</div>}
                 {refs.status === "failed" && <div className="repo-changes-refs-note repo-changes-error p-2 text-status-blocked text-md [@media(pointer:coarse)]:text-lg" role="alert">{diffErrorMessage(t, refs.error)}</div>}
                 {refsListing !== null && refsListing.refs.length === 0 && <div className={REFS_NOTE_CLASS}>{t("This repository has no branches yet; a commit can still be typed.")}</div>}
                 {refsListing !== null && refsListing.refs.length > 0 && options.length === 0 && <div className={REFS_NOTE_CLASS}>{t("No branch matches; Compare takes the name as typed.")}</div>}
                 {options.map((ref, index) => (
                   <Autocomplete.Item key={ref.name} value={ref} index={index} title={ref.name} onClick={() => pick(ref)}
-                    className="menu-item repo-changes-ref [@media(pointer:coarse)]:min-h-[var(--touch-target)]"
+                    className={menuItemClasses("repo-changes-ref [@media(pointer:coarse)]:min-h-[var(--touch-target)]")}
                     render={(props, state) => <div {...props} aria-selected={state.highlighted} />}>
                     <GitBranch aria-hidden="true" />
-                    <span className="menu-item-main font-mono text-md [@media(pointer:coarse)]:text-xl">{refName(ref.name)}</span>
-                    <span className="menu-item-hint font-mono text-md [@media(pointer:coarse)]:text-lg">{shortHash(ref.oid)}</span>
+                    <span className="menu-item-main flex-auto min-w-0 truncate font-mono text-md [@media(pointer:coarse)]:text-xl">{refName(ref.name)}</span>
+                    <span className="menu-item-hint flex-none font-mono text-md [font-variant-numeric:var(--font-numeric)] text-text-dim [@media(pointer:coarse)]:text-lg">{shortHash(ref.oid)}</span>
                   </Autocomplete.Item>
                 ))}
                 {refsListing?.truncated && <div className={REFS_NOTE_CLASS} role="status">{t("Only the first {count} branches are listed; another can be typed by name.", { count: refsListing.limits.max_refs.toLocaleString(locale) })}</div>}
