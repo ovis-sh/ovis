@@ -515,6 +515,13 @@ On a phone:
   **Settings → Terminal → Key bar → Edit key bar** opens a separate screen to add, remove and
   reorder every key, register a combination such as Ctrl+W, add editing keys or F1–F12, or restore
   the default row.
+- Hold a word in the terminal to select it. Drag either handle to adjust the selection, then tap
+  **Copy** or **Select text**. **Paste** goes to the input line when it is open, or to the terminal
+  when you type directly. If a line break could run a command, Ovis shows the text for review.
+  Check each ↵, including one at the end, before tapping **Paste**.
+- To read output without typing, open the **Arrow pad** and tap the book icon for **Reading mode**.
+  You can still select text, copy and scroll through available history. A full-screen program that
+  needs wheel events to scroll will stay in place. Tap **Exit reading mode** to type again.
 - Dragging the terminal scrolls the real herdr pane; a quick flick keeps scrolling. **Wheel scroll speed**
   in Settings → Terminal changes the mouse wheel and trackpad only.
 - **Settings → PCs & devices → More settings → This device → Keep screen on** keeps the screen awake while a terminal or chat
