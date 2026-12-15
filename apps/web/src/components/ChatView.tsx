@@ -18,7 +18,6 @@ import { ElapsedBadge, PendingWorkHead, ChatPaneContext, ChatHistoryContext, Ima
 import { type OutcomeActions, OutcomeRow, Turn } from "./ChatTurn.tsx";
 import { useChatTimeline } from "./chatTimelineLoader.ts";
 import { ChatMinimap } from "./ChatMinimap.tsx";
-import { minimapTurns } from "../lib/chatMinimap.ts";
 import type { LegendListRef } from "@legendapp/list/react";
 import { answerBeforeWaitingCopy, createChatRowSlots, nextChatRowSlotKey, type ChatRowScope } from "../lib/chatRows.ts";
 import { mergeLiveStreamTail, type ConversationDeltaFrame, type LiveStreamOverlay } from "../lib/conversationStream.ts";
@@ -601,7 +600,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       const rect = row.getBoundingClientRect();
       if (rect.bottom > top && rect.top < bottom && (first === null || rect.top < first.top)) first = { key: row.dataset.chatRow ?? "", top: rect.top };
     }
-    const row = first === null ? undefined : timelineRowByKey.get(first.key);
+    const index = first === null ? undefined : rowPositions.get(first.key);
+    const row = index === undefined ? undefined : timelineRows[index];
     if (row === undefined || first === null) return;
     rememberChatPosition(paneStorageId(machineId, paneId), {
       historyId: history.current ?? null,
@@ -763,15 +763,14 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const sentWaiting = useWaitingSends(machineId, paneId, connected);
   const waitingShown = sentWaiting.length > 0 && state.source === "conversation";
   const transcriptRows = useMemo((): ChatRow[] => {
-    const rows = withOutcomes.map((row): ChatRow => {
+    return withOutcomes.map((row, index): ChatRow => {
       if (row.kind === "sent") return { key: `outcome:${row.outcome.id}`, turn: null, outcome: row.outcome, beforeUser: false };
       const slot = rowSlots[row.index];
       if (!slot) throw new Error("A loaded chat turn has no row identity");
-      return { key: slot.key, turn: shownTurns[row.index]!, index: row.index, outcome: row.outcome, beforeUser: false };
-    });
-    return rows.map((row, index) => {
-      const next = rows[index + 1];
-      return { ...row, beforeUser: row.turn?.role === "assistant" && next !== undefined && (next.turn === null || next.turn.role === "user") };
+      const turn = shownTurns[row.index]!;
+      const next = withOutcomes[index + 1];
+      const beforeUser = turn.role === "assistant" && next !== undefined && (next.kind === "sent" || shownTurns[next.index]!.role === "user");
+      return { key: slot.key, turn, index: row.index, outcome: row.outcome, beforeUser };
     });
   }, [withOutcomes, shownTurns, rowSlots]);
   const timelineRows = useMemo((): ChatRow[] => {
@@ -791,7 +790,11 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     if (beforeFirstRecord && syntheticKey !== null) firstReplyKey.current = syntheticKey;
     liveTail.publish(liveRowKey, liveTurn);
   }, [liveTail, liveRowKey, liveTurn, syntheticKey, syntheticScope, syntheticSlot, beforeFirstRecord]);
-  const timelineRowByKey = useMemo(() => new Map(timelineRows.map((row) => [row.key, row])), [timelineRows]);
+  const rowPositions = useMemo(() => {
+    const positions = new Map<string, number>();
+    timelineRows.forEach((row, index) => positions.set(row.key, index));
+    return positions;
+  }, [timelineRows]);
   const revealTurn = useChatRestore({
     connected, conversationRefresh, error, history, loadOlder, loaded, machineId, navigated, newestFailed, olderCount,
     olderCursor, olderGeneration, olderState, outcomes, outcomesRead, pagingAway, paneId, pollPrompt, prependAnchor,
@@ -800,11 +803,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   });
   useLayoutEffect(() => { measureEnd(); }, [state, liveStreamActive, older, outcomes, visible, presentationKey, prompt, error, loaded, ended, ChatTimeline, away]);
   useEffect(() => () => stopRestore.current?.(), []);
-  const minimap = useMemo(() => {
-    const rowOfTurn = new Map(timelineRows.flatMap((row, index) => row.turn === null ? [] : [[row.index, index] as const]));
-    return minimapTurns(shownTurns).map((tick) => ({ ...tick, row: rowOfTurn.get(tick.row) ?? tick.row }));
-  }, [shownTurns, timelineRows]);
-  const rowKeys = useMemo(() => timelineRows.map((row) => row.key), [timelineRows]);
   const jumpToTurn = useCallback((index: number) => {
     restoring.current = null;
     stopRestore.current?.();
@@ -928,6 +926,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     ended, agentSessionLastSeen, t]);
   const transcript = useMemo(() => ChatTimeline === null ? null : <ChatTimeline
     rows={timelineRows}
+    positions={rowPositions}
     scope={timelineScope}
     source={state.conversationSource}
     scroller={scroller}
@@ -944,7 +943,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     onFollowed={followed}
     onOpen={readOpened}
     renderRow={renderTurn}
-  />, [ChatTimeline, timelineRows, timelineScope, state.conversationSource, rowMemories, header, footer, logLabel,
+  />, [ChatTimeline, timelineRows, rowPositions, timelineScope, state.conversationSource, rowMemories, header, footer, logLabel,
     onTimelineScroll, followed, readOpened, renderTurn]);
   const jumpBase = "btn chat-new-messages chat-virtual-jump border-border-input hover:enabled:border-border-input z-[var(--z-popover)] bottom-[calc(var(--space-2)+var(--composer-over,0px))] left-1/2 min-h-[var(--control-h)] -translate-x-1/2 shadow-pop [&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] [@media(pointer:coarse)]:touch-manipulation";
   const jump = newMessages ? <button type="button" className={jumpBase} onClick={() => scrollToBottom("reader")}>{t("New messages")} <ArrowDown aria-hidden="true" /></button>
@@ -972,7 +971,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         {footer}
       </div>
     </div>}
-    {state.source === "conversation" && <ChatMinimap turns={minimap} rowKeys={rowKeys} scroller={scroller} onJump={jumpToTurn} onWheel={minimapWheel} />}
+    {state.source === "conversation" && <ChatMinimap rows={timelineRows} positions={rowPositions} scroller={scroller} onJump={jumpToTurn} onWheel={minimapWheel} />}
     {jump}
     {/* only a pane this device may send to takes quotes and comments: they go with its next message */}
     {state.source === "conversation" && interactive && !ended && <ReplyCommentAction scroller={scroller} storageKey={replyCommentsKey(paneStorageId(machineId, paneId))} paneKey={quotable ? paneStorageId(machineId, paneId) : null} />}
