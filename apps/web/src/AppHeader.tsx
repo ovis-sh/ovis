@@ -10,6 +10,7 @@ import { useAnnouncedText } from "./lib/useAnnouncedText.ts";
 import { useT } from "./lib/i18n.ts";
 import { connectionWord, type HeaderConnection } from "./lib/headerConnection.ts";
 import { LensToggle } from "./components/LensToggle.tsx";
+import { loadChatView } from "./components/chatViewLoader.ts";
 import logoDark from "./assets/brand/logo-dark.png";
 import logoLight from "./assets/brand/logo-light.png";
 import { PanePressContext } from "./lib/paneSubmitContext.ts";
@@ -63,7 +64,7 @@ const CONTEXT_SUB_CLS = `${CONTEXT_SUB_LAYOUT_CLS} text-text-dim`;
 const CONTEXT_SUB_STACKED_CLS =
   "[@media(max-width:768px)]:shrink-0 [@media(max-width:768px)]:min-h-0 [@media(max-width:768px)]:mt-[var(--space-px-3)] [@media(max-width:768px)]:leading-none";
 const HEADER_TEXT_BTN_CLS =
-  "header-text-button inline-flex items-center gap-[var(--space-1)] flex-none h-[var(--bar-control-h)] bg-[var(--tool-pill-bg,transparent)] border [border-width:var(--hairline)] border-[var(--tool-pill-border,transparent)] rounded-pill text-text text-xs font-medium whitespace-nowrap cursor-pointer [&_svg]:flex-none [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)] hover-fine:hover:bg-hover hover-fine:hover:text-text-strong focus-visible:bg-hover focus-visible:text-text-strong active:bg-hover active:text-text-strong aria-pressed:bg-hover aria-pressed:text-text-strong [@media(max-width:768px)]:justify-center [@media(max-width:768px)]:min-w-[var(--touch-target-header)] [@media(max-width:768px)]:h-[var(--touch-target-header)]";
+  "header-text-button inline-flex items-center gap-[var(--space-1)] flex-none h-[var(--bar-control-h)] bg-[var(--tool-pill-bg,transparent)] border [border-width:var(--hairline)] border-[var(--tool-pill-border,transparent)] rounded-pill [.app-header.has-tab-row_&]:shadow-[var(--tab-open-shadow)] text-text text-xs font-medium whitespace-nowrap cursor-pointer [&_svg]:flex-none [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)] hover-fine:hover:bg-hover hover-fine:hover:text-text-strong focus-visible:bg-hover focus-visible:text-text-strong active:bg-hover active:text-text-strong aria-pressed:bg-hover aria-pressed:text-text-strong [@media(max-width:768px)]:justify-center [@media(max-width:768px)]:min-w-[var(--touch-target-header)] [@media(max-width:768px)]:h-[var(--touch-target-header)]";
 
 function HeaderNote({ note }: { note: string | null }) {
   const shown = useAnnouncedText(note);
@@ -119,7 +120,7 @@ function DrawerHeadTitle({ machine, workspace, connection, watching, pcSwitch }:
 function Brand() {
   return (
     <h1 className={BRAND_CLS}>
-      <img src="/icons/icon-192.png?v=mono1" alt="" width="22" height="22" className="brand-mark block w-[var(--mark-size)] h-[var(--mark-size)]" />
+      <img src="/icons/icon-192.png?v=sheep2" alt="" width="22" height="22" className="brand-mark block w-[var(--mark-size)] h-[var(--mark-size)] rounded-sm" />
       <span className="brand-name [@media(max-width:480px)]:hidden">
         Ovis
       </span>
@@ -252,7 +253,7 @@ export function AppHeader({
     <span className="header-more relative inline-flex">
       <button
         type="button"
-        className={`icon-button header-more-button${stripInHeader && !phoneTabRow ? " w-[var(--bar-control-h)] h-[var(--bar-control-h)] bg-[var(--tool-pill-bg)] border-[var(--tool-pill-border)] rounded-pill" : ""}`}
+        className={`icon-button header-more-button${stripInHeader && !phoneTabRow ? " w-[var(--bar-control-h)] h-[var(--bar-control-h)] bg-[var(--tool-pill-bg)] border-[var(--tool-pill-border)] shadow-[var(--tab-open-shadow)] rounded-pill" : ""}`}
         aria-label={moreLabel}
         title={moreLabel}
         aria-haspopup={isSheetWidth ? "dialog" : "menu"}
@@ -388,6 +389,7 @@ export function AppHeader({
         {selectedPane && !isSheetWidth && (
           <div className="view-switch group/vs relative inline-grid grid-cols-2 gap-x-[var(--space-half)] flex-none h-[var(--bar-control-h)] p-[var(--space-half)] bg-[var(--switch-track-bg)] rounded-md [@media(max-width:768px)]:h-[var(--control-h)] [@media(max-width:768px)]:shadow-[inset_0_0_0_var(--hairline)_var(--divider)] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:grid-cols-[auto] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:grid-rows-2 [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:gap-y-[var(--space-half)] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:h-auto [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:w-[calc(var(--touch-target-header)+2*var(--space-half))]" data-view={view} role="group" aria-label={`${t("Chat")} / ${t("Terminal")}`}>
             <button type="button" className={`${LENS_OPTION_CLS} is-chat`} aria-pressed={view === "chat"} aria-label={t("Chat")} title={shortcutTitle(t("Chat transcript"), "toggle-view")}
+              onPointerEnter={loadChatView} onFocus={loadChatView}
               onClick={() => { setView("chat", "header"); setDrawerOpen(false); }}>
               <MessageCircle aria-hidden="true" />
               <span className={LENS_LABEL_CLS}>{t("Chat")}</span>
