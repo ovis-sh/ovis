@@ -509,8 +509,7 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     try {
       await agents.sessions.close({ paneId: payload.pane_id });
       invalidatePaneSummary(agents, payload.pane_id);
-      if (options.broadcastAll) options.broadcastAll({ type: "session-changed" });
-      else agents.broadcastSessionChanged?.();
+      options.broadcastAll?.({ type: "session-changed" });
       return jsonResponse({ ok: true });
     } catch (error) {
       return errorResponse(error);

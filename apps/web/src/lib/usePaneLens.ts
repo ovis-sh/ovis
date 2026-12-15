@@ -50,7 +50,7 @@ export function usePaneLensState() {
   return { lens, setLens, viewPicks, setViewPicks };
 }
 
-export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selectedPane, selectedAgent, terminalAttach, attachOn, notificationViewTarget, setNotificationViewTarget, lens, setLens: _setLens, viewPicks, terminalPeek, setTerminalPeek }: {
+export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selectedPane, selectedAgent, terminalAttach, attachOn, notificationViewTarget, setNotificationViewTarget, lens, setLens, viewPicks, terminalPeek, setTerminalPeek }: {
   settings: Settings;
   selectedPaneId: string | null;
   selectedMachineId: string;
@@ -84,26 +84,17 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
   const drawnUnder = useRef({ machineId: selectedMachineId, lifetime });
   const replaced = drawnUnder.current.machineId === selectedMachineId && typeof drawnUnder.current.lifetime === "string"
     && typeof lifetime === "string" && drawnUnder.current.lifetime !== lifetime;
-  const lastLensKeyRef = useRef(lensKey);
   useEffect(() => {
     if (replaced) setNotificationViewTarget(null);
     if (drawnUnder.current.machineId !== selectedMachineId || typeof lifetime === "string") drawnUnder.current = { machineId: selectedMachineId, lifetime };
   }, [replaced, selectedMachineId, lifetime, setNotificationViewTarget]);
-  useEffect(() => {
-    if (lastLensKeyRef.current !== lensKey) {
-      lastLensKeyRef.current = lensKey;
-      if (terminalPeek !== null) setTerminalPeek(null);
-    }
-  }, [lensKey, terminalPeek, setTerminalPeek]);
   const notificationView = replaced ? null : notificationViewForPane(notificationViewTarget, selectedMachineId, selectedPaneId);
-  const lastViewRef = useRef<PaneView>(lens.view);
-  const prevLensViewRef = useRef<PaneView>(lens.view);
-  const manualNoPane = selectedPaneId === null && lens.view !== prevLensViewRef.current;
-  prevLensViewRef.current = lens.view;
-  let view: PaneView = selectedPaneId !== null
-    ? storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, selectedPane ? selectedAgent !== null : null, terminalAttach)
-    : manualNoPane ? lens.view : lastViewRef.current;
-  lastViewRef.current = view;
+  let view = lens.view;
+  if (lens.key !== lensKey) {
+    if (selectedPaneId !== null) view = storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, selectedPane ? selectedAgent !== null : null, terminalAttach);
+    setLens({ key: lensKey, view });
+    if (terminalPeek !== null) setTerminalPeek(null);
+  }
   if (notificationView !== null && !(notificationView === "chat" && selectedPane !== null && selectedAgent === null)) view = notificationView;
   const pressDepsRef = useRef({ lenses, viewPicks, attachOn });
   pressDepsRef.current = { lenses, viewPicks, attachOn };

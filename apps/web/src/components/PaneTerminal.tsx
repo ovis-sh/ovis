@@ -733,9 +733,7 @@ export function PaneTerminal({
   const folder = greetingFolder(cwd);
   const [claims, setClaims] = useState(0);
   const onSendClaim = useCallback((delta: 1 | -1) => setClaims((current) => current + delta), []);
-  const keepMounted = presented || cached;
-  const composerMounted = chatComposerMounted({ presented, cached, paneId, chatMounted, secretActive, observing, ended });
-  const composerShown = presented && composerMounted;
+  const composerMounted = chatComposerMounted({ presented, paneId, chatMounted, secretActive, observing, ended });
   const chatAgent = agent ?? (chatMetadata?.pane === paneId && chatMetadata.source === "gemini-transcript" ? "gemini" : null);
   const greetingDue = presented && chatView && paneId !== null && agent !== null && !secretActive && !observing && !ended && claims === 0
     && showsGreeting({ memory: greetingMemory(paneStorageId(machineId, paneId)), agentStatus, queued: queued.length + pending.length, folder });
@@ -803,8 +801,7 @@ export function PaneTerminal({
     }}
     onCancel={() => { if (socketRef.current?.connected) { cancelTouchRef.current(); if (socketRef.current.sendInput(paneId, "\u0003")) { termRef.current?.scrollToBottom(); followCursorRef.current(); } } }}
   /> : null;
-  const lineSlotMounted = keepMounted && paneId !== null && !viewOnly && !ended && inputLine;
-  const lineSlot = presented && lineSlotMounted;
+  const lineSlot = presented && paneId !== null && !viewOnly && !ended && inputLine;
   const [inputSlot, setInputSlot] = useState<HTMLDivElement | null>(null);
   const [keysOpen, setKeysOpen] = useState(false);
   const foldKeys = coarse && settings.terminalFoldKeyBar && lineSlot && !secretField;
@@ -813,13 +810,11 @@ export function PaneTerminal({
   useInputSlotLayout({ stackRef, inputSlot, foldKeys, keysOpen, setKeysOpen, clearModifiers, lineLast, setLineAtScreenBottom });
 
   const findBarShown = presented && findOpen && !chatView && paneId !== null;
-  const terminalKeyBarMounted = keepMounted && paneId !== null && !secretField && !observing && !chatView && (!foldKeys || keysOpen);
-  const terminalKeyBarShown = presented && terminalKeyBarMounted;
-  const chatKeyBarMounted = keepMounted && paneId !== null && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown;
-  const chatKeyBarShown = presented && chatKeyBarMounted;
+  const terminalKeyBarShown = presented && paneId !== null && !secretField && !observing && !chatView && (!foldKeys || keysOpen);
+  const chatKeyBarShown = presented && paneId !== null && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown;
   const hasKeyBar = terminalKeyBarShown || chatKeyBarShown;
 
-  usePaneHostClasses({ stackRef, paneId, findBarShown, reportFindBar, composerMounted: composerShown, hasKeyBar });
+  usePaneHostClasses({ stackRef, paneId, findBarShown, reportFindBar, composerMounted, hasKeyBar });
 
   return (
     // A press on the peek's dimmed, inert composer lands on the stack itself: it keeps the keyboard
@@ -906,7 +901,7 @@ export function PaneTerminal({
             agent={chatAgent}
             agentStatus={agentStatus}
             backgroundWait={backgroundWait}
-            backgroundWaitLine={!composerShown}
+            backgroundWaitLine={!composerMounted}
             agentSession={codexTarget ?? agentSession}
             agentSessionLastSeen={agentSessionLastSeen}
             onMetadata={onChatMetadata}
@@ -939,13 +934,13 @@ export function PaneTerminal({
       </div>
       {/* the queue is the composer's, so it shows under the chat lens only: there alone is an open
           Codex question known (heldByOpenQueue), and Send now must not type into one */}
-      {keepMounted && paneId !== null && chatMounted && !viewOnly && !ended && queueOwner !== null && queued.length > 0 && <HeldQueue queueOwner={queueOwner} queued={queued} inert={peek !== null || !presented} readyForQueue={readyForQueue}
+      {presented && paneId !== null && chatMounted && !viewOnly && !ended && queueOwner !== null && queued.length > 0 && <HeldQueue queueOwner={queueOwner} queued={queued} inert={peek !== null} readyForQueue={readyForQueue}
         heldFold={heldFold} heldHidden={heldHidden} heldToggle={heldToggle} setHeldToggle={setHeldToggle} setHeldOpened={setHeldOpened} heldListRef={heldListRef} connected={connected} held={held} secretActive={secretActive}
         heldByOpenQueue={heldByOpenQueue} queueSending={queueSending} setQueueSending={setQueueSending} sendingRef={sendingRef} queueError={queueError} setQueueError={setQueueError} sendComposerText={sendComposerText} />}
-      {keepMounted && paneId !== null && chatMounted && !viewOnly && queueOwner !== null && pending.length > 0 && <PendingMessages
+      {presented && paneId !== null && chatMounted && !viewOnly && queueOwner !== null && pending.length > 0 && <PendingMessages
         key={`pending-${queueOwner}`}
-        active={active && presented}
-        inert={peek !== null || !presented}
+        active={active}
+        inert={peek !== null}
         messages={pending.map((message) => !message.serverOwned || pendingMessages.isOwned(queueOwner, message.id, pendingScopeRef.current)
           ? message : { ...message, serverOwned: false, state: "uncertain" as const })}
         connected={connected}
@@ -958,14 +953,14 @@ export function PaneTerminal({
         onEdit={(id) => actOnPending(id, "edit")}
         onDiscard={(id, displayOnly) => actOnPending(id, displayOnly ? "dismiss" : "discard")}
       />}
-      {keepMounted && paneId !== null && chatMounted && <div className="prompt-dock" ref={setPromptDock} aria-live="polite" inert={peek !== null || !presented || undefined} />}
+      {presented && paneId !== null && chatMounted && <div className="prompt-dock" ref={setPromptDock} aria-live="polite" inert={peek !== null || undefined} />}
       {composerMounted && paneId !== null && (
         <Composer
           key={paneId}
           paneId={paneId}
-          inert={peek !== null || !presented}
-          autoFocus={active && presented && !autoSelected && !coarse}
-          active={active && presented}
+          inert={peek !== null}
+          autoFocus={active && !autoSelected && !coarse}
+          active={active}
           agent={chatAgent}
           agentStatus={agentStatus}
           codexTarget={codexTarget}
@@ -1005,24 +1000,24 @@ export function PaneTerminal({
           grid, and each change of its height resizes the shared pty. The masked input sits in this
           slot in the chat lens too (a box-less slot there, TerminalInput.css), so switching lenses
           keeps it mounted: a remount would drop what was typed and a send still on its way */}
-      {((!chatView && lineSlotMounted) || secretInput) && <div ref={setInputSlot} className={`terminal-input-slot${!chatView && lineSlotMounted ? "" : " is-empty"}${lineLast && lineAtScreenBottom ? " is-at-screen-bottom" : ""}`} inert={!presented && !secretInput || undefined}>
-        {secretInput ?? (!chatView && lineSlotMounted && !secretActive && <TerminalInput key={paneId} ref={lineRef} active={active && presented} owner={paneStorageId(machineId, paneId)} onComposing={setLineComposing} secretUp={secretUp} connected={connected && !held} onSend={sendLine} onEnter={pressEnter} onInsert={insertLine} pasteTarget={pasteTarget} onPasting={setLinePasting} uploadFile={uploadImage} attach={settings.terminalAttachButton} onFocus={reassertGrid} keyboardHeld={keyboardHeld}
+      {((!chatView && lineSlot) || secretInput) && <div ref={setInputSlot} className={`terminal-input-slot${!chatView && lineSlot ? "" : " is-empty"}${lineLast && lineAtScreenBottom ? " is-at-screen-bottom" : ""}`}>
+        {secretInput ?? (!chatView && lineSlot && !secretActive && <TerminalInput key={paneId} ref={lineRef} active={active} owner={paneStorageId(machineId, paneId)} onComposing={setLineComposing} secretUp={secretUp} connected={connected && !held} onSend={sendLine} onEnter={pressEnter} onInsert={insertLine} pasteTarget={pasteTarget} onPasting={setLinePasting} uploadFile={uploadImage} attach={settings.terminalAttachButton} onFocus={reassertGrid} keyboardHeld={keyboardHeld}
           {...(foldKeys ? { keyControls: <LineKeysButton open={keysOpen} onToggle={() => setKeysOpen((open) => !open)} /> } : {})} />)}
       </div>}
-      {terminalKeyBarMounted && <KeyBar disabled={nativeSelectText !== null || !connected || !inputReady || held || ended || viewOnly || !presented} onKey={pressKey}
+      {terminalKeyBarShown && <KeyBar disabled={nativeSelectText !== null || !connected || !inputReady || held || ended || viewOnly} onKey={pressKey}
         holdScope={`${paneStorageId(machineId, paneId)}:${view}`}
         onKeyHoldEnd={consumeModifiers}
         modifiers={modifiers} lockedModifiers={lockedModifiers} onToggleModifier={toggleModifier} items={settings.keyBarItems}
         {...(coarse ? { directTyping, onToggleDirect: () => { commitComposing(); toggleDirect(); }, directDisabled: lineComposing || viewOnly, onPaste: pasteFromBar, pasteDisabled: linePasting || viewOnly,
-          onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly || !presented, keyboardRefused: composing || lineComposing || linePasting } : {})}
+          onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping ? { onSend: () => pressKey({ type: "key", key: "Enter" }, false) } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
         replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}
-        haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active && presented} onPanelTop={setPanelTop}
-        mic={coarse && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active && presented} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onNote={setInputError} /> : undefined} />}
-      {chatKeyBarMounted && <KeyBar
-        disabled={!connected || !inputReady || held || ended || viewOnly || !presented} onKey={pressKey} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
-        modifiers={NO_STICKY_MODIFIERS} onToggleModifier={toggleModifier} items={CHAT_KEY_ROW} haptics={settings.keyBarHaptics} active={active && presented} />}
+        haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active} onPanelTop={setPanelTop}
+        mic={coarse && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onNote={setInputError} /> : undefined} />}
+      {chatKeyBarShown && <KeyBar
+        disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
+        modifiers={NO_STICKY_MODIFIERS} onToggleModifier={toggleModifier} items={CHAT_KEY_ROW} haptics={settings.keyBarHaptics} active={active} />}
     </div>
   );
 }

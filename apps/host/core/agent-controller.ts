@@ -25,7 +25,6 @@ import { paneProcessRoots, paneTranscript } from "../panes/transcript-paths.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { ovisWriter, admitted, inputController } from "../terminal/input-ledger.ts";
-import { broadcastMessage, type Client } from "./connections.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { readHistory, resumeHistory, type HistoryQuery, type StoreOptions } from "./session-history.ts";
@@ -77,17 +76,10 @@ export class FirstMessageInterrupted extends HerdrError {
 
 /** Resolve the occupant for each operation. Native writes go through the ledger's InputController. */
 export class AgentController {
-  private clients?: Set<Client>;
-
   constructor(private readonly stores: AgentStores & Composer["options"] & Pending["options"], readonly sessions: SessionManager, private readonly shellAgents?: ShellAgentLocator) {}
-
-  broadcastSessionChanged(): void {
-    if (this.clients) broadcastMessage(this.clients, { type: "session-changed" });
-  }
 
   /** Both paths use one pane lane and runtime. The queue must read delivery status, without the display's cards. */
   delivery({ deliverySnapshot, ...input }: Delivery): ReturnType<typeof createPendingDelivery> {
-    this.clients = input.clients;
     const submitText = createSubmitText({ ...input, options: this.stores, currentLifetime: this.sessions.currentHerdrLifetime });
     return createPendingDelivery({
       ...input, options: { ...this.stores, currentLifetime: this.sessions.currentHerdrLifetime }, submitText,
@@ -132,8 +124,8 @@ export class AgentController {
     return agentRename(paneId, name);
   }
 
-  launch(paneId: string, agent: AgentLaunch, launched?: (pid: number) => void, resumeLock?: ResumeLock, current = this.sessions.captureLifetime(), cwd?: string | null) {
-    return agentLaunch(paneId, agent, launched, this.shellAgents, { guard: current, ...(resumeLock && { resumeLock }), ...(cwd !== undefined && { cwd }) });
+  launch(paneId: string, agent: AgentLaunch, launched?: (pid: number) => void, resumeLock?: ResumeLock, current = this.sessions.captureLifetime()) {
+    return agentLaunch(paneId, agent, launched, this.shellAgents, { guard: current, ...(resumeLock && { resumeLock }) });
   }
 
   /** Track the requesting page before making the pane. The launch may take a minute and the page can leave meanwhile. */
@@ -148,7 +140,7 @@ export class AgentController {
       const paneId = created.pane_id;
       asked?.at(paneId);
       let pid: number | null = null;
-      const launched = await this.launch(paneId, agent, value => { pid = value; }, undefined, current, target.cwd);
+      const launched = await this.launch(paneId, agent, value => { pid = value; }, undefined, current);
       checkRuntime();
       if (!first || !asked) return { ...created, ...launched };
       if (!launched.agent_started) return { ...created, ...launched, first_message: null };

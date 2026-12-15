@@ -9,7 +9,6 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider, TERMINAL_DOUBLE_TAP_PASTE_STORAGE_KEY } from "../lib/settings.ts";
 import type { TerminalPeek } from "../lib/terminalPeek.ts";
 import { getTransport, setTransport } from "../lib/transport.ts";
-import { PaneCachedContext, PanePresentedContext } from "../lib/paneSubmitContext.ts";
 import { PaneFindContext } from "./PaneCanvas.tsx";
 import { PaneTerminal, type PaneTerminalProps } from "./PaneTerminal.tsx";
 
@@ -182,24 +181,6 @@ describe("PaneTerminal parts (characterisation)", () => {
     await draw(<>{pane({ paneId: null })}</>);
     expect(host().classList.contains("has-key-bar")).toBe(false);
     expect(host().classList.contains("has-composer")).toBe(false);
-  });
-
-  it("keeps Composer and KeyBar mounted while cached without holding terminal-host classes", async () => {
-    const host = () => page.container.querySelector(".terminal-host")!;
-    const wrapCached = (node: ReactNode) => (
-      <PaneCachedContext.Provider value={true}>
-        <PanePresentedContext.Provider value={false}>{node}</PanePresentedContext.Provider>
-      </PaneCachedContext.Provider>
-    );
-    await draw(pane({ paneId: "p1", view: "chat", active: false }), wrapCached);
-    const composer = page.container.querySelector(".composer");
-    expect(composer).not.toBeNull();
-    expect(composer?.hasAttribute("inert")).toBe(true);
-    expect(host().classList.contains("has-composer")).toBe(false);
-
-    await draw(pane({ paneId: "p2", view: "terminal", active: false }), wrapCached);
-    expect(page.container.querySelectorAll(".key-bar").length).toBe(1);
-    expect(host().classList.contains("has-key-bar")).toBe(false);
   });
 
   it("hands App the pane controls while active and takes them back after", async () => {

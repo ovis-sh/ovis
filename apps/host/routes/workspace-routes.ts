@@ -383,7 +383,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         }, 409, wordedHeaders());
       };
       if (!current()) return disconnected();
-      const launched = agent ? await agents.launch(opened.root_pane.pane_id, agent as AgentLaunch, undefined, undefined, current, opened.root_pane.cwd ?? opened.worktree.path) : {};
+      const launched = agent ? await agents.launch(opened.root_pane.pane_id, agent as AgentLaunch, undefined, undefined, current) : {};
       if (!current()) return disconnected();
       broadcastAll({ type: "session-changed" });
       return jsonResponse({

@@ -433,13 +433,13 @@ export class LayoutStore {
     context?: { shown?: SessionSnapshot; workspaceId?: string },
   ) {
     const created = await this.runShellRecord(labels, start);
-    if (created && typeof created.address === "string" && created.state === "live") {
+    if (context && created && typeof created.address === "string" && created.state === "live") {
       const built = buildSnapshot([created], null, "");
       const root_pane = built.panes[0];
       const builtTab = built.tabs[0];
       const builtWorkspace = built.workspaces[0];
       if (root_pane && builtTab && builtWorkspace) {
-        if (context?.shown && context.workspaceId !== undefined) {
+        if (context.shown && context.workspaceId !== undefined) {
           const existingWorkspace = context.shown.workspaces.find((candidate) => candidate.workspace_id === context.workspaceId);
           const existingTabCount = context.shown.tabs.filter((candidate) => candidate.workspace_id === context.workspaceId).length;
           const tab = {
@@ -452,7 +452,7 @@ export class LayoutStore {
             : { ...builtWorkspace, number: context.shown.workspaces.length + 1 };
           return { workspace, tab, root_pane };
         }
-        if (context?.shown) {
+        if (context.shown) {
           return { workspace: { ...builtWorkspace, number: context.shown.workspaces.length + 1 }, tab: builtTab, root_pane };
         }
         return { workspace: builtWorkspace, tab: builtTab, root_pane };
@@ -493,8 +493,8 @@ export class LayoutStore {
    * the snapshot groups it by those labels (snapshot.ts `groups`). Names live in the app's document,
    * which Ovis never writes: a name given here is a label.
    */
-  async createWorkspace({ name, cwd, env, labels }: NewShell & { name?: string | undefined }) {
-    return this.startShell({ ...newShellLabels({ kind: "workspace", space: this.options.newId(), tab: this.options.newId(), name }), ...labels }, { cwd, env });
+  async createWorkspace({ name, cwd, env, labels, direct }: NewShell & { name?: string | undefined; direct?: boolean | undefined }) {
+    return this.startShell({ ...newShellLabels({ kind: "workspace", space: this.options.newId(), tab: this.options.newId(), name }), ...labels }, { cwd, env }, direct ? {} : undefined);
   }
 
   /**

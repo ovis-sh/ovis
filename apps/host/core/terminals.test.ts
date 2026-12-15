@@ -577,12 +577,10 @@ function herdrScreen(cols: number, rows: number, text: string, first = false): s
 
 async function resizableAttach() {
   mock.restore();
-  const pane = { pane_id: "p", terminal_id: "term_0", workspace_id: "w", tab_id: "t", cwd: "/fixture", focused: false, revision: 0, agent_status: "idle" as const };
   spyOn(herdr, "sessionSnapshot").mockResolvedValue({
-    panes: [pane],
+    panes: [{ pane_id: "p", terminal_id: "term_0", workspace_id: "w", tab_id: "t", cwd: "/fixture", focused: false, revision: 0, agent_status: "idle" as const }],
     layouts: [], agents: [], workspaces: [], tabs: [], protocol: 22, version: "fixture",
   } as unknown as Awaited<ReturnType<typeof herdr.sessionSnapshot>>);
-  spyOn(herdr, "paneGet").mockResolvedValue(pane);
   spyOn(Bun, "which").mockReturnValue("/fixture/herdr");
   const attempts: pty.PtySessionOptions[] = [];
   const RealPtySession = pty.PtySession;
@@ -773,8 +771,7 @@ function corePane() {
   const pane = { pane_id: "p", terminal_id: "term_0", workspace_id: "w", tab_id: "t", cwd: "/fixture", focused: false, revision: 0, agent_status: "idle" as const };
   const snapshot = { panes: [pane], layouts: [], agents: [], workspaces: [], tabs: [], protocol: 22, version: "fixture" };
   const lookup = spyOn(herdr, "sessionSnapshot").mockResolvedValue(snapshot);
-  const getPane = spyOn(herdr, "paneGet").mockResolvedValue(pane);
-  const which = spyOn(Bun, "which").mockReturnValue("/fixture/hc");
+  spyOn(Bun, "which").mockReturnValue("/fixture/hc");
   const hc = new HcConnection(() => { throw new Error("fixture must not open a real transport"); });
   const closed = Promise.withResolvers<void>();
   const close = mock(() => closed.promise);
@@ -824,7 +821,7 @@ function corePane() {
     return registry.terminalFrames.attach(member, { type: "attach", pane_id: "p", cols: 80, rows: 24, keep_size: true, flow_control: "ack", ...(compress ? { compress } : {}) });
   };
   return {
-    client, registry, viewer, join, close, open, channel, reply, inputReady, lookup, getPane, which,
+    client, registry, viewer, join, close, open, channel, reply, inputReady,
     data: (text: string | Uint8Array) => channel().onData(typeof text === "string" ? Buffer.from(text) : text),
     async replace(previous = channel()) {
       const opened = opening.promise;
@@ -833,7 +830,6 @@ function corePane() {
     },
     removePane(previous = channel(), reason: Record<string, unknown> = { exit_code: 0 }) {
       lookup.mockResolvedValue({ ...snapshot, panes: [] });
-      getPane.mockRejectedValue(new herdr.HerdrError("pane_not_found", "pane p not found"));
       previous.onClose(reason);
     },
     [Symbol.dispose]() {
@@ -1721,44 +1717,4 @@ it("makes the new ID's first attach wait for the old ID's process, also while it
     expect(retiring?.has("B")).toBe(false);
     expect(retiring?.has("C")).toBe(false);
   } finally { registry.conversations.stop(); }
-});
-
-it("keeps a painted CoreAttachSession warm on detach for instant memory replay, skips Bun.which and sessionSnapshot, and evicts on TTL or close", async () => {
-  using pane = corePane();
-  await pane.join();
-  expect(pane.lookup).not.toHaveBeenCalled();
-  expect(pane.getPane).toHaveBeenCalledTimes(1);
-  expect(pane.which).not.toHaveBeenCalled();
-  pane.data("hello warm\x1b[?9001l");
-  expect(pane.open).toHaveBeenCalledTimes(1);
-
-  pane.registry.terminalFrames.detach(pane.client, { type: "detach", pane_id: "p" });
-  expect(pane.close).not.toHaveBeenCalled();
-
-  pane.data(" live-while-warm");
-  const returning = pane.viewer();
-  await pane.join(returning);
-  expect(pane.open).toHaveBeenCalledTimes(1);
-  expect(pane.getPane).toHaveBeenCalledTimes(1);
-  expect(coreOutput(returning.frames).map((frame) => frame.data).join("")).toContain("hello warm");
-  expect(coreOutput(returning.frames).map((frame) => frame.data).join("")).toContain("live-while-warm");
-  expect(returning.frames).toContainEqual({ type: "input-ready", pane_id: "p" });
-
-  pane.registry.terminalFrames.detach(returning, { type: "detach", pane_id: "p" });
-  expect(pane.close).not.toHaveBeenCalled();
-  jest.advanceTimersByTime(45_000);
-  expect(pane.close).toHaveBeenCalledTimes(1);
-});
-
-it("evicts a warm CoreAttachSession immediately when its pane closes on hc", async () => {
-  using pane = corePane();
-  await pane.join();
-  pane.data("ready\x1b[?9001l");
-  pane.registry.terminalFrames.detach(pane.client, { type: "detach", pane_id: "p" });
-  expect(pane.close).not.toHaveBeenCalled();
-  expect(pane.registry.attachments.has("p")).toBe(true);
-  pane.removePane();
-  expect(pane.registry.attachments.has("p")).toBe(false);
-  expect(pane.getPane).toHaveBeenCalledTimes(1);
-  expect(jest.getTimerCount()).toBe(0);
 });

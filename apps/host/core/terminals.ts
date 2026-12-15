@@ -18,8 +18,6 @@ const DETACHED_CONVERSATION_WATCHES = 32;
 
 const REPAINT_COALESCE_MS = 50;
 const REPAINT_MIN_INTERVAL_MS = 1000;
-const WARM_CORE_ATTACH_MAX = 10;
-const WARM_CORE_ATTACH_TTL_MS = 45_000;
 
 type Frame<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }>;
 
@@ -63,32 +61,6 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   end: (client: Client, reason: "stalled" | "revoked" | "closed") => void;
 }) {
   const attachments = new Map<string, PaneAttachment>();
-  // Bounded LRU of recently detached CoreAttachSessions kept warm for instant re-attach.
-  const warmAttachments = new Map<string, ReturnType<typeof setTimeout>>();
-
-  function clearWarm(paneId: string): void {
-    const timer = warmAttachments.get(paneId);
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    warmAttachments.delete(paneId);
-  }
-
-  function parkWarm(paneId: string, attachment: PtyAttachment): void {
-    clearWarm(paneId);
-    attachment.process.resume();
-    const timer = setTimeout(() => {
-      warmAttachments.delete(paneId);
-      const current = attachments.get(paneId);
-      if (current === attachment && current.clients.size === 0) closeAttachment(paneId);
-    }, WARM_CORE_ATTACH_TTL_MS);
-    timer.unref?.();
-    warmAttachments.set(paneId, timer);
-    while (warmAttachments.size > WARM_CORE_ATTACH_MAX) {
-      const oldest = warmAttachments.keys().next().value;
-      if (oldest === undefined) break;
-      closeAttachment(oldest);
-    }
-  }
 
   const pendingAttachments = new Map<string, Promise<PaneAttachment>>();
   // herdr releases its exclusive attach slot only after the old process exits.
@@ -507,7 +479,6 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
    * of it. Nothing more is written to it either way, and the next attach waits for its exit as after a kill.
    */
   function closeAttachment(paneId: string, leftBy?: Client): void {
-    clearWarm(paneId);
     if (!leftBy) {
       const draining = drainingAttachments.get(paneId);
       if (draining) {
@@ -670,14 +641,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       retireFit(paneId, attachment, client, undefined, own && wasAttached);
     }
     if (attachment.driver === client) attachment.driver = undefined;
-    if (attachment.clients.size === 0) {
-      if (own && wasAttached && !stopped() && attachment.kind === "pty" && attachment.ready && !attachment.held
-        && !attachment.recovering && attachment.paintEnded === true && attachment.process instanceof CoreAttachSession) {
-        parkWarm(paneId, attachment);
-      } else {
-        closeAttachment(paneId, own && wasAttached ? client : undefined);
-      }
-    } else reconcileOutput(paneId);
+    if (attachment.clients.size === 0) closeAttachment(paneId, own && wasAttached ? client : undefined);
+    else reconcileOutput(paneId);
   }
 
   function detachClaimed(client: Client): void {
@@ -696,7 +661,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   }
 
   function releaseUnclaimed(paneId: string, attachment: PaneAttachment): void {
-    if (attachments.get(paneId) !== attachment || attachment.clients.size > 0 || warmAttachments.has(paneId)) return;
+    if (attachments.get(paneId) !== attachment || attachment.clients.size > 0) return;
     for (const other of clients) if (other.data.attached.has(paneId)) return;
     closeAttachment(paneId);
   }
@@ -804,7 +769,6 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         send(client, { type: "pty-exit", pane_id: message.pane_id, code: null });
         return;
       }
-      clearWarm(message.pane_id);
       attachment.clients.add(client);
       if (!alreadyAttached && message.flow_control === "ack") {
         dropOutput(client, message.pane_id);

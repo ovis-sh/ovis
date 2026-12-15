@@ -29,8 +29,6 @@ import type { RenameRequest } from "../lib/useRenameRequest.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
 import { usePaneLocked } from "../lib/paneLocks.ts";
 import { sidebarPinKey } from "../lib/sidebarPins.ts";
-import { paneAfterClose } from "../lib/paneAfterClose.ts";
-import { lastViewedPane } from "../lib/lastViewedPane.ts";
 import { optimisticRoster, useOptimisticSnapshot } from "../lib/optimisticRoster.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { displayPaneTitle } from "./SidebarParts.tsx";
@@ -389,16 +387,10 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     for (const [workspace, paneId] of closingIn.current) if (!rawSnapshot?.panes.some((item) => item.pane_id === paneId)) closingIn.current.delete(workspace);
   }, [rawSnapshot]);
   const closePaneOptimistic = (target: HerdrPane): void => {
-    const beforeSnapshot = snapshot;
     const tabId = latest.current.tabId;
     setError(null);
     closingIn.current.set(target.workspace_id, target.pane_id);
     const handle = optimisticRoster.tombstonePanes(machineId, [target.pane_id]);
-    if (beforeSnapshot && target.pane_id === selectedPaneId) {
-      const afterSnapshot = optimisticRoster.applyToSnapshot(machineId, beforeSnapshot);
-      const fallback = paneAfterClose(beforeSnapshot, afterSnapshot, target.pane_id, null, (scope, id) => lastViewedPane(scope, machineId, id));
-      if (fallback) onSelect(fallback, false);
-    }
     void api.closePane(target.pane_id).then(
       () => {
         handle.commit();
@@ -412,15 +404,9 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     );
   };
   const closeTabOptimistic = (tab: HerdrTab): void => {
-    const beforeSnapshot = snapshot;
     const tabId = latest.current.tabId;
     setError(null);
     const handle = optimisticRoster.tombstoneTab(machineId, tab.tab_id);
-    if (beforeSnapshot && selectedPaneId && beforeSnapshot.panes.some((item) => item.pane_id === selectedPaneId && item.tab_id === tab.tab_id)) {
-      const afterSnapshot = optimisticRoster.applyToSnapshot(machineId, beforeSnapshot);
-      const fallback = paneAfterClose(beforeSnapshot, afterSnapshot, selectedPaneId, null, (scope, id) => lastViewedPane(scope, machineId, id));
-      if (fallback) onSelect(fallback, false);
-    }
     const active = document.activeElement;
     if (!active || active === document.body || canvas.current?.contains(active) || active.closest(".confirm-dialog")) focusWorkspaceListToggle();
     void api.closeTab(tab.tab_id).then(

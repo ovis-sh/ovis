@@ -89,14 +89,12 @@ describe("usePaneLens pressPane stability", () => {
     }
   });
 
-  it("derives view without synchronous setState double-render and caches ovis:view: reads in memory", async () => {
+  it("caches ovis:view: reads in memory across pane switches while keeping per-slot lens state", async () => {
     const getItem = spyOn(paneLifetimes.paneStorage, "getItem");
-    let renders = 0;
     let currentView: PaneView = "terminal";
     let selectedPaneId: string | null = "w1:p1";
 
     function Probe({ paneId }: { paneId: string | null }) {
-      renders += 1;
       const { lens, setLens, viewPicks } = usePaneLensState();
       const { view } = usePaneLens({
         settings: { ...DEFAULT_SETTINGS, defaultView: "terminal" },
@@ -120,20 +118,16 @@ describe("usePaneLens pressPane stability", () => {
 
     try {
       await page.render(createElement(Probe, { paneId: selectedPaneId }));
-      expect(renders).toBe(1);
       expect(currentView).toBe("terminal");
       expect(getItem).toHaveBeenCalledTimes(1);
 
-      // Switching pane renders exactly once (no discarded synchronous setLens render).
       selectedPaneId = "w1:p2";
       await page.render(createElement(Probe, { paneId: selectedPaneId }));
-      expect(renders).toBe(2);
       expect(getItem).toHaveBeenCalledTimes(2);
 
       // Switching back to w1:p1 hits the in-memory viewStorageCache without touching paneStorage.
       selectedPaneId = "w1:p1";
       await page.render(createElement(Probe, { paneId: selectedPaneId }));
-      expect(renders).toBe(3);
       expect(getItem).toHaveBeenCalledTimes(2);
     } finally {
       getItem.mockRestore();

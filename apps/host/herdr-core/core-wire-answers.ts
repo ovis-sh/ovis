@@ -771,7 +771,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
     // A new workspace or tab is a shell hc starts, labeled into place (LayoutStore `createWorkspace`, `createTab`).
     // A workspace given no folder starts at home, as herdr's does: hc would start it where this server runs (its install folder).
     async "workspace.create"(params, _hand, beforeWrite) {
-      const pane = await guardedLayouts(beforeWrite).createWorkspace({ name: shellName(params), cwd: cwdOf(params) ?? startFolder(undefined), env: envOf(params), labels: moveLabel(params) });
+      const pane = await guardedLayouts(beforeWrite).createWorkspace({ name: shellName(params), cwd: cwdOf(params) ?? startFolder(undefined), env: envOf(params), labels: moveLabel(params), direct: true });
       return { type: "workspace_created", ...pane };
     },
     async "tab.create"(params, _hand, beforeWrite) {

@@ -362,6 +362,32 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
 
   const shown = panes.length > 0;
   const scroll = useRef<StripScroll>(STRIP_AT_REST);
+  const bringOpenTab = (): void => {
+    const row = strip.current;
+    if (!row) { scroll.current = STRIP_AT_REST; return; }
+    const open = row.querySelector<HTMLElement>(".tab-strip-item.is-active");
+    if (!open) return;
+    const view = row.getBoundingClientRect();
+    const item = open.getBoundingClientRect();
+    const end = row.querySelector<HTMLElement>(".tab-strip-add")?.getBoundingClientRect().left ?? view.right;
+    const before = row.scrollLeft;
+    if (item.left < view.left) row.scrollLeft -= view.left - item.left;
+    else if (item.right > end) row.scrollLeft += item.right - end;
+    if (row.scrollLeft !== before || scroll.current.at === null) scroll.current = stripPlaced(scroll.current, row.scrollLeft);
+  };
+  useLayoutEffect(() => {
+    scroll.current = stripSelected(scroll.current);
+  }, [selectedPane.tab_id]);
+  useLayoutEffect(bringOpenTab, [selectedPane.tab_id, tabs.length, shown, menuButton]);
+  const faces = useFacesArrived();
+  useLayoutEffect(() => {
+    if (!scroll.current.moved) bringOpenTab();
+  }, [faces]);
+  // a mouse wheel turns vertically: over a strip whose tabs do not fit it moves them sideways.
+  // Anything with sideways motion (a trackpad, even a mostly vertical diagonal swipe) is the
+  // browser's: moved by deltaY alone, the strip would go against the swipe's sideways part (#2103).
+  // React's own onWheel is passive, so the listener is the strip's own; `end` coming or going (a
+  // split opened or closed) draws the strip as a new node, which needs it again.
   const tabsHidden = !phoneRow && tabRowHidden(cramped, tabs.length, inHeader);
   const currentTabs = useRef(tabs);
   currentTabs.current = tabs;
@@ -382,60 +408,22 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   useLayoutEffect(() => {
     if (tabsHidden && editing === null) setPicker(null);
   }, [tabsHidden, editing]);
-  // Batch all DOM reads (measure) BEFORE any DOM writes (bringOpenTab scrollLeft) to avoid forced layout thrash.
   useLayoutEffect(() => {
     const row = strip.current;
     if (!browserTabs || !row) { setRoom(null); return; }
     const measure = (): void => {
       const add = row.querySelector<HTMLElement>(".tab-strip-add");
+      const addWidth = add ? add.getBoundingClientRect().width + (Number.parseFloat(getComputedStyle(add).marginLeft) || 0) : 0;
       const openTab = row.querySelector<HTMLElement>(".tab-strip-item.is-active");
-      const width = row.clientWidth;
-      const addRect = add?.getBoundingClientRect();
-      const addStyle = add ? getComputedStyle(add) : null;
-      const openStyle = openTab ? getComputedStyle(openTab) : null;
-      const rowStyle = getComputedStyle(row);
-      const addWidth = addRect ? addRect.width + (Number.parseFloat(addStyle?.marginLeft ?? "") || 0) : 0;
-      const openWidth = (openStyle && Number.parseFloat(openStyle.minWidth)) || TAB_MIN_WIDTH;
-      const gap = Number.parseFloat(rowStyle.columnGap) || 0;
-      setRoom((was) => was?.width === width && was.add === addWidth && was.open === openWidth && was.gap === gap ? was : { width, add: addWidth, open: openWidth, gap });
+      const openWidth = (openTab && Number.parseFloat(getComputedStyle(openTab).minWidth)) || TAB_MIN_WIDTH;
+      const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
+      setRoom((was) => was?.width === row.clientWidth && was.add === addWidth && was.open === openWidth && was.gap === gap ? was : { width: row.clientWidth, add: addWidth, open: openWidth, gap });
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(row);
     return () => observer.disconnect();
   }, [browserTabs, shown, tabsHidden]);
-  const bringOpenTab = (): void => {
-    const row = strip.current;
-    if (!row) { scroll.current = STRIP_AT_REST; return; }
-    const open = row.querySelector<HTMLElement>(".tab-strip-item.is-active");
-    if (!open) return;
-    const add = row.querySelector<HTMLElement>(".tab-strip-add");
-    // Read all layout metrics before writing scrollLeft (no post-write readback).
-    const view = row.getBoundingClientRect();
-    const item = open.getBoundingClientRect();
-    const end = add?.getBoundingClientRect().left ?? view.right;
-    const before = row.scrollLeft;
-    const maxScroll = Math.max(0, row.scrollWidth - row.clientWidth);
-    let target = before;
-    if (item.left < view.left) target = before - (view.left - item.left);
-    else if (item.right > end) target = before + (item.right - end);
-    const nextScroll = Math.max(0, Math.min(maxScroll, target));
-    if (nextScroll !== before) row.scrollLeft = nextScroll;
-    if (nextScroll !== before || scroll.current.at === null) scroll.current = stripPlaced(scroll.current, nextScroll);
-  };
-  useLayoutEffect(() => {
-    scroll.current = stripSelected(scroll.current);
-  }, [selectedPane.tab_id]);
-  useLayoutEffect(bringOpenTab, [selectedPane.tab_id, tabs.length, shown, menuButton]);
-  const faces = useFacesArrived();
-  useLayoutEffect(() => {
-    if (!scroll.current.moved) bringOpenTab();
-  }, [faces]);
-  // a mouse wheel turns vertically: over a strip whose tabs do not fit it moves them sideways.
-  // Anything with sideways motion (a trackpad, even a mostly vertical diagonal swipe) is the
-  // browser's: moved by deltaY alone, the strip would go against the swipe's sideways part (#2103).
-  // React's own onWheel is passive, so the listener is the strip's own; `end` coming or going (a
-  // split opened or closed) draws the strip as a new node, which needs it again.
   useEffect(() => {
     const row = strip.current;
     if (!row) return;

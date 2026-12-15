@@ -400,24 +400,26 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     try {
       const result = await started;
       const startedAgent = agentKind && result.agent_started !== false ? agentKind : null;
-      if (tab) {
-        optimisticRoster.injectProvisionalTab(machineId, {
-          workspaceId: tab.workspaceId,
-          paneId: result.pane_id,
-          tabId: (result as { tab_id?: string }).tab_id,
-          label: name.trim() || null,
-          cwd: tab.cwd,
-          agent: startedAgent,
-        });
-      } else {
-        optimisticRoster.injectProvisionalWorkspace(machineId, {
-          workspaceId: result.workspace_id,
-          paneId: result.pane_id,
-          tabId: (result as { tab_id?: string }).tab_id,
-          label: name.trim() || directoryBasename(directory.trim()) || result.workspace_id,
-          cwd: directory.trim() || null,
-          agent: startedAgent,
-        });
+      if (ahead === null) {
+        if (tab) {
+          optimisticRoster.injectProvisionalTab(machineId, {
+            workspaceId: tab.workspaceId,
+            paneId: result.pane_id,
+            tabId: (result as { tab_id?: string }).tab_id,
+            label: name.trim() || null,
+            cwd: tab.cwd,
+            agent: startedAgent,
+          });
+        } else {
+          optimisticRoster.injectProvisionalWorkspace(machineId, {
+            workspaceId: result.workspace_id,
+            paneId: result.pane_id,
+            tabId: (result as { tab_id?: string }).tab_id,
+            label: name.trim() || directoryBasename(directory.trim()) || result.workspace_id,
+            cwd: directory.trim() || null,
+            agent: startedAgent,
+          });
+        }
       }
       if (groupNames.length > 0) {
         const picked = groupNames.includes(group) ? group : null;

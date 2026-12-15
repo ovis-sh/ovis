@@ -6,8 +6,6 @@ import { TERMINAL_FAILED_EVENT, type TerminalFailure } from "./ghostty/terminal.
 import type { TerminalMount, Disposable } from "./terminalMountContext.ts";
 
 const USER_EVENTS = ["keydown", "beforeinput", "paste", "compositionstart", "compositionend", "pointerdown"] as const;
-/** How long a cached tab stays warmly attached (with keep_size: true) while the window stays in use. */
-export const WARM_CACHE_RELEASE_MS = 60_000;
 
 /**
  * Whether this tab holds its pane, made inside the terminal mount's effect: a tab out of use or idle lets go of the pane
@@ -57,16 +55,8 @@ export function createPresence(m: TerminalMount) {
       && (message.state === "queued" || message.state === "sending"));
   };
   let releaseTimer: number | null = null;
-  let warmCacheTimer: number | null = null;
   let queueHeld = false;
-  const cancelWarmCache = (): void => {
-    if (warmCacheTimer !== null) {
-      window.clearTimeout(warmCacheTimer);
-      warmCacheTimer = null;
-    }
-  };
   const cancelLeave = (): void => {
-    cancelWarmCache();
     if (releaseTimer !== null) window.clearTimeout(releaseTimer);
     releaseTimer = null;
     queueHeld = false;
@@ -333,7 +323,6 @@ export function createPresence(m: TerminalMount) {
       else if (document.visibilityState === "visible" && pane && releasedRef.current && !cachedRef.current
         && !watchingRef.current && (mirroredRef.current === false || m.nativeFitPane === pane) && presentedRef.current) watch(pane);
     }
-    m.noteInputReady();
   };
   // Another device can size the pty while this window keeps its focus (a phone used beside a
   // PC left in front): no focus event comes back here, so a click or key in this terminal
@@ -377,22 +366,6 @@ export function createPresence(m: TerminalMount) {
     noteActivity();
     if (m.idleReleased && releasedRef.current) back();
   };
-  const canKeepWarmCached = (current: string | null): boolean =>
-    current !== null && !embedded && !mirrorOnly(current) && !fixedGridRef.current && !releasedRef.current
-    && !releaseAwayRef.current && !endedRef.current && !heldRef.current && !stalledRef.current
-    && inUse() && !hiddenOnTouch();
-  const cacheWarm = (): void => {
-    const current = paneRef.current;
-    if (!canKeepWarmCached(current)) { release(); return; }
-    // Give up PTY size ownership immediately so other splits/devices can resize freely while cached.
-    if (!observeRef.current && !fixedGridRef.current) socket.keepSize(current!, true);
-    if (warmCacheTimer === null) {
-      warmCacheTimer = window.setTimeout(() => {
-        warmCacheTimer = null;
-        if (!m.disposed && paneRef.current === current && cachedRef.current) release();
-      }, WARM_CACHE_RELEASE_MS);
-    }
-  };
   const onWheelActivity = (): void => noteActivity();
   // Whatever the user gives the page (a key here, in the input line or the composer, a paste, a composition, a press on
   // a button) first reads the prompt a waiting read is for, so nothing is judged on an older screen than the one parsed
@@ -420,30 +393,16 @@ export function createPresence(m: TerminalMount) {
     reattachRef.current = reattach;
     host.addEventListener(TERMINAL_FAILED_EVENT, onTerminalFailed);
     presentationRef.current = () => {
-      if (cachedRef.current) {
-        if (releasedRef.current) release();
-        else cacheWarm();
-      } else {
-        const wasWarm = warmCacheTimer !== null;
-        cancelWarmCache();
-        if (presentedRef.current && releasedRef.current) {
-          if (inUse() || mirrorOnly(paneRef.current)) back();
-          else if ((cachedReleaseRef.current || m.deferredAttach && !watchingRef.current) && paneRef.current) {
-            if (!deferAttach(paneRef.current)) back();
-          }
-          else if (paneRef.current && !watchingRef.current) watch(paneRef.current);
-        } else if (presentedRef.current && redrawOnReturn) {
-          redrawFresh();
-        } else if (presentedRef.current && (stalledRef.current || socket.outputStopped) && inUse()) {
-          if (stalledRef.current && socket.stoppedWhileHidden) reattach();
-          else resume();
-        } else if (presentedRef.current && inUse() && paneRef.current && !observeRef.current) {
-          const alreadyReclaimed = wasWarm && shownRef.current && !socket.keepsSize(paneRef.current);
-          if (!alreadyReclaimed) {
-            socket.keepSize(paneRef.current, !shownRef.current);
-            refit();
-          }
+      if (cachedRef.current) release();
+      else if (presentedRef.current && releasedRef.current) {
+        if (inUse() || mirrorOnly(paneRef.current)) back();
+        else if ((cachedReleaseRef.current || m.deferredAttach && !watchingRef.current) && paneRef.current) {
+          if (!deferAttach(paneRef.current)) back();
         }
+        else if (paneRef.current && !watchingRef.current) watch(paneRef.current);
+      } else if (presentedRef.current && inUse() && paneRef.current && !observeRef.current) {
+        socket.keepSize(paneRef.current, !shownRef.current);
+        refit();
       }
     };
     reassertIfStaleRef.current = reassertIfStale;
@@ -459,7 +418,6 @@ export function createPresence(m: TerminalMount) {
     document.addEventListener("visibilitychange", onVisibility);
   };
   const detach = (): void => {
-    cancelWarmCache();
     if (releaseTimer !== null) window.clearTimeout(releaseTimer);
     if (m.idleTimer !== null) window.clearTimeout(m.idleTimer);
     for (const type of USER_EVENTS) window.removeEventListener(type, onUserEvent, { capture: true });
