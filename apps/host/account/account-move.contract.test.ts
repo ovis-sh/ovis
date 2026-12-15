@@ -501,7 +501,6 @@ test.skipIf(process.platform !== "win32")("a Windows read handle delays the bind
 });
 
 test("account move clamps Retry-After seconds and HTTP dates to SERVICE_RETRY_MAX_MS (#5688)", async () => {
-  const realSetTimeout = globalThis.setTimeout;
   const captureRetryDelay = async (status: 429 | 503, retryAfter: string): Promise<number> => {
     const f = await fixture();
     await f.ready();
@@ -509,19 +508,19 @@ test("account move clamps Retry-After seconds and HTTP dates to SERVICE_RETRY_MA
       { error: { code: "rate_limited", message: "Try again later" } },
       { status, headers: { "retry-after": retryAfter } },
     );
-    const scheduled: number[] = [];
-    const timerSpy = spyOn(globalThis, "setTimeout").mockImplementation(((...args: Parameters<typeof setTimeout>) => {
-      if (typeof args[1] === "number") scheduled.push(args[1]);
-      return realSetTimeout(args[0], Math.min(Number(args[1] ?? 0), 60_000));
-    }) as typeof setTimeout);
     try {
+      using scheduled = spyOn(globalThis, "setTimeout");
       expect((await f.move()).status).toBe(202);
+      using cancelled = spyOn(globalThis, "clearTimeout");
+      f.pc.app.context.services.accountMove!.stop();
+      const retry = cancelled.mock.calls[0]?.[0];
+      const index = scheduled.mock.results.findIndex(result => result.value === retry);
+      const delay = scheduled.mock.calls[index]?.[1];
+      if (typeof delay !== "number") throw new Error("Account move did not schedule a retry");
+      return delay;
     } finally {
-      timerSpy.mockRestore();
       f.faults.pass = false;
     }
-    expect(scheduled.length).toBeGreaterThan(0);
-    return scheduled[scheduled.length - 1]!;
   };
 
   expect(await captureRetryDelay(429, "999999999")).toBe(SERVICE_RETRY_MAX_MS);
