@@ -201,7 +201,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
     /** set while text composed before input was ready is committed: it goes to the draft, not the pane */
     const holdPendingTextRef = useRef(false);
     useLayoutEffect(() => {
-      const key = JSON.stringify([paneRef.current, activeRef.current, presentedRef.current, shownRef.current, chatViewRef.current]);
+      const key = JSON.stringify([paneRef.current, activeRef.current, presentedRef.current, shownRef.current, chatViewRef.current, hostRef.current?.hasAttribute("data-reading")]);
       if (key === viewRef.current.key) return;
       viewRef.current.key = key;
       viewRef.current.changes++;

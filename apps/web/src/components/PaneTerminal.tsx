@@ -685,7 +685,28 @@ export function PaneTerminal({
   const { sendDraft, discardDraft, submitComposerMessage, sendComposerText, sendTerminalLine, insertTerminalText, reassertGrid, pressEnter, toggleDirect } = useTerminalSends({ activeRef, agent, cancelTouchRef, chatView, coarse, composingRef, directTyping, draft, draftHeldForRef, followCursorRef, heldRef, hostRef, inputLine, keyboardHeld, keyboardOwnerRef, keyboardToggleFocusRef, lineFocus: lineRef, lineComposingRef, machineId, modifiersRef, consumeModifiers, onChatSuggestion, onImmediateSubmit: dropSecondEscape, paneId, paneRef, pendingEpochRef, pendingSubmissionsRef, reassertIfStaleRef, redrawGreeting, releaseRef, secretRef, sessionRef, setChatRefresh, setChatSent, setChatUnsent, setDraft, socketRef, stillOpenNote, stillOpenRef, submitRetention, tRef, termRef, updateSettings });
 
   const { pasteTarget, attachTarget, sendReply, floatingBar, sendLine, insertLine, pasteFromBar, sentLines, putInLine, typeText, holdDictation } = useKeyBarInput({ machineId, settings, updateSettings, coarse, directTyping, secretActive, t, socketRef, paneRef, stackRef, lineRef, activeRef, presentedRef, secretRef, observeRef, heldRef, endedRef, releasedRef, inputLineRef, selectionSheetGeneration, attachFilesRef, gridPasteRef, noteClipboard, setInputError, commitComposing, sendTerminalLine, insertTerminalText, toggleDirect });
-  const doubleTapPaste = coarse && settings.terminalDoubleTapPaste && !chatView;
+  const readTarget = coarse && active && presented && shown && !follow && !chatMounted && !viewOnly && paneId !== null && !ended
+    ? JSON.stringify([machineId, paneId, terminalId]) : null;
+  const [readingPane, setReadingPane] = useState<string | null>(null);
+  if (readingPane !== null && readingPane !== readTarget) setReadingPane(null);
+  const reading = readingPane !== null && readingPane === readTarget;
+  const startReading = () => {
+    if (composingRef.current || lineComposingRef.current || compositionCommitPendingRef.current || linePasting || secretUp() || terminal?.unsentComposition()) return;
+    selectionSheetGeneration.current++;
+    clearModifiers();
+    dropSecondEscape();
+    cancelTouchRef.current();
+    setKeyboardRequested(false);
+    setReadingPane(readTarget);
+  };
+  useLayoutEffect(() => {
+    const field = terminal?.textarea;
+    if (!reading || !field) return;
+    keyboardToggleFocusRef.current = true;
+    try { field.disabled = true; } finally { keyboardToggleFocusRef.current = false; }
+    return () => { field.disabled = false; };
+  }, [reading, terminal]);
+  const doubleTapPaste = coarse && settings.terminalDoubleTapPaste && !chatView && !reading;
   useDoubleTapPaste({ hostRef, doubleTapPaste, pasteFromBar });
   const keyboardShown = useSyncExternalStore(keyboardControl.subscribe, keyboardUp, () => false);
 
@@ -792,7 +813,7 @@ export function PaneTerminal({
 
   const { sendApplicationPage, sendApplicationWheel } = usePanePaging({ active, paneId, controls, pageScroll, shortcutSettings, paneRef, socketRef, termRef, stackRef, agentRef, mirroredRef, activeRef, presentedRef, chatViewRef, observeRef, heldRef, endedRef, releasedRef, secretRef, composingRef, compositionCommitPendingRef, cancelTouchRef });
 
-  const secretInput = presented && paneId !== null && secretField && !observing && !ended && connected && outputReady ? <SecretInput
+  const secretInput = presented && paneId !== null && !reading && secretField && !observing && !ended && connected && outputReady ? <SecretInput
     key={`${paneId}:${secret.prompt}`} prompt={secret.prompt} active={active} unchecked={secret.unchecked}
     onSend={(value) => {
       const sent = socketRef.current?.sendSecret(paneId, secret.prompt, value, () => secretRef.current === secret.prompt) ?? null;
@@ -801,7 +822,7 @@ export function PaneTerminal({
     }}
     onCancel={() => { if (socketRef.current?.connected) { cancelTouchRef.current(); if (socketRef.current.sendInput(paneId, "\u0003")) { termRef.current?.scrollToBottom(); followCursorRef.current(); } } }}
   /> : null;
-  const lineSlot = presented && paneId !== null && !viewOnly && !ended && inputLine;
+  const lineSlot = presented && paneId !== null && !viewOnly && !ended && !reading && inputLine;
   const [inputSlot, setInputSlot] = useState<HTMLDivElement | null>(null);
   const [keysOpen, setKeysOpen] = useState(false);
   const foldKeys = coarse && settings.terminalFoldKeyBar && lineSlot && !secretField;
@@ -812,12 +833,16 @@ export function PaneTerminal({
   const selectionRow = paneId !== null && !chatView && selectionQuote?.pane === paneId &&
     <TerminalSelectionRow paneId={paneId} machineId={machineId} title={title} selectionQuote={selectionQuote} touchHandles={touchHandles} paneRef={paneRef} chatViewRef={chatViewRef}
       termRef={termRef} cancelTouchRef={cancelTouchRef} captureNativeSelectTextRef={captureNativeSelectTextRef} selectionSheetGeneration={selectionSheetGeneration} noteClipboard={noteClipboard} setNativeSelectText={setNativeSelectText}
-      onPaste={active && presented && shown && keyboardControlUsable && !unsupported && !released && !secretActive && !linePasting && !lineComposing ? pasteFromBar : undefined} />;
+      onPaste={!reading && active && presented && shown && keyboardControlUsable && !unsupported && !released && !secretActive && !linePasting && !lineComposing ? pasteFromBar : undefined} />;
 
   const findBarShown = presented && findOpen && !chatView && paneId !== null;
-  const terminalKeyBarShown = presented && paneId !== null && !secretField && !observing && !chatView && (!foldKeys || keysOpen);
+  const terminalKeyBarShown = presented && paneId !== null && !reading && !secretField && !observing && !chatView && (!foldKeys || keysOpen);
   const chatKeyBarShown = presented && paneId !== null && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown;
   const hasKeyBar = terminalKeyBarShown || chatKeyBarShown;
+  const blockWhileReading = reading ? (event: React.SyntheticEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+  } : undefined;
 
   usePaneHostClasses({ stackRef, paneId, findBarShown, reportFindBar, composerMounted, hasKeyBar });
 
@@ -834,7 +859,7 @@ export function PaneTerminal({
       {paneId === null && <PanePlaceholder restoreError={restoreError} />}
       <PaneTerminalBanners paneId={paneId} chatView={chatView} presented={presented} shown={shown} noticesDocked={noticesDocked} held={held} observing={observing} viewOnly={viewOnly} canTakeOver={canTakeOver} onOpenHere={openHere}
         unsupported={unsupported} outputError={outputError} reattachRef={reattachRef} inputError={inputError} setInputError={setInputError} connected={connected} connectedBefore={connectedBefore} connectionShown={connectionShown}
-        inputReady={inputReady} ended={ended} released={released} watching={watching} idleView={idleView} draft={draft} sendDraft={sendDraft} discardDraft={discardDraft} secretActive={secretActive}
+        inputReady={inputReady} ended={ended} released={released} watching={watching} idleView={idleView} draft={reading ? EMPTY_DRAFT : draft} sendDraft={sendDraft} discardDraft={discardDraft} secretActive={secretActive}
         peek={peek} autoPeek={autoPeek} onEndPeek={onEndPeek} onOpenTerminal={onOpenTerminal} clipboardNote={clipboardNote}
         selectionRow={touchHandles === null && selectionRow} />
       {/* its own key: under a peek it is the Composer's sibling, which is keyed by the pane too, and
@@ -848,7 +873,9 @@ export function PaneTerminal({
             visible grid carries the pane's name: a screen reader announces which pane
             this is. No tabIndex: xterm's helper textarea takes the keyboard here on attach, so a
             stop on the wrapper would only be an empty one ahead of it. */}
-        <div className={`pane-terminal${paneId === null ? " is-idle" : ""}`} ref={hostRef} role={chatView ? undefined : "region"} aria-roledescription={chatView ? undefined : t("Terminal")} aria-label={chatView ? undefined : terminalName} />
+        <div className={`pane-terminal${paneId === null ? " is-idle" : ""}`} ref={hostRef} data-reading={reading ? "" : undefined}
+          onPasteCapture={blockWhileReading} onDropCapture={blockWhileReading} onMouseDownCapture={blockWhileReading}
+          role={chatView ? undefined : "region"} aria-roledescription={chatView ? undefined : t("Terminal")} aria-label={chatView ? undefined : terminalName} />
         {touchHandles !== null && selectionRow}
         {paneId !== null && !chatView && touchHandles !== null && <TerminalSelectionHandles touchHandles={touchHandles} touchHandleDragRef={touchHandleDragRef} />}
         {paneId !== null && !chatView && (
@@ -866,8 +893,7 @@ export function PaneTerminal({
         {paneId !== null && <TerminalViewportTools key={paneId} viewportIntent={viewportIntent} terminal={terminal} paneId={paneId}
           pageScroll={chatView ? undefined : pageScroll}
           lineScroll={chatView ? undefined : lineScroll} emptyHistoryRef={emptyHistoryRef}
-          onApplicationPage={sendApplicationPage}
-          onApplicationWheel={sendApplicationWheel}
+          {...(!reading && { onApplicationPage: sendApplicationPage, onApplicationWheel: sendApplicationWheel })}
           enabled={presented && connected && outputReady && !chatView && !held && !ended && !released && !unsupported}
           interactive={!viewOnly && !secretActive && !viewportSearching} search={searchState} onError={setInputError} />}
         {paneId !== null && chatMounted && (
@@ -1009,7 +1035,10 @@ export function PaneTerminal({
         {secretInput ?? (!chatView && lineSlot && !secretActive && <TerminalInput key={paneId} ref={lineRef} active={active} owner={paneStorageId(machineId, paneId)} onComposing={setLineComposing} secretUp={secretUp} connected={connected && !held} onSend={sendLine} onEnter={pressEnter} onInsert={insertLine} pasteTarget={pasteTarget} onPasting={setLinePasting} uploadFile={uploadImage} attach={settings.terminalAttachButton} onFocus={reassertGrid} keyboardHeld={keyboardHeld}
           {...(foldKeys ? { keyControls: <LineKeysButton open={keysOpen} onToggle={() => setKeysOpen((open) => !open)} /> } : {})} />)}
       </div>}
-      {terminalKeyBarShown && <KeyBar disabled={nativeSelectText !== null || !connected || !inputReady || held || ended || viewOnly} onKey={pressKey}
+      {reading && <div className="flex shrink-0 justify-center bg-panel border-t border-border p-[var(--space-1)] pb-[max(var(--space-1),env(safe-area-inset-bottom))]">
+        <button type="button" className="btn min-h-[var(--touch-target)]" onClick={() => setReadingPane(null)}>{t("Exit reading mode")}</button>
+      </div>}
+      {terminalKeyBarShown && <KeyBar {...(readTarget !== null && !secretActive && { onRead: startReading })} disabled={nativeSelectText !== null || !connected || !inputReady || held || ended || viewOnly} onKey={pressKey}
         holdScope={`${paneStorageId(machineId, paneId)}:${view}`}
         onKeyHoldEnd={consumeModifiers}
         modifiers={modifiers} lockedModifiers={lockedModifiers} onToggleModifier={toggleModifier} items={settings.keyBarItems}

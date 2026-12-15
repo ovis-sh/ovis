@@ -27,6 +27,8 @@ export const TERMINAL_JA: Record<string, string> = {
   "Down": "下",
   "Left": "左",
   "Right": "右",
+  "Reading mode": "閲覧モード",
+  "Exit reading mode": "閲覧モードを終了",
   "Control C": "Control C",
   "Control D": "Control D",
   "Control Z": "Control Z",

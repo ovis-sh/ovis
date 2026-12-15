@@ -27,6 +27,8 @@ export const TERMINAL_KO: Record<string, string> = {
   "Down": "아래",
   "Left": "왼쪽",
   "Right": "오른쪽",
+  "Reading mode": "읽기 모드",
+  "Exit reading mode": "읽기 모드 종료",
   "Control C": "Control C",
   "Control D": "Control D",
   "Control Z": "Control Z",

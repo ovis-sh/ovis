@@ -443,14 +443,16 @@ export function createTyping(m: TerminalMount) {
   // Browsers expose dropped files as bytes, not local paths. Save them beside
   // the pane and paste the returned paths; never send Enter with a drop.
   let fileQueue: Promise<void> = Promise.resolve();
-  const uploadFiles = (files: File[], still: () => boolean = () => true): void => {
+  const uploadFiles = (files: File[], still?: () => boolean): void => {
     const pane = paneRef.current;
     if (!pane || !socket.connected || term.options.disableStdin) return;
     const typedAt = markTyped();
-    fileQueue = fileQueue.then(() => uploadBatch(pane, files, still, typedAt));
+    const view = m.viewRef.current.changes;
+    const current = () => view === m.viewRef.current.changes && (still?.() ?? true);
+    fileQueue = fileQueue.then(() => uploadBatch(pane, files, current, typedAt));
   };
   const uploadBatch = async (pane: string, files: File[], still: () => boolean, typedAt: number): Promise<void> => {
-    if (paneRef.current !== pane || !socket.connected || term.options.disableStdin) return;
+    if (paneRef.current !== pane || !socket.connected || term.options.disableStdin || !still()) return;
     try {
       for (const file of files) assertAttachable(file);
       const paths: string[] = [];

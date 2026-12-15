@@ -272,7 +272,7 @@ export function createTouchSelection(m: TerminalMount) {
     // A herdr attach always reports a fullscreen mouse target. When herdr has no history
     // it forwards the wheel to Codex, which scrolls one row per report.
     const appScroll = socket.hasTerminalHistory() || (agent === "codex" && m.deps.emptyHistoryRef.current);
-    const route: "line-api" | "app-wheel" | "wheel" = mirror || omo
+    const route: "line-api" | "app-wheel" | "wheel" = mirror || omo || host.hasAttribute("data-reading")
       ? "line-api"
       : oneRowWheel(agent, appScroll, alternate, mouse)
         ? "app-wheel"

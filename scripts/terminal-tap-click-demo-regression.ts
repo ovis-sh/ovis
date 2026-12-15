@@ -8,7 +8,7 @@ import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { withDemoBrowser } from "./demo-browser.ts";
 
 interface Frame { type: string; pane_id?: string; text?: string }
-declare global { interface Window { tapFixture: { inputs: Frame[] } } }
+declare global { interface Window { tapFixture: { inputs: Frame[]; output?: (text: string) => void } } }
 
 function installTapFixture(): void {
   const modes = new URL(location.href).searchParams.get("modes") ?? "";
@@ -24,9 +24,12 @@ function installTapFixture(): void {
     const send = socket.send.bind(socket);
     socket.send = (raw) => {
       const frame = JSON.parse(String(raw)) as Frame;
-      if (frame.type === "input") state.inputs.push(frame);
+      if (["input", "keys", "insert", "submit", "secret", "role"].includes(frame.type)) state.inputs.push(frame);
       send(raw);
-      if (frame.type === "attach" && frame.pane_id) socket.push({ type: "pty-data", fixture: "tap", pane_id: frame.pane_id, data: screen });
+      if (frame.type === "attach" && frame.pane_id) {
+        state.output = (data) => socket.push({ type: "pty-data", fixture: "tap", pane_id: frame.pane_id, data });
+        state.output(screen);
+      }
     };
     return socket;
   };
@@ -73,6 +76,35 @@ await withDemoBrowser({ tempPrefix: "terminal-tap-click-demo-", afterTransport: 
           `${name}: the press's pixels name the tapped cell in the pixels the size report gave`);
       }
       console.log(`PASS ${name}: a tap on a 3x phone reaches the program on the tapped cell`);
+      const draft = page.getByRole("textbox", { name: "Terminal input line" });
+      await draft.fill("unsent");
+      await page.locator('.key-bar [data-key="panel:arrows"]').tap();
+      const before = await page.evaluate(() => window.tapFixture.inputs.length);
+      await page.getByRole("button", { name: "Reading mode", exact: true }).tap();
+      const exit = page.getByRole("button", { name: "Exit reading mode" });
+      await exit.waitFor();
+      assert.equal(await draft.count(), 0);
+      await page.touchscreen.tap(at.x, at.y);
+      await page.keyboard.press("ArrowUp");
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: at.x, y: at.y + 60 }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.locator(".pane-frame.is-current .xterm-helper-textarea").evaluate((field: HTMLTextAreaElement) => {
+        field.focus();
+        const data = new DataTransfer();
+        data.setData("text/plain", "unsent paste");
+        field.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+        field.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+        window.tapFixture.output?.("\x1b[HReading still receives output");
+      });
+      await page.locator(".ghostty-row", { hasText: "Reading still receives output" }).first().waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement instanceof HTMLTextAreaElement), false);
+      assert.deepEqual(await page.evaluate((index) => window.tapFixture.inputs.slice(index), before), [], "reading sends no keys, mouse reports, paste or drop");
+      await exit.tap();
+      assert.equal(await draft.inputValue(), "unsent");
+      await page.touchscreen.tap(at.x, at.y);
+      await page.waitForFunction((index) => window.tapFixture.inputs.length > index, before);
+      console.log(`PASS ${name}: reading preserves the draft and live output, and exiting restores input`);
     } finally {
       await context.close();
     }

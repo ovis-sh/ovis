@@ -27,6 +27,8 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Down": "下",
   "Left": "左",
   "Right": "右",
+  "Reading mode": "阅读模式",
+  "Exit reading mode": "退出阅读模式",
   "Control C": "Control C",
   "Control D": "Control D",
   "Control Z": "Control Z",
