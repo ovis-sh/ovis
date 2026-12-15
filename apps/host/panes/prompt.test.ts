@@ -2090,6 +2090,19 @@ ${footer}
     expect(prompt.body).toBe("first line\nsecond line");
   });
 
+  test("keeps a held message whole when the draft contains an inner horizontal divider", () => {
+    const screen = held("❯ next message\n────────\nother");
+    const prompt = parseInteractivePrompt("claude", screen);
+    expect(prompt).not.toBeNull();
+    expect(prompt!.body).toBe("next message\n────────\nother");
+    // an indented inner divider inside the draft is also part of the draft, not the box top
+    const indented = held("❯ next message\n  ────────\n  other");
+    expect(parseInteractivePrompt("claude", indented)?.body).toBe("next message\n────────\nother");
+    // a bash-mode box under an older held prompt still does not reach past its own full-width rule
+    const bashAfterOld = `${held("❯ old held")}\n● reply\n${rule}\n! ls\n${rule}\n  [Haiku 4.5] │ project\n`;
+    expect(parseInteractivePrompt("claude", bashAfterOld)).toBeNull();
+  });
+
   test("knows a held message without the hint, by what the chat just sent", () => {
     // a turn's status line took the hint's row: only the box says it, and only to the one who sent it
     const screen = held("\u276f timingtest").replace(/.*Removed 1 invisible character.*\n/, "  \u273b Cooked for 1s \u00b7 done 5:23 PM\n");

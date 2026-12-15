@@ -6,7 +6,8 @@ import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../package
 import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { HerdrError } from "../herdr/client.ts";
 import * as served from "../runtime/capabilities.ts";
-import { createSubmitText } from "./composer.ts";
+import { ovisWriter } from "../terminal/input-ledger.ts";
+import { createSubmitText, freeClaudeBox } from "./composer.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 
@@ -357,4 +358,47 @@ it.skipIf(!linux)("requires the live Claude box when hc has no status for a veri
     screen = [RULE, "❯ ", RULE].join("\n");
     await sends("/help");
   } finally { serving.mockRestore(); }
+});
+
+it.skipIf(!linux)("refuses an immediate Enter when someone replaces the paste", async () => {
+  screen = [RULE, "❯ ", RULE].join("\n");
+  record("idle");
+  await foregroundChoice("w:p1");
+  onCall = call => {
+    if (call.method === "pane.send_text") screen = [RULE, "❯ someone else's message", RULE].join("\n");
+  };
+  await expect(submit()("w:p1", "hello", "hello", Date.now())).rejects.toMatchObject({ code: "submit_partial" });
+  expect(typed().map(call => call.method)).toEqual(["pane.send_text"]);
+});
+
+it.skipIf(!linux).each(["first", "second", "space", "blank", "stable"])("checks the restored draft at each Escape (%s)", async when => {
+  screen = [RULE, "❯ previous", RULE].join("\n");
+  record("idle");
+  await foregroundChoice("w:p1");
+  let escapes = 0, replaced = false;
+  onCall = call => {
+    if (call.method === "pane.process_info" && (when === "first" || (when !== "stable" && escapes === 1))) {
+      replaced = true;
+      screen = when === "space" || when === "blank" ? [RULE, "❯ previous" + (when === "space" ? " " : "\n"), RULE].join("\n")
+        : [RULE, " Bash command", "   touch later", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel"].join("\n");
+    }
+    if (call.method === "pane.send_keys" && ++escapes === 2) screen = [RULE, "❯ ", RULE].join("\n");
+  };
+  const clear = freeClaudeBox(ovisWriter("composer"), "w:p1", false, () => {}, Date.now() + 10_000, false, "previous");
+  const cleared = await clear.then(() => true, () => false);
+  expect(replaced).toBe(when !== "stable");
+  expect(escapes).toBe(when === "stable" ? 2 : when === "first" ? 0 : 1);
+  expect(cleared).toBe(when === "stable");
+});
+
+it.skipIf(!linux)("commits Claude's echoed paste ending in a backslash after its protective space", async () => {
+  const text = "line" + "\\";
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = [RULE, "❯ ", RULE].join("\n");
+  onCall = call => {
+    if (call.method === "pane.send_text") screen = [RULE, "❯ " + text + " ", RULE].join("\n");
+  };
+  await submit()("w:p1", text, text, Date.now());
+  expect(typed().map(call => call.method)).toEqual(["pane.send_text", "pane.send_keys"]);
 });

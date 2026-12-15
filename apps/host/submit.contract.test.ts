@@ -908,7 +908,8 @@ describe("WebSocket submit", () => {
     const socket = await Socket.connect();
     let shown = claudeInputScreen("! ls");
     const screen = mockClaudeInput(agent.pane, () => shown);
-    const text = spyOn(herdr, "paneSendText").mockResolvedValue(undefined);
+    // The terminal echoes an accepted paste before the Enter check.
+    const text = spyOn(herdr, "paneSendText").mockImplementation(async () => { shown = claudeInputScreen("! rm -rf buildchat"); });
     try {
       socket.send({ type: "submit", id: 102, pane_id: agent.pane, text: "chat", payload: "chat" });
       expect(await socket.result(102)).toMatchObject({ ok: false, code: "input_draft", box: "! ls" });
@@ -976,15 +977,24 @@ describe("WebSocket submit", () => {
     }
   }, 30_000);
 
-  it("offers send anyway over typed words that only look like the start of a placeholder", async () => {
+  it.each([false, true])("offers send anyway over typed words that only look like the start of a placeholder (replaced: %p)", async replaced => {
     const socket = await Socket.connect();
-    const screen = mockClaudeInput(agent.pane, claudeInputScreen("! echo [Image #1"));
-    const text = spyOn(herdr, "paneSendText").mockResolvedValue(undefined);
+    let shown = claudeInputScreen("! echo [Image #1 ");
+    const screen = mockClaudeInput(agent.pane, () => shown);
+    // After approval only the original box plus this delivery's paste may be submitted.
+    const original = herdr.paneSendText;
+    const from = chunks(agent).length;
+    const text = spyOn(herdr, "paneSendText").mockImplementation(async (...args) => {
+      await original(...args);
+      shown = claudeInputScreen(replaced ? "! something else" : "! echo [Image #1 chat");
+    });
     try {
       socket.send({ type: "submit", id: 130, pane_id: agent.pane, text: "chat", payload: "chat" });
-      expect(await socket.result(130)).toMatchObject({ ok: false, code: "input_draft", box: "! echo [Image #1" });
+      expect(await socket.result(130)).toMatchObject({ ok: false, code: "input_draft", box: "! echo [Image #1 " });
       socket.send({ type: "submit", id: 131, pane_id: agent.pane, text: "chat", payload: "chat", send_anyway: true });
-      expect(await socket.result(131)).toMatchObject({ ok: true });
+      expect(await socket.result(131)).toMatchObject(replaced ? { ok: false, code: "submit_partial" } : { ok: true });
+      if (!replaced) await received(agent, from, 1);
+      expect(typed(agent, from)).toBe(paste("chat") + (replaced ? "" : "\r"));
       expect(text).toHaveBeenCalledTimes(1);
     } finally {
       text.mockRestore();
