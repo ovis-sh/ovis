@@ -43,17 +43,20 @@ export function UsageAccountDialog({ editHub, provider: preset = null, hub, onHu
   const surface = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const lastStep = useRef<Step | null>(null);
+  const loadedProviders = useRef(false);
   const nextFocusTarget = (): HTMLElement | null =>
     content.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled)") ?? surface.current;
   useLayoutEffect(() => {
     const stepChanged = lastStep.current !== step;
     lastStep.current = step;
+    const providersArrived = step.kind === "provider" && providers !== null && !loadedProviders.current;
+    if (providers !== null) loadedProviders.current = true;
     const active = document.activeElement;
     const hasValidContentFocus =
       active instanceof HTMLElement &&
       content.current?.contains(active) === true &&
       !active.hasAttribute("disabled");
-    if (!stepChanged && hasValidContentFocus) return;
+    if (!stepChanged && !providersArrived && hasValidContentFocus) return;
     nextFocusTarget()?.focus();
   }, [step, providers, error]);
   const done = () => { onAccountsChanged(); onClose(); };

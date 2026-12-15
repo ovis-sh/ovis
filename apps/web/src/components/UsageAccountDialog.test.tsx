@@ -110,6 +110,8 @@ describe("UsageAccountDialog and UsageSignInDialog keyboard focus over Settings"
 
     const claude = document.querySelector<HTMLButtonElement>('button[aria-label="Claude"]')!;
     expect(claude).not.toBeNull();
+    // Once providers finish loading on the provider step, focus moves to the first provider choice ("Claude").
+    expect(document.activeElement).toBe(claude);
     await act(async () => { claude.click(); });
 
     // In the choose step with CLI uninstalled and no hub, "Through the hub" is disabled; focus must land on the enabled "Connect a hub first" button.
