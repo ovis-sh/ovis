@@ -499,6 +499,9 @@ describe("useTerminalMount input controllers", () => {
       }
       expect(field.value).toBe("");
       deps.gridPasteRef.current("run\x1b[A\n");
+      deps.gridPasteRef.current("echo first\n\techo second");
+      deps.gridPasteRef.current("echo \u202etext\n");
+      deps.gridPasteRef.current("echo \u2066text\u2069\n");
       expect(offers.map((offer) => offer.text)).toEqual(["a\nb", "cmd\n", "x\ny"]);
       expect(ws.sent.filter((frame) => frame.type === "input")).toEqual([]);
     });

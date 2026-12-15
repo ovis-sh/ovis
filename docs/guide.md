@@ -517,8 +517,10 @@ On a phone:
   the default row.
 - Hold a word in the terminal to select it. Drag either handle to adjust the selection, then tap
   **Copy** or **Select text**. **Paste** goes to the input line when it is open, or to the terminal
-  when you type directly. If a line break could run a command, Ovis shows the text for review.
-  Check each ↵, including one at the end, before tapping **Paste**.
+  when you type directly. If the program has bracketed paste off, each line break can run a
+  command. Check each ↵ in the preview, including one at the end, before tapping **Paste**.
+  Ovis refuses a direct paste in this case if the text also contains tabs, other control characters
+  or text direction controls. Open **Input line** to paste and edit the text before sending it.
 - To read output without typing, open the **Arrow pad** and tap the book icon for **Reading mode**.
   You can still select text, copy and scroll through available history. A full-screen program that
   needs wheel events to scroll will stay in place. Tap **Exit reading mode** to type again.

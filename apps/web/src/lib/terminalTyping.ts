@@ -277,7 +277,7 @@ export function createTyping(m: TerminalMount) {
       if (start >= 0 && field.value.slice(start, end) === value) field.setRangeText("", start, end, "end");
       else field.value = "";
     }
-    if (/(?![\r\n])\p{Cc}/u.test(text)) {
+    if (/(?![\r\n])[\p{Cc}\p{Bidi_Control}]/u.test(text)) {
       const t = tRef.current;
       setInputError(t("Not pasted. Remove control characters before pasting several lines."));
       return true;
