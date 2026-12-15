@@ -662,7 +662,8 @@ export async function piPaneAgentDirs(
  * identified, or its environment unreadable, as on macOS). In that last case the session was
  * found in the bridge's own store, so the bridge's agent directory stands only when that store
  * is the one inside it: a store shared through PI_CODING_AGENT_SESSION_DIR says nothing of the
- * profile a pane writes to it from.
+ * profile a pane writes to it from. A pi that named its session through its extension did say:
+ * the extension's socket sits in that pi's own agent directory.
  */
 export async function piTranscriptPath(
   paneId: string,
@@ -727,7 +728,7 @@ export async function piTranscriptPath(
   if (matches.length !== 1) return null;
   const authorized = proofs.get(matches[0]!) ?? null;
   const named = piProcesses.length === 0 ? UNREAD : agentDirs.size === 1 ? [...agentDirs.values()][0] ?? null : null;
-  const agentDir = named === UNREAD ? bridgeAgentDirOwning(matches[0]!) : named;
+  const agentDir = named !== UNREAD ? named : bridge && live ? dirname(dirname(bridge.socket)) : bridgeAgentDirOwning(matches[0]!);
   if (authorized !== null) {
     if (authorized.size === 0n) return null;
     if (options.confirmExtensionSession && bridge && live?.selection) {

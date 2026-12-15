@@ -1123,3 +1123,31 @@ it("names the subagent runs' owner from the same pi lookup as the transcript it 
     await server.stop(true);
   }
 });
+
+it("keeps the agent directory of the bridge that named the session when pi's session store is elsewhere", async () => {
+  // short: a unix socket path must fit in about 100 bytes
+  const profile = mkdtempSync(join(tmpdir(), "pis-"));
+  const store = join(root, "separate-session-store");
+  const sessions = join(store, "--sep-project--");
+  mkdirSync(sessions, { recursive: true });
+  const written = join(sessions, "2026-12-15T01-38-21-094Z_01a271fc-78a5-7355-89c4-74ca6503684f.jsonl");
+  writeFileSync(written, "{\"type\":\"session\"}\n");
+  mkdirSync(join(profile, "herdr-web-ui-ask"), { mode: 0o700 });
+  const server = serveTestPiBridge(join(profile, "herdr-web-ui-ask", "870.sock"), 870,
+    () => Response.json({ version: 1, pid: 870, sessionFile: written, flows: [], openCalls: [] }));
+  const before = { dir: process.env["PI_CODING_AGENT_DIR"], sessions: process.env["PI_CODING_AGENT_SESSION_DIR"] };
+  // the host shares pi's profile and its session store outside it; pi's own environment cannot be read (Windows, macOS)
+  process.env["PI_CODING_AGENT_DIR"] = profile;
+  process.env["PI_CODING_AGENT_SESSION_DIR"] = store;
+  const processes = [{ pid: 870, argv: ["/usr/bin/pi"] }];
+  try {
+    expect(await piTranscriptPath("sep-pane", undefined, {
+      agent: { agent: "pi", agent_status: "idle" } as never, processes, processesAfter: async () => processes, environOf: () => null, home: root,
+    })).toEqual({ path: written, agentDir: profile, identity: expect.any(String) });
+  } finally {
+    if (before.dir === undefined) delete process.env["PI_CODING_AGENT_DIR"]; else process.env["PI_CODING_AGENT_DIR"] = before.dir;
+    if (before.sessions === undefined) delete process.env["PI_CODING_AGENT_SESSION_DIR"]; else process.env["PI_CODING_AGENT_SESSION_DIR"] = before.sessions;
+    await server.stop(true);
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
