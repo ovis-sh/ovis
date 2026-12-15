@@ -37,7 +37,7 @@ it("distinguishes Agy transcript inodes that round to the same number", () =>
     const sample = spyOn(fs, "lstatSync").mockImplementation(((file: fs.PathLike, options?: fs.StatSyncOptions) => {
       const stat = lstatSync(file, options);
       if (file !== path || !stat) return stat;
-      return { ...stat, isFile: () => stat.isFile(), ino: options?.bigint ? inode : Number(inode) };
+      return Object.assign(stat, { ino: options?.bigint ? inode : Number(inode) });
     }) as typeof lstatSync);
     try {
       const first = agyStoreFromLocks([lock]);

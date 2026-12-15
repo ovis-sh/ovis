@@ -1029,7 +1029,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(parsePrompt("pi", staleScreen)).toBeNull();
   });
 
-  for (const switchAt of [1, 2]) it(`#6691: queuedQuestionCurrent rejects a rollout switch on screen read ${switchAt} and a cursor move during the second queuePath lookup`, async () => {
+  it("#6691: verifies both the conversation and input focus around the last lookup", async () => {
     const root = mkdtempSync(join(tmpdir(), "codex-queued-guard-"));
     const home = join(root, "codex");
     const rolloutA = join(home, "sessions", "rollout-a.jsonl");
@@ -1047,19 +1047,19 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       let activeScreen = collapsed;
       let activeRollout = rolloutA;
       let pathReads = 0;
-      let moveCursorOnSecondPathRead = false;
-      let switchRolloutOnRead = false;
+      let moveCursorAt = 0;
+      let switchRolloutAt = 0;
       let screenReads = 0;
 
       spyOn(codexMod, "paneCodexHomePlaced").mockResolvedValue({ placed: true, home });
       spyOn(codexMod, "codexTranscriptPath").mockImplementation(async () => {
         pathReads++;
-        if (moveCursorOnSecondPathRead && pathReads === 2) activeScreen = openMenu(1);
+        if (pathReads === moveCursorAt) activeScreen = openMenu(1);
         return { path: activeRollout } as Awaited<ReturnType<typeof codexMod.codexTranscriptPath>>;
       });
       spyOn(herdr, "paneRead").mockImplementation(async () => {
         screenReads++;
-        if (switchRolloutOnRead && screenReads === switchAt) activeRollout = rolloutB;
+        if (screenReads === switchRolloutAt) activeRollout = rolloutB;
         return { text: activeScreen } as Awaited<ReturnType<typeof herdr.paneRead>>;
       });
 
@@ -1069,28 +1069,19 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       const menu = parsePrompt("codex", openMenu(0))!;
       expect(menu.responder).toBe("codex-async-question");
 
-      activeScreen = openMenu(0);
-      activeRollout = rolloutA;
-      pathReads = 0;
-      screenReads = 0;
-      expect(await queuedQuestionCurrent("p", queued, { menu, cursor: 0 })).toBe(true);
-
-      // The menu looks identical and the first rollout stays unchanged.
-      activeScreen = openMenu(0);
-      activeRollout = rolloutA;
-      pathReads = 0;
-      screenReads = 0;
-      switchRolloutOnRead = true;
-      expect(await queuedQuestionCurrent("p", queued, { menu, cursor: 0 })).toBe(false);
-      switchRolloutOnRead = false;
-
-      // The cursor moves while resolving the same rollout again.
-      activeScreen = openMenu(0);
-      activeRollout = rolloutA;
-      pathReads = 0;
-      screenReads = 0;
-      moveCursorOnSecondPathRead = true;
-      expect(await queuedQuestionCurrent("p", queued, { menu, cursor: 0 })).toBe(false);
+      const check = ({ switchAt = 0, moveAt = 0 } = {}) => {
+        activeScreen = openMenu(0);
+        activeRollout = rolloutA;
+        pathReads = screenReads = 0;
+        switchRolloutAt = switchAt;
+        moveCursorAt = moveAt;
+        return queuedQuestionCurrent("p", queued, { menu, cursor: 0 });
+      };
+      expect(await check()).toBe(true);
+      expect(await check({ switchAt: 1 })).toBe(false);
+      expect(await check({ switchAt: 2 })).toBe(false);
+      expect(await check({ moveAt: 2 })).toBe(false);
+      expect(await check({ moveAt: 3 })).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
