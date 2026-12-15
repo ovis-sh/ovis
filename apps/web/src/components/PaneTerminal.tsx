@@ -336,6 +336,7 @@ export function PaneTerminal({
   const setLineComposing = useCallback((active: boolean) => { lineComposingRef.current = active; setLineComposingState(active); }, []);
   const lineRef = useRef<TerminalInputHandle | null>(null);
   const [linePasting, setLinePasting] = useState(false);
+  const [dictating, setDictating] = useState(false);
   const compositionCommitPendingRef = useRef(false);
   // A Safari syllable or dictation phrase still in the editor is text: before a chord, a held
   // modifier or a key-bar key it goes out as an IME commit, or the chord would take its place.
@@ -700,7 +701,7 @@ export function PaneTerminal({
 
   const { pasteTarget, attachTarget, sendReply, floatingBar, sendLine, insertLine, pasteFromBar, sentLines, putInLine, typeText, holdDictation } = useKeyBarInput({ machineId, settings, updateSettings, coarse, directTyping, secretActive, t, socketRef, paneRef, stackRef, lineRef, activeRef, presentedRef, secretRef, observeRef, heldRef, endedRef, releasedRef, inputLineRef, selectionSheetGeneration, attachFilesRef, gridPasteRef, noteClipboard, setInputError, commitComposing, sendTerminalLine, insertTerminalText, toggleDirect });
   const startReading = () => {
-    if (composingRef.current || lineComposingRef.current || compositionCommitPendingRef.current || linePasting || secretUp() || terminal?.unsentComposition()) return;
+    if (composingRef.current || lineComposingRef.current || compositionCommitPendingRef.current || linePasting || dictating || secretUp() || terminal?.unsentComposition()) return;
     selectionSheetGeneration.current++;
     clearModifiers();
     dropSecondEscape();
@@ -1048,7 +1049,7 @@ export function PaneTerminal({
           slot in the chat lens too (a box-less slot there, TerminalInput.css), so switching lenses
           keeps it mounted: a remount would drop what was typed and a send still on its way */}
       {((!chatView && lineSlot) || secretInput) && <div ref={setInputSlot} className={`terminal-input-slot${!chatView && lineSlot ? "" : " is-empty"}${lineLast && lineAtScreenBottom ? " is-at-screen-bottom" : ""}`}>
-        {secretInput ?? (!chatView && lineSlot && !secretActive && <TerminalInput key={paneId} ref={lineRef} active={active} owner={paneStorageId(machineId, paneId)} onComposing={setLineComposing} secretUp={secretUp} connected={connected && !held} onSend={sendLine} onEnter={pressEnter} onInsert={insertLine} pasteTarget={pasteTarget} onPasting={setLinePasting} uploadFile={uploadImage} attach={settings.terminalAttachButton} onFocus={reassertGrid} keyboardHeld={keyboardHeld}
+        {secretInput ?? (!chatView && lineSlot && !secretActive && <TerminalInput key={paneId} ref={lineRef} active={active} owner={paneStorageId(machineId, paneId)} onComposing={setLineComposing} secretUp={secretUp} connected={connected && !held} onSend={sendLine} onEnter={pressEnter} onInsert={insertLine} pasteTarget={pasteTarget} onPasting={setLinePasting} onDictating={setDictating} uploadFile={uploadImage} attach={settings.terminalAttachButton} onFocus={reassertGrid} keyboardHeld={keyboardHeld}
           {...(foldKeys ? { keyControls: <LineKeysButton open={keysOpen} onToggle={() => setKeysOpen((open) => !open)} /> } : {})} />)}
       </div>}
       {reading && <div className="flex shrink-0 justify-center bg-panel border-t border-border p-[var(--space-1)] pb-[max(var(--space-1),env(safe-area-inset-bottom))]">
@@ -1058,13 +1059,13 @@ export function PaneTerminal({
         holdScope={`${paneStorageId(machineId, paneId)}:${view}`}
         onKeyHoldEnd={consumeModifiers}
         modifiers={modifiers} lockedModifiers={lockedModifiers} onToggleModifier={toggleModifier} items={settings.keyBarItems}
-        {...(coarse ? { directTyping, onToggleDirect: () => { commitComposing(); toggleDirect(); }, directDisabled: lineComposing || viewOnly, onPaste: pasteFromBar, pasteDisabled: linePasting || viewOnly,
+        {...(coarse ? { directTyping, onToggleDirect: () => { commitComposing(); toggleDirect(); }, directDisabled: lineComposing || dictating || viewOnly, onPaste: pasteFromBar, pasteDisabled: linePasting || viewOnly,
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping ? { onSend: () => pressKey({ type: "key", key: "Enter" }, false) } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
         replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}
         haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active} onPanelTop={setPanelTop}
-        mic={coarse && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onNote={setInputError} /> : undefined} />}
+        mic={coarse && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onDictating={setDictating} onNote={setInputError} /> : undefined} />}
       {chatKeyBarShown && <KeyBar
         disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
         modifiers={NO_STICKY_MODIFIERS} onToggleModifier={toggleModifier} items={CHAT_KEY_ROW} haptics={settings.keyBarHaptics} active={active} />}

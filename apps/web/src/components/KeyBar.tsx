@@ -619,7 +619,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
         {padKey({ type: "key", key: "ArrowRight" }, t("Right"), <Chevron direction="right" />)}
         {padKey({ type: "key", key: "ctrl-c" }, t("Control C"), "^C")}
         {padKey({ type: "key", key: "ArrowDown" }, t("Down"), <Chevron direction="down" />, "col-start-2")}
-        {onRead && <Key command holdsKeyboard refused={keyboardRefused} className="h-auto" dataKey="reading" label={t("Reading mode")} onPress={onRead}>
+        {onRead && <Key command holdsKeyboard refused={keyboardRefused || directDisabled} className="h-auto" dataKey="reading" label={t("Reading mode")} onPress={onRead}>
           <BookOpen aria-hidden="true" />
         </Key>}
       </KeyPanel>}
@@ -633,7 +633,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
         {history.length === 0 || onRecall === undefined
           ? <p className="key-panel-empty max-w-[16rem] m-0 p-[var(--space-1)] text-text-dim text-sm">{t("Nothing sent from this device yet. Lines you send to this PC's terminals show here.")}</p>
           : <>
-            {history.map((line, index) => <Key key={`history:${index}`} disabled={disabled} command className="justify-start h-auto min-h-[var(--touch-target)] py-[var(--space-1)] px-[var(--space-2)]" dataKey={`history:${index}`} label={t("Put {line} in the input line", { line })}
+            {history.map((line, index) => <Key key={`history:${index}`} disabled={disabled || (directTyping && directDisabled)} command className="justify-start h-auto min-h-[var(--touch-target)] py-[var(--space-1)] px-[var(--space-2)]" dataKey={`history:${index}`} label={t("Put {line} in the input line", { line })}
               onPress={() => { setPanel(null); onRecall(line); }}><span className="key-label max-w-full overflow-hidden text-ellipsis">{line}</span></Key>)}
             {onClearHistory && <Key command className="justify-start h-auto min-h-[var(--touch-target)] py-[var(--space-1)] px-[var(--space-2)] gap-[var(--space-1)] border-transparent text-text-dim [font-family:inherit]" dataKey="history-clear" label={t("Clear history")} onPress={() => { setPanel(null); onClearHistory(); }}>
               <Trash2 aria-hidden="true" />{t("Clear history")}

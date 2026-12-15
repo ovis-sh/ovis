@@ -393,6 +393,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         drag: (event) => mouse.wheel(event),
         adopted: () => adopted(),
         mirrored: () => scrollableMirror(),
+        // A shell with local scrollback already scrolls through Ghostty or the browser.
+        readHistory: () => host.hasAttribute("data-reading") && (term.options.scrollback === 0 || term.isAlternate || term.mouseTrackingMode !== "none"),
         oneRow: (mode) => oneRowWheel(deps.agentRef.current, socket.hasTerminalHistory(), term.isAlternate, mode),
         pan: (event) => {
           if (!scrollableMirror() || !canPanTerminalGrid(host, event.deltaY)) return false;

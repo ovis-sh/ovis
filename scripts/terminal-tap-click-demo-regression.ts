@@ -8,13 +8,35 @@ import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { withDemoBrowser } from "./demo-browser.ts";
 
 interface Frame { type: string; pane_id?: string; text?: string }
-declare global { interface Window { tapFixture: { inputs: Frame[]; output?: (text: string) => void } } }
+declare global { interface Window { tapFixture: { inputs: Frame[]; offset: number; finish?: () => void; output?: (text: string) => void } } }
 
 function installTapFixture(): void {
   const modes = new URL(location.href).searchParams.get("modes") ?? "";
   const screen = `\x1b[?1049h${modes}\x1b[H\x1b[2J${Array.from({ length: 12 }, (_, i) => `TAP-ROW-${i}`).join("\r\n")}\x1b[16t`;
-  const state: Window["tapFixture"] = { inputs: [] };
+  const state: Window["tapFixture"] = { inputs: [], offset: 0 };
   window.tapFixture = state;
+  // A server whose scrollback can move even while a mouse-reporting program owns the grid.
+  const fetch = window.fetch.bind(window);
+  window.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (!url.pathname.endsWith("/pane/scroll")) return fetch(input, init);
+    if (init?.method === "POST" && typeof init.body === "string") state.offset = (JSON.parse(init.body) as { offset_from_bottom: number }).offset_from_bottom;
+    return Promise.resolve(Response.json({ scroll: { offset_from_bottom: state.offset, max_offset_from_bottom: 80, viewport_rows: 20 } }));
+  }, fetch);
+  class Recognition {
+    onaudiostart: (() => void) | null = null;
+    onend: (() => void) | null = null;
+    onresult?: (event: unknown) => void;
+    start() { queueMicrotask(() => this.onaudiostart?.()); }
+    stop() {
+      state.finish = () => {
+        this.onresult?.({ results: [{ 0: { transcript: "dictated" }, isFinal: true }] });
+        this.onend?.();
+      };
+    }
+    abort() { this.onend?.(); }
+  }
+  Object.defineProperty(window, "SpeechRecognition", { value: Recognition, configurable: true });
   const Demo = window.WebSocket;
   const Recorded = function (url: string | URL, protocols?: string | string[]) {
     const socket = new Demo(url, protocols) as WebSocket & { push(frame: Record<string, unknown>): void };
@@ -41,7 +63,10 @@ await withDemoBrowser({ tempPrefix: "terminal-tap-click-demo-", afterTransport: 
   for (const [name, modes] of [["mode 1000 (X10 bytes)", "\x1b[?1000h"], ["SGR pixels (1016)", "\x1b[?1000h\x1b[?1006h\x1b[?1016h"]] as const) {
     const context = await newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
     try {
-      await context.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "terminal", terminalInputMode: "line", alertsOn: false })));
+      await context.addInitScript(() => {
+        localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "terminal", terminalInputMode: "line", alertsOn: false, voiceInput: "on" }));
+        localStorage.setItem("ovis:voice-engine", JSON.stringify("browser"));
+      });
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
       await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&modes=${encodeURIComponent(modes)}`);
@@ -77,13 +102,36 @@ await withDemoBrowser({ tempPrefix: "terminal-tap-click-demo-", afterTransport: 
       }
       console.log(`PASS ${name}: a tap on a 3x phone reaches the program on the tapped cell`);
       const draft = page.getByRole("textbox", { name: "Terminal input line" });
+      const read = page.getByRole("button", { name: "Reading mode", exact: true });
+      const arrows = page.locator('.key-bar [data-key="panel:arrows"]');
+      const toggle = page.locator('.key-bar [data-key="direct"]');
+      for (const owner of [".terminal-input", ".key-bar-mic"]) {
+        const mic = page.locator(`${owner} .voice-mic`);
+        await mic.tap();
+        for (const phase of ["recording", "transcribing"]) {
+          await page.locator(`${owner} .voice-mic-wrap[data-state="${phase}"]`).waitFor();
+          await arrows.tap();
+          assert.ok(await read.isDisabled(), `${owner}: reading cannot discard a ${phase} take`);
+          assert.ok(await toggle.isDisabled(), `${owner}: switching editors cannot discard a ${phase} take`);
+          await arrows.tap();
+          if (phase === "recording") await mic.tap();
+        }
+        await page.evaluate(() => window.tapFixture.finish?.());
+        if (owner === ".terminal-input") await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".terminal-input-text")?.value === "dictated");
+        else await page.waitForFunction(() => window.tapFixture.inputs.some((frame) => frame.type === "insert" && frame.text === "dictated"));
+        await toggle.tap();
+      }
       await draft.fill("unsent");
-      await page.locator('.key-bar [data-key="panel:arrows"]').tap();
+      await arrows.tap();
       const before = await page.evaluate(() => window.tapFixture.inputs.length);
-      await page.getByRole("button", { name: "Reading mode", exact: true }).tap();
+      await read.tap();
       const exit = page.getByRole("button", { name: "Exit reading mode" });
       await exit.waitFor();
       assert.equal(await draft.count(), 0);
+      assert.equal(await page.evaluate(() => window.tapFixture.offset), 0);
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.wheel(0, -120);
+      await page.waitForFunction(() => window.tapFixture.offset > 0);
       await page.touchscreen.tap(at.x, at.y);
       await page.keyboard.press("ArrowUp");
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
