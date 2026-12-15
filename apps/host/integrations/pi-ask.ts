@@ -510,7 +510,11 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
     context = undefined;
     repaint = undefined;
     flows.clear();
-    if (closing === null) return;
+    if (closing === null) {
+      // a start still waiting for its listener closes it itself on seeing this stop: done before pi may exit
+      if (starting !== null) await starting;
+      return;
+    }
     await new Promise<void>((done) => closing.close(() => done()));
     if (platform === "win32") removeWindowsEndpoint(record);
     else removeSocket();

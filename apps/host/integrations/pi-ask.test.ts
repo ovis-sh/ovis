@@ -339,6 +339,8 @@ describe("pi-ask bridge extension", () => {
       // session_start, then session_shutdown before the listener is up
       const starting = bridge.start(ui());
       await bridge.stop();
+      // gone once the stop returns: pi may exit right after session_shutdown
+      expect(existsSync(path)).toBe(false);
       await starting;
       expect(existsSync(path)).toBe(false);
       // a new session's start right behind the shutdown waits for the first start, then serves the new session
