@@ -360,7 +360,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
         "focus-visible:bg-hover focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[calc(var(--ring-offset)*-1)]",
         item.danger && "is-danger",
         item.disabled && "is-disabled cursor-default hover:bg-transparent hover:text-text-dim",
-        item.current ? "bg-hover font-[var(--fw-selected)] text-text-strong" : item.disabled ? "bg-transparent text-text-dim [&_svg]:text-text-dim" : item.danger ? "bg-transparent text-status-blocked [&_svg]:text-current" : "bg-transparent text-text focus-visible:text-text-strong",
+        item.current ? "bg-hover font-[var(--fw-selected)] text-text-strong forced-colors:[border-inline-start-width:calc(2*var(--hairline))]" : item.disabled ? "bg-transparent text-text-dim [&_svg]:text-text-dim" : item.danger ? "bg-transparent text-status-blocked [&_svg]:text-current" : "bg-transparent text-text focus-visible:text-text-strong",
       ),
       { bg: "custom", color: "custom", hover: !item.disabled },
     );

@@ -173,10 +173,10 @@ export function AppPaneSlots({
             event.dataTransfer.setData(PANE_DRAG_TYPE, paneDragData({ machineId, paneId }));
           }}>
           {machines.length > 1 && <span className="pane-slot-machine flex-none text-text-dim">{machine?.name ?? machineId}</span>}
-          {pane && <button type="button" className="icon-button pane-slot-action w-[24px] h-[24px] [&_svg]:w-[14px] [&_svg]:h-[14px]" aria-label={t(shownView === "chat" ? "Show the terminal" : "Show the chat")} title={t(shownView === "chat" ? "Show the terminal" : "Show the chat")} onClick={toggleSlotView}>
+          {pane && <button type="button" className="icon-button pane-slot-action w-[24px] h-[24px] [@media(pointer:coarse)]:w-[var(--touch-target)] [@media(pointer:coarse)]:h-[var(--touch-target)] [&_svg]:w-[14px] [&_svg]:h-[14px]" aria-label={t(shownView === "chat" ? "Show the terminal" : "Show the chat")} title={t(shownView === "chat" ? "Show the terminal" : "Show the chat")} onClick={toggleSlotView}>
             {shownView === "chat" ? <SquareTerminal /> : <MessageSquare />}
           </button>}
-          <button type="button" className="icon-button pane-slot-action w-[24px] h-[24px] [&_svg]:w-[14px] [&_svg]:h-[14px]" aria-label={t(shownSlots.length > 2 ? "Remove from the split" : "Close this half")} title={t(shownSlots.length > 2 ? "Remove from the split" : "Close this half")} onClick={() => closeSlot(slot)}>
+          <button type="button" className="icon-button pane-slot-action w-[24px] h-[24px] [@media(pointer:coarse)]:w-[var(--touch-target)] [@media(pointer:coarse)]:h-[var(--touch-target)] [&_svg]:w-[14px] [&_svg]:h-[14px]" aria-label={t(shownSlots.length > 2 ? "Remove from the split" : "Close this half")} title={t(shownSlots.length > 2 ? "Remove from the split" : "Close this half")} onClick={() => closeSlot(slot)}>
             <X />
           </button>
         </div> : undefined;
