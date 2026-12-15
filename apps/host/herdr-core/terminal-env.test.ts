@@ -2,6 +2,7 @@ import { afterAll, expect, it } from "bun:test";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { codexShellHook } from "./codex-shell-hook.ts";
 import { coreEnvironment, lacksLoginEnv, coreStartEnv, envAfterCommand, forCore, loginTerminalEnv, shellHooksFor, terminalEnvFor, userTerminalEnv, withShellHook, withTerminalCommand, writeShellHooks } from "./terminal-env.ts";
 import { encodeFrame, FRAME_DATA, HcConnection, type HcTransport, makeFrameReader } from "../../../packages/hc/connection.ts";
 
@@ -71,32 +72,75 @@ it.skipIf(win)("writes the shell hooks only as the first terminal opens, never a
   expect(existsSync(hooks)).toBe(false);
   expect(await env()).toMatchObject({ ZDOTDIR: hooks, OVIS_CLI: "/app/cli/ovis" });
   expect(existsSync(join(hooks, ".zshenv"))).toBe(true);
+  expect(existsSync(join(hooks, "codex-host"))).toBe(false);
+});
+
+it.skipIf(win)("keeps the original shell identity when a rolled-back server rewrites codex.sh", async () => {
+  const starter = { OVIS_CODEX_SHELL: "1", SHELL: "/bin/bash" };
+  const hooks = join(mkdtempSync(join(dir, "state-")), "shell");
+  const started = shellHooksFor(hooks, starter);
+  expect(existsSync(hooks)).toBe(false);
+  await terminalEnvFor({} as never, {}, starter, async () => null, started)();
+  const file = join(hooks, "codex.sh");
+  const rollback = codexShellHook(crypto.randomUUID());
+  writeFileSync(file, rollback);
+  expect(shellHooksFor(hooks, {}).codexHost).toBeUndefined();
+  const recovered = shellHooksFor(hooks, starter);
+  expect(recovered.codexHost).toBe(started.codexHost);
+  expect(readFileSync(file, "utf8")).toBe(rollback);
+  await terminalEnvFor({} as never, {}, starter, async () => null, recovered)();
+  expect(readFileSync(file, "utf8")).toBe(codexShellHook(started.codexHost!));
 });
 
 it.skipIf(win)("pins the previous shell identity before a new terminal refreshes the helper path", async () => {
   const starter = { OVIS_CODEX_SHELL: "1", SHELL: "/bin/bash" };
-  const hooks = join(mkdtempSync(join(dir, "state-")), "shell");
-  const host = shellHooksFor(hooks, starter).codexHost!;
-  expect(existsSync(hooks)).toBe(false);
-  writeShellHooks(hooks, host);
+  const hooks = mkdtempSync(join(dir, "shell-"));
+  const host = crypto.randomUUID();
   const file = join(hooks, "codex.sh");
-  const current = readFileSync(file, "utf8");
-  writeFileSync(file, current.replace(process.execPath, "/old/ovis-server"));
+  const current = codexShellHook(host);
+  writeFileSync(file, current.replace(process.execPath, "/old/ovis-server"), { mode: 0o600 });
   expect(shellHooksFor(hooks, {}).codexHost).toBeUndefined();
   const started = shellHooksFor(hooks, starter);
   expect(started.codexHost).toBe(host);
+  expect(existsSync(join(hooks, "codex-host"))).toBe(false);
   writeFileSync(file, current.replace(host, crypto.randomUUID()));
   await terminalEnvFor({} as never, {}, starter, async () => null, started)();
   expect(readFileSync(file, "utf8")).toBe(current);
+  expect(readFileSync(join(hooks, "codex-host"), "utf8")).toBe(host);
+});
+
+it.skipIf(win)("refuses an invalid or linked Codex identity even with a valid legacy hook", () => {
+  const hooks = mkdtempSync(join(dir, "shell-"));
+  const host = crypto.randomUUID();
+  const file = join(hooks, "codex-host");
+  const linked = join(hooks, "linked");
+  writeFileSync(join(hooks, "codex.sh"), codexShellHook(host), { mode: 0o600 });
+  const refused = () => expect(shellHooksFor(hooks, { OVIS_CODEX_SHELL: "1" }).codexHost).toBeUndefined();
+  for (const text of ["bad-id", `v2 ${host}`]) {
+    writeFileSync(file, text, { mode: 0o600 });
+    refused();
+    writeShellHooks(hooks, host);
+    expect(readFileSync(file, "utf8")).toBe(text);
+  }
+  writeFileSync(file, host);
+  chmodSync(file, 0o644);
+  refused();
+  chmodSync(file, 0o600);
+  linkSync(file, linked);
+  refused();
+  rmSync(file);
+  symlinkSync(linked, file);
+  refused();
 });
 
 it.skipIf(win)("rejects a malformed, shared or linked Codex hook as proof of a previous launch", () => {
   const state = mkdtempSync(join(dir, "state-"));
   const hooks = join(state, "shell");
   const host = crypto.randomUUID();
-  writeShellHooks(hooks, host);
+  mkdirSync(hooks, { mode: 0o700 });
   const file = join(hooks, "codex.sh");
-  const script = readFileSync(file, "utf8");
+  const script = codexShellHook(host);
+  writeFileSync(file, script, { mode: 0o600 });
   const recovered = (dir = hooks) => shellHooksFor(dir, { OVIS_CODEX_SHELL: "1" }).codexHost;
   expect(recovered()).toBe(host);
   for (const text of [script.replace(host, "bad-id"), script + "false\n", script.replace(process.execPath, "x".repeat(20_000))]) {

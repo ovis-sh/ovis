@@ -4,25 +4,38 @@ import { join } from "node:path";
 import { projectSafeCommand } from "../platform/entries.ts";
 import { quote } from "../platform/shell-quote.ts";
 
-/** A shell can outlive the host that gave it this hook. Recover only its UUID, never run the old hook. */
+const hostId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** A rollback can replace codex.sh while older shells are still running. Only migrate a hook if no identity exists. */
 export function codexShellHost(dir: string): string | undefined {
-  let fd: number | undefined;
   try {
     const folder = lstatSync(dir, { throwIfNoEntry: false });
     if (!folder) return randomUUID();
     const uid = process.getuid?.();
     if (!folder.isDirectory() || folder.uid !== uid || (folder.mode & 0o077) !== 0) return undefined;
-    fd = openSync(join(dir, "codex.sh"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const saved = readPrivateHook(join(dir, "codex-host"), uid);
+    if (saved !== undefined) return saved && hostId.test(saved) ? saved : undefined;
+    const script = readPrivateHook(join(dir, "codex.sh"), uid);
+    if (script) {
+      const [, host, previousHelper] = /OVIS_CODEX_HOST=(\S+) BUN_OPTIONS= (.+) "\$__ovis_bin" "\$@"/.exec(script) ?? [];
+      if (host && hostId.test(host) && previousHelper && script === codexShellHook(host, previousHelper)) return host;
+    }
+    return randomUUID();
+  } catch { return undefined; }
+}
+
+/** Only a missing file returns undefined. An unreadable or unsafe one returns null. */
+function readPrivateHook(path: string, uid: number): string | null | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const file = fstatSync(fd);
-    if (!file.isFile() || file.uid !== uid || file.nlink !== 1 || (file.mode & 0o777) !== 0o600 || file.size > 16_384) return randomUUID();
+    if (!file.isFile() || file.uid !== uid || file.nlink !== 1 || (file.mode & 0o777) !== 0o600 || file.size > 16_384) return null;
     const bytes = Buffer.alloc(file.size + 1);
-    if (readSync(fd, bytes) !== file.size) return randomUUID();
-    const script = bytes.toString("utf8", 0, file.size);
-    const [, host, previousHelper] = /OVIS_CODEX_HOST=([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}) BUN_OPTIONS= (.+) "\$__ovis_bin" "\$@"/.exec(script) ?? [];
-    if (host && previousHelper && script === codexShellHook(host, previousHelper)) return host;
-  } catch {}
-  finally { if (fd !== undefined) closeSync(fd); }
-  return randomUUID();
+    return readSync(fd, bytes) === file.size ? bytes.toString("utf8", 0, file.size) : null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
+  } finally { if (fd !== undefined) closeSync(fd); }
 }
 
 /** Loaded once at the first prompt, after the person's startup files. */

@@ -318,7 +318,11 @@ const zshHook = (dir: string, codex: boolean) => [
 /** Writes the startup hooks in Ovis's state folder, for withShellHook. */
 export function writeShellHooks(dir: string, codexHost?: string): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (codexHost) writePrivateBytes(join(dir, "codex.sh"), Buffer.from(codexShellHook(codexHost)));
+  if (codexHost) {
+    try { writeFileSync(join(dir, "codex-host"), codexHost, { mode: 0o600, flag: "wx" }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    writePrivateBytes(join(dir, "codex.sh"), Buffer.from(codexShellHook(codexHost)));
+  }
   writeFileSync(join(dir, ".zshenv"), zshHook(dir, codexHost !== undefined), { mode: 0o600 });
   return dir;
 }
