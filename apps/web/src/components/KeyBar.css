@@ -47,6 +47,13 @@
   height: var(--icon-size);
 }
 
+.key-label {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (hover: hover) {
   .key:hover {
     background: var(--bg-hover);
