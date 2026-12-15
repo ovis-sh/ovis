@@ -13,7 +13,7 @@ import { HerdrError } from "../../herdr/client.ts";
 import { herdrSource, sameShape } from "./runtime-move-service.ts";
 import { moveAgentReaders, sessionAwarePane, withAgentSessions } from "./runtime-move-agents.ts";
 
-const resting = { activity: "idle", owner: "holder" } as const;
+const resting = { readActivity: async () => "idle" as const, owner: "holder" };
 
 const plan = (panes: MovePane[]): MovePlan => ({ ready: true, revision: "r", workspaces: [{ workspace_id: "w1", name: "ovis", tabs: [{ tab_id: "t1", name: "1", root: { pane: "a" } }] }], panes });
 const shown = plan([
@@ -285,10 +285,10 @@ describe("native work during a move", () => {
   const inspect = async (agent: "agy" | "omo", activity: "working" | "blocked" | "idle" | null, report?: string) => {
     const raw = pane(agent === "omo" ? "claude" : "agy", report);
     const readers = {
-      agyStore: async () => ({ session: "s-held", activity, owner: "pid-123" }),
+      agyStore: async () => ({ session: "s-held", readActivity: async () => activity, owner: "pid-123" }),
       agyFresh: async () => null,
       runsOmo: async () => agent === "omo",
-      omoSessionOf: async () => ({ path: file, pending: null, activity, owner: "pid-234" }),
+      omoSessionOf: async () => ({ path: file, pending: null, readActivity: async () => activity, owner: "pid-234" }),
     };
     const snapshot = { version: "0.9.5", protocol: 22, workspaces: [], tabs: [], layouts: [], agents: [], panes: [raw] };
     const bound = await withAgentSessions(snapshot, readers);

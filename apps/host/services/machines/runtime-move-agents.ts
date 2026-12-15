@@ -14,7 +14,7 @@ export interface MoveTrackers {
 }
 
 interface Activity {
-  activity: OmoPaneStatus | null;
+  readActivity: () => Promise<OmoPaneStatus | null>;
   owner: string;
 }
 
@@ -31,10 +31,18 @@ export function moveAgentReaders(trackers?: () => MoveTrackers): AgentReaders {
       const store = await readAgyStore(pane);
       if (!store) return null;
       if (!sameStore(store.root, moveStore("agy"))) throw new Error("Agy uses another store");
-      const count = await trackers?.().taskAgents.verifiedAgyCount(pane, store);
+      const tracker = trackers?.().taskAgents;
+      // Finish cold or in-flight discovery before rechecking the lock. Read the latest tasks at bind time.
+      await tracker?.verifiedAgyCount(pane, store);
       if (!sameAgyStore(store, await readAgyStore(pane))) throw new Error("Agy changed conversation");
-      return { session: store.session, owner: JSON.stringify([store.pid, store.started, store.path]),
-        activity: count == null ? null : count > 0 ? "working" : "idle" };
+      return {
+        session: store.session,
+        owner: JSON.stringify([store.pid, store.started, store.path]),
+        readActivity: async () => {
+          const count = await tracker?.verifiedAgyCount(pane, store);
+          return count == null ? null : count > 0 ? "working" : "idle";
+        },
+      };
     },
     agyFresh: async (pane) => agyFreshSession(pane, (await paneRead({ paneId: pane.pane_id, source: "detection", format: "text" })).text),
     runsOmo: (paneId) => paneRunsOmo(paneId),
@@ -42,11 +50,14 @@ export function moveAgentReaders(trackers?: () => MoveTrackers): AgentReaders {
       const held = await omoSessionForPane(paneId, cwd, panes, undefined, true);
       const tracker = trackers?.().omo;
       if (tracker) await tracker.refresh(panes);
-      const activity = await tracker?.moveStatus(paneId, held.path, held.pending, held.identity) ?? null;
       const id = held.path === null ? held.pending : headerId(held.path, held.identity);
       const pid = id && await resumedAgentPid("omo", paneId, id);
       if (!pid) throw new Error("OmO does not hold the session");
-      return { ...held, owner: JSON.stringify([pid, id, held.identity]), activity };
+      return {
+        ...held,
+        owner: JSON.stringify([pid, id, held.identity]),
+        readActivity: async () => await tracker?.moveStatus(paneId, held.path, held.pending, held.identity) ?? null,
+      };
     },
   };
 }
@@ -64,15 +75,13 @@ function headerId(path: string, identity?: string): string | null {
 }
 
 type NativeAgent = "agy" | "omo";
-interface Observation {
+interface Observation extends Activity {
   agent: NativeAgent;
   session: string | null;
-  activity: OmoPaneStatus | null;
-  owner: string;
 }
 
 // Only a proven unused start may be restarted fresh. An empty id stops the move.
-const unread = (agent: NativeAgent): Observation => ({ agent, session: "", owner: "", activity: "idle" });
+const unread = (agent: NativeAgent): Observation => ({ agent, session: "", owner: "", readActivity: async () => "idle" });
 
 async function inspect(pane: PaneInfo, omo: boolean, panes: () => Promise<PaneInfo[]>, readers: AgentReaders): Promise<Observation> {
   if (omo) {
@@ -80,18 +89,19 @@ async function inspect(pane: PaneInfo, omo: boolean, panes: () => Promise<PaneIn
     const found = await readers.omoSessionOf(pane.pane_id, pane.cwd, await panes());
     if (!found.path && !found.pending) return unread("omo");
     const session = found.path ? headerId(found.path, found.identity) ?? "" : null;
-    return { agent: "omo", session, activity: found.activity, owner: found.owner };
+    return { agent: "omo", session, readActivity: found.readActivity, owner: found.owner };
   }
   const store = await readers.agyStore(pane);
-  if (store?.session) return { agent: "agy", session: store.session, owner: store.owner, activity: store.activity };
+  if (store?.session) return { agent: "agy", ...store };
   const fresh = await readers.agyFresh(pane);
-  return fresh ? { agent: "agy", session: null, activity: "idle", owner: fresh } : unread("agy");
+  return fresh ? { agent: "agy", session: null, readActivity: async () => "idle", owner: fresh } : unread("agy");
 }
 
 type ObservedPane = PaneInfo & { moveOwner?: string };
 
-function bind(pane: PaneInfo, observation: Observation): ObservedPane {
-  const { agent, activity, owner } = observation;
+async function bind(pane: PaneInfo, observation: Observation): Promise<ObservedPane> {
+  const { agent, owner } = observation;
+  const activity = await observation.readActivity().catch(() => null);
   const reported = pane.agent_session;
   const mismatch = agent === "agy" && reported != null && (reported.agent !== agent || reported.kind !== "id" || reported.value !== observation.session);
   const id = mismatch ? "" : observation.session;
@@ -124,7 +134,7 @@ export async function sessionAwarePane(paneId: string, get = paneGet, readers = 
   const observation = await inspect(before, omo, panes, readers).catch(() => unread(omo ? "omo" : "agy"));
   const now = await get(paneId);
   if (now.agent !== before.agent || now.cwd !== before.cwd || now.terminal_id !== before.terminal_id) {
-    const changed = bind(now, unread(observation.agent));
+    const changed = await bind(now, unread(observation.agent));
     return now.agent === before.agent ? changed : { ...now, agent_session: changed.agent_session ?? null };
   }
   return bind(now, observation);

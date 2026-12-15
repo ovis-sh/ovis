@@ -375,7 +375,7 @@ describe("settleJournal", () => {
   });
 });
 
-const resting = { activity: "idle", owner: "holder" } as const;
+const resting = { readActivity: async () => "idle" as const, owner: "holder" };
 
 describe("an Agy, planned and moved", () => {
   // herdr's view of one idle Agy pane "c" that names no conversation, and what Ovis reads of its store
