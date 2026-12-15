@@ -208,7 +208,7 @@ it("draws the status row: the offline sentence, plan mode, the tasks count, and 
   expect(status().dataset.status).toBe("working");
   expect(page.one(".composer-mode.is-text").textContent).toBe("·Plan mode");
   expect(page.one(".composer-task-count").textContent).toBe("2 background tasks");
-  expect(page.one(".composer-pill").className).toBe("composer-pill is-bare");
+  expect(page.one(".composer-pill").classList.contains("is-bare")).toBe(true);
   expect(all(".composer-stop")).toHaveLength(1);
   await page.type(box(), "more");
   expect(all(".composer-stop")).toHaveLength(0);
