@@ -1,7 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { liveSessionsRefused, sameSocket } from "../../../packages/hc/test-session.ts";
-import { scrubAbsolutePaths } from "../platform/http.ts";
 
 /**
  * What every way to the runtime shares, whichever answers: the address a caller names it by, the failure it reports,
@@ -56,7 +55,7 @@ export class HerdrError extends Error {
   declare readonly outcome?: string;
 
   constructor(code: string, message: string, fromReply = false, failedCall = false, outcome?: string) {
-    super(fromReply ? message : scrubAbsolutePaths(message));
+    super(message);
     this.name = "HerdrError";
     this.code = code;
     Object.defineProperty(this, "fromReply", { value: fromReply, enumerable: false });

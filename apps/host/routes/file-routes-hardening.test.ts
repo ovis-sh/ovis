@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import * as herdr from "../herdr/client.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
+import { forwardMachineRequest } from "../services/machines/machine-proxy.ts";
 import { createServer } from "../index.ts";
 
 describe("shared file routes hardening (#6520)", () => {
@@ -211,5 +212,45 @@ describe("shared file routes hardening (#6520)", () => {
     expect(body).not.toContain(missingSocket);
     expect(body).not.toContain(root);
     assertNoAbsolutePath(body);
+
+    // Forwarded PC-to-PC error answers also scrub legacy herdr socket paths (even from an older peer).
+    const peer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () =>
+        Response.json(
+          { error: { code: "connect_failed", message: `cannot reach herdr at ${missingSocket}: ENOENT` } },
+          { status: 502 },
+        ),
+    });
+    try {
+      const forwarded = await forwardMachineRequest(
+        {
+          endpoint: () => ({ url: `http://127.0.0.1:${peer.port}`, token: "t" }),
+          retryNow: () => {},
+          trackTerminal: () => () => {},
+          refreshAfterMove: () => () => {},
+          moveOfferSoon: () => {},
+          list: () => [],
+        },
+        {
+          request: new Request("http://127.0.0.1/api/machines/pc1/fs/file?path=notes.txt"),
+          url: new URL("http://127.0.0.1/api/machines/pc1/fs/file?path=notes.txt"),
+          path: "fs/file",
+          id: "pc1",
+          kind: "api",
+          readOnly: false,
+          owner: true,
+          herdrSidebar: undefined,
+        },
+      );
+      expect(forwarded.status).toBe(502);
+      const forwardedText = await forwarded.text();
+      expect(forwardedText).not.toContain(missingSocket);
+      expect(forwardedText).not.toContain(root);
+      assertNoAbsolutePath(forwardedText);
+    } finally {
+      await peer.stop(true);
+    }
   });
 });
