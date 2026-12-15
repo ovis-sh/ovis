@@ -41,6 +41,7 @@ import type { TouchSelectionHandles } from "../lib/touchSelection.ts";
 import { SecretInput } from "./SecretInput.tsx";
 import "./ChatView.css";
 import "./ChatTimeline.css";
+import "./AnimatedHeight.css";
 import "./PromptCard.css";
 import type { ChatViewProps } from "./ChatView.tsx";
 import { ChatViewLoadError, useChatView } from "./chatViewLoader.ts";
