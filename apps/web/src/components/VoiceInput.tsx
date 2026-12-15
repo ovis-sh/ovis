@@ -322,7 +322,7 @@ export function VoiceRecordingPill({ dictation, align }: { dictation: Dictation;
         align === "start" ? "origin-bottom-left" : "right-[var(--space-2)] origin-bottom-right",
         open
           ? "is-open opacity-100 transform-none visible pointer-events-auto [transition:opacity_var(--dur-base)_var(--ease-spring),transform_var(--dur-base)_var(--ease-spring),visibility_0s]"
-          : "opacity-0 scale-[0.96] invisible pointer-events-none [transition:opacity_var(--dur-fast)_var(--ease-out),transform_var(--dur-fast)_var(--ease-out),visibility_0s_linear_var(--dur-fast)]",
+          : "opacity-0 [transform:scale(0.96)] invisible pointer-events-none [transition:opacity_var(--dur-fast)_var(--ease-out),transform_var(--dur-fast)_var(--ease-out),visibility_0s_linear_var(--dur-fast)]",
       )}
       data-state={state}
       data-align={align}
@@ -345,15 +345,15 @@ export function VoiceRecordingPill({ dictation, align }: { dictation: Dictation;
       <span
         className={cn(
           "voice-bars flex flex-none items-center gap-[var(--space-px-3)] h-[var(--voice-wave-h)] origin-center [transition:transform_var(--dur-base)_var(--ease-spring),opacity_var(--dur-base)_var(--ease-out)] motion-reduce:transition-none motion-reduce:hidden",
-          state === "transcribing" && "opacity-0 scale-x-0",
+          state === "transcribing" && "opacity-0 [transform:scaleX(0)]",
         )}
         ref={voice.bindBars}
         aria-hidden="true"
       >
-        {Array.from({ length: BAR_COUNT }, (_, index) => <span key={index} data-voice-bar="" className="w-[var(--space-px-3)] h-full rounded-pill bg-accent origin-center scale-y-[0.12] will-change-transform" />)}
+        {Array.from({ length: BAR_COUNT }, (_, index) => <span key={index} data-voice-bar="" className="w-[var(--space-px-3)] h-full rounded-pill bg-accent origin-center [transform:scaleY(0.12)] will-change-transform" />)}
       </span>
       <span className="voice-meter hidden motion-reduce:block flex-none w-[var(--thumb-w)] h-[var(--space-1)] overflow-hidden rounded-pill bg-accent-tint" aria-hidden="true">
-        <span ref={voice.bindMeter} className="block w-full h-full bg-accent [transform-origin:left_center] scale-x-0" />
+        <span ref={voice.bindMeter} className="block w-full h-full bg-accent [transform-origin:left_center] [transform:scaleX(0)]" />
       </span>
       <span className={cn("voice-timer flex-none min-w-[4ch] font-mono text-xs tabular-nums text-right", ending ? "is-ending text-accent font-semibold" : "text-text-dim")} aria-hidden="true">
         {clock(ending ? Math.max(0, left) : seconds)}
