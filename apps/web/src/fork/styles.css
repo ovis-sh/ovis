@@ -17,33 +17,140 @@
   border-radius: var(--radius-circle);
 }
 
-:root[data-fork-square-corners="true"] .header-tabs .tab-strip {
-  --strip-bg: transparent;
-  align-items: flex-end;
-  gap: 0;
-}
-
-:root[data-fork-square-corners="true"] .header-tabs .tab-strip-item {
-  border: 0;
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-}
-
-/* Those tabs stand on the strip's bottom edge while the + and the More button keep upstream's
- * middle, so the + floats a few pixels above the tab it belongs to. They drop to the strip's end
- * too, each raised by half the height it lacks, which puts them back on the tab's middle. Only a
- * mouse's layout has the tabs taller than those controls: where upstream sizes them for a finger
- * (a coarse pointer, or a narrow window) both are one height and the strip's end lines them up. */
-:root[data-fork-square-corners="true"] .header-tabs :is(.tab-strip-add, .tab-strip-more) {
-  align-self: flex-end;
-}
-
-@media (pointer: fine) and (min-width: 769px) {
-  :root[data-fork-square-corners="true"] .header-tabs .tab-strip-add {
-    margin-bottom: calc((var(--tab-h) - (var(--control-h) - var(--space-2))) / 2);
+@media (min-width: 769px) {
+  /* Folder-style square tabs on desktop: align the first tab to the pane card's left edge,
+   * leave breathing room above the tabs clear of the window border, drop only the card's top
+   * gutter so the active tab connects cleanly to the pane, and mark it with a 2px bottom accent bar. */
+  :root[data-fork-square-corners="true"] .pane-frame.is-single {
+    --pane-gutter-top: 0px;
+    border-top: 0;
   }
 
-  :root[data-fork-square-corners="true"] .header-tabs .tab-strip-more {
-    margin-bottom: calc((var(--tab-h) - var(--bar-control-h)) / 2);
+  :root[data-fork-square-corners="true"] .app:not(.sidebar-collapsed) .app-header.is-zoned.has-tab-row .header-side {
+    margin-right: 0;
+  }
+
+  :root[data-fork-square-corners="true"] .app:not(.sidebar-collapsed) .app-header.is-zoned.has-tab-row .header-tabs:not(.is-phone) {
+    margin-left: calc(var(--pane-gutter) - var(--space-2));
+  }
+
+  :root[data-fork-square-corners="true"] .app-header.is-zoned.has-tab-row {
+    --strip-tint: var(--surface-chrome);
+    --tab-open-bg: var(--term-bg);
+    --tab-strip-line: var(--divider);
+    --fork-tab-h: var(--control-h);
+  }
+
+  :root[data-fork-square-corners="true"] .app-header.is-zoned.has-tab-row.is-chat {
+    --tab-open-bg: var(--surface-card);
+  }
+
+  :root[data-fork-square-corners="true"] .app-header.is-zoned.has-tab-row .header-tabs:not(.is-phone) {
+    margin-bottom: calc(-1 * var(--hairline));
+    margin-right: var(--space-4);
+    padding-right: 0;
+  }
+
+  :root[data-fork-square-corners="true"] .tab-strip-row.browser-tabs {
+    --strip-tint: var(--surface-chrome);
+    --strip-bg: var(--surface-chrome);
+    --tab-open-bg: var(--term-bg);
+    --tab-strip-line: var(--divider);
+    --fork-tab-h: var(--tab-h);
+    align-items: stretch;
+    height: calc(var(--tab-h) + var(--space-2));
+    min-height: calc(var(--tab-h) + var(--space-2));
+    padding: 0 var(--space-2) 0 var(--pane-gutter);
+  }
+
+  :root[data-fork-square-corners="true"] .pane-slot.is-chat .tab-strip-row.browser-tabs {
+    --tab-open-bg: var(--surface-card);
+  }
+
+  :root[data-fork-square-corners="true"] .pane-slot.is-active .tab-strip-row.browser-tabs {
+    --tab-strip-line: var(--border-strong);
+  }
+
+  :root[data-fork-square-corners="true"] .tab-strip-row.browser-tabs > .tab-strip {
+    height: auto;
+    min-height: 0;
+    align-self: stretch;
+    margin-bottom: calc(-1 * var(--hairline));
+  }
+
+  :root[data-fork-square-corners="true"] :is(.header-tabs:not(.is-phone), .browser-tabs) .tab-strip {
+    --strip-bg: var(--surface-chrome);
+    align-items: flex-end;
+    gap: 0;
+    background:
+      linear-gradient(var(--tab-strip-line, var(--divider)), var(--tab-strip-line, var(--divider))) bottom / 100% var(--hairline) no-repeat,
+      var(--strip-bg);
+  }
+
+  :root[data-fork-square-corners="true"] :is(.header-tabs:not(.is-phone), .browser-tabs) .tab-strip-item {
+    height: var(--fork-tab-h, var(--control-h));
+    margin-bottom: 0;
+    border: 0;
+    border-right: var(--hairline) solid var(--divider);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  :root[data-fork-square-corners="true"] :is(.header-tabs:not(.is-phone), .browser-tabs) .tab-strip-item:has(+ .tab-strip-item.is-active) {
+    border-right-color: transparent;
+  }
+
+  :root[data-fork-square-corners="true"] :is(.header-tabs:not(.is-phone), .browser-tabs) .tab-strip-item.is-active {
+    border-top: var(--hairline) solid var(--divider);
+    border-left: var(--hairline) solid var(--divider);
+    border-right: var(--hairline) solid var(--divider);
+    background: var(--tab-open-bg);
+    box-shadow: inset 0 calc(-1 * var(--space-half)) 0 0 var(--accent);
+  }
+
+  :root[data-fork-square-corners="true"] .pane-slot.is-inactive .browser-tabs .tab-strip-item.is-active {
+    background: var(--tab-open-bg);
+    box-shadow: inset 0 calc(-1 * var(--space-half)) 0 0 var(--border-strong);
+  }
+
+  :root[data-fork-square-corners="true"] :is(.header-tabs:not(.is-phone), .browser-tabs) .tab-strip-tab {
+    gap: var(--space-1-5);
+    padding: 0 var(--space-2-5);
+  }
+
+  :root[data-fork-square-corners="true"] :is(.header-tabs:not(.is-phone), .browser-tabs) .tab-strip-item.is-active .tab-strip-tab {
+    padding-right: var(--space-1);
+  }
+
+  :root[data-fork-square-corners="true"] :is(.header-tabs:not(.is-phone), .browser-tabs) .tab-strip-item.is-active .tab-strip-close {
+    margin-block: 0;
+    margin-left: 0;
+    margin-right: var(--space-1-5);
+  }
+
+  :root[data-fork-square-corners="true"] :is(.header-tabs:not(.is-phone), .browser-tabs) .tab-strip-add {
+    align-self: flex-end;
+    width: var(--control-h);
+    height: calc(var(--fork-tab-h, var(--control-h)) - var(--hairline));
+    margin-bottom: var(--hairline);
+    margin-left: 0;
+    border-radius: 0;
+  }
+
+  :root[data-fork-square-corners="true"] :is(.header-tabs:not(.is-phone), .browser-tabs) .tab-strip-more {
+    align-self: flex-end;
+    height: calc(var(--fork-tab-h, var(--control-h)) - var(--hairline));
+    margin-bottom: var(--hairline);
+    margin-left: 0;
+    border-radius: 0;
+  }
+}
+
+@media (min-width: 769px) and (hover: hover) {
+  :root[data-fork-square-corners="true"] :is(.header-tabs:not(.is-phone), .browser-tabs) .tab-strip-item:not(.is-active):hover {
+    background: var(--bg-hover);
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--tab-strip-line, var(--divider));
   }
 }
 
