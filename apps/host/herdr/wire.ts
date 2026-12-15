@@ -1,4 +1,3 @@
-import { scrubAbsolutePaths } from "../platform/http.ts";
 import { checkedHerdrSocket, type EventFrame, type HandOff, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "./channel.ts";
 
 /** A runtime's answer to one call, as herdr's socket carries it: the result, or the runtime's own refusal. */
@@ -92,7 +91,7 @@ export interface Served { wire: HerdrWire; address: string; registration: { read
 function socketError(error: unknown): HerdrError {
   let message = "herdr socket error";
   try { if (error instanceof Error && typeof error.message === "string") message = error.message; } catch {}
-  return new HerdrError("socket_error", scrubAbsolutePaths(message));
+  return new HerdrError("socket_error", message);
 }
 
 const ERROR_KINDS = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "HerdrError", "AbortError"]);
@@ -237,7 +236,7 @@ export async function wireCall(served: Served, id: string, method: string, param
     // nothing is awaited from here to the hand-over: a call whose time ran out, or whose registration ended, is never
     // handed over
     if (performance.now() >= deadline) throw timeout;
-    if (registrationAt(served.address) !== served.registration) throw new HerdrError("connect_failed", "cannot reach herdr: it is no longer served");
+    if (registrationAt(served.address) !== served.registration) throw new HerdrError("connect_failed", `cannot reach herdr at ${served.address}: it is no longer served`);
     const refused = () => new HerdrError("cancelled", `herdr ${method} was not sent: the sender may no longer send`);
     // the sender asked again once the pane's write gate admits it: a wait there (another's typing lease) can outlast
     // the authority it had above, a card's question ending meanwhile
