@@ -7,8 +7,12 @@ export interface PendingIdentity {
   session: string | null;
   /** Undefined is unbound, null an unproven binding. A known selection never follows a new thread. */
   codexSelection?: string | null | undefined;
+  requireEmptyCodexEditor?: true;
   agySelection?: string | undefined;
-  readonly claudeSelection?: string | undefined;
+  agyVisit?: string | undefined;
+  claudeSelection?: string | undefined;
+  /** A cold submit first verified without waiting behind other input. Only an explicit Send now can adopt it. */
+  readonly claudeRecovery?: string | undefined;
   pendingTarget?: string | undefined;
   /** A later hold can replace the displayed error while the original launch remains unverified. */
   readonly unverifiedLaunch?: Fault | undefined;
@@ -42,6 +46,7 @@ export function samePendingIdentity(before: PendingIdentity, after: PendingIdent
   return before.agent === after.agent && before.terminalId === after.terminalId
     && (before.codexSelection === undefined || before.codexSelection === after.codexSelection)
     && (before.agySelection === undefined || before.agySelection === after.agySelection)
+    && (before.agyVisit === undefined || before.agyVisit === after.agyVisit)
     && before.claudeSelection === after.claudeSelection
     && !changed(before.session, after.session) && !changed(before.omoSession, after.omoSession)
     && !changed(before.claudeSession, after.claudeSession)
@@ -476,8 +481,9 @@ export class PendingInputs<Owner, Lease> {
    * A snapshot's reading of the pane, taken when nothing newer than `mark` was told. herdr's events can trail it (#4118
    * case B): an event older than the reading still counts as the turn's evidence, as no event carries herdr's order.
    */
-  observe(paneId: string, status: AgentStatus, mark: number): void {
+  observe(paneId: string, status: AgentStatus, mark: number, source: "snapshot" | "dialog" = "snapshot"): void {
     if (this.mark(paneId) !== mark) return;
+    if (source === "dialog" && this.gates.get(paneId)?.committed) return;
     this.readBy.set(paneId, "read");
     this.read(paneId, status, this.now());
   }
@@ -488,9 +494,9 @@ export class PendingInputs<Owner, Lease> {
     this.apply(paneId, status, at);
   }
 
-  /** A message of the pane waits, or a turn has not been seen or told to finish: one sent now goes behind it. */
-  waiting(paneId: string): boolean {
-    return this.gates.get(paneId)?.committed === true || this.turns.has(paneId)
+  /** A native queue can take another message during a committed turn. It still waits behind unsent and unconfirmed rows. */
+  waiting(paneId: string, queue: "next-turn" | "native" = "next-turn"): boolean {
+    return (queue === "next-turn" && this.gates.get(paneId)?.committed === true) || this.turns.has(paneId)
       || [...this.records.values()].some((item) => item.paneId === paneId && (item.inFlight || item.message.state === "queued" || this.blocksQueue(item)));
   }
 

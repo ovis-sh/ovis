@@ -6,11 +6,15 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const TERMINAL_JA: Record<string, string> = {
+  "Paste text with line breaks?": "改行を含むテキストを貼り付けますか？",
+  "Each line break can run a command in this terminal.": "このターミナルでは、改行ごとにコマンドが実行される可能性があります。",
+  "Not pasted. Remove control characters before pasting several lines.": "貼り付けませんでした。複数行を貼り付ける前に制御文字を削除してください。",
   "Searching…": "検索中…",
   "Pane changed. Search again.": "ペインの内容が変わりました。再検索してください。",
   "Search moves the pane for every client.": "検索すると接続中の全クライアントのペイン画面が移動します。",
   "This terminal could not be drawn. Reload the page to try again.": "このターミナルを描画できませんでした。ページを再読み込みしてもう一度お試しください。",
   "Waiting for terminal input…": "端末の入力準備中…",
+  "Holding keys until the terminal is ready…": "端末の準備ができるまで入力を保持しています…",
   "Paused while you use another window": "別のウィンドウを使っている間は一時停止中",
   "View only while you use another window · click to type": "別のウィンドウを使っている間は表示のみ · クリックで入力",
   "View only while you are not typing here · type or click to type": "入力していない間は表示のみ · 入力かクリックで入力",
@@ -27,6 +31,8 @@ export const TERMINAL_JA: Record<string, string> = {
   "Down": "下",
   "Left": "左",
   "Right": "右",
+  "Reading mode": "閲覧モード",
+  "Exit reading mode": "閲覧モードを終了",
   "Control C": "Control C",
   "Control D": "Control D",
   "Control Z": "Control Z",

@@ -2,7 +2,7 @@ import { RosterContext, useRosterMachines } from "./lib/rosterStore.ts";
 import { cn } from "./components/ui/cn.ts";
 import { PagePcs } from "./components/PagePcs.tsx";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Bell, CircleHelp, FolderOpen, Link, PanelsTopLeft, Search, TextSearch } from "lucide-react";
+import { Bell, CircleHelp, FolderOpen, GitPullRequest, Link, PanelsTopLeft, Search, TextSearch } from "lucide-react";
 
 import type { HerdrPane, PaneDirection } from "../../../packages/protocol/protocol.ts";
 import { authenticate, declinePendingKey, fetchAgentKinds, movePaneBeside, shareSeen, swapPaneWith } from "./lib/api.ts";
@@ -58,6 +58,7 @@ import { serverIdOfPath, shellMode } from "./lib/shellMode.ts";
 import { usePairedNotices } from "./lib/usePairedNotices.ts";
 import { takeAuthTokenFromUrl } from "./lib/authLink.ts";
 import { rosterPanes } from "./lib/dagPane.ts";
+import { syncAgentStep } from "./lib/adjacentTarget.ts";
 import { lastViewedPane, rememberViewedPane } from "./lib/lastViewedPane.ts";
 import { movedSidebarPins } from "./lib/sidebarPins.ts";
 import { movedAgentGroup } from "./lib/namedAgentGroups.ts";
@@ -233,6 +234,9 @@ export function App() {
       window.history.replaceState(window.history.state, "", pageAddress(window.location.pathname, nextSearch, window.location.hash));
     }
   }, []);
+  const closeFapIfOpen = useCallback(() => {
+    if (fapOpenRef.current) closeFapSurface();
+  }, [closeFapSurface]);
   const toggleFapSurface = useCallback(() => {
     const nextOpen = !fapOpenRef.current;
     fapOpenRef.current = nextOpen;
@@ -556,11 +560,16 @@ export function App() {
   const tabPlace = snapshot ? tabPosition(snapshot, selectedPaneId) : null;
   const position = tabPlace && { ...tabPlace, words: t("Tab {index} of {count}", { index: tabPlace.index, count: tabPlace.count }) };
 
+  // the PCs the sidebar shows (no hidden one), for Previous/Next agent with no Agents list drawn; set as they are read below
+  const shownMachinesRef = useRef(machines);
+  useEffect(() => {
+    syncAgentStep(selectedPaneId === null ? null : { machineId: selectedMachineId, paneId: selectedPaneId });
+  }, [selectedMachineId, selectedPaneId]);
   const actions = useAppActions({
     selectPane, snapshotRef, selectedPaneId, selectedMachineId, selectedPane, reorderCoordinator, load, afterTabCreate, settings, updateSettings, resolvedTheme, setView, view,
     terminalPeek, endPeek, setDrawerOpen, setSidebarCollapsed, openSidebarFilter, paneControls, paneActionsRef, setNewSessionMachineId, setNewTab, setNewSessionOpen,
     setSessionHistory, setWorktreeFor, tabStripMounted, appLayout, requestRename, requestCloseTab, selectionRef, movingPanes, selectTarget, selectTargetRef, picks,
-    machinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, setUpdateRemote, addPcFocusReturn,
+    machinesRef, shownMachinesRef, closeFapIfOpen, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, setUpdateRemote, addPcFocusReturn,
     setAddPcPreset, setMachineDialog, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
     requestSearch, split, soloSlot, guideShown, paneLocked
   });
@@ -570,6 +579,7 @@ export function App() {
 
   useMachineGone({ machines, pendingLink, pendingFile, pendingCreate, selectedMachineRef, linkSince, selectionSince, rosterSeq, setLinkLanded, setHeaderNote, selectTargetRef, rosterTick, linkTick });
   const sidebarMachines = useShownMachines({ machines, selectedMachineRef, selectTargetRef, picks, restored: !linkSelects(initialLink) });
+  shownMachinesRef.current = sidebarMachines;
   const singlePcLogoutWarning = sidebarMachines.length === 1 ? machineLogoutWarning(selectedMachine) : undefined;
   const pcSwitch = (name: string, className: string): ReactNode => <HeaderPcSwitch name={name} className={className} machines={sidebarMachines} listed={machines} selectedMachineId={selectedMachineId} logoutWarning={singlePcLogoutWarning} onPick={(machineId, paneId) => { if (fapOpenRef.current) closeFapSurface(); if (paneId !== null) activateSlotOf({ machineId, paneId }); selectTarget(machineId, paneId); }} />;
   // a lost carrier is told beside the PC's own row; with no such row drawn (none read yet, hidden here,
@@ -646,6 +656,7 @@ export function App() {
     { id: "palette", label: t("Search panes and actions"), icon: Search, ...(paletteKeys ? { hint: paletteKeys } : {}), run: () => openPalette() },
     ...(foldFind && more ? [{ id: "find-group", label: t("Find…"), icon: TextSearch, run: () => openMoreGroup("find", more.anchor) }] : findInTerminal),
     ...(selectedPane && !wideScreen ? [{ id: "files", label: t("Browse files"), icon: FolderOpen, run: moreFilesRun(actions.counted, () => setFilesOpen(true)) }] : []),
+    ...(!wideScreen && selectedMachine?.state === "connected" ? [{ id: "pull-requests", label: t("Pull requests"), icon: GitPullRequest, run: () => setPrOverviewOpen(true) }] : []),
     { id: "copy-link", label: t("Copy link"), icon: Link, run: () => void copyText(window.location.href).then((ok) => { if (ok) setHeaderNote("copied"); }) },
     { id: "alerts", label: t("Alerts"), hint: bell.state, checked: bell.on, title: bell.title, icon: Bell, run: () => void bell.run() },
     ...paneMoreItems.filter((item) => !(foldFind && item.id === "search-conversation") && (!foldPane || item.id.startsWith("pane:")))
@@ -744,7 +755,15 @@ export function App() {
   const showWaiting = !statusBarShown && !drawerModal;
   // More's header keeps only the path (the status bar's tooltip has it from 769px) and an omo goal
   const moreCrumbGoal = sessionLines?.goal ?? null;
+  const [prOverviewOpen, setPrOverviewOpen] = useState(false);
   const openNewOn = useCallback((id: string): void => { setNewSessionMachineId(id); setNewTab(null); setNewSessionOpen(true); setDrawerOpen(false); }, []);
+  const openNewGitUrl = useCallback((gitUrl: string): void => {
+    setNewSessionMachineId(selectedMachineId);
+    setNewTab(null);
+    setNewPrefill({ cwd: null, name: null, agent: null, gitUrl });
+    setNewSessionOpen(true);
+    setDrawerOpen(false);
+  }, [selectedMachineId]);
   const machineIds = useMemo(() => machines.map((machine) => machine.id), [machines]);
   const onRosterOpen = useCallback((machineId: string, paneId: string | null, focusInput = true): void => { if (fapOpenRef.current) closeFapSurface(); selectTarget(machineId, paneId, undefined, false, focusInput); }, [closeFapSurface, selectTarget]);
   const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
@@ -809,7 +828,8 @@ export function App() {
         moreItems={moreItems} chatShown={chatShown} preloadFiles={preloadFiles} phoneTabRow={phoneTabRow} workspaceTabCount={workspaceTabCount}
         stripInHeader={stripInHeader} statusBarShown={statusBarShown} showWaiting={showWaiting} moreBase={moreBase}
         moreCrumbGoal={moreCrumbGoal} filesBeside={filesBeside} toggleFiles={toggleFiles}
-        fapAvailable={fapActivated} fapOpen={fapOpen} onToggleFap={toggleFapSurface} />
+        fapAvailable={fapActivated} fapOpen={fapOpen} onToggleFap={toggleFapSurface}
+        onOpenPullRequests={selectedMachine?.state === "connected" ? () => setPrOverviewOpen(true) : undefined} />
 
       <PanePressContext.Provider value={pressPane}>
       <div className="app-body flex flex-auto min-h-0">
@@ -833,6 +853,8 @@ export function App() {
           <RenderBoundary resetKey={null} fallback={(retry) => <RegionCrash message={t("The sidebar can't be shown.")} retry={retry} />}>
             <CrashProbe region="sidebar" />
             <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onSetup={onSidebarSetup} onNew={openNewOn}
+              onOpenPullRequests={selectedMachine?.state === "connected" ? () => setPrOverviewOpen(true) : undefined}
+              onOpenGitUrl={openNewGitUrl}
               carrierLost={carrierLostProp}
               footerStart={setupRow} /></ReorderContext.Provider>
           </RenderBoundary>
@@ -958,7 +980,11 @@ export function App() {
         selectTargetRef={selectTargetRef} selectedPane={selectedPane} picturesByDefault={picturesByDefault} view={view} pickView={pickView} unsentFor={unsentFor}
         closeUnsent={closeUnsent} recover={recover} actions={actions} sidebarMachines={sidebarMachines} closeNewSession={closeNewSession}
         closeSessionHistory={closeSessionHistory} recentResumes={recentResumes} rememberResume={rememberResume} sessionHistoryWorkspace={sessionHistoryWorkspace}
-        filesDialog={filesDialog} />
+        filesDialog={filesDialog}
+        prOverviewOpen={prOverviewOpen}
+        onClosePrOverview={() => setPrOverviewOpen(false)}
+        onOpenGitUrl={openNewGitUrl}
+        onOpenNewWorkspace={() => openNewOn(selectedMachineId)} />
     </div></AppLayoutContext.Provider></MachineContext.Provider></MachineSessionsProvider>
     </RosterActivity>
     </PagePcs>

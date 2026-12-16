@@ -1,10 +1,14 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import modernHermes from "../fixtures/hermes-input/modern-100.json";
 import * as herdr from "../herdr/client.ts";
 import * as processStart from "../platform/process-start.ts";
 import * as agentProcesses from "../agents/common/agent-processes.ts";
 import * as omoModule from "../agents/omo/omo.ts";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
+import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { connectionData } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { GROK_QUEUED_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, grokQueuedBehindMessage } from "../../../packages/protocol/submit-outcome.ts";
@@ -15,7 +19,7 @@ afterEach(() => mock.restore());
 const COLLAPSED = "• WAITING\n• Queued follow-up inputs\n  ? 2 questions · 8s\n    alt+↑ to answer\n› Ask Codex to do anything\n  gpt-6.1 default · /workspace\n";
 type Frame = { type: string; [key: string]: unknown };
 
-function delivery(foreground: { pid: number; name: string; argv0?: string; argv?: string[] }, status: string, afterPaste?: string, agent = "codex") {
+function delivery(foreground: { pid: number; name: string; argv0?: string; argv?: string[] }, status: string, afterPaste?: string, agent = "codex", currentLifetime: () => string | undefined = () => "test") {
   const writes: string[] = [], frames: Frame[] = [], submitted: string[] = [];
   let screen = "› Ask Codex to do anything\n";
   const front = { now: foreground, next: [] as typeof foreground[] };
@@ -41,9 +45,9 @@ function delivery(foreground: { pid: number; name: string; argv0?: string; argv?
   let tail: Promise<unknown> = Promise.resolve();
   const serialize = <T,>(_pane: string, run: () => T | Promise<T>): Promise<T> => { const next = tail.catch(() => {}).then(run); tail = next; return next; };
   const pending = createPendingDelivery({
-    options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(), sight: (() => ({ facts: () => facts, write: () => {} })), serialize,
+    options: { submitDelayMs: 0, currentLifetime }, clients: new Set([owner]), attachments: new Map(), sight: (() => ({ facts: () => facts, write: () => {} })), serialize,
     lastTyped: new Map(), submitText: async (_pane: string, text: string) => { submitted.push(text); hooks.submitText?.(); }, authorizeSocket: () => {},
-    clientSnapshot: async () => ({ panes: [pane] }), omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 1000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+    clientSnapshot: async () => ({ panes: [{ ...pane }] }), omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 1000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   } as unknown as Parameters<typeof createPendingDelivery>[0]);
   const submit = (id: number, delivery: "immediate" | "queue" | "hold", text = "> backup.txt\nkeep it", extra: Record<string, unknown> = {}) => pending.pendingFrames.submit(owner as never,
     { type: "submit", id, pane_id: "p", text, payload: delivery === "immediate" ? "> backup.txt\rkeep it" : "unused", delivery, agent_only: true, ...extra } as never);
@@ -128,6 +132,268 @@ function grokStandIn(d: ReturnType<typeof delivery>, options: { queued?: string[
 type StandInGrok = { output: string[]; card: boolean; prompt: string; queue: string[]; sent: string[] };
 
 const held = (d: ReturnType<typeof delivery>) => (d.result("submit-result", 1) as unknown as { pending: { id: string } }).pending.id;
+
+const nativePaste = "\u001b[200~follow up\u001b[201~";
+const line = "─".repeat(80);
+const copilotPrompt = (text: string) =>
+  [line, "❯ " + text, line, " ○ Working ctrl+c interrupt" + (text ? " · ctrl+enter enqueue" : "") + "     gpt-4o"].join("\n");
+
+it.each(["working", "idle"] as const)("queues a Copilot follow-up when its composer shows work but herdr says %s", async status => {
+  const d = delivery({ pid: 41001, name: "copilot" }, status, copilotPrompt("follow up"), "copilot");
+  d.screen(copilotPrompt(""));
+  await d.submit(1, "queue", "follow up", { queue_agent: "copilot" });
+  expect(d.writes).toEqual([nativePaste, "ctrl+q"]);
+});
+
+it("waits for Copilot to draw the paste without typing it twice", async () => {
+  const d = delivery({ pid: 41001, name: "copilot" }, "idle", undefined, "copilot");
+  d.screen(copilotPrompt(""));
+  d.hooks.paste = () => {
+    d.hooks.read = () => {
+      d.hooks.read = undefined;
+      d.screen(copilotPrompt("follow up"));
+    };
+  };
+  await d.submit(1, "queue", "follow up", { queue_agent: "copilot" });
+  expect(d.writes).toEqual([nativePaste, "ctrl+q"]);
+});
+
+it("sends no shortcut when Copilot did not show taking the paste", async () => {
+  const d = delivery({ pid: 41001, name: "copilot" }, "idle", undefined, "copilot");
+  d.screen(copilotPrompt(""));
+  await d.submit(1, "queue", "follow up", { queue_agent: "copilot" });
+  expect(d.writes).toEqual([nativePaste]);
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pasted_not_sent" });
+});
+
+it.each(["interactive", "plain"])("uses plain Enter when Copilot is idle (%s prompt)", async mode => {
+  const d = delivery({ pid: 41001, name: "copilot" }, "idle", undefined, "copilot");
+  d.screen(mode === "plain" ? "fixture ready" : readFileSync(join(import.meta.dir, "../fixtures/copilot-1.0.109-composer.txt"), "utf8"));
+  await d.submit(1, "queue", "follow up", { queue_agent: "copilot" });
+  expect(d.writes).toEqual([nativePaste, "Enter"]);
+});
+
+it("uses Tab for the current Gemini prompt and waits on an autocomplete", async () => {
+  const d = delivery({ pid: 41001, name: "gemini" }, "working", undefined, "gemini");
+  d.screen(" ⠙ Thinking... (esc to cancel, 1s)\n Shift+Tab to accept edits\n >   Type your message or @path/to/file\n workspace (/directory)   sandbox  /model\n /tmp   no sandbox  gemini-2.5-flash");
+  await d.submit(1, "queue", "follow up", { queue_agent: "gemini" });
+  expect(d.writes).toEqual([nativePaste, "Tab"]);
+  await d.submit(2, "queue", "look at @file", { queue_agent: "gemini" });
+  expect(d.result("submit-result", 2)).toMatchObject({ ok: true, pending: { state: "queued" } });
+  expect(d.writes).toEqual([nativePaste, "Tab"]);
+});
+
+it("withholds a queue shortcut if work starts after pasting into an unrecognized idle editor", async () => {
+  const d = delivery({ pid: 41001, name: "gemini" }, "idle", undefined, "gemini");
+  d.screen("Unrecognized interface");
+  d.hooks.paste = () => { d.pane.agent_status = "working"; };
+  await d.submit(1, "queue", "follow up", { queue_agent: "gemini" });
+  expect(d.writes).toEqual([nativePaste]);
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pasted_not_sent" });
+});
+
+it.each([
+  ["working", "type to steer this turn · Tab queues it for after", "Tab"],
+  ["idle", "type to steer this turn · Tab queues it for after", "Tab"],
+  ["working", "type to redirect this turn · Tab queues it for after", "Tab"],
+  ["working", "type to queue a message for after this turn", "Enter"],
+  ["working", "type to redirect this turn", null],
+  ["idle", "type to redirect this turn", null],
+] as const)("uses Hermes's queue only when the live empty editor names it (%s, %s)", async (status, hint, key) => {
+  const d = delivery({ pid: 41001, name: "hermes" }, status, undefined, "hermes");
+  const screen = modernHermes.busy.join("\n").replace("type to steer this turn · Tab queues it for after", hint);
+  expect(screen).toContain(hint);
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  spyOn(herdr, "paneRead").mockImplementation(async ({ format }) =>
+    ({ text: format === "ansi" ? screen : stripVTControlCharacters(screen) }) as Awaited<ReturnType<typeof herdr.paneRead>>);
+  await d.submit(1, "queue", "follow up", { queue_agent: "hermes" });
+  expect(d.writes).toEqual(key ? [nativePaste, key] : []);
+  if (!key) expect(d.result("submit-result", 1)).toMatchObject({ ok: true, pending: { state: "queued" } });
+});
+
+function openCodeDelivery(currentLifetime?: () => string | undefined) {
+  const d = delivery({ pid: 41001, name: "opencode", argv: ["opencode", "--standalone"] }, "working", undefined, "opencode", currentLifetime);
+  const show = (value: string | null, source = "herdr:opencode") =>
+    Object.assign(d.pane, { agent_session: value ? { agent: "opencode", kind: "id", source, value } : null });
+  const target = sessionBinding(show("ses_A"), "test")!;
+  const screen = readFileSync(join(import.meta.dir, "../fixtures/opencode-session-2.2.2.txt"), "utf8");
+  d.screen(screen);
+  spyOn(herdr, "agentGet").mockImplementation(async () => ({ ...d.pane }));
+  spyOn(herdr, "paneGet").mockImplementation(async () => ({ ...d.pane }));
+  return { ...d, show, target, idle: () => { d.screen(screen.replace("esc interrupt", "")); d.setStatus("idle"); } };
+}
+
+it.each(["current", "last seen", "missing", "changed", "no target"])("only queues inside OpenCode for the selected session (%s)", async scenario => {
+  const d = openCodeDelivery();
+  if (scenario === "last seen") d.show("ses_A", OPENCODE_LAST_SEEN_SOURCE);
+  if (scenario === "missing") d.show(null);
+  if (scenario === "changed") d.show("ses_B");
+  await d.submit(1, "queue", "follow up", { queue_agent: "opencode", pending_target: scenario === "no target" ? undefined : d.target });
+  expect(d.writes).toEqual(scenario === "current" ? [nativePaste, "ctrl+x,Enter"] : []);
+  if (scenario !== "current") expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+});
+
+it("does not wait for the legacy OpenCode target lookup in other agents", async () => {
+  const d = delivery({ pid: 41001, name: "gjc" }, "working", undefined, "gjc");
+  const lookup = Promise.withResolvers<Awaited<ReturnType<typeof herdr.agentGet>>>();
+  const asks = spyOn(herdr, "agentGet").mockReturnValue(lookup.promise);
+  const pane = spyOn(herdr, "paneGet").mockResolvedValue(d.pane);
+  try {
+    await d.submit(1, "queue", "follow up", { agent_only: undefined });
+    expect(d.result("submit-result", 1)).toMatchObject({ ok: true, pending: { state: "queued" } });
+    expect(asks).toHaveBeenCalledTimes(1);
+    expect(pane).not.toHaveBeenCalled();
+  } finally { lookup.resolve(d.pane); }
+});
+
+it.each(["current", "last seen", "missing", "changed", "changed during admission"])("binds an older pane queue to OpenCode at arrival (%s)", async scenario => {
+  const d = openCodeDelivery();
+  if (scenario === "last seen") d.show("ses_A", OPENCODE_LAST_SEEN_SOURCE);
+  if (scenario === "missing") d.show(null);
+  const submitted = d.submit(1, "queue", "follow up", { agent_only: undefined });
+  if (scenario === "changed during admission") d.show("ses_B");
+  await submitted;
+  if (scenario === "current" || scenario === "changed") {
+    expect(d.result("submit-result", 1)).toMatchObject({ ok: true, pending: { state: "queued", pending_target: d.target } });
+  } else {
+    expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(d.writes).toEqual([]);
+    return;
+  }
+  if (scenario === "changed") d.show("ses_B");
+  d.idle();
+  await d.settled();
+  expect(d.writes).toEqual(scenario === "current" ? [nativePaste, "Enter"] : []);
+});
+
+it("refuses a legacy OpenCode queue when another agent takes over the same pane during admission", async () => {
+  const d = delivery({ pid: 41001, name: "gjc" }, "working", undefined, "gjc");
+  spyOn(herdr, "agentGet").mockResolvedValue({
+    ...d.pane, agent: "opencode", agent_session: { agent: "opencode", kind: "id", source: "herdr:opencode", value: "ses_A" },
+  });
+  await d.submit(1, "queue", "for OpenCode", { agent_only: undefined });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+  expect(d.writes).toEqual([]);
+});
+
+it("holds an older queue if the arrival read identifies OpenCode after admission to another agent", async () => {
+  const d = delivery({ pid: 41001, name: "gjc" }, "working", undefined, "gjc");
+  const lookup = Promise.withResolvers<Awaited<ReturnType<typeof herdr.agentGet>>>();
+  spyOn(herdr, "agentGet").mockReturnValue(lookup.promise);
+  await d.submit(1, "queue", "for OpenCode", { agent_only: undefined });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true, pending: { state: "queued" } });
+  lookup.resolve({ ...d.pane, agent: "opencode" });
+  d.setStatus("idle");
+  await d.settled();
+  expect(d.writes).toEqual([]);
+  expect(queueOf(d.frames)).toMatchObject([{ state: "held", error: { code: "pending_target_changed" } }]);
+});
+
+it("refuses a legacy OpenCode queue when the runtime identity is absent or changes", async () => {
+  let lifetime: string | undefined;
+  const d = openCodeDelivery(() => lifetime);
+  await d.submit(1, "queue", "unproven");
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+  lifetime = "original";
+  const submitted = d.submit(2, "queue", "changed");
+  lifetime = "replacement";
+  await submitted;
+  expect(d.result("submit-result", 2)).toMatchObject({ ok: false, code: "pending_target_changed" });
+  expect(d.writes).toEqual([]);
+});
+
+it("accepts a bound OpenCode skill without forcing agent-only paste", async () => {
+  const d = openCodeDelivery();
+  await d.submit(1, "hold", "@effect apply it", { agent_only: undefined, pending_target: d.target });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true, pending: { state: "held", pending_target: d.target } });
+  expect(queueOf(d.frames)[0]).not.toHaveProperty("agent_only");
+});
+
+it.each(["current", "last seen", "missing", "changed"])("rechecks the OpenCode conversation when Ovis drains a follow-up (%s)", async scenario => {
+  const d = openCodeDelivery();
+  d.screen("Unrecognized interface");
+  await d.submit(1, "queue", "follow up", { queue_agent: "opencode", pending_target: d.target });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true, pending: { state: "queued", pending_target: d.target } });
+  expect(d.writes).toEqual([]);
+  if (scenario === "last seen") d.show("ses_A", OPENCODE_LAST_SEEN_SOURCE);
+  if (scenario === "missing") d.show(null);
+  if (scenario === "changed") d.show("ses_B");
+  d.idle();
+  await d.settled();
+  expect(d.writes).toEqual(scenario === "current" ? [nativePaste, "Enter"] : []);
+  if (scenario !== "current") expect(queueOf(d.frames)).toMatchObject([{ state: "held", error: { code: "pending_target_changed" } }]);
+});
+
+it.each(["before paste", "before Enter"])("checks OpenCode after the foreground read at the transport (%s)", async phase => {
+  const d = openCodeDelivery();
+  await d.submit(1, "hold", "follow up", { pending_target: d.target });
+  const write = async (value: string, guard?: () => boolean, confirm?: () => Promise<boolean>) => {
+    spyOn(processStart, "processStartedAtAsync").mockImplementation(async () => { d.show("ses_B"); return 1000; });
+    if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "write cancelled");
+    d.writes.push(value);
+  };
+  if (phase === "before paste") spyOn(herdr, "paneSendText").mockImplementation((_pane, text, _socket, guard, confirm) => write(text, guard, confirm));
+  else spyOn(herdr, "paneSendKeys").mockImplementation((_pane, keys, _socket, guard, confirm) => write(keys.join(","), guard, confirm));
+  await d.sendNow(2, held(d));
+  expect(d.writes).toEqual(phase === "before paste" ? [] : [nativePaste]);
+  expect(d.result("pending-result", 2)).toMatchObject({ ok: false, code: phase === "before paste" ? "pending_target_changed" : "pasted_not_sent" });
+});
+
+it("refuses a saved copy for an unverified OpenCode session and checks again before Enter", async () => {
+  const d = openCodeDelivery();
+  d.idle();
+  await d.submit(1, "immediate", undefined, { resend_id: "old-copy" });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+  d.hooks.paste = () => d.show(null);
+  await d.submit(2, "immediate", undefined, { resend_id: "bound-copy", pending_target: d.target });
+  expect(d.submitted).toEqual([]);
+  expect(d.writes).toEqual(["\u001b[200~> backup.txt\nkeep it\u001b[201~"]);
+  expect(d.result("submit-result", 2)).toMatchObject({ ok: false, code: "pasted_not_sent" });
+});
+
+it.each(["copilot", "hermes", "gemini", "grok"])("keeps an unrecognized working %s screen in the Ovis queue", async agent => {
+  const d = delivery({ pid: 41001, name: agent }, "working", undefined, agent);
+  d.screen("Unrecognized interface");
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  await d.submit(1, "queue", "follow up", { queue_agent: agent });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true, pending: { state: "queued" } });
+  expect(d.writes).toEqual([]);
+});
+
+it.each(["grok", "gemini"])("leaves a %s draft alone during native delivery and at the next turn", async agent => {
+  const d = delivery({ pid: 41001, name: agent }, "working", undefined, agent);
+  const box = (status: string) => agent === "grok" ? grokScreen({ status, output: [], queue: [], prompt: "draft" })
+    : ` ${status}\n Shift+Tab to accept edits\n > draft\n workspace (/directory)   sandbox  /model\n /tmp   no sandbox  gemini-2.5-flash`;
+  d.screen(box("working"));
+  await d.submit(1, "queue", "follow up", { queue_agent: agent });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true, pending: { state: "queued" } });
+  d.screen(box("idle"));
+  d.setStatus("idle");
+  await d.settled();
+  expect(d.writes).toEqual([]);
+  expect(queueOf(d.frames)).toMatchObject([{ state: "held", error: { code: "input_draft" } }]);
+});
+
+it("queues a follow-up inside working Grok without pressing Send now", async () => {
+  const d = delivery({ pid: 41001, name: "grok" }, "working", undefined, "grok");
+  const grok = grokStandIn(d);
+  await d.submit(1, "queue", undefined, { queue_agent: "grok" });
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true, typed_now: true });
+  expect(grok.queue).toEqual(["> backup.txt\nkeep it"]);
+  expect(grok.sent).toEqual([]);
+});
+
+it("rejects native queue requests for another agent, arbitrary keys and manual holds", async () => {
+  const d = delivery({ pid: 41001, name: "grok" }, "working", undefined, "grok");
+  for (const [i, extra] of [{ queue_agent: "ctrl+c" }, { queue_agent: "grok", agent_only: undefined },
+    { queue_agent: "grok", delivery: "hold" }, { queue_agent: "claude" }].entries()) {
+    await d.submit(i, "queue", "follow up", extra);
+    expect(d.result("submit-result", i)).toMatchObject({ ok: false, code: "invalid_delivery" });
+  }
+  await d.submit(10, "queue", "follow up", { queue_agent: "pi" });
+  expect(d.result("submit-result", 10)).toMatchObject({ ok: false, code: "pending_target_changed" });
+  expect(d.writes).toEqual([]);
+});
 
 it("sends a working Grok's Send now with the Enter that queues it and the Enter that sends that queue", async () => {
   const d = delivery({ pid: 41001, name: "grok" }, "working", undefined, "grok");

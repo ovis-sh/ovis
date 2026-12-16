@@ -168,6 +168,8 @@ const BASE: Record<string, string> = {
   "Next tab": "下一个标签页",
   "Previous workspace": "上一个工作区",
   "Next workspace": "下一个工作区",
+  "Previous agent": "上一个 Agent",
+  "Next agent": "下一个 Agent",
 
   "Working": "工作中",
   "Background": "后台",
@@ -762,6 +764,12 @@ const BASE: Record<string, string> = {
   "Next notice": "下一条提示",
   "Show all": "全部显示",
   "Collapse": "折叠",
+  "Sort accounts": "账号排序",
+  "Saved order": "默认顺序",
+  "Most left": "剩余最多",
+  "Most used": "用量最高",
+  "Draft": "草稿",
+  "Pull requests": "拉取请求",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {

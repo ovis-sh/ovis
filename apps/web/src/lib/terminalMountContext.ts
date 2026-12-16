@@ -17,7 +17,7 @@ import type { TerminalMountDeps } from "./useTerminalMount.ts";
 /** `automatic`: xterm made the input itself (a query's answer), nobody typed it */
 /** `typedAt`: when it was captured (markTyped): what waited goes only over a link up since then (HerdrSocket.takesKey) */
 /** `plain`: typed as plain keys when it was entered (no chord, paste, composition or reply): it may be drawn ahead of its echo */
-export type Typed = { input: string; keys: string[] | null; chord: boolean; stop: boolean; secret: boolean; typedAt: number; arrowModeEpoch?: number | null; automatic?: boolean; plain?: true };
+export type Typed = { input: string; keys: string[] | null; chord: boolean; stop: boolean; secret: boolean; typedAt: number; arrowModeEpoch?: number | null; automatic?: boolean; plain?: true; codexNewlineFor?: string };
 
 export interface Cell { row: number; col: number }
 
@@ -74,6 +74,8 @@ export interface TerminalMount {
   lastActivity: number;
   idleTimer: number | null;
   idleReleased: boolean;
+  drainingWaitList: boolean;
+  unreadyRetainStretch: string | null;
   unreadWatched: { pane: string; owner: number; frames: number } | null;
   typedChord: string | null;
   composedChord: { letter: string; chord: string } | null;

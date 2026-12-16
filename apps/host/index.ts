@@ -71,10 +71,10 @@ import { PortalService } from "./services/access/portal.ts";
 import { RelayService } from "./relay/service.ts";
 import { AccountMailbox, accountServiceUrl, passAccountService } from "./account/mailbox.ts";
 import { PcAccountState } from "./account/pc-binding.ts";
-import { savedServerId } from "./relay/identity.ts";
+import { inspectSavedServerId, relayIdentityPath } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
-import { checkStateFolder, claimStateFolder, realStateDirectory, refuseStateSettings, type StateFolderHold, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
+import { checkStateFolder, claimStateFolder, heldStateFolderPath, realStateDirectory, refuseStateSettings, type StateFolderHold, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -161,8 +161,8 @@ export function herdrCoreInstaller(): HcInstaller {
 
 /** what herdr-core reads off this PC's agents (herdr-core/runtime.ts RuntimeAgents) */
 export const herdrCoreAgents: RuntimeAgents = {
+  codexSession,
   adapter: {
-    codexSession,
     opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title),
     opencodeRoots: (ids, pid) => opencodeTabsOn((pid === null ? null : processEnvironment(pid)) ?? process.env) ? [] : opencodeRootSessions(opencodeDatabasePath(), ids),
   },
@@ -193,6 +193,44 @@ export interface ServerInstance {
 const searchable = (dir: string): boolean => {
   try { accessSync(dir, constants.X_OK); return true; } catch { return false; }
 };
+
+type SiblingIdentityCheck =
+  | { kind: "same"; ownId: string | undefined; otherId: string | undefined }
+  | { kind: "different" }
+  | { kind: "unreadable"; reason: string };
+
+/**
+ * Compares this folder's saved relay identity with a candidate sibling's without creating or
+ * modifying either file. Only an absent identity (`missing`) or matching `server_id` counts as the
+ * same install; an identity file that exists yet cannot be read or parsed proves nothing and is
+ * reported as `unreadable` so the sibling is neither repaired, migrated, nor merged and paired
+ * devices stay out until it is fixed or removed.
+ */
+function compareSiblingIdentity(stateDir: string, other: string): SiblingIdentityCheck {
+  const mine = inspectSavedServerId(stateDir);
+  const theirs = inspectSavedServerId(other);
+  if (theirs.kind === "unreadable") {
+    const both = mine.kind === "unreadable"
+      ? `, and this folder's relay identity file ${relayIdentityPath(stateDir)} cannot be read (${mine.reason})`
+      : "";
+    return {
+      kind: "unreadable",
+      reason: `its relay identity file ${relayIdentityPath(other)} cannot be read (${theirs.reason})${both}. Restore or fix it, or remove ${other} if it is not this install's`,
+    };
+  }
+  if (mine.kind === "unreadable") {
+    return {
+      kind: "unreadable",
+      reason: `this folder's relay identity file ${relayIdentityPath(stateDir)} cannot be read (${mine.reason}), so the two folders cannot be matched. Restore or fix ${relayIdentityPath(stateDir)}`,
+    };
+  }
+  if (mine.kind === "id" && theirs.kind === "id" && mine.id !== theirs.id) return { kind: "different" };
+  return {
+    kind: "same",
+    ownId: mine.kind === "id" ? mine.id : undefined,
+    otherId: theirs.kind === "id" ? theirs.id : undefined,
+  };
+}
 
 /**
  * What this server may do with the install's other state folder `dir`, a real folder of this account's (another
@@ -249,21 +287,26 @@ export function createServer(
   // where absent, and checked as serve() checks it (claimStateFolder: a real folder of this account's that no other Ovis
   // serving herdr-core holds, its lease let go of at once) before anything here writes to it, unless serve() claimed
   // it already. A bridge starts here (remote-entry.ts, machine-entry.ts)
-  if (options.stateFolderClaimed !== true) checkStateFolder(stateDir);
-  const sameIdentity = (other: string) => { const [mine, theirs] = [savedServerId(stateDir), savedServerId(other)]; return mine === undefined || theirs === undefined || mine === theirs; };
+  if (options.stateFolderHold) heldStateFolderPath(stateDir, options.stateFolderHold);
+  else if (options.stateFolderClaimed !== true) checkStateFolder(stateDir);
   const candidate = options.siblingStateDir;
+  const ownedSibling = candidate && realStateDirectory(candidate)
+    && (process.platform === "win32" || lstatSync(candidate, { throwIfNoEntry: false })?.uid === process.geteuid?.())
+    ? candidate : null;
   // the install's other folder is merged from and written to only once it passes the same check as this server's own;
-  // one of this install's it may not write keeps paired devices and tailnet sign-ins out instead (siblingStatus)
-  // another install's folder (its relay identity names another PC) is not looked at further, its mode included; one
-  // whose identity this account may not even look up (no search permission) is neither repaired nor merged from, and,
-  // as it may be this install's, keeps paired devices and tailnet sign-ins out as a held one does
-  const siblingSeen = !candidate || !realStateDirectory(candidate) ? null
-    : process.platform !== "win32" && lstatSync(candidate, { throwIfNoEntry: false })?.uid !== process.geteuid?.() ? null
-    : !searchable(candidate) ? { use: false, refused: `its identity cannot be read (no permission to look inside it). Give your account access to it (chmod u+rwx ${candidate}), or remove it if it is not this install's` }
-    : sameIdentity(candidate) ? siblingStatus(candidate) : null;
-  const sibling = candidate && siblingSeen?.use === true ? candidate : null;
-  const siblingBlocked = candidate && siblingSeen?.refused
-    ? `Paired devices and Tailscale sign-ins are kept out while the install's other state folder ${candidate} cannot be read, as a device's removal may be recorded there alone: ${siblingSeen.refused}; then start Ovis again`
+  // one of this install's it may not write keeps paired devices and tailnet sign-ins out instead (siblingStatus).
+  // Another install's folder (its relay identity names another PC) is not looked at further, its mode included; one
+  // whose identity this account may not even look up (no search permission) or whose relay identity file cannot be
+  // read or parsed is neither repaired nor migrated nor merged from, and, as it may be this install's, keeps paired
+  // devices and tailnet sign-ins out as a held one does.
+  const siblingIdentity = ownedSibling && searchable(ownedSibling) ? compareSiblingIdentity(stateDir, ownedSibling) : null;
+  const siblingSeen = !ownedSibling ? null
+    : !searchable(ownedSibling) ? { use: false, refused: `its identity cannot be read (no permission to look inside it). Give your account access to it (chmod u+rwx ${ownedSibling}), or remove it if it is not this install's` }
+    : siblingIdentity?.kind === "unreadable" ? { use: false, refused: siblingIdentity.reason }
+    : siblingIdentity?.kind === "same" ? siblingStatus(ownedSibling) : null;
+  const sibling = ownedSibling && siblingSeen?.use === true ? ownedSibling : null;
+  const siblingBlocked = ownedSibling && siblingSeen?.refused
+    ? `Paired devices and Tailscale sign-ins are kept out while the install's other state folder ${ownedSibling} cannot be read, as a device's removal may be recorded there alone: ${siblingSeen.refused}; then start Ovis again`
     : null;
   if (siblingBlocked !== null) console.warn(`[state] ${siblingBlocked}`);
   const opensAll = true;
@@ -290,8 +333,8 @@ export function createServer(
   const accountMerge = sibling && !untouched ? mergeAccountState(stateDir, sibling) : null;
   // A browser-only folder never saved a relay identity: the twin rows and the merge record are the evidence, scoped to
   // the one identity this PC has; two different identities are two PCs and witness nothing.
-  const ownIdentity = opensAll && sibling ? savedServerId(stateDir) : undefined;
-  const otherIdentity = opensAll && sibling ? savedServerId(sibling) : undefined;
+  const ownIdentity = opensAll && sibling && siblingIdentity?.kind === "same" ? siblingIdentity.ownId : undefined;
+  const otherIdentity = opensAll && sibling && siblingIdentity?.kind === "same" ? siblingIdentity.otherId : undefined;
   const ownBinding = pcAccount?.binding()?.bind_id;
   const otherBinding = opensAll && sibling ? PcAccountState.open(sibling).binding()?.bind_id : undefined;
   const pcIdentity = ownIdentity === undefined || otherIdentity === undefined || ownIdentity === otherIdentity ? ownIdentity ?? otherIdentity : undefined;
@@ -319,7 +362,7 @@ export function createServer(
     key => accountMailbox.listHeld(key));
   const devices: DeviceStore = new DeviceStore(stateDir, merge?.devicesBlocked ?? pcAccount.strict, accountBlocked, {
     pc: pcAccount, joinedRows: rowsForDevices, siblingLegacyCredential,
-    foreignSibling: !!candidate && realStateDirectory(candidate) && !sameIdentity(candidate),
+    foreignSibling: siblingIdentity !== null && siblingIdentity.kind !== "same",
   });
   devices.attachTailnetNodes(tailnetNodes);
   // a join is told to every window of this PC that opens until one of them sees it (apps/host/services/access/join-notices.ts)
@@ -523,7 +566,7 @@ export function createServer(
     if (kind in SHELL_AGENTS) return shellKinds.has(kind, checkProfile);
     return herdrKinds.has(entry?.detect.binaries[0] ?? kind, checkProfile);
   };
-  const agentInstaller = new AgentInstaller(agentDetector);
+  const agentInstaller = new AgentInstaller();
   const openCodeState = new OpenCodePromptState();
   const draftTimer = setInterval(() => openCodeState.prune(), 60_000);
   draftTimer.unref();
@@ -638,7 +681,7 @@ export function createServer(
     // root) can connect to. Bun gives a socket the umask's mode: it is made under 077, the owner's umask comes
     // back for everything made afterwards, and the file is 0600 before anything is served
     if (options.profile === "machine") {
-      const path = ownerSocketPath(stateDir);
+      const path = ownerSocketPath(options.stateFolderHold ? heldStateFolderPath(stateDir, options.stateFolderHold) : stateDir);
       const umask = process.umask(0o077);
       try {
         listeners.push(Bun.serve<SocketData>({
@@ -883,6 +926,10 @@ export async function serve(): Promise<void> {
   try { await startServing(); }
   catch (error) {
     await stopServedRuntime().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly after a failed start:", stopError));
+    if (error instanceof StateFolderRefusal) {
+      console.error(`Ovis cannot start: ${error.message}.`);
+      process.exit(1);
+    }
     throw error;
   }
 }
@@ -995,7 +1042,7 @@ async function startServing(): Promise<void> {
   // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
   // serves and after any fallback, and leased for this server's life (let go of as the process ends): a machine
   // profile's own folder was claimed above (claimServerState)
-  let stateFolderHold: StateFolderHold | undefined;
+  let stateFolderHold: StateFolderHold | undefined = ownership?.stateFolderHold;
   if (!profile) {
     try {
       const lease = claimStateFolder(stateDir, { heldHere: herdrCore?.held ?? false });
@@ -1010,7 +1057,7 @@ async function startServing(): Promise<void> {
   // named after any fallback above, so the line says what this server serves
   if (!profile) console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
   const updates = connectUpdater(LAUNCHED_BY_RUST ? launcherUpdates() : undefined);
-  const telemetry = new Telemetry({ stateDir, version: appBuild.version(), env: process.env, fetch, previousVersion: () => updates.installed().previous_version, runtime: herdrCore === null ? "herdr" : "herdr-core" });
+  const telemetry = new Telemetry({ stateDir, stateFolderHold, version: appBuild.version(), env: process.env, fetch, previousVersion: () => updates.installed().previous_version, runtime: herdrCore === null ? "herdr" : "herdr-core" });
   const portal = profile ? undefined : new PortalService({ stateDir });
   // the direct carrier on this PC's private and Tailscale addresses, which the phone apps' OvisDirect plugin opens (docs/relay.md)
   const tailnet = new TailnetIdentitySource();

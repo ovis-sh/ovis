@@ -61,7 +61,7 @@ export function ChatFallback({ paneId, agent, visible, messages, scrollback, out
 
 export function CodexHistoryButton({ onClick }: { onClick: () => void }) {
   const t = useT();
-  return <button type="button" className={CHAT_OUTCOME_ACTION_CLS} onClick={onClick}>{t("View Codex history by ID")}</button>;
+  return <button type="button" className={`${CHAT_OUTCOME_ACTION_CLS} self-center`} onClick={onClick}>{t("View Codex history by ID")}</button>;
 }
 
 function UnavailableReason({ agent, reason, onOpenTerminal }: { agent: string; reason: NonNullable<ConversationResponse["unavailable"]>; onOpenTerminal?: (() => void) | undefined }) {
@@ -71,7 +71,7 @@ function UnavailableReason({ agent, reason, onOpenTerminal }: { agent: string; r
   const words = (() => {
     switch (reason) {
       case "not_found": return agent === "codex"
-        ? t("Ovis can't confirm which conversation Codex has open. Check the terminal before sending a message.")
+        ? t("Ovis can't confirm which conversation Codex has open. Check Terminal before sending. For local Codex on Linux or macOS, try enabling thread-id in /statusline.")
         : t("{agent} has not recorded a conversation Ovis can find for this pane yet. Before the first message this is normal; if it stays, use the terminal.", { agent: name });
       case "no_reader": return t("Ovis can't read {agent} conversations yet. Use the terminal to work with it.", { agent: name });
       case "unreadable": return t("Ovis couldn't find or read the file {agent} keeps this conversation in. Use the terminal.", { agent: name });

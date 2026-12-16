@@ -10,7 +10,7 @@ import { sameDirectory, storedCwds, withoutVerbatimPrefix } from "../../platform
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { splitTurn } from "../../../web/src/lib/workBlocks.ts";
 import rolloutHeaders from "../../fixtures/codex-rollout-headers.json";
-import { codexCallFailed, parseCodexTranscript } from "./codex-transcript-parser.ts";
+import { codexCallFailed, codexPreviewTurn, parseCodexTranscript } from "./codex-transcript-parser.ts";
 import { codexLastTurnEnd, codexTurnEnd } from "./codex-turn-end.ts";
 import { CodexStoreChanged, openCodexStore, codexHomeInPsLine, processCodexHome, storeUnchanged } from "./codex-home.ts";
 import { codexRolloutPath, interactiveCodexRollout, codexPeersIn, rolloutInsideStore, storedCwdCondition } from "./codex-rollout-paths.ts";
@@ -23,6 +23,19 @@ const message = (role: string, text: string, phase?: string) => item({
   type: "message", role, content: [{ type: role === "user" ? "input_text" : "output_text", text }], ...(phase ? { phase } : {}),
 });
 const jsonl = (...records: unknown[]) => records.map((record) => JSON.stringify(record)).join("\n");
+
+it("binds a preview only to the open root turn in the parsed page", () => {
+  const turn_id = "01a27909-f76c-7783-bcca-8f5b4284cf99";
+  const start = event({ type: "task_started", turn_id, root_turn_id: turn_id });
+  const question = message("user", "Where?");
+  const current = (...entries: unknown[]) => codexPreviewTurn(parseCodexTranscript(jsonl(...entries)).at(-1));
+  expect(current(start, question)).toBe(turn_id);
+  expect(current(question)).toBeUndefined();
+  expect(current(event({ type: "task_started", turn_id, root_turn_id: "parent" }), question)).toBeUndefined();
+  for (const type of ["turn_aborted", "task_complete", "turn_complete"]) {
+    expect(current(start, question, event({ type, turn_id }))).toBeUndefined();
+  }
+});
 
 it("hides Codex's injected side boundary and preserves identical text typed by a person", () => {
   const boundary = message("user", "Side conversation boundary.\n\nEverything before this boundary is inherited history from the parent thread.");
@@ -2093,5 +2106,21 @@ describe("a Codex turn that ended in an error", () => {
       appendFileSync(path, `${done}\n`);
       expect(await codexLastTurnEnd(path, 2048)).toBe("answered");
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("summarizes Codex code-mode exec calls from exec_command scripts and CommandExecution items", () => {
+    const turns = parseCodexTranscript(jsonl(
+      item({ type: "custom_tool_call", call_id: "c1", name: "exec", input: 'text(await tools.exec_command({cmd:"git status\\nwhoami"}))' }, "2026-12-15T10:00:00Z"),
+      item({ type: "custom_tool_call_output", call_id: "c1", output: "clean" }, "2026-12-15T10:00:01Z"),
+      item({ type: "custom_tool_call", call_id: "c2", name: "exec", input: "text(await tools.exec_command({cmd:'ls -la\\npwd'}))" }, "2026-12-15T10:00:01Z"),
+      item({ type: "custom_tool_call_output", call_id: "c2", output: "ok" }, "2026-12-15T10:00:02Z"),
+      item({ type: "custom_tool_call", call_id: "c3", name: "exec", input: "text(await tools.exec_command({cmd:`cat $HOME/a\\necho done`}))" }, "2026-12-15T10:00:02Z"),
+      item({ type: "custom_tool_call_output", call_id: "c3", output: "ok" }, "2026-12-15T10:00:02Z"),
+      item({ type: "custom_tool_call", call_id: "c4", name: "exec", input: "await eval(load('r'))(`bun test`)" }, "2026-12-15T10:00:02Z"),
+      event({ type: "item_completed", item: { type: "CommandExecution", id: "exec-1", command: ["/bin/bash", "-lc", "bun test\necho ok"] } }, "2026-12-15T10:00:03Z"),
+      item({ type: "custom_tool_call_output", call_id: "c4", output: "passed" }, "2026-12-15T10:00:04Z"),
+    ));
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.parts.map((part) => part.kind === "tool" ? part.summary : null)).toEqual(["git status", "ls -la", "cat $HOME/a", "bun test"]);
   });
 });

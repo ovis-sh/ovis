@@ -13,6 +13,7 @@
  * `herdr-core` on PATH, else ~/ovis-remote/bin/herdr-core).
  */
 import assert from "node:assert/strict";
+import type { Subprocess } from "bun";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -115,16 +116,20 @@ const noGuess = (seen: Frame[], label: string): void => {
  * turns bracketed paste on before it draws its prompt; Ctrl+L, which turns it off and on again, is never sent.
  */
 let lineMarks = 0;
+async function promptAfter(page: Page, previousRow: string): Promise<void> {
+  await page.waitForFunction(([selector, prompt, marked]) => {
+    const rows = [...document.querySelectorAll(selector)].map((row) => row.textContent?.trimEnd() ?? "").filter((row) => row !== "");
+    return rows.at(-1) === prompt && rows.at(-2) === marked;
+  }, [ROWS, PROMPT.trimEnd(), previousRow] as const, WAIT);
+}
+
 async function freshLine(page: Page, first: string): Promise<void> {
   const mark = `: pe${++lineMarks}`;
   await page.keyboard.press("Control+U");
   await page.keyboard.type(mark);
   await settled(page, PROMPT + mark);
   await page.keyboard.press("Enter");
-  await page.waitForFunction(([selector, prompt, marked]) => {
-    const rows = [...document.querySelectorAll(selector)].map((row) => row.textContent?.trimEnd() ?? "").filter((row) => row !== "");
-    return rows.at(-1) === prompt && rows.at(-2) === marked;
-  }, [ROWS, PROMPT.trimEnd(), (PROMPT + mark).trimEnd()] as const, WAIT);
+  await promptAfter(page, PROMPT + mark);
   await page.keyboard.type(first);
   await settled(page, PROMPT + first);
 }
@@ -134,7 +139,8 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   await showing(page, PROMPT);
   await page.locator(".xterm-helper-textarea").focus();
 
-  // a confirmed line: every key after the first is drawn in the first frame after its keydown, before its echo
+  // The first key requests the typing lease. Only a later prompt can start a line with that lease.
+  await freshLine(page, "x");
   await freshLine(page, "e");
   let line = PROMPT + "e";
   for (const key of "cho") {
@@ -282,7 +288,8 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   await page.keyboard.press("Backspace");
   await page.keyboard.type("seq 1 120");
   await page.keyboard.press("Enter");
-  await showing(page, "120");
+  // The command echo also contains "120". Only the prompt after the final output row starts a new line.
+  await promptAfter(page, "120");
   await page.keyboard.type("e");
   await settled(page, PROMPT + "e");
   await page.evaluate(() => window.__pe.hold());
@@ -302,7 +309,7 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   console.log("ok", label, "a view scrolled back hides the guess");
 }
 
-type Child = Bun.Subprocess<"ignore", "pipe", "pipe">;
+type Child = Subprocess<"ignore", "pipe", "pipe">;
 async function main(): Promise<void> {
   // the host it starts serves the run's client: an OVIS_ASSETS root whose dist/ is exactly that client
   const clientDist = await ensureBuiltClient("predict-echo-regression");

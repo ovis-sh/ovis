@@ -74,8 +74,9 @@ describe("verify-pending-lease enforcement", () => {
       "apps/host/herdr/client.ts": ["text", "keys"].map((field) => (code: string) => code.replace(`{ pane_id: paneId, ${field} }, socketPath, undefined, guard, confirm, handOff)`,
         `{ pane_id: paneId, ${field} }, socketPath, undefined, undefined, confirm, handOff)`)),
       "apps/host/terminal/input-controller.ts": [
-        (code) => code.replace("paneSendText(paneId, text, undefined, options.guard,", "paneSendText(paneId, text, undefined, undefined,"),
-        (code) => code.replace("agentPrompt(paneId, text, undefined, guard,", "agentPrompt(paneId, text, undefined, undefined,"),
+        (code) => code.replace("paneSendText(paneId, text, undefined, guardWrite(writer, options.guard),", "paneSendText(paneId, text, undefined, options.guard,"),
+        (code) => code.replace("paneSendKeys(paneId, keys, undefined, guardWrite(writer, options.guard),", "paneSendKeys(paneId, keys, undefined, options.guard,"),
+        (code) => code.replace("agentPrompt(paneId, text, undefined, syncGuard,", "agentPrompt(paneId, text, undefined, guard,"),
         (code) => code.replace("this.ledger.handOff(options.paneId, writer), guard)", "this.ledger.handOff(options.paneId, writer))"),
       ],
       "apps/host/terminal/input-ledger.ts": [
@@ -104,8 +105,8 @@ describe("verify-pending-lease enforcement", () => {
     const composer = read("apps/host/core/composer.ts");
     expect(extractComposerLeaseSlice(composer.replace("TYPED_LINE_MAX = 200", "TYPED_LINE_MAX = 250")))
       .toBe(extractComposerLeaseSlice(composer));
-    const unguardedEsc = composer.replace('inputController.sendKeys(writer, paneId, ["esc"], { guard: allowed, ',
-      'inputController.sendKeys(writer, paneId, ["esc"], { ');
+    const unguardedEsc = composer.replace('inputController.sendKeys(esc.writer, paneId, ["esc"], { guard: allowed, ',
+      'inputController.sendKeys(esc.writer, paneId, ["esc"], { ');
     expect(unguardedEsc).not.toBe(composer);
     expect(extractComposerLeaseSlice(unguardedEsc)).not.toBe(extractComposerLeaseSlice(composer));
 
