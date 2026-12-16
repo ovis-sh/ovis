@@ -21,6 +21,7 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
       ["Visit ", "https://a.dev", "…"],
       ["", "https://a.dev?x[a]=1", ""],
       ["", "https://a.dev?x[a][b]=1", ""],
+      ["", "https://a.dev?x[a][b]", ""],
       ["", "https://a.dev/東京，大阪", ""],
       ["", "https://a.dev/a**b**c", ""],
       ["[", "https://a.dev", "]"],
@@ -49,12 +50,16 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
       ]);
     });
 
-    it("keeps bold words next to an address", () => {
-      expect(parse("https://a.dev**bold**")).toEqual([
-        { type: "paragraph", lines: [[
-          { type: "link", href: "https://a.dev", children: [{ type: "text", value: "https://a.dev" }] },
-          { type: "strong", children: [{ type: "text", value: "bold" }] },
-        ]] },
+    it.each<[string, "strong" | "em", string]>([
+      ["**", "strong", ""], ["**", "strong", "."], ["*", "em", ""],
+    ])("keeps %s for %s next to an address with trailing '%s'", (mark, type, after) => {
+      const line: InlineNode[] = [
+        { type: "link", href: "https://a.dev", children: [{ type: "text", value: "https://a.dev" }] },
+        { type, children: [{ type: "text", value: "bold" }] },
+      ];
+      if (after) line.push({ type: "text", value: after });
+      expect(parse(`https://a.dev${mark}bold${mark}${after}`)).toEqual([
+        { type: "paragraph", lines: [line] },
       ]);
     });
 
@@ -203,11 +208,17 @@ describe("parsePreviewOffThread", () => {
 // Each is sized to a few tens of milliseconds: the ratio shows a square at any size, and a runner with a
 // seventeenth of a core still finishes it well inside the test's own time limit.
 describe("previewBlocks", () => {
-  it("resolves a reference link next to a bare address", () => {
-    expect(shownLinks(previewBlocks("https://a.dev[docs][id]\n\n[id]: https://b.dev"))).toEqual([
+  it.each(["[docs][id]", "[docs][]", "[docs]"])("resolves %s next to a bare address", (reference) => {
+    const definition = reference === "[docs][id]" ? "ID" : "Docs";
+    expect(shownLinks(previewBlocks(`https://a.dev${reference}\n\n[${definition}]: https://b.dev`))).toEqual([
       { text: "https://a.dev", href: "https://a.dev" },
       { text: "docs", href: "https://b.dev" },
     ]);
+  });
+
+  it("keeps unrelated bracketed query keys when a file has reference definitions", () => {
+    const href = "https://a.dev?x[a][b]";
+    expect(shownLinks(previewBlocks(`${href}\n\n[docs]: https://b.dev`))).toEqual([{ text: href, href }]);
   });
 
   it("previews a 20,000-character line of unclosed brackets beside a definition", () => {
