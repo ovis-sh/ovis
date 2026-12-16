@@ -22,7 +22,8 @@ beforeEach(() => {
   }
   holders = new Map();
   users = spyOn(restartManager, "windowsFileUsers").mockImplementation((paths) =>
-    holders && paths.flatMap((path) => holders!.get(path.slice(home.length + 1).replaceAll("\\", "/")) ?? []).map((pid) => ({ pid, started: 1n })));
+    holders && paths.flatMap((path) => holders!.get(path.slice(home.length + 1).replaceAll("\\", "/")) ?? [])
+      .map((pid) => ({ pid, started: 11_644_473_600_001n * 10_000n + 9_999n })));
   Object.defineProperty(process, "platform", { value: "win32" });
 });
 
@@ -32,7 +33,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const row = (pid: number, commandLine: string): ProcessRow => ({ pid, parent: 1, path: commandLine.split(" ")[0]!, commandLine });
+const row = (pid: number, commandLine: string): ProcessRow => ({ pid, parent: 1, path: commandLine.split(" ")[0]!, commandLine, started: 1 });
 
 it("lists a store's thread locks unverified for a display lookup only, and proves the one asked for", async () => {
   const lock = `thread-writer-locks/${id}.lock`;
@@ -51,6 +52,20 @@ it("lists a store's thread locks unverified for a display lookup only, and prove
   }
   holders = null;
   expect(await windowsThreadHolder(home, id, table)).toBeNull();
+});
+
+it("rejects a writer whose cached Codex PID belongs to another process or has no start time", async () => {
+  holders!.set(`thread-writer-locks/${id}.lock`, [7]);
+  const writer = row(7, "C:\\codex.exe app-server --listen unix://");
+  writer.started = 2;
+  expect(await windowsThreadHolder(home, id, async () => [writer])).toBeNull();
+  delete writer.started;
+  expect(await windowsThreadHolder(home, id, async () => [writer])).toBeNull();
+});
+
+it("rejects a different process with the home holder's PID", () => {
+  holders!.set("state_5.sqlite", [21]);
+  expect(windowsCodexHome(21, 2, home)).toBeNull();
 });
 
 it("places a Codex in a home only when it holds that home's database or its own launch lock", () => {
