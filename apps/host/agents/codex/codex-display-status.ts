@@ -12,9 +12,9 @@ import { SOLID_RULE_RE } from "../../dialogs/shared.ts";
 export type CodexStatus = { focus: "single"; main: string } | { focus: "main" | "side"; main: string; side: string };
 
 const SHORTCUTS = /^← for agents(?: · (?:\? for shortcuts|esc to interrupt))?(?: · \^\/ for side)?(?:\s+⚠ .*)?$/;
-const WARNING = /^ {3,}⚠ (?:1 warning|(?:[2-9]|[1-9]\d+) warnings) · f2 to view$/;
 const TOKEN = /^ov#[0-9a-f]{20}$/;
 const POSSIBLE = /ov#|[0-9a-f]{8}-[0-9a-f]{4}-/i;
+const WARNING = /^ {3,}⚠ (?:1 warning|(?:[2-9]|[1-9]\d+) warnings) · f2 to view$/;
 
 /** Codex reserves the last column. A new row must continue an ID or carry
  * status items, and its first word must not have fit on the preceding row. */
