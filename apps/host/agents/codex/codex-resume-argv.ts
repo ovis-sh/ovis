@@ -30,6 +30,10 @@ function skipCodexOption(argv: readonly string[], i: number, inResume: boolean):
     while (next < argv.length && !argv[next]!.startsWith("-")) next++;
     return next === i + 1 ? null : next;
   }
+  if (!inResume && arg.length > 2) {
+    const short = arg.slice(0, 2);
+    if (CODEX_SINGLE_VALUE_FLAGS.has(short) || CODEX_MULTI_VALUE_FLAGS.has(short)) return i + 1;
+  }
   const eq = arg.indexOf("=");
   if (eq > 0) {
     const flag = arg.slice(0, eq);
@@ -40,16 +44,16 @@ function skipCodexOption(argv: readonly string[], i: number, inResume: boolean):
   return null;
 }
 
-/** Only the first positional argument can name a subcommand. A resume prompt can itself be "exec". */
+/** A root prompt can precede a command, but "exec" after resume can itself be the prompt. */
 export function localCodexCommand(argv: readonly string[] | undefined): "interactive" | "app-server" | "exec" | null {
   if (!argv || codexConversationMode(argv) !== "local") return null;
   for (let i = codexArgsAt(argv)!; i < argv.length;) {
     const arg = argv[i]!;
-    if (arg === "--") return "interactive";
+    if (arg === "--" || arg === "resume" || arg === "fork" || arg === "agents") return "interactive";
     if (arg === "exec" || arg === "e") return "exec";
     if (arg === "app-server") return "app-server";
-    if (!arg.startsWith("-")) return OTHER_COMMANDS.has(arg) ? null : "interactive";
-    if (["--strict-config", "--approve-for-me", "--dangerously-bypass-hook-trust", "--worktree"].includes(arg)) {
+    if (OTHER_COMMANDS.has(arg)) return null;
+    if (!arg.startsWith("-") || ["--strict-config", "--approve-for-me", "--dangerously-bypass-hook-trust", "--worktree"].includes(arg)) {
       i++;
       continue;
     }
