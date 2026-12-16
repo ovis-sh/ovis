@@ -104,11 +104,11 @@ export class Connection {
   /** Threads that are not the pane's own: subagents, and the ephemeral ones Codex runs aside (it titles a thread in one). */
   private readonly subagents = new Set<string>();
   /**
-   * The review a thread last entered, by the turn it runs as (its `enteredReviewMode` item names both). Codex then
-   * starts a turn for the reviewer on that same thread, with the review's turn as its root; a steer and the turn's end
-   * go by the review's own turn (0.177.4, codex-app-server-review-0.177.4.json).
+   * The review each thread last entered, by the turn it runs as (its `enteredReviewMode` item names both). Codex then
+   * starts a turn for the reviewer on that same thread, with the review's turn as its root; the turn's end goes by the
+   * review's own turn, and Codex steers no review (0.177.4, codex-app-server-review-0.177.4.json).
    */
-  private review: { threadId: string; turnId: string } | null = null;
+  private readonly reviews = new Map<string, string>();
   private readonly changes = new Map<string, FileChange[]>();
   private readonly asks = new Map<string, CodexAsk>();
   private following: ThreadBinding | null = null;
@@ -387,12 +387,12 @@ export class Connection {
     }
   }
 
-  /** Only a proven thread without a steerable turn may fall back to typing. */
+  /** Only a proven thread without a steerable turn may fall back to typing: one at rest, or one Codex reviews. */
   async steer(threadId: string, input: string, clientId: string, checkPane: () => Promise<void>, writing: () => void): Promise<"accepted" | "unsent" | "changed" | "unknown"> {
     const turn = this.turnId;
     const selected = this.selection();
     if (selected?.threadId !== threadId) return "changed";
-    const ready = () => turn !== null && turn === this.turnId
+    const ready = () => turn !== null && turn === this.turnId && this.reviews.get(threadId) !== turn
       && this.turn === "running" && this.runs !== false && this.waitsOnNone() && this.held.size === 0;
     const steerable = ready();
     if (steerable) await checkPane();
@@ -800,7 +800,7 @@ export class Connection {
         const turn = isObject(params["turn"]) ? params["turn"] : {};
         const root = typeof turn["rootTurnId"] === "string" && turn["rootTurnId"] !== turn["id"] ? turn["rootTurnId"] : null;
         // the reviewer's turn of a review this very thread entered: the thread's own turn, known by the review's
-        const reviewed = root !== null && this.review?.threadId === threadId && this.review.turnId === root ? root : null;
+        const reviewed = root !== null && threadId !== null && this.reviews.get(threadId) === root ? root : null;
         // a subagent's turn names the parent's turn it runs under as its root (0.171.0)
         if (threadId !== null && root !== null && reviewed === null) this.subagents.add(threadId);
         if (threadId === null || this.subagents.has(threadId)) break;
@@ -905,7 +905,7 @@ export class Connection {
           // its turn came first and was taken for the pane's: the parent, which runs a turn now, is
           if (this.thread === item["agentThreadId"] && threadId !== null) { this.own(threadId, true); this.turn = "running"; }
         }
-        if (item["type"] === "enteredReviewMode" && threadId !== null && typeof params["turnId"] === "string") this.review = { threadId, turnId: params["turnId"] };
+        if (item["type"] === "enteredReviewMode" && threadId !== null && typeof params["turnId"] === "string") this.reviews.set(threadId, params["turnId"]);
         if (item["type"] !== "fileChange" || typeof item["id"] !== "string" || !Array.isArray(item["changes"])) break;
         const edits = item["changes"].flatMap((change): FileChange[] => {
           if (!isObject(change) || typeof change["path"] !== "string" || typeof change["diff"] !== "string") return [];

@@ -1555,7 +1555,7 @@ describe("Ovis on the pane's Codex server", () => {
       /** What Codex's server told a subscribed client while a review ran, started by another client and by that client. */
       const REVIEW = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "codex-app-server-review-0.177.4.json"), "utf8")) as {
         byOther: { request: { threadId: string }; heard: Message[] };
-        startedHere: { request: { threadId: string }; response: Message; heard: Message[]; steer: { reviewTurn: { request: { expectedTurnId: string }; reply: Message } } };
+        startedHere: { request: { threadId: string }; response: Message; heard: Message[] };
       };
       /** `heard` as far as the turn Codex starts for the reviewer, and what it told after. */
       const aroundReviewer = (heard: Message[]): [Message[], Message[]] => {
@@ -1583,8 +1583,21 @@ describe("Ovis on the pane's Codex server", () => {
         expect(codex.received.filter((message) => message["method"] === "turn/start")).toEqual([]);
       });
 
-      it("has the queue wait for the whole of a review Chat started, names the review's own turn to Codex, and keeps the thread after it", async () => {
-        const { request: recorded, response, heard, steer } = REVIEW.startedHere;
+      it("keeps a thread's review apart from one another thread enters meanwhile", async () => {
+        const { request: { threadId }, heard } = REVIEW.byOther;
+        const codex = await atRest([threadId], "0.177.4");
+        const chosen = servedSelection("w1:p1");
+        expect(chosen?.threadId).toBe(threadId);
+        const [toReviewer] = aroundReviewer(heard);
+        for (const message of toReviewer.slice(0, -1)) codex.send(message);
+        codex.send({ method: "item/started", params: { threadId: "another-thread", turnId: "its-review", item: { type: "enteredReviewMode", id: "its-item" } } });
+        codex.send(toReviewer.at(-1)!);
+        await read(codex);
+        expect(servedSelection("w1:p1")).toBe(chosen);
+      });
+
+      it("has the queue wait for the whole of a review Chat started, sends no steer into it, and keeps the thread after it", async () => {
+        const { request: recorded, response, heard } = REVIEW.startedHere;
         const codex = await atRest([recorded.threadId], "0.177.4");
         const connection = servedConnection("w1:p1")!;
         const chosen = connection.selection();
@@ -1597,12 +1610,9 @@ describe("Ovis on the pane's Codex server", () => {
         const [toReviewer, after] = aroundReviewer(heard);
         for (const message of toReviewer) codex.send(message);
         expect(await soFar(codex, answer.over)).toBe("pending");
-        const steered = connection.steer(recorded.threadId, "now", crypto.randomUUID(), async () => {}, () => {});
-        const asked = await request(codex, "turn/steer");
-        expect((asked["params"] as Message)["expectedTurnId"]).toBe(steer.reviewTurn.request.expectedTurnId);
-        codex.send({ id: asked["id"], ...steer.reviewTurn.reply });
-        // Codex steers no review: the message is not counted as taken, and is never typed as well
-        expect(await steered).toBe("unknown");
+        // Codex steers no review (the fixture's steer.reviewTurn): a Send now is the terminal's, as on a thread at rest
+        expect(await connection.steer(recorded.threadId, "now", crypto.randomUUID(), async () => {}, () => {})).toBe("unsent");
+        expect(codex.received.filter((message) => message["method"] === "turn/steer")).toEqual([]);
         for (const message of after) codex.send(message);
         expect(await answer.over).toBe(true);
         expect(connection.selection()).toBe(chosen);
