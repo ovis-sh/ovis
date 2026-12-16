@@ -15,8 +15,6 @@
     { "file": "packages/sdk/surface.ts", "contains": "\"machines.list\"" },
     { "file": "packages/sdk/surface.ts", "contains": "unknown_tool" },
     { "file": "packages/protocol/protocol.ts", "contains": "DEFAULT_PORT = 7317" },
-    { "file": "apps/host/herdr-core/core-env.ts", "contains": "HC_TERMINAL_ID" },
-    { "file": "apps/host/agents/claude/claude-store.ts", "contains": "HERDR_PANE_ID" },
     { "file": "packages/protocol/workspace-lifecycle.ts", "contains": "agent_started: boolean" },
     { "file": "packages/protocol/pane-layout.ts", "contains": "pane: PaneInfo" },
     { "file": "docs/herdr-core-layout.md", "contains": "layout_not_saved" },
@@ -26,6 +24,14 @@
     { "file": "packages/sdk/errors.ts", "contains": "\"layout_not_saved\"" },
     { "file": "packages/sdk/errors.ts", "contains": "\"workspace_not_found\"" },
     { "file": "packages/sdk/errors.ts", "contains": "\"pane_not_found\"" },
-    { "file": "packages/sdk/errors.ts", "contains": "\"outcome_unknown\"" }
+    { "file": "packages/sdk/errors.ts", "contains": "\"outcome_unknown\"" },
+    { "file": "apps/tui/loop.live.test.ts", "contains": "report(\"inside.env\"), \"utf8\").split(\"\\n\")).toContain(\"HC_TERMINAL_ID\")" },
+    { "file": "apps/host/plugins.contract.test.ts", "contains": "--target-pane \\\\\"$HERDR_PANE_ID\\\\\"" },
+    { "file": "apps/cli/plugin.ts", "contains": "? \"running\" : \"down\"} ${origin}" },
+    { "file": "apps/host/herdr-core/terminal-env.ts", "contains": "OVIS_CLI: join(command.folder, command.name)" },
+    { "file": "apps/cli/sdk-cmd.ts", "contains": "env[\"OVIS_URL\"]" },
+    { "file": "packages/protocol/runtime-api.ts", "contains": "foreground_cwd?: string | null" },
+    { "file": "packages/protocol/runtime-api.ts", "contains": "tab_count: number" },
+    { "file": "apps/host/routes/machine-routes.ts", "contains": "code: \"bridge_only\"" }
   ]
 }
