@@ -245,22 +245,45 @@ describe("useTerminalMount input controllers", () => {
     // At 39×11 Codex 0.177.4 scrolls only on rows 2–5. Row 1 pins the prompt and rows 6–11 hold the composer and footer.
     const transcriptWheels = (button: 64 | 65) => [2, 3, 4, 5].map(row => `\x1b[<${button};5;${row}M`.repeat(4));
 
-    it("does not replay a disconnected swipe when the pane reconnects before the next frame", async () => {
-      const { screen, ws, socket } = await fullscreen("claude", "herdr");
-      ws.lose();
+    for (const { gesture, row, move, lift, reconnectBeforeLift } of [
+      { gesture: "swipe", row: 8, move: 200, lift: 300, reconnectBeforeLift: false },
+      { gesture: "flick", row: 8, move: 120, lift: 125, reconnectBeforeLift: false },
+      { gesture: "partial step", row: 6, move: 200, lift: 300, reconnectBeforeLift: true },
+    ]) {
+      it(`does not replay a disconnected ${gesture} when the pane reconnects before the next frame`, async () => {
+        const { screen, ws, socket } = await fullscreen("claude", "herdr");
+        let now = performance.now();
+        spies.push(spyOn(performance, "now").mockImplementation(() => now));
+        ws.lose();
+        const start = at(4, 4), end = at(4, row);
+        dispatchTouch(screen, "touchstart", start.clientX, start.clientY, 100);
+        dispatchTouch(screen, "touchmove", end.clientX, end.clientY, move);
+        if (!reconnectBeforeLift) dispatchTouch(screen, "touchend", end.clientX, end.clientY, lift);
+
+        socket.wake();
+        const next = FakeSocket.all.at(-1)!;
+        next.open();
+        next.receive({ type: "features", features: ["input-receipt"] });
+        next.receive({ type: "input-ready", pane_id: PANE, ready: true });
+        expect(socket.canInput(PANE)).toBe(true);
+        if (reconnectBeforeLift) dispatchTouch(screen, "touchend", end.clientX, end.clientY, lift);
+        now += 25;
+        flushRaf();
+        flushRaf();
+        expect(next.sent.filter(frame => frame.type === "input")).toEqual([]);
+      });
+    }
+
+    it("ignores the first wheel delta after a touch began without input readiness", async () => {
+      const { screen, ws, inputs } = await fullscreen("claude", "herdr");
       const start = at(4, 4), end = at(4, 8);
+      ws.receive({ type: "input-ready", pane_id: PANE, ready: false });
       dispatchTouch(screen, "touchstart", start.clientX, start.clientY, 100);
+      ws.receive({ type: "input-ready", pane_id: PANE, ready: true });
       dispatchTouch(screen, "touchmove", end.clientX, end.clientY, 200);
       dispatchTouch(screen, "touchend", end.clientX, end.clientY, 300);
-
-      socket.wake();
-      const next = FakeSocket.all.at(-1)!;
-      next.open();
-      next.receive({ type: "features", features: ["input-receipt"] });
-      next.receive({ type: "input-ready", pane_id: PANE, ready: true });
-      expect(socket.canInput(PANE)).toBe(true);
       flushRaf();
-      expect(next.sent.filter(frame => frame.type === "input")).toEqual([]);
+      expect(inputs()).toBe("");
     });
 
     it("keeps all four rows of travel when a swipe reaches the Codex composer", async () => {
