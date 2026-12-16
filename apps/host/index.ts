@@ -1077,7 +1077,7 @@ async function startServing(): Promise<void> {
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
       portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, ...(stateFolderHold ? { stateFolderHold } : {}), siblingStateDir: siblingStateDir(stateDir),
       ...(startEnv["OVIS_CODEX_THREAD_ID"] === "0" ? {} : {
-        codexStatuslineHome: () => (runtime() === "herdr-core" && answeredTerminalEnv(startEnv)?.["CODEX_HOME"]) || defaultCodexHome(),
+        codexStatuslineHome: () => (capabilities().spawner === "core" && answeredTerminalEnv(startEnv)?.["CODEX_HOME"]) || defaultCodexHome(),
       }),
       desktopActivity: process.env["OVIS_DESKTOP_APP"] === "1",
       ...(desktopOwnerFd !== null ? { desktopOwner: desktopOwnerFdChannel(desktopOwnerFd) } : {}),
