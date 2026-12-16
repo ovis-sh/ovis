@@ -15,7 +15,7 @@
       ],
       "fixed": [
         "Terminal restores the full herdr-core screen after reconnecting.",
-        "Enter sends a word to Codex even as the keyboard finishes composing it.",
+        "With Direct typing, Enter sends a word to Codex as the keyboard finishes composing it.",
         "Claude Code replies appear in Chat while the transcript catches up.",
         "Interrupted runtime moves let you reopen agents that have stopped."
       ]
@@ -35,7 +35,7 @@
       ],
       "fixed": [
         "다시 연결하면 herdr-core 터미널 화면 전체가 복원됩니다.",
-        "터미널에서 한글 조합이 끝날 때 Enter를 눌러도 Codex에 메시지가 전송됩니다.",
+        "터미널의 직접 입력 모드에서 한글 조합이 끝날 때 Enter를 눌러도 Codex에 메시지가 전송됩니다.",
         "Claude Code의 대화 기록이 갱신되기 전에도 Chat에서 답변을 볼 수 있습니다.",
         "런타임 이동이 중단되면 종료된 에이전트를 다시 열 수 있습니다."
       ]
@@ -55,7 +55,7 @@
       ],
       "fixed": [
         "再接続すると、herdr-core のターミナル画面全体が復元されます。",
-        "ターミナルで文字の入力を確定すると同時に Enter を押しても、Codex にメッセージを送信できます。",
+        "ターミナルの「直接入力」で文字の確定と同時に Enter を押しても、Codex にメッセージを送信できます。",
         "Claude Code の会話履歴が更新される前に、Chat で応答を確認できます。",
         "ランタイムの移行が中断した場合、終了したエージェントを開き直せます。"
       ]
@@ -75,7 +75,7 @@
       ],
       "fixed": [
         "重新连接后，终端会恢复 herdr-core 的完整画面。",
-        "在终端中确认输入的同时按 Enter，也能将消息发送给 Codex。",
+        "在终端的“直接输入”模式下，确认输入的同时按 Enter 也能将消息发送给 Codex。",
         "在 Claude Code 更新对话记录前，即可在 Chat 中查看回复。",
         "运行时迁移中断后，可重新打开已停止的智能体。"
       ]

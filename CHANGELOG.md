@@ -310,8 +310,8 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#5766](https://github.com/ovis-sh/ovis/pull/5766))
 
 ### Fixed
-- In Terminal, Enter now sends a short word to Codex even when the keyboard finishes
-  composing it at the same time. Shift+Enter inserts a line break.
+- With **Direct typing** in Terminal, Enter now sends a short word to Codex even when
+  the keyboard finishes composing it at the same time. Shift+Enter inserts a line break.
   ([#6889](https://github.com/ovis-sh/ovis/pull/6889))
 - Chat can follow the Codex `thread-id` status item or the Ovis Chat MCP marker even
   when more than 32 conversations are loaded.
