@@ -5,8 +5,7 @@
  * comes back after a reload or a reconnect and goes with the herdr that gave the ID out. It holds no terminal
  * and starts none: closing it, or its pane closing, ends nothing in the other.
  *
- * The record is versioned. One a newer Ovis wrote is neither drawn nor written over, and what this release does
- * not read in a record it does read (a tab of another kind, a field it does not name) is written back as it came.
+ * The record is versioned: one a newer Ovis wrote is neither drawn nor written over.
  */
 import { paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, RepoBranchComparison, RepoDiffScope } from "../../../../packages/protocol/protocol.ts";
@@ -38,8 +37,9 @@ export interface DiffDocument {
 export type PanelDocument = FileDocument | DiffDocument;
 
 /** `reused`: the tab the next file opened from the pane takes over, as an editor's preview tab is. */
-export interface DocTab { id: string; doc: PanelDocument; reused: boolean; kept: Readonly<Record<string, unknown>> }
+export interface DocTab { id: string; doc: PanelDocument; reused: boolean }
 
+/** Kept only while it has a tab: closing the last one leaves no panel and no record. */
 export interface DocPanel {
   tabs: readonly DocTab[];
   active: string;
@@ -48,8 +48,6 @@ export interface DocPanel {
   /** the tab and terminal of the pane it stands beside, as last seen in a roster */
   tabId: string | null;
   terminalId: string | null;
-  /** what this release does not read, written back as it came */
-  kept: { tabs: readonly unknown[]; fields: Readonly<Record<string, unknown>> };
 }
 
 export type ParsedDocPanel = { state: "none" } | { state: "newer" } | { state: "ok"; panel: DocPanel };
@@ -58,14 +56,9 @@ type Anchor = Pick<HerdrPane, "pane_id" | "tab_id" | "terminal_id">;
 
 const NONE: ParsedDocPanel = Object.freeze({ state: "none" });
 const NEWER: ParsedDocPanel = Object.freeze({ state: "newer" });
-const PANEL_FIELDS = new Set(["v", "ratio", "active", "tab_id", "terminal_id", "tabs"]);
-const FILE_FIELDS = new Set(["id", "kind", "reused", "path", "from"]);
-const DIFF_FIELDS = new Set(["id", "kind", "reused", "directory", "scope", "base", "head", "comparison", "path", "old_path", "terminal"]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const textOrNull = (value: unknown): string | null | undefined => value === null ? null : typeof value === "string" ? value : undefined;
-const without = (record: Record<string, unknown>, known: ReadonlySet<string>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(record).filter(([name]) => !known.has(name)));
 
 export const clampDocRatio = (ratio: number): number => Math.round(Math.min(MAX_DOC_RATIO, Math.max(MIN_DOC_RATIO, ratio)) * 1000) / 1000;
 
@@ -83,6 +76,7 @@ function documentOf(record: Record<string, unknown>): PanelDocument | null {
     if (typeof path !== "string" || path === "") return null;
     return { kind: "file", path, ...(typeof record["from"] === "string" && record["from"] !== "" ? { from: record["from"] } : {}) };
   }
+  if (record["kind"] !== "diff") return null;
   const scope = REPO_DIFF_SCOPES.find((known) => known === record["scope"]);
   const path = record["path"];
   const directory = textOrNull(record["directory"]), base = textOrNull(record["base"]), head = textOrNull(record["head"]), oldPath = textOrNull(record["old_path"]);
@@ -98,23 +92,22 @@ export function parseDocPanel(raw: string | null): ParsedDocPanel {
   if (!isRecord(value) || typeof value["v"] !== "number" || value["v"] < 1) return NONE;
   if (value["v"] > DOC_PANEL_VERSION) return NEWER;
   const tabs: DocTab[] = [];
-  const keptTabs: unknown[] = [];
   const ids = new Set<string>();
   for (const entry of Array.isArray(value["tabs"]) ? value["tabs"] : []) {
-    if (!isRecord(entry) || typeof entry["id"] !== "string" || entry["id"] === "" || ids.has(entry["id"]) || typeof entry["kind"] !== "string") continue;
-    ids.add(entry["id"]);
-    if (entry["kind"] !== "file" && entry["kind"] !== "diff") { keptTabs.push(entry); continue; }
+    if (!isRecord(entry) || typeof entry["id"] !== "string" || entry["id"] === "" || ids.has(entry["id"])) continue;
     const doc = documentOf(entry);
-    if (doc !== null) tabs.push({ id: entry["id"], doc, reused: entry["reused"] === true, kept: without(entry, doc.kind === "file" ? FILE_FIELDS : DIFF_FIELDS) });
+    if (doc === null) continue;
+    ids.add(entry["id"]);
+    tabs.push({ id: entry["id"], doc, reused: entry["reused"] === true });
   }
-  if (tabs.length === 0 && keptTabs.length === 0) return NONE;
-  const active = tabs.find((tab) => tab.id === value["active"])?.id ?? tabs[0]?.id ?? "";
+  const first = tabs[0];
+  if (first === undefined) return NONE;
+  const active = tabs.find((tab) => tab.id === value["active"])?.id ?? first.id;
   const ratio = typeof value["ratio"] === "number" && Number.isFinite(value["ratio"]) ? clampDocRatio(value["ratio"]) : DEFAULT_RATIO;
   return { state: "ok", panel: {
     tabs, active, ratio,
     tabId: typeof value["tab_id"] === "string" ? value["tab_id"] : null,
     terminalId: typeof value["terminal_id"] === "string" && value["terminal_id"] !== "" ? value["terminal_id"] : null,
-    kept: { tabs: keptTabs, fields: without(value, PANEL_FIELDS) },
   } };
 }
 
@@ -123,14 +116,11 @@ function tabRecord(tab: DocTab): Record<string, unknown> {
   const own = doc.kind === "file"
     ? { kind: doc.kind, path: doc.path, ...(doc.from === undefined ? {} : { from: doc.from }) }
     : { kind: doc.kind, directory: doc.directory, scope: doc.scope, base: doc.base, head: doc.head, comparison: doc.comparison, path: doc.path, old_path: doc.oldPath, ...(doc.terminal === undefined ? {} : { terminal: doc.terminal }) };
-  return { ...tab.kept, id: tab.id, ...own, ...(tab.reused ? { reused: true } : {}) };
+  return { id: tab.id, ...own, ...(tab.reused ? { reused: true } : {}) };
 }
 
 export function serializeDocPanel(panel: DocPanel): string {
-  return JSON.stringify({
-    ...panel.kept.fields, v: DOC_PANEL_VERSION, ratio: panel.ratio, active: panel.active, tab_id: panel.tabId, terminal_id: panel.terminalId,
-    tabs: [...panel.tabs.map(tabRecord), ...panel.kept.tabs],
-  });
+  return JSON.stringify({ v: DOC_PANEL_VERSION, ratio: panel.ratio, active: panel.active, tab_id: panel.tabId, terminal_id: panel.terminalId, tabs: panel.tabs.map(tabRecord) });
 }
 
 const stem = (path: string): string => fileLineTarget(path).path;
@@ -151,26 +141,26 @@ export function sameDocument(open: PanelDocument, asked: PanelDocument): boolean
  * folder may have changed since, and the same spelling may name another file there.
  */
 export function withDocument(panel: DocPanel | null, doc: PanelDocument, reuse: boolean, anchor: Anchor, newId: () => string): DocPanel {
-  const current: DocPanel = panel ?? { tabs: [], active: "", ratio: DEFAULT_RATIO, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null, kept: { tabs: [], fields: {} } };
+  const current: DocPanel = panel ?? { tabs: [], active: "", ratio: DEFAULT_RATIO, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null };
   const open = current.tabs.find((tab) => sameDocument(tab.doc, doc));
   if (open) {
     const shown: PanelDocument = open.doc.kind === "file" && doc.kind === "file" && stem(open.doc.path) === stem(doc.path) ? { ...open.doc, path: `${stem(open.doc.path)}${lineOf(doc.path)}` } : doc;
     return { ...current, active: open.id, tabs: current.tabs.map((tab) => tab === open ? { ...tab, doc: shown, reused: tab.reused && reuse } : tab) };
   }
   const taken = reuse ? current.tabs.find((tab) => tab.reused) : undefined;
-  if (taken) return { ...current, active: taken.id, tabs: current.tabs.map((tab) => tab === taken ? { ...tab, doc, kept: {} } : tab) };
-  const made: DocTab = { id: newId(), doc, reused: reuse, kept: {} };
+  if (taken) return { ...current, active: taken.id, tabs: current.tabs.map((tab) => tab === taken ? { ...tab, doc } : tab) };
+  const made: DocTab = { id: newId(), doc, reused: reuse };
   const tabs = [...current.tabs, made];
   while (tabs.length > MAX_DOC_TABS) tabs.splice(tabs.findIndex((tab) => tab.id !== made.id), 1);
   return { ...current, active: made.id, tabs };
 }
 
-/** The panel without the tab, its neighbour in front when the closed one was; null once nothing is left to keep. */
+/** The panel without the tab, its neighbour in front when the closed one was; null once that was the last tab. */
 export function withoutTab(panel: DocPanel, tabId: string): DocPanel | null {
   const at = panel.tabs.findIndex((tab) => tab.id === tabId);
   if (at < 0) return panel;
   const tabs = panel.tabs.filter((tab) => tab.id !== tabId);
-  if (tabs.length === 0 && panel.kept.tabs.length === 0) return null;
+  if (tabs.length === 0) return null;
   const active = panel.active === tabId ? (tabs[at] ?? tabs[at - 1])?.id ?? "" : panel.active;
   return { ...panel, tabs, active };
 }
@@ -183,15 +173,13 @@ export function withLocated(panel: DocPanel, tabId: string, located: string): Do
   return { ...panel, tabs: panel.tabs.map((candidate) => candidate === tab ? { ...tab, doc } : candidate) };
 }
 
-/** `from` joined to the panel its heir has already: run again for the same two, it adds nothing twice. */
+/** `from` joined to the panel its heir has already: a document both hold stays once, as the heir has it. */
 function merged(into: DocPanel | null, from: DocPanel, anchor: Anchor): DocPanel {
   if (into === null) return { ...from, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null };
-  const idOf = (tab: unknown): unknown => isRecord(tab) ? tab["id"] : undefined;
-  const keptIds = new Set(into.kept.tabs.map(idOf));
   const added = from.tabs.filter((tab) => !into.tabs.some((held) => sameDocument(held.doc, tab.doc))).map((tab) => ({ ...tab, reused: false }));
   const tabs = [...into.tabs, ...added];
   while (tabs.length > MAX_DOC_TABS) tabs.splice(tabs.findIndex((tab) => tab.id !== into.active), 1);
-  return { ...into, tabs, active: into.active || tabs[0]?.id || "", kept: { tabs: [...into.kept.tabs, ...from.kept.tabs.filter((tab) => !keptIds.has(idOf(tab)))], fields: { ...from.kept.fields, ...into.kept.fields } } };
+  return { ...into, tabs };
 }
 
 type KeyStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -293,7 +281,7 @@ export class DocPanels {
   /** The panel drawn beside the pane, or null: none kept, none this release reads, or one kept for another terminal that had this ID. */
   of(machineId: string, pane: Pick<HerdrPane, "pane_id" | "terminal_id">): DocPanel | null {
     const parsed = this.load(machineId, pane.pane_id);
-    if (parsed.state !== "ok" || parsed.panel.tabs.length === 0) return null;
+    if (parsed.state !== "ok") return null;
     const { terminalId } = parsed.panel;
     return terminalId !== null && pane.terminal_id !== "" && terminalId !== pane.terminal_id ? null : parsed.panel;
   }
@@ -317,9 +305,8 @@ export class DocPanels {
     this.edit(machineId, pane, (panel) => panel && withoutTab(panel, tabId));
   }
 
-  /** Every tab this release drew goes; one it only keeps for a newer Ovis stays. */
   close(machineId: string, pane: Anchor): void {
-    this.edit(machineId, pane, (panel) => panel === null ? null : panel.kept.tabs.length === 0 ? null : { ...panel, tabs: [], active: "" });
+    this.edit(machineId, pane, () => null);
   }
 
   activate(machineId: string, pane: Anchor, tabId: string): void {
@@ -385,7 +372,7 @@ export class DocPanels {
           ?? snapshot.panes.find((candidate) => candidate.tab_id === panel.tabId && candidate.pane_id === focused && candidate.pane_id !== paneId)
           ?? snapshot.panes.find((candidate) => candidate.tab_id === panel.tabId && candidate.pane_id !== paneId);
         const there = heir === undefined ? undefined : this.load(machine.id, heir.pane_id);
-        if (heir === undefined || there === undefined || there.state === "newer" || (panel.tabs.length === 0 && panel.kept.tabs.length === 0)) {
+        if (heir === undefined || there === undefined || there.state === "newer") {
           this.store(machine.id, paneId, null);
           continue;
         }

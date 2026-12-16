@@ -187,7 +187,7 @@ describe("a pane's document panel in its tab's layout", () => {
     expect(isLayoutResizing()).toBe(false);
   });
 
-  it("closes without asking the PC for anything: its pane takes the cell back and nothing of the terminal is touched", async () => {
+  it("closes with no close or layout request to the PC: its pane takes the cell back", async () => {
     await open(P1, "docs/guide.md");
     await draw(lone);
     asked.length = 0;

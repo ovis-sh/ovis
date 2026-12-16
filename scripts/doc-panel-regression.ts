@@ -223,7 +223,7 @@ await withLiveBrowser({
     assert.deepEqual(await agentPids(), running);
     await page.locator(".view-switch .lens-option.is-chat").click();
     await chatLink(page, "guide").waitFor();
-    console.log("PASS closing the panel leaves the pane, its terminal and the agent's process as they were");
+    console.log("PASS closing the panel sends the PC no close or layout request and stays closed after a reload, and the agent's process keeps running");
 
     await chatLink(page, "moving page").click();
     await panel(page).getByRole("heading", { name: "Moving target", exact: true }).waitFor();

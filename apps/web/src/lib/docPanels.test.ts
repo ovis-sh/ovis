@@ -48,6 +48,7 @@ describe("a stored document panel", () => {
     ["a record with no version", JSON.stringify({ tabs: [{ id: "a", kind: "file", path: "/r/a.md" }] })],
     ["a record with no tab", JSON.stringify({ v: 1, tabs: [] })],
     ["tabs that name no document", JSON.stringify({ v: 1, tabs: [{ id: "a", kind: "file" }, { kind: "file", path: "/r/a.md" }, "x", null] })],
+    ["a tab of a kind it does not know, though it carries a change's fields", JSON.stringify({ v: 1, tabs: [{ id: "a", kind: "browser", directory: "/r", scope: "workspace", base: null, head: null, comparison: null, path: "src/app.ts", old_path: null }] })],
   ])("reads %s as no panel", (_what, raw) => {
     expect(parseDocPanel(raw)).toEqual({ state: "none" });
   });
@@ -59,29 +60,6 @@ describe("a stored document panel", () => {
     expect(panels.open("local", pane("p1"), file("/r/a.md"), false)).toBe(false);
     panels.close("local", pane("p1"));
     expect(raw()).toBe(newer);
-  });
-
-  it("keeps a tab of a kind it does not know, and a field it does not name, through its own writes", () => {
-    const { panels, record } = store({ [KEY]: JSON.stringify({
-      v: 1, ratio: 0.4, active: "b", side: "down",
-      tabs: [{ id: "a", kind: "file", path: "/r/a.md", pinned: true }, { id: "b", kind: "browser", url: "http://localhost:3000/" }],
-    }) });
-    expect(names(panels)).toEqual(["/r/a.md"]);
-    panels.open("local", pane("p1"), file("/r/b.md"), false);
-    panels.resize("local", pane("p1"), 0.6);
-    expect(record()).toMatchObject({ v: 1, ratio: 0.6, side: "down" });
-    expect((record()!["tabs"] as Record<string, unknown>[]).map(({ id, kind, pinned, url }) => ({ id, kind, pinned, url }))).toEqual([
-      { id: "a", kind: "file", pinned: true, url: undefined },
-      { id: "tab1", kind: "file", pinned: undefined, url: undefined },
-      { id: "b", kind: "browser", pinned: undefined, url: "http://localhost:3000/" },
-    ]);
-  });
-
-  it("stays in storage for a newer Ovis's tab after the tabs it drew are closed", () => {
-    const { panels, record } = store({ [KEY]: JSON.stringify({ v: 1, tabs: [{ id: "a", kind: "file", path: "/r/a.md" }, { id: "b", kind: "browser", url: "http://localhost:3000/" }] }) });
-    panels.close("local", pane("p1"));
-    expect(panels.of("local", pane("p1"))).toBeNull();
-    expect(record()!["tabs"]).toEqual([{ id: "b", kind: "browser", url: "http://localhost:3000/" }]);
   });
 
   it("reads back what it wrote, a diff's comparison included", () => {
@@ -222,26 +200,6 @@ describe("a panel and the pane it stands beside", () => {
     panels.observe([roster([pane("p2"), pane("p3", "t2")])]);
     expect(names(panels, pane("p2"))).toEqual(["shared.md", "a.md"]);
     expect(panels.of("local", pane("p3", "t2"))).toBeNull();
-  });
-
-  it("takes what it does not read of both panels along, once, however often the roster is read", () => {
-    const { panels, record } = store({
-      "ovis:pane-docs:p1": JSON.stringify({ v: 1, tab_id: "t1", side: "left", shared: "of p1", tabs: [{ id: "a", kind: "file", path: "a.md" }, { id: "web", kind: "browser", url: "http://localhost:3000/" }] }),
-      "ovis:pane-docs:p2": JSON.stringify({ v: 1, shared: "of p2", tabs: [{ id: "b", kind: "file", path: "b.md" }] }),
-    });
-    for (let read = 0; read < 2; read++) panels.observe([roster([pane("p2")])]);
-    expect(names(panels, pane("p2"))).toEqual(["b.md", "a.md"]);
-    expect(record("ovis:pane-docs:p2")).toMatchObject({ side: "left", shared: "of p2" });
-    expect((record("ovis:pane-docs:p2")!["tabs"] as { id: string }[]).map((tab) => tab.id)).toEqual(["b", "a", "web"]);
-    expect(record("ovis:pane-docs:p1")).toBeNull();
-  });
-
-  it("moves a panel that holds only a tab this release does not read", () => {
-    const only = { v: 1, tab_id: "t1", tabs: [{ id: "web", kind: "browser", url: "http://localhost:3000/" }] };
-    const { panels, record } = store({ "ovis:pane-docs:p1": JSON.stringify(only) });
-    panels.observe([roster([pane("p2")])]);
-    expect(record("ovis:pane-docs:p1")).toBeNull();
-    expect(record("ovis:pane-docs:p2")!["tabs"]).toEqual(only.tabs);
   });
 
   it("leaves the record where it was when storage refuses the one it would move to", () => {
