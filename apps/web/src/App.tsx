@@ -756,7 +756,11 @@ export function App() {
   // More's header keeps only the path (the status bar's tooltip has it from 769px) and an omo goal
   const moreCrumbGoal = sessionLines?.goal ?? null;
   const [prOverviewOpen, setPrOverviewOpen] = useState(false);
-  const [filesTabRequest, setFilesTabRequest] = useState<{ tab: "browse" | "changes" | "pr" | "docs"; seq: number } | null>(null);
+  const filesTabRequestSeqRef = useRef(0);
+  const [filesTabRequest, setFilesTabRequest] = useState<{ tab: "browse" | "changes" | "pr" | "docs"; seq: number; machineId?: string | undefined; paneId?: string | undefined; prDirectory?: string | null | undefined } | null>(null);
+  const consumeFilesTabRequest = useCallback((seq: number): void => {
+    setFilesTabRequest((current) => (current && current.seq === seq ? null : current));
+  }, []);
   const openNewOn = useCallback((id: string): void => { setNewSessionMachineId(id); setNewTab(null); setNewSessionOpen(true); setDrawerOpen(false); }, []);
   const openNewGitUrl = useCallback((gitUrl: string): void => {
     setNewSessionMachineId(selectedMachineId);
@@ -765,10 +769,10 @@ export function App() {
     setNewSessionOpen(true);
     setDrawerOpen(false);
   }, [selectedMachineId]);
-  const openWorkspacePr = useCallback((machineId: string, paneId: string): void => {
+  const openWorkspacePr = useCallback((machineId: string, paneId: string, checkoutPath?: string | null): void => {
     if (fapOpenRef.current) closeFapSurface();
     selectTarget(machineId, paneId, undefined, false, false);
-    setFilesTabRequest((current) => ({ tab: "pr", seq: (current?.seq ?? 0) + 1 }));
+    setFilesTabRequest({ tab: "pr", seq: ++filesTabRequestSeqRef.current, machineId, paneId, prDirectory: checkoutPath ?? null });
     revealFiles();
     setDrawerOpen(false);
   }, [closeFapSurface, selectTarget, revealFiles]);
@@ -806,6 +810,7 @@ export function App() {
         onReopenPanel={actions.reopenPanel}
         machineName={selectedMachineId !== LOCAL_MACHINE || machines.length > 1 ? selectedMachine?.name : undefined}
         tabRequest={filesTabRequest}
+        onConsumeTabRequest={consumeFilesTabRequest}
         onClose={() => setFilesOpen(false)} />
     </LazyFilesHost>
   );

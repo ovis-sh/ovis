@@ -6,7 +6,7 @@ import { usePageVisible } from "./visibility.ts";
 const REFRESH_MS = 60_000;
 
 export interface SidebarPullRequestsContextValue {
-  onOpenWorkspacePr: (machineId: string, paneId: string) => void;
+  onOpenWorkspacePr: (machineId: string, paneId: string, checkoutPath?: string | null) => void;
 }
 
 export const SidebarPullRequestsContext = createContext<SidebarPullRequestsContextValue | null>(null);

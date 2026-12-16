@@ -1,4 +1,4 @@
-import { useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { ExternalLink as ExternalLinkIcon, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
 import type { PullRequestOverviewItem } from "../../../../packages/protocol/pull-request.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
@@ -65,6 +65,42 @@ function prPresentation(item: PullRequestOverviewItem): PrPresentation {
   };
 }
 
+function prPriority(item: PullRequestOverviewItem): number {
+  if (item.state === "closed") return 6;
+  if (item.state === "merged") return 5;
+  if (item.draft) return 4;
+  if (item.checks_state === "fail") return 0;
+  if (item.review_decision === "CHANGES_REQUESTED") return 1;
+  if (item.checks_state === "pending") return 2;
+  return 3;
+}
+
+function aggregatePrimaryPr(prs: readonly PullRequestOverviewItem[]): PullRequestOverviewItem | undefined {
+  let best = prs[0];
+  if (!best) return undefined;
+  let bestPriority = prPriority(best);
+  for (let i = 1; i < prs.length; i += 1) {
+    const candidate = prs[i]!;
+    const priority = prPriority(candidate);
+    if (priority < bestPriority) {
+      best = candidate;
+      bestPriority = priority;
+    }
+  }
+  return best;
+}
+
+function prStateText(item: PullRequestOverviewItem, t: ReturnType<typeof useT>): string {
+  if (item.state === "merged") return t("merged");
+  if (item.state === "closed") return t("closed");
+  if (item.draft) return t("draft");
+  if (item.checks_state === "fail") return t("checks failing");
+  if (item.review_decision === "CHANGES_REQUESTED") return t("changes requested");
+  if (item.checks_state === "pending") return t("checks pending");
+  if (item.checks_state === "pass") return t("checks passing");
+  return t("open");
+}
+
 export interface WorkspacePrBadgeProps {
   prs: readonly PullRequestOverviewItem[];
   twoLine: boolean;
@@ -82,15 +118,29 @@ export interface WorkspacePrBadgeProps {
 export function WorkspacePrBadge({ prs, twoLine, menuOpen, onOpenPanel }: WorkspacePrBadgeProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const primary = prs[0];
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const focusPreviewOnOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (!open || !focusPreviewOnOpenRef.current) return;
+    focusPreviewOnOpenRef.current = false;
+    const frame = requestAnimationFrame(() => {
+      popupRef.current?.querySelector<HTMLElement>("a[href], button")?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  const primary = aggregatePrimaryPr(prs);
   if (!primary) return null;
 
   const presentation = prPresentation(primary);
   const { Icon } = presentation;
   const multiple = prs.length > 1;
+  const state = prStateText(primary, t);
   const label = multiple
-    ? t("{count} pull requests on this worktree", { count: prs.length })
-    : t("PR #{number}: {title}", { number: primary.number, title: primary.title });
+    ? t("{count} pull requests on this worktree ({state})", { count: prs.length, state })
+    : t("PR #{number} ({state}): {title}", { number: primary.number, state, title: primary.title });
   const visiblePrs = prs.slice(0, MAX_PREVIEW_ITEMS);
   const hiddenCount = Math.max(0, prs.length - visiblePrs.length);
 
@@ -99,10 +149,15 @@ export function WorkspacePrBadge({ prs, twoLine, menuOpen, onOpenPanel }: Worksp
       open={open}
       onOpenChange={(next, details) => {
         if (details.reason === "trigger-press") return;
+        if (!next && details.reason === "escape-key") {
+          details.event.stopPropagation();
+          requestAnimationFrame(() => triggerRef.current?.focus());
+        }
         setOpen(next);
       }}
     >
       <UiPopoverTrigger
+        ref={triggerRef}
         openOnHover
         delay={160}
         closeDelay={180}
@@ -113,7 +168,20 @@ export function WorkspacePrBadge({ prs, twoLine, menuOpen, onOpenPanel }: Worksp
           presentation.badgeClass,
         )}
         aria-label={label}
+        aria-keyshortcuts="ArrowDown"
         onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (open) {
+              popupRef.current?.querySelector<HTMLElement>("a[href], button")?.focus();
+            } else {
+              focusPreviewOnOpenRef.current = true;
+              setOpen(true);
+            }
+          }
+        }}
         onClick={(event) => {
           event.stopPropagation();
           setOpen(false);
@@ -125,6 +193,7 @@ export function WorkspacePrBadge({ prs, twoLine, menuOpen, onOpenPanel }: Worksp
       </UiPopoverTrigger>
 
       <UiPopoverContent
+        ref={popupRef}
         role="region"
         aria-label={label}
         side="right"

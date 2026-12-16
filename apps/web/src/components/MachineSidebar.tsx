@@ -109,7 +109,7 @@ interface Props { machines: Machine[]; footerStart?: ReactNode; allMachines?: Ma
   carrierLost?: { at: number; retry(): void } | null;
   /** closes the phone's drawer, whose step off the history a page left from it waits for (sheetHistory.ts leavePageFromSheet) */
   closeDrawer?: () => void;
-  onOpenWorkspacePr?: ((machineId: string, paneId: string) => void) | undefined;
+  onOpenWorkspacePr?: ((machineId: string, paneId: string, checkoutPath?: string | null) => void) | undefined;
 }
 function FilterSuggestions({ id, machines, branches, unnamed, agentTree, autoLabels }: {
   id: string; machines: Machine[]; branches: SidebarBranchLabels; unnamed: ReadonlySet<string>; agentTree: boolean; autoLabels: Readonly<Record<string, string>>;
