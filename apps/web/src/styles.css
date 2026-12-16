@@ -2387,7 +2387,7 @@ button {
 @media (hover: hover) {
   .input:hover:not(:disabled):not(:focus),
   .select:hover:not(:disabled):not(:focus) {
-    border-color: var(--border-strong);
+    border-color: color-mix(in srgb, var(--text) 35%, var(--border-input));
   }
 }
 
@@ -2574,8 +2574,8 @@ button {
     --bar-bg: var(--bg-panel);
     --card-glass: var(--bg-elevated);
     --glass-blur: none;
-    --surface-highlight: none;
-    --shadow-inset: none;
+    --surface-highlight: inset 0 0 0 transparent;
+    --shadow-inset: inset 0 0 0 transparent;
     --border-contrast: var(--text);
     --border: var(--border-strong);
     --border-input: var(--border-contrast);

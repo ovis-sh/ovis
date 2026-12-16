@@ -10,7 +10,7 @@ export interface ButtonProps extends ComponentPropsWithRef<"button"> {
 }
 
 const BTN_BASE =
-  "btn inline-flex items-center justify-center gap-2 h-[var(--control-h)] px-3 rounded-md border bg-clip-padding text-sm font-medium whitespace-nowrap no-underline cursor-pointer transition-[background-color,border-color,box-shadow,color,transform] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none hover-fine:active:enabled:scale-[0.985] motion-reduce:active:scale-100 disabled:opacity-55 disabled:cursor-default focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)]";
+  "btn inline-flex items-center justify-center gap-2 h-[var(--control-h)] px-3 rounded-md border bg-clip-padding text-sm font-medium whitespace-nowrap no-underline cursor-pointer transition-[background-color,border-color,box-shadow,color,transform] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none disabled:opacity-55 disabled:cursor-default focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)]";
 
 const ICON_BASE =
   "icon-button inline-flex items-center justify-center flex-none w-[var(--control-h)] h-[var(--control-h)] p-0 rounded-md border bg-transparent bg-clip-padding text-text cursor-pointer transition-[background-color,border-color,box-shadow,color,transform] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none disabled:opacity-70 disabled:cursor-default hover:enabled:bg-[var(--tab-hover-bg)] hover:enabled:text-text-strong active:bg-elevated active:border-accent active:text-text-strong aria-expanded:bg-elevated aria-expanded:border-accent aria-expanded:text-text-strong focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)]";

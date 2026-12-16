@@ -65,6 +65,12 @@
   border-top: var(--hairline) solid var(--border-hairline);
 }
 
+@media (prefers-contrast: more) {
+  .settings-card > * + * {
+    border-top-color: var(--border);
+  }
+}
+
 .settings-item {
   display: flex;
   flex-direction: column;
