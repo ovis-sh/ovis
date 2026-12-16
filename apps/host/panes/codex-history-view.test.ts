@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { codexStatusMarker } from "../../../packages/protocol/codex-statusline.ts";
 import * as pages from "./transcript-pages.ts";
 import * as herdr from "../herdr/client.ts";
 import { handleSessionHistoryRequest } from "../routes/session-history-routes.ts";
@@ -131,6 +132,117 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     expect((await route(parameters(unavailable), false, agents())).status).toBe(404);
     expect((await route(parameters(main) + "&before=stale", false, agents())).status).toBe(409);
     expect(await readCodexHistoryView("t1", main, {}, join(home, "wrong"))).toBeNull();
+  });
+
+  const footer = (value: string) => [
+    "• A long answer with its beginning off screen.", "", "› Ask Codex to do anything", "", "  " + value,
+    "  ← for agents · ? for shortcuts",
+  ].join("\n");
+
+  it("reads a wrapped Codex status ID when the first lines of the answer have scrolled away", async () => {
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+    const pane = (await herdr.sessionSnapshot()).panes[0]!;
+    const screen = footer("gpt-5.4 default · /tmp/ovis-hc-\n  project · " + main.slice(0, 14) + "\n  " + main.slice(14) + " · Context 100% left");
+    const read = spyOn(herdr, "paneRead").mockResolvedValue({ text: screen, truncated: false } as never);
+    try {
+      const result = await codexDisplayPage(pane, {}, home, herdr.herdrSocketPath());
+      expect(result?.history_id).toBe((await readCodexHistoryView("t1", main, {}, home))!.history_id);
+      expect(result?.screen).toBe(true);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(await codexDisplayRollout(pane, { pid: child.pid, time: Math.floor(Date.now() / 1000), threadId: side }, home)).toBeNull();
+    } finally { read.mockRestore(); }
+  });
+
+  it("reads only the focused Codex status ID and discards a side page if focus switches mid-read", async () => {
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+    const pane = (await herdr.sessionSnapshot()).panes[0]!;
+    const columns = [
+      "  clipped answer │  clipped answer", "                 │", "›                │› Ask a follow-up question",
+      "                 │", "  " + main + " │  " + side + " · Agent",
+      "                 │  Side from main thread · ^/ to switch · ^c to archive",
+    ];
+    const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: columns.join("\n"), truncated: false }) as never);
+    const display = () => codexDisplayPage(pane, { prompts: 1 }, home, herdr.herdrSocketPath());
+    try {
+      const chosen = await display();
+      expect(JSON.stringify(chosen?.turns ?? [])).toContain("side latest");
+      expect(JSON.stringify(chosen?.turns ?? [])).not.toContain("parent only");
+      const original = pages.transcriptPage;
+      const page = spyOn(pages, "transcriptPage").mockImplementationOnce((...args) => {
+        const answer = original(...args);
+        columns[2] = "› Ask Codex to do anything │›";
+        columns[5] = "  ← for agents · ? for shortcuts · ^/ for side │";
+        return answer;
+      });
+      try { expect(await display()).toBeNull(); } finally { page.mockRestore(); }
+      expect(JSON.stringify((await display())?.turns)).toContain("parent only");
+      columns[4] = "  " + main + " │  " + main;
+      expect(await display()).toBeNull();
+    } finally { read.mockRestore(); }
+  });
+
+  it("uses only a current MCP marker and rechecks the marker inside the selected editor", async () => {
+    const pane = (await herdr.sessionSnapshot()).panes[0]!;
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line_provider = {server="ovis", tool="ovis_statusline"}');
+    let shown = codexStatusMarker(main)!;
+    const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: footer(shown), truncated: false }) as never);
+    const display = () => codexDisplayPage(pane, {}, home, herdr.herdrSocketPath());
+    try {
+      expect((await display())?.turns).toHaveLength(2);
+      shown = codexStatusMarker(main, Date.now() - 10_000)!;
+      expect(await display()).toBeNull();
+      shown = codexStatusMarker(unavailable)!;
+      expect(await display()).toBeNull();
+      shown = main;
+      expect(await display()).toBeNull();
+    } finally { read.mockRestore(); }
+  });
+
+  it("refuses ambiguous, stale or unconfigured status rows", async () => {
+    const pane = (await herdr.sessionSnapshot()).panes[0]!;
+    let screen = footer(main);
+    const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen, truncated: false }) as never);
+    const display = () => codexDisplayPage(pane, {}, home, herdr.herdrSocketPath());
+    try {
+      expect(await display()).toBeNull();
+      writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-name"]');
+      expect(await display()).toBeNull();
+      writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+      expect((await display())?.turns).toHaveLength(2);
+      for (screen of [
+        footer(side), footer(unavailable), footer(main + " · " + main), footer(main + " · " + unavailable.slice(0, 25) + "…"),
+        footer(main + " · " + side), footer(main.slice(0, 30)), footer("Project " + main),
+        footer(main).replace("Ask Codex to do anything", "a draft"), footer(main).replace("anything\n\n", "anything\n"),
+        footer(main) + "\nSession status", footer(main) + "\n\n› Ask Codex to do anything\n\n  gpt-5.4 default · /tmp/work",
+        footer(main).replace("← for agents · ? for shortcuts", "Press enter to confirm or esc to cancel"),
+      ]) expect(await display(), screen).toBeNull();
+      screen = footer(main);
+      expect(await codexDisplayPage({ ...pane, cwd: join(home, main) }, {}, home, herdr.herdrSocketPath())).toBeNull();
+      expect(await codexDisplayPage({ ...pane, agent_session: { source: "herdr:codex", agent: "codex", kind: "id", value: side } }, {}, home, herdr.herdrSocketPath())).toBeNull();
+      db.exec("ALTER TABLE threads ADD COLUMN title TEXT");
+      db.query("UPDATE threads SET title = ? WHERE id = ?").run(main, side);
+      expect(await display()).toBeNull();
+    } finally { read.mockRestore(); }
+  });
+
+  it("ignores quoted side-chat UI above a real status row and vetoes a contradictory visible exchange", async () => {
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+    const pane = (await herdr.sessionSnapshot()).panes[0]!;
+    let screen = footer(main).replace("A long answer with its beginning off screen.", "Example │ Ask a follow-up question");
+    const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen, truncated: false }) as never);
+    const display = () => codexDisplayPage(pane, {}, home, herdr.herdrSocketPath());
+    try {
+      expect((await display())?.turns).toHaveLength(2);
+      const exact = footer(main).replace("• A long answer with its beginning off screen.", "› parent only\n\n• answer\n\n  Worked for 1s");
+      screen = exact;
+      expect((await display())?.turns).toHaveLength(2);
+      for (screen of [exact.replace("parent only", "different question"), exact.replace("• answer", "• different answer")]) {
+        expect(await display()).toBeNull();
+      }
+      screen = exact;
+      const session = { source: "herdr:codex", agent: "codex", kind: "path", value: join(home, "other", "rollout-2026-12-15T01-00-00-" + main + ".jsonl") };
+      expect(await codexDisplayPage({ ...pane, agent_session: session }, {}, home, herdr.herdrSocketPath())).toBeNull();
+    } finally { read.mockRestore(); }
   });
 
   it("follows the focused editor on /side and refuses an unverified selection", async () => {
