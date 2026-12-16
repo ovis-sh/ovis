@@ -18,7 +18,6 @@ import {
   type OvisSurfaceClient,
   type OvisSurfaceEntry,
 } from "../../packages/sdk/index.ts";
-import { codexStatuslineResource, codexStatuslineTool, codexStatuslineTree } from "./codex-statusline.ts";
 import { DEFAULT_OVIS_URL, resolveOvisConnection, type CliEnv } from "./sdk-cmd.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
@@ -271,11 +270,11 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
 
 type Provider =
   | { kind: "sdk"; surface: ReturnType<typeof createSurface>; readOnly: boolean; serverVersion: string }
-  | { kind: "codex-statusline" };
+  | { kind: "codex-statusline"; footer: typeof import("./codex-statusline.ts") };
 
 function rpcHandler(provider: Provider): McpHandler {
   const statusline = provider.kind === "codex-statusline";
-  const tools = statusline ? [codexStatuslineTool] : provider.surface.entries.map(toMcpToolDefinition);
+  const tools = statusline ? [provider.footer.codexStatuslineTool] : provider.surface.entries.map(toMcpToolDefinition);
 
   const handleMessage = async (raw: unknown, signal?: AbortSignal): Promise<JsonRpcResponse | null> => {
     if (!isPlainObject(raw)) {
@@ -331,7 +330,7 @@ function rpcHandler(provider: Provider): McpHandler {
         return rpcSuccess(id, { tools });
 
       case "resources/list":
-        if (statusline) return rpcSuccess(id, { resources: [codexStatuslineResource] });
+        if (statusline) return rpcSuccess(id, { resources: [provider.footer.codexStatuslineResource] });
         break;
 
       case "resources/templates/list":
@@ -340,6 +339,7 @@ function rpcHandler(provider: Provider): McpHandler {
 
       case "resources/read": {
         if (!statusline) break;
+        const { codexStatuslineResource, codexStatuslineTree } = provider.footer;
         if (!isPlainObject(params) || params["uri"] !== codexStatuslineResource.uri) {
           return rpcError(id, -32602, "Expected the Codex status line resource URI.");
         }
@@ -1046,7 +1046,9 @@ export async function runMcpCommand(
       if (argv.length !== 1 && !(argv.length === 2 && argv.includes("--stdio"))) {
         throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "Only --stdio may accompany --codex-statusline." });
       }
-      return runStdio(rpcHandler({ kind: "codex-statusline" }), stdio);
+      // The CLI also loads this module for stop and status before packages are installed.
+      const footer = await import("./codex-statusline.ts");
+      return runStdio(rpcHandler({ kind: "codex-statusline", footer }), stdio);
     }
     parsed = parseMcpArgs(argv, deps.env ?? process.env);
     const clientFactory = deps.createClient ?? createOvisClient;
