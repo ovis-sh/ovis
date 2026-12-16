@@ -41,6 +41,16 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
       ]);
     });
 
+    it("links an address inside emphasis and leaves the closing mark outside", () => {
+      expect(parse("_www.ovis.sh and https://a.dev/docs_")).toEqual([
+        { type: "paragraph", lines: [[{ type: "em", children: [
+          { type: "link", href: "https://www.ovis.sh", children: [{ type: "text", value: "www.ovis.sh" }] },
+          { type: "text", value: " and " },
+          { type: "link", href: "https://a.dev/docs", children: [{ type: "text", value: "https://a.dev/docs" }] },
+        ] }]] },
+      ]);
+    });
+
     it("opens a local file in the viewer and leaves its trailing words outside", () => {
       expect(parse("file:///tmp/보고서.md에서 확인")).toEqual([
         { type: "paragraph", lines: [[
@@ -51,8 +61,8 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
     });
 
     it.each<[string, (size: number) => string, number]>([
-      ["repeated www.", (size) => "www.".repeat(size), 2_000],
-      ["open parentheses", (size) => `https://a.dev/${"(".repeat(size)}`, 4_000],
+      ["repeated www.", (size) => "www.".repeat(size), 20_000],
+      ["open parentheses", (size) => `https://a.dev/${"(".repeat(size)}`, 20_000],
       ["closing brackets", (size) => `https://a.dev/문서${"]}".repeat(size)}`, 20_000],
     ])("reads %s in linear time", (_, text, size) => {
       expect(linear(text, size, parse)).not.toBeNull();

@@ -76,19 +76,54 @@ export function shownText(nodes: InlineNode[], addresses = false): string | null
 /** A bare URL without the punctuation that closes the sentence around it (GFM's autolink rule). */
 export function trimUrl(url: string, trailing = ".,:;!?'\"*_~"): string {
   let end = url.length;
-  let opened = 0;
-  let closed = 0;
-  for (let index = 0; index < end; index += 1) {
-    if (url[index] === "(") opened += 1;
-    else if (url[index] === ")") closed += 1;
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+  for (const char of url) {
+    if (char === "(") parentheses -= 1;
+    else if (char === ")") parentheses += 1;
+    else if (char === "[") brackets -= 1;
+    else if (char === "]") brackets += 1;
+    else if (char === "{") braces -= 1;
+    else if (char === "}") braces += 1;
   }
-  for (;;) {
-    const last = url[end - 1];
-    if (last !== undefined && trailing.includes(last)) { end -= 1; continue; }
-    if (last === ")" && closed > opened) { end -= 1; closed -= 1; continue; }
-    break;
+  while (end > 0) {
+    const last = url[end - 1]!;
+    if (last === ")" && parentheses > 0) parentheses -= 1;
+    else if (last === "]" && brackets > 0) brackets -= 1;
+    else if (last === "}" && braces > 0) braces -= 1;
+    else if (!trailing.includes(last)) break;
+    end -= 1;
   }
   return url.slice(0, end);
+}
+
+const RE_BARE_ADDRESS = /(https?:\/\/|www\.|file:\/\/\/)[^\s<>"`\p{Cc}]+/iuy;
+const RE_WWW_BEFORE = /[\w.@/-]/;
+
+/** Streaming needs the whole match, including any trailing Markdown punctuation. */
+export function bareAddressAt(source: string, start: number, underscored = false): RegExpExecArray | null {
+  const before = source[start - 1] ?? "";
+  if (/[wW]/.test(source[start]!) && RE_WWW_BEFORE.test(before) && !(underscored && before === "_")) return null;
+  RE_BARE_ADDRESS.lastIndex = start;
+  return RE_BARE_ADDRESS.exec(source);
+}
+
+/** Keep a Korean particle after an ASCII word outside the link. After a slash or query delimiter
+ * it belongs to the address, as in `/에서`. */
+export function readBareAddress(match: RegExpExecArray, underscored = false): { text: string; node: InlineNode } {
+  const punctuation = ".,:;!?'\"*~。，、！？：；”’";
+  const url = trimUrl(match[0], underscored ? punctuation + "_" : punctuation);
+  const particle = /[a-z0-9)\]}](?:에서|으로|에|로|은|는|이|가|을|를|과|와|의|도|만)$/i.exec(url);
+  const text = particle === null ? url : url.slice(0, particle.index + 1);
+  const label: InlineNode = { type: "text", value: text };
+  if (text.length <= match[1]!.length) return { text, node: label };
+  if (/^file:/i.test(text)) {
+    const path = fileUriPath(text);
+    return { text, node: path === null ? label : { type: "file", path, children: [label] } };
+  }
+  const href = /^www\./i.test(text) ? `https://${text}` : text;
+  return { text, node: { type: "link", href, children: [label] } };
 }
 
 const MAX_INLINE_DEPTH = 16;
@@ -114,11 +149,11 @@ function codexFileCitation(token: string): { path: string; label: string } | nul
 }
 
 // Hoisted stateless/reset-on-use RegExps for inlineMarks (re-entrant safe: every /g or /y regex sets lastIndex synchronously before exec, never across yield).
-const RE_MARKER = /(`[^`\n]+`|:codex-file-citation\{(?:[ \t]*[a-z_]+="[^"\\\n]*(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\n]*)*")+[ \t]*\}|\\\(.+?\\\)|\$(?:[^\s$\\`]|[^\s$`][^\n\r\u2028\u2029$`]*[^\s$\\`])\$(?![A-Za-z0-9_${#@*(`])|\[[^\]\n]+\]\((?:<(?:[^<>\n\\]|\\[^\n])+>|[^\s)<][^\s)]*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\)|<https?:\/\/[^\s<>]+>|file:\/\/\/[!#-;=?-_a-~]+|https?:\/\/[!-;=?-~]+|www\.[!-;=?-~]+|\*\*[^*\n]+\*\*|__(?=\S)[^\n]*?\S__(?![\p{L}\p{N}\p{M}_])|~~[^~\n]+~~|\*[^*\n]+\*(?!\*)|_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_]))/yu;
+const RE_MARKER = /(`[^`\n]+`|:codex-file-citation\{(?:[ \t]*[a-z_]+="[^"\\\n]*(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\n]*)*")+[ \t]*\}|\\\(.+?\\\)|\$(?:[^\s$\\`]|[^\s$`][^\n\r\u2028\u2029$`]*[^\s$\\`])\$(?![A-Za-z0-9_${#@*(`])|\[[^\]\n]+\]\((?:<(?:[^<>\n\\]|\\[^\n])+>|[^\s)<][^\s)]*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\)|<https?:\/\/[^\s<>]+>|\*\*[^*\n]+\*\*|__(?=\S)[^\n]*?\S__(?![\p{L}\p{N}\p{M}_])|~~[^~\n]+~~|\*[^*\n]+\*(?!\*)|_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_]))/yu;
 const RE_EMPHASIS = /_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_])/yu;
 const RE_STRONG = /\*\*[^*\n]+\*\*/y;
 const RE_WORD = /^[\p{L}\p{N}\p{M}_]$/u;
-const RE_OPENER = /[`[<*_~$]|:codex-file-citation\{|\\\(|file:\/\/\/|https?:\/\/|www\./g;
+const RE_OPENER = /[`[<*_~$]|:codex-file-citation\{|\\\(|file:\/\/\/|https?:\/\/|www\./gi;
 const RE_NON_SPACE = /\S/;
 const RE_LINE_END = /\n/g;
 const RE_CITATION_END = /}/g;
@@ -135,7 +170,6 @@ const RE_PAREN_END = /[()\n]/g;
 const RE_EMPHASIS_CLOSE = /_(?![\p{L}\p{N}\p{M}_])/gu;
 const RE_STRONG_CLOSE = /__(?![\p{L}\p{N}\p{M}_])/gu;
 const RE_DOLLAR_BEFORE = /[A-Za-z0-9\\$]/;
-const RE_WWW_BEFORE = /[\w.@/-]/;
 const RE_CURRENCY = /^\$\d[\d.,]*\s+\p{L}/u;
 
 /**
@@ -234,8 +268,13 @@ export function* inlineMarks(source: string): Generator<RegExpExecArray> {
     } else if (char === "[") {
       const label = labelEnd(start + 1);
       if (!(label > start + 1 && source[label] === "]" && source[label + 1] === "(" && closesLink(label + 2))) pattern = null;
-    } else if (char === "w") {
-      if (RE_WWW_BEFORE.test(source[start - 1] ?? "")) pattern = null;
+    } else if (/[hfw]/i.test(char!)) {
+      const address = bareAddressAt(source, start);
+      if (address !== null) {
+        from = start + address[0].length;
+        yield address;
+      }
+      continue;
     } else if (char === "*") {
       if (source[start - 1] === "*") pattern = RE_STRONG;
     } else if (char === "_") {
@@ -276,17 +315,13 @@ export function parseInline(source: string, links = true, depth = 0): InlineNode
       const citation = links ? codexFileCitation(token) : null;
       nodes.push(citation === null ? { type: "text", value: token }
         : { type: "file", path: citation.path, children: [{ type: "text", value: citation.label }] });
-    } else if (token.startsWith("file:///")) {
-      token = trimUrl(token);
-      const path = fileUriPath(token);
-      nodes.push(links && path !== null ? { type: "file", path, children: [{ type: "text", value: token }] } : { type: "text", value: token });
     } else if (token.startsWith("<")) {
       const url = token.slice(1, -1);
       nodes.push(links ? { type: "link", href: url, children: [{ type: "text", value: url }] } : { type: "text", value: token });
-    } else if (/^(?:https?:|www\.)/i.test(token)) {
-      token = trimUrl(token);
-      const href = /^www\./i.test(token) ? `https://${token}` : token;
-      nodes.push(links ? { type: "link", href, children: [{ type: "text", value: token }] } : { type: "text", value: token });
+    } else if (/^(?:https?:|www\.|file:)/i.test(token)) {
+      const address = readBareAddress(match);
+      token = address.text;
+      nodes.push(links ? address.node : { type: "text", value: token });
     } else if (token.startsWith("`")) {
       nodes.push({ type: "code", value: token.slice(1, -1) });
     } else if (token.startsWith("\\(")) {
@@ -390,8 +425,7 @@ function breakImageAlt(alt: string, depth = 0): string {
     const index = match.index ?? 0;
     if (index > offset) out += breakLines(alt.slice(offset, index));
     if (token.startsWith("`") || token.startsWith("$") || token.startsWith("\\(")
-      || token.startsWith(":codex-file-citation{") || token.startsWith("file:///")
-      || token.startsWith("<") || /^(?:https?:|www\.)/i.test(token)) {
+      || token.startsWith(":codex-file-citation{") || token.startsWith("<") || /^(?:https?:|www\.|file:)/i.test(token)) {
       out += token;
     } else if (token.startsWith("[")) {
       const close = token.indexOf("]");
