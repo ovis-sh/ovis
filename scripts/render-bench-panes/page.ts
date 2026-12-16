@@ -115,13 +115,17 @@ async function stream(seconds: number, stride: number): Promise<StreamResult> {
   const drainMs = performance.now() - started - elapsed;
   running = false;
   const gaps = stamps.slice(1).map((at, i) => at - stamps[i]!).sort((a, b) => a - b);
+  const kinds = terms.map(({ host }) => host.getAttribute("data-renderer-kind"));
+  let rendererKind = kinds[0] ?? "unknown";
+  if (kinds.some((kind) => !kind)) rendererKind = "unknown";
+  else if (new Set(kinds).size > 1) rendererKind = "mixed";
   return {
     stride, writes, frames: gaps.length, drainMs,
     frameP95: gaps[Math.min(gaps.length - 1, Math.floor(0.95 * gaps.length))] ?? Number.NaN,
     slowFramePct: (100 * gaps.filter((gap) => gap > 20).length) / Math.max(1, gaps.length),
     writesPct: (100 * writes) / ((elapsed / TICK_MS) * terms.length / stride),
     framesPct: (100 * gaps.length) / (((elapsed + drainMs) / 1000) * 60),
-    rendererKind: terms[0]?.host.querySelector("[data-renderer-kind]")?.getAttribute("data-renderer-kind") ?? "dom",
+    rendererKind,
   };
 }
 
