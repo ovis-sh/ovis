@@ -110,8 +110,9 @@ export function useConversationReads({
           }
         }
         if (cancelled || generation !== olderGeneration.current) return;
-        readPending.end();
+        // a pending run ends only with a read that is whole: a newest page whose gap read is pending is still pending
         if (conversation.recovery === "waiting" && lastAnswer.current?.source === "copilot-transcript") {
+          readPending.end();
           setStale(true); setLoaded(true); setError(null); setErrorStatus(null); setFailures(0); setReadPresentation(undefined);
           return;
         }
@@ -184,6 +185,7 @@ export function useConversationReads({
             }
           }
           if (canAnnounceRef.current && conversation.source !== "scrollback") setReplyRead(true);
+          readPending.end();
           setStale(false); setError(null); setErrorStatus(null); setFailures(0); setReadPresentation(proved ? readKey : undefined);
           return;
         }
@@ -193,12 +195,13 @@ export function useConversationReads({
         if (held !== undefined && conversation.source !== "scrollback" && typeof conversation.cursor === "string" && conversation.cursor !== held) {
           const between = await turnsBetween(held, conversation.cursor, signal);
           if (cancelled || generation !== olderGeneration.current) return;
+          readPending.end();
           if (between === null) {
             dropOlder(); setState(EMPTY_STATE); setLoaded(false); forgetWaitingBaseline(waitingKey(machineId, paneId)); renderedState.current = null; lastAnswer.current = null;
             setPollKey((key) => key + 1); return;
           }
           else { moved = between; heldFrom.current = conversation.cursor; }
-        }
+        } else readPending.end();
         if (moved.length > 0) {
           olderCount.current += moved.length;
           setOlder((turns) => [...turns, ...moved]);
