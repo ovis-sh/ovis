@@ -363,9 +363,11 @@ function effectiveUsedPercent(window: UsageWindow, now: number): number {
 
 function usageSortMetric(usage: ShownUsage, glance: UsageGlance, now: number): { readonly primary: number; readonly secondary: number } | null {
   if (!isCurrent(usage)) return null;
-  const primaryWindow = glanceWindow(usage, glance);
-  if (primaryWindow === null) return null;
-  const primary = effectiveUsedPercent(primaryWindow, now);
+  const selected = usage.windows.find((window) => window.kind === glance && window.scope === null);
+  if (selected === undefined && usage.windows.length === 0) return null;
+  const primary = selected === undefined
+    ? Math.max(...usage.windows.map((window) => effectiveUsedPercent(window, now)))
+    : effectiveUsedPercent(selected, now);
   const secondary = usage.windows.reduce((max, window) => Math.max(max, effectiveUsedPercent(window, now)), primary);
   return { primary, secondary };
 }

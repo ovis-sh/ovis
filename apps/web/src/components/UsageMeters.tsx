@@ -308,7 +308,7 @@ export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a si
             </button>
           </header>
           {showGroups && (
-            <div className="usage-sort-bar grid grid-cols-3 gap-[2px] p-[2px] rounded-md border border-border bg-bg" role="radiogroup" aria-label={t("Sort accounts")}>
+            <div className="usage-sort-bar grid grid-cols-3 gap-[2px] p-[2px] rounded-md border border-border bg-bg" role="group" aria-label={t("Sort accounts")}>
               {([
                 { value: "manual", label: t("Saved order") },
                 { value: "remaining", label: t("Most left") },
@@ -319,8 +319,7 @@ export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a si
                   <button
                     key={option.value}
                     type="button"
-                    role="radio"
-                    aria-checked={active}
+                    aria-pressed={active}
                     className={`usage-sort-option px-1.5 py-1 border-0 rounded-sm font-ui text-2xs font-medium cursor-pointer truncate ${active ? "bg-elevated text-text-strong shadow-[inset_0_0_0_1px_var(--border-strong)]" : "bg-transparent text-text-dim hover:text-text"}`}
                     onClick={() => update({ usageSort: option.value })}
                   >

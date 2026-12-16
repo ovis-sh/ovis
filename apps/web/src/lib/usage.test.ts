@@ -597,5 +597,22 @@ describe("usage meters", () => {
     ]);
     expect(composerUsage(scattered, "codex", [], [], null, "remaining", "session", NOW)?.account).toBe("low@example.com");
     expect(composerUsage(scattered, "codex", [], [], null, "used", "session", NOW)?.account).toBe("high@example.com");
+
+    // When the selected glance window is absent, use the max effective% across live windows rather than an expired 100% window
+    const expiredTightest: ProviderUsage = {
+      id: "claude", key: "claude:expired-tightest", account: "a@example.com", plan: null,
+      windows: [
+        { kind: "week", scope: "Opus", used_percent: 100, resets_at: new Date(NOW - 60_000).toISOString(), starts_at: null },
+        { kind: "week", scope: null, used_percent: 80, resets_at: new Date(NOW + 3_600_000).toISOString(), starts_at: null },
+      ],
+      problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+    const calmerWeek: ProviderUsage = {
+      id: "claude", key: "claude:calmer", account: "b@example.com", plan: null,
+      windows: [{ kind: "week", scope: null, used_percent: 20, resets_at: new Date(NOW + 3_600_000).toISOString(), starts_at: null }],
+      problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+    const [fallbackSorted] = groupUsageByProvider([expiredTightest, calmerWeek], "remaining", "session", NOW);
+    expect(fallbackSorted!.accounts.map((account) => account.account)).toEqual(["b@example.com", "a@example.com"]);
   });
 });
