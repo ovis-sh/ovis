@@ -18,12 +18,13 @@ import { typingLeases } from "../terminal/typing-lease.ts";
 /** herdr requests that would type into a pane, or open a tab or an agent in one */
 const PANE_WRITES = ["pane.send_text", "pane.send_keys", "agent.prompt", "tab.create", "agent.start"];
 
-/** A stand-in with the agent's executable name and a real foreground process. */
+/** A stand-in with the agent's executable name and a real foreground process. It keeps what it is typed, byte for byte. */
 const AGENT = `
 const fs = require("node:fs");
 ${CLAUDE_RECORDER}
 if (process.argv[3] === "verified") recordClaudeSession();
 process.stdin.setRawMode(true);
+process.stdin.on("data", (bytes) => fs.appendFileSync(process.argv[2] + "-input", bytes));
 process.stdin.resume();
 process.stdout.write("\\u001b[?2004h", () => fs.writeFileSync(process.argv[2], String(process.pid)));
 `;
@@ -47,48 +48,90 @@ async function agentPane(client: NativeClient, dir: string, register: (id: strin
   return { workspace: created.workspace_id, paneId: created.pane_id };
 }
 
-for (const agent of ["claude", "pi"] as const) {
-  it(`binds SDK sends to the verified ${agent} selection, even across A to B to A`, async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ovis-target-"));
-    const token = crypto.randomUUID();
-    const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token, machines: false, tailscaleOwner: null });
-    let workspace: string | undefined;
-    let extension: ReturnType<typeof Bun.serve> | undefined;
-    try {
-      await app.statusReady;
-      const url = `http://127.0.0.1:${app.port}`;
-      const client = createNativeClient({ url, token });
-      const { paneId } = await agentPane(client, dir, id => { workspace = id; }, agent, agent === "claude");
-      const pid = Number(readFileSync(join(dir, "agent-started"), "utf8"));
-      const row = async () => (await client.sessions.list()).find(row => row.paneId === paneId);
-      const list = async () => (await row())?.target;
-      const record = join(dir, "sessions", `${pid}.json`);
-      const original = agent === "claude" ? readFileSync(record, "utf8") : "";
-      let selection = { generation: "first", leaf: "a" };
-      if (agent === "pi") {
-        expect(await list()).toBeNull();
+/**
+ * A stand-in agent on a host of its own. `verify` starts what the host confirms a Pi branch by (a Claude is recorded
+ * from its start), and `visit` moves the conversation: to another one, or back to the first, each visit a new selection.
+ */
+async function conversation(agent: "claude" | "pi") {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-target-"));
+  const token = crypto.randomUUID();
+  const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token, machines: false, tailscaleOwner: null });
+  let workspace: string | undefined;
+  let extension: ReturnType<typeof Bun.serve> | undefined;
+  const close = async () => {
+    await extension?.stop(true);
+    await closeTestWorkspaces([workspace]);
+    await app.stop();
+    rmSync(dir, { recursive: true, force: true });
+  };
+  try {
+    await app.statusReady;
+    const url = `http://127.0.0.1:${app.port}`;
+    const client = createNativeClient({ url, token });
+    const typed = join(dir, "agent-started-input");
+    writeFileSync(typed, "");
+    const { paneId } = await agentPane(client, dir, id => { workspace = id; }, agent, agent === "claude");
+    const pid = Number(readFileSync(join(dir, "agent-started"), "utf8"));
+    const record = join(dir, "sessions", `${pid}.json`);
+    const original = agent === "claude" ? readFileSync(record, "utf8") : "";
+    let selection = { generation: crypto.randomUUID(), leaf: "a" };
+    return {
+      client, url, token, paneId, close,
+      row: async () => (await client.sessions.list()).find(row => row.paneId === paneId),
+      verify() {
+        if (agent !== "pi") return;
         mkdirSync(join(dir, "sessions"), { recursive: true });
         const sessionFile = join(dir, "sessions", "session.jsonl");
         writeFileSync(sessionFile, JSON.stringify({ type: "session", version: 3, id: "session", cwd: dir }) + "\n");
         mkdirSync(join(dir, "herdr-web-ui-ask"), { mode: 0o700 });
         extension = Bun.serve({ unix: join(dir, "herdr-web-ui-ask", `${pid}.sock`),
           fetch: () => Response.json({ version: 1, flows: [], openCalls: [], pid, sessionFile, selection }) });
-      }
-      const listed = await row();
+      },
+      visit(leaf: "a" | "b") {
+        if (agent === "pi") selection = { generation: crypto.randomUUID(), leaf };
+        else writeFileSync(record, leaf === "a" ? original : JSON.stringify({ ...JSON.parse(original), sessionId: crypto.randomUUID() }));
+      },
+      /** What the stand-in was typed before `marker`, written now: a pane's input arrives in the order it was written. */
+      async typedBefore(marker: string): Promise<string> {
+        const arrived = deferred<void>();
+        const read = () => readFileSync(typed, "utf8");
+        const watcher = watch(typed, () => { if (read().includes(marker)) arrived.resolve(); });
+        try {
+          await herdr.herdrRpc("pane.send_text", { pane_id: paneId, text: marker });
+          if (!read().includes(marker)) await bounded(arrived.promise, 10_000, "the marker reached the stand-in");
+        } finally {
+          watcher.close();
+        }
+        const all = read();
+        return all.slice(0, all.indexOf(marker));
+      },
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+for (const agent of ["claude", "pi"] as const) {
+  it(`binds SDK sends to the verified ${agent} selection, even across A to B to A`, async () => {
+    const pane = await conversation(agent);
+    try {
+      const list = async () => (await pane.row())?.target;
+      if (agent === "pi") expect(await list()).toBeNull();
+      pane.verify();
+      const listed = await pane.row();
       const target = listed?.target;
       if (!target) throw new Error(`Missing verified ${agent} target`);
       // Resume and history read the roster's own row: the target is named beside it, never written into it.
-      const { snapshot } = await (await createHttpTransport({ url, token }).fetch("/api/session/passive")).json() as { snapshot: SessionSnapshot };
-      expect(listed.session ?? null).toEqual(snapshot.panes.find(pane => pane.pane_id === paneId)?.agent_session ?? null);
-      const live = client.sessions.get(paneId);
+      const { snapshot } = await (await createHttpTransport({ url: pane.url, token: pane.token }).fetch("/api/session/passive")).json() as { snapshot: SessionSnapshot };
+      expect(listed.session ?? null).toEqual(snapshot.panes.find(row => row.pane_id === pane.paneId)?.agent_session ?? null);
+      const live = pane.client.sessions.get(pane.paneId);
       herdr.herdrRpcCountingForTests(true);
-      if (agent === "claude") writeFileSync(record, JSON.stringify({ ...JSON.parse(original), sessionId: crypto.randomUUID() }));
-      selection = { generation: "second", leaf: "b" };
+      pane.visit("b");
       const other = await list();
       if (!other || other.binding === target.binding) throw new Error("Expected another selection");
       await expect(live.send("stale", { target })).rejects.toMatchObject({ code: "pending_target_changed" });
-      if (agent === "claude") writeFileSync(record, original);
-      selection = { generation: "third", leaf: "a" };
+      pane.visit("a");
       const fresh = await list();
       if (!fresh || fresh.binding === target.binding) throw new Error("Expected a new visit to A");
       await expect(live.send("stale again", { target })).rejects.toMatchObject({ code: "pending_target_changed" });
@@ -98,12 +141,43 @@ for (const agent of ["claude", "pi"] as const) {
       expect(herdr.herdrRpcCounts()["pane.send_keys"]).toBe(1);
     } finally {
       herdr.herdrRpcCountingForTests(false);
-      await extension?.stop(true);
-      await closeTestWorkspaces([workspace]);
-      await app.stop();
-      rmSync(dir, { recursive: true, force: true });
+      await pane.close();
     }
   }, 30_000);
+
+  for (const moment of ["before the paste", "between the paste and Enter"] as const) {
+    it(`withholds a targeted ${agent} send when the conversation switches ${moment}`, async () => {
+      const pane = await conversation(agent);
+      try {
+        pane.verify();
+        const target = (await pane.row())?.target;
+        if (!target) throw new Error(`Missing verified ${agent} target`);
+        const message = "switched-" + crypto.randomUUID();
+        // The switch happens inside the host's own paste call, so every check that ran before the write saw A.
+        const paste = herdr.paneSendText;
+        let switched = false;
+        const pastes = spyOn(herdr, "paneSendText").mockImplementation(async (...args) => {
+          const ours = args[0] === pane.paneId && !switched;
+          switched ||= ours;
+          if (ours && moment === "before the paste") pane.visit("b");
+          const sent = await paste(...args);
+          if (ours && moment === "between the paste and Enter") pane.visit("b");
+          return sent;
+        });
+        try {
+          await expect(pane.client.sessions.get(pane.paneId).send(message, { target, signal: AbortSignal.timeout(20_000) }))
+            .rejects.toMatchObject({ code: moment === "before the paste" ? "pending_target_changed" : agent === "pi" ? "pasted_not_sent" : "submit_partial" });
+        } finally {
+          pastes.mockRestore();
+        }
+        expect(switched).toBe(true);
+        // The stand-in's own input is the proof: herdr counts a request before the write's last check runs.
+        expect(await pane.typedBefore("end-" + crypto.randomUUID())).toBe(moment === "before the paste" ? "" : `\u001b[200~${message}\u001b[201~`);
+      } finally {
+        await pane.close();
+      }
+    }, 30_000);
+  }
 }
 
 it("native SDK sessions use the live pane and withhold a chat submit from a shell without starting FAP", async () => {
