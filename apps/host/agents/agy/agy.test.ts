@@ -769,6 +769,36 @@ it("keeps a history read Agy appends to during it, checking the prefix it had re
   } finally { rmSync(dir, { recursive: true, force: true }); forgetAgyState(); }
 });
 
+it("replays a byte-identical line as the rewind's replacement once the ledger's first line for it was retired (#6868)", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-identical-replacement-")));
+  try {
+    const transcript = join(dir, "brain", "session", ".system_generated", "logs", "transcript_full.jsonl");
+    const dbPath = agyDatabasePath(transcript);
+    mkdirSync(dirname(dbPath), { recursive: true });
+    mkdirSync(dirname(transcript), { recursive: true });
+    const db = new Database(dbPath);
+    const rows = [
+      `${JSON.stringify({ step_index: 0, type: "USER_INPUT", status: "DONE", content: "kept" })}\n`,
+      `${JSON.stringify({ step_index: 1, type: "GENERIC", status: "DONE", content: "same".repeat(1000) })}\n`,
+    ];
+    const indices = () => withAgyHistory(transcript, (projection) => projection.indices);
+    try {
+      db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3); INSERT INTO steps(idx) VALUES (0), (1);");
+      fs.writeFileSync(transcript, rows.join(""));
+      expect(await indices()).toEqual([0, 1]);
+      // an idle rewind drops the step from the database first; no ledger line replaces it yet
+      db.exec("DELETE FROM steps WHERE idx=1");
+      expect(await indices()).toEqual([0]);
+      db.exec("INSERT INTO steps(idx) VALUES (1)");
+      expect(await indices()).toEqual([0]);
+    } finally { db.close(); }
+    fs.appendFileSync(transcript, rows[1]!);
+    expect(await indices()).toEqual([0, 1]);
+    forgetAgyState();
+    expect(await indices()).toEqual([0, 1]);
+  } finally { rmSync(dir, { recursive: true, force: true }); forgetAgyState(); }
+});
+
 it("takes the copy again when Agy writes its database in place during it, a few times at most", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-catalog-rewrite-")));
   try {
