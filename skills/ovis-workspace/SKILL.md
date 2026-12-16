@@ -13,10 +13,10 @@ steps the person asked for. How Ovis keeps tabs and splits is in
 
 ## Rules
 
-- **Everything you did not open is the person's**, the pane you run in included. Never close, rename, resize,
-  move or type into a person's tab or pane, and never use one for your own work.
-- **Close only what you opened in this task**, by a `pane_id` your own call returned. Close a person's tab only
-  when the person names that tab and asks you to close it, in this conversation. Never close a workspace.
+- **Everything you did not open is the person's**, the pane you run in included. Never rename, resize, move or
+  type into a person's tab or pane, and never use one for your own work.
+- **Close only what you opened in this task**, by a `pane_id` your own call returned. The one exception is a
+  tab the person names and asks you to close, in this conversation (step 7). Never close a workspace.
 - **This PC only.** Read or change [another PC](#another-pc) only when the person names that PC and what to
   do there.
 - **Never guess a target.** Without exactly one match for your own pane, or when an ID differs between your
@@ -30,19 +30,23 @@ steps the person asked for. How Ovis keeps tabs and splits is in
 
 ## Steps
 
-1. **Reach Ovis.**
+1. **Check which computer answers, then reach Ovis.** Every call goes to `OVIS_URL`, or to
+   `http://127.0.0.1:7317` without one. Look at its host before the first call:
+
+   ```sh
+   url=${OVIS_URL:-http://127.0.0.1:7317}; host=${url#*://}; host=${host##*@}; printf 'host=%s\n' "${host%%/*}"
+   ```
+
+   A host other than `127.0.0.1`, `localhost` or `[::1]` is another computer, whose panes are not this PC's:
+   stop before any call and ask the person which PC they mean. Otherwise:
 
    ```sh
    ovis sdk call workspaces.list
    ```
 
-   `ovis` is `~/.local/bin/ovis` when it is not on `PATH`. The call goes to `OVIS_URL`, or to
-   `http://127.0.0.1:7317` without one, with the `OVIS_TOKEN` or `OVIS_DEVICE_TOKEN` of your environment when
-   the person set one.
-   - A list of workspaces: go on.
-   - `OVIS_URL` names another computer (not `127.0.0.1`, `localhost` or `[::1]`): that host's panes are not this
-     PC's. Stop and ask the person which PC they mean.
-   - Anything else: [When it fails](#when-it-fails).
+   `ovis` is `~/.local/bin/ovis` when it is not on `PATH`. It sends the `OVIS_TOKEN` or `OVIS_DEVICE_TOKEN` of
+   your environment when the person set one. A list of workspaces: go on. Anything else:
+   [When it fails](#when-it-fails).
 2. **Find your own pane.**
 
    ```sh
@@ -79,13 +83,16 @@ steps the person asked for. How Ovis keeps tabs and splits is in
    `pane.pane_id` is the new pane, in the same tab: it is yours too.
 6. **Check.** Run `ovis sdk call terminals.list` again. Every pane you opened is there with the `workspace_id`
    and `tab_id` you meant, and every row you saw in step 2 still has its `workspace_id` and `tab_id`.
-7. **Close what you opened**, only when the person asks you to clean up.
+7. **Close**, only when the person asks.
 
    ```sh
    ovis sdk call terminals.close --input '{"paneId":"PANE_ID"}'
    ```
 
-   Pass a `pane_id` from your own step 4 or 5, one call for each pane.
+   - To clean up your own work: one call for each `pane_id` from your own step 4 or 5.
+   - For a tab of the person's that they named and asked you to close: find it in step 3's list. Exactly one
+     tab must match what they said. A tab's own name is not in these lists, so when you cannot tell which tab
+     they mean, show them the tabs and ask. Then close that tab's panes, one call for each, and nothing else.
 8. **Report** (below).
 
 ## Another PC
