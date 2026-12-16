@@ -16,6 +16,10 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
       ["", "https://a.dev", "에서 봤어요"],
       ["", "https://a.dev/docs", "에서 봤어요"],
       ["", "https://a.dev/docs", "를 읽어요"],
+      ["(", "https://a.dev", ")에서 봤어요"],
+      ["[", "https://a.dev/wiki/Rust_(language)", "]에서."],
+      ["Visit ", "https://a.dev", "…"],
+      ["", "https://a.dev?x[a]=1", ""],
       ["[", "https://a.dev", "]"],
       ["{", "https://a.dev", "}"],
       ["", "HTTPS://A.DEV", ""],
@@ -51,6 +55,30 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
       ]);
     });
 
+    it.each([["*", "em"], ["**", "strong"], ["~~", "del"]])("keeps %s around an address before a particle", (mark, type) => {
+      expect(parse(`${mark}https://a.dev${mark}에서`)).toEqual([
+        { type: "paragraph", lines: [[
+          { type, children: [{ type: "link", href: "https://a.dev", children: [{ type: "text", value: "https://a.dev" }] }] },
+          { type: "text", value: "에서" },
+        ]] },
+      ]);
+    });
+
+    it.each(["docs", "the docs"])("keeps an adjacent link with the label %s", (label) => {
+      expect(parse(`https://a.dev[${label}](https://b.dev)`)).toEqual([
+        { type: "paragraph", lines: [[
+          { type: "link", href: "https://a.dev", children: [{ type: "text", value: "https://a.dev" }] },
+          { type: "link", href: "https://b.dev", children: [{ type: "text", value: label }] },
+        ]] },
+      ]);
+    });
+
+    it("keeps an adjacent image", () => {
+      expect(parse("https://a.dev![logo](logo.png)")).toMatchObject([
+        { type: "paragraph", lines: [[{ type: "link", href: "https://a.dev" }, { type: "image", src: "logo.png", alt: "logo" }]] },
+      ]);
+    });
+
     it("opens a local file in the viewer and leaves its trailing words outside", () => {
       expect(parse("file:///tmp/보고서.md에서 확인")).toEqual([
         { type: "paragraph", lines: [[
@@ -62,6 +90,8 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
 
     it.each<[string, (size: number) => string, number]>([
       ["repeated www.", (size) => "www.".repeat(size), 20_000],
+      ["empty schemes", (size) => "https:// ".repeat(size), 2_000],
+      ["open brackets", (size) => `https://a.dev/${"[".repeat(size)}`, 20_000],
       ["open parentheses", (size) => `https://a.dev/${"(".repeat(size)}`, 20_000],
       ["closing brackets", (size) => `https://a.dev/문서${"]}".repeat(size)}`, 20_000],
     ])("reads %s in linear time", (_, text, size) => {
