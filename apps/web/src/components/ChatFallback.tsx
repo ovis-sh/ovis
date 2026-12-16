@@ -89,13 +89,8 @@ function UnavailableReason({ agent, reason, onOpenTerminal }: { agent: string; r
   </p>;
 }
 
-function TerminalSnapshot({ text }: { text: string }) {
-  const t = useT();
-  const [copyFailed, setCopyFailed] = useState(false);
+function useTerminalSelection(text: string) {
   const section = useRef<HTMLElement>(null);
-  // a new read replaces the whole text and would drop a selection in it: while one touches the snapshot, the
-  // text on screen is pinned and the newer read waits; otherwise each read renders at once, so the chat's
-  // follow of its end measures the new height in the same commit
   const [pinned, setPinned] = useState<string | null>(null);
   const followOnRelease = useRef(false);
   useEffect(() => {
@@ -107,18 +102,24 @@ function TerminalSnapshot({ text }: { text: string }) {
         const view = node?.closest<HTMLElement>(".chat-view");
         followOnRelease.current = view != null && view.scrollHeight - view.scrollTop - view.clientHeight <= 2;
       }
-      setPinned((current) => held ? current ?? node?.querySelector("pre")?.textContent ?? null : null);
+      setPinned((current) => held ? current ?? text : null);
     };
     document.addEventListener("selectionchange", update);
     return () => document.removeEventListener("selectionchange", update);
-  }, []);
-  const shown = pinned ?? text;
+  }, [text]);
   useLayoutEffect(() => {
     if (pinned !== null || !followOnRelease.current) return;
     followOnRelease.current = false;
     const view = section.current?.closest<HTMLElement>(".chat-view");
     if (view) layoutScroll(view, () => { view.scrollTop = view.scrollHeight; });
   }, [pinned]);
+  return { section, shown: pinned ?? text };
+}
+
+function TerminalSnapshot({ text }: { text: string }) {
+  const t = useT();
+  const [copyFailed, setCopyFailed] = useState(false);
+  const { section, shown } = useTerminalSelection(text);
   return <section ref={section} className="chat-terminal-snapshot min-w-0 w-full text-text" aria-label={t("Terminal")} data-newer-read={shown !== text ? "" : undefined}>
     <div className="chat-terminal-snapshot-head flex flex-wrap items-center justify-between gap-[var(--space-2)] text-text-dim text-xs [&>span]:flex [&>span]:items-center [&>span]:gap-[var(--space-2)] [&_svg]:w-[var(--fs-sm)] [&_svg]:h-[var(--fs-sm)]"><span><SquareTerminal aria-hidden="true" />{t("Terminal")}</span>
       <CopyButton className={CHAT_META_BTN_CLS} text={shown} label={t("Copy as plain text")} onResult={(ok) => setCopyFailed(!ok)}><span>{t("Copy")}</span></CopyButton>
@@ -130,15 +131,16 @@ function TerminalSnapshot({ text }: { text: string }) {
 
 function CodexTerminalMessages({ text, onMessages }: { text: string; onMessages: (() => void) | undefined }) {
   const t = useT();
-  const messages = useMemo(() => codexTerminalMessages(text), [text]);
+  const { section, shown } = useTerminalSelection(text);
+  const messages = useMemo(() => codexTerminalMessages(shown), [shown]);
   useLayoutEffect(() => { onMessages?.(); }, [messages, onMessages]);
   if (!messages.length) return <p className="chat-inline-state">{t("No recent Codex messages are visible.")}</p>;
-  return messages.map((message, index) => {
+  return <section ref={section} className="contents">{messages.map((message, index) => {
     if (message.role === "terminal") return <TerminalSnapshot key={index} text={message.text} />;
     return message.role === "user"
       ? <article key={index} className={CHAT_TURN_USER_CLS}><div className={`${CHAT_BUBBLE_CLS} whitespace-pre-wrap`}>{message.text}</div></article>
       : <article key={index} className={`${CHAT_TURN_CLS} chat-turn-agent whitespace-pre-wrap wrap-anywhere text-text text-[length:var(--chat-fs-body)] leading-[var(--lh-prose)]`}>{message.text}</article>;
-  });
+  })}</section>;
 }
 
 function TerminalFallback({ paneId, visible, explained, codex, onMessages, onViewCodex }: {
