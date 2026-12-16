@@ -99,9 +99,9 @@ export function trimUrl(url: string, trailing = ".,:;!?'\"*_~"): string {
 }
 
 const RE_BARE_ADDRESS = /(https?:\/\/|www\.|file:\/\/\/)/iy;
-// Leave adjacent addresses, links and bold words to the next rule. Each label stops at
-// the next bracket so unclosed brackets take one scan. Keep query keys like x[a][b]=1.
-const RE_ADDRESS_END = /[\s<>"`\p{Cc}]|[，。](?=https?:\/\/|www\.|file:\/\/\/)|\[[^[\]\n]*\](?:\(|\[[^[\]\n]*\](?![=[]))|\*\*[^*\n]+\*\*(?=\s|$)/giu;
+// Leave adjacent addresses, links and emphasis to the next rule. A label stops at the
+// next bracket and emphasis at the next star, so unclosed marks take one scan.
+const RE_ADDRESS_END = /[\s<>"`\p{Cc}]|[，。](?=https?:\/\/|www\.|file:\/\/\/)|\[[^[\]\n]*\]\(|(\*{1,2})[^*\n]+\1(?=[.,:;!?…。，、！？：；]*(?:\s|$))/giu;
 const RE_WWW_BEFORE = /[\w.@/-]/;
 
 /** Streaming needs the whole match, including any trailing Markdown punctuation. */

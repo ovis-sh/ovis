@@ -15,7 +15,7 @@ import { PREVIEW_ELEMENT_LIMIT, previewElements } from "./textPreview.ts";
  * used (never markup on the page).
  */
 
-type Env = { unclosedMath: Record<string, number>; found: { src: string; close: number; lineBreak: number } | null };
+type Env = { references?: Record<string, unknown>; unclosedMath: Record<string, number>; found: { src: string; close: number; lineBreak: number } | null };
 
 const md = new MarkdownIt("default", { html: true, typographer: false });
 // Keep explicit addresses as written for linkNode. The library's encoding would change a file path.
@@ -152,7 +152,15 @@ function bareAddress(state: StateInline & { linkLevel?: number }, silent: boolea
       if (next[1].includes(":")) return false;
       continue;
     }
-    const address = readBareAddress(match, underscored);
+    let address = readBareAddress(match, underscored);
+    const references = (state.env as Env).references;
+    if (references) {
+      const label = /\[([^[\]\n]+)\](?:\[([^[\]\n]*)\])?$/.exec(address.text);
+      if (label && label.index > match[1]!.length && references[md.utils.normalizeReference(label[2] || label[1]!)]) {
+        match[0] = address.text.slice(0, label.index);
+        address = readBareAddress(match, underscored);
+      }
+    }
     state.pending += state.src.slice(state.pos, next.index);
     state.push("bare_address", "", 0).meta = address.node;
     state.pos = next.index + address.text.length;
