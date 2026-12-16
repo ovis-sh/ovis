@@ -73,7 +73,7 @@ export function SidebarPullRequests({
     .slice(0, MAX_INLINE_ITEMS);
 
   return (
-    <section className="sidebar-prs -mx-[var(--side-gutter)] mb-[var(--space-1)] flex-none border-b [border-bottom-width:var(--hairline)] border-[var(--divider)] px-[var(--side-gutter)] pb-[var(--space-1)]" aria-label={t("Pull requests")}>
+    <section className="sidebar-prs mt-[var(--space-2)] border-t [border-top-width:var(--hairline)] border-[var(--divider)] px-[var(--side-gutter)] pt-[var(--space-1)]" aria-label={t("Pull requests")}>
       <div className="flex items-center justify-between gap-1 min-h-[var(--side-row)]">
         <button
           type="button"
