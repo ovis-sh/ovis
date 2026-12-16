@@ -287,8 +287,18 @@ await withDemoBrowser({
     // a font face that loads late draws every row again: the counts are taken once every face is in
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await print(page, "", "FONTS-IN");
+    const replacements = await page.evaluateHandle((pane) => {
+      let added = 0;
+      const observer = new MutationObserver((edits) => {
+        for (const edit of edits) for (const node of edit.addedNodes) if (node.nodeType === Node.TEXT_NODE) added++;
+      });
+      observer.observe(document.querySelector(`${pane} .ghostty-text.is-mirror`)!, { childList: true, subtree: true });
+      return () => { observer.disconnect(); return added; };
+    }, PANE);
     const before = await page.evaluate(() => window.ovisRendererTest!.stats());
     await print(page, "", "ONE-LINE");
+    assert.equal(await replacements.evaluate((stop) => stop()), 0, "scrolling updates mirror text without replacing text nodes");
+    await replacements.dispose();
     const after = await page.evaluate(() => window.ovisRendererTest!.stats());
     const encoded = after.encoded - before.encoded, mirrored = after.mirrorWrites - before.mirrorWrites;
     assert.ok(encoded <= 3, `scroll by one line: ${encoded} rows encoded of ${rows}`);
