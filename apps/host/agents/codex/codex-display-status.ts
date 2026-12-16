@@ -21,9 +21,10 @@ const GOAL_STATE = [
   "Goal abandoned",
   /∞ Persistent(?: \((?:\d+h )?(?:\d+m )?\d+s\))?|∞ Sleeping/.source,
 ].join("|");
+const GOAL_WARNING = /⚠ (?:1 warning|(?:[2-9]|[1-9]\d+) warnings) · f2 to view/.source;
 const SHORTCUTS = new RegExp(
   /^← for agents(?: · (?:\? for shortcuts|esc to interrupt))?(?: · \^\/ for side)?/.source +
-  `(?:\\s+⚠ .*|\\s{2,}(?:${GOAL_STATE})(?: · ⚠ .*)?)?$`,
+  `(?:\\s+⚠ .*|\\s{2,}(?:${GOAL_STATE})(?: · ${GOAL_WARNING})?)?$`,
 );
 const TOKEN = /^ov#[0-9a-f]{20}$/;
 const POSSIBLE = /ov#|[0-9a-f]{8}-[0-9a-f]{4}-/i;
