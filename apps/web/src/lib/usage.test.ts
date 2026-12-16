@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { ProviderUsage, UsageWindow } from "../../../../packages/protocol/protocol.ts";
-import { agedReport, canSignInAgain, composerUsage, creditsText, formatPercent, formatResetIn, glanceWindow, goneBy, heldReport, isCurrent, isSignIn, meterPercent, meterText, moveInOrder, orderProviders, planForPane, providerForAgent, recordedBy, recordedNote, rememberReadings, sharedReport, statusWindows, tightestWindow, usageName, windowLabel, type DeviceTime, type HeldReport } from "./usage.ts";
+import { agedReport, canSignInAgain, composerUsage, creditsText, formatPercent, formatResetIn, glanceWindow, goneBy, groupUsageByProvider, heldReport, isCurrent, isSignIn, mergeDuplicateUsage, meterPercent, meterText, moveInOrder, orderProviders, planForPane, providerForAgent, recordedBy, recordedNote, rememberReadings, sharedReport, statusWindows, tightestWindow, usageName, visibleUsageAccounts, windowLabel, type DeviceTime, type HeldReport } from "./usage.ts";
 
 const NOW = Date.parse("2026-09-29T12:00:00Z");
 const window = (used_percent: number, kind: UsageWindow["kind"] = "week", scope: string | null = null): UsageWindow => ({ kind, scope, used_percent, resets_at: null, starts_at: null });
@@ -430,5 +430,189 @@ describe("usage meters", () => {
       if (original) Object.defineProperty(globalThis, "window", original);
       else Reflect.deleteProperty(globalThis, "window");
     }
+  });
+
+  it("merges local and hub rows sharing same_account into one display entry, prefers healthy fresher readings, and keeps distinct accounts separate", () => {
+    const localCodex: ProviderUsage = {
+      id: "codex", key: "codex:user-1__ws-1", account: "me@example.com", plan: "pro",
+      windows: [window(10, "week")], problem: null, checked_at: new Date(NOW - 10_000).toISOString(),
+      same_account: "tag-codex-1",
+    };
+    const hubCodex: ProviderUsage = {
+      id: "codex", key: "codex:cliproxy:codex-me.json", account: "me@example.com", plan: "pro",
+      windows: [window(15, "week")], problem: null, checked_at: new Date(NOW).toISOString(),
+      same_account: "tag-codex-1",
+    };
+    const otherHubCodex: ProviderUsage = {
+      id: "codex", key: "codex:cliproxy:codex-team.json", account: "me@example.com", plan: "team",
+      windows: [window(67, "week")], problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+    const claudeSameTagCollision: ProviderUsage = {
+      id: "claude", key: "claude:acct-1", account: "me@example.com", plan: "max",
+      windows: [window(30, "session")], problem: null, checked_at: new Date(NOW).toISOString(),
+      same_account: "tag-codex-1",
+    };
+
+    const merged = mergeDuplicateUsage([localCodex, otherHubCodex, hubCodex, claudeSameTagCollision]);
+    expect(merged).toHaveLength(3);
+    expect(merged[0]).toMatchObject({
+      id: "codex",
+      key: "codex:user-1__ws-1",
+      account: "me@example.com",
+      plan: "pro",
+      mergedSources: "local+hub",
+      windows: [window(15, "week")],
+    });
+    expect(merged[0]?.localExpiredFallback).toBeUndefined();
+    expect(merged[1]?.key).toBe("codex:cliproxy:codex-team.json");
+    expect(merged[1]?.mergedSources).toBeUndefined();
+    expect(merged[2]?.key).toBe("claude:acct-1");
+
+    // When local sign-in expired but Hub still has healthy numbers, fall back cleanly to Hub numbers with a local-expired note
+    const expiredLocal: ProviderUsage = { ...localCodex, problem: "expired", windows: [], checked_at: null };
+    const [fallback] = mergeDuplicateUsage([expiredLocal, hubCodex]);
+    expect(fallback).toMatchObject({
+      key: "codex:user-1__ws-1",
+      problem: null,
+      windows: [window(15, "week")],
+      mergedSources: "local+hub",
+      localExpiredFallback: true,
+    });
+    expect(isCurrent(fallback!)).toBe(true);
+    expect(composerUsage([expiredLocal, hubCodex], "codex", [], [])).toMatchObject({
+      problem: null,
+      windows: [window(15, "week")],
+      localExpiredFallback: true,
+    });
+
+    // When only one side remains visible (e.g. the other was hidden), do not mark it as merged
+    const [single] = mergeDuplicateUsage([hubCodex]);
+    expect(single?.key).toBe("codex:cliproxy:codex-me.json");
+    expect(single?.mergedSources).toBeUndefined();
+
+    // A current recorded local reading ranks ahead of a failed hub reading with retained numbers
+    const recordedLocal: ProviderUsage = {
+      id: "claude", key: "claude:acct-2", account: "me@example.com", plan: "max",
+      windows: [window(42, "session")], problem: "expired", checked_at: new Date(NOW - 120_000).toISOString(),
+      recorded: { by: "omp", stale: false, signed_in: true }, same_account: "tag-claude-2",
+    };
+    const expiredHubWithRetained: ProviderUsage = {
+      id: "claude", key: "claude:cliproxy:claude-me.json", account: "me@example.com", plan: "max",
+      windows: [window(10, "session")], problem: "expired", checked_at: new Date(NOW - 60_000).toISOString(),
+      same_account: "tag-claude-2",
+    };
+    const [recordedWin] = mergeDuplicateUsage([expiredHubWithRetained, recordedLocal]);
+    expect(recordedWin).toMatchObject({ windows: [window(42, "session")], recorded: { by: "omp", stale: false, signed_in: true } });
+    expect(isCurrent(recordedWin!)).toBe(true);
+
+    // Equal missing timestamps (-Infinity) still tie-break in favor of the local row so local renewal stays available
+    const neverReadHubFailed: ProviderUsage = {
+      id: "codex", key: "codex:cliproxy:codex-never.json", account: "me@example.com", plan: "pro",
+      windows: [], problem: "failed", checked_at: null, same_account: "tag-codex-1",
+    };
+    const neverReadLocalExpired: ProviderUsage = {
+      id: "codex", key: "codex:user-1__ws-1", account: "me@example.com", plan: "pro",
+      windows: [], problem: "expired", checked_at: null, same_account: "tag-codex-1",
+    };
+    const [tieBroken] = mergeDuplicateUsage([neverReadHubFailed, neverReadLocalExpired]);
+    expect(tieBroken?.problem).toBe("expired");
+    expect(canSignInAgain(tieBroken!)).toBe(true);
+
+    // A hub expiration winning over a non-expired local failure must not offer local renewal using the local key
+    const failedLocalNoNumbers: ProviderUsage = {
+      id: "codex", key: "codex:user-1__ws-1", account: "me@example.com", plan: "pro",
+      windows: [], problem: "failed", checked_at: null, same_account: "tag-codex-1",
+    };
+    const expiredHubNumbers: ProviderUsage = {
+      id: "codex", key: "codex:cliproxy:codex-me.json", account: "me@example.com", plan: "pro",
+      windows: [window(15, "week")], problem: "expired", checked_at: new Date(NOW).toISOString(),
+      same_account: "tag-codex-1",
+    };
+    const [hubExpiredWin] = mergeDuplicateUsage([failedLocalNoNumbers, expiredHubNumbers]);
+    expect(hubExpiredWin?.key).toBe("codex:user-1__ws-1");
+    expect(hubExpiredWin?.problem).toBe("expired");
+    expect(hubExpiredWin?.problemFromHub).toBe(true);
+    expect(canSignInAgain(hubExpiredWin!)).toBe(false);
+  });
+
+  it("groups scattered accounts by provider and sorts within each provider by remaining or used with problem rows last", () => {
+    const codexLocal: ProviderUsage = {
+      id: "codex", key: "codex:local", account: "local@example.com", plan: "pro",
+      windows: [window(40, "week")], problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+    const claudeFailed: ProviderUsage = {
+      id: "claude", key: "claude:cliproxy:failed.json", account: "failed@example.com", plan: null,
+      windows: [], problem: "failed", failure: "hub", checked_at: null,
+    };
+    const claudeBusy: ProviderUsage = {
+      id: "claude", key: "claude:cliproxy:busy.json", account: "busy@example.com", plan: null,
+      windows: [window(55, "session"), window(89, "week")], problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+    const claudeResetTieHighWeek: ProviderUsage = {
+      id: "claude", key: "claude:cliproxy:tie-high.json", account: "tie-high@example.com", plan: null,
+      windows: [{ kind: "session", scope: null, used_percent: 90, resets_at: new Date(NOW - 60_000).toISOString(), starts_at: null }, window(70, "week")],
+      problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+    const claudeTieLowWeek: ProviderUsage = {
+      id: "claude", key: "claude:cliproxy:tie-low.json", account: "tie-low@example.com", plan: null,
+      windows: [window(0, "session"), window(20, "week")], problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+    const codexHubLow: ProviderUsage = {
+      id: "codex", key: "codex:cliproxy:low.json", account: "low@example.com", plan: "pro",
+      windows: [window(5, "week")], problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+    const codexHubHigh: ProviderUsage = {
+      id: "codex", key: "codex:cliproxy:high.json", account: "high@example.com", plan: "pro",
+      windows: [window(80, "week")], problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+
+    const scattered = [codexLocal, claudeFailed, claudeBusy, claudeResetTieHighWeek, claudeTieLowWeek, codexHubLow, codexHubHigh];
+
+    // Manual keeps saved order inside each provider, while still grouping scattered Codex rows together
+    const manualGroups = groupUsageByProvider(scattered, "manual", "session", NOW);
+    expect(manualGroups.map((group) => [group.id, group.accounts.map((account) => account.account)])).toEqual([
+      ["codex", ["local@example.com", "low@example.com", "high@example.com"]],
+      ["claude", ["failed@example.com", "busy@example.com", "tie-high@example.com", "tie-low@example.com"]],
+    ]);
+
+    // Most left (remaining): lowest effective used% first (reset window counts as 0%), lower tightest week breaks ties, failed goes last
+    const remainingGroups = groupUsageByProvider(scattered, "remaining", "session", NOW);
+    expect(remainingGroups.map((group) => [group.id, group.accounts.map((account) => account.account)])).toEqual([
+      ["codex", ["low@example.com", "local@example.com", "high@example.com"]],
+      ["claude", ["tie-low@example.com", "tie-high@example.com", "busy@example.com", "failed@example.com"]],
+    ]);
+
+    // Most used: highest effective used% first, higher tightest week breaks ties, failed still goes last
+    const usedGroups = groupUsageByProvider(scattered, "used", "session", NOW);
+    expect(usedGroups.map((group) => [group.id, group.accounts.map((account) => account.account)])).toEqual([
+      ["codex", ["high@example.com", "local@example.com", "low@example.com"]],
+      ["claude", ["busy@example.com", "tie-high@example.com", "tie-low@example.com", "failed@example.com"]],
+    ]);
+
+    // Shared pipeline honors usageSort and updates composerUsage selection accordingly
+    const visible = visibleUsageAccounts(scattered, [], [], "remaining", "session", NOW);
+    expect(visible.accounts.map((account) => account.account)).toEqual([
+      "low@example.com", "local@example.com", "high@example.com",
+      "tie-low@example.com", "tie-high@example.com", "busy@example.com", "failed@example.com",
+    ]);
+    expect(composerUsage(scattered, "codex", [], [], null, "remaining", "session", NOW)?.account).toBe("low@example.com");
+    expect(composerUsage(scattered, "codex", [], [], null, "used", "session", NOW)?.account).toBe("high@example.com");
+
+    // When the selected glance window is absent, use the max effective% across live windows rather than an expired 100% window
+    const expiredTightest: ProviderUsage = {
+      id: "claude", key: "claude:expired-tightest", account: "a@example.com", plan: null,
+      windows: [
+        { kind: "week", scope: "Opus", used_percent: 100, resets_at: new Date(NOW - 60_000).toISOString(), starts_at: null },
+        { kind: "week", scope: null, used_percent: 80, resets_at: new Date(NOW + 3_600_000).toISOString(), starts_at: null },
+      ],
+      problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+    const calmerWeek: ProviderUsage = {
+      id: "claude", key: "claude:calmer", account: "b@example.com", plan: null,
+      windows: [{ kind: "week", scope: null, used_percent: 20, resets_at: new Date(NOW + 3_600_000).toISOString(), starts_at: null }],
+      problem: null, checked_at: new Date(NOW).toISOString(),
+    };
+    const [fallbackSorted] = groupUsageByProvider([expiredTightest, calmerWeek], "remaining", "session", NOW);
+    expect(fallbackSorted!.accounts.map((account) => account.account)).toEqual(["b@example.com", "a@example.com"]);
   });
 });

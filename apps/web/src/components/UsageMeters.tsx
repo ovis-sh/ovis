@@ -1,12 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { RefreshCw } from "lucide-react";
 
 import type { ProviderUsage, UsageCredits, UsageWindow } from "../../../../packages/protocol/protocol.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { useSettings } from "../lib/settings.ts";
-import type { UsageCount, UsageGlance } from "../lib/settings-model.ts";
+import type { UsageCount, UsageGlance, UsageSort } from "../lib/settings-model.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
-import { canSignInAgain, creditsText, formatPercent, formatResetAt, formatResetIn, glanceWindow, HIGH_PERCENT, meterPercent, meterText, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedNote, startedOver, usageName, useStatuslineSwitch, useUsage, windowLabel, type ShownUsage } from "../lib/usage.ts";
+import { canSignInAgain, creditsText, formatPercent, formatResetAt, formatResetIn, glanceWindow, HIGH_PERCENT, isHubAccount, meterPercent, meterText, PROVIDER_MARK, PROVIDER_NAME, recordedNote, startedOver, usageName, useStatuslineSwitch, useUsage, visibleUsageAccounts, windowLabel, type ShownUsage } from "../lib/usage.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { UiPopover, UiPopoverContent, UiPopoverTrigger } from "./ui/Popover.tsx";
 import { UsageSignInAgain } from "./UsageLocalLogin.tsx";
@@ -55,8 +55,11 @@ function isError(usage: ProviderUsage): boolean {
 }
 
 /** what is wrong with an account's numbers, said where they are shown: the popover and Settings → Usage */
-export function UsageProblemNote({ usage, offered = false }: { usage: ProviderUsage; offered?: boolean }) {
+export function UsageProblemNote({ usage, offered = false }: { usage: ShownUsage; offered?: boolean }) {
   const t = useT();
+  if (usage.localExpiredFallback) {
+    return <p className="usage-note text-text-dim m-0 text-sm">{t("This PC's sign-in expired. Showing limits from the hub.")}</p>;
+  }
   const problem = problemText(t, usage, offered);
   return problem && <p className={`usage-note${isError(usage) ? " is-problem text-status-blocked" : " text-text-dim"} m-0 text-sm`}>{problem}</p>;
 }
@@ -172,19 +175,23 @@ export function UsageWindowRows({ usage, now, count, compact = false }: { usage:
   );
 }
 
-function Provider({ usage, now, count, onLocalLogin, onFollow, watching }: { usage: ProviderUsage; now: number; count: UsageCount; onLocalLogin: ((paneId: string) => void) | undefined; onFollow: (request: Extract<UsageLoginRequest, { provider: "claude" | "codex" }>) => void; watching: boolean }) {
+function Provider({ usage, now, count, onLocalLogin, onFollow, watching }: { usage: ShownUsage; now: number; count: UsageCount; onLocalLogin: ((paneId: string) => void) | undefined; onFollow: (request: Extract<UsageLoginRequest, { provider: "claude" | "codex" }>) => void; watching: boolean }) {
   const t = useT();
   const statusline = useStatuslineSwitch(false);
   const name = PROVIDER_NAME[usage.id];
   const offered = onLocalLogin !== undefined && canSignInAgain(usage);
   const problem = problemText(t, usage, offered);
   const recorded = recordedNote(usage, now);
+  const sourceLabel = usage.mergedSources === "local+hub"
+    ? `${t("This PC")} · ${t("Hub")}`
+    : isHubAccount(usage) ? t("Hub") : null;
   return (
     <section className={`usage-provider${usage.recorded?.stale ? " is-stale" : ""} flex flex-col gap-2 pt-2 border-t border-border`} aria-label={usageName(usage)}>
       <header className="usage-provider-head flex items-center gap-2 min-w-0">
         <AgentMark agent={PROVIDER_MARK[usage.id]} size={16} />
         <span className="usage-provider-name text-text-strong text-sm font-semibold">{name}</span>
         {usage.plan && <span className="usage-plan inline-flex items-center h-[var(--chip-h)] px-2 border border-border rounded-pill text-text-dim font-mono text-2xs capitalize">{usage.plan}</span>}
+        {sourceLabel && <span className="usage-source inline-flex items-center h-[var(--chip-h)] px-2 border border-border rounded-pill text-text-dim font-mono text-2xs whitespace-nowrap">{sourceLabel}</span>}
         {usage.account && <span className="usage-account flex-auto min-w-0 overflow-hidden text-text-dim text-2xs text-right text-ellipsis whitespace-nowrap" title={usage.account}>{usage.account}</span>}
       </header>
       {recorded && <p className="usage-note usage-recorded m-0 text-text-dim text-xs [&>span]:block">{recorded.map((line) => <span key={line}>{line}</span>)}</p>}
@@ -206,14 +213,17 @@ function Provider({ usage, now, count, onLocalLogin, onFollow, watching }: { usa
 /** `watching`: a watching device is not offered what it cannot turn on or sign in to */
 export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a sign-in tab; a watching device has none */ readonly onLocalLogin?: ((paneId: string) => void) | undefined; readonly watching?: boolean | undefined }) {
   const t = useT();
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const { report, loading, refresh } = useUsage(settings.showUsage);
   const [open, setOpen] = useState(false);
-  const shown = report ? orderProviders(report.providers, settings.usageOrder).filter((usage) => !settings.usageHidden.includes(usage.key)) : [];
-  const drawn = settings.showUsage && shown.length > 0;
-  usePhoneSheetBack(() => setOpen(false), open && drawn);
   const [following, setFollowing] = useState<Extract<UsageLoginRequest, { provider: "claude" | "codex" }> | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const { groups, accounts: shown } = report
+    ? visibleUsageAccounts(report.providers, settings.usageOrder, settings.usageHidden, settings.usageSort, settings.usageGlance, now)
+    : { groups: [], accounts: [] };
+  const showGroups = groups.some((group) => group.accounts.length > 1);
+  const drawn = settings.showUsage && shown.length > 0;
+  usePhoneSheetBack(() => setOpen(false), open && drawn);
   const rootRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLButtonElement>(null);
   const [room, setRoom] = useState<{ all: number; folding: number } | null>(null);
@@ -297,8 +307,40 @@ export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a si
               <RefreshCw aria-hidden="true" className={loading ? "is-spinning animate-[boot-spin_0.8s_steps(8)_infinite] motion-reduce:animate-none" : undefined} />
             </button>
           </header>
-          {shown.map((usage) => <Provider key={usage.key} usage={usage} now={now} count={count} watching={watching} onLocalLogin={onLocalLogin && ((paneId) => { setOpen(false); onLocalLogin(paneId); })}
-            onFollow={(request) => { setOpen(false); setFollowing(request); }} />)}
+          {showGroups && (
+            <div className="usage-sort-bar grid grid-cols-3 gap-[2px] p-[2px] rounded-md border border-border bg-bg" role="group" aria-label={t("Sort accounts")}>
+              {([
+                { value: "manual", label: t("Saved order") },
+                { value: "remaining", label: t("Most left") },
+                { value: "used", label: t("Most used") },
+              ] as const satisfies readonly { readonly value: UsageSort; readonly label: string }[]).map((option) => {
+                const active = settings.usageSort === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    className={`usage-sort-option px-1.5 py-1 border-0 rounded-sm font-ui text-2xs font-medium cursor-pointer truncate ${active ? "bg-elevated text-text-strong shadow-[inset_0_0_0_1px_var(--border-strong)]" : "bg-transparent text-text-dim hover:text-text"}`}
+                    onClick={() => update({ usageSort: option.value })}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {groups.map((group) => (
+            <Fragment key={group.id}>
+              {showGroups && (
+                <div className="usage-group-head flex items-center justify-between pt-1 text-text-dim text-2xs font-semibold tracking-[var(--tracking-caps)] uppercase">
+                  <span>{PROVIDER_NAME[group.id]}</span>
+                  <span className="font-mono font-normal tabular-nums">{group.accounts.length}</span>
+                </div>
+              )}
+              {group.accounts.map((usage) => <Provider key={usage.key} usage={usage} now={now} count={count} watching={watching} onLocalLogin={onLocalLogin && ((paneId) => { setOpen(false); onLocalLogin(paneId); })}
+                onFollow={(request) => { setOpen(false); setFollowing(request); }} />)}
+            </Fragment>
+          ))}
         </UiPopoverContent>
       </UiPopover>
       {following && onLocalLogin && <UsageSignInDialog request={following} onOpenTerminal={(paneId) => { setFollowing(null); onLocalLogin(paneId); }}

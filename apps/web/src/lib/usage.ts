@@ -3,7 +3,7 @@ import type { ProviderUsage, StatuslineState, UsageCredits, UsageProviderId, Usa
 import { isSharedUsageKey, RECORDED_STALE_AFTER_MS } from "../../../../packages/protocol/usage.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { fetchStatusline, fetchUsage, setStatusline } from "./api.ts";
-import type { UsageCount, UsageGlance } from "./settings-model.ts";
+import type { UsageCount, UsageGlance, UsageSort } from "./settings-model.ts";
 import { currentLocale, t } from "./i18n.ts";
 import { lastSeen } from "./lastSeen.ts";
 import { usePageVisible } from "./visibility.ts";
@@ -48,9 +48,19 @@ export function planForPane(agent: string | null | undefined, provider: string |
   return providerForAgent(agent) ?? (provider && Object.hasOwn(PLAN_PROVIDER, provider) ? PLAN_PROVIDER[provider]! : null);
 }
 
-export function composerUsage(providers: readonly ProviderUsage[], agent: string | null, order: readonly string[], hidden: readonly string[], provider?: string | null): ProviderUsage | undefined {
+export function composerUsage(
+  providers: readonly ProviderUsage[],
+  agent: string | null,
+  order: readonly string[],
+  hidden: readonly string[],
+  provider?: string | null,
+  sort: UsageSort = "manual",
+  glance: UsageGlance = "session",
+  now: number = Date.now(),
+): ShownUsage | undefined {
   const providerId = planForPane(agent, provider);
-  return orderProviders(providers, order).find((usage) => usage.id === providerId && !hidden.includes(usage.key));
+  if (providerId === null) return undefined;
+  return visibleUsageAccounts(providers, order, hidden, sort, glance, now).accounts.find((usage) => usage.id === providerId);
 }
 
 export function statusWindows(usage: ProviderUsage): UsageWindow[] {
@@ -161,7 +171,8 @@ export function isCurrent(usage: ShownUsage): boolean {
  * sign-in apart from the one read here (Cursor's app, Copilot's editor), and a hub's account signs
  * in in the hub.
  */
-export function canSignInAgain(usage: ProviderUsage): boolean {
+export function canSignInAgain(usage: ShownUsage): boolean {
+  if (usage.problemFromHub) return false;
   return usage.problem === "expired" && (usage.id === "claude" || usage.id === "codex") && !isHubAccount(usage);
 }
 
@@ -251,7 +262,166 @@ export function moveInOrder(shown: readonly string[], saved: readonly string[], 
 export type ShownUsage = ProviderUsage & {
   readonly readOn?: { readonly pc: string; readonly at: number };
   readonly checkedAtOnDevice?: number;
+  /** Set when both a local sign-in and a hub row for the same account were merged into one display entry. */
+  readonly mergedSources?: "local+hub";
+  /** True when this PC's own sign-in expired while the merged hub row still supplied current limits. */
+  readonly localExpiredFallback?: true;
+  /** True when a merged row carries a hub credential's problem while its stable key is the local sign-in's. */
+  readonly problemFromHub?: true;
 };
+
+function usageHealthTier(usage: ShownUsage): number {
+  const numbers = hasNumbers(usage);
+  if (usage.problem === null && numbers) return 4;
+  if (isCurrent(usage) && numbers) return 3;
+  if (usage.problem === null) return 2;
+  return numbers ? 1 : 0;
+}
+
+function usageCheckedAtMs(usage: ShownUsage): number {
+  if (usage.checkedAtOnDevice !== undefined && Number.isFinite(usage.checkedAtOnDevice)) return usage.checkedAtOnDevice;
+  if (usage.checked_at === null) return -Infinity;
+  const parsed = Date.parse(usage.checked_at);
+  return Number.isFinite(parsed) ? parsed : -Infinity;
+}
+
+function isBetterReading(candidate: ShownUsage, current: ShownUsage): boolean {
+  const tierDiff = usageHealthTier(candidate) - usageHealthTier(current);
+  if (tierDiff !== 0) return tierDiff > 0;
+  const candidateAt = usageCheckedAtMs(candidate);
+  const currentAt = usageCheckedAtMs(current);
+  if (candidateAt !== currentAt) return candidateAt > currentAt;
+  // On ties (including equal missing timestamps), prefer this PC's own reading over a hub reading.
+  return !isHubAccount(candidate) && isHubAccount(current);
+}
+
+/**
+ * Collapses visible usage entries that share a host-verified `same_account` tag (for example, a
+ * local CLI sign-in and a connected hub credential for the same Codex workspace or Claude email)
+ * into one display entry while preserving order and picking the healthiest, freshest reading.
+ * Settings → Agents intentionally keeps the unmerged list so each source can be managed on its own.
+ */
+export function mergeDuplicateUsage(providers: readonly ShownUsage[]): ShownUsage[] {
+  const groups = new Map<string, ShownUsage[]>();
+  const slots: Array<ShownUsage | { readonly groupKey: string }> = [];
+  for (const usage of providers) {
+    if (!usage.same_account) {
+      slots.push(usage);
+      continue;
+    }
+    const groupKey = `${usage.id}:${usage.same_account}`;
+    const existing = groups.get(groupKey);
+    if (existing) {
+      existing.push(usage);
+    } else {
+      groups.set(groupKey, [usage]);
+      slots.push({ groupKey });
+    }
+  }
+  return slots.map((slot): ShownUsage => {
+    if (!("groupKey" in slot)) return slot;
+    const entries = groups.get(slot.groupKey)!;
+    if (entries.length === 1) return entries[0]!;
+    const localEntries = entries.filter((entry) => !isHubAccount(entry));
+    const hubEntries = entries.filter((entry) => isHubAccount(entry));
+    const hasBoth = localEntries.length > 0 && hubEntries.length > 0;
+    let winner = entries[0]!;
+    for (let i = 1; i < entries.length; i++) {
+      const candidate = entries[i]!;
+      if (isBetterReading(candidate, winner)) winner = candidate;
+    }
+    const stableKey = localEntries[0]?.key ?? entries[0]!.key;
+    const localExpired = localEntries.some((entry) => entry.problem === "expired");
+    const localExpiredFallback = hasBoth && localExpired && isHubAccount(winner) && winner.problem === null && hasNumbers(winner);
+    const problemFromHub = hasBoth && isHubAccount(winner) && winner.problem !== null && !localExpired;
+    const plan = winner.plan ?? entries.find((entry) => entry.plan !== null)?.plan ?? null;
+    const account = winner.account ?? entries.find((entry) => entry.account !== null)?.account ?? null;
+    const resets = winner.resets ?? entries.find((entry) => entry.resets !== undefined)?.resets;
+    const credits = winner.credits ?? entries.find((entry) => entry.credits !== undefined)?.credits;
+    return {
+      ...winner,
+      key: stableKey,
+      plan,
+      account,
+      ...(resets !== undefined ? { resets } : {}),
+      ...(credits !== undefined ? { credits } : {}),
+      ...(hasBoth ? { mergedSources: "local+hub" as const } : {}),
+      ...(localExpiredFallback ? { localExpiredFallback: true as const } : {}),
+      ...(problemFromHub ? { problemFromHub: true as const } : {}),
+    };
+  });
+}
+
+export interface UsageProviderGroup {
+  readonly id: UsageProviderId;
+  readonly accounts: readonly ShownUsage[];
+}
+
+function effectiveUsedPercent(window: UsageWindow, now: number): number {
+  return startedOver(window, now) ? 0 : window.used_percent;
+}
+
+function usageSortMetric(usage: ShownUsage, glance: UsageGlance, now: number): { readonly primary: number; readonly secondary: number } | null {
+  if (!isCurrent(usage)) return null;
+  const selected = usage.windows.find((window) => window.kind === glance && window.scope === null);
+  if (selected === undefined && usage.windows.length === 0) return null;
+  const primary = selected === undefined
+    ? Math.max(...usage.windows.map((window) => effectiveUsedPercent(window, now)))
+    : effectiveUsedPercent(selected, now);
+  const secondary = usage.windows.reduce((max, window) => Math.max(max, effectiveUsedPercent(window, now)), primary);
+  return { primary, secondary };
+}
+
+/**
+ * Groups accounts by provider (preserving provider order by first appearance) and sorts each
+ * provider's accounts according to `sort`. Under `remaining` or `used`, accounts with current
+ * limits sort ahead of unreadable or expired accounts, using the chosen `glance` window first
+ * and the tightest window as tie-breaker.
+ */
+export function groupUsageByProvider(
+  providers: readonly ShownUsage[],
+  sort: UsageSort,
+  glance: UsageGlance,
+  now: number,
+): UsageProviderGroup[] {
+  const groups = new Map<UsageProviderId, ShownUsage[]>();
+  for (const usage of providers) {
+    const existing = groups.get(usage.id);
+    if (existing) existing.push(usage);
+    else groups.set(usage.id, [usage]);
+  }
+  return [...groups.entries()].map(([id, list]): UsageProviderGroup => {
+    if (sort === "manual" || list.length < 2) return { id, accounts: list };
+    const decorated = list.map((usage, index) => ({ usage, index, metric: usageSortMetric(usage, glance, now) }));
+    decorated.sort((a, b) => {
+      if (a.metric !== null && b.metric === null) return -1;
+      if (a.metric === null && b.metric !== null) return 1;
+      if (a.metric !== null && b.metric !== null) {
+        const primaryDiff = sort === "remaining" ? a.metric.primary - b.metric.primary : b.metric.primary - a.metric.primary;
+        if (primaryDiff !== 0) return primaryDiff;
+        const secondaryDiff = sort === "remaining" ? a.metric.secondary - b.metric.secondary : b.metric.secondary - a.metric.secondary;
+        if (secondaryDiff !== 0) return secondaryDiff;
+      }
+      return a.index - b.index;
+    });
+    return { id, accounts: decorated.map((entry) => entry.usage) };
+  });
+}
+
+/** Shared display pipeline for the usage popover, chip strip, and Settings → Usage. */
+export function visibleUsageAccounts(
+  providers: readonly ShownUsage[],
+  order: readonly string[],
+  hidden: readonly string[],
+  sort: UsageSort,
+  glance: UsageGlance,
+  now: number,
+): { readonly groups: readonly UsageProviderGroup[]; readonly accounts: readonly ShownUsage[] } {
+  const ordered = orderProviders(providers, order).filter((usage) => !hidden.includes(usage.key));
+  const merged = mergeDuplicateUsage(ordered);
+  const groups = groupUsageByProvider(merged, sort, glance, now);
+  return { groups, accounts: groups.flatMap((group) => group.accounts) };
+}
 
 /** The PC this page is, as its health names it: its relay ID and name. Null until known, or where the PC has no relay ID. */
 export interface UsagePc { readonly id: string; readonly name: string }

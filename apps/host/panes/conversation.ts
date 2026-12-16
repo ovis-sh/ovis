@@ -40,7 +40,7 @@ import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-s
 import { herdrSocketPath, paneProcessInfo, paneRead, paneScrollInfo, sessionSnapshot, snapshotProcessInfo } from "../herdr/client.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import type { PaneScrollInfo } from "../../../packages/protocol/runtime-api.ts";
-import { servedStatus } from "../approvals/codex.ts";
+import { servedConnection, servedStatus } from "../approvals/codex.ts";
 import type { ServedThreadSettings } from "../approvals/codex-status.ts";
 import { codexFreshSession, codexHistorySegments, defaultCodexHome, readRange, rolloutThread } from "../agents/codex/codex.ts";
 import { codexDisplayPage } from "./codex-history-view.ts";
@@ -72,7 +72,7 @@ import { agyInterruptedAtRest, readsStartScreen, startScreenMetadata } from "../
 import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { codexOutputText } from "../agents/codex/codex-transcript-parser.ts";
-import { writtenSessions, copilotBindings, remember, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
+import { writtenSessions, copilotBindings, remember, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberClaudePreviewTarget, rememberCodexPreviewTarget, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
 import { withKnownClaudePane } from "../agents/claude/transcript-claude.ts";
 import { copilotHistoryIdentity, RevisionUnchecked, authorizedFile, pageFile, readSettled, transcriptStream, readStream, windowStart, readAuthorized } from "./transcript-stream.ts";
 import { copilotTranscriptPath, type ResolvedTranscript, type NativeTranscript, resolveTranscript, paneTranscript } from "./transcript-paths.ts";
@@ -273,6 +273,12 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     if (!(error instanceof ConversationUnavailable)) throw error;
     if (pane === undefined) { launchedAgents.forget(paneId); throw error; }
     if (pane.agent === "codex" && error.message === "no_session_path") {
+      const empty = servedConnection(paneId)?.unwrittenSelection();
+      if (empty && pane.agent_session?.selection === empty.selection && pane.agent_session.value === empty.threadId
+        && pane.agent_status !== "working" && pane.agent_status !== "blocked") {
+        if (page.before !== undefined || page.since !== undefined || page.from !== undefined) throw new HistoryChanged();
+        return notBegun("codex-transcript", `unwritten:codex:${empty.threadId}`, { model: null, reasoning_effort: null });
+      }
       const display = await codexDisplayPage(pane, page, codexHome, socket).catch((cause: unknown) => {
         if (cause instanceof HistoryChanged || cause instanceof ConversationReadPending) throw cause;
         return null;
@@ -535,7 +541,10 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   if (identity !== null) { writtenSessions.add(`${resolved.source}\0${identity}`); rememberPaneSession(paneId, `${resolved.source}\0${identity}`); }
   // a Claude Ovis started tells its permission mode with each hook, also between the prompts its transcript records it
   // with: only for the session this transcript is (another one, resumed or cleared to, has its own)
-  if (resolved.source === "claude-transcript" && identity !== null) answer = withToldMode(answer, toldMode(paneId), identity);
+  if (resolved.source === "claude-transcript" && identity !== null) {
+    rememberClaudePreviewTarget(paneId, identity, resolved.path, answer);
+    answer = withToldMode(answer, toldMode(paneId), identity);
+  }
   if (resolved.source === "claude-transcript" && identity !== null && answer.metadata.context) {
     const window = readStatuslineContext(userHome(), identity, answer.metadata.model, resolved.path);
     if (window !== null) return {
@@ -546,6 +555,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   }
   if (resolved.source === "codex-transcript") {
     const served = servedStatus(paneId);
+    if (pane && !served && resolved.codexHome) rememberCodexPreviewTarget(paneId, pane.terminal_id, socket, resolved.codexHome, resolved.path, answer);
     if (served !== null && rolloutThread(resolved.path) === served.threadId.toLowerCase()) {
       answer = withServedCodex(answer, served.settings, served.model);
     }

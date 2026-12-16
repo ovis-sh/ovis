@@ -42,6 +42,25 @@ function questionTitles(args: RecordValue): string[] {
     : [];
 }
 
+function commandSummary(command: unknown): string {
+  const raw = typeof command === "string"
+    ? command
+    : Array.isArray(command)
+      ? command.length >= 3 && /(?:^|\/)(?:ba|z|da|a)?sh$/.test(string(command[0])) && /^-[a-z]*c$/i.test(string(command[1]))
+        ? string(command[2])
+        : command.map(string).filter(Boolean).join(" ")
+      : "";
+  return raw.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+}
+
+function execScriptSummary(raw: string): string {
+  const match = /\bexec_command\s*\(\s*\{\s*cmd\s*:\s*(?:"((?:[^"\\]|\\.)+)"|'((?:[^'\\]|\\.)+)'|`((?:[^`\\$]|\$(?!\{)|\\.)+)`)/.exec(raw);
+  const extracted = match?.[1] ?? match?.[2] ?? match?.[3];
+  if (!extracted) return "";
+  const text = extracted.replace(/\\(["'`\\ntr])/g, (_, ch: string) => ch === "n" ? "\n" : ch === "t" ? "\t" : ch === "r" ? "" : ch);
+  return text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+}
+
 export function codexOutputText(value: unknown): string {
   return contentText(value);
 }
@@ -181,6 +200,12 @@ interface CodexParseState {
   startedAt?: string | undefined;
   skillEvents?: Set<string>;
   activeTurnId?: string | undefined;
+  previewTurn?: string | undefined;
+}
+
+const openRootTurnIds = new WeakMap<ConversationTurn, string>();
+export function codexPreviewTurn(last: ConversationTurn | undefined): string | undefined {
+  return last && openRootTurnIds.get(last);
 }
 
 export function createCodexTranscriptParser(state: CodexParseState = { turns: [], tools: new Map(), messages: [] }): TranscriptParser {
@@ -223,6 +248,13 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
       if (entry.type === "event_msg") {
         if (payload.type === "item_completed" && (!state.activeTurnId || !payload.turn_id || payload.turn_id === state.activeTurnId)) {
           const item = record(payload.item);
+          if (item.type === "CommandExecution") {
+            const cmd = commandSummary(item.command);
+            if (cmd) {
+              const pending = [...tools.values()].filter((tool) => tool.name === "exec" && tool.summary === tool.name);
+              if (pending.length === 1) pending[0]!.summary = cmd.slice(0, 120);
+            }
+          }
           const id = string(item.id);
           const skills = codexReadSkills(item);
           if (id && skills.length > 0 && !state.skillEvents?.has(id)) {
@@ -239,6 +271,11 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         if (payload.type === "task_started") {
           state.startedAt = string(payload.started_at) || ts;
           state.activeTurnId = string(payload.turn_id) || undefined;
+          state.previewTurn = state.activeTurnId && UUID.test(state.activeTurnId)
+            && (!payload.root_turn_id || payload.root_turn_id === state.activeTurnId) ? state.activeTurnId : undefined;
+        }
+        if (payload.type === "task_complete" || payload.type === "turn_complete" || payload.type === "turn_aborted") {
+          state.previewTurn = undefined;
         }
         // a turn that failed (a usage limit, a refused request) records why on its end, and nothing else: no answer
         // of the turn read as running only, as its items are (a sub-agent's turn ends in its own record)
@@ -305,7 +342,8 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         const summary = patch !== null && patchFiles(patch).length > 0 ? patchFiles(patch).join(", ")
           : /^request_user_input/.test(name) && questionTitles(args).length > 0
           ? questionTitles(args).join(" · ")
-          : [args.cmd, args.command, args.file_path, args.path, args.pattern, args.description, args.url].find((v) => typeof v === "string");
+          : [args.cmd, args.command, args.file_path, args.path, args.pattern, args.description, args.url].find((v) => typeof v === "string")
+          ?? (name === "exec" && typeof raw === "string" ? execScriptSummary(raw) || undefined : undefined);
         const part: Extract<ConversationPart, { kind: "tool" }> = {
           kind: "tool", name, summary: (string(summary) || name).slice(0, 120),
           input: Object.keys(args).length ? JSON.stringify(args, null, 2) : string(raw), output: "",
@@ -341,7 +379,10 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         preview.write(tail);
         return preview.snapshot();
       }
-      return structuredClone(turns.filter((turn) => turn.parts.length > 0));
+      const result = structuredClone(turns.filter((turn) => turn.parts.length > 0));
+      const last = result.at(-1);
+      if (last && state.previewTurn) openRootTurnIds.set(last, state.previewTurn);
+      return result;
     },
   };
 }

@@ -164,6 +164,8 @@ const BASE: Record<string, string> = {
   "Next tab": "다음 탭",
   "Previous workspace": "이전 워크스페이스",
   "Next workspace": "다음 워크스페이스",
+  "Previous agent": "이전 에이전트",
+  "Next agent": "다음 에이전트",
 
   "Working": "작업 중",
   "Background": "백그라운드",
@@ -757,6 +759,12 @@ const BASE: Record<string, string> = {
   "Next notice": "다음 알림",
   "Show all": "모두 보기",
   "Collapse": "접기",
+  "Sort accounts": "계정 정렬",
+  "Saved order": "기본 순서",
+  "Most left": "여유 순",
+  "Most used": "사용량 순",
+  "Draft": "초안",
+  "Pull requests": "풀 리퀘스트",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {
