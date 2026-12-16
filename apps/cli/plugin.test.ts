@@ -1608,6 +1608,55 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
     } finally { await server.stop(true); }
   });
 
+  it.each(["withdrawn", "replaced", "moved"])("stops MCP requests when the desktop listener is %s", async (change) => {
+    const record = join(scratch, "desktop.json");
+    const seen: string[] = [];
+    const server = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch(request) {
+      seen.push(new URL(request.url).pathname);
+      if (seen.length === 1) {
+        withdraw();
+        if (change === "replaced") withdraw = listen(child.pid);
+        if (change === "moved") withdraw = listen(process.pid, quietPort());
+      }
+      return Response.json(EMPTY_SNAPSHOT);
+    } });
+    function listen(pid: number, port = Number(server.port)) {
+      writeSaved(record, { port, server: { pid, ready: true, bun: process.execPath, started: processStartSync(pid) } });
+      return recordDesktopListener(record, pid);
+    }
+    let withdraw = listen(process.pid);
+    const stdin = [1, 2].map(id => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "workspaces.list" } })).join("\n");
+    const child = launch("mcp", { PORT: String(server.port), OVIS_DESKTOP_COMMAND: "1", OVIS_DESKTOP_COMMAND_RECORD: record, OVIS_TOKEN: "test-token" }, { stdin });
+    try {
+      const [out, err, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      expect(exit, err).toBe(0);
+      expect(seen).toEqual(["/api/session/passive"]);
+      const [first, second] = out.trim().split("\n").map(line => JSON.parse(line));
+      expect(first.result.content[0].text).toBe("[]");
+      expect(second.result.isError).toBe(true);
+      expect(JSON.parse(second.result.content[0].text).error.code).toBe("desktop_listener_changed");
+    } finally { withdraw(); await server.stop(true); }
+  });
+
+  it.each(["immediate", "queue"])("stops an SDK send if the desktop listener closes during the screen read (%s)", async (delivery) => {
+    const record = join(scratch, "desktop.json");
+    const withdraw = recordDesktopListener(record, process.pid);
+    const seen: string[] = [];
+    const server = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch(request) {
+      seen.push(new URL(request.url).pathname);
+      withdraw();
+      return Response.json({ read: { text: "ready" } });
+    } });
+    try {
+      writeSaved(record, { port: Number(server.port), server: { pid: process.pid, ready: true, bun: process.execPath, started: processStartSync(process.pid) } });
+      const args = ["call", "terminals.send", "--paneId", "p1", "--expect", "ready", "--text", "hello", "--delivery", delivery];
+      const result = await run("sdk", { PORT: String(server.port), OVIS_DESKTOP_COMMAND: "1", OVIS_DESKTOP_COMMAND_RECORD: record }, { args });
+      expect(seen).toEqual(["/api/pane/read"]);
+      expect(result.exitCode).toBe(1);
+      expect(JSON.parse(result.err).error.code).toBe("desktop_listener_changed");
+    } finally { withdraw(); await server.stop(true); }
+  });
+
   it("reads the state folder the settings name over an old name the shell sets, as `ovis status` does", async () => {
     const seen: string[] = [];
     const server = standIn(seen);
