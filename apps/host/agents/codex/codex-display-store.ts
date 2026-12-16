@@ -99,12 +99,13 @@ export async function loadedCodexView(home: string, request: string | StatusRead
         if (status?.focus === "main") { path = origin.path; parent = null; }
       } else if (side || !interactiveCodexRollout(meta, basename(path))) return null;
       settled();
-      if (typeof request === "string") return { path, parent, writer: lock.pid, loadedAt: lock.loadedAt };
+      if (typeof request === "string") return { path, parent, writer: lock.pid, loadedAt: lock.loadedAt,
+        ...(lock.windowsStart === undefined ? {} : { statusKey: String(lock.windowsStart) }) };
       const session = request.pane.agent_session;
       if (session && (session.agent !== "codex" || session.selection !== undefined ||
         (session.kind === "id" ? session.value !== main : session.kind !== "path" || storeRolloutPath(session.value, home) !== mainPath))) return null;
       const writer = parent === null ? root : lock;
-      const statusKey = [request.status.focus, main, root.pid, root.loadedAt, side, lock.pid, lock.loadedAt].join(":");
+      const statusKey = [request.status.focus, main, root.pid, root.windowsStart, root.loadedAt, side, lock.pid, lock.windowsStart, lock.loadedAt].join(":");
       return { path, parent, writer: writer.pid, loadedAt: writer.loadedAt, statusKey };
     } finally { db.close(); }
   } catch { return null; }

@@ -12,7 +12,7 @@ import { normalizeDisplay, CODEX_TOOL_CALL, saidText, entityForm, stringsIn, par
 /** A lock Codex takes for a thread it loads to write: `<thread>.lock` in `thread-writer-locks`. */
 export const WRITER_LOCK = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.lock$/i;
 export const HELD_THREAD_LIMIT = 32;
-export interface HeldThread { loadedAt: number; exec: boolean; pid: number; unverified?: true }
+export interface HeldThread { loadedAt: number; exec: boolean; pid: number; windowsStart?: bigint; unverified?: true }
 
 /**
  * Restart Manager lists the processes using any file in a batch without saying which file each uses.
@@ -46,7 +46,7 @@ export async function windowsThreadHolder(home: string, id: string, table: () =>
     if (row?.started !== windowsHolderBirth(started)) return null;
     const argv = windowsArgv(row.commandLine ?? "");
     const named = row.path ? [row.path, ...argv.slice(1)] : argv;
-    return isCodexExecutable(named) ? { loadedAt: file.ctimeMs, exec: execRun(named), pid } : null;
+    return isCodexExecutable(named) ? { loadedAt: file.ctimeMs, exec: execRun(named), pid, windowsStart: started } : null;
   } catch { return null; }
 }
 
