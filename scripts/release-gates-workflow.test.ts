@@ -73,14 +73,23 @@ const COVERED: Record<string, { why: string; holds: (workflow: Workflow, text: s
       [...text.matchAll(/gh release upload (\S+) (.+)$/gm)].every((match) => match[2] === "latest*.yml --clobber") && /gh release upload/.test(text),
   },
   "ios-testflight.yml": {
-    why: "uploads only a vX.Y.Z release tag built from refs/tags/<tag> with that tag's attested dist-shell.tar.gz",
+    why: "uploads only a vX.Y.Z release tag built from the verified attested commit SHA in an isolated main-only environment",
     holds: (workflow) => {
-      const { ios } = workflow.jobs;
+      const { verify, prepare, upload } = workflow.jobs;
       return JSON.stringify(writeJobs(workflow)) === "[]" &&
-        checkoutRef(ios!) === "refs/tags/${{ inputs.tag }}" &&
-        runs(ios, 'if [ "$RELEASE_REF" != refs/heads/main ]; then') &&
-        runs(ios, '[[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]') &&
-        runs(ios, 'gh attestation verify "$dir/dist-shell.tar.gz"');
+        readOnly(workflow, verify!) &&
+        readOnly(workflow, prepare!) &&
+        waitsFor(workflow, "prepare", "verify") &&
+        waitsFor(workflow, "upload", "verify") &&
+        waitsFor(workflow, "upload", "prepare") &&
+        upload?.environment === "ios-release" &&
+        checkoutRef(verify!) === undefined &&
+        checkoutRef(prepare!) === "${{ needs.verify.outputs.sha }}" &&
+        checkoutRef(upload!) === "${{ needs.verify.outputs.sha }}" &&
+        runs(verify, 'if [ "$RELEASE_REF" != refs/heads/main ]; then') &&
+        runs(verify, '[[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]') &&
+        runs(verify, 'gh attestation verify "$dir/dist-shell.tar.gz"') &&
+        runs(verify, 'if [ "$attested_sha" != "$tag_sha" ]; then');
     },
   },
 };
