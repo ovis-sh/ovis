@@ -14,6 +14,9 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
       ["", "https://ko.wikipedia.org/wiki/한국어", " 문서"],
       ["", "https://a.dev/🎉/x", ""],
       ["", "https://a.dev", "에서 봤어요"],
+      ["", "https://a.dev", "입니다."],
+      ["", "https://a.dev/docs-", "에서 봤어요"],
+      ["", "https://a.dev/docs_", "에서 봤어요"],
       ["", "https://a.dev/docs", "에서 봤어요"],
       ["", "https://a.dev/docs", "를 읽어요"],
       ["(", "https://a.dev", ")에서 봤어요"],
@@ -30,6 +33,8 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
       ["See ", "https://例え.テスト/café?q=한글#概要", "."],
       ["(", "http://[::1]/wiki/Rust_(language)", ")."],
       ["", "https://a.dev/에서", ""],
+      ["", "https://a.dev?q=에서", ""],
+      ["", "https://a.dev/한국에서", ""],
       ["See ", "www.ovis.sh/a_b_c_", ",", "https://www.ovis.sh/a_b_c_"],
       ["", "www.ovis.sh/한국어", "", "https://www.ovis.sh/한국어"],
     ])("links only the address in %s[%s]%s", (before, label, after, href = label) => {
@@ -79,6 +84,21 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
           { type: "text", value: " and " },
           { type: "link", href: "https://a.dev/docs", children: [{ type: "text", value: "https://a.dev/docs" }] },
         ] }]] },
+      ]);
+    });
+
+    it("closes outer emphasis after nested bold and keeps the next address's literal underscore", () => {
+      expect(parse("_intro **bold** https://a.dev/path_ https://b.dev/path_")).toEqual([
+        { type: "paragraph", lines: [[
+          { type: "em", children: [
+            { type: "text", value: "intro " },
+            { type: "strong", children: [{ type: "text", value: "bold" }] },
+            { type: "text", value: " " },
+            { type: "link", href: "https://a.dev/path", children: [{ type: "text", value: "https://a.dev/path" }] },
+          ] },
+          { type: "text", value: " " },
+          { type: "link", href: "https://b.dev/path_", children: [{ type: "text", value: "https://b.dev/path_" }] },
+        ]] },
       ]);
     });
 
@@ -233,6 +253,7 @@ describe("previewBlocks", () => {
     ["5,000 nested HTML tags around a reference", (size) => `${"<b>".repeat(size)}prose${"</b>".repeat(size)}\n\n[r]: https://a.dev\n\n[r]`, 5_000],
     ["10,000 nested HTML tags, then 10,000 closing tags that open nothing", (size) => `${"<b>".repeat(size)}prose${"</i>".repeat(size)}`, 10_000],
     ["quotes and lists nested 20,000 deep", (size) => `${"> ".repeat(size)}x\n\n${"- ".repeat(size)}[r]\n\n[r]: https://a.dev`, 20_000],
+    ["addresses after many emphasis marks", (size) => "**bold** https://a.dev/path_ ".repeat(size), 4_000],
     ["10,000 nested emphasis marks", (size) => `${"*_".repeat(size)}[r]${"_*".repeat(size)}\n\n[r]: https://a.dev`, 10_000],
     ["a 50,000-character label", (size) => `[${"a".repeat(size)}]: https://a.dev\n\n[${"a".repeat(size)}]`, 50_000],
     ["a line of 100,000 formula openers closed on the next line", (size) => `${"\\(".repeat(size)}\n\\)`, 100_000],
