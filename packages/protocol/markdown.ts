@@ -119,13 +119,13 @@ export function bareAddressAt(source: string, start: number, underscored = false
   return match;
 }
 
-/** Keep a Korean particle after an ASCII word outside the link. After a slash or query delimiter
+/** Keep a Korean ending after an ASCII word outside the link. After a slash or query delimiter
  * it belongs to the address, as in `/에서`. */
 export function readBareAddress(match: RegExpExecArray, underscored = false): { text: string; node: InlineNode } {
   const punctuation = ".,:;!?'\"*~…。，、！？：；”’" + (underscored ? "_" : "");
   const url = trimUrl(match[0], punctuation);
-  const particle = /[a-z0-9)\]}*~](?:에서|으로|에|로|은|는|이|가|을|를|과|와|의|도|만)$/i.exec(url);
-  const text = particle === null ? url : trimUrl(url.slice(0, particle.index + 1), punctuation);
+  const ending = /[a-z0-9)\]}*~_-](?:입니다|에서|으로|에|로|은|는|이|가|을|를|과|와|의|도|만)$/i.exec(url);
+  const text = ending === null ? url : trimUrl(url.slice(0, ending.index + 1), punctuation);
   const label: InlineNode = { type: "text", value: text };
   if (text.length <= match[1]!.length) return { text, node: label };
   if (/^file:/i.test(text)) {

@@ -138,6 +138,25 @@ function mathBlock(state: StateBlock, startLine: number, endLine: number, silent
 // emphasis in its path, but never over a code span, a link label or other markup before it.
 const addressOrMark = /(https?:\/\/|www\.|file:\/\/\/)|[\n!#$%&*+\-:<=>@[\\\]^_`{}~]/gi;
 
+// markdown-it pairs delimiters after tokenization. Count pending underscores across nested
+// marks, visiting each delimiter once even when a paragraph contains many addresses.
+const underscores = new WeakMap<StateInline["delimiters"], { at: number; open: number }>();
+
+function hasOpenUnderscore(delimiters: StateInline["delimiters"]): boolean {
+  let cursor = underscores.get(delimiters);
+  if (!cursor) {
+    cursor = { at: 0, open: 0 };
+    underscores.set(delimiters, cursor);
+  }
+  while (cursor.at < delimiters.length) {
+    const mark = delimiters[cursor.at++]!;
+    if (mark.marker !== "_".charCodeAt(0)) continue;
+    if (mark.close && cursor.open > 0) cursor.open -= 1;
+    else if (mark.open) cursor.open += 1;
+  }
+  return cursor.open > 0;
+}
+
 function bareAddress(state: StateInline & { linkLevel?: number }, silent: boolean): boolean {
   if (silent || state.linkLevel) return false;
   addressOrMark.lastIndex = state.pos;
@@ -145,13 +164,13 @@ function bareAddress(state: StateInline & { linkLevel?: number }, silent: boolea
     const next = addressOrMark.exec(state.src);
     if (!next?.[1]) return false;
     const mark = state.delimiters.at(-1);
-    const underscored = mark?.open && mark.marker === "_".charCodeAt(0);
-    const match = bareAddressAt(state.src, next.index, underscored);
+    const match = bareAddressAt(state.src, next.index, mark?.open && mark.marker === "_".charCodeAt(0));
     if (match === null) {
       // The text rule stops at the colon. Scanning past it would reread the line for each empty scheme.
       if (next[1].includes(":")) return false;
       continue;
     }
+    const underscored = hasOpenUnderscore(state.delimiters);
     let address = readBareAddress(match, underscored);
     const references = (state.env as Env).references;
     if (references) {
