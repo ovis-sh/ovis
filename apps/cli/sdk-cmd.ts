@@ -30,9 +30,17 @@ export interface SdkCommandDeps {
   readonly stderr?: (text: string) => void;
   readonly createClient?: (options: OvisClientHttpOptions) => OvisClient;
   readonly signal?: AbortSignal;
+  /** The Ovis this command belongs to (apps/cli/plugin-port.ts commandServer), asked when neither --url nor OVIS_URL names one. */
   readonly ownHost?: () => ReturnType<typeof commandServer>;
 }
 
+/**
+ * The client of a command. With neither --url nor OVIS_URL, its host is its own Ovis (`ownHost`, as `ovis status` finds
+ * it); where a host is named, nothing local is looked up, so a settings file that cannot be read never stops it, and the
+ * ambient host stays OVIS_URL or the loopback default. A desktop app's own command checks before each request that the
+ * app's listener is still the one it found, on the same port, and sends with no proxy and no redirect, as `ovis approve`
+ * does: a request after the app closed or restarted fails with desktop_listener_changed.
+ */
 export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommandDeps, readOnly?: boolean): Promise<OvisClient> {
   const env = deps.env ?? process.env;
   const named = flags.url !== undefined || (env["OVIS_URL"]?.trim() ?? "") !== "";
