@@ -21,6 +21,7 @@ import { writeSaved } from "../desktop/src/children.ts";
 import { processStartSync } from "../../packages/protocol/desktop-process.ts";
 import { testGitEnv } from "../../scripts/test-git.ts";
 import { recordDesktopListener } from "../host/services/desktop-listener.ts";
+import { RENAMED } from "../host/platform/legacy-env.ts";
 
 const ROOT = join(import.meta.dir, "../..");
 let scratch: string;
@@ -1618,8 +1619,9 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "plugin-port"), `${port}\n`);
     }
-    writeFileSync(join(configDir, ".env"), `HERDR_WEB_STATE_DIR=${fileState}\n`);
-    const shell = { PORT: undefined, HERDR_WEB_STATE_DIR: shellState };
+    const oldName = Object.keys(RENAMED).find((legacy) => RENAMED[legacy] === "OVIS_STATE_DIR")!;
+    writeFileSync(join(configDir, ".env"), `${oldName}=${fileState}\n`);
+    const shell = { PORT: undefined, [oldName]: shellState };
     try {
       // before `status`, which rewrites the file's old name
       const sdk = await run("sdk", shell, { args: LIST });
