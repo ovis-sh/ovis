@@ -377,14 +377,19 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     if (!identity.piSession || path !== identity.piSession.path
       || ("path" in found && found.selection?.generation !== identity.piSession.selection)) return null;
     if (!("unwritten" in found)) {
-      const anchor = await capturePiDeliveryAnchorRetrying(path);
-      if (!anchor || !found.selection) return anchor;
-      // A partial append can complete during capture backoff. Bind the offset to
-      // the selected ancestry at that offset, not to the pre-retry leaf.
-      const current = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true });
-      if (!current || !("path" in current) || current.path !== path || current.identity !== found.identity
-        || current.selection?.generation !== found.selection.generation) return null;
-      return { ...anchor, ...current.selection };
+      // An append can land during capture backoff or after the offset was taken.
+      // Only pair an offset with a leaf that was selected on both sides of it.
+      let selection = found.selection;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const anchor = await capturePiDeliveryAnchorRetrying(path);
+        if (!anchor || !selection) return anchor;
+        const current = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true });
+        if (!current || !("path" in current) || current.path !== path || current.identity !== found.identity
+          || current.selection?.generation !== selection.generation) return null;
+        if (current.selection.leaf === selection.leaf) return { ...anchor, ...selection };
+        selection = current.selection;
+      }
+      return null;
     }
     // Pi 1.3 names a prospective file `<UTC timestamp>_<session UUID>.jsonl`; its header
     // carries only that UUID. Anything outside the exact contract is confirmation-unavailable.
