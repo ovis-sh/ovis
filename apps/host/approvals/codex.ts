@@ -101,6 +101,12 @@ export class Connection {
   private fresh: string | null = null;
   /** Threads that are not the pane's own: subagents, and the ephemeral ones Codex runs aside (it titles a thread in one). */
   private readonly subagents = new Set<string>();
+  /**
+   * The review a thread last entered, by the turn it runs as (its `enteredReviewMode` item names both). Codex then
+   * starts a turn for the reviewer on that same thread, with the review's turn as its root; a steer and the turn's end
+   * go by the review's own turn (0.177.4, codex-app-server-review-0.177.4.json).
+   */
+  private review: { threadId: string; turnId: string } | null = null;
   private readonly changes = new Map<string, FileChange[]>();
   private readonly asks = new Map<string, CodexAsk>();
   private following: ThreadBinding | null = null;
@@ -753,8 +759,11 @@ export class Connection {
       }
       case "turn/started": {
         const turn = isObject(params["turn"]) ? params["turn"] : {};
+        const root = typeof turn["rootTurnId"] === "string" && turn["rootTurnId"] !== turn["id"] ? turn["rootTurnId"] : null;
+        // the reviewer's turn of a review this very thread entered: the thread's own turn, known by the review's
+        const reviewed = root !== null && this.review?.threadId === threadId && this.review.turnId === root ? root : null;
         // a subagent's turn names the parent's turn it runs under as its root (0.171.0)
-        if (threadId !== null && typeof turn["rootTurnId"] === "string" && turn["rootTurnId"] !== turn["id"]) this.subagents.add(threadId);
+        if (threadId !== null && root !== null && reviewed === null) this.subagents.add(threadId);
         if (threadId === null || this.subagents.has(threadId)) break;
         if (this.viewer && this.selection()?.threadId !== threadId) break;
         this.own(threadId, true);
@@ -762,7 +771,7 @@ export class Connection {
         const before = this.turnId;
         this.turn = "running";
         this.runs = true;
-        this.turnId = typeof turn["id"] === "string" ? turn["id"] : null;
+        this.turnId = reviewed ?? (typeof turn["id"] === "string" ? turn["id"] : null);
         this.runningTurn = this.turnId;
         // a thread's turns come one after another: one that starts is the end of every other one waited for, also
         // where that one's own turn/completed never came
@@ -857,6 +866,7 @@ export class Connection {
           // its turn came first and was taken for the pane's: the parent, which runs a turn now, is
           if (this.thread === item["agentThreadId"] && threadId !== null) { this.own(threadId, true); this.turn = "running"; }
         }
+        if (item["type"] === "enteredReviewMode" && threadId !== null && typeof params["turnId"] === "string") this.review = { threadId, turnId: params["turnId"] };
         if (item["type"] !== "fileChange" || typeof item["id"] !== "string" || !Array.isArray(item["changes"])) break;
         const edits = item["changes"].flatMap((change): FileChange[] => {
           if (!isObject(change) || typeof change["path"] !== "string" || typeof change["diff"] !== "string") return [];

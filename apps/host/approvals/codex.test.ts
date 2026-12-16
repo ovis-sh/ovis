@@ -1551,6 +1551,38 @@ describe("Ovis on the pane's Codex server", () => {
       expect(await sent).toMatchObject({ turn: "started" });
     });
 
+    describe("while Codex 0.177.4 reviews the pane's own thread", () => {
+      /** What Codex's server told a subscribed client while a review another client started ran. */
+      const REVIEW = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "codex-app-server-review-0.177.4.json"), "utf8")) as {
+        byOther: { request: { threadId: string }; heard: Message[] };
+      };
+      /** `heard` as far as the turn Codex starts for the reviewer, and what it told after. */
+      const aroundReviewer = (heard: Message[]): [Message[], Message[]] => {
+        const at = heard.findIndex((message) => message["method"] === "turn/started") + 1;
+        return [heard.slice(0, at), heard.slice(at)];
+      };
+
+      it("keeps the thread the pane's own through a review started in its terminal, and tells the review's end as the turn's", async () => {
+        const { request: { threadId }, heard } = REVIEW.byOther;
+        const codex = await atRest([threadId], "0.177.4");
+        const chosen = servedSelection("w1:p1");
+        expect(chosen?.threadId).toBe(threadId);
+        const [toReviewer, after] = aroundReviewer(heard);
+        for (const message of toReviewer) codex.send(message);
+        await read(codex);
+        // the reviewer's turn names the review's as its root, as a subagent's names its parent's
+        expect(servedSelection("w1:p1")).toBe(chosen);
+        const behind = await servedTurn("w1:p1", threadId, "next", crypto.randomUUID(), () => true);
+        if (typeof behind === "string" || behind.turn !== "running") throw new Error(`the review was not met as a running turn: ${JSON.stringify(behind)}`);
+        expect(await soFar(codex, behind.over)).toBe("pending");
+        for (const message of after) codex.send(message);
+        expect(await behind.over).toBe(true);
+        expect(servedSelection("w1:p1")).toBe(chosen);
+        expect(servedTurnEnd("w1:p1")).toBe("answered");
+        expect(codex.received.filter((message) => message["method"] === "turn/start")).toEqual([]);
+      });
+    });
+
     async function fresh() {
       const { codex } = launched("0.171.0", [THREAD]);
       codex.refuseResume(THREAD);
