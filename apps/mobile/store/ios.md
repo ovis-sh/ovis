@@ -88,7 +88,7 @@ read the instructions from that tag with `git show "$tag:app/store/ios.md"`.
 ```bash
 tag=vX.Y.Z   # the release whose shell the app carries
 git switch --detach "$tag"
-sh apps/mobile/ios/check.sh                                     # the app's Swift tests, which no CI job runs
+sh apps/mobile/ios/check.sh                                     # the app's Swift tests
 bun install                                             # the app is a workspace: this installs its packages too
 dir="$(mktemp -d)"
 gh release download "$tag" --pattern 'dist-shell.tar.gz*' --dir "$dir"

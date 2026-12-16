@@ -40,16 +40,23 @@ describe("ios-testflight.yml", () => {
     expect(upload.steps?.some((step) => /check\.sh/.test(step.run ?? ""))).toBe(false);
   });
 
-  test("selects Xcode 26 and checks iOS SDK >= 26 on both macOS jobs", () => {
+  test("selects Xcode 26, checks iOS SDK >= 26, and locks SwiftPM resolution on both macOS jobs", () => {
     for (const job of [prepare, upload]) {
       const select = job.steps?.find((step) => step.name === "Select Xcode 26 and verify iOS SDK");
       expect(select?.run).toContain("/Applications/Xcode_26*.app");
       expect(select?.run).toContain("xcrun --sdk iphoneos --show-sdk-version");
       expect(select?.run).toContain('"$major" -lt 26');
     }
+
+    const resolveStep = prepare.steps?.find((step) => step.name === "Resolve Swift package dependencies");
+    expect(resolveStep?.run).toContain("xcodebuild -resolvePackageDependencies");
+    const unsignedArchive = prepare.steps?.find((step) => step.name === "Unsigned archive verification (upload=false)");
+    const signedArchive = upload.steps?.find((step) => step.name === "Archive iOS app and verify archived shell");
+    expect(unsignedArchive?.run).toContain("-onlyUsePackageVersionsFromResolvedFile");
+    expect(signedArchive?.run).toContain("-onlyUsePackageVersionsFromResolvedFile");
   });
 
-  test("checks out the verified immutable commit SHA and validates duplicate builds before archiving", () => {
+  test("checks out the verified immutable commit SHA and validates duplicate builds scoped to marketing version + IOS", () => {
     for (const job of [prepare, upload]) {
       const checkout = job.steps?.find((step) => step.uses?.startsWith("actions/checkout@"));
       expect(checkout?.with?.["ref"]).toBe("${{ needs.verify.outputs.sha }}");
@@ -57,7 +64,10 @@ describe("ios-testflight.yml", () => {
     }
 
     const prepCreds = upload.steps?.find((step) => step.name === "Prepare App Store Connect credentials and check build number");
+    expect(prepCreds?.env?.["APP_VERSION"]).toBe("${{ needs.prepare.outputs.version }}");
     expect(prepCreds?.run).toContain('"filter[bundleId]": "sh.ovis.app"');
+    expect(prepCreds?.run).toContain('"filter[preReleaseVersion.platform]": "IOS"');
+    expect(prepCreds?.run).toContain('"filter[preReleaseVersion.version]": process.env.APP_VERSION!');
     expect(prepCreds?.run).toContain("/v1/builds?");
     expect(prepCreds?.run).not.toContain("key_id=");
     expect(prepCreds?.run).not.toContain("issuer_id=");
@@ -75,9 +85,10 @@ describe("ios-testflight.yml", () => {
     expect(cleanup?.run).toContain('security delete-keychain "$RUNNER_TEMP/ovis-ios-build.keychain-db"');
   });
 
-  test("archive provenance verifier accepts an exact match and rejects mismatched sha256, revision, tag, dirty flag, tampered file, or stray html", async () => {
-    const archiveStep = upload.steps?.find((step) => step.name === "Archive iOS app and verify archived shell")!;
-    const match = /bun -e '([\s\S]*?)'\n\s*built_version=/.exec(archiveStep.run ?? "");
+  test("archive provenance verifier rejects invalid metadata and stray html even with matching manifests, and rejects tampered assets", async () => {
+    const archiveStep = (upload.steps ?? []).find((step) => step.name === "Archive iOS app and verify archived shell");
+    expect(archiveStep).toBeDefined();
+    const match = /bun -e '([\s\S]*?)'\n\s*built_version=/.exec(archiveStep?.run ?? "");
     expect(match).not.toBeNull();
     const verifier = `bun -e '${match![1]}'`;
 
@@ -86,19 +97,24 @@ describe("ios-testflight.yml", () => {
     const DIGEST = "8333b4d8036ae33cc9508dcb12cfa2f5455029f3c1a9533b855664da23da5e51";
     const h = (body: string) => createHash("sha256").update(body).digest("hex");
 
-    const runCase = async (mutate?: (appDir: string) => void) => {
+    const runCase = async (options?: {
+      prov?: Record<string, unknown>;
+      extraFiles?: Record<string, string>;
+      mutateAfterManifest?: (appDir: string) => void;
+    }) => {
       const dir = mkdtempSync(join(tmpdir(), "ios-archive-verify-"));
       try {
         const appDir = join(dir, "App.app");
         const bundled = join(appDir, "bundled-shell");
         mkdirSync(join(bundled, "shell/assets"), { recursive: true });
-        const prov = { source: "release", tag: TAG, sha256: DIGEST, revision: SHA, dirty: false };
+        const prov = options?.prov ?? { source: "release", tag: TAG, sha256: DIGEST, revision: SHA, dirty: false };
         const files: Record<string, string> = {
-          "shell/index.shellpage": "<!doctype html><meta name=\"ovis-shell\">",
+          "shell/index.shellpage": '<!doctype html><meta name="ovis-shell">',
           "shell/render.shellpage": "<!doctype html>",
           "shell/assets/app.js": "console.log('ok');",
           "shell-policy.json": '{"page":"default-src \'self\'","render":"sandbox allow-scripts"}\n',
           "shell-provenance.json": `${JSON.stringify(prov)}\n`,
+          ...options?.extraFiles,
         };
         const manifestFiles: Record<string, string> = {};
         for (const [rel, body] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
@@ -107,7 +123,7 @@ describe("ios-testflight.yml", () => {
         }
         const manifestPath = join(dir, "expected.json");
         writeFileSync(manifestPath, JSON.stringify({ provenance: prov, files: manifestFiles }));
-        mutate?.(appDir);
+        options?.mutateAfterManifest?.(appDir);
         return await runScript(verifier, dir, {
           ARCHIVE_APP: appDir,
           EXPECTED_MANIFEST: manifestPath,
@@ -120,29 +136,32 @@ describe("ios-testflight.yml", () => {
       }
     };
 
+    // Valid release provenance + matching manifest passes
     expect((await runCase()).code).toBe(0);
-    // All-zero digest must fail
-    expect((await runCase((app) => {
-      const p = join(app, "bundled-shell/shell-provenance.json");
-      writeFileSync(p, JSON.stringify({ source: "release", tag: TAG, sha256: "0".repeat(64), revision: SHA, dirty: false }));
-    })).code).not.toBe(0);
-    // Wrong revision must fail
-    expect((await runCase((app) => {
-      const p = join(app, "bundled-shell/shell-provenance.json");
-      writeFileSync(p, JSON.stringify({ source: "release", tag: TAG, sha256: DIGEST, revision: "a".repeat(40), dirty: false }));
-    })).code).not.toBe(0);
-    // Dirty provenance must fail
-    expect((await runCase((app) => {
-      const p = join(app, "bundled-shell/shell-provenance.json");
-      writeFileSync(p, JSON.stringify({ source: "release", tag: TAG, sha256: DIGEST, revision: SHA, dirty: true }));
-    })).code).not.toBe(0);
-    // Tampered asset must fail
-    expect((await runCase((app) => {
-      writeFileSync(join(app, "bundled-shell/shell/assets/app.js"), "console.log('tampered');");
-    })).code).not.toBe(0);
-    // Stray HTML page must fail
-    expect((await runCase((app) => {
-      writeFileSync(join(app, "bundled-shell/shell/extra.html"), "<html></html>");
+
+    // Every provenance failure below uses a MATCHING manifest so provenance checks themselves are proven
+    const badProvenance: Record<string, unknown>[] = [
+      { source: "release", tag: TAG, sha256: "0".repeat(64), revision: SHA, dirty: false },
+      { source: "release", tag: TAG, sha256: DIGEST, revision: "a".repeat(40), dirty: false },
+      { source: "release", tag: "v0.5.16", sha256: DIGEST, revision: SHA, dirty: false },
+      { source: "checkout", tag: TAG, sha256: DIGEST, revision: SHA, dirty: false },
+      { source: "release", tag: TAG, sha256: DIGEST, revision: SHA, dirty: true },
+      { source: "release", tag: TAG, sha256: DIGEST, revision: SHA },
+      { source: "release", tag: TAG, sha256: DIGEST, revision: SHA, dirty: null },
+      { source: "release", tag: TAG, sha256: DIGEST, revision: SHA, dirty: "false" },
+    ];
+    for (const prov of badProvenance) {
+      expect((await runCase({ prov })).code, JSON.stringify(prov)).not.toBe(0);
+    }
+
+    // Stray HTML page must fail even when included in the manifest
+    expect((await runCase({ extraFiles: { "shell/extra.html": "<html></html>" } })).code).not.toBe(0);
+
+    // Tampered asset after manifest generation must fail manifest comparison
+    expect((await runCase({
+      mutateAfterManifest: (app) => {
+        writeFileSync(join(app, "bundled-shell/shell/assets/app.js"), "console.log('tampered');");
+      },
     })).code).not.toBe(0);
   });
 

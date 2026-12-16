@@ -304,7 +304,7 @@ jobs:
             import { join, sep } from "node:path";
             const base = join(process.env.MOBILE_ROOT!, "bundled-shell");
             const prov = JSON.parse(readFileSync(join(base, "shell-provenance.json"), "utf8"));
-            if (prov.source !== "release" || prov.tag !== process.env.RELEASE_TAG || prov.sha256 !== process.env.SHELL_SHA256 || prov.revision !== process.env.EXPECTED_SHA || prov.dirty === true) {
+            if (prov.source !== "release" || prov.tag !== process.env.RELEASE_TAG || prov.sha256 !== process.env.SHELL_SHA256 || prov.revision !== process.env.EXPECTED_SHA || prov.dirty !== false) {
               console.error("Unexpected shell-provenance.json:", prov);
               process.exit(1);
             }
@@ -319,6 +319,18 @@ jobs:
             }
             writeFileSync(join(process.env.RUNNER_TEMP!, "expected-bundled-shell.json"), JSON.stringify({ provenance: prov, files }, null, 2) + "\n");
           '
+      - name: Resolve Swift package dependencies
+        env:
+          MOBILE_ROOT: ${{ steps.mobile.outputs.root }}
+        run: |
+          set -euo pipefail
+          resolved="$MOBILE_ROOT/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+          if [ ! -f "$resolved" ]; then
+            xcodebuild -resolvePackageDependencies \
+              -project "$MOBILE_ROOT/ios/App/App.xcodeproj" \
+              -scheme App
+          fi
+          test -f "$resolved"
       - name: Unsigned archive verification (upload=false)
         if: "!inputs.upload"
         env:
@@ -337,6 +349,7 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$archive_path" \
+            -onlyUsePackageVersionsFromResolvedFile \
             "MARKETING_VERSION=$APP_VERSION" \
             "CURRENT_PROJECT_VERSION=$APP_BUILD" \
             CODE_SIGNING_ALLOWED=NO \
@@ -351,7 +364,7 @@ jobs:
             const expected = JSON.parse(readFileSync(process.env.EXPECTED_MANIFEST!, "utf8"));
             const bundled = join(process.env.ARCHIVE_APP!, "bundled-shell");
             const prov = JSON.parse(readFileSync(join(bundled, "shell-provenance.json"), "utf8"));
-            if (prov.source !== "release" || prov.tag !== process.env.RELEASE_TAG || prov.sha256 !== process.env.SHELL_SHA256 || prov.revision !== process.env.EXPECTED_SHA || prov.dirty === true) {
+            if (prov.source !== "release" || prov.tag !== process.env.RELEASE_TAG || prov.sha256 !== process.env.SHELL_SHA256 || prov.revision !== process.env.EXPECTED_SHA || prov.dirty !== false) {
               console.error("Archive shell-provenance.json mismatch:", prov);
               process.exit(1);
             }
@@ -392,6 +405,7 @@ jobs:
             "$MOBILE_ROOT/ios/App/App/config.xml"
             "$MOBILE_ROOT/ios/App/CapApp-SPM"
             "$MOBILE_ROOT/ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme"
+            "$MOBILE_ROOT/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
           )
           if [ -e "node_modules/@capacitor/barcode-scanner" ]; then
             paths+=("node_modules/@capacitor/barcode-scanner")
@@ -468,7 +482,7 @@ jobs:
             import { readFileSync } from "node:fs";
             import { join } from "node:path";
             const prov = JSON.parse(readFileSync(join(process.env.MOBILE_ROOT!, "bundled-shell/shell-provenance.json"), "utf8"));
-            if (prov.source !== "release" || prov.tag !== process.env.RELEASE_TAG || prov.sha256 !== process.env.SHELL_SHA256 || prov.revision !== process.env.EXPECTED_SHA || prov.dirty === true) {
+            if (prov.source !== "release" || prov.tag !== process.env.RELEASE_TAG || prov.sha256 !== process.env.SHELL_SHA256 || prov.revision !== process.env.EXPECTED_SHA || prov.dirty !== false) {
               console.error("Prepared shell-provenance.json mismatch:", prov);
               process.exit(1);
             }
@@ -484,6 +498,7 @@ jobs:
           IOS_DEV_CERT_P12_PASSWORD: ${{ secrets.IOS_DEV_CERT_P12_PASSWORD }}
           IOS_DIST_CERT_P12: ${{ secrets.IOS_DIST_CERT_P12 }}
           IOS_DIST_CERT_P12_PASSWORD: ${{ secrets.IOS_DIST_CERT_P12_PASSWORD }}
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
           APP_BUILD: ${{ needs.prepare.outputs.build_number }}
         run: |
           set -euo pipefail
@@ -531,12 +546,18 @@ jobs:
             const apps = await api(`/v1/apps?${q({ "filter[bundleId]": "sh.ovis.app", limit: "1" })}`);
             const appId = apps.data?.[0]?.id;
             if (!appId) throw new Error("No App Store Connect app found for bundleId sh.ovis.app");
-            const builds = await api(`/v1/builds?${q({ "filter[app]": appId, "filter[version]": process.env.APP_BUILD!, limit: "1" })}`);
+            const builds = await api(`/v1/builds?${q({
+              "filter[app]": appId,
+              "filter[preReleaseVersion.platform]": "IOS",
+              "filter[preReleaseVersion.version]": process.env.APP_VERSION!,
+              "filter[version]": process.env.APP_BUILD!,
+              limit: "1",
+            })}`);
             if ((builds.data?.length ?? 0) > 0) {
-              console.error(`::error::Build number ${process.env.APP_BUILD} already exists on App Store Connect for sh.ovis.app. Pass a higher build_number input.`);
+              console.error(`::error::Build ${process.env.APP_VERSION} (${process.env.APP_BUILD}) already exists on App Store Connect for sh.ovis.app. Pass a higher build_number input.`);
               process.exit(1);
             }
-            console.log(`Verified App Store Connect credentials and confirmed build ${process.env.APP_BUILD} is unused.`);
+            console.log(`Verified App Store Connect credentials and confirmed build ${process.env.APP_VERSION} (${process.env.APP_BUILD}) is unused.`);
           '
           keychain="$RUNNER_TEMP/ovis-ios-build.keychain-db"
           need_keychain=false
@@ -597,6 +618,7 @@ jobs:
             -configuration Release
             -destination 'generic/platform=iOS'
             -archivePath "$archive_path"
+            -onlyUsePackageVersionsFromResolvedFile
             "MARKETING_VERSION=$APP_VERSION"
             "CURRENT_PROJECT_VERSION=$APP_BUILD"
             "DEVELOPMENT_TEAM=$TEAM_ID"
@@ -605,9 +627,6 @@ jobs:
             -authenticationKeyID "$KEY_ID"
             -authenticationKeyIssuerID "$ISSUER_ID"
           )
-          if [ -f "$MOBILE_ROOT/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" ]; then
-            args+=(-onlyUsePackageVersionsFromResolvedFile)
-          fi
           xcodebuild "${args[@]}"
           app_dir="$archive_path/Products/Applications/App.app"
           ARCHIVE_APP="$app_dir" \
@@ -619,7 +638,7 @@ jobs:
             const expected = JSON.parse(readFileSync(process.env.EXPECTED_MANIFEST!, "utf8"));
             const bundled = join(process.env.ARCHIVE_APP!, "bundled-shell");
             const prov = JSON.parse(readFileSync(join(bundled, "shell-provenance.json"), "utf8"));
-            if (prov.source !== "release" || prov.tag !== process.env.RELEASE_TAG || prov.sha256 !== process.env.SHELL_SHA256 || prov.revision !== process.env.EXPECTED_SHA || prov.dirty === true) {
+            if (prov.source !== "release" || prov.tag !== process.env.RELEASE_TAG || prov.sha256 !== process.env.SHELL_SHA256 || prov.revision !== process.env.EXPECTED_SHA || prov.dirty !== false) {
               console.error("Archive shell-provenance.json mismatch:", prov);
               process.exit(1);
             }
