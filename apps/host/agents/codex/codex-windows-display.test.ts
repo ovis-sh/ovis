@@ -62,6 +62,7 @@ it.each([
   ["codex.exe -mo3 resume " + id, false],
   ["codex.exe -Coops -pwork -sread-only -aon-request -cfoo=123 resume " + id, false],
   ["codex.exe -mo3 exec resume " + id, true],
+  ["codex.exe -mo3 prompt exec resume " + id, true],
   ["codex.exe -ipicture.png e resume " + id, true],
   ["codex.exe resume " + id + " -- --cloud", false],
   ["codex.exe -C exec resume " + id + " exec", false],
@@ -85,6 +86,7 @@ it("honors attached -c status overrides when verifying a displayed thread ID", (
   const status = { focus: "single", main: id } as const;
   writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
   expect(statusConfigured(home, ['-ctui.status_line=["thread-name"]'], status)).toBe(false);
+  expect(statusConfigured(home, ['-ctui.status_line=[\n"thread-name"\n]'], status)).toBe(false);
   writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-name"]');
   expect(statusConfigured(home, ['-ctui.status_line=["thread-id"]'], status)).toBe(true);
 });
