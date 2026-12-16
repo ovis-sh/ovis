@@ -22,7 +22,12 @@ export interface WebForwards {
   open: Map<string, WebForward>;
   pending: Map<string, PendingWebForward>;
   tail: Promise<unknown>;
+  /** the binds and ports a request asked for: a forward of one lasts as long as the connection, as it always did */
+  asked: Set<string>;
 }
+
+/** Who a forward is opened for: a request (POST /api/machines/<id>/forward), or a browser panel, which ends it with its last owner. */
+export type ForwardHolder = "request" | "panel";
 
 /** What a forward reads of the PC's runtime, each time: it holds the forwards and stops when the connection changes. */
 interface ForwardedPc {
@@ -31,8 +36,39 @@ interface ForwardedPc {
   webForwards?: WebForwards | undefined;
 }
 
+/**
+ * A failed cancellation keeps the entry: counted against the cap, never returned as a working forward, and cancelled
+ * again by the next retirement.
+ */
+async function retire(forwards: WebForwards, key: string, forward: WebForward): Promise<void> {
+  forward.retiring = true;
+  await forward.ssh.close();
+  forwards.open.delete(key);
+}
+
+/**
+ * Ends the forward to `remotePort` once nothing shows that port any more (a browser panel's last owner let go,
+ * apps/host/services/browser/browser-panels.ts): its listener and the master's forward. It is not handed out again
+ * from this call on, and ends in its turn behind what this connection is opening: a request for the same port after
+ * it opens a new one. False where none was open, and for a port a request asked for too: that forward is not a
+ * panel's own to end.
+ */
+export function closeWebForward(runtime: Pick<ForwardedPc, "webForwards"> | undefined, remotePort: number, bind: string): Promise<boolean> {
+  const forwards = runtime?.webForwards;
+  const key = `${bind}:${remotePort}`;
+  const open = forwards?.open.get(key);
+  if (!forwards || !open || forwards.asked.has(key)) return Promise.resolve(false);
+  open.retiring = true;
+  const closing = forwards.tail.then(async () => {
+    if (forwards.open.get(key) === open) await retire(forwards, key, open);
+    return true;
+  });
+  forwards.tail = closing.catch(() => undefined);
+  return closing;
+}
+
 /** A browser's local TCP forward is separate from the bridge and belongs to this SSH connection. */
-export async function openWebForward(runtime: ForwardedPc | undefined, id: string, remotePort: number, bind: string, ovisPort: number, signal: AbortSignal): Promise<number> {
+export async function openWebForward(runtime: ForwardedPc | undefined, id: string, remotePort: number, bind: string, ovisPort: number, signal: AbortSignal, holder: ForwardHolder = "request"): Promise<number> {
   const cancelled = () => new MachineForwardError("forward_cancelled", "Opening this SSH port forward was cancelled");
   if (signal.aborted) throw cancelled();
   if (id === LOCAL_MACHINE || (runtime && runtime.machine.kind !== "ssh")) throw new MachineForwardError("forward_not_ssh", "This PC is not connected over SSH");
@@ -40,8 +76,9 @@ export async function openWebForward(runtime: ForwardedPc | undefined, id: strin
   const ssh = runtime.ssh;
   const offline = () => new MachineForwardError("machine_offline", "Connect this PC over SSH first");
   if (!ssh?.connected() || runtime.machine.state !== "connected") throw offline();
-  const forwards: WebForwards = runtime.webForwards ??= { open: new Map(), pending: new Map(), tail: Promise.resolve() };
+  const forwards: WebForwards = runtime.webForwards ??= { open: new Map(), pending: new Map(), tail: Promise.resolve(), asked: new Set() };
   const key = `${bind}:${remotePort}`;
+  if (holder === "request") forwards.asked.add(key);
   // Each request waits on its own signal; an aborted one alone is told so.
   const wait = async (entry: PendingWebForward): Promise<number> => {
     entry.waiters++;
@@ -74,13 +111,6 @@ export async function openWebForward(runtime: ForwardedPc | undefined, id: strin
     if (shared.signal.aborted) throw cancelled();
     if (!current()) throw offline();
   };
-  const retire = async (key: string, forward: WebForward) => {
-    // A failed cancellation keeps the entry: counted against the cap, never returned as a working forward, and cancelled
-    // again by the next retirement.
-    forward.retiring = true;
-    await forward.ssh.close();
-    forwards.open.delete(key);
-  };
   const opening = forwards.tail.then(async () => {
     try {
       check();
@@ -88,10 +118,10 @@ export async function openWebForward(runtime: ForwardedPc | undefined, id: strin
       if (cached !== undefined) return cached;
       check();
       const same = forwards.open.get(key);
-      if (same?.retiring) await retire(key, same);
+      if (same?.retiring) await retire(forwards, key, same);
       else if (forwards.open.size >= WEB_FORWARDS_PER_MACHINE) {
         const oldest = forwards.open.entries().next().value;
-        if (oldest) await retire(...oldest);
+        if (oldest) await retire(forwards, ...oldest);
       }
       check();
       const tunnel = await ssh.forward(remotePort, true, bind);
@@ -104,7 +134,7 @@ export async function openWebForward(runtime: ForwardedPc | undefined, id: strin
       const opened = { port, ssh: tunnel };
       forwards.open.set(key, opened);
       if (shared.signal.aborted) {
-        await retire(key, opened);
+        await retire(forwards, key, opened);
         throw cancelled();
       }
       return port;
