@@ -98,9 +98,10 @@ export function trimUrl(url: string, trailing = ".,:;!?'\"*_~"): string {
   return url.slice(0, end);
 }
 
-// Leave [label]( for the link or image rule. Stop the lookahead at the next bracket so
-// a line of unclosed brackets costs one scan, and keep brackets in IPv6 hosts and queries.
-const RE_BARE_ADDRESS = /(https?:\/\/|www\.|file:\/\/\/)(?:(?!\[[^[\]\n]*\]\()[^\s<>"`\p{Cc}])+/iuy;
+const RE_BARE_ADDRESS = /(https?:\/\/|www\.|file:\/\/\/)/iy;
+// Leave adjacent addresses, links and bold words to the next rule. Each label stops at
+// the next bracket so unclosed brackets take one scan. Keep query keys like x[a][b]=1.
+const RE_ADDRESS_END = /[\s<>"`\p{Cc}]|[，。](?=https?:\/\/|www\.|file:\/\/\/)|\[[^[\]\n]*\](?:\(|\[[^[\]\n]*\](?![=[]))|\*\*[^*\n]+\*\*(?=\s|$)/giu;
 const RE_WWW_BEFORE = /[\w.@/-]/;
 
 /** Streaming needs the whole match, including any trailing Markdown punctuation. */
@@ -108,7 +109,14 @@ export function bareAddressAt(source: string, start: number, underscored = false
   const before = source[start - 1] ?? "";
   if (/[wW]/.test(source[start]!) && RE_WWW_BEFORE.test(before) && !(underscored && before === "_")) return null;
   RE_BARE_ADDRESS.lastIndex = start;
-  return RE_BARE_ADDRESS.exec(source);
+  const match = RE_BARE_ADDRESS.exec(source);
+  if (match === null) return null;
+  const body = RE_BARE_ADDRESS.lastIndex;
+  RE_ADDRESS_END.lastIndex = body;
+  const end = RE_ADDRESS_END.exec(source)?.index ?? source.length;
+  if (end === body) return null;
+  match[0] = source.slice(start, end);
+  return match;
 }
 
 /** Keep a Korean particle after an ASCII word outside the link. After a slash or query delimiter
