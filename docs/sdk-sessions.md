@@ -103,6 +103,9 @@ custom provider. Anyone who sees that terminal can see the ID, including outside
 To skip automatic setup, start the Ovis host with `OVIS_CODEX_THREAD_ID=0`.
 To change the footer yourself, run `/statusline` in Codex. Ovis records the first
 setup in `$CODEX_HOME/.ovis-thread-id-v1` so it won't undo your choice.
+If you save `config.toml` at the instant Ovis replaces it, Ovis keeps the displaced
+file as `$CODEX_HOME/.ovis-config-<uuid>.bak`. Compare it with `config.toml` to
+recover any settings you changed.
 
 When two panes show the same answer, Chat can use the visible ID to find the matching
 conversation. With `/side` open, Chat checks which editor has focus. A new thread

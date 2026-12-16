@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as exchange from "../../platform/exchange-files.ts";
 import { ensureCodexThreadIdOnce } from "./codex-statusline-setup.ts";
 
 describe.skipIf(process.platform === "win32")("Codex status line on first Ovis launch", () => {
@@ -53,6 +54,7 @@ describe.skipIf(process.platform === "win32")("Codex status line on first Ovis l
     expect(edited).toContain(original.match(/#.*/)![0]!);
     expect(edited).toContain("'model-name'");
     expect(lstatSync(config).mode & 0o777).toBe(0o640);
+    expect(fs.readdirSync(root).sort()).toEqual([".ovis-thread-id-v1", "config.toml"]);
     ensureCodexThreadIdOnce(root);
     expect(read()).toBe(edited);
     writeFileSync(config, original);
@@ -85,10 +87,28 @@ describe.skipIf(process.platform === "win32")("Codex status line on first Ovis l
     expect(read()).toBe("model = 'saved'");
   });
 
-  it.each(["fsyncSync", "renameSync"] as const)("retries on the next launch after %s fails", (operation) => {
+  it("preserves a save between the last read and the exchange, without undoing a subsequent save", () => {
+    writeFileSync(config, "model = 'original'");
+    const incoming = join(root, "editor.tmp");
+    writeFileSync(incoming, "model = 'concurrent'");
+    const publish = exchange.exchangeFiles;
+    const race = spyOn(exchange, "exchangeFiles").mockImplementationOnce((left, right) => {
+      fs.renameSync(incoming, config);
+      publish(left, right);
+      writeFileSync(config, "model = 'subsequent'");
+    });
+    try { ensureCodexThreadIdOnce(root); } finally { race.mockRestore(); }
+    expect(read()).toBe("model = 'subsequent'");
+    const backups = fs.readdirSync(root).filter(name => name.startsWith(".ovis-config-"));
+    expect(backups).toHaveLength(1);
+    expect(readFileSync(join(root, backups[0]!), "utf8")).toBe("model = 'concurrent'");
+  });
+
+  it.each(["fsyncSync", "exchangeFiles"] as const)("retries on the next launch after %s fails", (operation) => {
     const original = "[tui]\nstatus_line = ['model-name']";
     writeFileSync(config, original);
-    const failed = spyOn(fs, operation).mockImplementationOnce(() => { throw new Error("no space left"); });
+    const fail = () => { throw new Error("no space left"); };
+    const failed = operation === "fsyncSync" ? spyOn(fs, operation).mockImplementationOnce(fail) : spyOn(exchange, operation).mockImplementationOnce(fail);
     try { ensureCodexThreadIdOnce(root); } finally { failed.mockRestore(); }
     expect(read()).toBe(original);
     expect(fs.readdirSync(root)).toEqual(["config.toml"]);

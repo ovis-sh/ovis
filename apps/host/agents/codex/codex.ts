@@ -27,7 +27,10 @@ import { footedAnswerMatches, footedTailTranscript, footedShortTranscript, foote
 import { titledCandidate } from "./codex-titles.ts";
 import { codexSidebarVisible } from "./codex-display-screen.ts";
 
-export const defaultCodexHome = (): string => process.env["CODEX_HOME"] || join(homedir(), ".codex");
+export function defaultCodexHome(login?: Record<string, string> | null): string {
+  const named = login?.["CODEX_HOME"] ?? process.env["CODEX_HOME"];
+  return named || join(login?.["HOME"] ?? homedir(), ".codex");
+}
 
 /**
  * A launcher can start Codex with its own CODEX_HOME (a

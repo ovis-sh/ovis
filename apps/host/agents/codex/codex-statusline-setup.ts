@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readSync, unlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { exchangeFiles } from "../../platform/exchange-files.ts";
 import { privateStateRefusal } from "../../platform/private-state.ts";
 
 const MAX_BYTES = 256 * 1024;
@@ -84,7 +85,8 @@ export function ensureCodexThreadIdOnce(home: string): void {
     if (!next) { claim(); return; }
     if (Buffer.byteLength(next) > MAX_BYTES) return;
 
-    const temp = join(home, ".ovis-config-" + randomUUID());
+    const temp = join(home, `.ovis-config-${randomUUID()}.bak`);
+    let cleanup = true;
     const fd = openSync(temp, "wx", 0o600);
     try {
       try {
@@ -99,12 +101,20 @@ export function ensureCodexThreadIdOnce(home: string): void {
       claim();
       try {
         if (!before) linkSync(temp, path);
-        else if (Bun.deepEquals(readConfig(path), before, true)) renameSync(temp, path);
+        else if (Bun.deepEquals(readConfig(path), before, true)) {
+          exchangeFiles(temp, path);
+          cleanup = false;
+        }
       } catch {
         unlinkSync(marker);
       }
+      if (!cleanup && before) {
+        // Exchange changes ctime. Keep the displaced file if its identity or contents changed during publication.
+        const displaced = readConfig(temp);
+        cleanup = displaced !== null && Bun.deepEquals({ ...displaced, changed: before.changed }, before, true);
+      }
     } finally {
-      try { unlinkSync(temp); } catch {}
+      if (cleanup) try { unlinkSync(temp); } catch {}
     }
   } catch {}
 }
