@@ -2,10 +2,10 @@
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import nodePath, { join } from "node:path";
-import { windowsArgv, type ProcessRow } from "../../platform/windows-processes.ts";
+import type { ProcessRow } from "../../platform/windows-processes.ts";
 import { windowsFileUsers } from "../../platform/windows-restart-manager.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
-import { isCodexExecutable } from "./codex-executable.ts";
+import { windowsCodexCommand } from "./codex-resume-argv.ts";
 import { record, string, questionReply, contentText, withoutMemoryCitations } from "./codex-transcript-parser.ts";
 import { normalizeDisplay, CODEX_TOOL_CALL, saidText, entityForm, stringsIn, parseJson, deepStrings, shownMarkup, decoded } from "./codex-screen-match.ts";
 
@@ -44,9 +44,8 @@ export async function windowsThreadHolder(home: string, id: string, table: () =>
     const { pid, started } = users[0]!;
     const row = (await table()).find((entry) => entry.pid === pid);
     if (row?.started !== windowsHolderBirth(started)) return null;
-    const argv = windowsArgv(row.commandLine ?? "");
-    const named = row.path ? [row.path, ...argv.slice(1)] : argv;
-    return isCodexExecutable(named) ? { loadedAt: file.ctimeMs, exec: execRun(named), pid, windowsStart: started } : null;
+    const command = windowsCodexCommand(row);
+    return command === null ? null : { loadedAt: file.ctimeMs, exec: command === "exec", pid, windowsStart: started };
   } catch { return null; }
 }
 

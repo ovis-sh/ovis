@@ -15,6 +15,7 @@ import { descriptorTargets, sameDescriptors, socketInodes } from "../../platform
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { descendantProcesses, windowsProcessStarted, type ProcessRow } from "../../platform/windows-processes.ts";
 import { heldThreadIds, WRITER_LOCK } from "./codex-held-threads.ts";
+import { localCodexCommand, windowsCodexCommand } from "./codex-resume-argv.ts";
 import { ROLLOUT_NAME, codexRolloutPath } from "./codex-rollout-paths.ts";
 
 export interface LinuxProcReader {
@@ -229,6 +230,8 @@ function currentWindowsProcesses<T extends { pid: number }>(rows: ProcessRow[], 
   const byPid = new Map(rows.map(row => [row.pid, row]));
   const starts = new Map<number, number>();
   for (const entry of list) {
+    const candidate = byPid.get(entry.pid);
+    if (!candidate || windowsCodexCommand(candidate) !== "interactive") return null;
     let pid = entry.pid;
     while (!starts.has(pid)) {
       const row = byPid.get(pid);
@@ -295,6 +298,7 @@ export async function codexProcessesOf(
       } catch { return foreground; }
     })
     .filter((foreground) => isCodexExecutable(Array.isArray(foreground.argv) ? foreground.argv : []));
+  if (platform === "win32" && list.some(({ argv }) => localCodexCommand(argv) !== "interactive")) return { list: [], key: "" };
   if (list.length === 0 && platform === "linux" && !processInfo?.other_machine && rawForeground.length === 0) {
     const shell = processInfo?.shell_pid;
     if (typeof shell === "number" && Number.isSafeInteger(shell) && shell > 1) {

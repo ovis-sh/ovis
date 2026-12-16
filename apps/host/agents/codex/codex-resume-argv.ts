@@ -1,4 +1,5 @@
-import { codexArgsAt } from "./codex-executable.ts";
+import { windowsArgv, type ProcessRow } from "../../platform/windows-processes.ts";
+import { codexArgsAt, codexConversationMode } from "./codex-executable.ts";
 import { UUID } from "./codex-transcript-parser.ts";
 
 const CODEX_SINGLE_VALUE_FLAGS = new Set([
@@ -12,8 +13,8 @@ const CODEX_ROOT_BOOL_FLAGS = new Set([
   "--no-daemon", "--oss", "--search", "--no-alt-screen",
 ]);
 const CODEX_RESUME_ONLY_BOOL_FLAGS = new Set(["--all", "--include-non-interactive"]);
-const NON_CHAT_COMMANDS = new Set([
-  "exec", "e", "review", "login", "logout", "mcp", "mcp-server", "plugin", "app-server", "remote-control",
+const OTHER_COMMANDS = new Set([
+  "review", "login", "logout", "mcp", "mcp-server", "plugin", "remote-control",
   "completion", "update", "doctor", "sandbox", "debug", "queue", "archive", "delete", "unarchive",
   "migrate-rollouts", "migrate-nfs-db", "exec-server", "features", "help", "apply", "a", "cloud",
 ]);
@@ -39,21 +40,32 @@ function skipCodexOption(argv: readonly string[], i: number, inResume: boolean):
   return null;
 }
 
-/** Only the first positional argument can name a subcommand. A resume prompt can itself be "review". */
-export function interactiveCodexArgs(args: readonly string[]): boolean {
-  for (let i = 0; i < args.length;) {
-    const arg = args[i]!;
-    if (arg === "--") return true;
-    if (!arg.startsWith("-")) return !NON_CHAT_COMMANDS.has(arg);
+/** Only the first positional argument can name a subcommand. A resume prompt can itself be "exec". */
+export function localCodexCommand(argv: readonly string[] | undefined): "interactive" | "app-server" | "exec" | null {
+  if (!argv || codexConversationMode(argv) !== "local") return null;
+  for (let i = codexArgsAt(argv)!; i < argv.length;) {
+    const arg = argv[i]!;
+    if (arg === "--") return "interactive";
+    if (arg === "exec" || arg === "e") return "exec";
+    if (arg === "app-server") return "app-server";
+    if (!arg.startsWith("-")) return OTHER_COMMANDS.has(arg) ? null : "interactive";
     if (["--strict-config", "--approve-for-me", "--dangerously-bypass-hook-trust", "--worktree"].includes(arg)) {
       i++;
       continue;
     }
-    const next = skipCodexOption(args, i, false);
-    if (next === null || next > args.length) return false;
+    const next = skipCodexOption(argv, i, false);
+    if (next === null || next > argv.length) return null;
     i = next;
   }
-  return true;
+  return "interactive";
+}
+
+/** A Windows executable path alone cannot distinguish a TUI from a remote client or batch run. */
+export function windowsCodexCommand(row: ProcessRow) {
+  const argv = windowsArgv(row.commandLine ?? "");
+  if (!argv[0]) return null;
+  if (row.path) argv[0] = row.path;
+  return localCodexCommand(argv);
 }
 
 export function resumedThread(argvs: readonly (readonly string[])[]): string | null {
