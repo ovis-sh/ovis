@@ -275,7 +275,7 @@ describe("the /api/workspace/pr routes", () => {
     const fake = fakeGh({
       "pr view": { stdout: prJson({ number: 42, url: "https://github.com/fork-owner/ovis/pull/42" }) },
       graphql: { stdout: graphqlJson() },
-      logs: { stdout: "line 1\n" },
+      log: { stdout: "line 1\n" },
       "pr merge": { stdout: "" },
     });
     clearPullRequestCache();
