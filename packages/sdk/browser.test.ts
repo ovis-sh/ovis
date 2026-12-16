@@ -49,14 +49,16 @@ describe("client.browser", () => {
     ]);
   });
 
-  it("gives each refusal under its own code, in the protocol's sentence and never the host's text", async () => {
+  it("gives each refusal under its own code, and never the host's text", async () => {
     const codes = Object.keys(BROWSER_REFUSALS) as BrowserRefusal[];
     const { sdk } = fixture(...codes.map((code) => Response.json({ error: { code, message: "/home/someone/private: the host's own words" } }, { status: BROWSER_REFUSALS[code].status })));
     for (const code of codes) {
       const error = await sdk().get(PANEL.id).then(() => null, (failure: OvisError) => failure);
-      expect(error).toMatchObject({ code, message: BROWSER_REFUSALS[code].message });
+      expect(error).toMatchObject({ code });
       expect(error!.kind).not.toBe("protocol");
-      expect(toSafeErrorPayload(error!)).toMatchObject({ code, message: BROWSER_REFUSALS[code].message });
+      const safe = toSafeErrorPayload(error!);
+      expect(safe.code).toBe(code);
+      expect(`${error!.message}\n${safe.message}`).not.toContain("private");
     }
   });
 

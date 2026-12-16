@@ -36,6 +36,11 @@ const OTHER_REFUSALS = {
 } as const;
 export type PanelRefusal = BrowserRefusal | keyof typeof OTHER_REFUSALS;
 
+/** Why a port did not open, as a panel says it; any other reason is `browser_forward_failed`. */
+const FORWARD_REFUSALS: Partial<Record<MachineForwardError["code"], PanelRefusal>> = {
+  machine_not_found: "machine_not_found", machine_offline: "machine_offline", forward_not_ssh: "browser_pc_unsupported", forward_full: "browser_panels_full",
+};
+
 export class BrowserPanelRefused extends Error {
   readonly status: number;
   constructor(readonly code: PanelRefusal) {
@@ -244,8 +249,7 @@ export class BrowserPanels {
     try { port = await this.options.forward(panel.machine_id, browserPanelPort(panel.url), FORWARD_BIND, signal); }
     catch (error) {
       if (!(error instanceof MachineForwardError) || error.code === "forward_cancelled") throw error;
-      if (error.code === "machine_not_found" || error.code === "machine_offline") throw new BrowserPanelRefused(error.code);
-      throw new BrowserPanelRefused(error.code === "forward_not_ssh" ? "browser_pc_unsupported" : "browser_forward_failed");
+      throw new BrowserPanelRefused(FORWARD_REFUSALS[error.code] ?? "browser_forward_failed");
     }
     // closed while its port was being opened: nothing shows that port now, so it is ended again
     if (!this.panels.has(id)) {

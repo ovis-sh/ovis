@@ -1,19 +1,14 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { MAX_PANELS_PER_PC } from "../../../../packages/protocol/browser-panel.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
-import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
-import type { CompletionTracker } from "../../panes/completion.ts";
-import { MachineManager } from "../machines/machines.ts";
+import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { MachineForwardError } from "../machines/port-forward.ts";
-import { SshConnection } from "../machines/ssh.ts";
-import type { PushService } from "../notify/push-payload.ts";
 import { BROWSER_PANELS_FILE, BrowserPanels, ROSTER_LAG_MS, type PanelRefusal, type PanelViewer } from "./browser-panels.ts";
+import { pane, roster, sshPc } from "./ssh-pc.test-helpers.ts";
 
-const pane = (pane_id: string, tab_id: string, terminal_id: string): HerdrPane => ({ pane_id, tab_id, terminal_id, workspace_id: "w1", agent_status: "idle", focused: false, revision: 0 });
-const roster = (panes: HerdrPane[], herdr_lifetime: string | undefined = "life-1"): SessionSnapshot =>
-  ({ agents: [], layouts: [], panes, protocol: 1, tabs: [], version: "test", workspaces: [], ...(herdr_lifetime === undefined ? {} : { herdr_lifetime }) });
 const pc = (id: string, kind: Machine["kind"], snapshot: SessionSnapshot | null, state: Machine["state"] = "connected"): Machine =>
   ({ id, name: id, kind, enabled: true, state, error: null, snapshot });
 
@@ -108,12 +103,13 @@ describe("opening a panel", () => {
     } finally { panels.stop(); }
   }));
 
-  it("keeps no more than sixteen panels for one PC", () => withTempDir("ovis-panels-", async (dir) => {
+  it("keeps no more panels for one PC than its limit, whichever tabs hold them", () => withTempDir("ovis-panels-", async (dir) => {
     const { panels } = registry(dir, withDesk());
-    for (let port = 3000; port < 3016; port++) await panels.open({ machineId: "local", paneId: "w1:p1", url: `http://localhost:${port}/` });
-    await refused(panels.open({ machineId: "local", paneId: "w1:p1", url: "http://localhost:3016/" }), "browser_panels_full");
+    const past = 3000 + MAX_PANELS_PER_PC;
+    for (let port = 3000; port < past; port++) await panels.open({ machineId: "local", paneId: "w1:p1", url: `http://localhost:${port}/` });
+    await refused(panels.open({ machineId: "local", paneId: "w1:p1", url: `http://localhost:${past}/` }), "browser_panels_full");
     expect((await panels.open({ machineId: "local", paneId: "w1:p2", url: "http://localhost:3000/" })).owners).toHaveLength(2);
-    expect((await panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:3016/" })).machine_id).toBe("desk");
+    expect((await panels.open({ machineId: "desk", paneId: "w1:p1", url: `http://localhost:${past}/` })).machine_id).toBe("desk");
   }));
 });
 
@@ -150,7 +146,7 @@ describe("where a window frames the page", () => {
     const panels = new BrowserPanels({ stateDir: dir, machines: withDesk, forward: async () => { throw new MachineForwardError(failure, "x"); }, release: async () => {} });
     const panel = await panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:5173/" });
     for (const [code, answered] of [["forward_failed", "browser_forward_failed"], ["forward_busy", "browser_forward_failed"], ["machine_offline", "machine_offline"],
-      ["machine_not_found", "machine_not_found"], ["forward_not_ssh", "browser_pc_unsupported"]] as const) {
+      ["machine_not_found", "machine_not_found"], ["forward_not_ssh", "browser_pc_unsupported"], ["forward_full", "browser_panels_full"]] as const) {
       failure = code;
       await refused(panels.display(panel.id, HERE, never), answered);
     }
@@ -359,34 +355,8 @@ describe("browser-panels.json", () => {
 });
 
 describe("an SSH PC's forward, through the machine manager", () => {
-  function desk(dir: string) {
-    const manager = new MachineManager(dir, {} as PushService, {} as CompletionTracker, async () => { throw new Error("local fixture offline"); });
-    type Runtime = { machine: Machine; ssh?: SshConnection };
-    const internals = manager as unknown as { machines: Map<string, Runtime>; runtime(machine: Machine): Runtime };
-    const target = { destination: "fixture-pc" };
-    const ssh = new SshConnection(target, dir);
-    Object.assign(ssh, { master: { exitCode: null, signalCode: null, kill() {} } });
-    const runtime = internals.runtime({ id: "desk", kind: "ssh", name: "Desk", target, enabled: true, state: "connected", snapshot: roster([pane("w1:p1", "w1:t1", "desk-a")], "desk-life"), error: null });
-    runtime.ssh = ssh;
-    internals.machines.set("desk", runtime);
-    const listening = new Set<number>();
-    const opened: number[] = [];
-    const closed: number[] = [];
-    const forward = spyOn(ssh, "forward").mockImplementation(async (remote) => {
-      const local = 30_000 + opened.push(remote);
-      listening.add(local);
-      return { port: local, listening: () => listening.has(local), close: async () => { if (listening.delete(local)) closed.push(remote); } };
-    });
-    const panels = new BrowserPanels({
-      stateDir: dir, machines: () => manager.list(),
-      forward: (id, remotePort, bind, signal) => manager.forwardWebPort(id, remotePort, bind, 7317, signal, "panel"),
-      release: (id, remotePort, bind) => manager.releaseWebPort(id, remotePort, bind),
-    });
-    return { panels, manager, listening, opened, closed, async [Symbol.asyncDispose]() { await manager.stop(); forward.mockRestore(); } };
-  }
-
   it("opens the forward for the page and has ended it when the last owner's close answers", () => withTempDir("ovis-panels-", async (dir) => {
-    await using f = desk(dir);
+    await using f = sshPc(dir);
     const panel = await f.panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:5173/app" });
     expect(await f.panels.display(panel.id, HERE, never)).toEqual({ url: "http://127.0.0.1:30001/app" });
     expect(await f.panels.display(panel.id, HERE, never)).toEqual({ url: "http://127.0.0.1:30001/app" });
@@ -397,7 +367,7 @@ describe("an SSH PC's forward, through the machine manager", () => {
   }));
 
   it("has no forward listening after ten opens and closes, each on a forward of its own", () => withTempDir("ovis-panels-", async (dir) => {
-    await using f = desk(dir);
+    await using f = sshPc(dir);
     const shown: string[] = [];
     for (let round = 0; round < 10; round++) {
       const panel = await f.panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:5173/" });
@@ -412,7 +382,7 @@ describe("an SSH PC's forward, through the machine manager", () => {
   }));
 
   it("gives a page opened again right after a close a new forward, never the one being ended", () => withTempDir("ovis-panels-", async (dir) => {
-    await using f = desk(dir);
+    await using f = sshPc(dir);
     const first = await f.panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:5173/" });
     const before = await f.panels.display(first.id, HERE, never);
     const closing = f.panels.close(first.id);
@@ -424,7 +394,7 @@ describe("an SSH PC's forward, through the machine manager", () => {
   }));
 
   it("leaves a forward a request asked for too: that one is not the panel's own", () => withTempDir("ovis-panels-", async (dir) => {
-    await using f = desk(dir);
+    await using f = sshPc(dir);
     const panel = await f.panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:5173/" });
     const shown = await f.panels.display(panel.id, HERE, never);
     const asked = await f.manager.forwardWebPort("desk", 5173, "127.0.0.1", 7317, never);
@@ -432,5 +402,51 @@ describe("an SSH PC's forward, through the machine manager", () => {
     expect(await f.panels.close(panel.id)).toBeNull();
     expect(f.closed).toEqual([]);
     expect(f.listening).toEqual(new Set([asked]));
+  }));
+
+  it("refuses a panel past the PC's limit, and every page shown keeps its port", () => withTempDir("ovis-panels-", async (dir) => {
+    await using f = sshPc(dir);
+    const shown: number[] = [];
+    for (let port = 3000; port < 3000 + MAX_PANELS_PER_PC; port++) {
+      const panel = await f.panels.open({ machineId: "desk", paneId: "w1:p1", url: `http://localhost:${port}/` });
+      shown.push(Number(new URL((await f.panels.display(panel.id, HERE, never)).url).port));
+    }
+    await refused(f.panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:4000/" }), "browser_panels_full");
+    expect(f.closed).toEqual([]);
+    expect(f.listening).toEqual(new Set(shown));
+  }));
+
+  it("makes room by ending the oldest forward a request alone asked for, and refuses a request rather than end one a panel shows", () => withTempDir("ovis-panels-", async (dir) => {
+    await using f = sshPc(dir);
+    const show = async (port: number): Promise<number> => {
+      const panel = await f.panels.open({ machineId: "desk", paneId: "w1:p1", url: `http://localhost:${port}/` });
+      return Number(new URL((await f.panels.display(panel.id, HERE, never)).url).port);
+    };
+    // a panel's forward is the oldest, a request's the next: the PC's forwards are then filled up by panels
+    const oldest = await show(3000);
+    await f.manager.forwardWebPort("desk", 9000, "127.0.0.1", 7317, never);
+    for (let port = 3001; port < 3000 + MAX_PANELS_PER_PC - 1; port++) await show(port);
+    expect(f.listening.size).toBe(MAX_PANELS_PER_PC);
+
+    await show(3999);
+    expect(f.closed).toEqual([9000]);
+    expect(f.listening.has(oldest)).toBe(true);
+    await expect(f.manager.forwardWebPort("desk", 9001, "127.0.0.1", 7317, never)).rejects.toMatchObject({ code: "forward_full" });
+    expect(f.closed).toEqual([9000]);
+    expect(f.listening.size).toBe(MAX_PANELS_PER_PC);
+  }));
+
+  it("forgets that a request asked for a port once that forward is gone: the next one there is the panel's own to end", () => withTempDir("ovis-panels-", async (dir) => {
+    await using f = sshPc(dir);
+    await f.manager.forwardWebPort("desk", 5173, "127.0.0.1", 7317, never);
+    // as many more ports as the PC keeps forwarded: the first one's forward makes room for the last and is gone
+    for (let port = 9000; port < 9000 + MAX_PANELS_PER_PC; port++) await f.manager.forwardWebPort("desk", port, "127.0.0.1", 7317, never);
+    expect(f.closed).toEqual([5173]);
+
+    const panel = await f.panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:5173/" });
+    const shown = Number(new URL((await f.panels.display(panel.id, HERE, never)).url).port);
+    expect(await f.panels.close(panel.id)).toBeNull();
+    expect(f.closed).toEqual([5173, 9000, 5173]);
+    expect(f.listening.has(shown)).toBe(false);
   }));
 });

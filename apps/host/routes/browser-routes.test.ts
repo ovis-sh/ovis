@@ -8,8 +8,14 @@ import { createHttpTransport, createNativeClient, type NativeClient } from "../.
 import { createHostClient, routeMissing } from "../../../packages/sdk/host.ts";
 import { startCoreWire } from "../herdr-core/core-wire.ts";
 import { withTestServer } from "../server-test-helpers.ts";
+import { sshPc } from "../services/browser/ssh-pc.test-helpers.ts";
+import { handleRequest, type ServerContext } from "./dispatch.ts";
 
 interface Served {
+  readonly origin: string;
+  readonly token: string;
+  /** the server's own context, for a request handed to the dispatcher as some other caller's */
+  readonly context: ServerContext;
   readonly sdk: NativeClient;
   readonly app: ReturnType<typeof createHostClient>;
   /** a request with the server's token and nothing else, answered as { status, code } */
@@ -32,6 +38,7 @@ function served(run: (served: Served) => Promise<void>, machines = true) {
         const origin = `http://127.0.0.1:${server.port}`;
         const transport = createHttpTransport({ url: origin, token });
         await run({
+          origin, token, context: server.context,
           sdk: createNativeClient({ transport }), app: createHostClient(transport),
           ask: async (path, init) => {
             const headers = new Headers(init?.headers);
@@ -120,6 +127,55 @@ it("keeps the panel of a tab made a moment ago through the roster reads that cat
     await rosterShows(made.pane_id);
     expect(await sdk.browser.list()).toEqual([panel]);
   }));
+
+/** Who asks where an SSH PC's page is framed. What a case leaves out is the owner's own app, in a window on this PC. */
+interface Asker {
+  /** where the request comes from; null for one that came through the relay */
+  readonly address?: string | null;
+  /** headers in place of the app's own, or on top of them; null takes one away */
+  readonly headers?: Readonly<Record<string, string | null>>;
+  readonly query?: string;
+  readonly peer?: ServerContext["peer"];
+}
+
+it("forwards an SSH PC's port only for the owner's own app in a window on this PC, and opens none for anyone else", () =>
+  served(({ origin, token, context }) => withTempDir("browser-panels-desk-", async (dir) => {
+    await using desk = sshPc(dir);
+    const panel = await desk.panels.open({ machineId: "desk", paneId: "w1:p1", url: PAGE });
+    const { devices } = context.services;
+    const watcher = devices.pair(devices.startPairing().code, "Viewer", "watch");
+    if (watcher === null) throw new Error("the watching device did not pair");
+    const display = async ({ address = "127.0.0.1", headers = {}, query = "", peer }: Asker): Promise<string> => {
+      const sent = new Headers({ host: new URL(origin).host, origin, authorization: `Bearer ${token}`, "x-herdr-machine": "1", "x-herdr-update": "1" });
+      for (const [name, value] of Object.entries(headers)) if (value === null) sent.delete(name); else sent.set(name, value);
+      const asked: ServerContext = {
+        ...context, requestIP: () => (address === null ? null : { address }), ...(peer === undefined ? {} : { peer }),
+        services: { ...context.services, browserPanels: desk.panels },
+      };
+      const response = await handleRequest(new Request(`${origin}${BROWSER_PANELS_PATH}/${panel.id}/display${query}`, { method: "POST", headers: sent }), asked);
+      if (response === undefined) throw new Error("the dispatcher answered nothing");
+      const body = await response.json() as { url?: string; error?: { code?: string } };
+      return `${response.status} ${body.error?.code ?? body.url}`;
+    };
+    const relayed: ServerContext["peer"] = { kind: "relay", device: { id: "aaaaaaaaaaaaaaaa", label: "Phone", role: "drive" }, sessionId: "s", serverId: "0123456789abcdef0123456789abcdef", key: "" };
+
+    expect(await Promise.all([
+      display({ address: "100.64.0.7" }),
+      display({ headers: { "x-forwarded-for": "100.64.0.7" } }),
+      display({ address: null, peer: relayed, headers: { authorization: null } }),
+      display({ headers: { "x-herdr-update": null } }),
+      display({ query: "?from=a-link" }),
+      display({ headers: { origin: "https://elsewhere.example" } }),
+      display({ headers: { authorization: `Device ${watcher.token}` } }),
+    ])).toEqual([
+      "501 browser_viewer_elsewhere", "501 browser_viewer_elsewhere", "501 browser_relay_unsupported",
+      "403 owner_only", "403 owner_only", "403 invalid_origin", "403 read_only",
+    ]);
+    expect(desk.opened).toEqual([]);
+
+    expect(await display({})).toBe("200 http://127.0.0.1:30001/app");
+    expect(desk.opened).toEqual([5173]);
+  })));
 
 it("has no such routes on a server that manages no PCs", () =>
   served(async ({ sdk, app, ask }) => {

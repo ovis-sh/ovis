@@ -1,4 +1,4 @@
-import { BROWSER_REFUSALS, isBrowserRefusal, type BrowserPanel, type BrowserPanelDisplay } from "../protocol/browser-panel.ts";
+import type { BrowserPanel, BrowserPanelDisplay } from "../protocol/browser-panel.ts";
 import { browserRequests } from "./browser-requests.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
 import { type OvisTransport, assertValidMachineId, requestJson } from "./transport.ts";
@@ -20,7 +20,8 @@ export interface CloseBrowserPanelOptions extends BrowserPanelOptions {
 /**
  * A PC's browser panels (packages/protocol/browser-panel.ts): pages that PC serves on its own localhost, each shown
  * as a panel of the tab it was opened from. The panel is drawn by the app's own window, in that browser's profile;
- * these calls open, read and close what the server keeps, and start no browser.
+ * these calls open, read and close what the server keeps, and start no browser. A refusal rejects with an OvisError
+ * under the protocol's own code (`BrowserRefusal`), as `browser_wrong_pc` for an address of another computer.
  */
 export interface BrowserApi {
   list(options?: BrowserPanelOptions): Promise<BrowserPanel[]>;
@@ -49,39 +50,31 @@ function checked<T extends object>(options: T | undefined, keys: readonly string
   return options;
 }
 
-/** A refusal the protocol names is told in its own sentence: the host's code says which, and the sentence is the protocol's, not the host's text. */
-async function worded<T>(asked: Promise<T>): Promise<T> {
-  try { return await asked; } catch (error) {
-    if (!(error instanceof OvisError) || !isBrowserRefusal(error.code)) throw error;
-    throw new OvisError({ kind: error.kind, code: error.code, message: BROWSER_REFUSALS[error.code].message, retryable: error.retryable, details: error.details, upstream: false, cause: error });
-  }
-}
-
 export function createBrowserApi(transport: OvisTransport, machineId = "local"): BrowserApi {
   const pc = assertValidMachineId(machineId);
   const requests = browserRequests((url, init) => requestJson(transport, url, init));
   return {
     async list(options) {
-      return worded(requests.list(pc, checked(options, SIGNAL_KEYS, "browser.list")?.signal));
+      return requests.list(pc, checked(options, SIGNAL_KEYS, "browser.list")?.signal);
     },
     async open(paneId, url, options) {
       requireText(paneId, "paneId", "browser.open");
       requireText(url, "url", "browser.open");
       const { profile, signal } = checked(options, OPEN_KEYS, "browser.open") ?? {};
-      return worded(requests.open({ machine_id: pc, pane_id: paneId, url, ...(profile !== undefined ? { profile } : {}) }, signal));
+      return requests.open({ machine_id: pc, pane_id: paneId, url, ...(profile !== undefined ? { profile } : {}) }, signal);
     },
     async get(panelId, options) {
       requireText(panelId, "panelId", "browser.get");
-      return worded(requests.get(panelId, checked(options, SIGNAL_KEYS, "browser.get")?.signal));
+      return requests.get(panelId, checked(options, SIGNAL_KEYS, "browser.get")?.signal);
     },
     async display(panelId, options) {
       requireText(panelId, "panelId", "browser.display");
-      return worded(requests.display(panelId, checked(options, SIGNAL_KEYS, "browser.display")?.signal));
+      return requests.display(panelId, checked(options, SIGNAL_KEYS, "browser.display")?.signal);
     },
     async close(panelId, options) {
       requireText(panelId, "panelId", "browser.close");
       const { tabId, signal } = checked(options, CLOSE_KEYS, "browser.close") ?? {};
-      return worded(requests.close(panelId, tabId, signal));
+      return requests.close(panelId, tabId, signal);
     },
   };
 }

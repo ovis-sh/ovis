@@ -17,7 +17,12 @@
 
 /** GET lists, POST opens; `/<id>` reads or closes one; `/<id>/display` names the address a window frames. */
 export const BROWSER_PANELS_PATH = "/api/browser-panels";
-export const MAX_PANELS_PER_PC = 16;
+/**
+ * The panels one PC keeps, and the ports of an SSH PC the server forwards at once
+ * (apps/host/services/machines/port-forward.ts): one number, since each panel of an SSH PC needs a port of its own
+ * at most. A panel past it is refused (`browser_panels_full`); none is shown at the cost of another one's port.
+ */
+export const MAX_PANELS_PER_PC = 8;
 const MAX_URL_LENGTH = 2048;
 
 export const BROWSER_PANEL_ID = /^[A-Za-z0-9_-]{8,64}$/;

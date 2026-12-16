@@ -26,7 +26,11 @@ export function browserRequests(ask: Ask) {
     async get(id: string, signal?: AbortSignal): Promise<BrowserPanel> {
       return (await ask<BrowserPanelOpened>(one(id), read(signal))).panel;
     },
-    /** `x-herdr-update`: for a page of an SSH PC the server opens a port there, which it does only for its own app's page. */
+    /**
+     * `x-herdr-update`: the server forwards a port to an SSH PC only for a request that carries it, since no form on
+     * another site's page can send a header of its own (update-api.ts updateRequestAllowed). It is no credential: any
+     * caller sends it, and what lets one in is the owner's own.
+     */
     display(id: string, signal?: AbortSignal): Promise<BrowserPanelDisplay> {
       return ask<BrowserPanelDisplay>(one(id, "/display"), { method: "POST", headers: { ...FROM_APP, "x-herdr-update": "1" }, ...(signal && { signal }) });
     },

@@ -124,6 +124,7 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
       if (!docked || hidden || frontTab === null) return;
       const panel = panels.forTab(machineId, frontTab);
       const key = panel === undefined ? null : pageFor(panel.url, panel.machine_id, window.location, true);
+      // shown whatever Web links is set to (`reopening`): that setting says where a link opens, and this page is the tab's already
       if (panel === undefined || key === null || !act.current.open(panel.url, false, panel.machine_id, true)) return;
       panels.show({ page: key, machineId: panel.machine_id, panelId: panel.id, tabId: frontTab });
       return;
