@@ -5,9 +5,9 @@ import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "./conversation.ts";
 import { paneTranscript, type NativeTranscript } from "./transcript-paths.ts";
 import { type ClaudePreviewTarget, claudePreviewTarget, forgets, forgottenSince, rebound } from "./transcript-state.ts";
-import { CONVERSATION_DELTA_MAX_BYTES, type ConversationDeltaMessage } from "../agents/common/conversation-delta.ts";
-import { claudeWriteTarget } from "../agents/claude/claude-selection.ts";
-import { claudePreviewScreen } from "../agents/claude/claude-preview-screen.ts";
+import type { ConversationDeltaMessage } from "../agents/common/conversation-delta.ts";
+import { claudeWriteTarget, foregroundChoice } from "../agents/claude/claude-selection.ts";
+import { type ClaudePreview, claudePreviewSnapshot } from "../agents/claude/claude-preview-screen.ts";
 import { withKnownClaudePane } from "../agents/claude/transcript-claude.ts";
 import { agyDatabasePath } from "../agents/agy/agy.ts";
 import { servedStatus } from "../approvals/codex.ts";
@@ -28,7 +28,7 @@ interface WatchedConversation {
   nextResolve: number;
   resolving: boolean;
   readingScreen?: boolean;
-  preview?: { target: ClaudePreviewTarget; text: string; tail?: string; sent: number; next: number };
+  preview?: { target: ClaudePreviewTarget; snapshot?: ClaudePreview; sent: number; next: number };
 }
 
 interface RetainedTranscript {
@@ -160,7 +160,7 @@ export class ConversationMonitor {
       delete state.preview;
       return;
     }
-    if (state.preview?.target !== target) state.preview = { target, text: "", sent: 0, next: 0 };
+    if (state.preview?.target !== target) state.preview = { target, sent: 0, next: 0 };
     const preview = state.preview;
     if (Date.now() < preview.next) return;
     const socket = herdrSocketPath();
@@ -170,23 +170,20 @@ export class ConversationMonitor {
     const sample = async () => {
       if (!await guard.confirm()) return;
       const screen = await paneRead({ paneId, source: "detection", format: "text", timeoutMs: 1000 });
+      const snapshot = claudePreviewSnapshot(screen.text, preview.snapshot);
+      if (snapshot && (await foregroundChoice(paneId))?.selection !== target.selection) return;
       if (this.panes.get(paneId) !== state || state.preview !== preview || herdrSocketPath() !== socket
         || !guard.current() || rebound(paneId, transcript) || fileIdentity(path) !== file
         || claudePreviewTarget(paneId, path, file) !== target) return;
       const now = Date.now();
       if (/\besc to interrupt\b/iu.test(screen.text)) preview.next = now;
-      const text = claudePreviewScreen(screen.text, preview.tail ?? preview.text);
-      if (!text) return;
-      // Once the frame is full, retain a rolling tail to verify that its prefix is still streaming.
-      if (preview.tail !== undefined || Buffer.byteLength(text) > CONVERSATION_DELTA_MAX_BYTES) {
-        preview.tail = text.slice(-CONVERSATION_DELTA_MAX_BYTES);
-      }
-      const snapshot = preview.tail === undefined ? text : preview.text;
-      if (!snapshot || (preview.text === snapshot && now - preview.sent < CLAUDE_PREVIEW_REPLAY_MS)) return;
-      preview.text = snapshot;
+      if (!snapshot) return;
+      const unchanged = preview.snapshot?.text === snapshot.text;
+      preview.snapshot = snapshot;
+      if (unchanged && now - preview.sent < CLAUDE_PREVIEW_REPLAY_MS) return;
       preview.sent = now;
       this.emitPreview?.({ type: "conversation-delta", pane_id: paneId,
-        claude_preview: { history_id: target.history_id, transcript_bytes: target.transcript_bytes, text: snapshot } });
+        claude_preview: { history_id: target.history_id, transcript_bytes: target.transcript_bytes, text: snapshot.text } });
     };
     void sample().catch(() => {}).finally(() => { state.readingScreen = false; });
   }

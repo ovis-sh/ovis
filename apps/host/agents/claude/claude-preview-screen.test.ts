@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { claudePreviewScreen } from "./claude-preview-screen.ts";
+import { claudePreviewScreen, claudePreviewSnapshot } from "./claude-preview-screen.ts";
 
 const rule = "─".repeat(120);
 const footer = "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents";
@@ -10,6 +10,16 @@ const box = [rule, "❯", rule, footer];
 const wide = (...rows: string[]) => [...rows, "", spinner, "", effort, ...box].join("\n");
 
 describe("Claude Code reply preview", () => {
+  it("bounds a late watcher's first oversized frame on a UTF-8 boundary and keeps that prefix", () => {
+    const prefix = "가".repeat(5461);
+    const first = claudePreviewSnapshot(wide("● " + prefix + "🌿"), undefined);
+    expect(first?.text.length).toBe(prefix.length);
+    expect(first?.text).toBe(prefix);
+    const next = claudePreviewSnapshot(wide("● " + prefix + "🌿 grows"), first!);
+    expect(next?.text).toBe(prefix);
+    expect(next?.tail?.endsWith("🌿 grows")).toBe(true);
+  });
+
   it("takes just the block still growing above the spinner", () => {
     const screen = wide("❯ First question", "● First answer.", "❯ Next question", "",
       "● Amberlake opens beside a long and quiet valley where the westbound train pauses every morning. The first platform",

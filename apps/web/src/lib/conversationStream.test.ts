@@ -56,6 +56,18 @@ describe("conversationStream", () => {
     expect(mergeLiveStreamTail(tool, next, null).turn?.parts).toEqual([...tool.parts, text]);
   });
 
+  it("shows a Claude answer after a progress update without overwriting the commentary", () => {
+    const update = { kind: "text", phase: "commentary", text: "Checking" } as const;
+    const turn: ConversationTurn = { role: "assistant", ts: "2", parts: [update] };
+    const context = { ...reading, lastTurn: turn, turnCount: 2, conversation: { ...claude, turns: [prompt, turn] } };
+    const next = applyConversationDelta(null, preview("Checking complete"), context);
+    expect(mergeLiveStreamTail(turn, next, null).turn?.parts).toEqual([update, { kind: "text", text: "Checking complete" }]);
+    const recorded: ConversationTurn = { ...turn, parts: [...turn.parts, { kind: "text", text: "Checking complete" }] };
+    expect(applyConversationDelta(null, preview("Late"), {
+      ...context, lastTurn: recorded, conversation: { ...claude, turns: [prompt, recorded] },
+    })).toBeNull();
+  });
+
   it("hands identical replies on either side of a tool to their own recorded step", () => {
     const user: ConversationTurn = { role: "user", ts: "1", parts: [{ kind: "text", text: "Check" }] };
     const done = { kind: "text", text: "Done." } as const;

@@ -6,7 +6,8 @@ export const CLAUDE_PREVIEW_REPLAY_MS = 1000;
 
 export function awaitingClaudeReply(turn: ConversationTurn | undefined): boolean {
   const tail = turn?.parts.at(-1);
-  return turn?.role === "user" || tail?.kind === "thinking" || tail?.kind === "tool";
+  return turn?.role === "user" || tail?.kind === "thinking" || tail?.kind === "tool"
+    || (tail?.kind === "text" && tail.phase === "commentary");
 }
 
 /** One turn of a structured agent conversation (the chat lens source). */

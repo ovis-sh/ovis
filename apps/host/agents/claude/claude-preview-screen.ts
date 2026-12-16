@@ -1,3 +1,4 @@
+import { CONVERSATION_DELTA_MAX_BYTES } from "../common/conversation-delta.ts";
 import { findLastIndex, plainLines, SOLID_RULE_RE } from "../../dialogs/shared.ts";
 
 const working = /^[·✢✳✶✻✽*] \S.*…(?: \(.*\))?$/u;
@@ -61,4 +62,18 @@ export function claudePreviewScreen(screen: string, previous?: string): string |
   const at = before.indexOf(anchor);
   if (at < 0 || before.indexOf(anchor, at + 1) >= 0 || !visible.startsWith(before.slice(at))) return null;
   return previous.slice(0, at) + text;
+}
+
+export interface ClaudePreview {
+  text: string;
+  tail?: string;
+}
+
+export function claudePreviewSnapshot(screen: string, previous?: ClaudePreview): ClaudePreview | null {
+  const text = claudePreviewScreen(screen, previous?.tail ?? previous?.text);
+  if (!text) return null;
+  if (previous?.tail === undefined && Buffer.byteLength(text) <= CONVERSATION_DELTA_MAX_BYTES) return { text };
+  // Keep the prefix on screen and a rolling tail to recognize the next scroll.
+  const prefix = previous?.text ?? text.slice(0, new TextEncoder().encodeInto(text, new Uint8Array(CONVERSATION_DELTA_MAX_BYTES)).read);
+  return { text: prefix, tail: text.slice(-CONVERSATION_DELTA_MAX_BYTES) };
 }

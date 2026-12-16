@@ -332,7 +332,7 @@ export function mergeLiveStreamTail(
 
   if (streamedText !== "") {
     const tail = parts.at(-1);
-    if (tail?.kind === "text") {
+    if (tail?.kind === "text" && overlay.claudePreviewBytes === undefined) {
       if (streamedText.length > tail.text.length && streamedText.startsWith(tail.text)) {
         parts[parts.length - 1] = { ...tail, text: streamedText };
         changed = true;
