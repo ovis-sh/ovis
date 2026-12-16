@@ -30,7 +30,8 @@ export function WorkspacePullRequestsDialog({ target, machineName, onClose }: Wo
     setSelectedNumber(target.initialPrNumber ?? aggregatePrimaryPr(target.prs)?.number ?? target.prs[0]?.number);
   }, [target.machineId, target.paneId, target.checkoutPath, target.initialPrNumber, target.prs]);
 
-  const branch = target.branch ?? target.prs[0]?.head_ref;
+  const selectedPr = target.prs.find((item) => item.number === selectedNumber) ?? target.prs[0];
+  const branch = selectedPr?.head_ref ?? target.branch;
 
   return (
     <UiDialog
@@ -105,10 +106,11 @@ export function WorkspacePullRequestsDialog({ target, machineName, onClose }: Wo
         )}
         <div className="min-h-0 flex-1 overflow-y-auto">
           <PullRequestPanel
-            key={`${target.machineId}:${target.paneId}:${target.checkoutPath}:${selectedNumber ?? ""}`}
+            key={`${target.machineId}:${target.paneId}:${target.checkoutPath}:${selectedPr?.repo ?? ""}:${selectedNumber ?? ""}`}
             paneId={target.paneId}
             directory={target.checkoutPath}
             prNumber={selectedNumber}
+            prRepo={selectedPr?.repo}
             machineName={machineName}
           />
         </div>

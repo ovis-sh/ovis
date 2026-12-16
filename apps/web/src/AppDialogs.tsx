@@ -242,19 +242,25 @@ export function AppDialogs({
           onOpenNewWorkspace={onOpenNewWorkspace}
         />
       </MachineContext.Provider>
-      {workspacePrDialog && (
-        <MachineContext.Provider value={workspacePrDialog.machineId}>
-          <LazySurface mode="modal" onClose={onCloseWorkspacePr} resetKey={`${workspacePrDialog.machineId}:${workspacePrDialog.paneId}:${workspacePrDialog.checkoutPath}`}>
-            <WorkspacePullRequestsDialog
-              target={workspacePrDialog}
-              machineName={workspacePrDialog.machineId !== LOCAL_MACHINE || machines.length > 1
-                ? machines.find((machine) => machine.id === workspacePrDialog.machineId)?.name
-                : undefined}
-              onClose={onCloseWorkspacePr}
-            />
-          </LazySurface>
-        </MachineContext.Provider>
-      )}
+      {workspacePrDialog && (() => {
+        const prMachine = machines.find((machine) => machine.id === workspacePrDialog.machineId);
+        if (!prMachine || (prMachine.snapshot && !prMachine.snapshot.panes.some((pane) => pane.pane_id === workspacePrDialog.paneId))) {
+          return null;
+        }
+        return (
+          <MachineContext.Provider value={workspacePrDialog.machineId}>
+            <LazySurface mode="modal" onClose={onCloseWorkspacePr} resetKey={`${workspacePrDialog.machineId}:${workspacePrDialog.paneId}:${workspacePrDialog.checkoutPath}`}>
+              <WorkspacePullRequestsDialog
+                target={workspacePrDialog}
+                machineName={workspacePrDialog.machineId !== LOCAL_MACHINE || machines.length > 1
+                  ? prMachine.name
+                  : undefined}
+                onClose={onCloseWorkspacePr}
+              />
+            </LazySurface>
+          </MachineContext.Provider>
+        );
+      })()}
       <MarkdownLinkMenu />
     </>
   );

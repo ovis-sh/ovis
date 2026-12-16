@@ -758,6 +758,13 @@ export function App() {
   const moreCrumbGoal = sessionLines?.goal ?? null;
   const [prOverviewOpen, setPrOverviewOpen] = useState(false);
   const [workspacePrDialog, setWorkspacePrDialog] = useState<WorkspacePrSelection | null>(null);
+  useEffect(() => {
+    if (!workspacePrDialog) return;
+    const machine = machines.find((item) => item.id === workspacePrDialog.machineId);
+    if (!machine || (machine.snapshot && !machine.snapshot.panes.some((pane) => pane.pane_id === workspacePrDialog.paneId))) {
+      setWorkspacePrDialog(null);
+    }
+  }, [workspacePrDialog, machines]);
   const openNewOn = useCallback((id: string): void => { setNewSessionMachineId(id); setNewTab(null); setNewSessionOpen(true); setDrawerOpen(false); }, []);
   const openNewGitUrl = useCallback((gitUrl: string): void => {
     setNewSessionMachineId(selectedMachineId);
