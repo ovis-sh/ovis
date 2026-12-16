@@ -1,11 +1,64 @@
 import { describe, expect, it } from "bun:test";
 
-import type { InlineNode, MarkdownBlock } from "../../../../packages/protocol/markdown.ts";
+import { type InlineNode, type MarkdownBlock, parseMarkdown } from "../../../../packages/protocol/markdown.ts";
 import { linear } from "./linearTime.test-helpers.ts";
 import { previewBlocks } from "./markdownCommonmark.ts";
 import { knownPreview, parsePreviewOffThread } from "./markdownPreview.ts";
 
 type Link = Extract<InlineNode, { type: "link" }>;
+
+for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]] as const) {
+  describe(`bare addresses in ${name}`, () => {
+    it.each<[string, string, string, string?]>([
+      ["", "https://ko.wikipedia.org/wiki/한국어", ""],
+      ["", "https://ko.wikipedia.org/wiki/한국어", " 문서"],
+      ["", "https://a.dev/🎉/x", ""],
+      ["", "https://a.dev", "에서 봤어요"],
+      ["", "https://a.dev/docs", "에서 봤어요"],
+      ["", "https://a.dev/docs", "를 읽어요"],
+      ["[", "https://a.dev", "]"],
+      ["{", "https://a.dev", "}"],
+      ["", "HTTPS://A.DEV", ""],
+      ["See ", "https://例え.テスト/café?q=한글#概要", "."],
+      ["(", "http://[::1]/wiki/Rust_(language)", ")."],
+      ["", "https://a.dev/에서", ""],
+      ["See ", "www.ovis.sh/a_b_c_", ",", "https://www.ovis.sh/a_b_c_"],
+      ["", "www.ovis.sh/한국어", "", "https://www.ovis.sh/한국어"],
+    ])("links only the address in %s[%s]%s", (before, label, after, href = label) => {
+      const line: InlineNode[] = [];
+      if (before) line.push({ type: "text", value: before });
+      line.push({ type: "link", href, children: [{ type: "text", value: label }] });
+      if (after) line.push({ type: "text", value: after });
+      expect(parse(before + label + after)).toEqual([{ type: "paragraph", lines: [line] }]);
+    });
+
+    it("keeps an address inside a link label or code as written", () => {
+      expect(parse("[https://a.dev](https://b.dev/에서) `https://a.dev`")).toEqual([
+        { type: "paragraph", lines: [[
+          { type: "link", href: "https://b.dev/에서", children: [{ type: "text", value: "https://a.dev" }] },
+          { type: "text", value: " " }, { type: "code", value: "https://a.dev" },
+        ]] },
+      ]);
+    });
+
+    it("opens a local file in the viewer and leaves its trailing words outside", () => {
+      expect(parse("file:///tmp/보고서.md에서 확인")).toEqual([
+        { type: "paragraph", lines: [[
+          { type: "file", path: "/tmp/보고서.md", children: [{ type: "text", value: "file:///tmp/보고서.md" }] },
+          { type: "text", value: "에서 확인" },
+        ]] },
+      ]);
+    });
+
+    it.each<[string, (size: number) => string, number]>([
+      ["repeated www.", (size) => "www.".repeat(size), 2_000],
+      ["open parentheses", (size) => `https://a.dev/${"(".repeat(size)}`, 4_000],
+      ["closing brackets", (size) => `https://a.dev/문서${"]}".repeat(size)}`, 20_000],
+    ])("reads %s in linear time", (_, text, size) => {
+      expect(linear(text, size, parse)).not.toBeNull();
+    });
+  });
+}
 
 function linksIn(blocks: readonly MarkdownBlock[]): Link[] {
   const found: Link[] = [];
@@ -102,10 +155,6 @@ describe("previewBlocks", () => {
     ["a 50,000-character label", (size) => `[${"a".repeat(size)}]: https://a.dev\n\n[${"a".repeat(size)}]`, 50_000],
     ["a line of 100,000 formula openers closed on the next line", (size) => `${"\\(".repeat(size)}\n\\)`, 100_000],
     ["5,000 formula openers that never close", (size) => "$$ x\n".repeat(size), 5_000],
-    // half the length where linkify-it's own patterns, which the Preview links bare addresses with,
-    // turn about a hundred times dearer a character (past 4,000 `www.` or 8,000 `(` on a test VM)
-    ["2,000 bare `www.` in a row", (size) => "www.".repeat(size), 2_000],
-    ["a bare address of 4,000 open parentheses", (size) => `https://a.dev/${"(".repeat(size)}`, 4_000],
   ])("previews %s", (_, text, size) => {
     expect(linear(text, size, previewBlocks)).not.toBeNull();
   });
