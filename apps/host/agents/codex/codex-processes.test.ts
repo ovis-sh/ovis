@@ -10,6 +10,7 @@ import { watchCodexResume } from "./codex-resume-hint.ts";
 import { resumeReport } from "../resume-report.ts";
 import * as runtime from "../../runtime/capabilities.ts";
 import * as pages from "../../panes/transcript-pages.ts";
+import { codexDisplayPage, readCodexHistoryView } from "../../panes/codex-history-view.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import * as codexModule from "./codex.ts";
 import * as transcriptPaths from "../../panes/transcript-paths.ts";
@@ -786,6 +787,50 @@ it.each([
     windows.forgetWindowsProcessTable();
     Object.defineProperty(process, "platform", { value: platform });
     for (const spy of spies) spy.mockRestore();
+  }
+});
+
+it.each(["display", "history"])("withholds a Windows %s page when the writer PID changes owners across a table refresh", async (mode) => {
+  const snapshot = labelledSnapshot();
+  const pane = snapshot.panes[0]!;
+  pane.pane_id = pane.terminal_id = "t1";
+  const held = join(home, "sessions", `rollout-2026-12-02T22-32-49-${thread}.jsonl`);
+  writeFileSync(held, fs.readFileSync(path));
+  const db = new Database(join(home, "state_5.sqlite"));
+  db.query("UPDATE threads SET rollout_path = ?").run(held);
+  db.close();
+  mkdirSync(join(home, "thread-writer-locks"));
+  writeFileSync(join(home, "thread-writer-locks", `${thread}.lock`), "");
+  writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+  const text = ["› Ask Codex to do anything", "", "  " + thread, "  ← for agents · ? for shortcuts"].join("\n");
+  const writer = { pid: 1005, parent: 1, path: "codex.exe", commandLine: "codex.exe app-server", started: 100 };
+  const tui = { pid: 1004, name: "codex.exe", argv: ["codex.exe"] };
+  using _snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue(snapshot);
+  using _info = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: pane.pane_id, foreground_processes: [tui] });
+  using _read = spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text, format: "text", source: "detection", truncated: false });
+  using _table = spyOn(windows, "tryWindowsProcessTable").mockImplementation(async () => [{ ...writer }]);
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => pid === writer.pid ? writer.started : 90);
+  using _users = spyOn(restartManager, "windowsFileUsers").mockImplementation(paths => {
+    const owner = paths.some(file => file.endsWith("state_5.sqlite")) ? { pid: tui.pid, started: 90 } : writer;
+    return [{ pid: owner.pid, started: BigInt(owner.started + 11_644_473_600_000) * 10_000n }];
+  });
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "win32" });
+  windows.forgetWindowsProcessTable();
+  try {
+    const read = () => mode === "display" ? codexDisplayPage(pane, {}, home, herdr.herdrSocketPath()) : readCodexHistoryView(pane.pane_id, thread, {}, home);
+    expect(await read()).not.toBeNull();
+    const original = pages.transcriptPage;
+    using _page = spyOn(pages, "transcriptPage").mockImplementationOnce((...args) => {
+      const page = original(...args);
+      writer.started++;
+      windows.forgetWindowsProcessTable();
+      return page;
+    });
+    expect(await read()).toBeNull();
+  } finally {
+    windows.forgetWindowsProcessTable();
+    Object.defineProperty(process, "platform", { value: platform });
   }
 });
 
