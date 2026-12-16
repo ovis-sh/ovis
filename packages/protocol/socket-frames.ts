@@ -280,6 +280,13 @@ export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger"
 /** Where a connection's machine events go on once the PC ends them on its socket (machine-events-ended). */
 export type MachineEventsFallback = "sse" | "poll";
 
+/** Full replacement for an ephemeral reply over this exact transcript revision. Empty text withdraws it. */
+interface ReplyPreview {
+  history_id: string;
+  transcript_bytes: number;
+  text: string;
+}
+
 export type ServerMessage =
   | { type: "machine-event"; event: MachineEvent }
   /** the subscription ended because a machine event would overrun this socket's output budget: the page takes them over SSE
@@ -360,8 +367,7 @@ export type ServerMessage =
    * (ACP chunks, Codex app-server deltas, OpenCode SSE deltas). Superseded by GET /api/pane/conversation;
    * `reset: true` clears the preview (`final: true` holds it until the authoritative transcript read lands). */
   | { type: "conversation-delta"; pane_id: string; kind?: "text" | "thinking"; delta?: string; item_id?: string; reset?: true; final?: true; resync?: true;
-      /** Full screen preview for this exact Claude transcript revision. Empty text withdraws it. */
-      claude_preview?: { history_id: string; transcript_bytes: number; text: string } }
+      claude_preview?: ReplyPreview; codex_preview?: ReplyPreview }
   /** the prompt on a watched pane's screen (`prompt-watch`) opened, closed or became another one: read GET /api/pane/prompt
    * again. The first comes with the watch's first read. `signature` is opaque, the same for the same prompt text */
   | { type: "prompt-changed"; pane_id: string; signature: string }
