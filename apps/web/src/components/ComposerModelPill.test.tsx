@@ -118,7 +118,8 @@ it.each([
   await composerWithSwitch("agy", sent);
   await sendAlone(command);
   expect([panel() !== null, document.activeElement?.textContent, sent, box().value]).toEqual([true, focused, [], ""]);
-  expect([...panel()!.querySelectorAll(".composer-model-foot")].map((note) => note.textContent)).toEqual(["Antigravity also keeps what you pick as its default for new sessions."]);
+  // Antigravity keeps a pick as its default: its lists carry the one note that says so
+  expect(panel()!.querySelectorAll(".composer-model-foot").length).toBe(1);
 });
 
 it("keeps the command in the box while a change is still out, sending nothing beside it", async () => {

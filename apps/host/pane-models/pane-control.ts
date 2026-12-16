@@ -189,12 +189,12 @@ export async function terminalModelReason(paneId: string): Promise<string | null
  */
 export async function paneControl(paneId: string, lane: PaneLane, confirm?: ConfirmModelSwitch, writer: Writer = ovisWriter("http")): Promise<ModelControl | null> {
   const pane = await paneGet(paneId);
-  const { model } = agentDriver(pane.agent);
-  if (!model) return null;
+  const { model, typedModel } = agentDriver(pane.agent);
+  if (!model || (typedModel === true && !canTypeTerminalCommand())) return null;
   return model(pane, {
     live: channel => atTheGate(paneId, lane, writer, channel),
     omoSocket: omoPaneSocket, omo: omoModelControl, pi: piModelControl,
-    claude: () => canTypeTerminalCommand() ? claudeTerminalControl(pane, confirm) : Promise.resolve(null),
-    agy: () => canTypeTerminalCommand() ? agyTerminalControl(pane) : Promise.resolve(null),
+    claude: () => claudeTerminalControl(pane, confirm),
+    agy: () => agyTerminalControl(pane),
   });
 }
