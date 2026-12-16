@@ -115,7 +115,8 @@
   border-radius: var(--pane-card-radius);
   background: var(--surface-card);
   outline: none;
-  overflow: hidden;
+  /* clip, not hidden: a control brought into view inside a narrow panel must not scroll the panel itself sideways */
+  overflow: clip;
 }
 .doc-panel.is-hidden { visibility: hidden; pointer-events: none; }
 
@@ -135,7 +136,8 @@
 .doc-panel-item { display: flex; align-items: center; min-width: 0; height: calc(var(--pane-bar-h) - var(--space-1)); border-radius: var(--radius-sm); }
 .doc-panel-item.is-active { color: var(--text-strong); }
 .doc-panel-item.is-tabbed { flex: 0 1 auto; min-width: calc(var(--pointer-target) * 3); max-width: var(--tab-max-w); padding-inline-end: var(--space-half); }
-.doc-panel-item.is-tabbed.is-active { background: var(--tab-open-bg); box-shadow: inset 0 0 0 var(--hairline) var(--tab-open-border); }
+/* the tab in front keeps its name, up to the row's own width, while the others give way down to their least width and the row then scrolls */
+.doc-panel-item.is-tabbed.is-active { flex-shrink: 0; max-width: min(var(--tab-max-w), 100%); background: var(--tab-open-bg); box-shadow: inset 0 0 0 var(--hairline) var(--tab-open-border); }
 
 .doc-panel-glyph { flex: none; width: var(--icon-size-sm); height: var(--icon-size-sm); }
 /* the end padding is room for the lean of an italic name's last letter, which the clip would cut */

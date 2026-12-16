@@ -146,12 +146,15 @@ export function sameDocument(open: PanelDocument, asked: PanelDocument): boolean
  * The panel with `doc` open and in front. A document it already holds comes to the front, at the line now asked for.
  * Else one opened from the pane (`reuse`) takes the place of the last one opened that way, and one opened from the
  * app's own lists takes a tab of its own. Past MAX_DOC_TABS the oldest tab not in front goes.
+ *
+ * A file found only by the spelling its tab was first asked for by keeps that tab but is asked for again: the pane's
+ * folder may have changed since, and the same spelling may name another file there.
  */
 export function withDocument(panel: DocPanel | null, doc: PanelDocument, reuse: boolean, anchor: Anchor, newId: () => string): DocPanel {
   const current: DocPanel = panel ?? { tabs: [], active: "", ratio: DEFAULT_RATIO, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null, kept: { tabs: [], fields: {} } };
   const open = current.tabs.find((tab) => sameDocument(tab.doc, doc));
   if (open) {
-    const shown: PanelDocument = open.doc.kind === "file" && doc.kind === "file" ? { ...open.doc, path: `${stem(open.doc.path)}${lineOf(doc.path)}` } : doc;
+    const shown: PanelDocument = open.doc.kind === "file" && doc.kind === "file" && stem(open.doc.path) === stem(doc.path) ? { ...open.doc, path: `${stem(open.doc.path)}${lineOf(doc.path)}` } : doc;
     return { ...current, active: open.id, tabs: current.tabs.map((tab) => tab === open ? { ...tab, doc: shown, reused: tab.reused && reuse } : tab) };
   }
   const taken = reuse ? current.tabs.find((tab) => tab.reused) : undefined;
@@ -180,12 +183,15 @@ export function withLocated(panel: DocPanel, tabId: string, located: string): Do
   return { ...panel, tabs: panel.tabs.map((candidate) => candidate === tab ? { ...tab, doc } : candidate) };
 }
 
+/** `from` joined to the panel its heir has already: run again for the same two, it adds nothing twice. */
 function merged(into: DocPanel | null, from: DocPanel, anchor: Anchor): DocPanel {
   if (into === null) return { ...from, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null };
+  const idOf = (tab: unknown): unknown => isRecord(tab) ? tab["id"] : undefined;
+  const keptIds = new Set(into.kept.tabs.map(idOf));
   const added = from.tabs.filter((tab) => !into.tabs.some((held) => sameDocument(held.doc, tab.doc))).map((tab) => ({ ...tab, reused: false }));
   const tabs = [...into.tabs, ...added];
   while (tabs.length > MAX_DOC_TABS) tabs.splice(tabs.findIndex((tab) => tab.id !== into.active), 1);
-  return { ...into, tabs, active: into.active || tabs[0]?.id || "", kept: { ...into.kept, tabs: [...into.kept.tabs, ...from.kept.tabs] } };
+  return { ...into, tabs, active: into.active || tabs[0]?.id || "", kept: { tabs: [...into.kept.tabs, ...from.kept.tabs.filter((tab) => !keptIds.has(idOf(tab)))], fields: { ...from.kept.fields, ...into.kept.fields } } };
 }
 
 type KeyStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -268,17 +274,20 @@ export class DocPanels {
     this.held.set(machineId, panes);
   }
 
-  private store(machineId: string, paneId: string, panel: DocPanel | null): void {
+  /** false where storage refused the write: the page then shows the panel for as long as it lives, and a reload does not. */
+  private store(machineId: string, paneId: string, panel: DocPanel | null): boolean {
     const key = this.key(machineId, paneId);
     const raw = panel === null ? null : serializeDocPanel(panel);
+    let written = true;
     try {
       if (raw === null) this.storage.removeItem(key);
       else this.storage.setItem(key, raw);
-    } catch {}
+    } catch { written = false; }
     this.cache.set(key, { raw, parsed: panel === null ? NONE : { state: "ok", panel } });
     if (panel === null) this.held.get(machineId)?.delete(paneId);
     else this.hold(machineId, paneId);
     this.changed();
+    return written;
   }
 
   /** The panel drawn beside the pane, or null: none kept, none this release reads, or one kept for another terminal that had this ID. */
@@ -328,13 +337,13 @@ export class DocPanels {
 
   /**
    * herdr moved the pane under a new ID (lib/paneMove.ts): its panel goes with it. A panel the new ID holds already is
-   * that pane's own and stays; the old one then joins it at the next roster (observe).
+   * that pane's own and stays; the old one then joins it at the next roster (observe). The record under the old ID goes
+   * only once the one under the new ID is written, so a write storage refuses loses nothing a reload would find.
    */
   moved(machineId: string, from: string, to: string): void {
     const kept = this.load(machineId, from);
     if (kept.state !== "ok" || this.load(machineId, to).state !== "none") return;
-    this.store(machineId, to, kept.panel);
-    this.store(machineId, from, null);
+    if (this.store(machineId, to, kept.panel)) this.store(machineId, from, null);
   }
 
   /** The panels a reload left in storage for this PC, found once per herdr it is drawn under. */
@@ -375,12 +384,16 @@ export class DocPanels {
         const heir = (panel.terminalId === null ? undefined : snapshot.panes.find((candidate) => candidate.terminal_id === panel.terminalId))
           ?? snapshot.panes.find((candidate) => candidate.tab_id === panel.tabId && candidate.pane_id === focused && candidate.pane_id !== paneId)
           ?? snapshot.panes.find((candidate) => candidate.tab_id === panel.tabId && candidate.pane_id !== paneId);
-        this.store(machine.id, paneId, null);
-        if (heir === undefined || panel.tabs.length === 0) continue;
-        const there = this.load(machine.id, heir.pane_id);
-        if (there.state === "newer") continue;
+        const there = heir === undefined ? undefined : this.load(machine.id, heir.pane_id);
+        if (heir === undefined || there === undefined || there.state === "newer" || (panel.tabs.length === 0 && panel.kept.tabs.length === 0)) {
+          this.store(machine.id, paneId, null);
+          continue;
+        }
         const own = there.state === "ok" && (there.panel.terminalId === null || heir.terminal_id === "" || there.panel.terminalId === heir.terminal_id) ? there.panel : null;
-        this.store(machine.id, heir.pane_id, merged(own, panel, heir));
+        // storage refused the heir's record: this page shows the documents beside the heir, the record stays under the old
+        // ID for a reload to find, and the move is not tried again on every roster
+        if (this.store(machine.id, heir.pane_id, merged(own, panel, heir))) this.store(machine.id, paneId, null);
+        else this.held.get(machine.id)?.delete(paneId);
       }
     }
   }

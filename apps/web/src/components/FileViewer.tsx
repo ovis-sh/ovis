@@ -100,6 +100,8 @@ export interface FileViewerProps {
   panelStart?: ReactNode;
   /** the file's full path, once the PC has named it */
   onLocated?: (path: string) => void;
+  /** why the file could not be read, each time a read ends that way */
+  onFailure?: (failure: FileFailure) => void;
   /** a new value reads the file again */
   revision?: number;
   onKind?: (presentation: FilePresentation) => void;
@@ -191,7 +193,7 @@ function selectSource(element: HTMLElement): void {
 
 const failedSave = (error: unknown) => error instanceof FileSaveTooLargeError ? "too-large" : "failed";
 
-export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActive = true, page = false, docked = false, pane = false, panelStart, onLocated, revision = 0, onKind, onTogglePresentation, editable = false }: FileViewerProps) {
+export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActive = true, page = false, docked = false, pane = false, panelStart, onLocated, onFailure, revision = 0, onKind, onTogglePresentation, editable = false }: FileViewerProps) {
   const t = useT();
   const beside = docked || pane;
   const { settings } = useSettings();
@@ -260,12 +262,17 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
 
   // A tab that keeps the full path the PC named its file by (onLocated) hands that path back as the one to show. It
   // is the file already on its way or shown, so nothing is read again for it, while every later read asks by that path
-  // and no longer depends on the folder the first spelling was read from.
+  // and no longer depends on the folder the first spelling was read from. Any other path is another file: what was
+  // read of the last one goes before anything is drawn or told of this one (onKind would tell the last file's kind).
   const [readFor, setReadFor] = useState(target.path);
   const [reads, setReads] = useState(0);
   if (readFor !== target.path) {
     setReadFor(target.path);
-    if (info?.path !== target.path) setReads((count) => count + 1);
+    if (info?.path !== target.path) {
+      setReads((count) => count + 1);
+      setInfo(null);
+      setDirectory(null);
+    }
   }
 
   useEffect(() => {
@@ -333,6 +340,9 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const onLocatedRef = useRef(onLocated);
   onLocatedRef.current = onLocated;
   useEffect(() => { if (locatedPath !== null) onLocatedRef.current?.(locatedPath); }, [locatedPath]);
+  const onFailureRef = useRef(onFailure);
+  onFailureRef.current = onFailure;
+  useEffect(() => { if (error !== null) onFailureRef.current?.(error); }, [error]);
 
   const mediaKind = info?.kind === "video" || info?.kind === "audio" ? info.kind : null;
   useEffect(() => {
@@ -650,6 +660,8 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const meta = <p className={cn(
     "file-viewer-meta m-0 flex gap-[var(--space-2)] text-text-dim font-mono text-xs whitespace-nowrap",
     beside && "flex-auto min-w-0",
+    // a narrow tab of a pane's panel keeps its room for the controls: the size and folder go, a notice stays
+    pane && "overflow-hidden [@container_file-panel_(max-width:360px)]:[&>:not(.file-viewer-notice)]:hidden",
     !beside && !noticed && "[@media(max-width:600px)]:hidden",
   )} title={locationTitle}>
     {info && (noticed
@@ -680,7 +692,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       : <a className={wideActionClass} href={downloadHref ?? undefined} download={info?.name ?? true} aria-label={t("Download")} title={t("Download")}><Download aria-hidden="true" /></a>}
     {canEdit && !editing && <button type="button" className={actionClass} aria-label={t("Edit file")} title={t("Edit file")} onClick={() => setEditing(true)}><Pencil aria-hidden="true" /></button>}
     {copyable && !editing && <CopyFileButton text={loaded.text} sourceRef={sourceRef} onShowSource={showSourceToSelect} className={actionClass} />}
-    {!beside && <div className="file-viewer-more hidden relative [@media(max-width:600px)]:block" ref={moreRef}>
+    {(!beside || pane) && <div className={cn("file-viewer-more hidden relative", pane ? "[@container_file-panel_(max-width:480px)]:block" : "[@media(max-width:600px)]:block")} ref={moreRef}>
       <UiMenu
         open={moreOpen}
         onOpenChange={(next, details) => {
@@ -761,7 +773,11 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       </div>
       {closeButton}
     </header>;
-  const toolbar = beside && directory === null && (!pane || error === null) && <div className="file-viewer-toolbar flex-none flex items-center gap-[var(--space-3)] min-h-[calc(var(--control-h)-var(--space-1))] pr-[var(--space-2)] pl-[var(--space-3)] py-0 border-b border-border">
+  const toolbar = beside && directory === null && (!pane || error === null) && <div className={cn(
+    "file-viewer-toolbar flex-none flex items-center gap-[var(--space-3)] min-h-[calc(var(--control-h)-var(--space-1))] pr-[var(--space-2)] pl-[var(--space-3)] py-0 border-b border-border",
+    // a pane's panel can be far narrower than the panel beside the pane column: its controls then take a second row
+    pane && "flex-wrap justify-end gap-y-[var(--space-1)] [@container_file-panel_(max-width:360px)]:gap-x-[var(--space-1)]",
+  )}>
     {meta}
     {textFile && previewable && !editing && <div className={segmentedClasses("file-viewer-modes flex-none self-center m-0", { surface: "transparent", padding: "px" })} role="group" aria-label={t("Show the Markdown file as")}>
       <button type="button" className={TOOLBAR_SEGMENT_CLASS} aria-pressed={mode === "preview"} onClick={() => setChosen({ path, mode: "preview" })}>{t("Preview")}</button>

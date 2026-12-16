@@ -236,7 +236,8 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                 tabsInHeader={tabsInHeader} headInMore={active && paneHeadInMore}
                 renameRequest={active && pane && renameRequest?.machineId === machineId && renameRequest.paneId === pane.pane_id ? renameRequest : null}
                 closeTabRequest={active && pane && closeTabRequest?.machineId === machineId && closeTabRequest.paneId === pane.pane_id ? closeTabRequest : null}
-                renderDocPanel={docPanels ? (owner, panel, shown) => <DocPanel pane={owner} panel={panel} shown={shown} editable={fileEditable} watching={auth?.role === "watch"} reachable={machine?.state === "connected"} machineName={machine?.name ?? machineId} /> : undefined}
+                renderDocPanel={docPanels ? (owner, panel, shown) => <DocPanel pane={owner} panel={panel} shown={shown} editable={fileEditable} watching={auth?.role === "watch"} reachable={machine?.state === "connected"} machineName={machine?.name ?? machineId}
+                  onOpenFile={(path) => openFile({ path, paneId: owner.pane_id, machineId })} onPopup={(path) => openFile({ path, paneId: owner.pane_id, machineId, presentation: "popup" })} /> : undefined}
                 renderPane={(item, itemActive, herdrSplit) => <PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>
                   <PaneTerminal
                     presentationKey={paneContentKey(machine, item, item ? lensOf(item) : slotView)}

@@ -4,6 +4,7 @@ import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/p
 import { docPanels } from "../lib/docPanels.ts";
 import { AppLayoutContext, appLayoutOf } from "../lib/machineContext.tsx";
 import { openPage, type Page } from "../lib/page.fixture.ts";
+import { isLayoutResizing } from "../lib/resizeHold.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { nativeTransport, setTransport } from "../lib/transport.ts";
 import { PaneCanvas } from "./PaneCanvas.tsx";
@@ -161,6 +162,29 @@ describe("a pane's document panel in its tab's layout", () => {
     expect(docPanels.of("local", P1)!.ratio).toBe(0.3);
     await fire("pointermove", 900);
     expect(frame("p1").style.width).toContain("30%");
+  });
+
+  it("ends a drag of its divider when the panel goes mid-drag, so the terminals fit again and the next drag starts", async () => {
+    await open(P1, "docs/guide.md");
+    await draw(lone);
+    const canvas = page.container.querySelector<HTMLElement>(".pane-canvas")!;
+    Object.defineProperty(canvas, "getBoundingClientRect", { configurable: true, value: () => new page.window.DOMRect(100, 0, 1000, 500) });
+    const press = async (type: string): Promise<void> => {
+      const handle = page.container.querySelector<HTMLElement>(".doc-panel-divider")!;
+      handle.setPointerCapture = () => {};
+      await act(async () => { handle.dispatchEvent(new page.window.PointerEvent(type, { bubbles: true, button: 0, pointerId: 7, clientX: 550, clientY: 200 }) as unknown as Event); });
+    };
+    expect(isLayoutResizing()).toBe(false);
+    await press("pointerdown");
+    expect(isLayoutResizing()).toBe(true);
+    await act(async () => { docPanels.close("local", P1); });
+    expect(isLayoutResizing()).toBe(false);
+
+    await open(P1, "docs/guide.md");
+    await press("pointerdown");
+    expect(isLayoutResizing()).toBe(true);
+    await press("pointerup");
+    expect(isLayoutResizing()).toBe(false);
   });
 
   it("closes without asking the PC for anything: its pane takes the cell back and nothing of the terminal is touched", async () => {

@@ -691,6 +691,15 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     }
   }
   const { cells, panels: panelCells } = besideCells(wholeCells, new Map([...drawnPanels].map(([paneId, { panel }]) => [paneId, docDrag?.paneId === paneId ? docDrag.ratio : panel.ratio])));
+  // a divider that goes while it is dragged (its panel closed in another window, the window turned too narrow for
+  // one) hears no pointer up or cancel: the drag ends with it, and the terminals are let to fit again
+  const dragLost = docDrag !== null && !drawnPanels.has(docDrag.paneId);
+  useEffect(() => {
+    if (!dragLost) return;
+    docDragging.current?.release();
+    docDragging.current = null;
+    setDocDrag(null);
+  }, [dragLost]);
   const dividersShown = alone === null && appLayout.arrange && (activeLayout?.splits.length ?? 0) > 0;
   useEffect(() => {
     if (!dividersShown) { cancelDragRef.current(); setActivePreview(null); }

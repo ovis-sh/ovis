@@ -18,11 +18,15 @@ function roster(panes: readonly HerdrPane[], over: Partial<Machine> = {}, lifeti
   return { id: "local", state: "connected", snapshot, ...over } as Pick<Machine, "id" | "state" | "snapshot">;
 }
 
-function store(seed: Record<string, string> = {}, generation: string | null = "L1") {
+function store(seed: Record<string, string> = {}, generation: string | null = "L1", refused: readonly string[] = []) {
   const kept = new Map(Object.entries(seed));
   let made = 0;
   const panels = new DocPanels({
-    storage: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => { kept.set(key, value); }, removeItem: (key) => { kept.delete(key); } },
+    storage: {
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => { if (refused.includes(key)) throw new Error("QuotaExceededError"); kept.set(key, value); },
+      removeItem: (key) => { kept.delete(key); },
+    },
     generation: () => generation,
     storedKeys: () => [...kept.keys()],
     newId: () => `tab${++made}`,
@@ -165,12 +169,24 @@ describe("the path a file is kept under", () => {
     expect((record()!["tabs"] as unknown[])[0]).toEqual({ id: tab, kind: "file", path: "/r/docs/a.md#L6", from: "docs/a.md#L6", reused: true });
   });
 
-  it("still answers to the spelling it was first asked for by", () => {
+  it("answers to the spelling it was first asked for by with the same tab, and asks for that spelling again: the pane's folder may have changed", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), file("docs/a.md"), true);
-    panels.located("local", pane("p1"), panels.of("local", pane("p1"))!.tabs[0]!.id, "/r/docs/a.md");
-    panels.open("local", pane("p1"), file("docs/a.md:12"), true);
-    expect(names(panels)).toEqual(["/r/docs/a.md:12"]);
+    panels.open("local", pane("p1"), file("docs/a.md"), false);
+    const tab = panels.of("local", pane("p1"))!.tabs[0]!.id;
+    panels.located("local", pane("p1"), tab, "/r/docs/a.md");
+    panels.open("local", pane("p1"), file("docs/a.md:12"), false);
+    expect(panels.of("local", pane("p1"))!.tabs.map((held) => [held.id, held.doc])).toEqual([[tab, { kind: "file", path: "docs/a.md:12" }]]);
+    panels.located("local", pane("p1"), tab, "/other/docs/a.md");
+    expect(names(panels)).toEqual(["/other/docs/a.md:12"]);
+  });
+
+  it("keeps the full path, and the first spelling, when it is asked for by the full path again", () => {
+    const { panels } = store();
+    panels.open("local", pane("p1"), file("docs/a.md"), false);
+    const tab = panels.of("local", pane("p1"))!.tabs[0]!.id;
+    panels.located("local", pane("p1"), tab, "/r/docs/a.md");
+    panels.open("local", pane("p1"), file("/r/docs/a.md#L3"), false);
+    expect(panels.of("local", pane("p1"))!.tabs.map((held) => [held.id, held.doc])).toEqual([[tab, { kind: "file", path: "/r/docs/a.md#L3", from: "docs/a.md" }]]);
   });
 });
 
@@ -206,6 +222,39 @@ describe("a panel and the pane it stands beside", () => {
     panels.observe([roster([pane("p2"), pane("p3", "t2")])]);
     expect(names(panels, pane("p2"))).toEqual(["shared.md", "a.md"]);
     expect(panels.of("local", pane("p3", "t2"))).toBeNull();
+  });
+
+  it("takes what it does not read of both panels along, once, however often the roster is read", () => {
+    const { panels, record } = store({
+      "ovis:pane-docs:p1": JSON.stringify({ v: 1, tab_id: "t1", side: "left", shared: "of p1", tabs: [{ id: "a", kind: "file", path: "a.md" }, { id: "web", kind: "browser", url: "http://localhost:3000/" }] }),
+      "ovis:pane-docs:p2": JSON.stringify({ v: 1, shared: "of p2", tabs: [{ id: "b", kind: "file", path: "b.md" }] }),
+    });
+    for (let read = 0; read < 2; read++) panels.observe([roster([pane("p2")])]);
+    expect(names(panels, pane("p2"))).toEqual(["b.md", "a.md"]);
+    expect(record("ovis:pane-docs:p2")).toMatchObject({ side: "left", shared: "of p2" });
+    expect((record("ovis:pane-docs:p2")!["tabs"] as { id: string }[]).map((tab) => tab.id)).toEqual(["b", "a", "web"]);
+    expect(record("ovis:pane-docs:p1")).toBeNull();
+  });
+
+  it("moves a panel that holds only a tab this release does not read", () => {
+    const only = { v: 1, tab_id: "t1", tabs: [{ id: "web", kind: "browser", url: "http://localhost:3000/" }] };
+    const { panels, record } = store({ "ovis:pane-docs:p1": JSON.stringify(only) });
+    panels.observe([roster([pane("p2")])]);
+    expect(record("ovis:pane-docs:p1")).toBeNull();
+    expect(record("ovis:pane-docs:p2")!["tabs"]).toEqual(only.tabs);
+  });
+
+  it("leaves the record where it was when storage refuses the one it would move to", () => {
+    const moved = store({}, "L1", ["ovis:pane-docs:p9"]);
+    moved.panels.open("local", pane("p1"), file("a.md"), false);
+    moved.panels.moved("local", "p1", "p9");
+    expect(moved.record("ovis:pane-docs:p1")).not.toBeNull();
+
+    const closed = store({}, "L1", ["ovis:pane-docs:p2"]);
+    closed.panels.open("local", pane("p1"), file("a.md"), false);
+    closed.panels.observe([roster([pane("p2")])]);
+    expect(closed.record("ovis:pane-docs:p1")).not.toBeNull();
+    expect(names(closed.panels, pane("p2"))).toEqual(["a.md"]);
   });
 
   it("goes when the last pane of its tab closes", () => {

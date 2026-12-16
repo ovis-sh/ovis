@@ -3,7 +3,9 @@
  * beside the pane (apps/web/src/lib/docPanels.ts). A file opened from the pane reuses the tab the last one took; one
  * opened from Files, and a change, take tabs of their own. The panel comes back after a reload and stays through a
  * dropped connection, closing it leaves the pane's terminal and its agent running, a file that is gone or refused
- * says so, and a record this release does not read is neither drawn nor written over.
+ * says so, and a record this release does not read is neither drawn nor written over. A picture, and a folder named
+ * like a text file, stay popups whichever way they are asked for, and a panel too narrow for its tabs and its file's
+ * actions still reaches each of them.
  * Run under `bun run check run --build bun scripts/doc-panel-regression.ts`.
  */
 import { Database } from "bun:sqlite";
@@ -55,7 +57,9 @@ await withLiveBrowser({
   mkdirSync(join(work, "docs"), { recursive: true });
   mkdirSync(join(work, "src"), { recursive: true });
   mkdirSync(join(codexHome, "sessions"), { recursive: true });
-  writeFileSync(join(work, "docs", "guide.md"), "# Release guide\n\nRead the [other notes](./other.md) too.\n");
+  mkdirSync(join(work, "archive.md"));
+  writeFileSync(join(work, "archive.md", "inside.txt"), "Kept from the last release.\n");
+  writeFileSync(join(work, "docs", "guide.md"), "# Release guide\n\nRead the [other notes](./other.md) too. The [diagram](../shot.png) shows the steps.\n");
   writeFileSync(join(work, "docs", "other.md"), "# Other notes\n\nLinked from the guide.\n");
   writeFileSync(join(work, "docs", "moved.md"), "# Moving target\n\nThis file is renamed while its tab is open.\n");
   writeFileSync(join(work, "docs", "locked.md"), "# Locked\n\nThis file loses its read permission.\n");
@@ -73,7 +77,7 @@ await withLiveBrowser({
   writeFileSync(transcript, [
     { type: "session_meta", payload: { id: THREAD, cwd: work } },
     { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "What should I read?" }] } },
-    { type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Read the [guide](./docs/guide.md), the [notes](./notes.txt), the [moving page](./docs/moved.md), the [locked page](./docs/locked.md) and the [picture](./shot.png)." }] } },
+    { type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Read the [guide](./docs/guide.md), the [notes](./notes.txt), the [moving page](./docs/moved.md), the [locked page](./docs/locked.md), the [archive](./archive.md) and the [picture](./shot.png)." }] } },
   ].map((row) => JSON.stringify(row)).join("\n"));
   const db = new Database(join(codexHome, "state_5.sqlite"));
   db.exec("CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, archived INTEGER, agent_role TEXT, created_at INTEGER, updated_at INTEGER, source TEXT, first_user_message TEXT)");
@@ -285,6 +289,49 @@ await withLiveBrowser({
     await popup(page).waitFor({ state: "detached" });
     await page.evaluate((name) => localStorage.removeItem(name), key);
     console.log("PASS a record a newer Ovis wrote is neither drawn nor written over");
+
+    await reloaded(page);
+    await chatLink(page, "guide").click();
+    await panel(page).getByRole("button", { name: "diagram", exact: true }).click();
+    await popup(page).locator("img").waitFor();
+    assert.deepEqual(await tabs(page), ["guide.md"], "a picture linked from a document in the panel is not put in the split");
+    await popup(page).getByRole("button", { name: "Close file", exact: true }).click();
+    await popup(page).waitFor({ state: "detached" });
+    files = await openFiles(page);
+    await files.getByRole("button", { name: "notes.txt", exact: false }).click();
+    await files.waitFor({ state: "detached" });
+    await panel(page).getByText("Plain notes for the release.", { exact: true }).waitFor();
+    await chatLink(page, "archive").click();
+    await popup(page).getByRole("button", { name: "inside.txt", exact: false }).waitFor();
+    assert.deepEqual(await tabs(page), ["notes.txt"], "a folder named like a text file is shown as a popup, and its tab is gone");
+    await popup(page).getByRole("button", { name: "Close file", exact: true }).click();
+    await popup(page).waitFor({ state: "detached" });
+    console.log("PASS a picture linked from a document in the panel, and a folder named like a text file, open as popups");
+
+    const crowd = [...Array.from({ length: 7 }, (_, at) => ({ id: `t${at + 1}`, kind: "file", path: join(work, "docs", `a-rather-long-name-${at + 1}.md`) })), { id: "t8", kind: "file", path: join(work, "docs", "guide.md") }];
+    await page.evaluate(({ name, value }) => localStorage.setItem(name, value), { name: key, value: JSON.stringify({ v: 1, ratio: 0.8, active: "t8", tabs: crowd }) });
+    await reloaded(page);
+    await panel(page).getByRole("heading", { name: "Release guide", exact: true }).waitFor();
+    const row = panel(page).getByRole("tablist");
+    const fit = await row.evaluate((list) => {
+      const front = list.querySelector(".doc-panel-item.is-active")!.getBoundingClientRect();
+      const box = list.getBoundingClientRect();
+      return { overflows: list.scrollWidth > list.clientWidth, frontShown: front.left >= box.left - 1 && front.right <= box.right + 1, at: list.scrollLeft, width: box.width };
+    });
+    assert.ok(fit.overflows && fit.frontShown && fit.at > 0, `the tabs do not fit, and the one in front is scrolled into view: ${JSON.stringify(fit)}`);
+    assert.equal(await panel(page).locator('.file-viewer-wide[aria-label="Download"]').isVisible(), false, "the toolbar's own Download has no room");
+    await panel(page).getByRole("button", { name: "More", exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("menuitem", { name: "Download", exact: true }).click();
+    assert.equal((await download).suggestedFilename(), "guide.md", "and More still downloads the file");
+    await row.hover();
+    await page.mouse.wheel(0, -600);
+    await page.waitForFunction(({ id, was }) => (document.querySelector(`[data-doc-panel="${id}"] [role="tablist"]`)?.scrollLeft ?? was) < was, { id: pane, was: fit.at });
+    await panel(page).getByRole("tab").first().click();
+    assert.equal(await frontTab(page), "a-rather-long-name-1.md");
+    await panel(page).getByRole("button", { name: "Close documents", exact: true }).click();
+    await panel(page).waitFor({ state: "detached" });
+    console.log("PASS a panel too narrow for its tabs scrolls them with the wheel and keeps the one in front in view, and More holds the file's actions");
   });
 
   await live.openPage({ phone: true, settings: split, url, waitForLive: true, timeoutMs: 15_000, checkErrors: "the phone page" }, async ({ page }) => {

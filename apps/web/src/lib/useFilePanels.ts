@@ -73,6 +73,11 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
     return pane !== undefined && docPanels.open(machineId, pane, doc, reuse);
   }, [splitOn, findPane]);
   const splitsFile = useCallback((path: string): boolean => splitOn && filePresentation(path) === "panel", [splitOn]);
+  // the popup's file as the pane itself asked for it (openPaneFile): moved into the split, it takes the pane's reused
+  // tab; a file any other way opened takes a tab of its own
+  const paneAsked = useRef<string | null>(null);
+  // the popup's file, once its viewer said it is text: only such a file is offered the split
+  const [textFile, setTextFile] = useState<string | null>(null);
   const closeFile = useCallback(() => {
     if (viewing !== null) rememberClosedPanel({ kind: "file", preview: viewing });
     closePreview();
@@ -97,12 +102,25 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
   [openWebPanel, viewing, fileDocked, releaseFile]);
   const openFile = useCallback((preview: Parameters<typeof openPreview>[0], replace = false) => {
     const docks = filePanelAvailable && (preview.presentation ?? openPresentation(preview.path, settings.fileOpen)) === "panel";
+    paneAsked.current = null;
     openPreview(preview, (docks && webPage !== null && yieldEntry()) || replace);
   }, [openPreview, filePanelAvailable, settings.fileOpen, webPage, yieldEntry]);
-  const openPaneFile = useCallback((file: { path: string; paneId: string; machineId: string }) => {
-    if (splitsFile(file.path) && openInSplit(file.machineId, file.paneId, { kind: "file", path: file.path }, true)) return;
+  /**
+   * A file asked for from a pane or from its document panel. `presentation: "popup"`: its tab found it is no text after
+   * all (a picture, a folder named like a text file), so it is shown as a popup and not sent to the split again.
+   */
+  const openPaneFile = useCallback((file: { path: string; paneId: string; machineId: string; presentation?: "popup" }) => {
+    if (file.presentation === undefined && splitsFile(file.path) && openInSplit(file.machineId, file.paneId, { kind: "file", path: file.path }, true)) return;
     openFile(file);
+    paneAsked.current = fileViewerKey(file);
   }, [splitsFile, openInSplit, openFile]);
+  /** The popup's file moved into the split, and the popup and a Files dialog over the app closed with it; false where the split cannot take it. */
+  const moveToSplit = useCallback((preview: Preview): boolean => {
+    if (!openInSplit(preview.machineId, preview.paneId, { kind: "file", path: preview.path }, paneAsked.current === fileViewerKey(preview))) return false;
+    closePreview();
+    if (!filesDocked) setFilesOpen(false);
+    return true;
+  }, [openInSplit, closePreview, filesDocked]);
   const openDiff = useCallback((target: RepoDiffTarget) => {
     const { machineId, paneId, ...compared } = target;
     if (openInSplit(machineId, paneId, { kind: "diff", ...compared }, false)) {
@@ -179,11 +197,12 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
     return true;
   }, [filePanelAvailable, settings.fileOpen, webPage, holdsEntry, openFile]);
   const reportFileKind = useCallback((kind: FilePresentation) => {
+    setTextFile(kind === "panel" && viewing !== null ? fileViewerKey(viewing) : null);
     // a file whose name did not say it is text opened as a popup: once it has said so, it goes to the split it was meant for
-    if (kind === "panel" && viewing !== null && viewing.presentation === undefined && openInSplit(viewing.machineId, viewing.paneId, { kind: "file", path: viewing.path }, true)) { closePreview(); return; }
+    if (kind === "panel" && viewing !== null && viewing.presentation === undefined && moveToSplit(viewing)) return;
     const wanted = settings.fileOpen === "panel" ? kind : "popup";
     if (viewing !== null && viewing.presentation === undefined && wanted !== openPresentation(viewing.path, settings.fileOpen)) presentFile(wanted);
-  }, [viewing, presentFile, settings.fileOpen, openInSplit, closePreview]);
+  }, [viewing, presentFile, settings.fileOpen, moveToSplit]);
   const leftFiles = useRef(new Map<string, Preview>());
   useEffect(() => {
     if (viewing?.paneId) leftFiles.current.delete(paneKey(viewing.machineId, viewing.paneId));
@@ -217,7 +236,7 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
   }, [settings.reopenFileOnReturn, openFile]);
   const toggleFilePresentation = filePanelAvailable && viewing !== null
     ? splitOn
-      ? () => { if (openInSplit(viewing.machineId, viewing.paneId, { kind: "file", path: viewing.path }, true)) closePreview(); }
+      ? textFile === fileViewerKey(viewing) ? () => { moveToSplit(viewing); } : undefined
       : () => presentFile(fileDocked ? "popup" : "panel")
     : undefined;
   const viewFile = useCallback((path: string) => {

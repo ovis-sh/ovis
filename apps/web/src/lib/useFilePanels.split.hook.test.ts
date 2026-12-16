@@ -40,16 +40,18 @@ afterEach(async () => {
   else Reflect.deleteProperty(globalThis, "HTMLElement");
 });
 
+let params: Partial<FilePanelsParams>;
+let chosen: Partial<Settings>;
+const findPane: NonNullable<FilePanelsParams["findPane"]> = (machineId, paneId) => machineId === "local" && paneId === "p1" ? PANE : undefined;
+function Probe() {
+  panels = useFilePanels({ settings: { ...DEFAULT_SETTINGS, fileOpen: "split", ...chosen }, filePanelAvailable: true, selectedPaneId: "p1", selectedMachineId: "local", findPane, ...params });
+  return null;
+}
+
+/** Drawn again with other parameters, it is the same hook going on: what a window that widens, or a setting that changes, does to it. */
 async function mount(over: Partial<FilePanelsParams> = {}, settings: Partial<Settings> = {}): Promise<void> {
-  function Probe() {
-    panels = useFilePanels({
-      settings: { ...DEFAULT_SETTINGS, fileOpen: "split", ...settings },
-      filePanelAvailable: true, selectedPaneId: "p1", selectedMachineId: "local",
-      findPane: (machineId, paneId) => machineId === "local" && paneId === "p1" ? PANE : undefined,
-      ...over,
-    });
-    return null;
-  }
+  params = over;
+  chosen = settings;
   await page.render(createElement(Probe));
 }
 
@@ -115,11 +117,57 @@ it("leaves a popup whose file is no text where it is", async () => {
   expect(panels.viewing).toMatchObject({ path: "README" });
 });
 
-it("moves a popup's file into the split from the viewer's header button", async () => {
+it("gives a file from Files that says it is text only once read a tab of its own, and closes a Files dialog that stood over the app", async () => {
+  await mount({}, { filesPanel: false });
+  await act(async () => { panels.openPaneFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.setFilesOpen(true); });
+  await act(async () => { panels.viewFile("README"); });
+  expect(panels.viewing).toMatchObject({ path: "README" });
+  expect(panels.filesOpen).toBe(true);
+  await act(async () => { panels.reportFileKind("panel"); });
+  expect(tabs()).toEqual(["file docs/guide.md (reused)", "file README"]);
+  expect(panels.viewing).toBeNull();
+  expect(panels.filesOpen).toBe(false);
+});
+
+it("leaves Files open where it stands beside the panes", async () => {
+  await mount({}, { filesPanel: true });
+  await act(async () => { panels.setFilesOpen(true); });
+  await act(async () => { panels.viewFile("README"); });
+  await act(async () => { panels.reportFileKind("panel"); });
+  expect(tabs()).toEqual(["file README"]);
+  expect(panels.filesOpen).toBe(true);
+});
+
+it("offers the popup's header button only for a file that said it is text, and moves that file into the split", async () => {
+  await mount({ filePanelAvailable: false });
+  await act(async () => { panels.openPaneFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
+  await act(async () => { panels.reportFileKind("panel"); });
+  expect(panels.viewing).toMatchObject({ path: "docs/guide.md" });
+  expect(panels.toggleFilePresentation).toBeUndefined();
+
+  await mount();
+  expect(panels.viewing).toMatchObject({ path: "docs/guide.md" });
+  await act(async () => { panels.toggleFilePresentation!(); });
+  expect(tabs()).toEqual(["file docs/guide.md (reused)"]);
+  expect(panels.viewing).toBeNull();
+});
+
+it("offers no header button for a picture, which stays a popup", async () => {
   await mount();
   await act(async () => { panels.openPaneFile({ path: "shots/a.png", paneId: "p1", machineId: "local" }); });
-  expect(panels.fileDocked).toBe(false);
-  await act(async () => { panels.toggleFilePresentation?.(); });
-  expect(tabs()).toEqual(["file shots/a.png (reused)"]);
-  expect(panels.viewing).toBeNull();
+  await act(async () => { panels.reportFileKind("popup"); });
+  expect(panels.toggleFilePresentation).toBeUndefined();
+  expect(tabs()).toEqual([]);
+  expect(panels.viewing).toMatchObject({ path: "shots/a.png" });
+});
+
+it("shows a file its tab found to be no text as a popup, whatever its name says, and does not send it back", async () => {
+  await mount();
+  await act(async () => { panels.openPaneFile({ path: "notes.md", paneId: "p1", machineId: "local", presentation: "popup" }); });
+  expect(tabs()).toEqual([]);
+  expect(panels.viewing).toMatchObject({ path: "notes.md", presentation: "popup" });
+  await act(async () => { panels.reportFileKind("popup"); });
+  expect(tabs()).toEqual([]);
+  expect(panels.toggleFilePresentation).toBeUndefined();
 });

@@ -28,6 +28,7 @@ describe("the file viewer as a tab of a pane's document panel", () => {
         const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, "http://localhost:7317");
         if (url.pathname === "/api/fs/stat") {
           stats.push(url.searchParams.get("path") ?? "");
+          if (refusedWith === null && url.searchParams.get("path")?.endsWith("picture.md")) return Response.json({ ...INFO, path: "/w/docs/picture.md", name: "picture.md", mime: "image/png", kind: "image" });
           return refusedWith === null ? Response.json(INFO) : Response.json({ error: { code: refusedWith === 404 ? "not_found" : "open_refused", message: "refused" } }, { status: refusedWith });
         }
         if (url.pathname === "/api/fs/file") return new Response("# Guide\n\nBody of the guide.\n", { headers: { "content-type": "text/markdown" } });
@@ -51,8 +52,11 @@ describe("the file viewer as a tab of a pane's document panel", () => {
     }
   };
   const located: string[] = [];
+  const failures: string[] = [];
+  const kinds: string[] = [];
   const draw = (path: string, revision = 0) => page.render(createElement(SettingsProvider, null, createElement(FileViewer, {
-    pane: true, path, paneId: "p1", revision, onClose: () => {}, onLocated: (found: string) => { located.push(found); },
+    pane: true, path, paneId: "p1", revision, onClose: () => {}, onLocated: (found: string) => { located.push(found); }, onFailure: (failure: string) => { failures.push(failure); },
+    onKind: (kind: string) => { kinds.push(`${path}: ${kind}`); },
   })));
   const gone = () => page.container.querySelector<HTMLElement>(".file-viewer-gone");
 
@@ -91,6 +95,15 @@ describe("the file viewer as a tab of a pane's document panel", () => {
     expect(stats).toEqual(["docs/guide.md", "/w/docs/guide.md"]);
   });
 
+  it("tells each file's own kind when it is given another file in place, never the last one's", async () => {
+    kinds.length = 0;
+    await draw("docs/guide.md");
+    await flush(() => kinds.length === 1);
+    await draw("docs/picture.md");
+    await flush(() => kinds.length === 2);
+    expect(kinds).toEqual(["docs/guide.md: panel", "docs/picture.md: popup"]);
+  });
+
   it("says a file that is no longer there is gone, with the path it was looked for at, and reads it again on Try again", async () => {
     refusedWith = 404;
     await draw("/w/docs/guide.md");
@@ -107,10 +120,16 @@ describe("the file viewer as a tab of a pane's document panel", () => {
     expect(page.container.textContent).toContain("Body of the guide.");
   });
 
-  it("says a file the PC now refuses was refused, apart from a missing one", async () => {
+  it("says a file the PC now refuses was refused, apart from a missing one, and tells its owner why each read failed", async () => {
+    failures.length = 0;
     refusedWith = 403;
     await draw("/w/docs/guide.md");
     await flush(() => gone() !== null);
     expect(gone()!.dataset["failure"]).toBe("forbidden");
+    expect(failures).toEqual(["forbidden"]);
+    refusedWith = 404;
+    await draw("/w/docs/guide.md", 1);
+    await flush(() => gone()?.dataset["failure"] === "missing");
+    expect(failures).toEqual(["forbidden", "missing"]);
   });
 });
