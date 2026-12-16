@@ -109,7 +109,8 @@ function launchEnv(extra: Record<string, string | undefined> = {}): Record<strin
   const env: Record<string, string | undefined> = { ...process.env, PATH: `${bin}:${process.env["PATH"] ?? ""}`, HOME: scratch, HERDR_PLUGIN_STATE_DIR: join(scratch, "state") };
   // a shell that runs this PC as a machine profile (OVIS_PREVIEW=fleet, OVIS_PROFILE=machine) would send every command
   // to the profile's door: a test that wants that profile passes both in `extra`
-  for (const key of ["HERDR_PLUGIN_CONFIG_DIR", "PORT", "HOST", "OVIS_TOKEN", "OVIS_STATE_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "OVIS_PREVIEW", "OVIS_PROFILE"]) delete env[key];
+  // and one that names the host or the desktop app (OVIS_URL, OVIS_DESKTOP_COMMAND) would send `ovis sdk` and `ovis mcp` there
+  for (const key of ["HERDR_PLUGIN_CONFIG_DIR", "PORT", "HOST", "OVIS_TOKEN", "OVIS_STATE_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "OVIS_PREVIEW", "OVIS_PROFILE", "OVIS_URL", "OVIS_DEVICE_TOKEN", "OVIS_DESKTOP_COMMAND", "OVIS_DESKTOP_COMMAND_RECORD"]) delete env[key];
   if (!("PORT" in extra)) env["PORT"] = String(quietPort());
   env["BUN_OPTIONS"] = `${process.env["BUN_OPTIONS"] ?? ""} --preload ${GUARD}`.trim();
   env["OVIS_TEST_REAL_PORTS_LOG"] = join(scratch, "real-ports.log");
@@ -1603,6 +1604,29 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
         expect(open.exitCode, open.err).toBe(0);
         expect(seen).toEqual(["/api/session/passive"]);
       } finally { withdraw(); }
+    } finally { await server.stop(true); }
+  });
+
+  it("reads the state folder the settings name over an old name the shell sets, as `ovis status` does", async () => {
+    const seen: string[] = [];
+    const server = standIn(seen);
+    const shellState = join(scratch, "shell-state");
+    const fileState = join(scratch, "file-state");
+    // nothing answers there: the shell's folder, and the usual one launchEnv checks
+    const elsewhere = String(quietPort());
+    for (const [dir, port] of [[shellState, elsewhere], [fileState, String(server.port)], [join(scratch, ".config", "ovis"), elsewhere]] as const) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "plugin-port"), `${port}\n`);
+    }
+    writeFileSync(join(configDir, ".env"), `HERDR_WEB_STATE_DIR=${fileState}\n`);
+    const shell = { PORT: undefined, HERDR_WEB_STATE_DIR: shellState };
+    try {
+      // before `status`, which rewrites the file's old name
+      const sdk = await run("sdk", shell, { args: LIST });
+      expect(sdk.exitCode, sdk.err).toBe(0);
+      expect(seen).toEqual(["/api/session/passive"]);
+      const status = await run("status", shell);
+      expect(status.out).toContain(`http://127.0.0.1:${server.port}`);
     } finally { await server.stop(true); }
   });
 

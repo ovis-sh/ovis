@@ -18,7 +18,7 @@ import {
   type OvisSurfaceClient,
   type OvisSurfaceEntry,
 } from "../../packages/sdk/index.ts";
-import { DEFAULT_OVIS_URL, ownHostOr, resolveOvisConnection, type CliEnv } from "./sdk-cmd.ts";
+import { commandConnection, DEFAULT_OVIS_URL, resolveOvisConnection, type CliEnv, type ConnectionFlagInput } from "./sdk-cmd.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SERVER_NAME = "ovis-mcp";
@@ -113,6 +113,8 @@ export interface ParsedMcpArgs {
     readonly token?: string;
     readonly deviceToken?: string;
   };
+  /** the flags `connection` was resolved from, for runMcpCommand to resolve again for its own Ovis (commandConnection) */
+  readonly connectionFlags: ConnectionFlagInput;
   readonly filter: SurfaceFilter;
 }
 
@@ -124,7 +126,7 @@ export interface McpCommandDeps {
   readonly createClient?: (options: OvisClientHttpOptions) => OvisClient;
   readonly signal?: AbortSignal;
   readonly onHttpReady?: (server: McpHttpServer) => void;
-  /** The Ovis this command belongs to (null while it is not running), asked when OVIS_URL names none (sdk-cmd.ts ownHostOr). */
+  /** The Ovis this command belongs to (null while it is not running), asked when neither --url nor OVIS_URL names one (sdk-cmd.ts commandConnection). */
   readonly ownHost?: () => Promise<string | null>;
 }
 
@@ -766,7 +768,7 @@ function splitCsvPatterns(raw: string, flag: string): string[] {
 }
 
 /** Parses and validates `ovis mcp` CLI flags and security invariants. */
-export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env, ownHost: string | null = DEFAULT_OVIS_URL): ParsedMcpArgs {
+export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env): ParsedMcpArgs {
   let stdio = false;
   let http = false;
   let host: string | undefined;
@@ -984,15 +986,12 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env,
     httpToken = secret;
   }
 
-  const connection = resolveOvisConnection(
-    {
-      ...(url !== undefined ? { url } : {}),
-      ...(ovisTokenEnv !== undefined ? { tokenEnv: ovisTokenEnv } : {}),
-      ...(ovisDeviceTokenEnv !== undefined ? { deviceTokenEnv: ovisDeviceTokenEnv } : {}),
-    },
-    env,
-    ownHost,
-  );
+  const connectionFlags: ConnectionFlagInput = {
+    ...(url !== undefined ? { url } : {}),
+    ...(ovisTokenEnv !== undefined ? { tokenEnv: ovisTokenEnv } : {}),
+    ...(ovisDeviceTokenEnv !== undefined ? { deviceTokenEnv: ovisDeviceTokenEnv } : {}),
+  };
+  const connection = resolveOvisConnection(connectionFlags, env);
 
   const filter: SurfaceFilter = {
     readOnly,
@@ -1006,6 +1005,7 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env,
     ...(port !== undefined ? { port } : {}),
     ...(httpToken !== undefined ? { httpToken } : {}),
     connection,
+    connectionFlags,
     filter,
   };
 }
@@ -1060,10 +1060,11 @@ export async function runMcpCommand(
       return runStdio(rpcHandler({ kind: "codex-statusline", footer }), stdio);
     }
     const env = deps.env ?? process.env;
-    parsed = parseMcpArgs(argv, env, await ownHostOr(env, deps.ownHost));
+    parsed = parseMcpArgs(argv, env);
+    const connection = await commandConnection(parsed.connectionFlags, env, deps.ownHost);
     const clientFactory = deps.createClient ?? createOvisClient;
     client = clientFactory({
-      ...parsed.connection,
+      ...connection,
       ...(parsed.filter.readOnly ? { fapMode: "read" as const } : {}),
     });
   } catch (error) {

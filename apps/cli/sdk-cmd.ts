@@ -28,16 +28,19 @@ export interface SdkCommandDeps {
   readonly stderr?: (text: string) => void;
   readonly createClient?: (options: OvisClientHttpOptions) => OvisClient;
   readonly signal?: AbortSignal;
-  /** The Ovis this command belongs to (null while it is not running), asked when OVIS_URL names none (`ownHostOr`). */
+  /** The Ovis this command belongs to (null while it is not running), asked when neither --url nor OVIS_URL names one (`commandConnection`). */
   readonly ownHost?: () => Promise<string | null>;
 }
 
 /**
- * The host a command uses when OVIS_URL names none: its own Ovis where its caller knows it (apps/cli/plugin.ts, as
- * `ovis status` finds it; null while that one is not running), else the loopback default.
+ * resolveOvisConnection for a command: with neither --url nor OVIS_URL, the host is its own Ovis where its caller knows it
+ * (apps/cli/plugin.ts, as `ovis status` finds it; null while that one is not running). Where a host is named, nothing
+ * local is looked up, so a settings file that cannot be read never stops it, and the ambient host stays OVIS_URL or the
+ * loopback default.
  */
-export async function ownHostOr(env: CliEnv, ownHost: (() => Promise<string | null>) | undefined): Promise<string | null> {
-  return ownHost === undefined || (env["OVIS_URL"]?.trim() ?? "") !== "" ? DEFAULT_OVIS_URL : ownHost();
+export async function commandConnection(flags: ConnectionFlagInput, env: CliEnv, ownHost: (() => Promise<string | null>) | undefined): Promise<ResolvedOvisConnection> {
+  const named = flags.url !== undefined || (env["OVIS_URL"]?.trim() ?? "") !== "";
+  return resolveOvisConnection(flags, env, ownHost === undefined || named ? DEFAULT_OVIS_URL : await ownHost());
 }
 
 export interface ResolvedOvisConnection {
@@ -86,8 +89,8 @@ function tryParseOrigin(rawUrl: string): string | undefined {
 
 /**
  * Resolves Ovis host connection settings from explicit flags -> environment (`OVIS_URL`, `OVIS_TOKEN`, `OVIS_DEVICE_TOKEN`)
- * -> `ownHost`, the command's own Ovis (`ownHostOr`; loopback default `http://127.0.0.1:7317`), where null means it is
- * not running. Never spawns host processes.
+ * -> `ownHost`, the command's own Ovis (`commandConnection`; loopback default `http://127.0.0.1:7317`), where null means
+ * it is not running. Never spawns host processes.
  * When `--url` explicitly overrides the ambient URL with a different origin, ambient `OVIS_TOKEN` / `OVIS_DEVICE_TOKEN`
  * are NOT inherited (explicit credential flags/env are required).
  */
@@ -760,7 +763,7 @@ async function handleCall(args: readonly string[], deps: SdkCommandDeps, stdout:
 
   const env = deps.env ?? process.env;
   const parsed = parseCallArgs(args);
-  const connection = resolveOvisConnection(parsed.connectionFlags, env, await ownHostOr(env, deps.ownHost));
+  const connection = await commandConnection(parsed.connectionFlags, env, deps.ownHost);
   const clientFactory = deps.createClient ?? createOvisClient;
   const client = clientFactory({
     ...connection,
