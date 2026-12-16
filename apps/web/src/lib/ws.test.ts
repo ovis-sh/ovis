@@ -645,6 +645,80 @@ it("keeps existing Enter submits and the older bridge's input fallback compatibl
   }
 });
 
+const lookups = (socket: FakeSocket) => socket.sent.filter((frame) => frame.type === "task-lookup");
+
+it("asks what became of a send whose answer was lost on each of ten reconnects, sends it no second time, and tells its caller what the PC says", async () => {
+  const client = new HerdrSocket("ws://test/ws");
+  const key = crypto.randomUUID(), asked = { type: "task-lookup", pane_id: "w1:p1", request_id: key };
+  const receipt = { type: "task-receipt", pane_id: "w1:p1", request_id: key };
+  const connect = () => {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    socket.receive(snapshot(["submit", "task-receipts"]));
+    return socket;
+  };
+  let socket = connect();
+  client.attach("w1:p1", 80, 24);
+  const next = socket.nextSubmission();
+  const result = client.submit("w1:p1", "once", "once", false, "immediate", undefined, false, undefined, undefined, false, false, key);
+  await next;
+  expect(lookups(socket)).toEqual([asked]);
+  socket.receive({ ...receipt, state: "sent" });
+  socket.disconnect();
+  expect(await result).toMatchObject({ code: "disconnected" });
+  const told = client.taskReceipt(key, 1_000);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    socket = connect();
+    expect(submissions(socket)).toHaveLength(0);
+    expect(lookups(socket)).toEqual([asked]);
+    if (attempt < 9) socket.disconnect();
+  }
+  socket.receive({ ...receipt, state: "started", turn_id: "turn-1", accepted_at: 1, started_at: 2 });
+  expect(await told).toMatchObject({ state: "started", turn_id: "turn-1" });
+  // its end told, the send is asked about no more
+  socket.receive({ ...receipt, state: "finished", turn_id: "turn-1", accepted_at: 1, started_at: 2, reported_at: 3 });
+  socket.disconnect();
+  expect(lookups(connect())).toEqual([]);
+  client.close();
+});
+
+it("a page opened again asks what became of the send the page before it left open, and sends nothing", async () => {
+  const stored = new Map<string, string>();
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (name: string) => stored.get(name) ?? null, setItem: (name: string, value: string) => { stored.set(name, value); }, removeItem: (name: string) => { stored.delete(name); },
+  } });
+  const open = () => {
+    const page = new HerdrSocket("ws://test/ws");
+    page.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    socket.receive(snapshot(["submit", "task-receipts"]));
+    return { page, socket };
+  };
+  try {
+    const key = crypto.randomUUID(), first = open();
+    first.page.attach("w1:p1", 80, 24);
+    const sent = first.socket.nextSubmission();
+    const result = first.page.submit("w1:p1", "long task", "long task", false, "immediate", undefined, false, undefined, undefined, false, false, key);
+    await sent;
+    first.page.close();
+    expect(await result).toMatchObject({ code: "disconnected" });
+    const second = open();
+    expect(submissions(second.socket)).toHaveLength(0);
+    expect(lookups(second.socket)).toEqual([{ type: "task-lookup", pane_id: "w1:p1", request_id: key }]);
+    second.socket.receive({ type: "task-receipt", pane_id: "w1:p1", request_id: key, state: "finished", turn_id: "turn-1", accepted_at: 1, started_at: 2, reported_at: 3 });
+    second.page.close();
+    const third = open();
+    expect(lookups(third.socket)).toEqual([]);
+    third.page.close();
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
+
 it("never replays a queued submit after disconnecting, including before its capability snapshot arrives", async () => {
   for (const known of [false, true]) {
     const client = new HerdrSocket("ws://test/ws");

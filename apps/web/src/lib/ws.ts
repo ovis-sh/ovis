@@ -1,5 +1,7 @@
 import type { ClientMessage, ClientRole, PendingMessage, ServerMessage } from "../../../../packages/protocol/protocol.ts";
 import { receiptResumeId } from "./receiptResume.ts";
+import { TaskReceipts } from "./taskReceipts.ts";
+import type { TaskReceipt } from "../../../../packages/protocol/session-turn.ts";
 import { ACCOUNT_OPENS_ALL_CAPABILITY } from "../../../../packages/protocol/account-devices-api.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
 import { TERMINAL_ZSTD } from "../../../../packages/protocol/terminal-zstd.ts";
@@ -40,6 +42,11 @@ const CONNECT_TIMEOUT_MS = 8_000;
 const CONNECT_TIMEOUT_MAX_MS = 30_000;
 /** A completed handshake alone is not recovery: short-lived opens must keep the retry backoff. */
 const STABLE_CONNECTION_MS = 10_000;
+/**
+ * How long a submit that ended with no answer waits for the PC's word on it (taskReceipt): a reconnect and its first
+ * frames on a link that just dropped. Past it the caller reports the send unconfirmed, as it did before receipts.
+ */
+const TASK_RECEIPT_WAIT_MS = 15_000;
 /**
  * How long after a page is shown again a 4008 still counts as the hidden page's. A frozen page
  * reads the close only after it resumes, and the server's 2 s stall clock can still run out while
@@ -85,6 +92,7 @@ export class HerdrSocket {
   private readonly conn = new SocketState();
   private readonly ports: SocketPorts;
   private readonly url: string;
+  private readonly tasks: TaskReceipts;
   /** keys queued before the network went (an attach's resume, a new tab's catch) are held even when none is typed during it */
   private readonly onOffline = (): void => { this.conn.answeredOffline = false; this.noteNetwork(); };
   private readonly onWake = (event?: Event): void => {
@@ -150,6 +158,7 @@ export class HerdrSocket {
 
   constructor(url: string = defaultUrl()) {
     this.url = url;
+    this.tasks = new TaskReceipts(url);
     linkWatchers.add(this);
     this.trace = new ConnectionTrace(url, () => ({
       connection: this.conn.connectionEpoch, socket_state: this.conn.socket?.readyState ?? null,
@@ -329,7 +338,16 @@ export class HerdrSocket {
         // Even malformed traffic postpones the idle probe. Only a matching pong ends a probe.
         this.conn.lastFrameAt = Date.now();
       },
-      frame: message => dispatchFrame(this.conn, this.ports, link, message),
+      frame: message => {
+        const current = this.conn.socket === socket, known = this.conn.featuresKnown;
+        if (current && message.type === "task-receipt") this.tasks.receive(message);
+        dispatchFrame(this.conn, this.ports, link, message);
+        // a new connection asks what became of the sends the last one left open, once the PC said it answers: asked,
+        // never sent again
+        if (current && !known && this.conn.featuresKnown && this.conn.features.has("task-receipts") && this.conn.mode === "interact") {
+          this.tasks.restore((id, pane) => this.lookupTask(id, pane));
+        }
+      },
       error: () => {
         this.trace.record("socket_error", { connection: epoch, socket_state: socket.readyState }, true);
         socket.close();
@@ -646,8 +664,26 @@ export class HerdrSocket {
     }, delay);
   }
 
+  private lookupTask(request_id: string, pane_id: string): void {
+    this.conn.socket?.send({ type: "task-lookup", request_id, pane_id });
+  }
+
+  /**
+   * What this PC says became of the send whose command key is `requestId`, for a caller whose submit ended with no
+   * answer (`disconnected`): the next connection asks, and nothing is sent again. null: the PC keeps no receipts, or
+   * said nothing within `waitMs`.
+   */
+  taskReceipt(requestId: string, waitMs = TASK_RECEIPT_WAIT_MS): Promise<TaskReceipt | null> {
+    // a socket closed for good connects no more: only what the PC already said is told
+    return this.tasks.answer(requestId, this.conn.connectionState === "closed" ? 0 : waitMs);
+  }
+
   private rawSend(message: ClientMessage): void {
     if (!this.conn.socket?.send(message)) return;
+    if (message.type === "submit" && message.command_key && this.conn.features.has("task-receipts")) {
+      this.tasks.sent(message.command_key, message.pane_id);
+      this.lookupTask(message.command_key, message.pane_id);
+    }
     // counted as the frame leaves, not when an async send settles (inputCount)
     if (INPUT_FRAMES.has(message.type) && "pane_id" in message) {
       this.inputsSent.set(message.pane_id, this.inputCount(message.pane_id) + 1);
@@ -1086,6 +1122,7 @@ export class HerdrSocket {
     this.conn.socket?.dispose();
     this.conn.socket = null;
     wsSubmit.settleSubmits(this.conn, wsSubmit.DISCONNECTED);
+    this.tasks.close();
     this.conn.handlers.clear();
     this.conn.disconnectHandlers.clear();
     this.conn.beforeReplayHandlers.clear();

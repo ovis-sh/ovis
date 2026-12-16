@@ -3,6 +3,7 @@ import { promptSet } from "../../../../packages/protocol/secret-prompt.ts";
 import { missingSubmitFeature, submitFrame, SUBMIT_TIMEOUT_MS } from "../../../../packages/protocol/submit.ts";
 import type { SubmitDelivery, SubmitResult, SubmitSelection } from "./ws.ts";
 import { owned } from "./wsInput.ts";
+import { newReceiptId } from "./receiptResume.ts";
 import { PROBE_TIMEOUT_MS, type SocketPorts, type SocketState } from "./wsState.ts";
 
 /**
@@ -37,7 +38,8 @@ export function submit(conn: SocketState, ports: SocketPorts, paneId: string, te
     if (typeof delivery === "object") delivery = "queue";
     const options = {
       delivery: delivery === "immediate" ? undefined : delivery, queueAgent,
-      payload, typed, clearDraft, sendAnyway, resendId, generation, commandKey,
+      payload, typed, clearDraft, sendAnyway, resendId, generation,
+      commandKey: commandKey ?? (!typed && resendId === undefined && conn.features.has("task-receipts") ? newReceiptId() : undefined),
       agentOnly: agentOnly || queueAgent !== undefined || (selection?.expectedTarget !== undefined && !selection.openCode),
       expectedTarget: delivery === "immediate" && resendId === undefined ? selection?.expectedTarget : undefined,
       pendingTarget: delivery !== "immediate" || resendId !== undefined ? selection?.expectedTarget : undefined,

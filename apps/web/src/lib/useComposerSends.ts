@@ -165,7 +165,11 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       }
       const selection = selected ? { expectedTarget, current, openCode: agent === "opencode" } : undefined;
       const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold, command, selection);
-      return result === null ? false : result.then((answer) => {
+      return result === null ? false : result.then(async (sent) => {
+        // The connection dropped before this PC answered: the next one asks what became of the send, and sends nothing
+        // again. A message the PC took is settled as a replayed one is; of any other the draft stays, unconfirmed.
+        const receipt = !sent.ok && sent.code === "disconnected" && command !== undefined ? await socket?.taskReceipt(command) : null;
+        const answer: SubmitResult = receipt?.accepted_at !== undefined ? { ok: true, replayed: true } : sent;
         // Neither a dropped connection nor a cleared old draft proves this message was typed.
         // Without a receipt, leave the retryable composer text and report the uncertainty.
         if (!answer.ok) {
