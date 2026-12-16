@@ -62,6 +62,8 @@ describe("Codex reply preview", () => {
     "Press enter to confirm",
     "Pursuing goal (Press enter to confirm)",
     "Goal achieved (15m) · Press enter to confirm",
+    "Goal achieved (15m) · ⚠ 01980000-0000-7000-8000-000000000000",
+    "Goal achieved (15m) · ⚠ Press enter to confirm",
   ])("rejects a status ID when the shortcuts row also shows %s", right => {
     expect(codexDisplayStatus(statusScreen(` · ? for shortcuts      ${right}`), null)).toBeNull();
   });
