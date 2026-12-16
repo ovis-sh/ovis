@@ -235,7 +235,17 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         await mergePullRequest(cwd, merge);
         return jsonResponse({ ok: true });
       }
-      const body = pathname.endsWith("/log") ? await pullRequestLog(cwd, url.searchParams.get("job_id") ?? "", url.searchParams.get("host") ?? "github.com") : await pullRequestView(cwd);
+      let prNumber: number | undefined;
+      if (!pathname.endsWith("/log")) {
+        const rawPrNumber = url.searchParams.get("pr_number");
+        if (rawPrNumber !== null && rawPrNumber !== "") {
+          if (!/^[1-9][0-9]{0,9}$/.test(rawPrNumber)) return badRequest("invalid_pr_number", "pr_number must be a positive integer");
+          prNumber = Number.parseInt(rawPrNumber, 10);
+        }
+      }
+      const body = pathname.endsWith("/log")
+        ? await pullRequestLog(cwd, url.searchParams.get("job_id") ?? "", url.searchParams.get("host") ?? "github.com")
+        : await pullRequestView(cwd, prNumber === undefined ? {} : { prNumber });
       return jsonResponse(body, 200, { "cache-control": "private, no-store" });
     } catch (error) {
       if (error instanceof PullRequestError) return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);

@@ -14,7 +14,7 @@ export interface RepoDiffQuery {
   comparison: RepoBranchComparison | null;
 }
 
-export interface PullRequestTarget { paneId: string | null; directory: string | null }
+export interface PullRequestTarget { paneId: string | null; directory: string | null; prNumber?: number | undefined }
 
 export function createFilesRequests(http: HostHttp) {
   const { getJson, postJson, sendJson, apiFetch, errorFrom } = http;
@@ -92,7 +92,9 @@ export function createFilesRequests(http: HostHttp) {
   }
 
   async function fetchPullRequest(target: PullRequestTarget, machineId = "local"): Promise<PullRequestView> {
-    return getJson<PullRequestView>(machinePath(machineId, `workspace/pr?${pullRequestParams(target).toString()}`));
+    const params = pullRequestParams(target);
+    if (target.prNumber !== undefined) params.set("pr_number", String(target.prNumber));
+    return getJson<PullRequestView>(machinePath(machineId, `workspace/pr?${params.toString()}`));
   }
 
   async function fetchPullRequestLog(target: PullRequestTarget, jobId: string, host: string, machineId = "local"): Promise<PullRequestCheckLog> {

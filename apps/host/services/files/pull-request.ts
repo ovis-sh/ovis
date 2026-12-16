@@ -10,6 +10,7 @@ import { fastGitInfo, lruPut } from "./git-fast.ts";
 export interface PullRequestOptions {
   gh?: readonly string[];
   deadlineMs?: number;
+  prNumber?: number | undefined;
 }
 
 export class PullRequestError extends Error {
@@ -190,15 +191,16 @@ export function setPullRequestCacheTtl(freshMs = PR_CACHE_FRESH_TTL_MS, staleMs 
 
 function pullRequestCacheIdentity(cwd: string, options: PullRequestOptions): { key: string; repoKey: string } {
   const ghKey = options.gh ? options.gh.join("\0") : "";
+  const prKey = options.prNumber === undefined ? "" : String(options.prNumber);
   const git = fastGitInfo(cwd);
   if (git !== null) {
     const repoKey = git.commonDir;
     return {
-      key: `${ghKey}\0${repoKey}\0${git.repository.branch ?? ""}\0${git.repository.head ?? ""}`,
+      key: `${ghKey}\0${repoKey}\0${git.repository.branch ?? ""}\0${git.repository.head ?? ""}\0${prKey}`,
       repoKey,
     };
   }
-  return { key: `${ghKey}\0${cwd}`, repoKey: cwd };
+  return { key: `${ghKey}\0${cwd}\0${prKey}`, repoKey: cwd };
 }
 
 function invalidatePullRequestRepo(repoKey: string): void {
@@ -212,7 +214,10 @@ function invalidatePullRequestRepo(repoKey: string): void {
 }
 
 async function fetchPullRequestView(cwd: string, options: PullRequestOptions): Promise<PullRequestView> {
-  const viewed = await runGh(cwd, ["pr", "view", "--json", PR_FIELDS], options);
+  const viewArgs = options.prNumber === undefined
+    ? ["pr", "view", "--json", PR_FIELDS]
+    : ["pr", "view", String(options.prNumber), "--json", PR_FIELDS];
+  const viewed = await runGh(cwd, viewArgs, options);
   if (viewed.code !== 0) throw failure(viewed.stderr, "gh could not read this branch's pull request");
   const pr = parseJson(viewed.stdout);
   const url = httpUrl(pr["url"]);
