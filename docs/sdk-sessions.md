@@ -6,7 +6,12 @@ an Ovis host and no separate agent service.
 
 ## Find a live agent
 
-Set `OVIS_URL` to your host and supply the usual `OVIS_TOKEN` or `OVIS_DEVICE_TOKEN`.
+In a terminal of the desktop app, `ovis sdk` reaches that app, on whatever port it picked; elsewhere
+it asks the address `ovis status` reports. For any other host (for example an Ovis whose port is set
+only in its own service environment), set `OVIS_URL`, with the usual `OVIS_TOKEN` or
+`OVIS_DEVICE_TOKEN`, or pass `--url`. `OVIS_URL` and `--url` always win. A `--url` on another origin
+than `OVIS_URL` takes no token from the environment: name it with `--token-env OVIS_TOKEN` or
+`--device-token-env OVIS_DEVICE_TOKEN`.
 Use the pane ID from the list in subsequent commands. Add `--machine-id` to target a connected PC.
 
 ```sh
@@ -107,6 +112,7 @@ If you save `config.toml` at the instant Ovis replaces it, Ovis keeps the displa
 file as `$CODEX_HOME/.ovis-config-<uuid>.bak`. Compare it with `config.toml` to
 recover any settings you changed.
 
+On Windows, run `/statusline` in local Codex and enable `thread-id` to show the ID.
 When two panes show the same answer, Chat can use the visible ID to find the matching
 conversation. With `/side` open, Chat checks which editor has focus. A new thread
 may have no saved history until the first message.

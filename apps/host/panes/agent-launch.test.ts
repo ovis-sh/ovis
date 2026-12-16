@@ -190,7 +190,7 @@ describe("agentLaunch", () => {
   it.skipIf(process.platform === "win32")("leaves the Codex home alone for other agents, other platforms and explicit startup choices", async () => {
     const home = dirname(settingsDir());
     const options = { platform: "darwin", settingsDir: home, codexStatuslineHome: () => home };
-    for (const args of [["exec", "hi"], ["--remote", "unix://"], ["--profile", "work"], ["-c", 'tui.status_line=["current-dir"]']]) {
+    for (const args of [["exec", "hi"], ["--remote", "unix://"], ["--profile", "work"], ["-pwork"], ["-c", 'tui.status_line=["current-dir"]']]) {
       starts.length = 0;
       await launch("codex", args, options);
     }
