@@ -1588,8 +1588,9 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
     } finally { await server.stop(true); }
   });
 
+  const BRIDGE_HEALTH = { ok: true, auth: { required: false, authenticated: true }, bridge_protocol: 1, web_ui: { boot_id: "boot-1" } };
+
   it("sends a token to a port it found only once that port answers as an Ovis, and straight to it, never through a proxy", async () => {
-    const BRIDGE_HEALTH = { ok: true, auth: { required: false, authenticated: true }, bridge_protocol: 1, web_ui: { boot_id: "boot-1" } };
     const sent: string[] = [];
     const note = (who: string, request: Request) => {
       const url = new URL(request.url);
@@ -1604,16 +1605,68 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
     const token = { OVIS_TOKEN: "SENTINEL_TOKEN" };
     try {
       const sdk = await run("sdk", { ...token, PORT: String(stray.port) }, { args: LIST });
-      const mcp = await run("mcp", { ...token, PORT: String(stray.port) }, { stdin: "" });
+      const mcp = await run("mcp", { ...token, PORT: String(stray.port) }, { stdin: `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspaces.list", arguments: {} } })}\n` });
       expect(sent.filter((line) => !line.endsWith(" none"))).toEqual([]);
-      expect([sdk.exitCode, mcp.exitCode]).toEqual([1, 1]);
-      expect([JSON.parse(sdk.err).error.code, JSON.parse(mcp.err).error.code]).toEqual(["host_unverified", "host_unverified"]);
+      expect([sdk.exitCode, mcp.exitCode]).toEqual([1, 0]);
+      expect(JSON.parse(sdk.err).error.code).toBe("host_unverified");
+      expect(JSON.parse(JSON.parse(mcp.out).result.content[0].text).error.code).toBe("host_unverified");
       sent.length = 0;
       const proxy = { HTTP_PROXY: stray.url.origin, http_proxy: stray.url.origin, NO_PROXY: "", no_proxy: "" };
       const trusted = await run("sdk", { ...token, ...proxy, PORT: String(ovis.port) }, { args: LIST });
       expect(trusted.exitCode, trusted.err).toBe(0);
       expect(sent).toEqual(["ovis /api/health?scope=bridge none", "ovis /api/session/passive Bearer SENTINEL_TOKEN"]);
     } finally { await stray.stop(true); await ovis.stop(true); }
+  });
+
+  it("starts `ovis mcp` with a token while its Ovis is down, and sends that Ovis the token once it answers as one", async () => {
+    const port = quietPort();
+    const sent: string[] = [];
+    const child = Bun.spawn(["bun", "apps/cli/plugin.ts", "mcp"], {
+      cwd: ROOT, env: launchEnv({ PORT: String(port), OVIS_TOKEN: "SENTINEL_TOKEN" }), stdin: "pipe", stdout: "pipe", stderr: "pipe",
+    });
+    const lines = (async function* () {
+      let rest = "";
+      for await (const chunk of child.stdout) {
+        rest += new TextDecoder().decode(chunk);
+        for (let at = rest.indexOf("\n"); at >= 0; at = rest.indexOf("\n")) {
+          yield rest.slice(0, at);
+          rest = rest.slice(at + 1);
+        }
+      }
+    })();
+    const call = async (id: number, method: string, params: object = {}) => {
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      await child.stdin.flush();
+      for (;;) {
+        const next = await lines.next();
+        if (next.done) throw new Error(`ovis mcp ended before it answered ${id}: ${await new Response(child.stderr).text()}`);
+        const reply = JSON.parse(next.value);
+        if (reply.id === id) return reply;
+      }
+    };
+    const LIST_CALL = { name: "workspaces.list", arguments: {} };
+    let ovis: ReturnType<typeof Bun.serve> | undefined;
+    try {
+      // answered only once the client is made, with nothing on the port yet
+      expect((await call(1, "ping")).result).toEqual({});
+      const early = await call(2, "tools/call", LIST_CALL);
+      expect(early.result.isError, JSON.stringify(early)).toBe(true);
+      expect(JSON.parse(early.result.content[0].text).error.code).toBe("host_unverified");
+      ovis = Bun.serve({ hostname: "127.0.0.1", port, fetch(request) {
+        const url = new URL(request.url);
+        sent.push(`${url.pathname}${url.search} ${request.headers.get("authorization") ?? "none"}`);
+        return Response.json(url.pathname === "/api/health" ? BRIDGE_HEALTH : EMPTY_SNAPSHOT);
+      } });
+      const later = await call(3, "tools/call", LIST_CALL);
+      expect(later.result.isError, JSON.stringify(later)).toBeFalsy();
+      expect(later.result.content[0].text).toBe("[]");
+      expect(sent).toEqual(["/api/health?scope=bridge none", "/api/session/passive Bearer SENTINEL_TOKEN"]);
+      child.stdin.end();
+      expect(await child.exited).toBe(0);
+    } finally {
+      child.kill();
+      await ovis?.stop(true);
+    }
   });
 
   it("asks the desktop app's live server for the app's own command, and none while the app is closed", async () => {
