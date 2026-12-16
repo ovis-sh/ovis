@@ -29,8 +29,8 @@ const GATED: Record<string, { job: string; published: (workflow: Workflow) => st
   "remote-bundles.yml": { job: "ssh", published: () => "${{ github.sha }}", kinds: "host,bridge" },
   "relay-deploy.yml": { job: "gates", published: (workflow) => checkoutRef(workflow.jobs["deploy"]!), kinds: "relay" },
 };
-// a release or Pages write token, or a deploy by command (a Cloudflare token comes from a secret, not a permission)
-const DEPLOYS = /gh release (?:create|upload|edit)\b|\bwrangler\S* (?:pages )?deploy\b|actions\/deploy-pages@/;
+// a release or Pages write token, or a deploy by command (a Cloudflare token or App Store Connect API key comes from a secret, not a permission)
+const DEPLOYS = /gh release (?:create|upload|edit)\b|\bwrangler\S* (?:pages )?deploy\b|actions\/deploy-pages@|\bxcodebuild -exportArchive\b/;
 const PUBLISH_SCOPES = ["contents", "pages", "packages", "deployments"];
 /** Whether a permissions value can publish: a publishing scope that is not read or none, write-all, any other string, or none set (the repository default). */
 const canPublish = (permissions: unknown): boolean =>
@@ -71,6 +71,17 @@ const COVERED: Record<string, { why: string; holds: (workflow: Workflow, text: s
     why: "rewrites the update feeds of a published release and uploads nothing else",
     holds: (workflow, text) => JSON.stringify(writeJobs(workflow)) === '["attach"]' && !/gh release (?:create|edit)\b/.test(text) &&
       [...text.matchAll(/gh release upload (\S+) (.+)$/gm)].every((match) => match[2] === "latest*.yml --clobber") && /gh release upload/.test(text),
+  },
+  "ios-testflight.yml": {
+    why: "uploads only a vX.Y.Z release tag built from refs/tags/<tag> with that tag's attested dist-shell.tar.gz",
+    holds: (workflow) => {
+      const { ios } = workflow.jobs;
+      return JSON.stringify(writeJobs(workflow)) === "[]" &&
+        checkoutRef(ios!) === "refs/tags/${{ inputs.tag }}" &&
+        runs(ios, 'if [ "$RELEASE_REF" != refs/heads/main ]; then') &&
+        runs(ios, '[[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]') &&
+        runs(ios, 'gh attestation verify "$dir/dist-shell.tar.gz"');
+    },
   },
 };
 /** Every other workflow: it holds no publishing permission and runs no publishing command. */

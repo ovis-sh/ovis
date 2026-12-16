@@ -1,0 +1,373 @@
+name: iOS TestFlight
+# Builds the iOS app from a published release tag (vX.Y.Z), carrying that tag's attested dist-shell.tar.gz,
+# and uploads it to TestFlight via App Store Connect API cloud signing (apps/mobile/store/ios.md).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release tag to build and upload (vX.Y.Z)'
+        required: true
+        type: string
+      version:
+        description: 'Marketing version override (X.Y.Z); leave empty to use the tag project version'
+        required: false
+        type: string
+        default: ''
+      build_number:
+        description: 'Build number override (positive integer); leave empty to use the tag project build'
+        required: false
+        type: string
+        default: ''
+      upload:
+        description: 'Sign and upload to TestFlight (uncheck to run an unsigned archive verification only)'
+        required: false
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: ios-testflight-${{ inputs.tag }}
+  cancel-in-progress: false
+jobs:
+  ios:
+    name: Build and upload iOS
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require a release tag from main
+        env:
+          RELEASE_REF: ${{ github.ref }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          APP_VERSION: ${{ inputs.version }}
+          APP_BUILD: ${{ inputs.build_number }}
+        run: |
+          if [ "$RELEASE_REF" != refs/heads/main ]; then
+            echo "::error::Run an iOS TestFlight build from main, not $RELEASE_REF." >&2
+            exit 1
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$RELEASE_TAG' is not a release tag (vX.Y.Z)." >&2
+            exit 1
+          fi
+          if [ -n "$APP_VERSION" ] && [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$APP_VERSION' is not a marketing version (X.Y.Z)." >&2
+            exit 1
+          fi
+          if [ -n "$APP_BUILD" ] && [[ ! "$APP_BUILD" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::'$APP_BUILD' is not a positive integer build number." >&2
+            exit 1
+          fi
+      - name: Prepare App Store Connect credentials
+        id: asc
+        if: inputs.upload
+        env:
+          IOS_ASC_KEY_P8: ${{ secrets.IOS_ASC_KEY_P8 }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          MAC_NOTARY_KEY_P8: ${{ secrets.MAC_NOTARY_KEY_P8 }}
+          MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          MAC_NOTARY_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          IOS_DEV_CERT_P12: ${{ secrets.IOS_DEV_CERT_P12 }}
+          IOS_DEV_CERT_P12_PASSWORD: ${{ secrets.IOS_DEV_CERT_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$IOS_ASC_KEY_P8" ] || [ -n "$IOS_ASC_KEY_ID" ] || [ -n "$IOS_ASC_ISSUER_ID" ]; then
+            key_p8="$IOS_ASC_KEY_P8"
+            key_id="$IOS_ASC_KEY_ID"
+            issuer_id="$IOS_ASC_ISSUER_ID"
+            source="ios"
+            source_name="IOS_ASC_KEY_P8, IOS_ASC_KEY_ID and IOS_ASC_ISSUER_ID"
+          else
+            key_p8="$MAC_NOTARY_KEY_P8"
+            key_id="$MAC_NOTARY_KEY_ID"
+            issuer_id="$MAC_NOTARY_ISSUER"
+            source="notary"
+            source_name="IOS_ASC_KEY_P8/IOS_ASC_KEY_ID/IOS_ASC_ISSUER_ID (or MAC_NOTARY_KEY_P8/MAC_NOTARY_KEY_ID/MAC_NOTARY_ISSUER)"
+          fi
+          if [ -z "$key_p8" ] || [ -z "$key_id" ] || [ -z "$issuer_id" ]; then
+            echo "::error::Missing App Store Connect API credentials: set $source_name (apps/mobile/store/ios.md)." >&2
+            exit 1
+          fi
+          team_id="${APPLE_TEAM_ID:-5987KT43TJ}"
+          if [[ ! "$team_id" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "::error::APPLE_TEAM_ID '$team_id' is not a 10-character Apple Team ID." >&2
+            exit 1
+          fi
+          key_dir="$RUNNER_TEMP/asc"
+          key_path="$key_dir/asc-key.p8"
+          (
+            umask 077
+            mkdir -p "$key_dir"
+            if [[ "$key_p8" == *"BEGIN PRIVATE KEY"* ]]; then
+              printf '%s\n' "$key_p8" > "$key_path"
+            else
+              printf '%s' "$key_p8" | base64 --decode > "$key_path"
+            fi
+          )
+          if ! grep -q 'BEGIN PRIVATE KEY' "$key_path"; then
+            echo "::error::App Store Connect API key did not decode to a PEM private key." >&2
+            exit 1
+          fi
+          echo "key_path=$key_path" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+          echo "team_id=$team_id" >> "$GITHUB_OUTPUT"
+          if [ -n "$IOS_DEV_CERT_P12" ] || [ -n "$IOS_DEV_CERT_P12_PASSWORD" ]; then
+            if [ -z "$IOS_DEV_CERT_P12" ] || [ -z "$IOS_DEV_CERT_P12_PASSWORD" ]; then
+              echo "::error::Set both IOS_DEV_CERT_P12 and IOS_DEV_CERT_P12_PASSWORD, or leave both unset." >&2
+              exit 1
+            fi
+            keychain="$RUNNER_TEMP/ovis-ios-build.keychain-db"
+            keychain_pass=$(openssl rand -hex 24)
+            p12_path="$key_dir/dev-cert.p12"
+            (
+              umask 077
+              printf '%s' "$IOS_DEV_CERT_P12" | base64 --decode > "$p12_path"
+            )
+            security create-keychain -p "$keychain_pass" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$keychain_pass" "$keychain"
+            security import "$p12_path" -P "$IOS_DEV_CERT_P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$keychain"
+            security list-keychains -d user -s "$keychain" login.keychain-db
+            rm -f "$p12_path"
+            echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: Locate the mobile app in this tag
+        id: mobile
+        run: |
+          for root in apps/mobile app; do
+            if [ -d "$root/ios/App/App.xcodeproj" ]; then
+              echo "root=$root" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::error::No iOS project under apps/mobile or app at $(git rev-parse HEAD)." >&2
+          exit 1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Run iOS Swift checks
+        env:
+          MOBILE_ROOT: ${{ steps.mobile.outputs.root }}
+        run: sh "$MOBILE_ROOT/ios/check.sh"
+      - name: Install packages
+        run: bun install --frozen-lockfile
+      - name: Install the mobile app's packages
+        if: hashFiles(format('{0}/bun.lock', steps.mobile.outputs.root)) != ''
+        working-directory: ${{ steps.mobile.outputs.root }}
+        run: bun install --frozen-lockfile
+      - name: Download and verify the release shell
+        id: shell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/release-shell"
+          mkdir -p "$dir"
+          gh release download "$RELEASE_TAG" --pattern 'dist-shell.tar.gz' --pattern 'dist-shell.tar.gz.sha256' --dir "$dir"
+          sha256=$(cut -d ' ' -f 1 "$dir/dist-shell.tar.gz.sha256")
+          if [[ ! "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::$RELEASE_TAG's dist-shell.tar.gz.sha256 holds no SHA-256." >&2
+            exit 1
+          fi
+          actual=$(shasum -a 256 "$dir/dist-shell.tar.gz" | cut -d ' ' -f 1)
+          if [ "$actual" != "$sha256" ]; then
+            echo "::error::$RELEASE_TAG's dist-shell.tar.gz ($actual) does not match its .sha256 ($sha256)." >&2
+            exit 1
+          fi
+          gh attestation verify "$dir/dist-shell.tar.gz" \
+            --repo "$GH_REPO" \
+            --cert-identity "https://github.com/$GH_REPO/.github/workflows/release.yml@refs/heads/main" \
+            --source-ref refs/heads/main \
+            --deny-self-hosted-runners \
+            --format json > "$dir/attestation.json"
+          revision=$(bun -e '
+            const entries = JSON.parse(await Bun.file(process.argv[1]).text());
+            const shell = entries.find((entry) => (entry?.verificationResult?.statement?.subject ?? [])
+              .some((subject) => subject?.name === "dist-shell.tar.gz" && subject?.digest?.sha256 === process.argv[2]));
+            console.log(shell?.verificationResult?.statement?.predicate?.buildDefinition?.resolvedDependencies?.[0]?.digest?.gitCommit ?? "");
+          ' "$dir/attestation.json" "$sha256")
+          head_sha=$(git rev-parse HEAD)
+          if [ "$revision" != "$head_sha" ]; then
+            echo "::error::$RELEASE_TAG's dist-shell.tar.gz was attested for commit '$revision', not tag HEAD '$head_sha'." >&2
+            exit 1
+          fi
+          echo "archive=$dir/dist-shell.tar.gz" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+      - name: Sync web assets and verified release shell into iOS
+        working-directory: ${{ steps.mobile.outputs.root }}
+        env:
+          OVIS_APP_SHELL_ARCHIVE: ${{ steps.shell.outputs.archive }}
+          OVIS_APP_SHELL_SHA256: ${{ steps.shell.outputs.sha256 }}
+          OVIS_APP_SHELL_TAG: ${{ inputs.tag }}
+        run: bun run sync
+      - name: Ensure shared App scheme exists
+        env:
+          MOBILE_ROOT: ${{ steps.mobile.outputs.root }}
+        run: |
+          scheme="$MOBILE_ROOT/ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme"
+          if [ -f "$scheme" ]; then exit 0; fi
+          mkdir -p "$(dirname "$scheme")"
+          cat > "$scheme" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <Scheme
+             LastUpgradeVersion = "1600"
+             version = "1.7">
+             <BuildAction
+                parallelizeBuildables = "YES"
+                buildImplicitDependencies = "YES"
+                buildArchitectures = "Automatic">
+                <BuildActionEntries>
+                   <BuildActionEntry
+                      buildForTesting = "YES"
+                      buildForRunning = "YES"
+                      buildForProfiling = "YES"
+                      buildForArchiving = "YES"
+                      buildForAnalyzing = "YES">
+                      <BuildableReference
+                         BuildableIdentifier = "primary"
+                         BlueprintIdentifier = "504EC3031FED79650016851F"
+                         BuildableName = "App.app"
+                         BlueprintName = "App"
+                         ReferencedContainer = "container:App.xcodeproj">
+                      </BuildableReference>
+                   </BuildActionEntry>
+                </BuildActionEntries>
+             </BuildAction>
+             <ArchiveAction
+                buildConfiguration = "Release"
+                revealArchiveInOrganizer = "YES">
+             </ArchiveAction>
+          </Scheme>
+          EOF
+      - name: Archive iOS app
+        id: archive
+        env:
+          MOBILE_ROOT: ${{ steps.mobile.outputs.root }}
+          UPLOAD: ${{ inputs.upload }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          APP_VERSION: ${{ inputs.version }}
+          APP_BUILD: ${{ inputs.build_number }}
+          TEAM_ID: ${{ steps.asc.outputs.team_id }}
+          KEY_PATH: ${{ steps.asc.outputs.key_path }}
+          KEY_ID: ${{ inputs.upload && (steps.asc.outputs.source == 'ios' && secrets.IOS_ASC_KEY_ID || secrets.MAC_NOTARY_KEY_ID) || '' }}
+          ISSUER_ID: ${{ inputs.upload && (steps.asc.outputs.source == 'ios' && secrets.IOS_ASC_ISSUER_ID || secrets.MAC_NOTARY_ISSUER) || '' }}
+        run: |
+          set -euo pipefail
+          archive_path="$RUNNER_TEMP/Ovis.xcarchive"
+          args=(
+            archive
+            -project "$MOBILE_ROOT/ios/App/App.xcodeproj"
+            -scheme App
+            -configuration Release
+            -destination 'generic/platform=iOS'
+            -archivePath "$archive_path"
+          )
+          if [ -n "$APP_VERSION" ]; then
+            args+=("MARKETING_VERSION=$APP_VERSION")
+          fi
+          if [ -n "$APP_BUILD" ]; then
+            args+=("CURRENT_PROJECT_VERSION=$APP_BUILD")
+          fi
+          if [ "$UPLOAD" = true ]; then
+            args+=(
+              "DEVELOPMENT_TEAM=$TEAM_ID"
+              -allowProvisioningUpdates
+              -authenticationKeyPath "$KEY_PATH"
+              -authenticationKeyID "$KEY_ID"
+              -authenticationKeyIssuerID "$ISSUER_ID"
+            )
+          else
+            args+=(
+              CODE_SIGNING_ALLOWED=NO
+              CODE_SIGNING_REQUIRED=NO
+              CODE_SIGN_IDENTITY=
+            )
+          fi
+          xcodebuild "${args[@]}"
+          app_dir="$archive_path/Products/Applications/App.app"
+          test -f "$app_dir/bundled-shell/shell/index.shellpage"
+          test -f "$app_dir/bundled-shell/shell/render.shellpage"
+          grep -q "\"tag\":\"$RELEASE_TAG\"" "$app_dir/bundled-shell/shell-provenance.json"
+          built_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_dir/Info.plist")
+          built_build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app_dir/Info.plist")
+          echo "Archived Ovis iOS $built_version ($built_build) carrying $RELEASE_TAG"
+          echo "path=$archive_path" >> "$GITHUB_OUTPUT"
+          echo "version=$built_version" >> "$GITHUB_OUTPUT"
+          echo "build=$built_build" >> "$GITHUB_OUTPUT"
+      - name: Upload to TestFlight
+        if: inputs.upload
+        env:
+          ARCHIVE_PATH: ${{ steps.archive.outputs.path }}
+          TEAM_ID: ${{ steps.asc.outputs.team_id }}
+          KEY_PATH: ${{ steps.asc.outputs.key_path }}
+          KEY_ID: ${{ inputs.upload && (steps.asc.outputs.source == 'ios' && secrets.IOS_ASC_KEY_ID || secrets.MAC_NOTARY_KEY_ID) || '' }}
+          ISSUER_ID: ${{ inputs.upload && (steps.asc.outputs.source == 'ios' && secrets.IOS_ASC_ISSUER_ID || secrets.MAC_NOTARY_ISSUER) || '' }}
+        run: |
+          set -euo pipefail
+          export_plist="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$export_plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>destination</key>
+            <string>upload</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${TEAM_ID}</string>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$export_plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID"
+      - name: Write build summary
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          UPLOAD: ${{ inputs.upload }}
+          APP_VERSION: ${{ steps.archive.outputs.version }}
+          APP_BUILD: ${{ steps.archive.outputs.build }}
+          SHELL_SHA256: ${{ steps.shell.outputs.sha256 }}
+        run: |
+          {
+            echo "### iOS TestFlight build"
+            echo "- Release tag: \`$RELEASE_TAG\`"
+            echo "- App version: \`$APP_VERSION ($APP_BUILD)\`"
+            echo "- Shell SHA-256: \`$SHELL_SHA256\`"
+            echo "- Uploaded to TestFlight: \`$UPLOAD\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Clean up signing credentials
+        if: always()
+        env:
+          KEY_PATH: ${{ steps.asc.outputs.key_path }}
+          KEYCHAIN: ${{ steps.asc.outputs.keychain }}
+        run: |
+          rm -rf "$RUNNER_TEMP/asc"
+          if [ -n "$KEY_PATH" ]; then rm -f "$KEY_PATH"; fi
+          if [ -n "$KEYCHAIN" ]; then security delete-keychain "$KEYCHAIN" 2>/dev/null || true; fi

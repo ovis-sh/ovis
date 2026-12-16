@@ -19,12 +19,35 @@ compliance question. The privacy manifest is `apps/mobile/ios/App/App/PrivacyInf
 The App Store Connect record: name `Ovis for herdr`, primary language English (U.S.), bundle ID
 `sh.ovis.app`, SKU `ovis-ios`.
 
-**API key**, only if uploads should run from the command line instead of Xcode: App Store Connect > Users and
+**API key**, for GitHub Actions TestFlight uploads (or command-line uploads without Xcode): App Store Connect > Users and
 Access > Integrations > App Store Connect API > Team Keys > +, name `ovis-upload`, access App
 Manager. Download the `.p8` once and keep it with the Key ID and Issuer ID in your password
-manager; it never goes into the repository. Xcode's own upload needs no key.
+manager; it never goes into the repository. Set the GitHub repository secrets `IOS_ASC_KEY_P8` (raw
+PEM or base64), `IOS_ASC_KEY_ID` and `IOS_ASC_ISSUER_ID` (if unset, `.github/workflows/ios-testflight.yml`
+falls back to `MAC_NOTARY_KEY_P8`, `MAC_NOTARY_KEY_ID` and `MAC_NOTARY_ISSUER`, provided that key
+has App Manager access). Optionally set `IOS_DEV_CERT_P12` (base64 `.p12`) and `IOS_DEV_CERT_P12_PASSWORD`
+to reuse one Apple Development certificate across CI runs instead of creating one per run. Xcode's
+own upload needs no key.
 
-## 3. Build and upload (the owner, on his Mac with Xcode)
+## 3. Build and upload
+
+### From GitHub Actions (no Mac required)
+
+Once the API key secrets above are set, run **Actions → iOS TestFlight → Run workflow** on `main`
+(or via `gh`):
+
+```bash
+gh workflow run ios-testflight.yml --ref main -f tag=v0.5.17 -f version=1.0.8 -f build_number=17
+```
+
+- `tag`: a published `vX.Y.Z` release tag; the workflow checks out `refs/tags/<tag>`, verifies the
+  release's `dist-shell.tar.gz` SHA-256 and build attestation, runs `check.sh`, packs the verified
+  shell, archives, and uploads to TestFlight with App Store Connect cloud signing.
+- `version` / `build_number`: optional overrides when uploading from a tag whose `project.pbxproj`
+  still holds an older build number.
+- `upload=false`: runs an unsigned archive verification without uploading.
+
+### Locally (on a Mac with Xcode)
 
 What App Store Connect has:
 
