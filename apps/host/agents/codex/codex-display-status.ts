@@ -10,8 +10,21 @@ import { SOLID_RULE_RE } from "../../dialogs/shared.ts";
 
 export type CodexStatus = { focus: "single"; main: string } | { focus: "main" | "side"; main: string; side: string };
 
-/** Codex right-aligns warnings or the state of a /goal in the same row. */
-const SHORTCUTS = /^← for agents(?: · (?:\? for shortcuts|esc to interrupt))?(?: · \^\/ for side)?(?:\s+⚠ .*|\s{2,}\S.*)?$/;
+/** Codex right-aligns the /goal state and any warnings beside the shortcuts. */
+const GOAL_TIME = /(?:\d+[sm]|\d+h(?: \d+m)?|\d+d \d+h \d+m)/.source;
+const TOKEN_COUNT = /\d+(?:\.\d{1,2})?[KMBT]?/.source;
+const GOAL_STATE = [
+  `Pursuing goal(?: \\((?:${GOAL_TIME}|${TOKEN_COUNT} / ${TOKEN_COUNT})\\))?`,
+  `Goal achieved(?: \\((?:${GOAL_TIME}|${TOKEN_COUNT} tokens)\\))?`,
+  `Goal unmet \\(${TOKEN_COUNT} / ${TOKEN_COUNT} tokens\\)`,
+  /Goal (?:paused|stalled|hit usage limits) \(\/goal resume\)/.source,
+  "Goal abandoned",
+  /∞ Persistent(?: \((?:\d+h )?(?:\d+m )?\d+s\))?|∞ Sleeping/.source,
+].join("|");
+const SHORTCUTS = new RegExp(
+  /^← for agents(?: · (?:\? for shortcuts|esc to interrupt))?(?: · \^\/ for side)?/.source +
+  `(?:\\s+⚠ .*|\\s{2,}(?:${GOAL_STATE})(?: · ⚠ .*)?)?$`,
+);
 const TOKEN = /^ov#[0-9a-f]{20}$/;
 const POSSIBLE = /ov#|[0-9a-f]{8}-[0-9a-f]{4}-/i;
 
