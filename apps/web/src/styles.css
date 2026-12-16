@@ -290,7 +290,6 @@
   --control-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-strong) 6%, transparent), 0 1px 2px rgba(0, 0, 0, 0.22);
   --surface-highlight: inset 0 1px 0 color-mix(in srgb, var(--text-strong) 7%, transparent);
   --shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.24);
-  --scrim-blur: blur(4px);
   --side-hover: color-mix(in srgb, var(--bg-hover) 50%, var(--bg-nav));
   --side-selected: var(--bg-hover);
   --segmented-track-bg: var(--bg-elevated);
@@ -2249,13 +2248,6 @@ button {
   overflow: hidden;
 }
 
-@media (min-width: 641px) {
-  .modal-scrim {
-    -webkit-backdrop-filter: var(--scrim-blur);
-    backdrop-filter: var(--scrim-blur);
-  }
-}
-
 @media (max-width: 640px) {
   .modal-scrim {
     align-items: flex-end;
@@ -2582,7 +2574,6 @@ button {
     --bar-bg: var(--bg-panel);
     --card-glass: var(--bg-elevated);
     --glass-blur: none;
-    --scrim-blur: none;
     --surface-highlight: none;
     --shadow-inset: none;
     --border-contrast: var(--text);

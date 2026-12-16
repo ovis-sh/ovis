@@ -137,7 +137,6 @@ The glass and alias tokens are expressions over the palette above:
 | Control shadow | `--control-shadow` | `inset 0 1px 0 color-mix(in srgb, var(--text-strong) 6%, transparent), 0 1px 2px rgba(0, 0, 0, 0.22)` | `var(--tab-open-shadow)` |
 | Surface top highlight | `--surface-highlight` | `inset 0 1px 0 color-mix(in srgb, var(--text-strong) 7%, transparent)` | `inset 0 1px 0 color-mix(in srgb, var(--bg-input) 85%, transparent)` |
 | Inset control shadow | `--shadow-inset` | `inset 0 1px 2px rgba(0, 0, 0, 0.24)` | `inset 0 1px 2px rgba(40, 32, 22, 0.06)` |
-| Scrim blur | `--scrim-blur` | `blur(4px)` | same |
 | Sidebar hover | `--side-hover` | `color-mix(in srgb, var(--bg-hover) 50%, var(--bg-nav))` | `color-mix(in srgb, var(--text-strong) 6%, transparent)` |
 | Sidebar selected | `--side-selected` | `var(--bg-hover)` | `var(--tab-open-bg)` |
 | Segmented track | `--segmented-track-bg` | `var(--bg-elevated)` | `var(--surface-chrome)` |
