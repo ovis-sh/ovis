@@ -1,6 +1,6 @@
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneRead } from "../../herdr/client.ts";
-import { processStartedAt, processStartIdentity } from "../../platform/process-start.ts";
+import { processStartedAt, processStartIdentity as unixProcessStartIdentity } from "../../platform/process-start.ts";
 import { windowsProcessStarted } from "../../platform/windows-processes.ts";
 import { codexHistoryTail, defaultCodexHome, loadedRollouts, rolloutThread } from "./codex.ts";
 import { codexArgsAt, codexConversationMode, isCodexInterpreter } from "./codex-executable.ts";
@@ -18,7 +18,7 @@ import { record } from "./codex-transcript-parser.ts";
 import { tipStripped } from "./tip/codex-tip.ts";
 
 /** Windows tells a process's start through its own handle (process-start.ts answers null there). */
-const birthOf = (pid: number) => process.platform === "win32" ? windowsProcessStarted(pid) ?? null : processStartIdentity(pid);
+const processStartIdentity = (pid: number) => process.platform === "win32" ? windowsProcessStarted(pid) ?? null : unixProcessStartIdentity(pid);
 
 type CodexDisplayProcess = { home: string; birth: number; pid: number };
 
@@ -37,17 +37,17 @@ async function displayLaunch(pane: HerdrPane, configuredHome?: string) {
     const args = front.argv.slice(codexArgsAt(front.argv)!);
     if (!interactiveCodexArgs(args)) return null;
     const pid = front.pid;
-    const birth = front.started ?? birthOf(pid);
+    const birth = front.started ?? processStartIdentity(pid);
     if (birth === null) return null;
-    let home = process.platform === "win32" ? windowsCodexHome(pid, birth, configuredHome ?? defaultCodexHome())
-      : await certainProcessCodexHome(pid, front.argv);
+    let home = await certainProcessCodexHome(pid, front.argv);
+    if (process.platform === "win32") home = windowsCodexHome(pid, birth, configuredHome ?? defaultCodexHome());
     if (home === null) {
       const store = await paneProcessStore(front, configuredHome ?? defaultCodexHome());
       if (store?.lockHolderBirth !== birth) return null;
       home = store.home;
     }
     if (configuredHome && home !== configuredHome) return null;
-    return birthOf(pid) === birth ? { owner: { pid, home, birth }, args } : null;
+    return processStartIdentity(pid) === birth ? { owner: { pid, home, birth }, args } : null;
   } catch { return null; }
 }
 
@@ -80,7 +80,7 @@ export async function codexDisplayRollout(pane: HerdrPane, hint: CodexResumeHint
     if (status !== undefined) {
       if (!status || !statusConfigured(home, args, status)) return null;
       const view = await loadedCodexView(home, { status, pane, hint: hint?.threadId }, pid);
-      if (!view || birthOf(pid) !== birth) return null;
+      if (!view || processStartIdentity(pid) !== birth) return null;
       return { ...owner, path: view.path, view, editor: columns ? columns[columns.focus] : live };
     }
     if (!columns && /│|Side from main thread|Ask a follow-up question/.test(live)) return null;
@@ -109,8 +109,8 @@ export async function codexDisplayRollout(pane: HerdrPane, hint: CodexResumeHint
       if (!side || header?.id !== side || header.thread_source !== "tui_side_chat"
         || header.forked_from_id !== id || record(header.history_base).thread_id !== id
         || loaded.get(child.path)?.segments.at(-2)?.path !== path) return null;
-      return birthOf(pid) === birth ? { ...owner, path: child.path, side } : null;
+      return processStartIdentity(pid) === birth ? { ...owner, path: child.path, side } : null;
     }
-    return birthOf(pid) === birth ? { path, ...owner } : null;
+    return processStartIdentity(pid) === birth ? { path, ...owner } : null;
   } catch { return null; }
 }
