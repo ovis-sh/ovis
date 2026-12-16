@@ -171,8 +171,15 @@ export function completedAnswerMatches(answer: string, screen: string, hiddenTar
 
 // Codex wraps notices at the pane width, including in the middle of a word. Match only the complete notice.
 function noticeStart(rows: readonly { line: string }[], end: number, kind: "limit" | "heads-up"): number {
-  for (let start = end; start >= Math.max(0, end - 4); start--) {
-    if (codexUsageNotice(rows.slice(start, end + 1).map(({ line }) => line)) === kind) return start;
+  // The longest notice is the 100% secondary usage warning with its /status hint, 82 non-space characters.
+  let remaining = 82;
+  for (let start = end; start >= 0; start--) {
+    const compact = rows[start]!.line.replace(/\s/gu, "");
+    remaining -= compact.length;
+    if (remaining < 0) break;
+    if (!compact.startsWith("⚠")) continue;
+    if (codexUsageNotice(rows.slice(start, end + 1).map((row) => row.line)) === kind) return start;
+    break;
   }
   return end + 1;
 }
