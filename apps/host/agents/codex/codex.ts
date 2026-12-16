@@ -1183,15 +1183,12 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
   const session = agent.agent_session;
   if (agent.processRead === undefined && !agent.nestedTerminal) return null;
 
-  // read now, never the caller's earlier answer (agent.get's own read, when herdr gave one): a screen match below
-  // binds the rollout to these processes, and one read before a Codex left (or before its pid came back) would
-  // bind a conversation to the wrong one
+  // A cached agent.get may describe a previous owner of this PID. Bind screen matches to the current processes.
   const found = await openRollouts(paneId, home, agent.processRead?.info);
   const { codexProcesses, processes, open, held } = found;
   if (codexProcesses.length === 0) return null;
   const attached = processes.startsWith("tmux:");
-  // Windows lists no process's open files: the Restart Manager proves the one rollout of the store the pane's Codex
-  // holds open, as /proc does on Linux. Without it only a long answer on screen tied the pane to its conversation
+  // Match the Restart Manager's file users to the process start times sampled for this pane.
   if (process.platform === "win32" && !attached) {
     const starts = new Map<number, number>();
     for (const { pid, started } of codexProcesses) if (started !== undefined) starts.set(pid, started);
