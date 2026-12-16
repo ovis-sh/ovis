@@ -95,10 +95,18 @@ can still submit a model or effort without a binding.
 
 ## Identify a local Codex conversation
 
-On Linux or macOS, run `/statusline` in local Codex and enable `thread-id`. You can keep
-the other items in your footer. When two panes show the same answer, Chat can use the
-visible ID to find the matching conversation. With `/side` open, Chat checks which
-editor has focus. A new thread may have no saved history until the first message.
+On Linux and macOS, the first local Codex launch or resume through Ovis adds
+`thread-id` to the built-in status line in `$CODEX_HOME/config.toml`. The default
+folder is `~/.codex`. Ovis keeps your other items and skips an empty list or a
+custom provider. Anyone who sees that terminal can see the ID, including outside Ovis.
+
+To skip automatic setup, start the Ovis host with `OVIS_CODEX_THREAD_ID=0`.
+To change the footer yourself, run `/statusline` in Codex. Ovis records the first
+setup in `$CODEX_HOME/.ovis-thread-id-v1` so it won't undo your choice.
+
+When two panes show the same answer, Chat can use the visible ID to find the matching
+conversation. With `/side` open, Chat checks which editor has focus. A new thread
+may have no saved history until the first message.
 
 If the full ID takes up too much space, Codex 0.178.0 supports a custom MCP status line.
 On the machine running Codex, register the optional provider once with

@@ -56,6 +56,19 @@ export function interactiveCodexArgs(args: readonly string[]): boolean {
   return true;
 }
 
+/** A profile, remote server or explicit TUI override can select a different footer. */
+export function usesLocalCodexStatusLine(args: readonly string[]): boolean {
+  if (!interactiveCodexArgs(args)) return false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--") break;
+    if (/^(?:--remote|--cloud|--profile|-p)(?:=|$)/.test(arg)) return false;
+    const option = arg === "-c" || arg === "--config" ? args[++i] : /^(?:-c=?|--config=)(.+)$/.exec(arg)?.[1];
+    if (option && /^\s*tui\s*(?:=|\.\s*status_line(?:_provider)?\b)/.test(option)) return false;
+  }
+  return true;
+}
+
 export function resumedThread(argvs: readonly (readonly string[])[]): string | null {
   for (const argv of argvs) {
     const start = codexArgsAt(argv);
