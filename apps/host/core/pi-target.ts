@@ -7,12 +7,18 @@ import type { PendingIdentity } from "../panes/pending-input.ts";
 
 type Target = NonNullable<PendingIdentity["piSession"]>;
 
-/** Start at frame admission, not in the pane's serialized lane. A cold result stays cold. */
+/**
+ * Start at frame admission, not in the pane's serialized lane. A cold result stays cold.
+ * `herdrNamed` records that herdr's own session report was part of the evidence this lookup checked.
+ */
 export async function piTarget(paneId: string, onForegroundPi?: () => void, agent?: AgentInfo | null): Promise<Target | undefined> {
-  const found = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true, onForegroundPi, ...(agent === undefined ? {} : { agent }) }).catch(() => null);
+  let herdrNamed = false;
+  const found = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true, onForegroundPi,
+    onHerdrSession: () => { herdrNamed = true; }, ...(agent === undefined ? {} : { agent }) }).catch(() => null);
   if (!found) return undefined;
-  return "unwritten" in found ? { path: found.unwritten.path, fileIdentity: null }
-    : { path: found.path, fileIdentity: found.identity, selection: found.selection?.generation };
+  const named = herdrNamed ? { herdrNamed: true as const } : {};
+  return "unwritten" in found ? { path: found.unwritten.path, fileIdentity: null, ...named }
+    : { path: found.path, fileIdentity: found.identity, selection: found.selection?.generation, ...named };
 }
 
 /**
@@ -33,9 +39,16 @@ export async function capturePiSelectedAnchor(paneId: string, found: { path: str
   return null;
 }
 
+/**
+ * The extension's live session and branch are the primary proof. herdr-core never reports a Pi
+ * session, so there the extension alone counts; but a herdr report seen at submit is evidence too,
+ * and its loss (an exit or replacement herdr saw first) is not proof that nothing changed. A report
+ * that appears later must already name the extension's file (`piTranscriptPath`).
+ */
 export function checkPiTarget(expected: Target, now: Target | undefined): void {
   if (now?.path !== expected.path || now.selection !== expected.selection
-    || (expected.fileIdentity !== null && now.fileIdentity !== expected.fileIdentity)) {
+    || (expected.fileIdentity !== null && now.fileIdentity !== expected.fileIdentity)
+    || (expected.herdrNamed === true && now.herdrNamed !== true)) {
     throw new HerdrError("pending_target_changed", "Pi changed conversations. Review the message before sending it again.");
   }
 }

@@ -27,8 +27,11 @@ export interface PendingIdentity {
   piConflict?: boolean;
   /** A send admitted before Pi discovery finished requires this program at every handoff. */
   requireProgram?: true;
-  /** Pi can navigate within a file without changing the backend session or inode. */
-  piSession?: { readonly path: string; readonly fileIdentity: string | null; readonly selection?: string | undefined };
+  /**
+   * Pi can navigate within a file without changing the backend session or inode. `herdrNamed`: herdr's own
+   * agent_session named this file when it was captured, so a later read without that report holds.
+   */
+  piSession?: { readonly path: string; readonly fileIdentity: string | null; readonly selection?: string | undefined; readonly herdrNamed?: true };
 }
 
 /** Whether two reads of a process's start name the same process. macOS allows a second: its birth was once read from

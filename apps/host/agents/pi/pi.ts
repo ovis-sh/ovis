@@ -59,6 +59,8 @@ export type PiTranscriptOptions = {
   confirmExtensionSession?: boolean;
   /** A writer must not switch agents while a foreground Pi bridge is still proving its branch. */
   onForegroundPi?: (() => void) | undefined;
+  /** herdr's own agent_session names a pi file; a confirmed lookup also requires the extension to name the same one. */
+  onHerdrSession?: (() => void) | undefined;
   /** A file-only legacy bridge cannot identify the branch for Chat. */
   requireBranch?: boolean;
   /** The pane's pi processes this lookup went by, for a caller that names one of them alongside its answer. */
@@ -675,6 +677,7 @@ export async function piTranscriptPath(
   const session = agent.agent_session;
   const absent = session === undefined || session === null;
   if (!absent && (session.agent !== "pi" || session.source !== "herdr:pi" || session.kind !== "path" || typeof session.value !== "string")) return null;
+  if (!absent) options.onHerdrSession?.();
 
   const { info, syntheticList } = await initialProcessInfo(paneId, options);
   const home = options.home ?? userHome();

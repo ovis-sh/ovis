@@ -681,6 +681,36 @@ unix.each(["paste", "Enter", "ABA", "active receipt", "abandoned receipt", "earl
   },
 );
 
+// herdr-core never reports a Pi session (hc), so the extension alone counts there. A report herdr gave at submit is evidence too.
+unix.each(((["queue", "immediate"] as const).flatMap(route => (["stable", "hc", "paste", "Enter"] as const).map(lost => [route, lost] as const))))(
+  "Pi %s holds when herdr drops its session report during attach (%s)", async (route, lost) => {
+    const f = await fixture();
+    if (lost === "hc") f.pane.agent_session = null;
+    const writes: string[] = [];
+    const { delivery, owner, frames, serialize } = writer(writes, f.snapshot);
+    cleanup.push(piHandoff(f.path, {
+      async attach() { if (lost === (writes.length ? "Enter" : "paste")) f.pane.agent_session = null; },
+      write: enter => writes.push(`${enter ? "Enter" : "paste"}:${f.leaf()}`),
+    }));
+    if (route === "immediate") f.pane.agent_status = "idle";
+    await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "FOLLOWUP", payload: "FOLLOWUP", delivery: route });
+    if (route === "queue") {
+      f.pane.agent_status = "idle";
+      delivery.pending.status("p", "idle");
+      delivery.drainPending("p");
+    }
+    await serialize("p", () => {});
+    await serialize("p", () => {});
+    expect(writes).toEqual(lost === "paste" ? [] : lost === "Enter" ? ["paste:A"] : ["paste:A", "Enter:A"]);
+    if (route === "immediate" && lost === "paste") {
+      expect(frames.find(frame => frame.type === "submit-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
+    }
+    if (route === "queue" && (lost === "paste" || lost === "Enter")) {
+      expect(delivery.pending.list(owner, "p")[0]?.state).toBe(lost === "paste" ? "held" : "uncertain");
+    }
+  },
+);
+
 unix("Chat does not bind a file-tail questionnaire when a legacy Pi bridge names only the file", async () => {
   const f = await fixture(true);
   appendFileSync(f.path, line({ type: "message", id: "call", parentId: "B", message: {
