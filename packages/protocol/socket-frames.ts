@@ -280,7 +280,9 @@ export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger"
 /** Where a connection's machine events go on once the PC ends them on its socket (machine-events-ended). */
 export type MachineEventsFallback = "sse" | "poll";
 
-/** Full replacement for an ephemeral reply over this exact transcript revision. Empty text withdraws it. */
+/** Full replacement for this exact history and byte count. Discard it on a new revision,
+ * empty text, disconnect or unwatch. Frames can be dropped. Expire the preview 3 seconds
+ * after the last matching frame even when no withdrawal or conversation change arrives. */
 interface ReplyPreview {
   history_id: string;
   transcript_bytes: number;

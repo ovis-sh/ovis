@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { observeCodexReply } from "./codex-live.ts";
 
@@ -16,7 +15,7 @@ const item = (id: string, text: string) => ({ id, type: "agentMessage", text, co
 type Frame = { id?: number; method: string; params?: Record<string, unknown> };
 
 function home() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "ovis-live-")));
+  const root = realpathSync(mkdtempSync("/tmp/ovis-live-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const sessions = join(root, "sessions");
   mkdirSync(sessions);
@@ -36,6 +35,7 @@ function daemon(options: {
 } = {}) {
   const target = home();
   const socketPath = join(target.home, "app-server-control", "app-server-control.sock");
+  expect(Buffer.byteLength(socketPath)).toBeLessThan(104);
   const bind = options.foreignSocket ? join(target.home, "other.sock") : socketPath;
   if (options.foreignSocket) symlinkSync(bind, socketPath);
   const messages: Frame[] = [];
