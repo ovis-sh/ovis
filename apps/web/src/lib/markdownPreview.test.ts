@@ -20,6 +20,9 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
       ["[", "https://a.dev/wiki/Rust_(language)", "]에서."],
       ["Visit ", "https://a.dev", "…"],
       ["", "https://a.dev?x[a]=1", ""],
+      ["", "https://a.dev?x[a][b]=1", ""],
+      ["", "https://a.dev/東京，大阪", ""],
+      ["", "https://a.dev/a**b**c", ""],
       ["[", "https://a.dev", "]"],
       ["{", "https://a.dev", "}"],
       ["", "HTTPS://A.DEV", ""],
@@ -34,6 +37,25 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
       line.push({ type: "link", href, children: [{ type: "text", value: label }] });
       if (after) line.push({ type: "text", value: after });
       expect(parse(before + label + after)).toEqual([{ type: "paragraph", lines: [line] }]);
+    });
+
+    it.each(["，", "。"])("separates two addresses joined by %s", (separator) => {
+      expect(parse(`https://a.dev${separator}https://b.dev`)).toEqual([
+        { type: "paragraph", lines: [[
+          { type: "link", href: "https://a.dev", children: [{ type: "text", value: "https://a.dev" }] },
+          { type: "text", value: separator },
+          { type: "link", href: "https://b.dev", children: [{ type: "text", value: "https://b.dev" }] },
+        ]] },
+      ]);
+    });
+
+    it("keeps bold words next to an address", () => {
+      expect(parse("https://a.dev**bold**")).toEqual([
+        { type: "paragraph", lines: [[
+          { type: "link", href: "https://a.dev", children: [{ type: "text", value: "https://a.dev" }] },
+          { type: "strong", children: [{ type: "text", value: "bold" }] },
+        ]] },
+      ]);
     });
 
     it("keeps an address inside a link label or code as written", () => {
@@ -181,6 +203,13 @@ describe("parsePreviewOffThread", () => {
 // Each is sized to a few tens of milliseconds: the ratio shows a square at any size, and a runner with a
 // seventeenth of a core still finishes it well inside the test's own time limit.
 describe("previewBlocks", () => {
+  it("resolves a reference link next to a bare address", () => {
+    expect(shownLinks(previewBlocks("https://a.dev[docs][id]\n\n[id]: https://b.dev"))).toEqual([
+      { text: "https://a.dev", href: "https://a.dev" },
+      { text: "docs", href: "https://b.dev" },
+    ]);
+  });
+
   it("previews a 20,000-character line of unclosed brackets beside a definition", () => {
     const links = shownLinks(linear((size) => `${"[".repeat(size)}x\n\n[r]: https://a.dev\n\n[r]`, 20_000, previewBlocks));
     expect(links.filter((link) => link.text === "r")).toEqual([{ text: "r", href: "https://a.dev" }]);
