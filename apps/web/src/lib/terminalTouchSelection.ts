@@ -277,10 +277,13 @@ export function createTouchSelection(m: TerminalMount) {
       : oneRowWheel(agent, appScroll, alternate, mouse)
         ? "app-wheel"
         : "wheel";
+    const ownHistory = (term.options.scrollback ?? 0) > 0 && !alternate && mouse === "none" && !mirror && !omo;
+    const pane = paneRef.current;
+    const stretch = ownHistory || pane === null ? "" : socket.inputStretch(pane);
     return {
       route,
-      mode: `${route}:${alternate}:${mouse}:${agent === "codex"}`,
-      ownHistory: (term.options.scrollback ?? 0) > 0 && !alternate && mouse === "none" && !mirror && !omo,
+      mode: `${route}:${alternate}:${mouse}:${agent === "codex"}:${stretch}`,
+      ownHistory,
     };
   };
   const touchScrollRoute = (): "line-api" | "app-wheel" | "wheel" => touchScrollState().route;
@@ -357,7 +360,7 @@ export function createTouchSelection(m: TerminalMount) {
     }
     if (scrollableMirror() && !fold.active && across !== 0) host.scrollBy(across, 0);
     const state = touchScrollState();
-    if (state.mode !== touchMode) {
+    if (state.mode !== touchMode || (!state.ownHistory && (touchPane === null || !socket.canInput(touchPane)))) {
       touchMode = state.mode;
       touchPixels = 0;
       touchTravel = 0;
