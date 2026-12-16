@@ -78,7 +78,9 @@ not enough, so an older host gives these two agents no target. The row's `sessio
 shows only what the runtime reported, and it can be empty beside a target. Treat the binding
 as opaque. The host checks the selection again before the paste and before Enter. A switch
 the host sees invalidates the old target, even after a return to the same conversation in
-the same terminal and process. If Enter was withheld, inspect Terminal for an unsent draft
+the same terminal and process. The terminal applies the bytes to the pane, so a switch in
+the moment between that last check and the write is not seen. Read the conversation to
+confirm where a message landed. If Enter was withheld, inspect Terminal for an unsent draft
 before doing anything else.
 
 If the host or driver cannot enforce the target, the SDK returns `session_target_unsupported`
