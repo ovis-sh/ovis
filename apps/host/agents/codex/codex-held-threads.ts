@@ -15,9 +15,8 @@ export const HELD_THREAD_LIMIT = 32;
 export interface HeldThread { loadedAt: number; exec: boolean; pid: number; unverified?: true }
 
 /**
- * The threads of a store on Windows, for an explicit display lookup. The Restart Manager answers for one file at a time
- * and slowly, so every lock file there counts for marker and name collisions but is `unverified` until
- * windowsThreadHolder proves the one selected.
+ * Restart Manager lists the processes using any file in a batch without saying which file each uses.
+ * Count every lock file for marker and name collisions, then query only the selected file.
  */
 function windowsThreadLocks(folder: string): Map<string, HeldThread> {
   const held = new Map<string, HeldThread>();
@@ -32,7 +31,7 @@ function windowsThreadLocks(folder: string): Map<string, HeldThread> {
   return held;
 }
 
-/** The one Codex process that holds this thread's lock on Windows right now; null when none, several or another program does. */
+/** Return Codex only if it is the sole other process using the file. Restart Manager cannot prove lock ownership. */
 export async function windowsThreadHolder(home: string, id: string, table: () => Promise<ProcessRow[]> = recentProcessTable): Promise<HeldThread | null> {
   const path = join(home, "thread-writer-locks", `${id}.lock`);
   try {
