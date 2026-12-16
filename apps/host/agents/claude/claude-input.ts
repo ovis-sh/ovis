@@ -23,29 +23,48 @@ function idePillChars(afterPrompt: string): number {
   return match === null ? 0 : Array.from(match[0]).length;
 }
 
-/** SGR 38/48/58 colors are skipped whole: the 2 of `38;2;r;g;b` is a color mode, not dim. */
+/**
+ * Whether an SGR foreground color is a mid grey: bright black (90), 256-color 8 or a grey-ramp
+ * step of 64–200 (238–251), or a truecolor grey (r = g = b, 64–200). Claude Code 2.1.350 draws its
+ * new-session tip as `38;2;95;95;95` instead of dim; typed text keeps the default color.
+ */
+function greyForeground(codes: number[], index: number): boolean {
+  if (codes[index] === 90) return true;
+  if (codes[index] !== 38) return false;
+  if (codes[index + 1] === 5) { const n = codes[index + 2]!; return n === 8 || (n >= 238 && n <= 251); }
+  if (codes[index + 1] !== 2) return false;
+  const [r, g, b] = [codes[index + 2], codes[index + 3], codes[index + 4]];
+  return r === g && g === b && r! >= 64 && r! <= 200;
+}
+
+/**
+ * [text, grey, inverse] runs of an ANSI line: grey is dim (SGR 2) or a grey foreground
+ * (greyForeground). SGR 38/48/58 colors are skipped whole: the 2 of `38;2;r;g;b` is a color mode, not dim.
+ */
 function sgrRuns(line: string): [string, boolean, boolean][] {
   const runs: [string, boolean, boolean][] = [];
   let dim = false;
+  let greyFg = false;
   let inverse = false;
   let offset = 0;
   const escape = /\u001b(?:\[([0-?]*)[ -/]*([@-~])|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
   for (const match of line.matchAll(escape)) {
-    if (match.index! > offset) runs.push([line.slice(offset, match.index), dim, inverse]);
+    if (match.index! > offset) runs.push([line.slice(offset, match.index), dim || greyFg, inverse]);
     offset = match.index! + match[0].length;
     if (match[2] !== "m") continue;
     const codes = (match[1] || "0").split(";").map((code) => Number(code || 0));
     for (let index = 0; index < codes.length; index++) {
       const code = codes[index]!;
+      if (code === 38 || (code >= 30 && code <= 37) || (code >= 90 && code <= 97) || code === 39) greyFg = greyForeground(codes, index);
       if (code === 38 || code === 48 || code === 58) index += codes[index + 1] === 5 ? 2 : codes[index + 1] === 2 ? 4 : 0;
-      else if (code === 0) { dim = false; inverse = false; }
+      else if (code === 0) { dim = false; greyFg = false; inverse = false; }
       else if (code === 22) dim = false;
       else if (code === 2) dim = true;
       else if (code === 27) inverse = false;
       else if (code === 7) inverse = true;
     }
   }
-  if (offset < line.length) runs.push([line.slice(offset), dim, inverse]);
+  if (offset < line.length) runs.push([line.slice(offset), dim || greyFg, inverse]);
   return runs;
 }
 
