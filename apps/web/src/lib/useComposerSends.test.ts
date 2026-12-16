@@ -10,7 +10,7 @@ import { PendingMessageStore, pendingMessages } from "./pendingMessages.ts";
 import { sessionBinding } from "../../../../packages/protocol/live-session.ts";
 import { observePaneSessions } from "./liveSessions.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
-import { composerDraftKey, composerDrafts } from "./composerDraft.ts";
+import { composerDrafts } from "./composerDraft.ts";
 import { useComposerSends, type ComposerSendsDeps } from "./useComposerSends.ts";
 import type { HerdrSocket, SubmitDelivery, SubmitResult } from "./ws.ts";
 import { currentWaitingSends, forgetWaitingSends, settleWaitingSends, waitingKey } from "./sentWaiting.ts";
@@ -409,30 +409,6 @@ it("a queued follow-up answered ok with no row and no typed-now mark is no waiti
     expect(follows).toBe(0);
     expect(shown).toEqual([]);
   } finally { forgetWaitingSends(key); }
-});
-
-it.each([
-  ["took it", { state: "started", turn_id: "turn-1", accepted_at: 1, started_at: 2 }, true],
-  ["refused it", { state: "failed", reported_at: 2 }, false],
-  ["does not know it", { state: "outcome_unknown" }, false],
-  ["says nothing in time", null, false],
-] as const)("asks the PC about a send whose answer was lost with the connection, sends nothing again, and settles the draft only when the PC %s", async (scenario, told, settled) => {
-  const pane = `lost-answer-${scenario.replaceAll(" ", "-")}`, key = composerDraftKey(paneStorageId("local", pane)), saved = savedStorage();
-  const keys: Array<string | undefined> = [], asked: string[] = [];
-  composerDrafts.set(key, "run the long task", "box");
-  try {
-    expect(composerDrafts.claim(key, "run the long task")).toBe(true);
-    const actions = sends(pane, { ok: false, code: "disconnected", message: "the connection dropped" }, [], {
-      socketRef: { current: { connected: true, taskReceipt: async (id: string) => { asked.push(id); return told === null ? null : { type: "task-receipt", pane_id: pane, request_id: id, ...told }; } } as unknown as HerdrSocket },
-      submitComposerMessage: (...args) => { keys.push(args[8]); return Promise.resolve({ ok: false, code: "disconnected", message: "the connection dropped" }); },
-    });
-    const result = await actions.composerSend("run the long task");
-    expect(keys).toHaveLength(1);
-    expect(keys[0]).toBeString();
-    expect(asked).toEqual(keys as string[]);
-    if (settled) expect(result).toBe(true);
-    else expect(result).toBeString();
-  } finally { composerDrafts.end(key); composerDrafts.set(key, "", "replace"); saved.restore(); }
 });
 
 it("timestamps a send before the receipt so a turn written during the request settles it", async () => {

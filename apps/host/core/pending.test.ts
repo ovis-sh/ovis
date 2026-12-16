@@ -338,6 +338,25 @@ it("finds a held send after a lost answer, tells its discard before it went as c
   } finally { screen.mockRestore(); }
 });
 
+it("ends the receipt of a held message once its page's copy is sent again by typing, with no turn to follow", async () => {
+  const screen = spyOn(herdr, "paneRead").mockResolvedValue({ format: "text", source: "detection", pane_id: "p", tab_id: "t", workspace_id: "w", revision: 1, text: "", truncated: false });
+  try {
+    const bridge = heldCopyBridge(undefined, () => ({ origin: null, pty: null, claim: null, facts: () => READY, write: () => {} }));
+    const first = bridge.tab(), key = crypto.randomUUID();
+    await bridge.delivery.pendingFrames.submit(first, { type: "submit", id: 1, pane_id: "p", text: "follow-up", payload: "follow-up", command_key: key, delivery: "hold" });
+    const [held] = bridge.delivery.pending.list(first, "p");
+    bridge.clients.delete(first);
+    bridge.delivery.closeConnection(first);
+    const next = bridge.tab();
+    bridge.delivery.attached(next, "p");
+    expect(bridge.lookup(next, key)).toMatchObject({ state: "accepted" });
+    await bridge.resend(next, 2, held!.id);
+    expect(bridge.answer(next, 2)).toMatchObject({ ok: true });
+    expect(bridge.typed).toEqual(["p"]);
+    expect(bridge.lookup(next, key)).toMatchObject({ state: "outcome_unknown", accepted_at: expect.any(Number) });
+  } finally { screen.mockRestore(); }
+});
+
 it("replays a held draft's acceptance, not its input or its lease, when the retry asks for immediate delivery", async () => {
   const screen = spyOn(herdr, "paneRead").mockResolvedValue({ format: "text", source: "detection", pane_id: "p", tab_id: "t", workspace_id: "w", revision: 1, text: "", truncated: false });
   try {

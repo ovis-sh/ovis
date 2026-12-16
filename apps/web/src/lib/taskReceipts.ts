@@ -6,10 +6,11 @@ const KEPT = 64;
 /**
  * The sends whose end this PC has not told this browser yet: each one's command key and pane, never its text. They
  * are kept across a reload and a closed tab, so the page asks what became of them (task-lookup) instead of sending
- * them again. The PC answers only the browser that sent them (receiptResume.ts), so every tab of it may ask.
+ * them again. The PC answers only the browser that sent them (receiptResume.ts), so every tab of it may ask. Each send
+ * is a storage entry of its own: two tabs that save at once lose neither's.
  */
 export class TaskReceipts {
-  private readonly key: string;
+  private readonly prefix: string;
   /** this page's own, also where storage is refused (private browsing) */
   private readonly asked = new Map<string, string>();
   private readonly last = new Map<string, TaskReceipt>();
@@ -17,36 +18,37 @@ export class TaskReceipts {
 
   constructor(url: string) {
     const endpoint = new URL(url, "http://localhost");
-    this.key = `ovis:tasks:v1:${endpoint.origin}:${endpoint.pathname}:${endpoint.searchParams.get("machine_id") ?? "local"}`;
+    this.prefix = `ovis:task:v1:${endpoint.origin}:${endpoint.pathname}:${endpoint.searchParams.get("machine_id") ?? "local"}:`;
   }
 
+  private entry(name: string): { pane: string; at: number } | null {
+    const value: unknown = JSON.parse(localStorage.getItem(name) ?? "null");
+    return Array.isArray(value) && typeof value[0] === "string" && typeof value[1] === "number" ? { pane: value[0], at: value[1] } : null;
+  }
+
+  /** Every send saved for this PC, oldest first. */
   private saved(): Map<string, string> {
-    const rows = new Map<string, string>();
+    const rows: Array<{ id: string; pane: string; at: number }> = [];
     try {
-      const stored: unknown = JSON.parse(localStorage.getItem(this.key) ?? "[]");
-      if (Array.isArray(stored)) for (const row of stored.slice(-KEPT)) {
-        if (Array.isArray(row) && typeof row[0] === "string" && RECEIPT_RESUME_ID.test(row[0]) && typeof row[1] === "string") rows.set(row[0], row[1]);
+      for (let index = 0; index < localStorage.length; index++) {
+        const name = localStorage.key(index);
+        if (!name?.startsWith(this.prefix)) continue;
+        const id = name.slice(this.prefix.length), entry = this.entry(name);
+        if (entry && RECEIPT_RESUME_ID.test(id)) rows.push({ id, ...entry });
       }
     } catch { /* this page's own are still asked */ }
-    return rows;
-  }
-
-  /** Written from what storage holds now: another tab's sends stay. */
-  private save(change: (rows: Map<string, string>) => void): void {
-    const rows = this.saved();
-    change(rows);
-    while (rows.size > KEPT) rows.delete(rows.keys().next().value!);
-    try {
-      if (rows.size > 0) localStorage.setItem(this.key, JSON.stringify([...rows]));
-      else localStorage.removeItem(this.key);
-    } catch { /* kept in this page alone */ }
+    return new Map(rows.sort((a, b) => a.at - b.at).map(({ id, pane }) => [id, pane]));
   }
 
   sent(id: string, pane: string): void {
     this.last.delete(id);
     this.asked.set(id, pane);
     if (this.asked.size > KEPT) this.asked.delete(this.asked.keys().next().value!);
-    this.save((rows) => rows.set(id, pane));
+    try {
+      localStorage.setItem(this.prefix + id, JSON.stringify([pane, Date.now()]));
+      const saved = [...this.saved().keys()];
+      for (const old of saved.slice(0, Math.max(0, saved.length - KEPT))) localStorage.removeItem(this.prefix + old);
+    } catch { /* kept in this page alone */ }
   }
 
   /** Asks about each send still open: this page's, and those another tab or an earlier page of this browser left. */
@@ -54,8 +56,14 @@ export class TaskReceipts {
     for (const [id, pane] of new Map([...this.saved(), ...this.asked])) lookup(id, pane);
   }
 
+  private paneOf(id: string): string | undefined {
+    const own = this.asked.get(id);
+    if (own !== undefined) return own;
+    try { return this.entry(this.prefix + id)?.pane; } catch { return undefined; }
+  }
+
   receive(frame: TaskReceipt): void {
-    if ((this.asked.get(frame.request_id) ?? this.saved().get(frame.request_id)) !== frame.pane_id) return;
+    if (this.paneOf(frame.request_id) !== frame.pane_id) return;
     this.last.delete(frame.request_id);
     this.last.set(frame.request_id, frame);
     if (this.last.size > KEPT) this.last.delete(this.last.keys().next().value!);
@@ -63,7 +71,7 @@ export class TaskReceipts {
     for (const settle of [...this.waiting.get(frame.request_id) ?? []]) settle(frame);
     if (frame.state === "accepted" || frame.state === "started") return;
     this.asked.delete(frame.request_id);
-    this.save((rows) => rows.delete(frame.request_id));
+    try { localStorage.removeItem(this.prefix + frame.request_id); } catch { /* it was kept in this page alone */ }
   }
 
   /**
@@ -88,7 +96,6 @@ export class TaskReceipts {
     });
   }
 
-  /** The socket closed for good: who waits hears nothing more. */
   close(): void {
     for (const waiters of [...this.waiting.values()]) for (const settle of [...waiters]) settle(null);
   }

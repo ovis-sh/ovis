@@ -575,10 +575,12 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             if (sent.ok && (typedNow || held)) {
               if (!completed.some((entry) => entry.id === id && entry.outcome === "sent" && entry.paneId === now)) completed.push({ paneId: now, key: claim.key, id, outcome: "sent", at: elapsed(), hash });
               if (held) pushResumed(client, now, held.key, { removed: [{ id, outcome: "sent", resumed: true }] });
+              tasks.gone(id);
             } else if (!sent.ok && submitNotTyped(sent.code ?? "")) {
               restore();
-            } else if (!sent.ok && !completed.some((entry) => entry.id === id && entry.outcome === "uncertain" && entry.paneId === now)) {
-              completed.push({ paneId: now, key: claim.key, id, outcome: "uncertain", at: elapsed() });
+            } else if (!sent.ok) {
+              if (!completed.some((entry) => entry.id === id && entry.outcome === "uncertain" && entry.paneId === now)) completed.push({ paneId: now, key: claim.key, id, outcome: "uncertain", at: elapsed() });
+              tasks.gone(id);
             }
             prunePi();
             return sent;

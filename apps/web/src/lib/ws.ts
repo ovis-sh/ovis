@@ -1,7 +1,6 @@
 import type { ClientMessage, ClientRole, PendingMessage, ServerMessage } from "../../../../packages/protocol/protocol.ts";
-import { receiptResumeId } from "./receiptResume.ts";
+import { newReceiptId, receiptResumeId } from "./receiptResume.ts";
 import { TaskReceipts } from "./taskReceipts.ts";
-import type { TaskReceipt } from "../../../../packages/protocol/session-turn.ts";
 import { ACCOUNT_OPENS_ALL_CAPABILITY } from "../../../../packages/protocol/account-devices-api.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
 import { TERMINAL_ZSTD } from "../../../../packages/protocol/terminal-zstd.ts";
@@ -43,8 +42,8 @@ const CONNECT_TIMEOUT_MAX_MS = 30_000;
 /** A completed handshake alone is not recovery: short-lived opens must keep the retry backoff. */
 const STABLE_CONNECTION_MS = 10_000;
 /**
- * How long a submit that ended with no answer waits for the PC's word on it (taskReceipt): a reconnect and its first
- * frames on a link that just dropped. Past it the caller reports the send unconfirmed, as it did before receipts.
+ * How long a submit that ended with no answer waits for the PC's word on it (recovered): a reconnect and its first
+ * frames on a link that just dropped. Past it the send is reported unconfirmed, as it was before receipts.
  */
 const TASK_RECEIPT_WAIT_MS = 15_000;
 /**
@@ -668,16 +667,6 @@ export class HerdrSocket {
     this.conn.socket?.send({ type: "task-lookup", request_id, pane_id });
   }
 
-  /**
-   * What this PC says became of the send whose command key is `requestId`, for a caller whose submit ended with no
-   * answer (`disconnected`): the next connection asks, and nothing is sent again. null: the PC keeps no receipts, or
-   * said nothing within `waitMs`.
-   */
-  taskReceipt(requestId: string, waitMs = TASK_RECEIPT_WAIT_MS): Promise<TaskReceipt | null> {
-    // a socket closed for good connects no more: only what the PC already said is told
-    return this.tasks.answer(requestId, this.conn.connectionState === "closed" ? 0 : waitMs);
-  }
-
   private rawSend(message: ClientMessage): void {
     if (!this.conn.socket?.send(message)) return;
     if (message.type === "submit" && message.command_key && this.conn.features.has("task-receipts")) {
@@ -1043,7 +1032,24 @@ export class HerdrSocket {
    * `clearDraft`: an immediate send over the draft an input_draft refusal named (ClientMessage `clear_draft`)
    * `sendAnyway`: an immediate send after a refusal that showed the box (ClientMessage `send_anyway`)
    * `holdOnly`: a hold that must never go on its own (the composer's Alt+Enter): refused, not queued, where the bridge cannot hold */
-  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection): Promise<SubmitResult> | null { return wsSubmit.submit(this.conn, this.ports, paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey, onSent, selection); }
+  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection): Promise<SubmitResult> | null {
+    // a chat send with no draft key of its own gets one where the PC keeps receipts, so it can be asked about too
+    const key = commandKey ?? (!typed && resendId === undefined && this.conn.featuresKnown && this.conn.features.has("task-receipts") ? newReceiptId() : undefined);
+    const sent = wsSubmit.submit(this.conn, this.ports, paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, key, onSent, selection);
+    return sent === null || key === undefined ? sent : sent.then((answer) => this.recovered(key, answer));
+  }
+
+  /**
+   * The answer of a send whose connection dropped before the PC answered: the next connection asks the PC what became
+   * of it (task-lookup) and sends nothing again. A message the PC took is answered as a replayed one is; of any other,
+   * and where the PC says nothing within TASK_RECEIPT_WAIT_MS, the send stays unconfirmed.
+   */
+  private async recovered(key: string, answer: SubmitResult): Promise<SubmitResult> {
+    if (answer.ok || answer.code !== "disconnected") return answer;
+    // a socket closed for good connects no more: only what the PC already said counts
+    const receipt = await this.tasks.answer(key, this.conn.connectionState === "closed" ? 0 : TASK_RECEIPT_WAIT_MS);
+    return receipt?.accepted_at !== undefined ? { ok: true, replayed: true } : answer;
+  }
 
   /** Explicitly steer or discard one server-owned pending item. Never queued or replayed. */
   pendingAction(paneId: string, pendingId: string, action: "steer" | "discard", generation?: number, withdrawalOnly = false, onSent?: () => void): Promise<SubmitResult> | null { return wsSubmit.pendingAction(this.conn, this.ports, paneId, pendingId, action, generation, withdrawalOnly, onSent); }

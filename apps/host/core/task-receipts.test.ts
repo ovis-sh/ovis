@@ -97,6 +97,36 @@ it("ends a queued send as its row does: cancelled when discarded before it went,
   expect(asked(sender, "d")).toMatchObject({ state: "outcome_unknown", accepted_at: expect.any(Number) });
 });
 
+it("keeps the turn of a row whose page left while it was on its way, and calls a row unknown only once its try settled with no turn", async () => {
+  const { tasks, page, asked } = receipts();
+  const sender = page("browser");
+  for (const id of ["a", "b", "c"]) {
+    tasks.begin(key(id), "p", id);
+    tasks.accepted(key(id), `row-${id}`);
+  }
+  tasks.queue([row("row-a", "sending"), row("row-b", "queued"), row("row-c", "queued")]);
+  tasks.queue([row("row-a", "uncertain"), row("row-b", "queued"), row("row-c", "queued")]);
+  expect(asked(sender, "a").state).toBe("accepted");
+  const codex = turn("turn-a");
+  tasks.dispatched("row-a", codex.task);
+  tasks.queue([row("row-b", "queued"), row("row-c", "queued")], [{ id: "row-a", outcome: "sent" }]);
+  tasks.settled("row-a");
+  expect(asked(sender, "a")).toMatchObject({ state: "started", turn_id: "turn-a" });
+  codex.end("finished");
+  await codex.task.outcome;
+  expect(asked(sender, "a")).toMatchObject({ state: "finished", turn_id: "turn-a" });
+
+  tasks.queue([row("row-b", "sending"), row("row-c", "queued")]);
+  tasks.queue([row("row-b", "uncertain"), row("row-c", "queued")]);
+  expect(asked(sender, "b").state).toBe("accepted");
+  tasks.settled("row-b");
+  expect(asked(sender, "b")).toMatchObject({ state: "outcome_unknown", accepted_at: expect.any(Number) });
+
+  // a held copy its page typed again went with no turn to follow
+  tasks.gone("row-c");
+  expect(asked(sender, "c")).toMatchObject({ state: "outcome_unknown", accepted_at: expect.any(Number) });
+});
+
 it("keeps a send while the PC works on it, and forgets an ended or held one once its window passed or room is needed", () => {
   const { tasks, page, asked, pass } = receipts(3);
   const sender = page("browser");

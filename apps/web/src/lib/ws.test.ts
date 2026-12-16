@@ -646,77 +646,108 @@ it("keeps existing Enter submits and the older bridge's input fallback compatibl
 });
 
 const lookups = (socket: FakeSocket) => socket.sent.filter((frame) => frame.type === "task-lookup");
+const receiptHost = (client: HerdrSocket): FakeSocket => {
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  socket.receive(snapshot(["submit", "task-receipts"]));
+  return socket;
+};
+/** localStorage as two tabs share it. `stale`: a read answers what its name held when first read, as a tab that read before another wrote. */
+function sharedStorage() {
+  const stored = new Map<string, string>(), before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  let seen: Map<string, string | null> | null = null;
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    get length() { return stored.size; },
+    key: (index: number) => [...stored.keys()][index] ?? null,
+    getItem: (name: string) => {
+      if (seen === null) return stored.get(name) ?? null;
+      if (!seen.has(name)) seen.set(name, stored.get(name) ?? null);
+      return seen.get(name)!;
+    },
+    setItem: (name: string, value: string) => { stored.set(name, value); },
+    removeItem: (name: string) => { stored.delete(name); },
+  } });
+  return {
+    stale: (on: boolean): void => { seen = on ? new Map() : null; },
+    restore: (): void => {
+      if (before) Object.defineProperty(globalThis, "localStorage", before);
+      else delete (globalThis as { localStorage?: unknown }).localStorage;
+    },
+  };
+}
 
-it("asks what became of a send whose answer was lost on each of ten reconnects, sends it no second time, and tells its caller what the PC says", async () => {
+it("asks what became of a send whose answer was lost on each of ten reconnects, sends it no second time, and answers its caller from what the PC says", async () => {
   const client = new HerdrSocket("ws://test/ws");
   const key = crypto.randomUUID(), asked = { type: "task-lookup", pane_id: "w1:p1", request_id: key };
   const receipt = { type: "task-receipt", pane_id: "w1:p1", request_id: key };
-  const connect = () => {
-    client.connect();
-    const socket = FakeSocket.last;
-    socket.open();
-    socket.receive(snapshot(["submit", "task-receipts"]));
-    return socket;
-  };
-  let socket = connect();
+  let socket = receiptHost(client);
   client.attach("w1:p1", 80, 24);
   const next = socket.nextSubmission();
   const result = client.submit("w1:p1", "once", "once", false, "immediate", undefined, false, undefined, undefined, false, false, key);
   await next;
   expect(lookups(socket)).toEqual([asked]);
   socket.receive({ ...receipt, state: "sent" });
-  socket.disconnect();
-  expect(await result).toMatchObject({ code: "disconnected" });
-  const told = client.taskReceipt(key, 1_000);
   for (let attempt = 0; attempt < 10; attempt++) {
-    socket = connect();
+    socket.disconnect();
+    socket = receiptHost(client);
     expect(submissions(socket)).toHaveLength(0);
     expect(lookups(socket)).toEqual([asked]);
-    if (attempt < 9) socket.disconnect();
   }
   socket.receive({ ...receipt, state: "started", turn_id: "turn-1", accepted_at: 1, started_at: 2 });
-  expect(await told).toMatchObject({ state: "started", turn_id: "turn-1" });
+  expect(await result).toEqual({ ok: true, replayed: true });
   // its end told, the send is asked about no more
   socket.receive({ ...receipt, state: "finished", turn_id: "turn-1", accepted_at: 1, started_at: 2, reported_at: 3 });
   socket.disconnect();
-  expect(lookups(connect())).toEqual([]);
+  expect(lookups(receiptHost(client))).toEqual([]);
   client.close();
 });
 
-it("a page opened again asks what became of the send the page before it left open, and sends nothing", async () => {
-  const stored = new Map<string, string>();
-  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
-    getItem: (name: string) => stored.get(name) ?? null, setItem: (name: string, value: string) => { stored.set(name, value); }, removeItem: (name: string) => { stored.delete(name); },
-  } });
-  const open = () => {
-    const page = new HerdrSocket("ws://test/ws");
-    page.connect();
-    const socket = FakeSocket.last;
-    socket.open();
-    socket.receive(snapshot(["submit", "task-receipts"]));
-    return { page, socket };
-  };
+it.each([
+  ["took it", { state: "accepted", accepted_at: 1 }, { ok: true, replayed: true }],
+  ["refused it", { state: "failed", reported_at: 2 }, { ok: false, code: "disconnected" }],
+  ["does not know it", { state: "outcome_unknown" }, { ok: false, code: "disconnected" }],
+] as const)("answers a send that carried no key of its own from the PC's word after its answer was lost: the PC %s", async (_what, told, answer) => {
+  const client = new HerdrSocket("ws://test/ws");
+  let socket = receiptHost(client);
+  client.attach("w1:p1", 80, 24);
+  const next = socket.nextSubmission();
+  const result = client.submit("w1:p1", "quick reply", "quick reply");
+  const key = (await next as { command_key?: string }).command_key;
+  expect(key).toBeString();
+  socket.disconnect();
+  socket = receiptHost(client);
+  expect(submissions(socket)).toHaveLength(0);
+  socket.receive({ type: "task-receipt", pane_id: "w1:p1", request_id: key, ...told });
+  expect(await result).toMatchObject(answer);
+  client.close();
+});
+
+it("a page opened again asks what became of the sends two pages before it left open, also when both saved theirs at once, and sends nothing", async () => {
+  const storage = sharedStorage();
+  const open = () => { const page = new HerdrSocket("ws://test/ws"); return { page, socket: receiptHost(page) }; };
   try {
-    const key = crypto.randomUUID(), first = open();
-    first.page.attach("w1:p1", 80, 24);
-    const sent = first.socket.nextSubmission();
-    const result = first.page.submit("w1:p1", "long task", "long task", false, "immediate", undefined, false, undefined, undefined, false, false, key);
-    await sent;
-    first.page.close();
-    expect(await result).toMatchObject({ code: "disconnected" });
-    const second = open();
-    expect(submissions(second.socket)).toHaveLength(0);
-    expect(lookups(second.socket)).toEqual([{ type: "task-lookup", pane_id: "w1:p1", request_id: key }]);
-    second.socket.receive({ type: "task-receipt", pane_id: "w1:p1", request_id: key, state: "finished", turn_id: "turn-1", accepted_at: 1, started_at: 2, reported_at: 3 });
-    second.page.close();
-    const third = open();
-    expect(lookups(third.socket)).toEqual([]);
-    third.page.close();
-  } finally {
-    if (before) Object.defineProperty(globalThis, "localStorage", before);
-    else delete (globalThis as { localStorage?: unknown }).localStorage;
-  }
+    const keys = [crypto.randomUUID(), crypto.randomUUID()], pages = [open(), open()];
+    storage.stale(true);
+    const results = [];
+    for (const [index, { page, socket }] of pages.entries()) {
+      page.attach("w1:p1", 80, 24);
+      const sent = socket.nextSubmission();
+      results.push(page.submit("w1:p1", "long task", "long task", false, "immediate", undefined, false, undefined, undefined, false, false, keys[index]));
+      await sent;
+    }
+    storage.stale(false);
+    for (const { page } of pages) page.close();
+    for (const result of results) expect(await result).toMatchObject({ code: "disconnected" });
+    const later = open();
+    expect(submissions(later.socket)).toHaveLength(0);
+    expect(new Set(lookups(later.socket).map((frame) => frame["request_id"]))).toEqual(new Set(keys));
+    later.socket.receive({ type: "task-receipt", pane_id: "w1:p1", request_id: keys[0], state: "finished", turn_id: "turn-1", accepted_at: 1, started_at: 2, reported_at: 3 });
+    later.page.close();
+    const last = open();
+    expect(lookups(last.socket).map((frame) => frame["request_id"])).toEqual([keys[1]]);
+    last.page.close();
+  } finally { storage.restore(); }
 });
 
 it("never replays a queued submit after disconnecting, including before its capability snapshot arrives", async () => {

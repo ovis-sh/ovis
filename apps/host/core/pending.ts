@@ -952,6 +952,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     // only the user copies or discards it
     const { keepTurnGate, ...result } = reply;
     pending.settle(item, fault, keepTurnGate ? "preserve-turn" : reply.code === "submit_changed" || reply.code === "pasted_not_sent", retry && left === undefined);
+    pendingFrames.tasks.settled(item.message.id);
     // The messages queued behind one held for a screen of Codex's own are held with it, in the same step: tried one
     // by one, a later one would be typed ahead of it if the screen closed between two tries.
     if (automatic && reply.unannounced === true && fault !== undefined) pending.holdPane(item.paneId, fault);

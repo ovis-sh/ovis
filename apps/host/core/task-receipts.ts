@@ -9,6 +9,10 @@ interface Entry {
   row?: string;
   /** that row is held for its user's own Send now: the PC does nothing more with it by itself */
   parked: boolean;
+  /** that row is on its way to the agent, which may yet name the turn it became (settled) */
+  flying?: boolean;
+  /** that row was listed uncertain while on its way: unknown, unless the agent names its turn before it settles */
+  unsure?: boolean;
   /** when the receipt last changed, on `elapsed` */
   at: number;
   /** the connections that asked, each told what comes next: none for a send no page asked about (an older app's) */
@@ -130,6 +134,21 @@ export class TaskReceipts {
     if (key !== undefined) this.started(key, task);
   }
 
+  /** The row's message went, or may have, with no turn the agent named (a held copy typed again from its page). */
+  gone(row: string): void {
+    const key = this.rows.get(row);
+    if (key !== undefined) this.report(key, "outcome_unknown");
+  }
+
+  /** The row's try to reach the agent is over: one left uncertain by it, with no turn named, is unknown from here. */
+  settled(row: string): void {
+    const key = this.rows.get(row);
+    const entry = key === undefined ? undefined : this.entries.get(key);
+    if (key === undefined || entry === undefined) return;
+    entry.flying = false;
+    if (entry.unsure) this.report(key, "outcome_unknown");
+  }
+
   /** How the send ended. Only the first end told counts. */
   report(key: string, state: TaskOutcome): void {
     const entry = this.entries.get(key);
@@ -141,7 +160,8 @@ export class TaskReceipts {
   /**
    * The queue listed one owner's rows of a pane, and named those that went. A row discarded before it went is a
    * cancelled send. One typed or consumed went with no turn the agent names, and an uncertain one may have: unknown.
-   * A row that went as a turn left this list when that turn started, and ends with it.
+   * A row that went as a turn left this list when that turn started, and ends with it. One listed uncertain while it is
+   * on its way (its page left meanwhile) waits for that try to settle: the agent may still answer with its turn.
    */
   queue(messages: readonly PendingMessage[], removed: readonly PendingRemoval[] = []): void {
     for (const { id, outcome } of removed) {
@@ -152,8 +172,10 @@ export class TaskReceipts {
       const key = this.rows.get(id);
       const entry = key === undefined ? undefined : this.entries.get(key);
       if (key === undefined || entry === undefined) continue;
-      if (state === "uncertain") this.report(key, "outcome_unknown");
-      else if (entry.parked !== (state === "held")) {
+      if (state === "uncertain" && !entry.flying) { this.report(key, "outcome_unknown"); continue; }
+      entry.unsure = state === "uncertain";
+      entry.flying = state === "sending" || entry.unsure;
+      if (entry.parked !== (state === "held")) {
         entry.parked = state === "held";
         entry.at = this.elapsed();
         this.changed(key);
