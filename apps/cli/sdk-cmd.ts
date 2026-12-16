@@ -8,6 +8,7 @@ import {
   createSurface,
   filterSurfaceEntries,
   OvisError,
+  createHttpTransport,
   createOvisClient,
   getSurfaceEntry,
   isSurfaceEntryReadOnly,
@@ -17,6 +18,7 @@ import {
   type OvisClientHttpOptions,
   type OvisSurfaceEntry,
 } from "../../packages/sdk/index.ts";
+import type { commandServer } from "./plugin-port.ts";
 
 export const DEFAULT_OVIS_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
 
@@ -28,19 +30,45 @@ export interface SdkCommandDeps {
   readonly stderr?: (text: string) => void;
   readonly createClient?: (options: OvisClientHttpOptions) => OvisClient;
   readonly signal?: AbortSignal;
-  /** The Ovis this command belongs to (null while it is not running), asked when neither --url nor OVIS_URL names one (`commandConnection`). */
-  readonly ownHost?: () => Promise<string | null>;
+  readonly ownHost?: () => ReturnType<typeof commandServer>;
 }
 
-/**
- * resolveOvisConnection for a command: with neither --url nor OVIS_URL, the host is its own Ovis where its caller knows it
- * (apps/cli/plugin.ts, as `ovis status` finds it; null while that one is not running). Where a host is named, nothing
- * local is looked up, so a settings file that cannot be read never stops it, and the ambient host stays OVIS_URL or the
- * loopback default.
- */
-export async function commandConnection(flags: ConnectionFlagInput, env: CliEnv, ownHost: (() => Promise<string | null>) | undefined): Promise<ResolvedOvisConnection> {
+export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommandDeps, readOnly?: boolean): Promise<OvisClient> {
+  const env = deps.env ?? process.env;
   const named = flags.url !== undefined || (env["OVIS_URL"]?.trim() ?? "") !== "";
-  return resolveOvisConnection(flags, env, ownHost === undefined || named ? DEFAULT_OVIS_URL : await ownHost());
+  const host = named ? undefined : await deps.ownHost?.();
+  const connection = resolveOvisConnection(flags, env, host?.origin);
+  const mode = readOnly ? { fapMode: "read" as const } : {};
+  if (!host?.desktop) return (deps.createClient ?? createOvisClient)({ ...connection, ...mode });
+
+  const { record, identity } = host.desktop;
+  const { desktopCommandListener, desktopCommandListenerSync } = await import("../../packages/protocol/desktop-command-listener.ts");
+  const checkListener = (current: ReturnType<typeof desktopCommandListenerSync>) => {
+    if (current === null || current.identity !== identity || `http://127.0.0.1:${current.port}` !== connection.url) {
+      throw new OvisError({
+        kind: "conflict",
+        code: "desktop_listener_changed",
+        message: "The Ovis desktop server closed or changed.",
+        hint: "Open the Ovis app and restart the command.",
+      });
+    }
+  };
+  const transport = createHttpTransport(connection);
+  return createOvisClient({
+    ...mode,
+    transport: {
+      baseUrl: connection.url,
+      async fetch(path, init) {
+        checkListener(await desktopCommandListener(record));
+        const direct = { ...init, proxy: false, redirect: "error" as const };
+        return transport.fetch(path, direct);
+      },
+      openSocket(path) {
+        checkListener(desktopCommandListenerSync(record));
+        return transport.openSocket(path);
+      },
+    },
+  });
 }
 
 export interface ResolvedOvisConnection {
@@ -89,7 +117,7 @@ function tryParseOrigin(rawUrl: string): string | undefined {
 
 /**
  * Resolves Ovis host connection settings from explicit flags -> environment (`OVIS_URL`, `OVIS_TOKEN`, `OVIS_DEVICE_TOKEN`)
- * -> `ownHost`, the command's own Ovis (`commandConnection`; loopback default `http://127.0.0.1:7317`), where null means
+ * -> `ownHost`, the command's own Ovis (`commandClient`; loopback default `http://127.0.0.1:7317`), where null means
  * it is not running. Never spawns host processes.
  * When `--url` explicitly overrides the ambient URL with a different origin, ambient `OVIS_TOKEN` / `OVIS_DEVICE_TOKEN`
  * are NOT inherited (explicit credential flags/env are required).
@@ -761,14 +789,8 @@ async function handleCall(args: readonly string[], deps: SdkCommandDeps, stdout:
     return 0;
   }
 
-  const env = deps.env ?? process.env;
   const parsed = parseCallArgs(args);
-  const connection = await commandConnection(parsed.connectionFlags, env, deps.ownHost);
-  const clientFactory = deps.createClient ?? createOvisClient;
-  const client = clientFactory({
-    ...connection,
-    ...(parsed.readOnly ? { fapMode: "read" as const } : {}),
-  });
+  const client = await commandClient(parsed.connectionFlags, deps, parsed.readOnly);
   try {
     const surface = createSurface(client, { readOnly: parsed.readOnly });
     const result = await surface.call(parsed.toolName, parsed.input, deps.signal);

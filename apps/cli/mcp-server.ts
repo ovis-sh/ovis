@@ -8,17 +8,15 @@ import {
   createSurface,
   type SurfaceFilter,
   OvisError,
-  createOvisClient,
   isSurfaceEntryReadOnly,
   toOvisError,
   toSafeErrorPayload,
   type JsonSchemaObject,
   type OvisClient,
-  type OvisClientHttpOptions,
   type OvisSurfaceClient,
   type OvisSurfaceEntry,
 } from "../../packages/sdk/index.ts";
-import { commandConnection, DEFAULT_OVIS_URL, resolveOvisConnection, type CliEnv, type ConnectionFlagInput } from "./sdk-cmd.ts";
+import { commandClient, DEFAULT_OVIS_URL, resolveOvisConnection, type CliEnv, type ConnectionFlagInput, type SdkCommandDeps } from "./sdk-cmd.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SERVER_NAME = "ovis-mcp";
@@ -113,21 +111,14 @@ export interface ParsedMcpArgs {
     readonly token?: string;
     readonly deviceToken?: string;
   };
-  /** the flags `connection` was resolved from, for runMcpCommand to resolve again for its own Ovis (commandConnection) */
+  /** the flags `connection` was resolved from, for runMcpCommand to resolve again for its own Ovis (commandClient) */
   readonly connectionFlags: ConnectionFlagInput;
   readonly filter: SurfaceFilter;
 }
 
-export interface McpCommandDeps {
-  readonly env?: CliEnv;
-  readonly stdout?: (text: string) => void;
-  readonly stderr?: (text: string) => void;
+export interface McpCommandDeps extends SdkCommandDeps {
   readonly stdin?: AsyncIterable<Uint8Array | string>;
-  readonly createClient?: (options: OvisClientHttpOptions) => OvisClient;
-  readonly signal?: AbortSignal;
   readonly onHttpReady?: (server: McpHttpServer) => void;
-  /** The Ovis this command belongs to (null while it is not running), asked when neither --url nor OVIS_URL names one (sdk-cmd.ts commandConnection). */
-  readonly ownHost?: () => Promise<string | null>;
 }
 
 export function mcpHelp(): string {
@@ -1059,14 +1050,8 @@ export async function runMcpCommand(
       const footer = await import("./codex-statusline.ts");
       return runStdio(rpcHandler({ kind: "codex-statusline", footer }), stdio);
     }
-    const env = deps.env ?? process.env;
-    parsed = parseMcpArgs(argv, env);
-    const connection = await commandConnection(parsed.connectionFlags, env, deps.ownHost);
-    const clientFactory = deps.createClient ?? createOvisClient;
-    client = clientFactory({
-      ...connection,
-      ...(parsed.filter.readOnly ? { fapMode: "read" as const } : {}),
-    });
+    parsed = parseMcpArgs(argv, deps.env);
+    client = await commandClient(parsed.connectionFlags, deps, parsed.filter.readOnly);
   } catch (error) {
     const ovisError = toOvisError(error);
     stderr(`${JSON.stringify({ error: toSafeErrorPayload(ovisError) }, null, 2)}\n`);

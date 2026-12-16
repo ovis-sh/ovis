@@ -70,7 +70,7 @@ if (early.kind === "run" && early.command === "tui") process.exit(await runTui(e
 if (early.kind === "run" && (early.command === "sdk" || early.command === "mcp")) {
   // the Ovis this command belongs to, as `ovis status` finds it (in a desktop app's terminal, that app), unless OVIS_URL or --url names another
   // the settings read over the environment as started, as `ovis status` reads them: a file's old name gives way only to a new name set before this run adopted the shell's old ones
-  const ownHost = async () => (await commandServer(process.env, () => readPluginSettings(startedWith, homedir()), homedir())).origin;
+  const ownHost = () => commandServer(process.env, () => readPluginSettings(startedWith, homedir()), homedir());
   process.exit(early.command === "sdk"
     ? await (await import("./sdk-cmd.ts")).runSdkCommand(early.args, { ownHost })
     : await (await import("./mcp-server.ts")).runMcpCommand(early.args, { ownHost }));
