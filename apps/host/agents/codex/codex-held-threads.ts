@@ -31,6 +31,9 @@ function windowsThreadLocks(folder: string): Map<string, HeldThread> {
   return held;
 }
 
+/** Restart Manager reports FILETIME in 100 ns ticks since 1601. The process table uses Unix milliseconds. */
+export const windowsHolderBirth = (started: bigint) => Number(started / 10_000n - 11_644_473_600_000n);
+
 /** Return Codex only if it is the sole other process using the file. Restart Manager cannot prove lock ownership. */
 export async function windowsThreadHolder(home: string, id: string, table: () => Promise<ProcessRow[]> = recentProcessTable): Promise<HeldThread | null> {
   const path = join(home, "thread-writer-locks", `${id}.lock`);
@@ -38,9 +41,9 @@ export async function windowsThreadHolder(home: string, id: string, table: () =>
     const file = lstatSync(path);
     const users = windowsFileUsers([path])?.filter((user) => user.pid !== process.pid);
     if (!file.isFile() || users?.length !== 1) return null;
-    const pid = users[0]!.pid;
+    const { pid, started } = users[0]!;
     const row = (await table()).find((entry) => entry.pid === pid);
-    if (row === undefined) return null;
+    if (row?.started !== windowsHolderBirth(started)) return null;
     const argv = windowsArgv(row.commandLine ?? "");
     const named = row.path ? [row.path, ...argv.slice(1)] : argv;
     return isCodexExecutable(named) ? { loadedAt: file.ctimeMs, exec: execRun(named), pid } : null;

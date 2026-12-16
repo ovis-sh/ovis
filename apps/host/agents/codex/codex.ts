@@ -1193,7 +1193,9 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
   // Windows lists no process's open files: the Restart Manager proves the one rollout of the store the pane's Codex
   // holds open, as /proc does on Linux. Without it only a long answer on screen tied the pane to its conversation
   if (process.platform === "win32" && !attached) {
-    const held = await windowsHeldFile({ sessions: join(home, "sessions"), depth: 4 }, codexProcesses.map(({ pid }) => pid), askedAt, paneId);
+    const starts = new Map<number, number>();
+    for (const { pid, started } of codexProcesses) if (started !== undefined) starts.set(pid, started);
+    const held = await windowsHeldFile({ sessions: join(home, "sessions"), depth: 4 }, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts);
     const path = held === null ? null : codexRolloutPath(held.name, home);
     // and the pane still runs the Codex that holds it: another may have come to the front while the first held on
     if (held !== null && path !== null && (await codexProcessesOf(paneId)).key === processes) {

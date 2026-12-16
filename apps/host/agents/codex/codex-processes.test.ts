@@ -711,9 +711,10 @@ it("resolves Windows codex descendants under shell_pid when foreground_processes
     shell_pid: 1001,
     foreground_processes: [{ pid: 1001, name: "pwsh.exe", argv: ["pwsh.exe", "-NoExit"] }],
   };
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
   const resolved = await codexProcessesOf("codex-pane", shellOnly, "win32", async () => rows);
   expect(resolved.list.map((entry) => entry.pid)).toEqual([1003, 1004]);
-  expect(resolved.key).toBe("1003,1004");
+  expect(resolved.key).toBe("1003:120,1004:130");
 
   let nonWindowsTableCalls = 0;
   expect(await codexProcessesOf("codex-pane", shellOnly, "linux", async () => { nonWindowsTableCalls += 1; return rows; })).toEqual({ list: [], key: "" });
@@ -731,9 +732,10 @@ it("adds the native Codex an npm launcher runs when herdr names the launcher alo
     { pid: 1006, parent: 1003, path: "C:\\npm\\codex.exe", commandLine: "codex.exe", started: 110 },
   ];
   const info = { pane_id: "codex-pane", shell_pid: 1001, foreground_processes: [launcher] };
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
   const resolved = await codexProcessesOf("codex-pane", info, "win32", async () => rows);
   expect(resolved.list.map((entry) => entry.pid)).toEqual([1003, 1004]);
-  expect(resolved.key).toBe("1003,1004");
+  expect(resolved.key).toBe("1003:120,1004:130");
   // an unreadable table leaves the launcher, which holds nothing; other platforms are not asked
   expect((await codexProcessesOf("codex-pane", info, "win32", async () => [])).key).toBe("1003");
   expect((await codexProcessesOf("codex-pane", info, "darwin", async () => rows)).key).toBe("1003");

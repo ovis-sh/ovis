@@ -10,7 +10,7 @@ import { windowsFileUsers } from "../../platform/windows-restart-manager.ts";
 import { envEntry, psEnvironmentLine, readLinuxEnviron } from "../../platform/process-env.ts";
 import { codexAppServerSocket, codexConversationMode } from "./codex-executable.ts";
 import { record, string } from "./codex-transcript-parser.ts";
-import { linuxLockKey, WRITER_LOCK } from "./codex-held-threads.ts";
+import { linuxLockKey, windowsHolderBirth, WRITER_LOCK } from "./codex-held-threads.ts";
 import { rolloutMetaLine, codexRolloutPath } from "./codex-rollout-paths.ts";
 
 export class CodexStoreChanged extends Error {}
@@ -148,7 +148,7 @@ export function windowsCodexHome(pid: number, birth: number, home: string): stri
   const launches = join(home, "tmp", "arg0-windows");
   let locks: string[] = [];
   try { locks = readdirSync(launches).map((name) => join(launches, name, ".lock")).filter((path) => existsSync(path)); } catch {}
-  if (!windowsFileUsers([join(home, "state_5.sqlite"), ...locks])?.some((user) => user.pid === pid)) return null;
+  if (!windowsFileUsers([join(home, "state_5.sqlite"), ...locks])?.some((user) => user.pid === pid && windowsHolderBirth(user.started) === birth)) return null;
   windowsHomes.add(key);
   if (windowsHomes.size > 64) windowsHomes.delete(windowsHomes.values().next().value!);
   return home;

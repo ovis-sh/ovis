@@ -6,7 +6,7 @@ import { codexHistoryTail, defaultCodexHome, loadedRollouts, rolloutThread } fro
 import { codexArgsAt, codexConversationMode, isCodexInterpreter } from "./codex-executable.ts";
 import { footedTurnOwner } from "./codex-footed.ts";
 import { certainProcessCodexHome, paneProcessStore, windowsCodexHome } from "./codex-home.ts";
-import { codexProcessesOf } from "./codex-processes.ts";
+import { codexProcessesOf, codexProcessKey } from "./codex-processes.ts";
 import { interactiveCodexArgs } from "./codex-resume-argv.ts";
 import type { CodexResumeHint } from "./codex-resume-hint.ts";
 import { rolloutHeader } from "./codex-rollout-paths.ts";
@@ -33,11 +33,11 @@ async function displayLaunch(pane: HerdrPane, configuredHome?: string) {
     // Windows lists the npm launcher beside the native Codex it runs, which alone holds the store
     const native = process.platform === "win32" && list.length === 2 ? list.filter(({ argv }) => !isCodexInterpreter(argv?.[0] ?? "")) : list;
     const front = native[0];
-    if (!front?.argv || native.length !== 1 || key !== list.map(({ pid }) => pid).sort((left, right) => left - right).join(",") || codexConversationMode(front.argv) !== "local") return null;
+    if (!front?.argv || native.length !== 1 || key !== codexProcessKey(list) || codexConversationMode(front.argv) !== "local") return null;
     const args = front.argv.slice(codexArgsAt(front.argv)!);
     if (!interactiveCodexArgs(args)) return null;
     const pid = front.pid;
-    const birth = birthOf(pid);
+    const birth = front.started ?? birthOf(pid);
     if (birth === null) return null;
     let home = process.platform === "win32" ? windowsCodexHome(pid, birth, configuredHome ?? defaultCodexHome())
       : await certainProcessCodexHome(pid, front.argv);
