@@ -33,9 +33,11 @@ import { modelPage, type CodexModel } from "./codex-models.ts";
 import type { PaneModelState } from "../../../packages/protocol/pane-model.ts";
 import type { ApprovalHub } from "./hub.ts";
 import { publishConversationDelta } from "../agents/common/conversation-delta.ts";
-import { APPROVAL_METHODS, codexAnswer, codexCard, COMMAND_MS, COMPLETED_KEPT, isObject, MODEL_PAGES, runsTurn, SOURCE, supportsCodexServer, tellOutside, text, type FileChange, type Json, type ServedTurn, type ThreadBinding, type TurnEnd } from "./codex-server-wire.ts";
+import { APPROVAL_METHODS, codexAnswer, codexCard, COMMAND_MS, COMPLETED_KEPT, isObject, MODEL_PAGES, runsTurn, SOURCE, supportsCodexServer, tellOutside, text, type FileChange, type Json, type ServedTurn, type ThreadBinding, type TurnEnd, type TurnShape } from "./codex-server-wire.ts";
 import type { CodexServers } from "./codex-servers.ts";
 import { socketHandler } from "../platform/socket-handler.ts";
+import { executeCommand, type CommandAnswer } from "../agents/codex/codex-command.ts";
+import type { CodexCommand } from "../agents/common/command-driver.ts";
 
 /** The private TUI's own requests distinguish an idle /resume from the
  * observer's subscriptions. Keep only the pending RPC id and the last choice. */
@@ -216,6 +218,34 @@ export class Connection {
     this.socket.onerror = socketHandler(() => this.end(), failed);
   }
 
+  /**
+   * A Chat command for the pane's own thread, by the requests Codex's own TUI makes for it (codex-command.ts). Each
+   * request goes only while the thread it was sent for is still the one the pane shows: the selection, the sender's
+   * `confirm`, the loaded threads and `mayWrite` are asked again right before it, and the selection once more after
+   * its answer. A command that starts a turn (a skill, a review) goes through startTurn, as a plain message does.
+   */
+  async command(route: CodexCommand, mayWrite: () => boolean, confirm?: () => Promise<boolean>): Promise<CommandAnswer> {
+    const selected = this.selection();
+    if (!selected) return "changed";
+    const { threadId } = selected;
+    const own = (): boolean => this.selection() === selected;
+    return executeCommand(route, threadId, {
+      ask: async (method, params, write) => {
+        if (!own()) return "changed";
+        if (confirm && !await confirm()) return "changed";
+        if (!own() || !await this.stillLoadedForViewer(threadId) || !own()) return "changed";
+        if (!mayWrite()) return "unsent";
+        const answer = await this.within(method, params);
+        if (!own()) return write ? "unknown" : "changed";
+        if (answer === "unknown") return write ? "unknown" : "unsent";
+        // Codex's refusal ran nothing
+        if (answer["error"] !== undefined) return "unsent";
+        return isObject(answer["result"]) ? answer["result"] : write ? "unknown" : "unsent";
+      },
+      turn: (input, shape) => this.startTurn(threadId, input, crypto.randomUUID(), mayWrite, confirm, shape),
+    });
+  }
+
   private call(method: string, params: Json): Promise<Json> {
     const id = this.next++;
     return new Promise((resolve) => {
@@ -390,12 +420,13 @@ export class Connection {
 
   /**
    * A chat message as a new turn of the pane's own thread `threadId` (turn/start), as the TUI's own Enter would start
-   * it: the TUI shows it and its answer, and its input box keeps whatever is typed there. Only while that thread is the
+   * it: the TUI shows it and its answer, and its input box keeps whatever is typed there. `shape` names the skill the
+   * message calls, or makes the turn a review (review/start, which runs on the same thread). Only while that thread is the
    * pane's, idle, waits on no question or approval, and is selected by the viewer or loaded alone besides subagents.
    * Losing the thread before writing returns `changed`. A proven thread can still be busy (`running`) or decline the
    * request before the write (`unsent`). After the write, only a reply naming the turn confirms delivery.
    */
-  async startTurn(threadId: string, input: string, clientId: string, mayWrite: () => boolean, confirm?: () => Promise<boolean>): Promise<"unsent" | "changed" | "unknown" | ServedTurn> {
+  async startTurn(threadId: string, input: string, clientId: string, mayWrite: () => boolean, confirm?: () => Promise<boolean>, shape?: TurnShape): Promise<"unsent" | "changed" | "unknown" | ServedTurn> {
     const selected = this.selection();
     const own = (): boolean => selected?.threadId === threadId && this.selection() === selected;
     const quiet = (): boolean => this.waitsOnNone() || (this.fresh === threadId && this.questions().length === 0);
@@ -412,10 +443,18 @@ export class Connection {
     if (!mayWrite()) return "unsent";
     // the shortcut of a thread as Codex announced it holds for one request: whatever comes back, a turn may run now
     this.fresh = null;
-    const reply = await this.within("turn/start", { threadId, clientUserMessageId: clientId, input: [{ type: "text", text: input, text_elements: [] }] });
+    const review = shape && "review" in shape ? shape.review : null;
+    const reply = review !== null
+      ? await this.within("review/start", { threadId, target: review, delivery: "inline" })
+      : await this.within("turn/start", { threadId, clientUserMessageId: clientId, input: [
+        { type: "text", text: input, text_elements: [] }, ...(shape && "skill" in shape ? [{ type: "skill", ...shape.skill }] : []),
+      ] });
     if (reply === "unknown") return "unknown";
-    const turn = isObject(reply["result"]) ? reply["result"]["turn"] : null;
+    const result = isObject(reply["result"]) ? reply["result"] : {};
+    const turn = result["turn"];
     if (!isObject(turn) || typeof turn["id"] !== "string") return "unknown";
+    // a review Codex ran on another thread is no turn of this one
+    if (review !== null && result["reviewThreadId"] !== threadId) return "unknown";
     // the connection ended, or the pane came to run another thread, while Codex answered: no end is told here any more
     if (!own()) return { turn: "started", over: Promise.resolve(false) };
     // its end was told before its answer came, or another turn of the thread has started since the request went (the

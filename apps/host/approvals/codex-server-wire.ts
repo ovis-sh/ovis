@@ -367,6 +367,12 @@ export interface ThreadBinding { readonly threadId: string }
 export interface ServedTurn { readonly turn: "started" | "running"; readonly over: Promise<boolean> }
 
 /**
+ * What a new turn is beside a plain message (Connection.startTurn): a skill Codex lists, named with the message that
+ * calls it as its TUI names it (`UserInput::Skill`), or a review in place of a message (`review/start`'s target).
+ */
+export type TurnShape = { readonly skill: { readonly name: string; readonly path: string } } | { readonly review: Json };
+
+/**
  * Whether a thread runs a turn, as its status says: null for one that says neither. A turn that failed leaves
  * `systemError` until its own turn/completed (measured on 0.171.0, codex-app-server-turn-ends-0.171.0.json).
  */
