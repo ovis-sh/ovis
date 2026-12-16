@@ -188,7 +188,7 @@ it("leaves a docked file its place, and shows the tab's panel once the file is g
   expect(mounted.opened).toEqual(["http://127.0.0.1:5173/"]);
 });
 
-it("lets the tab go when Back closes a popup, and only forgets the page when Back leaves a wide window's entry", async () => {
+it("lets the tab go when Back closes its page, in a popup and on a wide window, and does not show it again", async () => {
   const popup = server();
   const narrow = await mount(popup, { page: "http://127.0.0.1:5173/", docked: false });
   await narrow.leave();
@@ -199,9 +199,10 @@ it("lets the tab go when Back closes a popup, and only forgets the page when Bac
   const wide = server([own("kept", "t1")]);
   const docked = await mount(wide);
   await docked.leave();
-  expect(wide.calls).toEqual(["list"]);
-  expect(docked.opened).toEqual(["http://127.0.0.1:5173/", "http://127.0.0.1:5173/"]);
-  expect(docked.shown).toBe("http://127.0.0.1:5173/");
+  expect(wide.calls).toEqual(["list", "close kept t1"]);
+  expect(wide.kept).toEqual([]);
+  expect(docked.opened).toEqual(["http://127.0.0.1:5173/"]);
+  expect(docked.shown).toBeNull();
 });
 
 it("reads the server's panels again when the connection comes back, and when a roster no longer shows a panel's tab", async () => {

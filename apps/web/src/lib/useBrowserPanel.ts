@@ -4,7 +4,8 @@
  * A page opened from a pane is kept by the server as the panel of that pane's tab. On a wide window the panel
  * follows its tab: it leaves the window when another tab comes in front and is back when its own does, and a
  * window that connects, reloads or opens anew shows the panel the tab in front already has. A narrow window's popup
- * is its own to open and close; closing it either way lets the tab go of the panel. A panel its tab let go of in
+ * is its own to open and close. Closing the page, in its header or with Back, lets the tab go of the panel, on a wide
+ * window as in a popup: Back closes the page as it always did, and the tab does not show it again. A panel its tab let go of in
  * another window leaves this one when the server's panels are next read: on a reconnect, and when a tab goes.
  * A page of this PC is drawn first and the server told once its frame has loaded, so keeping it costs its first
  * display nothing.
@@ -106,10 +107,9 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
     if (watching) return;
     const showing = panels.shown();
     if (showing !== null && showing.page !== page) {
-      // its page left without being closed here: Back closed a popup, so its tab lets go; on a wide window Back only
-      // went to another entry, and the panel is still its tab's
-      if (docked) panels.forget();
-      else panels.letGoShown(showing.page);
+      // its page left without being closed here: Back closed it, a popup or the docked page, so its tab lets go. Kept,
+      // the tab in front would show it again at once and Back could never close a wide window's page
+      panels.letGoShown(showing.page);
       return;
     }
     // the server keeps it no longer: its tab let go of it in another window, or went. It leaves this window too,
