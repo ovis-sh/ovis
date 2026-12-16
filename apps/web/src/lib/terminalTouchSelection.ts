@@ -386,6 +386,7 @@ export function createTouchSelection(m: TerminalMount) {
     const target = term.element ?? host;
     // Drop the rest of a queued swipe if its pane, attach, input role or scroll mode changes.
     const pane = paneRef.current;
+    if (pane === null || !socket.canInput(pane)) return;
     const generation = m.outputGeneration;
     const clientX = touchX;
     // Codex ignores wheels over the pinned first row and the composer. Keep the swipe and its
@@ -393,7 +394,7 @@ export function createTouchSelection(m: TerminalMount) {
     const screen = route === "app-wheel" && agentRef.current === "codex" ? target.querySelector(".xterm-screen")?.getBoundingClientRect() : null;
     const clientY = screen ? screen.top + 1.5 * screen.height / term.rows : touchY;
     touchPacer.push(steps, {
-      allowed: () => !m.disposed && pane !== null && paneRef.current === pane && generation === m.outputGeneration
+      allowed: () => !m.disposed && paneRef.current === pane && generation === m.outputGeneration
         && !chatViewRef.current && !observeRef.current && !heldRef.current && !releasedRef.current && !adopted() && socket.canInput(pane)
         && mode === touchScrollMode(),
       emit: (sign) => {
