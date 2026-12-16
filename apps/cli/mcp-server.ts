@@ -504,6 +504,8 @@ export function serveMcpStdio(handler: McpHandler, options: McpStdioOptions = {}
         lineBytes = 0;
         await processLineBytes(trailing);
       }
+    } catch (error) {
+      if (!closed || !(error instanceof Error) || !("code" in error) || error.code !== "ERR_STREAM_PREMATURE_CLOSE") throw error;
     } finally {
       await finalize();
     }
@@ -1007,7 +1009,11 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env)
 
 async function runStdio(handler: McpHandler, options: McpStdioOptions): Promise<number> {
   const handle = serveMcpStdio(handler, options);
-  const onSignal = (): void => { void handle.close(); };
+  const onSignal = (): void => {
+    // Iterator return waits for an outstanding read when the parent keeps the pipe open.
+    void handle.close();
+    if (options.input === undefined) process.stdin.destroy();
+  };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
   try {

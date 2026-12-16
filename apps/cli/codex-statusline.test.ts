@@ -1,4 +1,5 @@
 import { expect, it } from "bun:test";
+import { join } from "node:path";
 import { runMcpCommand } from "./mcp-server.ts";
 
 const threadId = "01a27d18-5609-71b0-b04e-270e1e9c967f";
@@ -7,6 +8,28 @@ const request = (id: number, method: string, params: unknown = {}) => JSON.strin
 const read = (id: number, thread: unknown) => request(id, "resources/read", {
   uri, _meta: { "com.openai/codex-statusline-state": { thread, account: { name: "private-account" } } },
 });
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  it.skipIf(process.platform === "win32")(`exits on ${signal} while the Codex status line is waiting on an open pipe`, async () => {
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "main.ts"), "mcp", "--codex-statusline"], {
+      stdin: "pipe", stdout: "pipe", stderr: "inherit",
+    });
+    const timeout = setTimeout(() => child.kill("SIGKILL"), 5000);
+    try {
+      await child.stdin.write(request(1, "ping") + "\n");
+      await child.stdin.flush();
+      const { value } = await child.stdout.getReader().read();
+      expect(JSON.parse(new TextDecoder().decode(value))).toMatchObject({ id: 1, result: {} });
+      child.kill(signal);
+      expect(await child.exited).toBe(0);
+    } finally {
+      clearTimeout(timeout);
+      await child.stdin.end();
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await child.exited;
+    }
+  }, 10_000);
+}
 
 async function run(argv: string[], frames: string[]) {
   const lines: string[] = [];
