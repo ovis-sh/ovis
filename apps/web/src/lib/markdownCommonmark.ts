@@ -147,7 +147,11 @@ function bareAddress(state: StateInline & { linkLevel?: number }, silent: boolea
     const mark = state.delimiters.at(-1);
     const underscored = mark?.open && mark.marker === "_".charCodeAt(0);
     const match = bareAddressAt(state.src, next.index, underscored);
-    if (match === null) continue;
+    if (match === null) {
+      // The text rule stops at the colon. Scanning past it would reread the line for each empty scheme.
+      if (next[1].includes(":")) return false;
+      continue;
+    }
     const address = readBareAddress(match, underscored);
     state.pending += state.src.slice(state.pos, next.index);
     state.push("bare_address", "", 0).meta = address.node;

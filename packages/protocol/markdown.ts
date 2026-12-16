@@ -98,7 +98,9 @@ export function trimUrl(url: string, trailing = ".,:;!?'\"*_~"): string {
   return url.slice(0, end);
 }
 
-const RE_BARE_ADDRESS = /(https?:\/\/|www\.|file:\/\/\/)[^\s<>"`\p{Cc}]+/iuy;
+// Leave [label]( for the link or image rule. Stop the lookahead at the next bracket so
+// a line of unclosed brackets costs one scan, and keep brackets in IPv6 hosts and queries.
+const RE_BARE_ADDRESS = /(https?:\/\/|www\.|file:\/\/\/)(?:(?!\[[^[\]\n]*\]\()[^\s<>"`\p{Cc}])+/iuy;
 const RE_WWW_BEFORE = /[\w.@/-]/;
 
 /** Streaming needs the whole match, including any trailing Markdown punctuation. */
@@ -112,10 +114,10 @@ export function bareAddressAt(source: string, start: number, underscored = false
 /** Keep a Korean particle after an ASCII word outside the link. After a slash or query delimiter
  * it belongs to the address, as in `/에서`. */
 export function readBareAddress(match: RegExpExecArray, underscored = false): { text: string; node: InlineNode } {
-  const punctuation = ".,:;!?'\"*~。，、！？：；”’";
-  const url = trimUrl(match[0], underscored ? punctuation + "_" : punctuation);
-  const particle = /[a-z0-9)\]}](?:에서|으로|에|로|은|는|이|가|을|를|과|와|의|도|만)$/i.exec(url);
-  const text = particle === null ? url : url.slice(0, particle.index + 1);
+  const punctuation = ".,:;!?'\"*~…。，、！？：；”’" + (underscored ? "_" : "");
+  const url = trimUrl(match[0], punctuation);
+  const particle = /[a-z0-9)\]}*~](?:에서|으로|에|로|은|는|이|가|을|를|과|와|의|도|만)$/i.exec(url);
+  const text = particle === null ? url : trimUrl(url.slice(0, particle.index + 1), punctuation);
   const label: InlineNode = { type: "text", value: text };
   if (text.length <= match[1]!.length) return { text, node: label };
   if (/^file:/i.test(text)) {
