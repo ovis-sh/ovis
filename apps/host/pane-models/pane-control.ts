@@ -82,7 +82,10 @@ interface Typed {
   readonly agent: "claude" | "agy";
   /** rejects where the agent's report or the conversation it shows cannot be read for the process `pid` */
   look(pid: number): Promise<Look>;
-  /** a process that has shown no conversation yet may take up its first one under the control it was listed by */
+  /**
+   * A process that has shown no conversation yet may take up its first one under the control it was listed by, once
+   * this control's own line went: a conversation that opened before that is someone else's.
+   */
   readonly takesFirst?: true;
   control(sources: TerminalSources): ModelControl;
 }
@@ -108,8 +111,9 @@ async function typedTerminalControl(pane: HerdrPane, typed: Typed): Promise<Mode
   let seen: Pick<Look, "process" | "conversation"> = { process: null, conversation: null };
   let fresh = false;
   let bound: typeof seen | undefined;
+  let sent = false;
   const continues = () => bound === undefined || (seen.process === bound.process
-    && (seen.conversation === bound.conversation || (typed.takesFirst === true && bound.conversation === null)));
+    && (seen.conversation === bound.conversation || (sent && typed.takesFirst === true && bound.conversation === null)));
   const sameConversation = () => fresh && continues();
   const holds = async (now: typeof terminal | null) => now?.foreground?.pid === pid && now.created_ms === terminal.created_ms
     && now.finished_ms == null && samePaneSession(pane, await paneGet(paneId).catch(() => null));
@@ -123,11 +127,15 @@ async function typedTerminalControl(pane: HerdrPane, typed: Typed): Promise<Mode
       return now;
     },
     // The agent takes only a typed command. Check the choice inside that command's own write gate.
-    type: (text, change) => typeTerminalCommand(paneId, typed.agent, text, async (now) => {
-      if (!await holds(now)) return false;
-      const state = await control.read();
-      return state !== null && sameConversation() && offersChange(state, change);
-    }),
+    type: async (text, change) => {
+      const refused = await typeTerminalCommand(paneId, typed.agent, text, async (now) => {
+        if (!await holds(now)) return false;
+        const state = await control.read();
+        return state !== null && sameConversation() && offersChange(state, change);
+      });
+      sent ||= refused === null;
+      return refused;
+    },
   });
   return {
     read: async () => {

@@ -678,6 +678,22 @@ describe("Antigravity's model switch: its own /model and /effort, typed for the 
     expect(sent).toEqual([]);
   });
 
+  it("types nothing where a new process came to show a first conversation of someone else's while the pick waited for a typing lease", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "agy" } });
+    const { agy, sent } = agyTerminal();
+    agy.session = null;
+    const binding = (await json(await route(paneId))).body["binding"];
+    const lease = leaseHeld(paneId);
+    const changing = route(paneId, { binding, model: "gemini-4-carbon" });
+    await lease.revoked;
+    // the lease's holder sent the process its first prompt: that conversation is not one this pick's own command opened
+    agy.session = "theirs";
+    lease.ack();
+    expect((await changing)!.status).toBe(409);
+    expect(sent).toEqual([]);
+  });
+
   it("lets a process that showed no conversation take up the one its first command opens, and refuses the list from before it", async () => {
     const paneId = freshPane();
     panes({ [paneId]: { agent: "agy" } });
