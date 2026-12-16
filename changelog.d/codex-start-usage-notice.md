@@ -6,4 +6,4 @@
   rule); any other warning still does. The same notices are now recognized above a finished answer in every form Codex
   draws them.
 - A Codex screen that shows a /status card alone, its conversation scrolled away above it, is no longer taken for a new
-  session's start screen and given an empty chat.
+  session's start screen and given an empty chat. (by @Yoonwoo-Ha)
