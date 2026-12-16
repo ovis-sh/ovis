@@ -110,10 +110,10 @@ async function runCmd(argv: string[], cwd: string, deadlineMs: number): Promise<
 export function normalizeRemoteKey(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
-  let m = /^git@([A-Za-z0-9.-]+):([^/\s]+(?:\/[^/\s]+)*?)(?:\.git)?\/?$/i.exec(trimmed);
-  if (m) return `${m[1]!.toLowerCase()}/${m[2]!.toLowerCase()}`;
-  m = /^ssh:\/\/(?:[^@\s/]+@)?([A-Za-z0-9.-]+)(?::\d+)?\/([^/\s]+(?:\/[^/\s]+)*?)(?:\.git)?\/?$/i.exec(trimmed);
-  if (m) return `${m[1]!.toLowerCase()}/${m[2]!.toLowerCase()}`;
+  let m = /^git@([A-Za-z0-9.-]+):([^/\s]+(?:\/[^/\s]+)*)\/?$/i.exec(trimmed);
+  if (m) return `${m[1]!.toLowerCase()}/${m[2]!.replace(/\/+$/, "").replace(/\.git$/i, "").toLowerCase()}`;
+  m = /^ssh:\/\/(?:[^@\s/]+@)?([A-Za-z0-9.-]+)(?::\d+)?\/([^/\s]+(?:\/[^/\s]+)*)\/?$/i.exec(trimmed);
+  if (m) return `${m[1]!.toLowerCase()}/${m[2]!.replace(/\/+$/, "").replace(/\.git$/i, "").toLowerCase()}`;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
@@ -190,10 +190,10 @@ export function parseGitTarget(raw: string): ParsedGitTarget | null {
   }
 
   // SSH git@host:owner/repo(.git)
-  m = /^git@([A-Za-z0-9.-]+):([^/\s]+(?:\/[^/\s]+)+?)(?:\.git)?\/?$/i.exec(text);
+  m = /^git@([A-Za-z0-9.-]+):([^/\s]+(?:\/[^/\s]+)+)\/?$/i.exec(text);
   if (m) {
     const hostRaw = m[1]!.toLowerCase();
-    const repo = m[2]!;
+    const repo = m[2]!.replace(/\/+$/, "").replace(/\.git$/i, "");
     const repoName = repo.split("/").pop() ?? repo;
     const host: GitTargetHost = hostRaw === "github.com" ? "github" : hostRaw === "gitlab.com" ? "gitlab" : "generic";
     return {

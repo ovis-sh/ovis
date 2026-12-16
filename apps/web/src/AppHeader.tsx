@@ -416,8 +416,8 @@ export function AppHeader({
             Agent Link
           </button>
         )}
-        {onOpenPullRequests && (
-          <button type="button" className="header-text-button is-icon" aria-label={t("Pull requests")} title={t("Pull requests")} onClick={onOpenPullRequests}>
+        {onOpenPullRequests && wideScreen && (
+          <button type="button" className={`${HEADER_TEXT_BTN_CLS} is-icon w-[var(--bar-control-h)] p-0 justify-center`} aria-label={t("Pull requests")} title={t("Pull requests")} onClick={onOpenPullRequests}>
             <GitPullRequest aria-hidden="true" />
           </button>
         )}

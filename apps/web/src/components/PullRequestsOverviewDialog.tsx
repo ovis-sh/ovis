@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, GitPullRequest, RefreshCw, X } from "lucide-react";
+import { ExternalLink as ExternalLinkIcon, GitPullRequest, RefreshCw, X } from "lucide-react";
 
 import type { PullRequestOverviewItem, PullRequestsOverviewResponse } from "../../../../packages/protocol/pull-request.ts";
+import { ExternalLink } from "../lib/externalLink.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useT } from "../lib/i18n.ts";
 import { userErrorMessage, type UserError } from "../lib/userError.ts";
@@ -68,7 +69,7 @@ export function PullRequestsOverviewDialog({
 
   if (!open) {
     return (
-      <UiDialog open={false} onClose={onClose} manageBack={false}>
+      <UiDialog open={false} onClose={onClose}>
         {null}
       </UiDialog>
     );
@@ -195,16 +196,15 @@ export function PullRequestsOverviewDialog({
                     </span>
                   </div>
                 </button>
-                <a
+                <ExternalLink
                   href={item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  kind="link"
                   className="icon-button flex-none"
                   aria-label={t("Open PR #{number} in browser", { number: item.number })}
                   title={t("Open in browser")}
                 >
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
+                  <ExternalLinkIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                </ExternalLink>
               </div>
             ))}
           </section>
