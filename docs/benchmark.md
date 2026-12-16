@@ -58,7 +58,8 @@ another.
 The catalog the host builds for an empty home and folder is read with no agent running. A command typed without an
 argument has a known ending when it goes as data on the agent's own channel, when its effect is one the host reads
 back, when it opens a dialog the catalog names, or when Chat opens a dialog of its own in place of sending it (Earlier
-sessions for `/resume`). This scores what the catalog declares. It does not run the commands.
+sessions for `/resume`; the pane's model switch for a command whose row names it as its picker, where the harness has
+that switch). This scores what the catalog declares. It does not run the commands.
 
 ### Speed
 

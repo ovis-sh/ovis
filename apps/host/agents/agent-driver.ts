@@ -160,7 +160,13 @@ const drivers = {
   devin: { models: cliProbe("devin"), prompt: ownDialogs("devin"), page: pageReaders.devin, resume: sessionResume("devin") },
   hermes: { prompt: dialogs("hermes", { approval: recordedApproval("hermes") }), page: pageReaders.hermes, resume: sessionResume("hermes") },
   grok: { models: cliProbe("grok"), stream: streamReaders.grok, resume: sessionResume("grok") },
-  agy: { models: cliProbe("agy"), prompt: ownDialogs("agy", recordedApproval("agy")), stream: streamReaders.agy, resume: sessionResume("agy") },
+  agy: {
+    models: cliProbe("agy"), prompt: ownDialogs("agy", recordedApproval("agy")), stream: streamReaders.agy, resume: sessionResume("agy"),
+    model: (_pane, host) => host.agy(),
+    terminalModelReason: (canType) => canType
+      ? "Ovis could not read Antigravity's models or its status row: pick one in its terminal with /model"
+      : "Ovis types /model for Antigravity only on herdr-core: pick one in its terminal",
+  },
   letta: { models: cliProbe("letta"), prompt: ownDialogs("letta"), stream: streamReaders.letta },
   kiro: { prompt: ownDialogs("kiro", recordedApproval("kiro")), page: pageReaders.kiro },
   "prime-agent": { models: cliProbe("prime-agent"), stream: streamReaders.pi },

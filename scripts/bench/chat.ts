@@ -17,7 +17,8 @@ import { single, type Summary } from "./stats.ts";
  * - `data`: sent on the agent's own channel, whose answer is the result;
  * - `effect`: needs nothing more from the user, and the host reads its effect back;
  * - `dialog`: opens a dialog the catalog names, which Chat shows as a card, or one Chat opens itself in place of
- *   sending (Earlier sessions for a bare `/resume`, which the host withholds from the pane for that reason);
+ *   sending (Earlier sessions for a bare `/resume`, which the host withholds from the pane for that reason; the
+ *   pane's model switch for a command whose row names it as its picker, where the harness's driver has that switch);
  * - `terminal`: Chat refuses it, because it opens the agent's own picker;
  * - `unknown`: typed into the terminal with no known ending.
  */
@@ -28,6 +29,7 @@ export function endingOf(agent: Harness, command: SlashCommand, catalog: SlashCo
   const text = `/${command.name}`;
   const send = commandSendFrom(pane, agent, catalog, text);
   if (send?.withheld === true) return "dialog";
+  if (command.picker !== undefined && agentDriver(agent).model !== undefined) return "dialog";
   if (send?.terminalRequired === true) return "terminal";
   if (agentDriver(agent).commands?.route(command.name, text) != null) return "data";
   const bare = command.forms?.find((form) => form.match === "bare");

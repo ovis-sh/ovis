@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
+import type { HerdrPane, SlashCommand } from "../../packages/protocol/protocol.ts";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { definitionOf, DIMENSIONS, METRICS, metricIds, meetsTarget, type Dimension, type DimensionRecord, type Pair } from "./definition.ts";
 import recorded from "./baseline.json";
+import { endingOf } from "./chat.ts";
 import { parseDimension, printDimension, sameFolder } from "./dimension.ts";
 import { loadRecord, overLoaded, runningTasks, steadyPair } from "./machine.ts";
 import { baselineOf, pairedNoise, stable, summaryMarkdown, type BenchResult } from "./report.ts";
@@ -22,6 +24,16 @@ function result(dimensions: Partial<Record<Dimension, DimensionRecord>>, highest
     dimensions: { ...skipped(), ...dimensions },
   };
 }
+
+describe("chat completeness", () => {
+  it("counts a command whose argument Chat picks in the pane's model switch as ending in Chat, sent bare", () => {
+    const pane = { pane_id: "bench", terminal_id: "bench", agent: "agy" } as HerdrPane;
+    const row = (picker?: SlashCommand["picker"]): SlashCommand => ({
+      name: "model", description: "", source: "builtin", forms: [{ match: "other", interaction: "unknown" }], ...(picker && { picker }),
+    });
+    expect([endingOf("agy", row(), [row()], pane), endingOf("agy", row("model"), [row("model")], pane)]).toEqual(["terminal", "dialog"]);
+  });
+});
 
 describe("the definition", () => {
   it("gives every metric a unit, a direction, a target, a procedure and a reason", () => {
