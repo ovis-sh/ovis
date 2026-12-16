@@ -790,6 +790,39 @@ it.each([
   }
 });
 
+it.each([
+  ["remote launcher, unreadable native arguments", ["--remote", "ws://host"], null],
+  ["remote launcher, local child", ["--remote=ws://host"], "codex.exe"],
+  ["batch launcher", ["--model", "o3", "exec"], "codex.exe"],
+  ["unreadable native arguments", [], null],
+  ["remote child", [], "codex.exe --remote ws://host"],
+  ["batch child", [], "codex.exe --model o3 exec resume " + thread],
+] as const)("rejects a Windows npm launch for local Chat and actions: %s", async (_name, args, commandLine) => {
+  const pane = labelledSnapshot().panes[0]!;
+  const dated = join(home, "sessions", "2026", "12", "02");
+  mkdirSync(dated, { recursive: true });
+  writeFileSync(join(dated, `rollout-2026-12-02T22-32-49-${thread}.jsonl`), fs.readFileSync(path));
+  const launcher = { pid: 1003, name: "node.exe", argv: ["node.exe", "codex.js", ...args] };
+  const rows = [
+    { pid: launcher.pid, parent: 1001, path: "node.exe", commandLine: launcher.argv.join(" "), started: 120 },
+    { pid: 1004, parent: launcher.pid, path: "codex.exe", commandLine, started: 130 },
+  ];
+  using _agent = spyOn(herdr, "agentGet").mockResolvedValue(pane);
+  using _info = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: root, foreground_processes: [launcher] });
+  using _table = spyOn(windows, "tryWindowsProcessTable").mockResolvedValue(rows);
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
+  using _users = spyOn(restartManager, "windowsFileUsers").mockReturnValue([{ pid: 1004, started: 11_644_473_600_130n * 10_000n }]);
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "win32" });
+  windows.forgetWindowsProcessTable();
+  try {
+    expect({ display: await codexDisplayProcess(pane, home), target: await resolveHow() }).toEqual({ display: null, target: null });
+  } finally {
+    windows.forgetWindowsProcessTable();
+    Object.defineProperty(process, "platform", { value: platform });
+  }
+});
+
 it.each(["display", "history"])("withholds a Windows %s page when the writer PID changes owners across a table refresh", async (mode) => {
   const snapshot = labelledSnapshot();
   const pane = snapshot.panes[0]!;

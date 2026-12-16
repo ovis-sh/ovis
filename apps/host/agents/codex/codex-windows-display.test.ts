@@ -54,6 +54,23 @@ it("lists a store's thread locks unverified for a display lookup only, and prove
   expect(await windowsThreadHolder(home, id, table)).toBeNull();
 });
 
+it.each([
+  ["codex.exe --model o3 exec resume " + id, true],
+  ["codex.exe --model=o3 e resume " + id, true],
+  ["codex.exe --model o3 app-server --listen unix://", false],
+  ["codex.exe -C exec resume " + id + " exec", false],
+  ["codex.exe -- exec", false],
+] as const)("recognizes the Windows writer command after global options in %s", async (commandLine, exec) => {
+  holders!.set(`thread-writer-locks/${id}.lock`, [7]);
+  expect(await windowsThreadHolder(home, id, async () => [row(7, commandLine)])).toMatchObject({ pid: 7, exec });
+});
+
+it.each([null, "", "codex.exe --remote=ws://host", "codex.exe --unknown exec"])("rejects a Windows writer without a verified local command: %s", async commandLine => {
+  holders!.set(`thread-writer-locks/${id}.lock`, [7]);
+  const writer = { ...row(7, "codex.exe"), commandLine };
+  expect(await windowsThreadHolder(home, id, async () => [writer])).toBeNull();
+});
+
 it("rejects a writer whose cached Codex PID belongs to another process or has no start time", async () => {
   holders!.set(`thread-writer-locks/${id}.lock`, [7]);
   const writer = row(7, "C:\\codex.exe app-server --listen unix://");
