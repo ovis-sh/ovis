@@ -17,7 +17,8 @@ export const roster = (panes: HerdrPane[], herdr_lifetime: string | undefined = 
 
 /**
  * The PC `desk`, connected, with the pane `w1:p1` in the tab `w1:t1`. The nth forward it opens listens on local port
- * 30000 + n; `opened` and `closed` name the remote ports in order, `listening` the local ports still open.
+ * 30000 + n; `opened` and `closed` name the remote ports in order, `listening` the local ports still open. The next
+ * forward asked for after `holdNext(until)` stays in the opening, asked for and not yet listening, until `until` resolves.
  */
 export function sshPc(dir: string) {
   const manager = new MachineManager(dir, {} as PushService, {} as CompletionTracker, async () => { throw new Error("local fixture offline"); });
@@ -32,7 +33,11 @@ export function sshPc(dir: string) {
   const listening = new Set<number>();
   const opened: number[] = [];
   const closed: number[] = [];
+  let held: Promise<void> | undefined;
   const forward = spyOn(ssh, "forward").mockImplementation(async (remote) => {
+    const until = held;
+    held = undefined;
+    await until;
     const local = 30_000 + opened.push(remote);
     listening.add(local);
     return { port: local, listening: () => listening.has(local), close: async () => { if (listening.delete(local)) closed.push(remote); } };
@@ -42,5 +47,9 @@ export function sshPc(dir: string) {
     forward: (id, remotePort, bind, signal) => manager.forwardWebPort(id, remotePort, bind, 7317, signal, "panel"),
     release: (id, remotePort, bind) => manager.releaseWebPort(id, remotePort, bind),
   });
-  return { panels, manager, listening, opened, closed, async [Symbol.asyncDispose]() { await manager.stop(); forward.mockRestore(); } };
+  return {
+    panels, manager, listening, opened, closed,
+    holdNext(until: Promise<void>): void { held = until; },
+    async [Symbol.asyncDispose]() { await manager.stop(); forward.mockRestore(); },
+  };
 }

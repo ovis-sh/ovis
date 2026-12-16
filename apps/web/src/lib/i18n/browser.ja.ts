@@ -14,7 +14,7 @@ export const BROWSER_JA: Record<string, string> = {
   "None: this window alone shows it": "なし。このウィンドウだけに表示されます",
   "Closing it": "閉じると",
   "Closes the page in this window. What serves the page keeps running.": "このウィンドウでページを閉じます。ページを提供しているサーバーは動き続けます。",
-  "Ends the page for that tab and closes the SSH port Ovis opened for it. What serves the page keeps running.": "そのタブのページを終了し、Ovis がこのページのために開いた SSH ポートを閉じます。ページを提供しているサーバーは動き続けます。",
+  "Ends the page for that tab, and closes the SSH port Ovis opened for it once nothing else shows that port. What serves the page keeps running.": "そのタブのページを終了し、そのポートを使うページがほかになければ、Ovis がこのページのために開いた SSH ポートを閉じます。ページを提供しているサーバーは動き続けます。",
   "Ends the page for that tab. What serves the page keeps running.": "そのタブのページを終了します。ページを提供しているサーバーは動き続けます。",
   "Opening {address} on {pc}…": "{pc} の {address} を開いています…",
   "This page was closed.": "このページは閉じられました。",

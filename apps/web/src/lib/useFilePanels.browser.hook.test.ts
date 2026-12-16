@@ -8,15 +8,12 @@ import { useFilePanels } from "./useFilePanels.ts";
 import { pcPage } from "./webPanel.ts";
 
 let page: Page;
-let savedHTMLElement: PropertyDescriptor | undefined;
 let panels: ReturnType<typeof useFilePanels>;
 let closes: ReturnType<typeof spyOn<typeof host.browser, "close">>;
 let lists: ReturnType<typeof spyOn<typeof host.browser, "list">>;
 
 beforeEach(async () => {
   page = openPage("http://127.0.0.1:7317/");
-  savedHTMLElement = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
-  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: page.window.HTMLElement });
   const entries: (object | null)[] = [{ "ovis:nav": true }];
   let index = 0;
   Object.defineProperties(page.window.history, Object.getOwnPropertyDescriptors({
@@ -40,8 +37,6 @@ afterEach(async () => {
   closes.mockRestore();
   lists.mockRestore();
   await page.close();
-  if (savedHTMLElement) Object.defineProperty(globalThis, "HTMLElement", savedHTMLElement);
-  else Reflect.deleteProperty(globalThis, "HTMLElement");
 });
 
 async function mount(selectedMachineId: string, selectedPaneId: string | null = "p1"): Promise<void> {

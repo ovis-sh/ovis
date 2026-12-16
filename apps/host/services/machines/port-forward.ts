@@ -26,8 +26,11 @@ export type ForwardHolder = "request" | "panel";
 
 interface WebForward { port: number; ssh: SshForward; retiring?: true; holders: Set<ForwardHolder> }
 
-/** One opening shared by every request for the same bind and port: cancelled only once all of them left. */
-interface PendingWebForward { opening: Promise<number>; waiters: number; abort: AbortController; holders: Set<ForwardHolder> }
+/**
+ * One opening shared by every caller for the same bind and port: cancelled only once all of them left. `holders` is who
+ * still waits for it, by kind, and becomes the forward's own: a caller that left holds nothing of what it opens.
+ */
+interface PendingWebForward { opening: Promise<number>; waiters: Record<ForwardHolder, number>; abort: AbortController; holders: Set<ForwardHolder> }
 
 export interface WebForwards {
   open: Map<string, WebForward>;
@@ -55,20 +58,26 @@ async function retire(forwards: WebForwards, key: string, forward: WebForward): 
 /**
  * Ends the forward to `remotePort` once no panel shows that port any more (a browser panel's last owner let go,
  * apps/host/services/browser/browser-panels.ts): its listener and the master's forward. It is not handed out again
- * from this call on, and ends in its turn behind what this connection is opening: a request for the same port after
- * it opens a new one. False where none was open, and for a forward a request asked for too: that one is no panel's
- * to end, and lasts from here on as a request's does.
+ * from this call on, and ends in its turn behind what this connection is opening, the forward to this very port
+ * included: one still being opened has opened and ended when this resolves. False where there was none to end, and
+ * for a forward a request asked for too, or a panel asked for again meanwhile: that one stays.
  */
 export function closeWebForward(runtime: Pick<ForwardedPc, "webForwards"> | undefined, remotePort: number, bind: string): Promise<boolean> {
   const forwards = runtime?.webForwards;
   const key = `${bind}:${remotePort}`;
   const open = forwards?.open.get(key);
-  if (!forwards || !open) return Promise.resolve(false);
-  open.holders.delete("panel");
-  if (open.holders.has("request")) return Promise.resolve(false);
-  open.retiring = true;
+  const pending = forwards?.pending.get(key);
+  if (!forwards || (!open && !pending)) return Promise.resolve(false);
+  open?.holders.delete("panel");
+  pending?.holders.delete("panel");
+  if (open && !pending) {
+    if (open.holders.size > 0) return Promise.resolve(false);
+    open.retiring = true;
+  }
   const closing = forwards.tail.then(async () => {
-    if (forwards.open.get(key) === open) await retire(forwards, key, open);
+    const left = forwards.open.get(key);
+    if (!left || left.holders.size > 0) return false;
+    await retire(forwards, key, left);
     return true;
   });
   forwards.tail = closing.catch(() => undefined);
@@ -88,11 +97,13 @@ export async function openWebForward(runtime: ForwardedPc | undefined, id: strin
   const key = `${bind}:${remotePort}`;
   // Each request waits on its own signal; an aborted one alone is told so.
   const wait = async (entry: PendingWebForward): Promise<number> => {
-    entry.waiters++;
+    entry.waiters[holder]++;
+    entry.holders.add(holder);
     const left = Promise.withResolvers<never>();
     left.promise.catch(() => undefined);
     const leave = () => {
-      if (--entry.waiters === 0) entry.abort.abort();
+      if (--entry.waiters[holder] === 0) entry.holders.delete(holder);
+      if (entry.waiters.request + entry.waiters.panel === 0) entry.abort.abort();
       left.reject(cancelled());
     };
     signal.addEventListener("abort", leave, { once: true });
@@ -100,26 +111,20 @@ export async function openWebForward(runtime: ForwardedPc | undefined, id: strin
     finally { signal.removeEventListener("abort", leave); }
   };
   const pending = forwards.pending.get(key);
-  if (pending) {
-    // for the forward that opening opens, which starts with everyone it is for; and for one it found open instead
-    pending.holders.add(holder);
-    const port = await wait(pending);
-    forwards.open.get(key)?.holders.add(holder);
-    return port;
-  }
-  const holders = new Set<ForwardHolder>([holder]);
+  if (pending) return wait(pending);
   const reuse = () => {
     const existing = forwards.open.get(key);
     if (!existing || existing.retiring) return undefined;
-    if (existing.ssh.listening()) {
-      for (const each of holders) existing.holders.add(each);
-      return existing.port;
-    }
+    if (existing.ssh.listening()) return existing;
     // one that stopped still holds the master's forward until a retirement ends it, and counts against the cap until then
     existing.retiring = true;
   };
   const existing = reuse();
-  if (existing !== undefined) return existing;
+  if (existing) {
+    existing.holders.add(holder);
+    return existing.port;
+  }
+  const holders = new Set<ForwardHolder>();
   if (forwards.pending.size >= WEB_FORWARDS_PER_MACHINE) throw new MachineForwardError("forward_busy", "Too many ports are being opened for this PC");
 
   const current = () => runtime.ssh === ssh && runtime.webForwards === forwards && runtime.machine.state === "connected" && ssh.connected();
@@ -132,7 +137,10 @@ export async function openWebForward(runtime: ForwardedPc | undefined, id: strin
     try {
       check();
       const cached = reuse();
-      if (cached !== undefined) return cached;
+      if (cached) {
+        for (const each of holders) cached.holders.add(each);
+        return cached.port;
+      }
       check();
       const same = forwards.open.get(key);
       if (same?.retiring) await retire(forwards, key, same);
@@ -164,7 +172,7 @@ export async function openWebForward(runtime: ForwardedPc | undefined, id: strin
       throw new MachineForwardError("forward_failed", "Ovis could not open this SSH port forward");
     }
   }).finally(() => forwards.pending.delete(key));
-  const entry: PendingWebForward = { opening, waiters: 0, abort: shared, holders };
+  const entry: PendingWebForward = { opening, waiters: { request: 0, panel: 0 }, abort: shared, holders };
   forwards.pending.set(key, entry);
   forwards.tail = opening.catch(() => undefined);
   return wait(entry);

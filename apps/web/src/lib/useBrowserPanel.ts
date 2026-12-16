@@ -72,6 +72,12 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
   const address = page === null ? null : pc?.address ?? ownAddress(page);
   const frontTab = pane?.tab_id ?? null;
   const frontPane = pane?.pane_id ?? null;
+  // the pane in front when the page came to be shown: the one it was opened from, whose tab it is kept for, whichever
+  // tab is in front by the time the server is told
+  const opener = useRef<{ page: string; machineId: string; paneId: string } | null>(null);
+  if (opener.current !== null && opener.current.page !== page) opener.current = null;
+  if (page !== null && opener.current === null && frontPane !== null) opener.current = { page, machineId, paneId: frontPane };
+  const openedFrom = opener.current;
   const held = panels.shownAs(page);
   const heldPanel = held?.panelId ?? null;
 
@@ -129,18 +135,19 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
       panels.show({ page: key, machineId: panel.machine_id, panelId: panel.id, tabId: frontTab });
       return;
     }
-    if (showing !== null || address === null || frontPane === null || machineId !== servedBy || panels.offered() === false) return;
+    if (showing !== null || address === null || openedFrom === null || openedFrom.machineId !== servedBy || panels.offered() === false) return;
     // this PC's page is framed as it stands: the server hears of it after the page is there, not before
     if (servedBy === LOCAL_MACHINE && !drawn) return;
-    panels.keep(page, servedBy, frontPane, address, () => shownPage.current === page).catch((error: unknown) => {
+    panels.keep(page, servedBy, openedFrom.paneId, address, () => shownPage.current === page).catch((error: unknown) => {
       // a page of this PC shows all the same, as this window's alone; another PC's has nowhere to be framed
       if (servedBy !== LOCAL_MACHINE && shownPage.current === page) setAnswer({ page, tries, failure: panelFailure(error) });
     });
-  }, [panels, page, address, servedBy, docked, hidden, drawn, watching, machineId, frontTab, frontPane, tries, version]);
+  }, [panels, page, address, servedBy, docked, hidden, drawn, watching, machineId, frontTab, openedFrom, tries, version]);
 
   const reachable = machines.find((machine) => machine.id === servedBy)?.state === "connected";
+  // asked again when its PC or this window's own connection comes back: what failed while either was away is tried anew
   useEffect(() => {
-    if (page === null || servedBy === LOCAL_MACHINE || heldPanel === null) return;
+    if (page === null || servedBy === LOCAL_MACHINE || heldPanel === null || !live) return;
     let asked = true;
     panels.display(heldPanel).then((url) => {
       if (!asked) return;
@@ -152,19 +159,19 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
       if (asked) setAnswer({ page, tries, failure: panelFailure(error) });
     });
     return () => { asked = false; };
-  }, [panels, page, servedBy, heldPanel, tries, reachable]);
+  }, [panels, page, servedBy, heldPanel, tries, reachable, live]);
 
   if (page === null || address === null) return null;
   const reload = (): void => setTries((count) => count + 1);
   if (pc === null) return { servedBy, address, held, remote: null, reload };
   const said = answer !== null && answer.page === page && answer.tries === tries ? answer : null;
-  // nothing the server could keep it for: this device only watches, the server keeps no panels, or the pane in front
-  // is another PC's
+  // nothing the server could keep it for: this device only watches, the server keeps no panels, or the pane it was
+  // opened from is another PC's
   const failure: PanelFailure | null = watching ? "read_only"
     : said !== null && "failure" in said ? said.failure
     : held !== null ? null
     : panels.offered() === false ? "unoffered"
-    : frontPane !== null && machineId !== servedBy ? "pane_not_found"
+    : openedFrom !== null && openedFrom.machineId !== servedBy ? "pane_not_found"
     : null;
   return { servedBy, address, held, remote: { frame: failure === null && said !== null && "frame" in said ? said.frame : null, failure }, reload };
 }

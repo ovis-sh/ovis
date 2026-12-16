@@ -14,7 +14,7 @@ export const BROWSER_KO: Record<string, string> = {
   "None: this window alone shows it": "없음. 이 창에서만 보입니다",
   "Closing it": "닫으면",
   "Closes the page in this window. What serves the page keeps running.": "이 창에서 페이지를 닫습니다. 페이지를 제공하는 서버는 계속 실행됩니다.",
-  "Ends the page for that tab and closes the SSH port Ovis opened for it. What serves the page keeps running.": "그 탭의 페이지를 끝내고, Ovis가 이 페이지를 위해 연 SSH 포트를 닫습니다. 페이지를 제공하는 서버는 계속 실행됩니다.",
+  "Ends the page for that tab, and closes the SSH port Ovis opened for it once nothing else shows that port. What serves the page keeps running.": "그 탭의 페이지를 끝내고, 그 포트를 쓰는 다른 페이지가 없으면 Ovis가 이 페이지를 위해 연 SSH 포트를 닫습니다. 페이지를 제공하는 서버는 계속 실행됩니다.",
   "Ends the page for that tab. What serves the page keeps running.": "그 탭의 페이지를 끝냅니다. 페이지를 제공하는 서버는 계속 실행됩니다.",
   "Opening {address} on {pc}…": "{pc}의 {address} 여는 중…",
   "This page was closed.": "이 페이지는 닫혔습니다.",

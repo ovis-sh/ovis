@@ -22,7 +22,7 @@ export interface PanelFacts {
 function closing(t: Translate, { forwarded, tab }: PanelFacts): string {
   if (tab === null) return t("Closes the page in this window. What serves the page keeps running.");
   return forwarded
-    ? t("Ends the page for that tab and closes the SSH port Ovis opened for it. What serves the page keeps running.")
+    ? t("Ends the page for that tab, and closes the SSH port Ovis opened for it once nothing else shows that port. What serves the page keeps running.")
     : t("Ends the page for that tab. What serves the page keeps running.");
 }
 

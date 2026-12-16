@@ -12,18 +12,27 @@ const noRoute = () => refusal("not_found", 404);
 
 function server() {
   const calls: string[] = [];
+  /** resolved by the next read of the list */
+  let listed = Promise.withResolvers<void>();
   const lists: PromiseWithResolvers<unknown>[] = [];
   const opens: PromiseWithResolvers<BrowserPanel>[] = [];
   const closes: PromiseWithResolvers<BrowserPanel | null>[] = [];
   const store = new BrowserPanelStore({
-    list: () => { calls.push("list"); const asked = Promise.withResolvers<unknown>(); lists.push(asked); return asked.promise as Promise<BrowserPanel[]>; },
+    list: () => {
+      calls.push("list");
+      const asked = Promise.withResolvers<unknown>();
+      lists.push(asked);
+      listed.resolve();
+      listed = Promise.withResolvers<void>();
+      return asked.promise as Promise<BrowserPanel[]>;
+    },
     open: (request: OpenBrowserPanelRequest) => { calls.push(`open ${request.machine_id} ${request.pane_id} ${request.url}`); const asked = Promise.withResolvers<BrowserPanel>(); opens.push(asked); return asked.promise; },
     display: async (id: string) => { calls.push(`display ${id}`); return { url: "http://127.0.0.1:40001/" }; },
     close: (id: string, tabId?: string) => { calls.push(`close ${id} ${tabId}`); const asked = Promise.withResolvers<BrowserPanel | null>(); closes.push(asked); return asked.promise; },
   });
   let changes = 0;
   store.subscribe(() => { changes += 1; });
-  return { store, calls, lists, opens, closes, changes: () => changes };
+  return { store, calls, lists, opens, closes, changes: () => changes, nextList: () => listed.promise };
 }
 
 describe("the server's list", () => {
@@ -72,6 +81,23 @@ describe("the server's list", () => {
     await read;
     expect(calls.filter((call) => call === "list")).toHaveLength(2);
     expect(store.list().map(({ id }) => id)).toEqual(["p1", "p2"]);
+  });
+
+  it("reads only once a close it sent was answered: a list from before the close took effect would bring the panel back", async () => {
+    const { store, calls, lists, closes, nextList } = server();
+    let read = store.refresh();
+    lists[0]!.resolve([panel("p1", ["t1"])]);
+    await read;
+    store.letGo("p1", "t1");
+    const asked = nextList();
+    read = store.refresh();
+    expect(calls).toEqual(["list", "close p1 t1"]);
+    closes[0]!.resolve(null);
+    await asked;
+    lists[1]!.resolve([]);
+    await read;
+    expect(calls).toEqual(["list", "close p1 t1", "list"]);
+    expect(store.forTab("local", "t1")).toBeUndefined();
   });
 
   it("finds a tab's panel on its own PC, the one opened last", async () => {

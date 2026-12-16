@@ -114,6 +114,13 @@ export class BrowserPanels {
   /** the file is one this release must not write: a newer Ovis's, or one it cannot read */
   private readOnly = false;
   private damaged = false;
+  /** the last save failed: what is kept differs from the file until a later one goes through */
+  private unsaved = false;
+  /**
+   * The PCs a list has shown since this server started. A list without one of them says it was removed; a PC none
+   * has shown yet is one this server has not found yet (herdr's own PCs are read after it starts), not a removed one.
+   */
+  private readonly listed = new Set<string>();
 
   constructor(private readonly options: BrowserPanelsOptions) {
     this.path = join(options.stateDir, BROWSER_PANELS_FILE);
@@ -152,7 +159,9 @@ export class BrowserPanels {
     try {
       writeStateDocument(this.path, JSON.stringify({ v: FILE_VERSION, panels: [...this.panels.values()] }), this.damaged);
       this.damaged = false;
+      this.unsaved = false;
     } catch (error) {
+      this.unsaved = true;
       console.warn(`Could not save ${this.path}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -226,11 +235,12 @@ export class BrowserPanels {
       panel = { id: this.newId(), machine_id: machineId, url, runs_in: "viewer", profile: VIEWER_PROFILE, owners: [], opened_at: this.now() };
       this.panels.set(panel.id, panel);
     }
+    this.listed.add(machineId);
     const held = panel.owners.find((kept) => kept.tab_id === owner.tab_id);
     if (held === undefined || !sameOwner(held, owner)) {
       panel.owners = [...panel.owners.filter((kept) => kept !== held), owner];
       this.save();
-    }
+    } else if (this.unsaved) this.save();
     if (ahead) {
       this.ahead.set(`${panel.id}\n${owner.tab_id}`, this.now());
       this.checkIn(ROSTER_LAG_MS);
@@ -261,7 +271,8 @@ export class BrowserPanels {
 
   /**
    * Lets go of the panel for `tabId`, or for every tab without one. Null once no tab holds it: the panel is gone, and
-   * the port forwarded for it has ended by the time this answers, unless another panel shows the same port.
+   * the port forwarded for it has ended by the time this answers, one still being opened included, unless another
+   * panel shows the same port or a request asked for it too.
    */
   async close(id: string, tabId?: string): Promise<BrowserPanel | null> {
     const panel = this.held(id);
@@ -318,10 +329,11 @@ export class BrowserPanels {
 
   /**
    * Each panel checked against its PC's roster: an owner whose tab is gone lets go, one whose pane moved follows it,
-   * and a panel no tab holds is gone, as is one whose PC was removed. A PC that is not connected, or has no roster
-   * yet, proves nothing and moves none.
+   * and a panel no tab holds is gone, as is one whose PC was removed. A PC that is not connected, has no roster yet,
+   * or was never listed since this server started proves nothing and moves none.
    */
   observe(machines: readonly Machine[]): void {
+    for (const machine of machines) this.listed.add(machine.id);
     if (this.panels.size === 0) return;
     const rosters = new Map(machines.map((machine) => [machine.id, machine]));
     const removed: KeptPanel[] = [];
@@ -329,7 +341,7 @@ export class BrowserPanels {
     for (const panel of [...this.panels.values()]) {
       const machine = rosters.get(panel.machine_id);
       const snapshot = machine?.state === "connected" ? machine.snapshot : null;
-      if (machine !== undefined && snapshot === null) continue;
+      if (machine === undefined ? !this.listed.has(panel.machine_id) : snapshot === null) continue;
       const owners: KeptOwner[] = [];
       for (const owner of snapshot ? panel.owners : []) {
         const now = this.ownerNow(panel, owner, snapshot!);

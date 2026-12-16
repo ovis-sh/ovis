@@ -134,6 +134,20 @@ it("draws a page of this PC first and tells the server once it has loaded; anoth
   expect(other.calls).toEqual(["list", "open desk t1:p1 http://localhost:5173/", "display panel-1"]);
 });
 
+it("keeps a page for the tab it was opened from, though another tab is in front by the time it has loaded", async () => {
+  const backend = server();
+  const mounted = await mount(backend, { page: "http://127.0.0.1:5173/", drawn: false });
+  await mounted.set({ pane: { pane_id: "t2:p2", tab_id: "t2" } });
+  expect(mounted.shown).toBe("http://127.0.0.1:5173/");
+  await mounted.set({ drawn: true });
+  expect(backend.calls).toEqual(["list", "open local t1:p1 http://localhost:5173/"]);
+  expect(backend.kept.map((panel) => panel.owners.map((owner) => owner.tab_id))).toEqual([["t1"]]);
+  // it is the first tab's, so it leaves the window with the second in front, and is back with the first
+  expect(mounted.shown).toBeNull();
+  await mounted.set({ pane: { pane_id: "t1:p1", tab_id: "t1" } });
+  expect(mounted.shown).toBe("http://127.0.0.1:5173/");
+});
+
 it("shows a window that opens anew the panel its tab already has, and asks for nothing more", async () => {
   const backend = server([own("kept", "t1")]);
   const mounted = await mount(backend);
@@ -294,6 +308,21 @@ it("asks where a page is framed again when its PC comes back", async () => {
   await mounted.set({ machines: pcs(["t1:p1"]) });
   expect(mounted.panel?.remote?.failure).toBeNull();
   expect(mounted.panel?.remote?.frame).toBe("http://127.0.0.1:40002/");
+});
+
+it("asks where a page is framed again when this window's own connection comes back", async () => {
+  const backend = server();
+  const mounted = await mount(backend, { page: pcPage("desk", "http://localhost:5173/"), machineId: "desk" });
+  backend.refuses.display = new TypeError("Failed to fetch");
+  await act(async () => { mounted.panel!.reload(); });
+  await mounted.settle();
+  expect(mounted.panel?.remote).toEqual({ frame: null, failure: "unanswered" });
+  await mounted.set({ live: false });
+  const asked = backend.calls.length;
+  backend.refuses.display = undefined;
+  await mounted.set({ live: true });
+  expect(backend.calls.slice(asked)).toEqual(["list", "display panel-1"]);
+  expect(mounted.panel?.remote).toEqual({ frame: "http://127.0.0.1:40002/", failure: null });
 });
 
 it("never frames a forwarded port from a window that is not on the server's own PC, whatever was answered", async () => {

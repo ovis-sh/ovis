@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MAX_PANELS_PER_PC } from "../../../../packages/protocol/browser-panel.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
@@ -266,6 +266,20 @@ describe("a panel and its tab", () => {
     expect(ended).toEqual(["desk:5173", "desk:3000"]);
   }));
 
+  it("stays while no list has shown its PC yet, as after a restart that finds that PC later, and goes once a list drops it", () => withTempDir("ovis-panels-", async (dir) => {
+    const kept = await registry(dir, withDesk()).panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:5173/" });
+    const machines = here();
+    const { panels } = registry(dir, machines);
+    panels.observe(machines);
+    expect(panels.list()).toEqual([kept]);
+    machines.push(withDesk()[1]!);
+    panels.observe(machines);
+    expect(panels.list()).toEqual([kept]);
+    machines.pop();
+    panels.observe(machines);
+    expect(panels.list()).toEqual([]);
+  }));
+
   it("is gone once herdr was replaced and gave its IDs out again", () => withTempDir("ovis-panels-", async (dir) => {
     const machines = here();
     const { panels } = registry(dir, machines);
@@ -337,6 +351,19 @@ describe("browser-panels.json", () => {
       expect(readFileSync(`${path}.bad`, "utf8")).toBe(damaged);
       expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ v: 1, panels: [{ url: "http://localhost:5173/" }] });
     }
+  }));
+
+  it("writes what a failed save left unwritten when the same page is opened again", () => withTempDir("ovis-panels-", async (dir) => {
+    silenced = spyOn(console, "warn").mockImplementation(() => {});
+    const path = join(dir, BROWSER_PANELS_FILE);
+    const { panels } = registry(dir, here());
+    // a folder where the file goes: nothing can be written over it
+    mkdirSync(path);
+    const panel = await panels.open({ machineId: "local", paneId: "w1:p1", url: "http://localhost:5173/" });
+    rmdirSync(path);
+    expect(existsSync(path)).toBe(false);
+    expect(await panels.open({ machineId: "local", paneId: "w1:p1", url: "http://localhost:5173/" })).toEqual(panel);
+    expect(registry(dir, here()).panels.list()).toEqual([panel]);
   }));
 
   it("never writes over a file a newer Ovis wrote", () => withTempDir("ovis-panels-", async (dir) => {
@@ -448,5 +475,37 @@ describe("an SSH PC's forward, through the machine manager", () => {
     expect(await f.panels.close(panel.id)).toBeNull();
     expect(f.closed).toEqual([5173, 9000, 5173]);
     expect(f.listening.has(shown)).toBe(false);
+  }));
+
+  it("has opened and ended a forward that was still being opened when its last owner closed, by the time the close answers", () => withTempDir("ovis-panels-", async (dir) => {
+    await using f = sshPc(dir);
+    const opening = Promise.withResolvers<void>();
+    f.holdNext(opening.promise);
+    const panel = await f.panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:5173/" });
+    const asked = f.panels.display(panel.id, HERE, never);
+    const answered: string[] = [];
+    const closing = f.panels.close(panel.id).then((left) => { answered.push(`${f.opened.length} opened, ${f.listening.size} listening`); return left; });
+    opening.resolve();
+    expect(await closing).toBeNull();
+    await refused(asked, "browser_panel_closed");
+    expect(answered).toEqual(["1 opened, 0 listening"]);
+    expect(f.closed).toEqual([5173]);
+  }));
+
+  it("counts a request that left before the port opened for nothing: the forward is the panel's own to end", () => withTempDir("ovis-panels-", async (dir) => {
+    await using f = sshPc(dir);
+    const opening = Promise.withResolvers<void>();
+    f.holdNext(opening.promise);
+    const panel = await f.panels.open({ machineId: "desk", paneId: "w1:p1", url: "http://localhost:5173/" });
+    const shown = f.panels.display(panel.id, HERE, never);
+    const leaving = new AbortController();
+    const asked = f.manager.forwardWebPort("desk", 5173, "127.0.0.1", 7317, leaving.signal);
+    leaving.abort();
+    await expect(asked).rejects.toMatchObject({ code: "forward_cancelled" });
+    opening.resolve();
+    expect(await shown).toEqual({ url: "http://127.0.0.1:30001/" });
+    expect(await f.panels.close(panel.id)).toBeNull();
+    expect(f.closed).toEqual([5173]);
+    expect(f.listening.size).toBe(0);
   }));
 });

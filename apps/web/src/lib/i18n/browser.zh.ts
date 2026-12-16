@@ -14,7 +14,7 @@ export const BROWSER_ZH: Record<string, string> = {
   "None: this window alone shows it": "无，仅在此窗口中显示",
   "Closing it": "关闭后",
   "Closes the page in this window. What serves the page keeps running.": "在此窗口中关闭页面。提供页面的服务器继续运行。",
-  "Ends the page for that tab and closes the SSH port Ovis opened for it. What serves the page keeps running.": "结束该标签页的页面，并关闭 Ovis 为它打开的 SSH 端口。提供页面的服务器继续运行。",
+  "Ends the page for that tab, and closes the SSH port Ovis opened for it once nothing else shows that port. What serves the page keeps running.": "结束该标签页的页面；如果没有其他页面使用该端口，还会关闭 Ovis 为它打开的 SSH 端口。提供页面的服务器继续运行。",
   "Ends the page for that tab. What serves the page keeps running.": "结束该标签页的页面。提供页面的服务器继续运行。",
   "Opening {address} on {pc}…": "正在打开 {pc} 上的 {address}…",
   "This page was closed.": "此页面已关闭。",

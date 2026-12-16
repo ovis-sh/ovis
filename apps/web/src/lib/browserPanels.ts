@@ -40,6 +40,8 @@ export class BrowserPanelStore {
   private edits = 0;
   private reading: Promise<void> | null = null;
   private readonly keeping = new Map<string, Promise<void>>();
+  /** the closes still on their way: a list the server reads before one of them takes effect still holds what was let go */
+  private readonly leaving = new Set<Promise<void>>();
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly requests: Requests = host.browser) {}
@@ -72,17 +74,21 @@ export class BrowserPanelStore {
     return found;
   }
 
-  /** Reads the server's list, one read at a time. A read that fails otherwise leaves what was read before. */
+  /**
+   * Reads the server's list, one read at a time, once every close this window sent has been answered: a list is taken
+   * only where nothing was let go while it was read. A read that fails otherwise leaves what was read before.
+   */
   refresh(): Promise<void> {
     this.reading ??= (async () => {
       for (;;) {
+        while (this.leaving.size > 0) await Promise.all(this.leaving);
         const edits = this.edits;
         let panels: unknown;
         try { panels = await this.requests.list(); } catch (error) {
           if (routeMissing(error)) { this.offer = false; this.panels = []; this.changed(); }
           return;
         }
-        if (edits !== this.edits) continue;
+        if (edits !== this.edits || this.leaving.size > 0) continue;
         this.offer = Array.isArray(panels);
         this.panels = Array.isArray(panels) ? panels as BrowserPanel[] : [];
         this.changed();
@@ -147,9 +153,11 @@ export class BrowserPanelStore {
       return owners.length === 0 ? [] : [{ ...panel, owners }];
     });
     this.changed();
-    void this.requests.close(panelId, tabId).then(() => undefined, (error: unknown) => {
-      if (panelFailure(error) !== "browser_panel_closed") void this.refresh();
+    const left: Promise<void> = this.requests.close(panelId, tabId).then(() => true, (error: unknown) => panelFailure(error) === "browser_panel_closed").then((gone) => {
+      this.leaving.delete(left);
+      if (!gone) void this.refresh();
     });
+    this.leaving.add(left);
   }
 
   /** The tab lets go of the panel `page` was shown as; nothing for a page the server never kept. */
