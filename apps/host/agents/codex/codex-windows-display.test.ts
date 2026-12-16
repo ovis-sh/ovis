@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
+import { statusConfigured } from "./codex-display-status.ts";
 import { heldThreadIds, windowsThreadHolder } from "./codex-held-threads.ts";
 import { windowsCodexHome } from "./codex-home.ts";
 
@@ -58,6 +59,11 @@ it.each([
   ["codex.exe --model o3 exec resume " + id, true],
   ["codex.exe --model=o3 e resume " + id, true],
   ["codex.exe --model o3 app-server --listen unix://", false],
+  ["codex.exe -mo3 resume " + id, false],
+  ["codex.exe -Coops -pwork -sread-only -aon-request -cfoo=123 resume " + id, false],
+  ["codex.exe -mo3 exec resume " + id, true],
+  ["codex.exe -ipicture.png e resume " + id, true],
+  ["codex.exe resume " + id + " -- --cloud", false],
   ["codex.exe -C exec resume " + id + " exec", false],
   ["codex.exe -- exec", false],
 ] as const)("recognizes the Windows writer command after global options in %s", async (commandLine, exec) => {
@@ -65,10 +71,22 @@ it.each([
   expect(await windowsThreadHolder(home, id, async () => [row(7, commandLine)])).toMatchObject({ pid: 7, exec });
 });
 
-it.each([null, "", "codex.exe --remote=ws://host", "codex.exe --unknown exec"])("rejects a Windows writer without a verified local command: %s", async commandLine => {
+it.each([
+  null, "", "codex.exe --remote=ws://host", "codex.exe --unknown exec",
+  "codex.exe -mo3 --remote ws://host", "codex.exe -xfoo resume",
+  "codex.exe resume --cloud " + id, "codex.exe fork --cloud " + id, "codex.exe agents --cloud",
+])("rejects a Windows writer without a verified local command: %s", async commandLine => {
   holders!.set(`thread-writer-locks/${id}.lock`, [7]);
   const writer = { ...row(7, "codex.exe"), commandLine };
   expect(await windowsThreadHolder(home, id, async () => [writer])).toBeNull();
+});
+
+it("honors attached -c status overrides when verifying a displayed thread ID", () => {
+  const status = { focus: "single", main: id } as const;
+  writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+  expect(statusConfigured(home, ['-ctui.status_line=["thread-name"]'], status)).toBe(false);
+  writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-name"]');
+  expect(statusConfigured(home, ['-ctui.status_line=["thread-id"]'], status)).toBe(true);
 });
 
 it("rejects a writer whose cached Codex PID belongs to another process or has no start time", async () => {
