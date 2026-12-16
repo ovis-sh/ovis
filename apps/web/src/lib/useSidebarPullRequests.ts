@@ -1,22 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { PullRequestOverviewItem, PullRequestsOverviewResponse } from "../../../../packages/protocol/pull-request.ts";
 import { useMachineApi } from "./machineContext.tsx";
 import { usePageVisible } from "./visibility.ts";
 
 const REFRESH_MS = 60_000;
 
-export interface SidebarPullRequestsState {
-  machineId: string;
-  data: PullRequestsOverviewResponse | null;
-  byWorkspaceId: ReadonlyMap<string, PullRequestOverviewItem>;
-  attentionCount: number;
-  refresh: () => void;
+export interface SidebarPullRequestsContextValue {
+  byMachine: ReadonlyMap<string, PullRequestsOverviewResponse>;
+  report: (machineId: string, data: PullRequestsOverviewResponse | null) => void;
   onOpenOverview: () => void;
 }
 
-export const SidebarPullRequestsContext = createContext<SidebarPullRequestsState | null>(null);
+export const SidebarPullRequestsContext = createContext<SidebarPullRequestsContextValue | null>(null);
 
-export function useSidebarPullRequestsContext(): SidebarPullRequestsState | null {
+export function useSidebarPullRequestsContext(): SidebarPullRequestsContextValue | null {
   return useContext(SidebarPullRequestsContext);
 }
 
@@ -24,66 +21,67 @@ export function isPrNeedingAttention(item: PullRequestOverviewItem): boolean {
   return item.checks_state === "fail" || item.review_decision === "CHANGES_REQUESTED";
 }
 
-export function useSidebarPullRequests(
+export function indexPrsByWorkspace(data: PullRequestsOverviewResponse | null): ReadonlyMap<string, PullRequestOverviewItem[]> {
+  const map = new Map<string, PullRequestOverviewItem[]>();
+  for (const item of data?.items ?? []) {
+    if (!item.workspace_id) continue;
+    const list = map.get(item.workspace_id);
+    if (list) list.push(item);
+    else map.set(item.workspace_id, [item]);
+  }
+  return map;
+}
+
+/**
+ * Loads open PRs for one machine via its MachineContext API.
+ * Keeps each response bound to its originating `machineId` and discards superseded in-flight polls.
+ */
+export function useMachinePullRequests(
   machineId: string,
   enabled: boolean,
   workspaceSignature: string,
-  onOpenOverview: () => void,
-): SidebarPullRequestsState {
+): PullRequestsOverviewResponse | null {
   const { fetchPullRequestsOverview } = useMachineApi();
   const visible = usePageVisible();
-  const [data, setData] = useState<PullRequestsOverviewResponse | null>(null);
-  const [nonce, setNonce] = useState(0);
-
-  const refresh = useCallback(() => {
-    setNonce((n) => n + 1);
-  }, []);
+  const [entry, setEntry] = useState<{ machineId: string; data: PullRequestsOverviewResponse } | null>(null);
+  const seqRef = useRef(0);
 
   useEffect(() => {
     if (!enabled) {
-      setData(null);
+      setEntry((current) => (current?.machineId === machineId ? null : current));
       return;
     }
     if (!visible) return;
+
     let active = true;
-    const controller = new AbortController();
-    const load = (force: boolean) => {
-      void fetchPullRequestsOverview(force, controller.signal)
+    let inFlight: AbortController | null = null;
+
+    const load = () => {
+      inFlight?.abort();
+      const controller = new AbortController();
+      inFlight = controller;
+      const reqSeq = ++seqRef.current;
+      void fetchPullRequestsOverview(false, controller.signal)
         .then((res) => {
-          if (active && !controller.signal.aborted) setData(res);
+          if (!active || controller.signal.aborted || reqSeq !== seqRef.current) return;
+          setEntry({ machineId, data: res });
         })
         .catch(() => {
           // Sidebar badge fetch is best-effort; full error details show in PullRequestsOverviewDialog.
         });
     };
-    load(nonce > 0);
+
+    load();
     const timer = window.setInterval(() => {
-      if (visible) load(false);
+      if (visible) load();
     }, REFRESH_MS);
+
     return () => {
       active = false;
       window.clearInterval(timer);
-      controller.abort();
+      inFlight?.abort();
     };
-  }, [enabled, visible, machineId, workspaceSignature, nonce, fetchPullRequestsOverview]);
+  }, [enabled, visible, machineId, workspaceSignature, fetchPullRequestsOverview]);
 
-  const byWorkspaceId = useMemo(() => {
-    const map = new Map<string, PullRequestOverviewItem>();
-    for (const item of data?.items ?? []) {
-      if (item.workspace_id && !map.has(item.workspace_id)) {
-        map.set(item.workspace_id, item);
-      }
-    }
-    return map;
-  }, [data]);
-
-  const attentionCount = useMemo(
-    () => (data?.items ?? []).filter((item) => isPrNeedingAttention(item)).length,
-    [data],
-  );
-
-  return useMemo(
-    () => ({ machineId, data, byWorkspaceId, attentionCount, refresh, onOpenOverview }),
-    [machineId, data, byWorkspaceId, attentionCount, refresh, onOpenOverview],
-  );
+  return useMemo(() => (entry && entry.machineId === machineId ? entry.data : null), [entry, machineId]);
 }

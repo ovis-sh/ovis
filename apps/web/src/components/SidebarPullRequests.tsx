@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { PullRequestOverviewItem } from "../../../../packages/protocol/pull-request.ts";
+import type { PullRequestOverviewItem, PullRequestsOverviewResponse } from "../../../../packages/protocol/pull-request.ts";
 import { useT } from "../lib/i18n.ts";
-import { isPrNeedingAttention, type SidebarPullRequestsState } from "../lib/useSidebarPullRequests.ts";
+import { isPrNeedingAttention } from "../lib/useSidebarPullRequests.ts";
 import { cn } from "./ui/cn.ts";
 
 const FOLD_KEY = "ovis:sidebar-prs-folded";
@@ -25,26 +25,32 @@ function dotTone(item: PullRequestOverviewItem): string {
 }
 
 export interface SidebarPullRequestsProps {
-  state: SidebarPullRequestsState;
+  data: PullRequestsOverviewResponse | null;
   machineId: string;
+  onOpenOverview: () => void;
   onSelectPane: (machineId: string, paneId: string) => void;
   onOpenGitUrl: (url: string) => void;
   closeDrawer?: (() => void) | undefined;
 }
 
 export function SidebarPullRequests({
-  state,
+  data,
   machineId,
+  onOpenOverview,
   onSelectPane,
   onOpenGitUrl,
   closeDrawer,
 }: SidebarPullRequestsProps) {
   const t = useT();
   const [folded, setFolded] = useState(readFolded);
-  const { data, attentionCount, onOpenOverview } = state;
+
+  const items = data?.items ?? [];
+  const attentionCount = useMemo(
+    () => items.filter((item) => isPrNeedingAttention(item)).length,
+    [items],
+  );
 
   if (!data || (data.repos_checked === 0 && !data.cli_warning)) return null;
-  const items = data.items;
   if (items.length === 0 && !data.cli_warning) return null;
 
   const toggle = () => {
@@ -67,7 +73,7 @@ export function SidebarPullRequests({
     .slice(0, MAX_INLINE_ITEMS);
 
   return (
-    <section className="sidebar-prs flex-none border-t [border-top-width:var(--hairline)] border-[var(--divider)] px-[var(--side-gutter)] py-[var(--space-1)]" aria-label={t("Pull requests")}>
+    <section className="sidebar-prs -mx-[var(--side-gutter)] mb-[var(--space-1)] flex-none border-b [border-bottom-width:var(--hairline)] border-[var(--divider)] px-[var(--side-gutter)] pb-[var(--space-1)]" aria-label={t("Pull requests")}>
       <div className="flex items-center justify-between gap-1 min-h-[var(--side-row)]">
         <button
           type="button"

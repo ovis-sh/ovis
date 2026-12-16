@@ -58,9 +58,10 @@ import { ProgressLine } from "./ProgressBar.tsx";
 import { machineOnline, machineSessionEnded, pcSession } from "../lib/relay/pcSession.ts";
 import { asksWhatToConnect, machineStatusDot } from "./machineStatusDot.ts";
 import { carrierLostWords, outOfReachReason, pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
+import type { PullRequestsOverviewResponse } from "../../../../packages/protocol/pull-request.ts";
 import { pcWay } from "../lib/pcWay.ts";
 import { useUnreached } from "../lib/headerConnection.ts";
-import { SidebarPullRequestsContext, useSidebarPullRequests } from "../lib/useSidebarPullRequests.ts";
+import { SidebarPullRequestsContext } from "../lib/useSidebarPullRequests.ts";
 import { SidebarPullRequests } from "./SidebarPullRequests.tsx";
 
 export const DRAWER_QUERY = "(max-width: 768px)";
@@ -402,30 +403,35 @@ export function MachineSidebar(props: Props) {
     </button>,
   ];
   const listChoices = [["all", t("All")], ["workspaces", t("Workspaces|sidebar lists")], ["agents", t("Agents")]] as const;
-  const selectedMachine = props.machines.find((machine) => machine.id === props.selectedMachineId);
-  const workspacePrSignature = selectedMachine?.snapshot?.workspaces
-    .map((workspace) => `${workspace.workspace_id}:${workspace.worktree?.checkout_path ?? ""}`)
-    .join("|") ?? "";
+  const [prsByMachine, setPrsByMachine] = useState<ReadonlyMap<string, PullRequestsOverviewResponse>>(() => new Map());
+  const reportPullRequests = useCallback((machineId: string, data: PullRequestsOverviewResponse | null) => {
+    setPrsByMachine((current) => {
+      const prev = current.get(machineId) ?? null;
+      if (prev === data) return current;
+      const next = new Map(current);
+      if (data === null) next.delete(machineId);
+      else next.set(machineId, data);
+      return next;
+    });
+  }, []);
   const openPullRequests = useCallback(() => { props.onOpenPullRequests?.(); }, [props.onOpenPullRequests]);
-  const pullRequests = useSidebarPullRequests(
-    props.selectedMachineId,
-    selectedMachine?.state === "connected" && Boolean(props.onOpenPullRequests),
-    workspacePrSignature,
-    openPullRequests,
+  const pullRequestsContext = useMemo(
+    () => (props.onOpenPullRequests ? { byMachine: prsByMachine, report: reportPullRequests, onOpenOverview: openPullRequests } : null),
+    [props.onOpenPullRequests, prsByMachine, reportPullRequests, openPullRequests],
   );
-  const showSidebarPrs = !agentsOnly && Boolean(props.onOpenGitUrl);
-  const prsAboveAgents = showSidebarPrs && !hideAgentsList && !settings.agentGroups && !workspacesOnly;
-  const sidebarPrsNode = showSidebarPrs && props.onOpenGitUrl ? (
+  const selectedMachinePrs = prsByMachine.get(props.selectedMachineId) ?? null;
+  const sidebarPrsNode = !agentsOnly && props.onOpenGitUrl && props.onOpenPullRequests ? (
     <SidebarPullRequests
-      state={pullRequests}
+      data={selectedMachinePrs}
       machineId={props.selectedMachineId}
+      onOpenOverview={openPullRequests}
       onSelectPane={(machineId, paneId) => props.onSelect(machineId, paneId)}
       onOpenGitUrl={props.onOpenGitUrl}
       closeDrawer={props.closeDrawer}
     />
   ) : null;
   const agentList = <AgentSidebar key="agents" foldRequest={agentsFold} listId={agentsListId} machines={props.machines} selectedMachineId={props.selectedMachineId} selectedPaneId={props.selectedPaneId} stateWord={(machine) => pcWordText(machineRow(machine).word, t)} watching={props.watching} onSelect={props.onSelect} tabActions={props.actions} appLayout={props.appLayout} alone={agentsOnly} />;
-  return <SidebarPullRequestsContext.Provider value={pullRequests}><SidebarActivityProvider value={activity}><SidebarFilterProvider value={filterView}><div ref={shell} className={`sidebar-shell${agentsOnly ? " is-agents-only" : workspacesOnly ? " is-workspaces-only" : order === "agents" ? " is-agents-first" : ""}${hideAgentsList ? " is-agents-list-hidden" : ""}`} onBlur={onSidebarBlur} onKeyDown={stepRows}>
+  return <SidebarPullRequestsContext.Provider value={pullRequestsContext}><SidebarActivityProvider value={activity}><SidebarFilterProvider value={filterView}><div ref={shell} className={`sidebar-shell${agentsOnly ? " is-agents-only" : workspacesOnly ? " is-workspaces-only" : order === "agents" ? " is-agents-first" : ""}${hideAgentsList ? " is-agents-list-hidden" : ""}`} onBlur={onSidebarBlur} onKeyDown={stepRows}>
     {lists !== null && <div className="sidebar-lists">
       <div className="sidebar-lists-options" role="group" aria-label={t("Sidebar lists")}>
         {listChoices.map(([value, label]) => <button key={value} type="button" className="sidebar-lists-option" title={label} aria-pressed={lists === value} onClick={() => { setAgentsFold(null); updateSettings({ sidebarLists: value }); }}>
@@ -462,10 +468,9 @@ export function MachineSidebar(props: Props) {
       </div>
     </section>
     {!hideAgentsList && !settings.agentGroups && !workspacesOnly && !agentsOnly && <SidebarSplit shell={shell} order={order} split={splits[order]} controls={listId} onSplit={changeSplit} onFold={foldSections} />}
-    {prsAboveAgents && sidebarPrsNode}
     {!hideAgentsList && !settings.agentGroups && !workspacesOnly && !agentsOnly && agentList}
     <footer className="sidebar-footer">
-      {!prsAboveAgents && sidebarPrsNode}
+      {sidebarPrsNode}
       {props.footerStart}
       {/* no Install app here: a page knows it is installed only in the app's own window, so a row kept
           showing in every tab. */}
