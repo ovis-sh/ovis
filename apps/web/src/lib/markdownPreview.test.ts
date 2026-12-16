@@ -55,7 +55,9 @@ for (const [name, parse] of [["Chat", parseMarkdown], ["Preview", previewBlocks]
       ]);
     });
 
-    it.each([["*", "em"], ["**", "strong"], ["~~", "del"]])("keeps %s around an address before a particle", (mark, type) => {
+    it.each<[string, "em" | "strong" | "del"]>([
+      ["*", "em"], ["**", "strong"], ["~~", "del"],
+    ])("keeps %s around an address before a particle", (mark, type) => {
       expect(parse(`${mark}https://a.dev${mark}에서`)).toEqual([
         { type: "paragraph", lines: [[
           { type, children: [{ type: "link", href: "https://a.dev", children: [{ type: "text", value: "https://a.dev" }] }] },
