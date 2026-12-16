@@ -1559,6 +1559,72 @@ it.skipIf(process.platform === "win32").each(["restart", "proxy"] as const)("kee
   }
 }, 8_000);
 
+describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
+  const EMPTY_SNAPSHOT = { snapshot: { protocol: 22, version: "1", workspaces: [], tabs: [], panes: [], agents: [], layouts: [] } };
+  const LIST = ["call", "workspaces.list"];
+  /** a stand-in Ovis that writes down each path it is asked */
+  const standIn = (seen: string[]) => serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    seen.push(path);
+    return Response.json(path === "/api/health" ? APP_HEALTH : EMPTY_SNAPSHOT);
+  } });
+
+  it("asks the Ovis its settings name, at the address `ovis status` reports, with no PORT or OVIS_URL in the terminal", async () => {
+    const seen: string[] = [];
+    const server = standIn(seen);
+    try {
+      writeFileSync(join(configDir, ".env"), `PORT=${server.port}\n`);
+      const sdk = await run("sdk", { PORT: undefined }, { args: LIST });
+      expect(sdk.exitCode, sdk.err).toBe(0);
+      expect(JSON.parse(sdk.out)).toEqual([]);
+      const mcp = await run("mcp", { PORT: undefined }, { stdin: `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspaces.list", arguments: {} } })}\n` });
+      expect(mcp.exitCode, mcp.err).toBe(0);
+      expect(JSON.parse(mcp.out).result.isError, mcp.out).toBeFalsy();
+      expect(seen).toEqual(["/api/session/passive", "/api/session/passive"]);
+      const status = await run("status", { PORT: undefined });
+      expect(status.out).toContain(`http://127.0.0.1:${server.port}`);
+    } finally { await server.stop(true); }
+  });
+
+  it("asks the desktop app's live server for the app's own command, and none while the app is closed", async () => {
+    const seen: string[] = [];
+    const server = standIn(seen);
+    const record = join(scratch, "desktop.json");
+    const desktop = { PORT: String(server.port), OVIS_DESKTOP_COMMAND: "1", OVIS_DESKTOP_COMMAND_RECORD: record };
+    try {
+      const closed = await run("sdk", desktop, { args: LIST });
+      expect(closed.exitCode).toBe(1);
+      expect(JSON.parse(closed.err).error.code).toBe("host_not_running");
+      expect(seen).toEqual([]);
+      writeSaved(record, { port: Number(server.port), server: { pid: process.pid, ready: true, bun: process.execPath, started: processStartSync(process.pid) } });
+      const withdraw = recordDesktopListener(record, process.pid);
+      try {
+        const open = await run("sdk", desktop, { args: LIST });
+        expect(open.exitCode, open.err).toBe(0);
+        expect(seen).toEqual(["/api/session/passive"]);
+      } finally { withdraw(); }
+    } finally { await server.stop(true); }
+  });
+
+  it("still goes where OVIS_URL or --url names", async () => {
+    const own: string[] = [];
+    const named: string[] = [];
+    const ownServer = standIn(own);
+    const namedServer = standIn(named);
+    try {
+      writeFileSync(join(configDir, ".env"), `PORT=${ownServer.port}\n`);
+      const byEnv = await run("sdk", { PORT: undefined, OVIS_URL: namedServer.url.origin }, { args: LIST });
+      expect(byEnv.exitCode, byEnv.err).toBe(0);
+      const byFlag = await run("sdk", { PORT: undefined }, { args: [...LIST, "--url", namedServer.url.origin] });
+      expect(byFlag.exitCode, byFlag.err).toBe(0);
+      expect({ own, named }).toEqual({ own: [], named: ["/api/session/passive", "/api/session/passive"] });
+    } finally {
+      await ownServer.stop(true);
+      await namedServer.stop(true);
+    }
+  });
+});
+
 it.skipIf(process.platform === "win32")("phone names this PC's address and the way back once Tailscale answers, where its Tailscale does not", async () => {
   writeFileSync(join(scratch, "bin", "tailscale"), "#!/bin/sh\nexit 1\n");
   chmodSync(join(scratch, "bin", "tailscale"), 0o755);

@@ -6,7 +6,8 @@ an Ovis host and no separate agent service.
 
 ## Find a live agent
 
-Set `OVIS_URL` to your host and supply the usual `OVIS_TOKEN` or `OVIS_DEVICE_TOKEN`.
+In a terminal of an Ovis, `ovis sdk` reaches that Ovis (the address `ovis status` reports). To reach
+another host, set `OVIS_URL` or pass `--url`, with the usual `OVIS_TOKEN` or `OVIS_DEVICE_TOKEN`.
 Use the pane ID from the list in subsequent commands. Add `--machine-id` to target a connected PC.
 
 ```sh
