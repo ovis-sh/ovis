@@ -25,12 +25,12 @@ import { cn } from "./ui/cn.ts";
 export function useComposerUsage(usageEnabled: boolean, kind: string | null, provider: string | undefined, settings: Settings, resolvedLanguage: string) {
   const t = useT();
   const { report: usageReport } = useUsage(usageEnabled);
+  const [usageNow, setUsageNow] = useState(() => Date.now());
   const usage = useMemo(
-    () => usageEnabled && usageReport !== null ? composerUsage(usageReport.providers, kind, settings.usageOrder, settings.usageHidden, provider) : undefined,
-    [usageEnabled, usageReport, kind, settings.usageOrder, settings.usageHidden, provider],
+    () => usageEnabled && usageReport !== null ? composerUsage(usageReport.providers, kind, settings.usageOrder, settings.usageHidden, provider, settings.usageSort, settings.usageGlance, usageNow) : undefined,
+    [usageEnabled, usageReport, kind, settings.usageOrder, settings.usageHidden, provider, settings.usageSort, settings.usageGlance, usageNow],
   );
   const usageWindows = useMemo(() => (usage === undefined ? [] : statusWindows(usage)), [usage]);
-  const [usageNow, setUsageNow] = useState(() => Date.now());
   useEffect(() => {
     if (!usageEnabled || usageWindows.length === 0) return;
     const now = Date.now();
