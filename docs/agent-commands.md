@@ -67,6 +67,10 @@ A skill and a review start a turn through the same `Connection.startTurn` a plai
 they start only on a thread at rest that waits on no question or approval, and the pane's queue
 waits for that turn's end.
 
+That thread is the one the pane shows when the send reaches the PC. A command does not carry the
+conversation Chat displayed, as a plain message and `/plan` do (`expected_target`): a send that
+names a conversation is refused when it cannot go as data, and these commands are typed instead.
+
 A command ends one of three ways when it does not run. Nothing that changes the thread went (a
 refusal from Codex, a skill Codex does not list once under that name, a thread that runs a turn, a
 goal Codex would ask before replacing): the command is typed as before, under the same checks of
