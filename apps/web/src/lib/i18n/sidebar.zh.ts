@@ -88,8 +88,7 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "{n} workspaces close with them, as their last panes go.": "最后一个窗格关闭的 {n} 个工作区也会一同关闭。",
   "Some agents were not closed. Try again.": "部分代理未能关闭。请重试。",
   "PR #{number}: {title}": "拉取请求 #{number}：{title}",
-  "{count} failing": "{count} 项失败",
-  "All {count}": "全部 {count}",
-  "View": "查看",
-  "Open|pr worktree": "已打开",
+  "{count} pull requests on this worktree": "此工作树上的 {count} 个拉取请求",
+  "+{count} more": "还有 {count} 项",
+  "Open PR panel": "打开 PR 面板",
 };

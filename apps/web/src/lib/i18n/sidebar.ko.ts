@@ -88,8 +88,7 @@ export const SIDEBAR_KO: Record<string, string> = {
   "{n} workspaces close with them, as their last panes go.": "마지막 패널이 닫히는 워크스페이스 {n}개도 함께 닫힙니다.",
   "Some agents were not closed. Try again.": "일부 에이전트를 닫지 못했습니다. 다시 시도하세요.",
   "PR #{number}: {title}": "풀 리퀘스트 #{number}: {title}",
-  "{count} failing": "{count} 실패",
-  "All {count}": "전체 {count}",
-  "View": "보기",
-  "Open|pr worktree": "열림",
+  "{count} pull requests on this worktree": "이 워크트리의 풀 리퀘스트 {count}개",
+  "+{count} more": "+{count}개 더 보기",
+  "Open PR panel": "PR 패널 열기",
 };

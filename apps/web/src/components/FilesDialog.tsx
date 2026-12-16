@@ -32,20 +32,21 @@ export interface FilesDialogProps {
   covered?: boolean;
   machineName?: string | undefined;
   phoneBackOwned?: boolean;
+  tabRequest?: { tab: "browse" | "changes" | "pr" | "docs"; seq: number } | null | undefined;
 }
 
 type Tab = "browse" | "changes" | "pr" | "docs";
 
-export function FilesDialog({ start, paneId, viewing, onOpenFile, onOpenDiff, onBrowseFolders, onReopenPanel, onClose, docked = false, panelStart, covered = false, machineName, phoneBackOwned = false }: FilesDialogProps) {
+export function FilesDialog({ start, paneId, viewing, onOpenFile, onOpenDiff, onBrowseFolders, onReopenPanel, onClose, docked = false, panelStart, covered = false, machineName, phoneBackOwned = false, tabRequest = null }: FilesDialogProps) {
   const t = useT();
   const machineId = useMachineId();
   const phone = useMediaQuery("(max-width: 480px)");
   const dockedSurface = useRef<HTMLElement>(null);
-  const [chosenTab, setTab] = useState<Tab>("browse");
+  const [chosenTab, setTab] = useState<Tab>(() => tabRequest?.tab ?? "browse");
   const tab: Tab = chosenTab;
-  const [changesVisited, setChangesVisited] = useState(false);
-  const [prVisited, setPrVisited] = useState(false);
-  const [docsVisited, setDocsVisited] = useState(false);
+  const [changesVisited, setChangesVisited] = useState(() => tabRequest?.tab === "changes");
+  const [prVisited, setPrVisited] = useState(() => tabRequest?.tab === "pr");
+  const [docsVisited, setDocsVisited] = useState(() => tabRequest?.tab === "docs");
   usePhoneSheetBack(onClose, !phoneBackOwned && !viewing && !docked, false, true);
   // the listener stays put across renders: an earlier listener of the same key that re-renders the app (the split
   // guide Escape puts away) would otherwise swap it out mid-dispatch, and a listener removed then never runs (#2631)
@@ -63,6 +64,13 @@ export function FilesDialog({ start, paneId, viewing, onOpenFile, onOpenDiff, on
     return () => window.removeEventListener("keydown", onKey);
   }, [docked, viewing]);
   useEffect(() => subscribeFilesFolder(() => setTab("browse")), []);
+  useEffect(() => {
+    if (!tabRequest) return;
+    setTab(tabRequest.tab);
+    if (tabRequest.tab === "changes") setChangesVisited(true);
+    if (tabRequest.tab === "pr") setPrVisited(true);
+    if (tabRequest.tab === "docs") setDocsVisited(true);
+  }, [tabRequest]);
   useEffect(() => {
     void FileViewer.preload().catch(() => undefined);
     void RepoDiffViewer.preload().catch(() => undefined);

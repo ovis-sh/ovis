@@ -88,8 +88,7 @@ export const SIDEBAR_JA: Record<string, string> = {
   "{n} workspaces close with them, as their last panes go.": "最後のペインが閉じるワークスペース {n} 件も一緒に閉じます。",
   "Some agents were not closed. Try again.": "一部のエージェントを閉じられませんでした。もう一度お試しください。",
   "PR #{number}: {title}": "プルリクエスト #{number}: {title}",
-  "{count} failing": "{count} 件失敗",
-  "All {count}": "すべて {count}",
-  "View": "表示",
-  "Open|pr worktree": "開いています",
+  "{count} pull requests on this worktree": "このワークツリーのプルリクエスト {count} 件",
+  "+{count} more": "ほか {count} 件",
+  "Open PR panel": "PR パネルを開く",
 };
