@@ -464,16 +464,19 @@ async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined
 
 type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined };
 
-/** `closeMention` / `closeBackslash` append a protective trailing space that hc's text read trims at row end. */
-const protectiveSpaceTrimmed = (pasted: string): string | undefined =>
-  /(?:(?:^|\s)@\S+|\\) $/.test(pasted) ? pasted.slice(0, -1) : undefined;
+/**
+ * hc's text read trims spaces at row end, so a draft ending in spaces reads without them: the protective space
+ * `closeMention` / `closeBackslash` append, or spaces the user typed (a phone keyboard adds one after a word).
+ */
+const rowEndSpacesTrimmed = (pasted: string): string | undefined =>
+  / +$/.test(pasted) ? pasted.replace(/ +$/, "") : undefined;
 
 export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false): Promise<boolean> {
   const [before, colors] = await claudeBoxReads(paneId);
   const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
   if (screen !== before || maskedPrompt(screen, cols) || registry.waits("claude", screen)) return false;
   const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
-  const trimmedPasted = pasted !== undefined ? protectiveSpaceTrimmed(pasted) : undefined;
+  const trimmedPasted = pasted !== undefined ? rowEndSpacesTrimmed(pasted) : undefined;
   const prompt = parseInteractivePrompt("claude", screen);
   // Claude can leave its old invisible-character hint over our paste. Only our exact draft may take Enter.
   if (prompt && !(pasted !== undefined && isClaudeHeld(prompt)
