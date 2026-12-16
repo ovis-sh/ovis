@@ -224,6 +224,18 @@ async function agyScan(path: string, fd: number): Promise<Index> {
   }
 }
 
+function findStep(steps: readonly Step[], index: number): Step | undefined {
+  let low = 0, high = steps.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const current = steps[mid]!.index;
+    if (current === index) return steps[mid];
+    if (current < index) low = mid + 1;
+    else high = mid - 1;
+  }
+  return undefined;
+}
+
 async function agyScanOnce(path: string, fd: number): Promise<Index> {
   const stat = fstatSync(fd);
   const identity = `${stat.dev}:${stat.ino}`;
@@ -277,7 +289,7 @@ async function agyScanOnce(path: string, fd: number): Promise<Index> {
       // When a scheduled task fires, Agy writes that task's original record again, byte for byte, before the
       // steps it wakes. A line that repeats a step the ledger still holds changes nothing and replaces nothing.
       // One that differs, or whose first line a rewind retired, replays the suffix as any backward index does.
-      const held = backwards ? index.steps.find((step) => step.index === number) : undefined;
+      const held = backwards ? findStep(index.steps, number) : undefined;
       const repeated = held !== undefined && held.digest === digest && !index.retired.has(held.start);
       if (!repeated) {
         if (backwards) {

@@ -769,6 +769,25 @@ it("keeps a history read Agy appends to during it, checking the prefix it had re
   } finally { rmSync(dir, { recursive: true, force: true }); forgetAgyState(); }
 });
 
+it("keeps later steps for a repeat but rewinds for a step in a gap", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-sparse-")));
+  try {
+    const transcript = join(dir, "brain", "session", ".system_generated", "logs", "transcript_full.jsonl");
+    const dbPath = agyDatabasePath(transcript);
+    mkdirSync(dirname(dbPath), { recursive: true });
+    mkdirSync(dirname(transcript), { recursive: true });
+    const db = new Database(dbPath);
+    try { db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3); INSERT INTO steps(idx) VALUES (0), (4), (6), (7), (9);"); }
+    finally { db.close(); }
+    const step = (step_index: number) => `${JSON.stringify({ step_index, type: "GENERIC", status: "DONE" })}\n`;
+    const indices = () => withAgyHistory(transcript, (projection) => projection.indices);
+    fs.writeFileSync(transcript, [0, 4, 7, 9, 7].map(step).join(""));
+    expect(await indices()).toEqual([0, 4, 7, 9]);
+    fs.appendFileSync(transcript, step(6));
+    expect(await indices()).toEqual([0, 4, 6]);
+  } finally { rmSync(dir, { recursive: true, force: true }); forgetAgyState(); }
+});
+
 it("replays a byte-identical line as the rewind's replacement once the ledger's first line for it was retired (#6868)", async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-identical-replacement-")));
   try {
