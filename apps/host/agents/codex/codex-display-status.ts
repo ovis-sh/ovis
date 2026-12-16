@@ -61,6 +61,8 @@ export function statusConfigured(home: string, args: readonly string[], status: 
     if (arg === "--") break;
     const option = arg === "-c" || arg === "--config" ? args[++i] : /^(?:-c|--config)=(.*)$/.exec(arg)?.[1];
     if (!option || !/^\s*tui\b/.test(option)) continue;
+    const key = /^\s*tui\.([\w-]+)\s*[.=]/.exec(option)?.[1];
+    if (key && key !== "status_line" && key !== "status_line_provider") continue;
     if (!/^\s*tui\.status_line\s*=/.test(option) || override !== undefined) return false;
     override = record(record(Bun.TOML.parse(option)).tui).status_line;
   }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
+import * as fs from "node:fs";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { AgentController } from "../core/agent-controller.ts";
 import { HistoryChanged } from "../agents/common/conversation-shared.ts";
 import { codexDisplayPage, loadedCodexView, readCodexHistoryView } from "./codex-history-view.ts";
 import { codexDisplayRollout } from "../agents/codex/codex-display.ts";
+import { heldThreadIds } from "../agents/codex/codex-held-threads.ts";
 
 const main = "01a278c8-a4d8-7bb3-8f99-82628e04046f";
 const side = "01a278c8-ab7a-70b0-8228-8bcdb00ec42c";
@@ -138,6 +140,40 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     "• A long answer with its beginning off screen.", "", "› Ask Codex to do anything", "", "  " + value,
     "  ← for agents · ? for shortcuts",
   ].join("\n");
+
+  it.skipIf(process.platform !== "linux")("checks the foreground writer lock for display when Codex hides its descriptors", async () => {
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+    const pane = (await herdr.sessionSnapshot()).panes[0]!;
+    const read = spyOn(herdr, "paneRead").mockResolvedValue({ text: footer(main), truncated: false } as never);
+    const listFiles = fs.readdirSync;
+    const list = spyOn(fs, "readdirSync").mockImplementation(new Proxy(listFiles, {
+      apply(target, receiver, args) {
+        if (args[0] === `/proc/${child.pid}/fd`) throw Object.assign(new Error("hidden descriptors"), { code: "EACCES" });
+        return Reflect.apply(target, receiver, args);
+      },
+    }));
+    try {
+      expect(await heldThreadIds(home)).toBeNull();
+      expect((await codexDisplayPage(pane, {}, home, herdr.herdrSocketPath()))?.turns).toHaveLength(2);
+      expect((await readCodexHistoryView("t1", main, {}, home))?.turns).toHaveLength(2);
+      expect(await loadedCodexView(home, main, process.pid)).toBeNull();
+      expect(await heldThreadIds(home)).toBeNull();
+      const lock = join(home, "thread-writer-locks", main + ".lock");
+      const ino = fs.statSync(lock, { bigint: true }).ino;
+      const readFile = fs.readFileSync;
+      const table = spyOn(fs, "readFileSync").mockImplementation(new Proxy(readFile, {
+        apply(target, receiver, args) {
+          if (args[0] === "/proc/locks") return `1: FLOCK ADVISORY WRITE ${child.pid} 00:00:${ino} 0 EOF\n`;
+          return Reflect.apply(target, receiver, args);
+        },
+      }));
+      try { expect(await loadedCodexView(home, main, child.pid)).toBeNull(); }
+      finally { table.mockRestore(); }
+      fs.renameSync(lock, lock + ".old");
+      writeFileSync(lock, "");
+      expect(await codexDisplayPage(pane, {}, home, herdr.herdrSocketPath())).toBeNull();
+    } finally { list.mockRestore(); read.mockRestore(); }
+  });
 
   it("reads a wrapped Codex status ID when the first lines of the answer have scrolled away", async () => {
     writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');

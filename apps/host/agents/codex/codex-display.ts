@@ -72,7 +72,7 @@ export async function codexDisplayRollout(pane: HerdrPane, hint: CodexResumeHint
     const status = codexDisplayStatus(live, columns);
     if (status !== undefined) {
       if (!status || !statusConfigured(home, args, status)) return null;
-      const view = await loadedCodexView(home, { status, pane, hint: hint?.threadId });
+      const view = await loadedCodexView(home, { status, pane, hint: hint?.threadId }, pid);
       if (!view || processStartIdentity(pid) !== birth) return null;
       return { ...owner, path: view.path, view, editor: columns ? columns[columns.focus] : live };
     }

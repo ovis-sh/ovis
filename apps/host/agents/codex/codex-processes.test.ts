@@ -2738,8 +2738,13 @@ heldIt("keeps identical loaded Codex sessions separate using an explicit thread-
   expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
   expect(await resolve()).toBeNull();
   expect(await codexOpenRollout(root, root, home)).toBeNull();
-  foreground = [{ pid: hint.pid, argv: [...args, "--config", 'tui.status_line=["thread-name"]'] }];
-  expect(await codexDisplayRollout(pane, null, home)).toBeNull();
+  for (const option of ['tui.status_line=["thread-name"]', 'tui.status_line_provider.tool="other"', "tui={}"]) {
+    foreground = [{ pid: hint.pid, argv: [...args, "--config", option] }];
+    expect(await codexDisplayRollout(pane, null, home)).toBeNull();
+  }
+  writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+  foreground = [{ pid: hint.pid, argv: ["codex", "-c", "tui.animations=false"] }];
+  expect(await codexDisplayRollout(pane, null, home)).toMatchObject({ path: fs.realpathSync(peer) });
 });
 
 heldIt("identifies a unique completed exchange across panes without a report, including late and non-reporting launches", async () => {

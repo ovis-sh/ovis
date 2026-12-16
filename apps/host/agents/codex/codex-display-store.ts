@@ -30,9 +30,9 @@ function named(db: ReturnType<typeof openCodexStore>["db"], columns: Set<string>
 }
 
 /** A side chat is a fork with its own thread ID. Its parent alone cannot identify the selected side. */
-export async function loadedCodexView(home: string, request: string | StatusRead): Promise<LoadedView | null> {
+export async function loadedCodexView(home: string, request: string | StatusRead, displayPid?: number): Promise<LoadedView | null> {
   try {
-    const held = await heldThreadIds(home);
+    const held = await heldThreadIds(home, displayPid);
     if (!held?.size || typeof request !== "string" && held.size > HELD_THREAD_LIMIT) return null;
     const ids = [...held.keys()];
     const now = Date.now();
@@ -41,10 +41,11 @@ export async function loadedCodexView(home: string, request: string | StatusRead
     if (!main || !UUID.test(main)) return null;
     const split = status && status.focus !== "single";
     const side = split ? statusId(status.side, ids, now) : null;
-    if (split && (!side || main === side || !held.has(main) || held.get(main)?.exec)) return null;
+    const root = held.get(main);
+    if (!root || root.exec || root.unverified || split && (!side || main === side)) return null;
     const threadId = side ?? main;
     const lock = held.get(threadId);
-    if (!lock || lock.exec) return null;
+    if (!lock || lock.exec || lock.unverified) return null;
     const { db, settled } = openCodexStore(home);
     try {
       const columns = new Set(db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('threads')").all().map(row => row.name));
@@ -83,7 +84,6 @@ export async function loadedCodexView(home: string, request: string | StatusRead
       settled();
       if (typeof request === "string") return { path, parent, writer: lock.pid, loadedAt: lock.loadedAt };
       const session = request.pane.agent_session;
-      const root = held.get(main)!;
       if (session && (session.agent !== "codex" || session.selection !== undefined ||
         (session.kind === "id" ? session.value !== main : session.kind !== "path" || storeRolloutPath(session.value, home) !== mainPath))) return null;
       const writer = parent === null ? root : lock;

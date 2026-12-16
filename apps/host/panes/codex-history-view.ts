@@ -95,7 +95,7 @@ export async function readCodexHistoryView(paneId: string, threadId: string, pag
       if (!pane || pane.terminal_id.includes("/") || !live()) return null;
       const process = await codexDisplayProcess(pane, configuredHome);
       if (!process) return null;
-      const view = await loadedCodexView(process.home, threadId);
+      const view = await loadedCodexView(process.home, threadId, process.pid);
       return view && { ...view, ...process, terminal: pane.terminal_id };
     });
   } catch (error) {
