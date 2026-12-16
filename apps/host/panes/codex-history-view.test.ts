@@ -297,12 +297,13 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       ALTER TABLE threads ADD COLUMN cwd TEXT;
       ALTER TABLE threads ADD COLUMN name TEXT;
       ALTER TABLE threads ADD COLUMN title TEXT`);
-    db.query("UPDATE threads SET cwd = ?, thread_source = 'user', name = CASE WHEN id = ? THEN 'Fix bug' ELSE 'Other' END").run(home, main);
+    db.query("UPDATE threads SET cwd = ?, thread_source = 'user'").run(home);
     writeFileSync(file(side), lines(side, ["another conversation"]));
     const base = await herdr.sessionSnapshot();
     const pane = { ...base.panes[0]!, agent_status: "idle" as const, foreground_cwd: home, terminal_title: "Fix bug | Codex" };
     const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ ...base, panes: [pane] });
-    const read = spyOn(herdr, "paneRead").mockResolvedValue({ text: footer(main), truncated: false } as never);
+    const screen = { text: footer(main), truncated: false } as never;
+    const read = spyOn(herdr, "paneRead").mockResolvedValue(screen);
     const display = (current: typeof base.panes[number] = pane) => codexDisplayPage(current, {}, home, herdr.herdrSocketPath());
     const { tui } = hiddenTui();
     const reader = tui.stdout.getReader();
@@ -316,7 +317,12 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       await lockState();
       const before = await display();
       expect(before?.turns).toHaveLength(2);
-      await advance();
+      read.mockResolvedValueOnce(screen).mockImplementationOnce(async () => {
+        await advance();
+        return screen;
+      });
+      expect(await display()).toBeNull();
+      db.query("UPDATE threads SET name = CASE WHEN id = ? THEN 'Fix bug' ELSE 'Other' END").run(main);
       expect((await display())?.history_id).toBe(before!.history_id);
       expect(await codexDisplayProcess(pane, home)).toBeNull();
       expect(await readCodexHistoryView("t1", side, {}, home)).toBeNull();
