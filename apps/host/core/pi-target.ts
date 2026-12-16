@@ -1,5 +1,5 @@
 import { piTranscriptPath } from "../agents/pi/pi.ts";
-import { OVIS_PI_SOURCE, sessionBinding } from "../../../packages/protocol/live-session.ts";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { AgentInfo } from "../../../packages/protocol/runtime-api.ts";
 import { HerdrError } from "../herdr/client.ts";
@@ -7,15 +7,15 @@ import type { PendingIdentity } from "../panes/pending-input.ts";
 
 type Target = NonNullable<PendingIdentity["piSession"]>;
 
-/** Keep the private transcript path off the wire. A branch can change without replacing the file. */
-export function selectedPiPane(pane: HerdrPane, target: Target | undefined): HerdrPane {
-  if (!target?.selection || !target.fileIdentity || pane.agent !== "pi") return { ...pane, agent_session: null };
+/**
+ * The send target of the branch a running Pi's own extension confirmed in its session file, or null: a file not
+ * written yet, or one whose branch the extension did not name, is no target. The file goes in as a hash, so its
+ * private path stays off the wire, and the branch beside it, as one file holds every branch.
+ */
+export function piBinding(pane: HerdrPane, target: Target | undefined, lifetime: string | undefined): string | null {
+  if (!target?.selection || !target.fileIdentity || pane.agent !== "pi") return null;
   const value = new Bun.CryptoHasher("sha256").update(JSON.stringify([target.path, target.fileIdentity])).digest("hex");
-  return { ...pane, agent_session: { agent: "pi", source: OVIS_PI_SOURCE, kind: "id", value, selection: target.selection } };
-}
-
-export function piBinding(pane: HerdrPane, target: Target | undefined, lifetime: string | undefined) {
-  return sessionBinding(selectedPiPane(pane, target), lifetime);
+  return sessionBinding({ ...pane, agent_session: { agent: "pi", source: "ovis:pi", kind: "id", value, selection: target.selection } }, lifetime);
 }
 
 /** Start at frame admission, not in the pane's serialized lane. A cold result stays cold. */

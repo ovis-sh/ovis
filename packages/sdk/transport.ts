@@ -414,8 +414,8 @@ export function sendJson<T>(
   return requestJson<T>(transport, path, init);
 }
 
-export async function readSnapshot(transport: OvisTransport, machineId = "local", options?: { passive?: boolean | undefined; targets?: boolean; signal?: AbortSignal | undefined }): Promise<SessionSnapshot> {
-  const path = machinePath(assertValidMachineId(machineId), options?.passive === false ? "session" : options?.targets ? "session/passive?targets=1" : "session/passive");
+export async function readSnapshot(transport: OvisTransport, machineId = "local", options?: { passive?: boolean | undefined; signal?: AbortSignal | undefined }): Promise<SessionSnapshot> {
+  const path = machinePath(assertValidMachineId(machineId), options?.passive === false ? "session" : "session/passive");
   const body = await requestJson<{ snapshot: SessionSnapshot }>(transport, path, { method: "GET", ...(options?.signal && { signal: options.signal }) });
   return body.snapshot;
 }

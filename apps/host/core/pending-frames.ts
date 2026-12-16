@@ -449,6 +449,8 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             if (cold) throw new HerdrError(cold.code, cold.message);
             if (current.identity.agent === "pi" || (current.identity.agent === "opencode" && message.resend_id !== undefined)) {
               current.identity.pendingTarget = message.expected_target ?? message.pending_target;
+              // A target names the branch its list confirmed: the branch pinned as this frame came must be that one, and
+              // the writer asks again before the paste and before Enter (target-guard.ts).
               if ((message.expected_target !== undefined && piBinding(current.pane, current.identity.piSession, options.currentLifetime?.()) !== message.expected_target)
                 || message.clear_draft !== undefined || message.send_anyway) {
                 throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);

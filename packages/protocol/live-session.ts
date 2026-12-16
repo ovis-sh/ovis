@@ -6,12 +6,10 @@ type Occupant = Pick<PaneInfo, "agent" | "agent_session"> & Partial<Pick<PaneInf
 
 export const OVIS_CODEX_SOURCE = "ovis:codex";
 export const OVIS_CLAUDE_SOURCE = "ovis:claude";
-export const OVIS_PI_SOURCE = "ovis:pi";
 
 export function validSessionSelection(session: Partial<AgentSessionInfo>): boolean {
   const { selection } = session;
-  const owner = session.source === OVIS_CODEX_SOURCE ? "codex" : session.source === OVIS_CLAUDE_SOURCE ? "claude"
-    : session.source === OVIS_PI_SOURCE ? "pi" : null;
+  const owner = session.source === OVIS_CODEX_SOURCE ? "codex" : session.source === OVIS_CLAUDE_SOURCE ? "claude" : null;
   if (selection === undefined) return owner === null;
   if (typeof selection !== "string" || !/^\S+$/.test(selection)) return false;
   return owner === null || (session.agent === owner && session.kind === "id"

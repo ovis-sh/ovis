@@ -56,10 +56,12 @@ for (const agent of ["claude", "pi"] as const) {
     let extension: ReturnType<typeof Bun.serve> | undefined;
     try {
       await app.statusReady;
-      const client = createNativeClient({ url: `http://127.0.0.1:${app.port}`, token });
+      const url = `http://127.0.0.1:${app.port}`;
+      const client = createNativeClient({ url, token });
       const { paneId } = await agentPane(client, dir, id => { workspace = id; }, agent, agent === "claude");
       const pid = Number(readFileSync(join(dir, "agent-started"), "utf8"));
-      const list = async () => (await client.sessions.list()).find(row => row.paneId === paneId)?.target;
+      const row = async () => (await client.sessions.list()).find(row => row.paneId === paneId);
+      const list = async () => (await row())?.target;
       const record = join(dir, "sessions", `${pid}.json`);
       const original = agent === "claude" ? readFileSync(record, "utf8") : "";
       let selection = { generation: "first", leaf: "a" };
@@ -72,8 +74,12 @@ for (const agent of ["claude", "pi"] as const) {
         extension = Bun.serve({ unix: join(dir, "herdr-web-ui-ask", `${pid}.sock`),
           fetch: () => Response.json({ version: 1, flows: [], openCalls: [], pid, sessionFile, selection }) });
       }
-      const target = await list();
+      const listed = await row();
+      const target = listed?.target;
       if (!target) throw new Error(`Missing verified ${agent} target`);
+      // Resume and history read the roster's own row: the target is named beside it, never written into it.
+      const { snapshot } = await (await createHttpTransport({ url, token }).fetch("/api/session/passive")).json() as { snapshot: SessionSnapshot };
+      expect(listed.session ?? null).toEqual(snapshot.panes.find(pane => pane.pane_id === paneId)?.agent_session ?? null);
       const live = client.sessions.get(paneId);
       herdr.herdrRpcCountingForTests(true);
       if (agent === "claude") writeFileSync(record, JSON.stringify({ ...JSON.parse(original), sessionId: crypto.randomUUID() }));
