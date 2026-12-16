@@ -1,7 +1,7 @@
 import { CLAUDE_RECORDER } from "../../../scripts/claude-recorder.ts";
 import { expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
@@ -18,19 +18,19 @@ import { typingLeases } from "../terminal/typing-lease.ts";
 /** herdr requests that would type into a pane, or open a tab or an agent in one */
 const PANE_WRITES = ["pane.send_text", "pane.send_keys", "agent.prompt", "tab.create", "agent.start"];
 
-/** A stand-in Claude: a program named claude in front of the pane, as herdr's agent.prompt and the agent-only check ask. */
+/** A stand-in with the agent's executable name and a real foreground process. */
 const AGENT = `
 const fs = require("node:fs");
 ${CLAUDE_RECORDER}
 if (process.argv[3] === "verified") recordClaudeSession();
 process.stdin.setRawMode(true);
 process.stdin.resume();
-process.stdout.write("\\u001b[?2004h", () => fs.writeFileSync(process.argv[2], ""));
+process.stdout.write("\\u001b[?2004h", () => fs.writeFileSync(process.argv[2], String(process.pid)));
 `;
 
-async function claudePane(client: NativeClient, dir: string, register: (id: string) => void, verified = false): Promise<{ workspace: string; paneId: string }> {
-  copyFileSync(process.execPath, join(dir, "claude"));
-  chmodSync(join(dir, "claude"), 0o755);
+async function agentPane(client: NativeClient, dir: string, register: (id: string) => void, agent: "claude" | "pi" = "claude", verified = false): Promise<{ workspace: string; paneId: string }> {
+  copyFileSync(process.execPath, join(dir, agent));
+  chmodSync(join(dir, agent), 0o755);
   writeFileSync(join(dir, "agent.js"), AGENT);
   const created = await client.workspaces.create({ cwd: dir, label: "ovis-test-native-sdk-agent" });
   register(created.workspace_id);
@@ -38,13 +38,66 @@ async function claudePane(client: NativeClient, dir: string, register: (id: stri
   const running = deferred<void>();
   const watcher = watch(dir, () => { if (existsSync(started)) running.resolve(); });
   try {
-    await herdr.herdrRpc("pane.send_text", { pane_id: created.pane_id, text: `exec env CLAUDE_CONFIG_DIR='${dir}' '${join(dir, "claude")}' '${join(dir, "agent.js")}' '${started}' ${verified ? "verified" : "unverified"}\n` });
-    if (!existsSync(started)) await bounded(running.promise, 10_000, "the stand-in Claude started");
+    await herdr.herdrRpc("pane.send_text", { pane_id: created.pane_id, text: `exec env CLAUDE_CONFIG_DIR='${dir}' PI_CODING_AGENT_DIR='${dir}' '${join(dir, agent)}' '${join(dir, "agent.js")}' '${started}' ${verified ? "verified" : "unverified"}\n` });
+    if (!existsSync(started)) await bounded(running.promise, 10_000, "the stand-in agent started");
   } finally {
     watcher.close();
   }
-  await herdr.herdrRpc("pane.report_agent", { pane_id: created.pane_id, source: "manual", agent: "claude", state: "idle" });
+  await herdr.herdrRpc("pane.report_agent", { pane_id: created.pane_id, source: "manual", agent, state: "idle" });
   return { workspace: created.workspace_id, paneId: created.pane_id };
+}
+
+for (const agent of ["claude", "pi"] as const) {
+  it(`binds SDK sends to the verified ${agent} selection, even across A to B to A`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ovis-target-"));
+    const token = crypto.randomUUID();
+    const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token, machines: false, tailscaleOwner: null });
+    let workspace: string | undefined;
+    let extension: ReturnType<typeof Bun.serve> | undefined;
+    try {
+      await app.statusReady;
+      const client = createNativeClient({ url: `http://127.0.0.1:${app.port}`, token });
+      const { paneId } = await agentPane(client, dir, id => { workspace = id; }, agent, agent === "claude");
+      const pid = Number(readFileSync(join(dir, "agent-started"), "utf8"));
+      const list = async () => (await client.sessions.list()).find(row => row.paneId === paneId)?.target;
+      const record = join(dir, "sessions", `${pid}.json`);
+      const original = agent === "claude" ? readFileSync(record, "utf8") : "";
+      let selection = { generation: "first", leaf: "a" };
+      if (agent === "pi") {
+        expect(await list()).toBeNull();
+        mkdirSync(join(dir, "sessions"), { recursive: true });
+        const sessionFile = join(dir, "sessions", "session.jsonl");
+        writeFileSync(sessionFile, JSON.stringify({ type: "session", version: 3, id: "session", cwd: dir }) + "\n");
+        mkdirSync(join(dir, "herdr-web-ui-ask"), { mode: 0o700 });
+        extension = Bun.serve({ unix: join(dir, "herdr-web-ui-ask", `${pid}.sock`),
+          fetch: () => Response.json({ version: 1, flows: [], openCalls: [], pid, sessionFile, selection }) });
+      }
+      const target = await list();
+      if (!target) throw new Error(`Missing verified ${agent} target`);
+      const live = client.sessions.get(paneId);
+      herdr.herdrRpcCountingForTests(true);
+      if (agent === "claude") writeFileSync(record, JSON.stringify({ ...JSON.parse(original), sessionId: crypto.randomUUID() }));
+      selection = { generation: "second", leaf: "b" };
+      const other = await list();
+      if (!other || other.binding === target.binding) throw new Error("Expected another selection");
+      await expect(live.send("stale", { target })).rejects.toMatchObject({ code: "pending_target_changed" });
+      if (agent === "claude") writeFileSync(record, original);
+      selection = { generation: "third", leaf: "a" };
+      const fresh = await list();
+      if (!fresh || fresh.binding === target.binding) throw new Error("Expected a new visit to A");
+      await expect(live.send("stale again", { target })).rejects.toMatchObject({ code: "pending_target_changed" });
+      expect(PANE_WRITES.filter(method => herdr.herdrRpcCounts()[method] !== undefined)).toEqual([]);
+      expect(await live.send("fresh", { target: fresh })).toMatchObject({ ok: true });
+      expect(herdr.herdrRpcCounts()["pane.send_text"]).toBe(1);
+      expect(herdr.herdrRpcCounts()["pane.send_keys"]).toBe(1);
+    } finally {
+      herdr.herdrRpcCountingForTests(false);
+      await extension?.stop(true);
+      await closeTestWorkspaces([workspace]);
+      await app.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 }
 
 it("native SDK sessions use the live pane and withhold a chat submit from a shell without starting FAP", async () => {
@@ -82,7 +135,7 @@ it("observes one pane and rejects a mismatched target without falling back to te
   try {
     await app.statusReady;
     const client = createNativeClient({ url: `http://127.0.0.1:${app.port}`, token });
-    const agent = await claudePane(client, stateDir, id => { workspace = id; });
+    const agent = await agentPane(client, stateDir, id => { workspace = id; });
     const live = client.sessions.get(agent.paneId);
     let sequence = Date.now() * 1000;
     const report = (id: string) => herdr.herdrRpc("pane.report_agent_session", {
@@ -99,6 +152,7 @@ it("observes one pane and rejects a mismatched target without falling back to te
       return binding;
     };
     const selected = await target();
+    expect((await client.sessions.list()).find(row => row.paneId === live.paneId)?.target).toBeNull();
     await report(crypto.randomUUID());
     const latest = await target();
     expect(latest).not.toBe(selected);
@@ -148,7 +202,7 @@ it("refuses a paired watch device's SDK a send, a model change and a resume, and
     await app.statusReady;
     const url = `http://127.0.0.1:${app.port}`;
     const owner = createNativeClient({ url, token });
-    const agent = await claudePane(owner, stateDir, id => { workspace = id; });
+    const agent = await agentPane(owner, stateDir, id => { workspace = id; });
     const watcher = createNativeClient({ url, deviceToken: watchToken });
     const live = watcher.sessions.get(agent.paneId);
     const readOnly = { kind: "forbidden", code: "read_only" };
@@ -179,7 +233,7 @@ it("refuses an owner SDK send to an unverified Claude without writing to the pan
   try {
     await app.statusReady;
     const client = createNativeClient({ url: `http://127.0.0.1:${app.port}`, token });
-    const agent = await claudePane(client, stateDir, id => { workspace = id; });
+    const agent = await agentPane(client, stateDir, id => { workspace = id; });
     herdr.herdrRpcCountingForTests(true);
     // A Claude process name alone cannot identify the conversation the SDK would type into.
     await expect(client.sessions.get(agent.paneId).send("unverified", { signal: AbortSignal.timeout(8000) }))
@@ -223,7 +277,7 @@ it("holds an owner's SDK send while a browser holds the pane's typing lease, and
     await app.statusReady;
     const client = createNativeClient({ url: `http://127.0.0.1:${app.port}`, token });
     // The host verifies the native record. The SDK supplies only a pane and a message.
-    const agent = await claudePane(client, stateDir, id => { workspace = id; }, true);
+    const agent = await agentPane(client, stateDir, id => { workspace = id; }, "claude", true);
     paneId = agent.paneId;
     const transport = createHttpTransport({ url: `http://127.0.0.1:${app.port}`, token });
     const { snapshot } = await (await transport.fetch("/api/session")).json() as { snapshot: SessionSnapshot };

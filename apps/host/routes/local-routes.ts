@@ -1,4 +1,7 @@
 import { badRequest, jsonResponse, setRequestRoute } from "../platform/http.ts";
+import { selectedClaudePane, claudeSelectionCurrent } from "../agents/claude/claude-selection.ts";
+import { piTarget, selectedPiPane } from "../core/pi-target.ts";
+import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { errorResponse, wordedHeaders } from "../herdr/worded-errors.ts";
 import { readHerdrUi } from "../herdr-host/herdr-ui.ts";
 import { TAILSCALE_CONTROLS } from "./dispatch-routes.ts";
@@ -10,6 +13,17 @@ import { NO_ROUTE, tailscaleCli, type RouteAnswer, type RouteRequest } from "./r
 /** The roster read that never delivers: what another Ovis server asks for a watching device. A PC without it (0.5.16)
  * answers 404, so it is never read actively on a watcher's behalf (machine-api.ts). */
 export const SESSION_PASSIVE_PATH = "/api/session/passive";
+
+async function selectedPane(pane: HerdrPane): Promise<HerdrPane> {
+  if (pane.agent === "pi") {
+    const target = process.env["OVIS_HC_MACHINE"] ? undefined : await piTarget(pane.pane_id);
+    return selectedPiPane(pane, target);
+  }
+  if (pane.agent !== "claude") return pane;
+  // Only the host's foreground observation, never a runtime report, can supply this generation.
+  const unknown = { ...pane, agent_session: null };
+  return selectedClaudePane(unknown).catch(() => unknown);
+}
 
 /** This PC's herdr settings, Tailscale, how it is reached, and its session. */
 export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
@@ -56,7 +70,11 @@ export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAns
       // entering `deliverySnapshot`, `gjcChanged`, or `drainPending`, so reading the session never dispatches queued input.
       const passive = pathname === SESSION_PASSIVE_PATH || route.url.searchParams.get("passive") === "1" || route.readOnly;
       // another Ovis server reading this PC (its bridge token) applies its own rows; a browser gets this server's
-      const snapshot = await (passive ? passiveSnapshot() : clientSnapshot());
+      let snapshot = await (passive ? passiveSnapshot() : clientSnapshot());
+      if (pathname === SESSION_PASSIVE_PATH && route.url.searchParams.get("targets") === "1" && snapshot.herdr_lifetime) {
+        const panes = await Promise.all(snapshot.panes.map(selectedPane));
+        snapshot = { ...snapshot, panes: panes.map(pane => claudeSelectionCurrent(pane) ? pane : { ...pane, agent_session: null }) };
+      }
       return jsonResponse({ snapshot: bridgeAuthorized ? snapshot : browserSnapshot(snapshot) }, 200, wordedHeaders());
     } catch (error) {
       return options.profile === "machine" ? machineReadError(error, options.machineEngine ?? "herdr", engineRefusal) : errorResponse(error);

@@ -71,6 +71,13 @@ terminals where the runtime only knows the last conversation it saw. A targeted 
 the `session-target` feature and a driver that can address the selected conversation directly.
 Examples include a Codex turn on a verified thread and commands bound to a specific session.
 
+For Claude Code, the host checks the foreground process against its current session record.
+For Pi, the running extension must confirm the selected branch in the session file. A hook
+report or a file path alone is not enough. Treat the binding as opaque. The host checks the
+selection again before paste and before Enter. Switching away and back invalidates the old
+target, even in the same terminal and process. If Enter was withheld, inspect Terminal for
+an unsent draft before doing anything else.
+
 If the host or driver cannot enforce the target, the SDK returns `session_target_unsupported`
 without typing into the pane. Do not automatically retry without the target. If the target
 has changed, list sessions again and ask the user to pick. A send without a target addresses

@@ -88,7 +88,7 @@ describe("native Ovis sessions", () => {
     expect((await live.terminal.read()).text).toBe("terminal");
     expect((await live.commands())[0]).toMatchObject({ name: "review", trigger: "$" });
     expect(calls).toEqual([
-      "GET /api/machines/worker/session/passive",
+      "GET /api/machines/worker/session/passive?targets=1",
       "GET /api/machines/worker/pane/conversation?pane_id=p&before=a%2Fb&prompts=2",
       "GET /api/machines/worker/pane/read?pane_id=p",
       "GET /api/machines/worker/pane/commands?pane_id=p",

@@ -2,7 +2,7 @@ import type { PanePromptResponse, PromptAnswer } from "../protocol/pane-prompt.t
 import { answerPrompt, promptState } from "./resource-requests.ts";
 import { sidebarAgents } from "../protocol/agent-roster.ts";
 import type { ConversationResponse } from "../protocol/conversation.ts";
-import { sessionBinding, type SessionTarget } from "../protocol/live-session.ts";
+import { OVIS_CLAUDE_SOURCE, OVIS_PI_SOURCE, sessionBinding, type SessionTarget } from "../protocol/live-session.ts";
 import type { PaneModelChange, PaneModelChanged, PaneModelState } from "../protocol/pane-model.ts";
 import type { HerdrPane } from "../protocol/protocol.ts";
 import type { SlashCommand } from "../protocol/slash-commands.ts";
@@ -125,10 +125,12 @@ export function createSessionsApi(transport: OvisTransport, terminals: Terminals
     get,
     async list(options = {}) {
       assertKnownKeys({ ...options }, ["signal"], "sessions.list");
-      const snapshot = await readSnapshot(transport, machineId, { signal: options.signal });
+      const snapshot = await readSnapshot(transport, machineId, { signal: options.signal, targets: true });
       observe(snapshot.panes);
       return sidebarAgents(snapshot).map(({ pane, canonicalAgent, agentLabel }) => {
-        const binding = sessionBinding(pane, snapshot.herdr_lifetime);
+        // An older host may return only a hook report or transcript path.
+        const required = canonicalAgent === "claude" ? OVIS_CLAUDE_SOURCE : canonicalAgent === "pi" ? OVIS_PI_SOURCE : null;
+        const binding = required && pane.agent_session?.source !== required ? null : sessionBinding(pane, snapshot.herdr_lifetime);
         return {
           target: binding === null ? null : { machineId, paneId: pane.pane_id, binding },
           paneId: pane.pane_id, terminalId: pane.terminal_id, workspaceId: pane.workspace_id, tabId: pane.tab_id,
