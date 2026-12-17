@@ -298,22 +298,27 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
  * The remote action log (docs/remote-audit.md) is always on: this row says so, and where its file is, which the PC tells
  * its own window alone (GET /api/audit). Another device is told to read it on the PC.
  */
-function RemoteActionLogRow() {
+export function RemoteActionLogRow() {
   const t = useT();
-  const [path, setPath] = useState<string | null | undefined>(undefined);
+  // undefined while asked; null where this PC tells only its own window
+  const [log, setLog] = useState<{ path: string; failure: string | null } | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
     apiFetch("/api/audit").then(async (response) => {
-      const body = response.ok ? await response.json() as { path?: unknown } : null;
-      if (live) setPath(typeof body?.path === "string" ? body.path : null);
-    }).catch(() => { if (live) setPath(null); });
+      const body = response.ok ? await response.json() as { path?: unknown; last_error?: { code?: unknown } | null } : null;
+      const failure = typeof body?.last_error?.code === "string" ? body.last_error.code : null;
+      if (live) setLog(typeof body?.path === "string" ? { path: body.path, failure } : null);
+    }).catch(() => { if (live) setLog(null); });
     return () => { live = false; };
   }, []);
   return (
     <SettingsRow label={t("Remote action log")} keywords={t("audit security log history")}
       description={t("What other devices, PCs and MCP or SDK clients do on this PC is written to a file on it that only you can read, and is never sent anywhere. Typed text, messages and file contents are left out, and so is what you do at this PC's own screen.")}
-      condition={path === undefined ? undefined : <span className="settings-condition">{path === null ? t("Run ovis audit on that PC to see it.") : <code className="[overflow-wrap:anywhere]">{path}</code>}</span>}>
-      <span className="text-text-dim">{t("Always on")}</span>
+      condition={log === undefined ? undefined : <span className="settings-condition" role="status">
+        {log === null ? t("Run ovis audit on that PC to see it.") : <code className="[overflow-wrap:anywhere]">{log.path}</code>}
+        {log?.failure != null && <>{" "}{t("Its last write failed ({code}), so actions are not being logged.", { code: log.failure })}</>}
+      </span>}>
+      <span className="text-text-dim">{log?.failure != null ? t("Not writing") : t("Always on")}</span>
     </SettingsRow>
   );
 }

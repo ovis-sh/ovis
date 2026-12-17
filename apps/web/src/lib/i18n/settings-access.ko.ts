@@ -37,4 +37,6 @@ export const SETTINGS_ACCESS_KO: Record<string, string> = {
   "Run ovis audit on that PC to see it.": "보려면 그 PC에서 ovis audit를 실행하세요.",
   "Always on": "항상 켜짐",
   "audit security log history": "감사 보안 기록 로그 내역",
+  "Its last write failed ({code}), so actions are not being logged.": "마지막 기록에 실패해서({code}) 작업이 기록되지 않고 있습니다.",
+  "Not writing": "기록 안 됨",
 };

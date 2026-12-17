@@ -190,7 +190,8 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     }
     const admitted = await admitRequest(request, headers, ctx);
     if (admitted instanceof Response) return compressResponse(request, admitted);
-    // every admitted request another party makes passes here once: the remote action log's one HTTP hook
+    // every admitted request another party makes passes here once: the remote action log's one HTTP hook, which writes
+    // its line after the answer and never holds it up
     const audited = ctx.services.auditLog.beginRequest(admitted.actor, request, admitted.url);
     let response: Response | undefined;
     try {
@@ -198,7 +199,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     } catch (error) {
       response = errorResponse(error);
     }
-    await audited?.end(requestIdContext.getStore()?.route ?? admitted.pathname, response?.status ?? 101);
+    void audited?.end(requestIdContext.getStore()?.route ?? "unmatched", response?.status ?? 101);
     return compressResponse(request, response);
   });
 }

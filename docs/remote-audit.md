@@ -12,8 +12,13 @@ anywhere.
   **Settings → PCs & devices → Devices and access → Remote action log** shows the path in this PC's own window.
   Another device is told to run `ovis audit` on the PC. A machine profile refuses `GET /api/audit`; `ovis audit` reads
   its files there too.
-- **A failed write** never changes an answer or stops an action. Its error code and time are kept in
-  `remote-actions.error.json` beside the log, which `ovis audit` reports, and the next action tries again.
+- **A failed write** never changes an answer or stops an action. The server warns once each time the log starts
+  failing. Its error code and time are kept in `remote-actions.error.json` beside the log (never written through a
+  symlink) until a write succeeds again. `ovis audit` reports it, and the Settings row says **Not writing** with the
+  error. The next action tries again.
+- **Nothing waits for it:** a line is written after the answer. A request body is read for the line's target fields
+  alone, from a copy read alongside the route: at most 64 KiB of it, and nothing more once the route has answered
+  without reading it.
 
 ## A line
 
@@ -34,14 +39,20 @@ anywhere.
   running. These are labels a program states about itself: they grant nothing, and only a plain name of up to 64
   characters is kept.
 - `what`: the action.
-  - `<METHOD> <route>`: an HTTP request, by its route.
+  - `<METHOD> <route>`: an HTTP request, by its route. A path no route knows is kept as it was asked.
   - `ws <frame>`: a terminal connection's frame: `input`, `keys` and `insert` when typing starts, then once more after
     each pause of a minute, plus `submit`, `secret`, `take-over` and `pending-action`.
-  - `fap <op>`: an agent link write, such as `thread_create` or `thread_send`.
+  - `fap <op>`: an agent link op that changes something, such as `thread_create`, `thread_send`,
+    `request_answer` or `thread_config_set` (which names its `config` and a `value` that is a flag or a plain name,
+    such as `auto_approve` `true` or `sandbox_mode` `danger-full-access`). Only the reads (`thread_list`,
+    `thread_read`, `thread_config_get`, `sessions`, `harnesses`, `models`, `fleet`, `devices`) are left out, so an
+    op added later is logged. A call that fails is logged as `failed`.
   - `GET /ws` and `GET /ws/fap`: a connection opened.
 - `target`: the ids and paths the action named (`pane`, `to_pane`, `tab`, `workspace`, `path`, `cwd`, `pc`, `browser`,
-  `thread`, `plugin`, `action`). `command` keeps only the first word of a command or an agent's kind (`claude`,
-  `/model`).
+  `thread`, `plugin`, `action`). `command` keeps only the program of a command or an agent's kind (`claude`,
+  `/model`): its name without its folder, past a leading `env` and any `NAME=value` assignments. A word shaped like
+  a secret (a known token prefix such as `ghp_` or `sk-`, an `=`, or a long mix of letters and digits that is no path)
+  is kept as `[redacted]`.
 - `outcome`: `ok`, `refused` (a 4xx answer) or `failed` (a 5xx answer, or a frame or link call that failed), with the
   HTTP `status`.
 

@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Link } from "../../../../packages/fap-link/link.ts";
 import type { Access } from "./access.ts";
-import { AUDIT_FILE, AuditLog, auditActor, auditStatus, auditTail, auditedLink, type AuditActor } from "./audit-log.ts";
+import { RETRY } from "../fap/ops.ts";
+import { bounded } from "../../relay/test-helpers.ts";
+import { AUDIT_FILE, AuditLog, auditActor, auditStatus, auditTail, auditedLink, firstWord, type AuditActor } from "./audit-log.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -49,7 +51,9 @@ describe("the remote action log", () => {
     await pending?.end("/api/pane/input", 200);
     const open = new Request("https://pc.invalid/api/tab/create", { method: "POST", body: JSON.stringify({ workspace_id: "w1", cwd: "/home/me/repo",
       agent: { kind: "claude", name: "claude", args: ["--api-key", "sk-secret"] }, first_message: "my plans", env: { SECRET: "x" } }) });
-    await log.beginRequest(phoneActor, open, new URL(open.url))?.end("/api/tab/create", 500);
+    const opening = log.beginRequest(phoneActor, open, new URL(open.url));
+    await open.json();
+    await opening?.end("/api/tab/create", 500);
     const file = new Request("https://pc.invalid/api/fs/text?pane_id=w1:p2&path=notes.md");
     await log.beginRequest(phoneActor, file, new URL(file.url))?.end("/api/fs/text", 200);
     // reads that change nothing and the client's own bookkeeping are left out
@@ -122,17 +126,139 @@ describe("the remote action log", () => {
     log.close();
   });
 
-  it("tells the last write error, and keeps writing once it can", () => {
+  it("tells a write error while it lasts, warns once per failing streak, and keeps writing once it can", () => {
     if (process.platform === "win32" || process.getuid?.() === 0) return;
     const dir = stateDir();
     const log = new AuditLog(dir, { now: () => Date.parse("2026-12-17T12:00:00Z") });
-    writeFileSync(join(dir, AUDIT_FILE), "", { mode: 0o600 });
-    chmodSync(join(dir, AUDIT_FILE), 0o400);
-    log.frames(phoneActor)({ type: "take-over", pane_id: "w1:p1" }, false);
-    expect(auditStatus(dir).last_error).toEqual({ code: "EACCES", at: "2026-12-17T12:00:00.000Z" });
-    chmodSync(join(dir, AUDIT_FILE), 0o600);
-    log.frames(phoneActor)({ type: "take-over", pane_id: "w1:p2" }, false);
+    const warning = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      writeFileSync(join(dir, AUDIT_FILE), "", { mode: 0o600 });
+      chmodSync(join(dir, AUDIT_FILE), 0o400);
+      for (const pane of ["w1:p1", "w1:p2"]) log.frames(phoneActor)({ type: "take-over", pane_id: pane }, false);
+      expect(auditStatus(dir).last_error).toEqual({ code: "EACCES", at: "2026-12-17T12:00:00.000Z" });
+      expect(warning.mock.calls).toEqual([["Remote action log not written: remote-actions.jsonl (EACCES)"]]);
+      chmodSync(join(dir, AUDIT_FILE), 0o600);
+      log.frames(phoneActor)({ type: "take-over", pane_id: "w1:p3" }, false);
+      expect(lines(dir)).toHaveLength(1);
+      expect(auditStatus(dir).last_error).toBeNull();
+      // a log that is not a file is reported as failing, never counted as a log file
+      log.close();
+      rmSync(join(dir, AUDIT_FILE));
+      mkdirSync(join(dir, AUDIT_FILE));
+      const again = new AuditLog(dir);
+      again.frames(phoneActor)({ type: "take-over", pane_id: "w1:p4" }, false);
+      expect(auditStatus(dir)).toMatchObject({ files: 0, bytes: 0, last_error: { code: "EISDIR" } });
+      expect(warning).toHaveBeenCalledTimes(2);
+      again.close();
+    } finally { warning.mockRestore(); }
+  });
+
+  it("never writes its error file through a symlink", () => {
+    if (process.platform === "win32") return;
+    const dir = stateDir();
+    const elsewhere = join(stateDir(), "elsewhere.txt");
+    writeFileSync(elsewhere, "unchanged");
+    symlinkSync(elsewhere, join(dir, "remote-actions.error.json"));
+    mkdirSync(join(dir, AUDIT_FILE));
+    const warning = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      new AuditLog(dir).frames(phoneActor)({ type: "take-over", pane_id: "w1:p1" }, false);
+    } finally { warning.mockRestore(); }
+    expect(readFileSync(elsewhere, "utf8")).toBe("unchanged");
+  });
+});
+
+describe("what the log keeps of a command", () => {
+  it("skips leading variable assignments and leaves out anything shaped like a token", () => {
+    expect(firstWord("GITHUB_TOKEN=ghp_abcdef123456 claude --resume")).toBe("claude");
+    expect(firstWord("env OPENAI_API_KEY=sk-live-XYZ A=1 /usr/local/bin/codex exec")).toBe("codex");
+    expect(firstWord("OPENAI_API_KEY=sk-live-XYZ")).toBeUndefined();
+    for (const token of ["ghp_abcdefghijklmnopqrstuvwxyz0123456789", "sk-live-abcdefghijklmnop", "xoxb-1234-5678-abcdef", "AKIAABCDEFGHIJKLMNOP", "eyJhbGciOiJIUzI1NiJ9.e30.x", "Zk3s9QpL2mN8vR4tY7uW1xA6cE0bH5jD"]) {
+      expect(firstWord(`${token} --flag`)).toBe("[redacted]");
+    }
+    for (const command of ["claude", "codex", "/model", "opencode", "gemini-cli"]) expect(firstWord(`${command} x`)).toBe(command);
+  });
+
+  it("names an agent launched with a secret in front of it, without the secret", async () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir);
+    const body = JSON.stringify({ workspace_id: "w1", agent: { kind: "GITHUB_TOKEN=ghp_LIVEROUTE123 claude" } });
+    const create = new Request("https://pc.invalid/api/tab/create", { method: "POST", headers: { "content-type": "application/json", "content-length": String(body.length) }, body });
+    const creating = log.beginRequest(phoneActor, create, new URL(create.url));
+    await create.json();
+    await creating?.end("/api/tab/create", 502);
+    expect(lines(dir).map(({ target }) => target)).toEqual([{ workspace: "w1", command: "claude" }]);
+    expect(readFileSync(join(dir, AUDIT_FILE), "utf8")).not.toContain("ghp_");
+  });
+});
+
+describe("a request the log never holds up or changes", () => {
+  it("answers at once when the route leaves a body unread that never ends", async () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir);
+    const endless = new Request("https://pc.invalid/api/fs/text?path=a.md", { method: "PUT", body: new ReadableStream<Uint8Array>({ pull() {} }), duplex: "half" } as RequestInit);
+    await bounded(log.beginRequest(phoneActor, endless, new URL(endless.url))!.end("/api/fs/text", 413), 5_000, "the line of a refused upload");
+    expect(lines(dir)).toEqual([expect.objectContaining({ what: "PUT /api/fs/text", target: { path: "a.md" }, outcome: "refused", status: 413 })]);
+  });
+
+  it("reads no more than a small prefix of a large body, whatever the route does with it", async () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir);
+    let pulled = 0;
+    const chunk = new Uint8Array(64 * 1024).fill(0x20);
+    const big = new ReadableStream<Uint8Array>({ pull(controller) { pulled += 1; if (pulled > 1024) controller.close(); else controller.enqueue(chunk); } });
+    const upload = new Request("https://pc.invalid/api/fs/text?path=b.md", { method: "PUT", body: big, duplex: "half" } as RequestInit);
+    await bounded(log.beginRequest(phoneActor, upload, new URL(upload.url))!.end("/api/fs/text", 413), 5_000, "the line of a large upload");
+    expect(pulled).toBeLessThanOrEqual(8);
     expect(lines(dir)).toHaveLength(1);
-    log.close();
+  });
+
+  it("keeps a malformed escape in a path as it came, and an unmatched route by its path", async () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir);
+    for (const path of ["/api/browser-panels/%ZZ", "/api/browser-panels/%E0%A4%A/control/input"]) {
+      const request = new Request(`https://pc.invalid${path}`, { method: "DELETE" });
+      await log.beginRequest(phoneActor, request, new URL(request.url))!.end(`/api/browser-panels/:id`, 404);
+    }
+    const probe = new Request("https://pc.invalid/api/nope", { method: "POST" });
+    await log.beginRequest(phoneActor, probe, new URL(probe.url))!.end("unmatched", 404);
+    expect(lines(dir).map(({ what, target }) => [what, target])).toEqual([
+      ["DELETE /api/browser-panels/:id", { browser: "%ZZ" }],
+      ["DELETE /api/browser-panels/:id", { browser: "%E0%A4%A" }],
+      ["POST /api/nope", undefined],
+    ]);
+  });
+});
+
+describe("the agent link", () => {
+  const READ_OPS = ["thread_list", "thread_read", "thread_config_get", "sessions", "harnesses", "models", "fleet", "devices"];
+
+  it("logs every op that changes something, by what it changes and not by whether it may be retried, and no read", async () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir);
+    const link = { call: async () => ({ kind: "ok" }) } as unknown as Link;
+    const audited = auditedLink(link, log, phoneActor);
+    const ops = [...Object.keys(RETRY), "thread_some_future_op"];
+    for (const op of ops) await audited.call(op, { thread: "t-1" });
+    expect(lines(dir).map(({ what }) => what)).toEqual(ops.filter((op) => !READ_OPS.includes(op)).map((op) => `fap ${op}`));
+    expect(lines(dir).map(({ what }) => what)).toContain("fap thread_config_set");
+  });
+
+  it("names a thread config change, its setting and a plain value, and a call that failed", async () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir);
+    const link = { call: async (op: string) => { if (op === "thread_send") throw new Error("pipe closed"); return { kind: "ok" }; } } as unknown as Link;
+    const audited = auditedLink(link, log, phoneActor);
+    await audited.call("thread_config_set", { thread: "t-1", config_id: "auto_approve", value: true });
+    await audited.call("thread_config_set", { thread: "t-1", config_id: "sandbox_mode", value: "danger-full-access" });
+    await audited.call("thread_config_set", { thread: "t-1", config_id: "note", value: "a long free text that is not a plain name" });
+    await expect(audited.call("thread_send", { thread: "t-1", prompt: "secret plan" })).rejects.toThrow("pipe closed");
+    expect(lines(dir).map(({ what, target, outcome }) => ({ what, target, outcome }))).toEqual([
+      { what: "fap thread_config_set", target: { thread: "t-1", config: "auto_approve", value: "true" }, outcome: "ok" },
+      { what: "fap thread_config_set", target: { thread: "t-1", config: "sandbox_mode", value: "danger-full-access" }, outcome: "ok" },
+      { what: "fap thread_config_set", target: { thread: "t-1", config: "note" }, outcome: "ok" },
+      { what: "fap thread_send", target: { thread: "t-1" }, outcome: "failed" },
+    ]);
+    expect(readFileSync(join(dir, AUDIT_FILE), "utf8")).not.toContain("secret plan");
   });
 });

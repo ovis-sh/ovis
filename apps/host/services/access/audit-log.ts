@@ -9,11 +9,11 @@
  * The file is the owner's alone (0600 in the 0700 state folder), rotated at FILE_BYTES with FILES kept, and is never
  * sent anywhere. A write that fails never changes an answer: its error is kept beside the file for `ovis audit`.
  */
-import { closeSync, constants, existsSync, fchmodSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Json, Link } from "../../../../packages/fap-link/link.ts";
+import type { Json, Link, Result } from "../../../../packages/fap-link/link.ts";
 import type { ClientMessage } from "../../../../packages/protocol/protocol.ts";
-import { RETRY } from "../fap/ops.ts";
+import { errorCode, JsonlFile, writePrivateFile } from "../../platform/jsonl-file.ts";
 import type { Access } from "./access.ts";
 
 export const AUDIT_FILE = "remote-actions.jsonl";
@@ -89,11 +89,29 @@ export function auditActor(facts: {
 /** `text` without its control characters, so a value never breaks a line or a terminal that shows it. */
 const printable = (text: string): string => Array.from(text).filter((char) => { const code = char.codePointAt(0)!; return code >= 0x20 && code !== 0x7f; }).join("");
 
-/** A command as the log keeps it: its first word, without the folder it was run from. */
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const TOKEN_PREFIX = /^(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abprs]-|AKIA|ASIA|eyJ)/;
+/**
+ * A word that may be a secret: a known token's prefix, an assignment, or a long run of letters mixed with digits that is
+ * no path. Over-redacting a long program name is the safe side.
+ */
+const tokenShaped = (word: string): boolean => TOKEN_PREFIX.test(word) || word.includes("=")
+  || (word.length >= 24 && !/^[/.~]/.test(word) && /[0-9]/.test(word) && /[A-Za-z]/.test(word));
+
+/**
+ * A command as the log keeps it: its program's name, without the folder it was run from, past any leading `env` and
+ * NAME=value assignments (which may hold a token); a word that looks like a secret is "[redacted]".
+ */
 export function firstWord(command: string): string | undefined {
-  const word = command.trim().split(/\s+/, 1)[0] ?? "";
+  const words = command.trim().split(/\s+/);
+  let index = words[0] === "env" ? 1 : 0;
+  while (index < words.length && (ASSIGNMENT.test(words[index]!) || (index > 0 && words[0] === "env" && words[index]!.startsWith("-")))) index += 1;
+  const word = words[index] ?? "";
+  if (word === "") return undefined;
+  if (tokenShaped(word)) return "[redacted]";
   const bare = word.startsWith("/") && !word.slice(1).includes("/") ? word : word.split(/[\\/]/).pop() ?? "";
-  return bare === "" ? undefined : printable(bare).slice(0, 64);
+  if (bare === "") return undefined;
+  return tokenShaped(bare) ? "[redacted]" : printable(bare).slice(0, 64);
 }
 
 /** The body and query fields a line names its target by; nothing else of a request is read. */
@@ -139,16 +157,16 @@ export interface AuditStatus {
 
 export function auditStatus(stateDir: string, limits: { fileBytes?: number; files?: number } = {}): AuditStatus {
   const path = join(stateDir, AUDIT_FILE);
+  const fileAt = (name: string) => { try { const stat = statSync(name); return stat.isFile() ? stat : null; } catch { return null; } };
   let files = 0;
   let bytes = 0;
   for (let index = 0; index < (limits.files ?? FILES); index++) {
-    try {
-      bytes += statSync(index === 0 ? path : `${path}.${index}`).size;
-      files += 1;
-    } catch { /* not written yet, or rotated away */ }
+    const stat = fileAt(index === 0 ? path : `${path}.${index}`);
+    if (stat === null) continue;
+    bytes += stat.size;
+    files += 1;
   }
-  let lastWrite: string | null = null;
-  try { lastWrite = statSync(path).mtime.toISOString(); } catch { /* none yet */ }
+  const lastWrite = fileAt(path)?.mtime.toISOString() ?? null;
   let lastError: AuditStatus["last_error"] = null;
   try {
     const error = JSON.parse(readFileSync(join(stateDir, ERROR_FILE), "utf8")) as { code?: unknown; at?: unknown };
@@ -169,20 +187,65 @@ export function auditTail(stateDir: string, count: number, files = FILES): strin
   return kept;
 }
 
-const errorCode = (error: unknown): string => typeof error === "object" && error !== null && "code" in error
-  && typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : "UNKNOWN";
+/**
+ * At most BODY_BYTES of a copy of a request's body, read as the route reads its own; `stop` ends the read where it is,
+ * for a body the route left unread. Never more is buffered for the log, and a body past the bound gives null.
+ */
+function peekBody(body: ReadableStream<Uint8Array>): { readonly text: Promise<string | null>; stop(): void } {
+  const reader = body.getReader();
+  const stop = () => { reader.cancel().catch(() => undefined); };
+  const text = (async () => {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return Buffer.concat(chunks).toString("utf8");
+        size += value.byteLength;
+        if (size > BODY_BYTES) return null;
+        chunks.push(value);
+      }
+    } catch {
+      return null;
+    } finally {
+      stop();
+    }
+  })();
+  return { text, stop };
+}
+
+function jsonObject(text: string | null): Record<string, unknown> | null {
+  if (text === null) return null;
+  try {
+    const body: unknown = JSON.parse(text);
+    return typeof body === "object" && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A path segment as the route was asked it: decoded where it decodes, else as it came. */
+function segment(raw: string): string {
+  try { return printable(decodeURIComponent(raw)).slice(0, 256); } catch { return printable(raw).slice(0, 256); }
+}
 
 export class AuditLog {
   readonly path: string;
-  private fd: number | undefined;
+  private readonly file: JsonlFile;
   private readonly fileBytes: number;
   private readonly files: number;
   private readonly now: () => number;
+  /** the last write failed: warned once, and the error file says so until a write succeeds */
+  private failing = false;
+  /** a write succeeded since the start or since the last failure, so no error file stands */
+  private healthy = false;
+  private closed = false;
 
   constructor(private readonly stateDir: string, options: { fileBytes?: number; files?: number; now?: () => number } = {}) {
     this.path = join(stateDir, AUDIT_FILE);
     this.fileBytes = options.fileBytes ?? FILE_BYTES;
     this.files = options.files ?? FILES;
+    this.file = new JsonlFile(this.path, { fileBytes: this.fileBytes, files: this.files });
     this.now = options.now ?? Date.now;
   }
 
@@ -191,80 +254,66 @@ export class AuditLog {
   }
 
   write(entry: AuditEntry): void {
+    if (this.closed) return;
     const at = new Date(this.now()).toISOString();
-    const bytes = Buffer.from(`${JSON.stringify({ at, ...entry })}\n`);
+    const errorFile = join(this.stateDir, ERROR_FILE);
     try {
-      this.fd ??= this.open();
-      if (fstatSync(this.fd).size + bytes.length > this.fileBytes) this.rotate();
-      let written = 0;
-      while (written < bytes.length) written += writeSync(this.fd, bytes, written);
+      this.file.append(Buffer.from(`${JSON.stringify({ at, ...entry })}\n`));
     } catch (error) {
-      this.close();
-      try {
-        writeFileSync(join(this.stateDir, ERROR_FILE), JSON.stringify({ code: errorCode(error), at }), { mode: 0o600 });
-      } catch { /* the folder itself cannot be written: nothing more to keep */ }
+      this.file.close();
+      this.healthy = false;
+      const code = errorCode(error);
+      try { writePrivateFile(errorFile, JSON.stringify({ code, at })); } catch { /* the folder itself cannot be written: the warning says it */ }
+      if (this.failing) return;
+      this.failing = true;
+      try { console.warn(`Remote action log not written: ${AUDIT_FILE} (${code})`); } catch { /* a diagnostic failure must not change an answer */ }
+      return;
     }
+    this.failing = false;
+    if (this.healthy) return;
+    this.healthy = true;
+    try { rmSync(errorFile, { force: true }); } catch { /* an error file that stays says less than the log that is written */ }
   }
 
+  /** Writes nothing more: the server stops. */
   close(): void {
-    const fd = this.fd;
-    this.fd = undefined;
-    if (fd !== undefined) try { closeSync(fd); } catch { /* already gone */ }
-  }
-
-  private open(): number {
-    mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
-    const fd = openSync(this.path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o600);
-    try {
-      if (!fstatSync(fd).isFile()) throw Object.assign(new Error("not a regular file"), { code: "NOT_REGULAR_FILE" });
-      fchmodSync(fd, 0o600);
-    } catch (error) {
-      closeSync(fd);
-      throw error;
-    }
-    return fd;
-  }
-
-  private rotate(): void {
-    this.close();
-    const oldest = `${this.path}.${this.files - 1}`;
-    if (existsSync(oldest)) rmSync(oldest, { force: true });
-    for (let index = this.files - 2; index >= 0; index--) {
-      const from = index === 0 ? this.path : `${this.path}.${index}`;
-      if (existsSync(from)) renameSync(from, `${this.path}.${index + 1}`);
-    }
-    this.fd = this.open();
+    this.closed = true;
+    this.file.close();
   }
 
   /**
    * The line an admitted HTTP request leaves once answered (`end`), or null when it leaves none: the owner's own, a read
-   * of no file, the client's own bookkeeping. A JSON body is read from a copy after the route has answered, for its
-   * target fields alone.
+   * of no file, the client's own bookkeeping. A JSON body's target fields come from a copy read alongside the route, at
+   * most BODY_BYTES of it (peekBody); the answer never waits for the line, and nothing here changes it.
    */
   beginRequest(actor: AuditActor | null, request: Request, url: URL): { end(route: string, status: number): Promise<void> } | null {
     if (actor === null || QUIET.has(url.pathname)) return null;
     const { method } = request;
     if (!MUTATING.has(method) && !READS.has(url.pathname)) return null;
     const type = request.headers.get("content-type") ?? "";
-    const length = Number(request.headers.get("content-length") ?? "0");
-    const copy = MUTATING.has(method) && request.body !== null && length <= BODY_BYTES && (type === "" || /json|text\/plain/i.test(type)) ? request.clone() : null;
+    const copy = MUTATING.has(method) && request.body !== null && (type === "" || /json|text\/plain/i.test(type)) ? request.clone().body : null;
+    const peek = copy === null ? null : peekBody(copy);
+    const line = (route: string, status: number, body: Record<string, unknown> | null) => {
+      const target: Record<string, string> = {};
+      targetOf(Object.fromEntries(url.searchParams), target);
+      const panel = BROWSER_PANEL.exec(url.pathname)?.[1];
+      if (panel !== undefined) target["browser"] = segment(panel);
+      if (body !== null) targetOf(body, target);
+      this.write({
+        ...actor, what: `${method} ${route === "unmatched" ? printable(url.pathname).slice(0, 256) : route}`,
+        ...(Object.keys(target).length === 0 ? {} : { target }),
+        outcome: status < 400 ? "ok" : status < 500 ? "refused" : "failed", status,
+      });
+    };
     return {
-      end: async (route, status) => {
-        const target: Record<string, string> = {};
-        targetOf(Object.fromEntries(url.searchParams), target);
-        const panel = BROWSER_PANEL.exec(url.pathname)?.[1];
-        if (panel !== undefined) target["browser"] = decodeURIComponent(panel).slice(0, 256);
-        if (copy !== null) {
-          try {
-            const text = await copy.text();
-            const body: unknown = text.length <= BODY_BYTES ? JSON.parse(text) : null;
-            if (typeof body === "object" && body !== null && !Array.isArray(body)) targetOf(body as Record<string, unknown>, target);
-          } catch { /* not a JSON object: the line names no target from it */ }
+      end: (route, status) => {
+        if (peek === null) {
+          line(route, status, null);
+          return Promise.resolve();
         }
-        this.write({
-          ...actor, what: `${method} ${route}`, ...(Object.keys(target).length === 0 ? {} : { target }),
-          outcome: status < 400 ? "ok" : status < 500 ? "refused" : "failed", status,
-        });
+        // a body the route left unread gets nothing more read for the log
+        if (!request.bodyUsed) peek.stop();
+        return peek.text.then((text) => line(route, status, jsonObject(text)));
       },
     };
   }
@@ -306,24 +355,43 @@ export function auditConnection<D extends object>(data: D, log: AuditLog, actor:
 /** What records the frames of the connection whose data this is (core/socket.ts), if another party opened it. */
 export const connectionAudit = (data: object): FrameRecorder | undefined => connectionRecorders.get(data);
 
-/** `link` as an agent-link socket of `actor` uses it: each write op it calls is logged by its op and thread. */
+/**
+ * The agent link's ops that change nothing: every other op, one added upstream later included, is logged. Whether an op
+ * may be retried (fap/ops.ts RETRY) says nothing of this: `thread_config_set` is retried like a read, and turns on a
+ * thread's auto-approve or takes off its sandbox.
+ */
+const FAP_READS: ReadonlySet<string> = new Set(["thread_list", "thread_read", "thread_config_get", "sessions", "harnesses", "models", "fleet", "devices"]);
+
+/** `link` as an agent-link socket of `actor` uses it: each op that changes something is logged by its op and thread. */
 export function auditedLink(link: Link, log: AuditLog, actor: AuditActor): Link {
+  const record = (op: string, params: Json, outcome: AuditEntry["outcome"]) => {
+    const target: Record<string, string> = {};
+    if (typeof params === "object" && params !== null && !Array.isArray(params)) {
+      const fields = params as Record<string, unknown>;
+      targetOf(fields, target);
+      const harness = typeof fields["harness"] === "string" ? firstWord(fields["harness"]) : undefined;
+      if (harness !== undefined) target["command"] = harness;
+      // a config change names its setting, and a value that is a flag or a plain name (`danger-full-access`)
+      if (typeof fields["config_id"] === "string") target["config"] = printable(fields["config_id"]).slice(0, 64);
+      const value = fields["value"];
+      if (typeof value === "boolean" || (typeof value === "string" && NAME.test(value))) target["value"] = String(value);
+    }
+    log.write({ ...actor, what: `fap ${op}`, ...(Object.keys(target).length === 0 ? {} : { target }), outcome });
+  };
   return {
     hello: () => link.hello(),
     subscribe: (params) => link.subscribe(params),
     close: () => link.close(),
-    async call(op: string, params: Json, limits?: Parameters<Link["call"]>[2]) {
-      const result = await link.call(op, params, limits);
-      if (RETRY[op] !== "read") {
-        const target: Record<string, string> = {};
-        if (typeof params === "object" && params !== null && !Array.isArray(params)) {
-          const fields = params as Record<string, unknown>;
-          targetOf(fields, target);
-          const harness = typeof fields["harness"] === "string" ? firstWord(fields["harness"]) : undefined;
-          if (harness !== undefined) target["command"] = harness;
-        }
-        log.write({ ...actor, what: `fap ${op}`, ...(Object.keys(target).length === 0 ? {} : { target }), outcome: result.kind === "ok" ? "ok" : "failed" });
+    async call(op: string, params: Json, limits?: Parameters<Link["call"]>[2]): Promise<Result> {
+      if (FAP_READS.has(op)) return link.call(op, params, limits);
+      let result: Result;
+      try {
+        result = await link.call(op, params, limits);
+      } catch (error) {
+        record(op, params, "failed");
+        throw error;
       }
+      record(op, params, result.kind === "ok" ? "ok" : "failed");
       return result;
     },
   };

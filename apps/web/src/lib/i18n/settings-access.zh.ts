@@ -37,4 +37,6 @@ export const SETTINGS_ACCESS_ZH: Record<string, string> = {
   "Run ovis audit on that PC to see it.": "要查看，请在那台 PC 上运行 ovis audit。",
   "Always on": "始终开启",
   "audit security log history": "审计 安全 日志 记录 历史",
+  "Its last write failed ({code}), so actions are not being logged.": "上次写入失败（{code}），操作没有被记录。",
+  "Not writing": "未在写入",
 };

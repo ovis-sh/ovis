@@ -37,4 +37,6 @@ export const SETTINGS_ACCESS_JA: Record<string, string> = {
   "Run ovis audit on that PC to see it.": "見るには、その PC で ovis audit を実行してください。",
   "Always on": "常にオン",
   "audit security log history": "監査 セキュリティ ログ 記録 履歴",
+  "Its last write failed ({code}), so actions are not being logged.": "最後の書き込みに失敗したため ({code})、操作は記録されていません。",
+  "Not writing": "書き込みできません",
 };

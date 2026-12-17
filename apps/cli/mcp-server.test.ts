@@ -219,6 +219,10 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     await handler.handleMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "machines.list", arguments: {} } });
     expect(sent.map((headers) => [headers.get("x-ovis-client"), headers.get("x-ovis-tool")])).toEqual([["mcp:claude-code", "machines.list"]]);
     expect(caller.current()).toEqual({ name: "mcp:claude-code", tool: undefined });
+    caller.named("Visual Studio Code");
+    expect(caller.current().name).toBe("mcp:Visual-Studio-Code");
+    caller.named("evil\"name\n");
+    expect(caller.current().name).toBe("mcp:Visual-Studio-Code");
     await client.close();
   });
 

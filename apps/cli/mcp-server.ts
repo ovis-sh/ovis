@@ -92,7 +92,11 @@ export function mcpCaller(): McpCaller {
   const tool = new AsyncLocalStorage<string>();
   return {
     current: () => ({ name: `mcp:${client}`, tool: tool.getStore() }),
-    named(name) { if (typeof name === "string" && /^[A-Za-z0-9._@+-]{1,48}$/.test(name)) client = name; },
+    named(name) {
+      // "Visual Studio Code" is sent as Visual-Studio-Code: the host keeps only a plain name
+      const plain = typeof name === "string" ? name.trim().replace(/\s+/g, "-") : "";
+      if (/^[A-Za-z0-9._@+-]{1,48}$/.test(plain)) client = plain;
+    },
     during: (name, call) => tool.run(name, call),
   };
 }
