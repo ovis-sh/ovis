@@ -27,10 +27,6 @@ export function browserRequests(ask: Ask) {
       const url = machineId === undefined ? BROWSER_PANELS_PATH : `${BROWSER_PANELS_PATH}?machine_id=${encodeURIComponent(machineId)}`;
       return (await ask<BrowserPanelList>(url, read(signal))).panels;
     },
-    /** The list's version once it differs from `after`, or after ~25 s with no change: read the list again when it moved. */
-    async changedAfter(after: number, signal?: AbortSignal): Promise<number> {
-      return (await ask<BrowserPanelList>(`${BROWSER_PANELS_PATH}?after=${after}`, read(signal))).version;
-    },
     async open(request: OpenBrowserPanelRequest, signal?: AbortSignal): Promise<BrowserPanel> {
       const init = { method: "POST", headers: { ...FROM_APP, "content-type": "application/json" }, body: JSON.stringify(request), ...(signal && { signal }) };
       return (await ask<BrowserPanelOpened>(BROWSER_PANELS_PATH, init)).panel;

@@ -133,13 +133,10 @@ it("keeps the panel of a tab made a moment ago through the roster reads that cat
     expect(await sdk.browser.list()).toEqual([panel]);
   }));
 
-it("opens a site beside the agent's pane, in a split and in a new tab, each in that pane's own panel, and wakes a window waiting on the list", () =>
-  served(async ({ sdk, app }) => {
+it("opens a site beside the agent's pane, in a split and in a new tab, each in that pane's own panel", () =>
+  served(async ({ sdk }) => {
     const site = "https://example.com/";
-    const seen = await app.browser.changedAfter(-1);
-    const waiting = app.browser.changedAfter(seen);
     const beside = await sdk.browser.open("t1", site);
-    expect(await waiting).toBeGreaterThan(seen);
     expect(beside).toMatchObject({ tabId: "original", paneId: "t1", panel: { url: site, runs_in: "pc", profile: "agent" } });
     const split = await sdk.browser.open("t1", "https://example.com/split", { place: "split" });
     expect(split.tabId).toBe("original");

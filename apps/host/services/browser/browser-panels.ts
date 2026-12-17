@@ -8,13 +8,13 @@
  * frame the page and ended once no panel shows that port. A page of this PC needs nothing, and a site is drawn only
  * by the agent's browser while an agent drives it (browser-control.ts).
  *
- * Every change of what is kept counts up `version`, and a read can wait for the next one: an agent opens a page with
- * no window watching, and every window shows it once it hears.
+ * Every change of what is kept is told to whoever listens (`subscribe`): the windows hear it as a `browser-panels`
+ * machine event, so a page an agent opens with no window asking shows in every window.
  */
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
-  AGENT_PROFILE, BROWSER_PANEL_ID, BROWSER_REFUSALS, MAX_PANELS_PER_PC, PANELS_WAIT_MS, VIEWER_PROFILE, browserPanelPort, browserPanelUrl, forwardedPanelUrl,
+  AGENT_PROFILE, BROWSER_PANEL_ID, BROWSER_REFUSALS, MAX_PANELS_PER_PC, VIEWER_PROFILE, browserPanelPort, browserPanelUrl, forwardedPanelUrl,
   isLocalhostPage, ownersLeft, type BrowserPanel, type BrowserPanelDisplay, type BrowserPanelOwner, type BrowserPanelPlacement, type BrowserRefusal,
 } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
@@ -135,8 +135,7 @@ export class BrowserPanels {
    * has shown yet is one this server has not found yet (herdr's own PCs are read after it starts), not a removed one.
    */
   private readonly listed = new Set<string>();
-  private version = 0;
-  private readonly waiters = new Set<() => void>();
+  private readonly listeners = new Set<() => void>();
 
   constructor(private readonly options: BrowserPanelsOptions) {
     this.path = join(options.stateDir, BROWSER_PANELS_FILE);
@@ -170,10 +169,9 @@ export class BrowserPanels {
     if (this.damaged) console.error(`${this.path} is not a list of browser panels; the next change keeps it as ${damagedCopy(this.path)}`);
   }
 
-  /** What is kept changed: whoever waits on the list hears it, and the file is written. */
+  /** What is kept changed: whoever listens hears it, and the file is written. */
   private changed(): void {
-    this.version += 1;
-    for (const wake of [...this.waiters]) wake();
+    for (const listener of [...this.listeners]) listener();
     this.save();
   }
 
@@ -193,20 +191,10 @@ export class BrowserPanels {
     return [...this.panels.values()].filter((panel) => machineId === undefined || panel.machine_id === machineId).map(shown);
   }
 
-  /** Counts every change of what is kept. */
-  seen(): number {
-    return this.version;
-  }
-
-  /** Resolves once what is kept changed since `after`, after PANELS_WAIT_MS, when `signal` ends or with the server. */
-  async changeAfter(after: number, signal?: AbortSignal): Promise<void> {
-    if (this.version !== after || signal?.aborted === true) return;
-    await new Promise<void>((resolve) => {
-      const wake = (): void => { clearTimeout(timer); signal?.removeEventListener("abort", wake); this.waiters.delete(wake); resolve(); };
-      const timer = setTimeout(wake, PANELS_WAIT_MS);
-      this.waiters.add(wake);
-      signal?.addEventListener("abort", wake, { once: true });
-    });
+  /** Calls `listener` after each change of what is kept, until the function it returns is called. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
   }
 
   private held(id: string): KeptPanel {
@@ -253,7 +241,6 @@ export class BrowserPanels {
   stop(): void {
     clearTimeout(this.recheck);
     this.recheck = undefined;
-    for (const wake of [...this.waiters]) wake();
   }
 
   /**

@@ -119,12 +119,10 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
   // opened in this window, and not yet heard to be kept: only such a placed page is asked of the server
   const asked = placed && address !== null && frontPane !== null && layout.asked(servedBy, frontPane, address);
 
-  // read on every connect, and again whenever the server says its list changed: an agent opens and closes pages with
-  // no window asking
+  // read on every connect; a change on the server (an agent opened a page) is read again as the server tells it
+  // (lib/useMachineRoster.ts)
   useEffect(() => {
-    if (!live || watching || placed) return;
-    void panels.refresh();
-    return panels.watch();
+    if (live && !watching && !placed) void panels.refresh();
   }, [panels, live, watching, placed]);
 
   // a page an edit made here took out of a pane's panel: that pane's tab lets go of the panel the server keeps it as,

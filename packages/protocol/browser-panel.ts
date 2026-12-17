@@ -20,12 +20,11 @@
  */
 
 /**
- * GET lists (`?after=<version>` waits for a change of the list, up to PANELS_WAIT_MS), POST opens; `/<id>` reads or
- * closes one; `/<id>/display` names the address a window frames.
+ * GET lists, POST opens; `/<id>` reads or closes one; `/<id>/display` names the address a window frames. Every change
+ * of the list is told to the windows as a `browser-panels` machine event (packages/protocol/machines.ts), on the socket
+ * they already hold: an agent opens and closes pages with no window asking.
  */
 export const BROWSER_PANELS_PATH = "/api/browser-panels";
-/** How long a list read with `after` waits for a change before it answers with what is there. */
-export const PANELS_WAIT_MS = 25_000;
 /**
  * The panels one PC keeps, and the ports of an SSH PC the server forwards at once
  * (apps/host/services/machines/port-forward.ts): one number, since each panel of an SSH PC needs a port of its own
@@ -63,8 +62,7 @@ export interface BrowserPanel {
   opened_at: number;
 }
 
-/** `version` grows with every change of the list: a read with `after` answers once it is past that. */
-export interface BrowserPanelList { panels: BrowserPanel[]; version: number }
+export interface BrowserPanelList { panels: BrowserPanel[] }
 
 /**
  * POST /api/browser-panels: `url` opened for the tab of `pane_id`, a pane of the PC `machine_id` (this PC when left

@@ -101,24 +101,19 @@ describe("opening a panel", () => {
     expect(registry(dir, here()).panels.list()).toEqual([placed]);
   }));
 
-  it("wakes a read waiting for a change once a page is opened or closed, and not for an open that changes nothing", () => withTempDir("ovis-panels-", async (dir) => {
+  it("tells its listeners each time a page is opened or closed, and not for an open that changes nothing", () => withTempDir("ovis-panels-", async (dir) => {
     const { panels } = registry(dir, here());
-    const before = panels.seen();
-    const opening = panels.changeAfter(before);
+    let told = 0;
+    const stop = panels.subscribe(() => { told += 1; });
     const panel = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
-    await opening;
-    const opened = panels.seen();
-    expect(opened).toBeGreaterThan(before);
+    expect(told).toBe(1);
     await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
-    expect(panels.seen()).toBe(opened);
-    const closing = panels.changeAfter(opened);
+    expect(told).toBe(1);
     await panels.close(panel.id);
-    await closing;
-    expect(panels.seen()).toBeGreaterThan(opened);
-    const stop = new AbortController();
-    const waiting = panels.changeAfter(panels.seen(), stop.signal);
-    stop.abort();
-    await waiting;
+    expect(told).toBe(2);
+    stop();
+    await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
+    expect(told).toBe(2);
   }));
 
   it("refuses a PC it cannot show a page of, a pane that is closed and a profile that is not shared", () => withTempDir("ovis-panels-", async (dir) => {

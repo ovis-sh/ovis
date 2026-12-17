@@ -14,12 +14,7 @@ const front = (store: BrowserPanelStore, machineId: string, tabId: string): Brow
 
 function server() {
   const calls: string[] = [];
-  let version = 0;
-  const waiting = new Set<(version: number) => void>();
-  const changedAfter = (after: number, signal?: AbortSignal): Promise<number> => after !== version ? Promise.resolve(version) : new Promise((resolve, reject) => {
-    waiting.add(resolve);
-    signal?.addEventListener("abort", () => { waiting.delete(resolve); reject(new DOMException("stopped", "AbortError")); }, { once: true });
-  });
+
   /** resolved by the next read of the list */
   let listed = Promise.withResolvers<void>();
   const lists: PromiseWithResolvers<unknown>[] = [];
@@ -34,37 +29,29 @@ function server() {
       listed = Promise.withResolvers<void>();
       return asked.promise as Promise<BrowserPanel[]>;
     },
-    changedAfter,
     open: (request: OpenBrowserPanelRequest) => { calls.push(`open ${request.machine_id} ${request.pane_id} ${request.url}`); const asked = Promise.withResolvers<BrowserPanel>(); opens.push(asked); return asked.promise; },
     display: async (id: string) => { calls.push(`display ${id}`); return { url: "http://127.0.0.1:40001/" }; },
     close: (id: string, tabId?: string) => { calls.push(`close ${id} ${tabId}`); const asked = Promise.withResolvers<BrowserPanel | null>(); closes.push(asked); return asked.promise; },
   });
   let changes = 0;
   store.subscribe(() => { changes += 1; });
-  /** the server's list changed: a wait on it answers with the next version */
-  const change = (): void => { version += 1; for (const wake of [...waiting]) wake(version); waiting.clear(); };
-  return { store, calls, lists, opens, closes, changes: () => changes, nextList: () => listed.promise, change, waits: () => waiting.size };
+  return { store, calls, lists, opens, closes, changes: () => changes, nextList: () => listed.promise };
 }
 
 describe("the server's list", () => {
-  it("is read again each time the server says it changed, with no read for the first answer, until the watch ends", async () => {
-    const { store, calls, lists, change, nextList, waits } = server();
-    const stop = store.watch();
-    const waitsOnce = async (): Promise<void> => { while (waits() === 0) await Promise.resolve(); };
-    await waitsOnce();
+  it("is read again when the server says it changed, by a window that reads it, and by none that never did", async () => {
+    const { store, calls, lists } = server();
+    store.changedOnServer();
     expect(calls).toEqual([]);
-    const read = nextList();
-    change();
+    let read = store.refresh();
+    lists[0]!.resolve([]);
     await read;
-    expect(calls).toEqual(["list"]);
-    lists[0]!.resolve([panel("p1", ["t1"])]);
-    await waitsOnce();
+    store.changedOnServer();
+    expect(calls).toEqual(["list", "list"]);
+    lists[1]!.resolve([panel("p1", ["t1"])]);
+    read = store.refresh();
+    await read;
     expect(store.list().map(({ id }) => id)).toEqual(["p1"]);
-    stop();
-    expect(waits()).toBe(0);
-    change();
-    await Promise.resolve();
-    expect(calls).toEqual(["list"]);
   });
 
   it("says whether the server keeps panels at all, and keeps the last list through a read that fails", async () => {

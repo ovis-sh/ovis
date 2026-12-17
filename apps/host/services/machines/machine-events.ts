@@ -19,6 +19,8 @@ export interface MachineEventDocument {
   preferences?: { get(): SharedPreferences; subscribe(listener: (preferences: SharedPreferences) => void): () => void } | undefined;
   herdrSidebar?: { get(): AgentRowTokens | null; subscribe(listener: (agents: AgentRowTokens | null) => void): () => void } | undefined;
   seen?: { list(): SeenFinish[]; subscribe(listener: (finish: SeenFinish) => void): () => void } | undefined;
+  /** the browser panels this server keeps (apps/host/services/browser/browser-panels.ts): each change is told, never what changed */
+  browserPanels?: { subscribe(listener: () => void): () => void } | undefined;
   /** Filtered for the authenticated device and browser at the transport's admission boundary. */
   pairings?: { subscribe(listener: (event: DevicePairedEvent | DevicePairedSeenEvent | DeviceRemovedEvent | RelayPairingsEvent | RemotePairingsEvent | PendingRedemptionsEvent) => void): () => void } | undefined;
   /**
@@ -35,7 +37,7 @@ export function machineVisibility(manager: Pick<MachineManager, "ownWindowDrives
 }
 
 /** Initial documents and subsequent invalidations use exactly the same redaction on either transport. */
-export function subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, hidden }: MachineEventDocument, send: (event: MachineEvent) => void): () => void {
+export function subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, browserPanels, pairings, hidden }: MachineEventDocument, send: (event: MachineEvent) => void): () => void {
   const stops: Array<() => void> = [];
   let active = true;
   let lastRoster: string | null = null;
@@ -87,6 +89,7 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
       tell({ type: "seen", finishes: seen.list().filter(shown) });
       stops.push(seen.subscribe((finish) => { if (shown(finish)) tell({ type: "seen", finishes: [finish] }); }));
     }
+    if (browserPanels) stops.push(browserPanels.subscribe(() => tell({ type: "browser-panels" })));
     if (pairings) stops.push(pairings.subscribe(tell));
     return stop;
   } catch (error) { stop(); throw error; }

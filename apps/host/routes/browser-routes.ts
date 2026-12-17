@@ -94,13 +94,7 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
   const { method } = request;
   if (rest.length === 0) {
     setRequestRoute(BROWSER_PANELS_PATH);
-    if (method === "GET") {
-      const after = url.searchParams.get("after");
-      const seen = after === null ? undefined : Number(after);
-      if (seen !== undefined && !Number.isSafeInteger(seen)) return fail("invalid_query", "after is a whole number", 400);
-      if (seen !== undefined) await panels.changeAfter(seen, request.signal);
-      return jsonResponse({ panels: panels.list(url.searchParams.get("machine_id") ?? undefined), version: panels.seen() } satisfies BrowserPanelList, 200, NO_STORE);
-    }
+    if (method === "GET") return jsonResponse({ panels: panels.list(url.searchParams.get("machine_id") ?? undefined) } satisfies BrowserPanelList, 200, NO_STORE);
     if (method !== "POST") return fail("method_not_allowed", "Use GET or POST", 405);
     const body: unknown = await request.json().catch(() => null);
     if (!isJsonObject(body) || Object.keys(body).some((key) => !OPEN_FIELDS.has(key)) || typeof body["pane_id"] !== "string" || body["pane_id"] === ""
