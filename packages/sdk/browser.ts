@@ -1,8 +1,9 @@
-import type { BrowserPanel, BrowserPanelDisplay } from "../protocol/browser-panel.ts";
+import { BROWSER_REFUSALS, browserPanelUrl, isLocalhostPage, type BrowserPanel, type BrowserPanelDisplay, type BrowserRefusal } from "../protocol/browser-panel.ts";
+import { machinePath } from "../protocol/machines.ts";
 import type { ActionResult, AgentAction, BrowserControl, ControlState, PageRead } from "../protocol/browser-control.ts";
 import { browserRequests } from "./browser-requests.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
-import { type OvisTransport, assertValidMachineId, readSnapshot, requestJson } from "./transport.ts";
+import { type OvisTransport, assertValidMachineId, readSnapshot, requestJson, sendJson } from "./transport.ts";
 import { createWorkspacesApi } from "./workspaces.ts";
 
 export interface BrowserPanelOptions {
@@ -134,21 +135,29 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
   const pc = assertValidMachineId(machineId);
   const requests = browserRequests((url, init) => requestJson(transport, url, init));
   const workspaces = createWorkspacesApi(transport, pc);
-  /** The pane the page is to stand beside, made first for `split` and `tab`. */
-  const paneFor = async (paneId: string, place: BrowserPlace, signal?: AbortSignal): Promise<string> => {
-    if (place === "beside") return paneId;
-    if (place === "split") return (await workspaces.split(paneId, "right", { signal })).pane.pane_id;
-    if (typeof place === "object" && "paneId" in place) return place.paneId;
+  /** The pane the page is to stand beside; `made` for one made for it (`split`, `tab`), which goes again if the page is refused. */
+  const paneFor = async (paneId: string, place: BrowserPlace, signal?: AbortSignal): Promise<{ pane: string; made: boolean }> => {
+    if (place === "beside") return { pane: paneId, made: false };
+    if (place === "split") return { pane: (await workspaces.split(paneId, "right", { signal })).pane.pane_id, made: true };
+    if (typeof place === "object" && "paneId" in place) return { pane: place.paneId, made: false };
     const { panes } = await readSnapshot(transport, pc, { signal });
     if (place === "tab") {
       const own = panes.find((pane) => pane.pane_id === paneId);
       if (own === undefined) throw new OvisError({ kind: "not_found", code: "pane_not_found", message: "This pane is closed." });
-      return (await workspaces.createTab(own.workspace_id, { signal })).pane_id;
+      return { pane: (await workspaces.createTab(own.workspace_id, { signal })).pane_id, made: true };
     }
     const inTab = panes.filter((pane) => pane.tab_id === place.tabId);
     const front = inTab.find((pane) => pane.focused) ?? inTab[0];
     if (front === undefined) throw new OvisError({ kind: "not_found", code: "tab_not_found", message: "No tab of this PC has that ID." });
-    return front.pane_id;
+    return { pane: front.pane_id, made: false };
+  };
+  /** What the server would refuse of the page whatever pane it stands beside, said before a pane is made for it. */
+  const refusal = (url: string, profile: string | undefined): BrowserRefusal | null => {
+    const address = browserPanelUrl(url);
+    if (address === null) return "browser_not_web";
+    const local = isLocalhostPage(address);
+    if (profile !== undefined && profile !== (local ? "viewer" : "agent")) return "browser_profile_not_shared";
+    return !local && pc !== "local" ? "browser_wrong_pc" : null;
   };
   const driver = (panelId: string, key: string): BrowserDriver => {
     requireText(panelId, "panelId", "browser.driver");
@@ -190,8 +199,18 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
       requireText(paneId, "paneId", "browser.open");
       requireText(url, "url", "browser.open");
       const { profile, place, signal } = checked(options, OPEN_KEYS, "browser.open") ?? {};
-      const beside = await paneFor(paneId, place === undefined ? "beside" : placeOf(place), signal);
-      const panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement: "pane", ...(profile !== undefined ? { profile } : {}) }, signal);
+      const where = place === undefined ? "beside" : placeOf(place);
+      const refused = refusal(url, profile);
+      if (refused !== null) throw new OvisError({ kind: BROWSER_REFUSALS[refused].status === 403 ? "forbidden" : "usage", code: refused, message: BROWSER_REFUSALS[refused].message });
+      const { pane: beside, made } = await paneFor(paneId, where, signal);
+      let panel: BrowserPanel;
+      try {
+        panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement: "pane", ...(profile !== undefined ? { profile } : {}) }, signal);
+      } catch (error) {
+        // the split or tab made for a page the server refused is no one's: it goes, and the refusal is told
+        if (made) await sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: beside }).catch(() => undefined);
+        throw error;
+      }
       const owner = panel.owners.find((held) => held.pane_id === beside);
       if (owner === undefined) throw new OvisError({ kind: "protocol", code: "unexpected_response", message: "browser.open got no tab back for the pane." });
       return { panel, tabId: owner.tab_id, paneId: owner.pane_id };

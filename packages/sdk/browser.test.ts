@@ -82,6 +82,25 @@ describe("client.browser", () => {
     ]);
   });
 
+  it("makes no split or tab for a page the server would refuse beside any pane, and closes the one it made for a page refused", async () => {
+    const { calls, sdk } = fixture(
+      Response.json({ ok: true, pane: { pane_id: "w1:p2" } }),
+      Response.json({ error: { code: "browser_panels_full", message: "full" } }, { status: 409 }),
+      Response.json({ ok: true }),
+    );
+    const browser = sdk();
+    await expect(browser.open("w1:p1", "file:///etc/passwd", { place: "split" })).rejects.toMatchObject({ kind: "usage", code: "browser_not_web" });
+    await expect(browser.open("w1:p1", "https://example.com/", { place: "tab", profile: "viewer" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
+    await expect(sdk("desk").open("w1:p1", "https://example.com/", { place: "split" })).rejects.toMatchObject({ kind: "usage", code: "browser_wrong_pc" });
+    expect(calls).toEqual([]);
+    await expect(browser.open("w1:p1", "https://example.com/", { place: "split" })).rejects.toMatchObject({ code: "browser_panels_full" });
+    expect(calls.map((call) => `${call.method} ${call.path} ${JSON.stringify(call.body ?? null)}`)).toEqual([
+      'POST /api/pane/split {"pane_id":"w1:p1","direction":"right"}',
+      'POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p2","url":"https://example.com/","placement":"pane"}',
+      'POST /api/pane/close {"pane_id":"w1:p2"}',
+    ]);
+  });
+
   it("gives each refusal under its own code, and never the host's text", async () => {
     const codes = Object.keys(BROWSER_REFUSALS) as BrowserRefusal[];
     const { sdk } = fixture(...codes.map((code) => Response.json({ error: { code, message: "/home/someone/private: the host's own words" } }, { status: BROWSER_REFUSALS[code].status })));

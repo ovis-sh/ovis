@@ -15,7 +15,7 @@
  * control is refused unless the person running Ovis set OVIS_BROWSER_NO_SANDBOX=1.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { CONTROL_VIEWPORT, type ControlFrame } from "../../../../packages/protocol/browser-control.ts";
@@ -188,8 +188,9 @@ interface Running {
 async function startBrowser(profile: string): Promise<Running> {
   const chrome = findChrome();
   if (chrome === null) throw new Error("no Chrome, Chromium, Edge or Brave found (set OVIS_CHROME_PATH)");
-  // the profile holds the agent's sign-ins: this user's alone
+  // the profile holds the agent's sign-ins: this user's alone, a folder made by an earlier release or by hand included
   mkdirSync(profile, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(profile, 0o700);
   const args = [
     "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
     "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--mute-audio",
