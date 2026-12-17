@@ -35,6 +35,8 @@ if (isConnectionScreen) {
       ipcRenderer.on("ovis:status", (_event, status: unknown) => listener(status));
     },
     retry: () => ipcRenderer.send("ovis:retry"),
+    // the failed start's one action: main runs the one its own status names (startFailure.ts), never one the page picks
+    act: () => ipcRenderer.send("ovis:act"),
     showLogs: () => ipcRenderer.send("ovis:logs"),
   });
 } else {
