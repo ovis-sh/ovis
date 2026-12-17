@@ -9,8 +9,7 @@ import { appBuild } from "../services/updates/app-revision.ts";
 import { homedir } from "node:os";
 import { handleFileRequest } from "./file-routes.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
-import { defaultStateDir } from "../platform/update-state.ts";
-import type { FileSafetyScope } from "../services/files/file-view.ts";
+import { serverFileScope } from "../services/files/file-view.ts";
 import { handlePluginRequest } from "./plugin-routes.ts";
 import { handlePaneRequest } from "./pane-routes.ts";
 import { handleTasksRequest } from "./tasks-routes.ts";
@@ -23,6 +22,8 @@ import { ConversationNotStarted, ConversationUnavailable } from "../agents/commo
 import { catalogLocate, handleSideQuestionRequest } from "../panes/side-question.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleSessionHistoryRequest, handleSessionResumeRequest, SESSION_HISTORY_PATH, SESSION_RESUME_PATH } from "./session-history-routes.ts";
+import { handleStoppedSessionsRequest } from "./stopped-sessions-routes.ts";
+import { STOPPED_SESSIONS_PATH } from "../../../packages/protocol/stopped-sessions.ts";
 import { setRequestRoute } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { handlePaneModelRequest } from "../panes/pane-model.ts";
@@ -62,10 +63,7 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   }));
   if (agentSkillsResponse) return agentSkillsResponse;
 
-  const fileScope: FileSafetyScope = {
-    stateDir: options.stateDir ?? defaultStateDir(),
-    ...(options.siblingStateDir ? { extraStateDirs: [options.siblingStateDir] } : {}),
-  };
+  const fileScope = serverFileScope(options);
 
   const filesResponse = await handleFileRequest(request, url, pathname, { bridgeAuthorized, requestHost, forwarded, client, access }, fileScope);
   if (filesResponse) return filesResponse;
@@ -128,6 +126,11 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
     setRequestRoute(SESSION_RESUME_PATH);
     // agent.start can legitimately take a minute; Bun's default idle timeout is shorter
     return handleSessionResumeRequest(request, { readOnly, agents, stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome }, holdOpen: (seconds) => ctx.timeout(request, seconds) });
+  }
+
+  if (pathname === STOPPED_SESSIONS_PATH) {
+    setRequestRoute(STOPPED_SESSIONS_PATH);
+    return handleStoppedSessionsRequest(request, { readOnly, service: ctx.services.stoppedSessions, holdOpen: (seconds) => ctx.timeout(request, seconds) });
   }
 
   const interaction = agents.interaction({

@@ -250,6 +250,8 @@ const STATIC_ROUTES: Record<string, (paneId: string) => Response> = {
   "/api/telemetry": () => noStore({ error: { code: "not_found", message: "This server sends no telemetry" } }, 404),
   // the demo keeps no browser panels, as a server that manages no PCs: a page opened here is this window's own
   "/api/browser-panels": () => noStore({ error: { code: "not_found", message: "The demo keeps no browser panels" } }, 404),
+  // the demo's PCs never restart: nothing was stopped, and a restore has nothing to start
+  "/api/sessions/stopped": () => noStore({ restart: null, sessions: [] }),
   "/api/herdr/update": () => noStore({ supported: false, phase: "idle", server_version: null, binary_version: null, stale: false, output: null, finished_at: null }),
   "/api/portal": () => noStore(demoPortal()),
   "/api/relay": () => noStore(demoRelayStatus()),
@@ -259,6 +261,7 @@ const STATIC_ROUTES: Record<string, (paneId: string) => Response> = {
   "/api/devices/tailnet-nodes": () => noStore({ pending: null, nodes: [] }),
   ...sameRoutes(["/api/portal/start", "/api/portal/stop", "/api/portal/invite"], () => error("portal_unsupported", "The demo opens no public address.", 409)),
   "/api/herdr-ui": () => noStore({ copy_on_select: true, keys: resolveHerdrKeys(undefined) }),
+  "/api/ghostty-config": () => demoAuth.role === "watch" ? readOnly() : noStore({ error: { code: "ghostty_config_unreadable", message: "Not a readable Ghostty config", paths: ["~/.config/ghostty/config.ghostty"] } }, 404),
   // the own window's Tailscale controls: the demo serves at once, and has the app "opened" (its /api/access then says what it says)
   "/api/access/tailscale/serve": () => json({ port: 7317, platform: "darwin", relay: demoRelayStatus(), tailscale: { state: "running", dns_name: "workstation.example.ts.net", serving_url: "https://workstation.example.ts.net", serve_command: null, serve_url: null } }),
   "/api/system": () => noStore(systemReport()),

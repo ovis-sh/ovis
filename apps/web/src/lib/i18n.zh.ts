@@ -4,6 +4,7 @@ import { SETTINGS_AGENTS_ZH } from "./i18n/settings-agents.zh.ts";
 import { SETTINGS_COMPOSER_ZH } from "./i18n/settings-composer.zh.ts";
 import { SETTINGS_HELP_ZH } from "./i18n/settings-help.zh.ts";
 import { SETTINGS_LAYOUT_ZH } from "./i18n/settings-layout.zh.ts";
+import { SETTINGS_GHOSTTY_ZH } from "./i18n/settings-ghostty.zh.ts";
 import { TERMINAL_ZH } from "./i18n/terminal.zh.ts";
 import { COMPOSER_ZH } from "./i18n/composer.zh.ts";
 import { CHAT_ZH } from "./i18n/chat.zh.ts";
@@ -21,6 +22,7 @@ import { RELAY_ZH } from "./i18n/relay.zh.ts";
 import { DASHBOARD_ZH } from "./i18n/dashboard.zh.ts";
 import { RUNTIME_MOVE_ZH } from "./i18n/runtime-move.zh.ts";
 import { MOVE_SUGGESTION_ZH } from "./i18n/move-suggestion.zh.ts";
+import { STOPPED_SESSIONS_ZH } from "./i18n/stopped-sessions.zh.ts";
 import { BROWSER_ZH } from "./i18n/browser.zh.ts";
 import { APP_NAMES_ZH } from "./i18n/app-names.ts";
 
@@ -151,6 +153,7 @@ const BASE: Record<string, string> = {
   "{current} of {total}": "第 {current} 个，共 {total} 个",
   "Recent folders": "最近的文件夹",
   "Dismiss": "关闭",
+  "Restore": "恢复",
   "OK": "确定",
   "Input line": "输入框",
   "Settings": "设置",
@@ -497,6 +500,9 @@ const BASE: Record<string, string> = {
   "Zoom or unzoom pane": "放大或取消放大窗格",
   "Close pane": "关闭面板",
   "Close tab": "关闭标签页",
+  "Close other tabs": "关闭其他标签页",
+  "Close tabs to the right": "关闭右侧标签页",
+  "Pinned": "已固定",
   "Plan: {done} of {total} done": "计划：已完成 {done}/{total}",
   "Plan": "计划",
   "Something went wrong": "出了点问题",
@@ -778,7 +784,7 @@ const BASE: Record<string, string> = {
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
-  settings: { ...SETTINGS_ZH, ...SETTINGS_ACCESS_ZH, ...SETTINGS_COMPOSER_ZH, ...SETTINGS_LAYOUT_ZH, ...SETTINGS_AGENTS_ZH, ...SETTINGS_HELP_ZH },
+  settings: { ...SETTINGS_ZH, ...SETTINGS_ACCESS_ZH, ...SETTINGS_COMPOSER_ZH, ...SETTINGS_LAYOUT_ZH, ...SETTINGS_GHOSTTY_ZH, ...SETTINGS_AGENTS_ZH, ...SETTINGS_HELP_ZH },
   terminal: TERMINAL_ZH,
   composer: COMPOSER_ZH,
   chat: CHAT_ZH,
@@ -796,6 +802,7 @@ export const ZH_PARTS: Record<string, Record<string, string>> = {
   dashboard: DASHBOARD_ZH,
   "runtime-move": RUNTIME_MOVE_ZH,
   "move-suggestion": MOVE_SUGGESTION_ZH,
+  "stopped-sessions": STOPPED_SESSIONS_ZH,
   browser: BROWSER_ZH,
 };
 

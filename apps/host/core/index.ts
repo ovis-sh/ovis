@@ -6,3 +6,4 @@ export { DelegationRefused, type DelegationBook } from "./delegations.ts";
 export { agentOf, pinTarget } from "./delegation-target.ts";
 export { confirmedTargets, targetRefusals } from "./session-targets.ts";
 export { workspaceFolder, resumeTimedOut, type HistoryFault, type PaneProcesses, type StoreOptions } from "./session-history.ts";
+export { serverPorts, StoppedSessions } from "./stopped-sessions.ts";
