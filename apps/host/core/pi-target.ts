@@ -73,7 +73,7 @@ export function checkPiTarget(pinned: PendingIdentity, now: Seen | undefined): v
 /** Pin what a lookup saw, or check it against the pin already held (checkPiTarget keeps the earlier sighting). */
 export function pinPiTarget(identity: PendingIdentity, seen: Seen): void {
   if (identity.piSession) return checkPiTarget(identity, seen);
-  const { terminalId, report, reportAfter, startedAt, firstAt, ...target } = seen;
+  const { terminalId, report, reportAfter, startedAt: _startedAt, firstAt: _firstAt, ...target } = seen;
   identity.piSession = target;
   if (terminalId !== identity.terminalId || reportDisagrees(identity, { report, reportAfter })) throw piChanged();
 }
