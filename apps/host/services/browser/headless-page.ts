@@ -249,7 +249,8 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
       popups.add(attached);
       void pipe.call("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, false, attached)
         .then(() => pipe.call("Runtime.runIfWaitingForDebugger", {}, false, attached))
-        .finally(() => pipe.call("Target.closeTarget", { targetId: info.targetId }, true))
+        .catch(() => undefined)
+        .then(() => pipe.call("Target.closeTarget", { targetId: info.targetId }, true))
         .catch(() => undefined);
     });
     await pipe.call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, true);
