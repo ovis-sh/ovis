@@ -1,6 +1,6 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { EventEmitter } from "node:events";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PI_ASK_BRIDGE_DIRECTORY, PI_ASK_EVENTS } from "../../../packages/protocol/pi-ask-bridge.ts";
@@ -92,7 +92,9 @@ async function fixture(legacy = false, linked = false) {
     // herdr's pane as a later read of its report shows it (a lookup's last agent read, pane.get)
     lastRead: (): HerdrPane => ({ ...pane }),
     // runs during every read of herdr's report (a lookup's first, its last before the branch proof, pane.get), and after each lookup
-    reportRead: async (_phase: "start" | "again" | "pane") => {}, looked: (_lookup: number) => {}, wrote: (_write: string) => {} };
+    reportRead: async (_phase: "start" | "again" | "pane") => {}, looked: (_lookup: number) => {}, wrote: (_write: string) => {},
+    // the processes in front as a lookup's foreground check reads them
+    front: processes as readonly { pid: number; name: string; argv: string[] }[] };
   const lookupStarted = Promise.withResolvers<void>();
   const lookup = spyOn(pi, "piTranscriptPath").mockImplementation(async (id, dir, opts) => {
     lookupStarted.resolve();
@@ -100,7 +102,7 @@ async function fixture(legacy = false, linked = false) {
     await f.reportRead("start");
     const found = await resolve(id, dir, {
       ...opts, agent: f.agentAt(call), processes, environOf: () => [`PI_CODING_AGENT_DIR=${root}`],
-      processesAfter: async () => { await f.after(); return processes; },
+      processesAfter: async () => { await f.after(); return f.front; },
       agentAfter: async () => {
         await f.reportRead("again");
         const now = f.lastRead();
@@ -840,6 +842,38 @@ unix.each(routes2.flatMap(route => (["paste", "Enter"] as const).flatMap(step =>
     // nothing is written once another file stands at the pinned path
     if (atReplace === null) expect(writes).toEqual(["paste:A", "Enter:A"]);
     else expect(writes.length).toBe(atReplace);
+  },
+);
+
+// After the last lookup's reread of herdr's record, no write goes on: another Pi in front, a report required at submit that
+// one read of that lookup missed, or a transcript emptied in place.
+unix.each(routes2.flatMap(route => (["paste", "Enter"] as const).flatMap(step => (["another Pi in front", "required report gap", "transcript emptied"] as const)
+  .flatMap(change => [1, 2, 3, 4].map(k => [route, step, change, k] as const)))))(
+  "Pi %s %s writes nothing after %s at lookup %d after attach", async (route, step, change, k) => {
+    const f = await fixture();
+    let armed = false, rereads = 0, written = 0, atChange: number | null = null;
+    f.wrote = () => { written++; };
+    const agentAt = f.agentAt;
+    let gap = -1;
+    f.agentAt = call => call === gap ? { ...f.pane, agent_session: null } : agentAt(call);
+    f.reportRead = async phase => {
+      if (!armed || phase !== "start" || ++rereads !== k) return;
+      atChange = written;
+      // herdr's first read of this lookup misses the report; its reread before the branch proof sees it again
+      if (change === "required report gap") gap = f.lookups();
+    };
+    const reread = f.lastRead;
+    f.lastRead = () => {
+      if (atChange !== null && change === "another Pi in front" && f.front[0]?.pid !== 41002) {
+        f.front = [{ pid: 41002, name: "pi", argv: ["pi"] }];
+        spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: [...f.front] });
+      }
+      if (atChange !== null && change === "transcript emptied") truncateSync(f.path, 0);
+      return reread();
+    };
+    const { writes } = await deliver(f, route, at => { if (at === step) armed = true; });
+    if (atChange === null) expect(writes).toEqual(["paste:A", "Enter:A"]);
+    else expect(writes.length).toBe(atChange);
   },
 );
 

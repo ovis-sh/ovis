@@ -1,6 +1,7 @@
 import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { afterEach, expect, it, mock, setSystemTime, spyOn } from "bun:test";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
@@ -16,7 +17,11 @@ import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 
-afterEach(() => { forgetAbsentClaudePanes([]); mock.restore(); setSystemTime(); });
+const sessionDirs: string[] = [];
+afterEach(() => {
+  forgetAbsentClaudePanes([]); mock.restore(); setSystemTime();
+  for (const dir of sessionDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const PROMPT = "Enter passphrase for key '/tmp/key': ";
 
@@ -26,8 +31,11 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
   afterDrain?: (pane: Pane, turn: () => Promise<void>) => Promise<void>;
   behind?: number;
   herdrStatus?: string }) {
-  const id = crypto.randomUUID();
-  const path = `/fixture/2026-10-24T01-34-00-000Z_${id}.jsonl`;
+  // a session Pi has written: the lookup authorizes only a file that exists
+  const dir = mkdtempSync(join(tmpdir(), "ovis-birth-pi-"));
+  sessionDirs.push(dir);
+  const path = join(dir, `2026-10-24T01-34-00-000Z_${crypto.randomUUID()}.jsonl`);
+  writeFileSync(path, `${JSON.stringify({ type: "session", version: 3, id: "session" })}\n`);
   // herdr reports the Pi session the lookup names, as the pane below shows it, and the extension proves its branch
   spyOn(pi, "piTranscriptPath").mockImplementation(async (_pane, _dir, options) => heldToPiLookup(options, async () => pane,
     mode === "pi" ? { path, agentDir: null, identity: "1:1", selection: { generation: "g", leaf: "l" } } : null));

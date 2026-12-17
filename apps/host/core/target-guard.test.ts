@@ -757,8 +757,12 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
 
   it("withholds Pi Enter if Pi switches branches on the same PID during the final foreground lookup", async () => {
     let branchGen = "gen-A";
+    // a written session: the lookup authorizes only a file that exists
+    const sessionDir = mkdtempSync(join(tmpdir(), "ovis-guard-pi-"));
+    const sessionFile = join(sessionDir, "pi-session.jsonl");
+    writeFileSync(sessionFile, "{}\n");
     spyOn(piMod, "piTranscriptPath").mockImplementation(async (_pane, _dir, options) => heldToPiLookup(options, async () => piRecord("p"), {
-      path: "/tmp/pi-session.jsonl",
+      path: sessionFile,
       agentDir: null,
       identity: "dev:1",
       selection: { generation: branchGen, leaf: branchGen },
@@ -803,6 +807,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
 
     expect(writes).toEqual(["paste:\u001b[200~for branch A\u001b[201~"]);
     expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "submit_changed" });
+    rmSync(sessionDir, { recursive: true, force: true });
   });
 
   it("rejects a delayed OmO message when OmO exits to a shell while awaiting the serialized lane", async () => {

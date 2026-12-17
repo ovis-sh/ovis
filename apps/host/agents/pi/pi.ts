@@ -745,18 +745,20 @@ export async function piTranscriptPath(
       // awaited is not the one it started from. The branch proof below stays the last read before a write.
       const again = await (options.agentAfter ?? (() => agentGet(paneId)))().catch(() => null);
       const before = agentSessionKey(session ?? null), after = agentSessionKey(again?.agent_session ?? null);
-      // A report that appeared meanwhile counts as one there from the start would: herdr's own, of the extension's file.
+      // A report that appeared meanwhile passes when it is herdr's own, of the extension's file. The caller keeps the first
+      // read (onAgent): a report a message was pinned with is not proven by one that came back only at this reread.
       const appeared = before === null && after !== null && again?.agent_session?.agent === "pi" && again.agent_session.source === "herdr:pi"
         && again.agent_session.kind === "path" && again.agent_session.value === live.path;
       if (!again || labelledAgent(again.agent) !== "pi" || again.terminal_id !== agent.terminal_id || (after !== before && !appeared)) return null;
-      if (appeared) options.onAgent?.(again);
+      // the extension below answers for its own pi: that pi must still be the pane's one in front after the reread
+      if (!await bridge.still()) return null;
       // Authorizing the file also yields. End a write check on the extension, not a filesystem result.
       const last = await bridgeState(bridge.socket, undefined, platform);
       if (last?.pid !== bridge.pid || last.sessionFile !== live.path || last.selection?.generation !== live.selection.generation
         || typeof last.selection.leaf !== "string" || !last.selection.leaf.trim() || last.selection.leaf.length > 256) return null;
       // The file once more, without yielding: one put in its place while the reads above awaited is not the one authorized.
       const still = authorizedTranscript(reported, matches[0]!);
-      if (still?.path !== authorized.path || still.identity !== authorized.identity) return null;
+      if (still?.path !== authorized.path || still.identity !== authorized.identity || still.size === 0n) return null;
       return { path: authorized.path, agentDir, identity: authorized.identity, selection: last.selection };
     }
     return { path: authorized.path, agentDir, identity: authorized.identity, ...(live?.selection ? { selection: live.selection } : {}) };
