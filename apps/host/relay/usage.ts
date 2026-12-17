@@ -9,6 +9,7 @@
  * that cannot be read as usage is kept as `.bad` when the first count is saved over it.
  */
 import { existsSync } from "node:fs";
+import { uptime as pcUptime } from "node:os";
 import { join } from "node:path";
 import type { RelayTraffic, RelayUsage } from "../../../packages/protocol/protocol.ts";
 import { isCount, isJsonObject } from "../platform/http.ts";
@@ -25,6 +26,8 @@ export interface RelayUsageLogOptions {
   readonly stateDir: string;
   /** this PC's wall clock, in ms; its calendar days are the ones summed */
   readonly now?: () => number;
+  /** how long this PC has been up, in ms: the run's length is counted on it, since setting the wall clock does not move it */
+  readonly uptime?: () => number;
   readonly setTimeout?: (run: () => void, ms: number) => () => void;
 }
 
@@ -54,7 +57,9 @@ export class RelayUsageLog {
   private readonly stateDir: string;
   private readonly path: string;
   private readonly now: () => number;
+  private readonly uptime: () => number;
   private readonly setTimeout: NonNullable<RelayUsageLogOptions["setTimeout"]>;
+  /** when this run began, on the uptime clock */
   private readonly started: number;
   private readonly run: DaySum = { sent: 0, received: 0 };
   /** read from the file at the first count or read, so a PC that never uses the relay opens no file */
@@ -71,13 +76,14 @@ export class RelayUsageLog {
     this.stateDir = options.stateDir;
     this.path = join(options.stateDir, "relay", "usage.json");
     this.now = options.now ?? Date.now;
+    this.uptime = options.uptime ?? (() => pcUptime() * 1000);
     this.setTimeout = options.setTimeout ?? ((run, ms) => {
       const timer = setTimeout(run, ms);
       // a save still waiting never holds the process open: a shutdown flushes it first
       timer.unref();
       return () => clearTimeout(timer);
     });
-    this.started = this.now();
+    this.started = this.uptime();
   }
 
   private dayAt(now: number): string {
@@ -136,7 +142,7 @@ export class RelayUsageLog {
       const counted = days.get(day) ?? none;
       return { sent: sum.sent + counted.sent, received: sum.received + counted.received };
     }, todays);
-    return { session: { seconds: Math.max(0, Math.round((now - this.started) / 1000)), ...this.run }, today: { ...todays }, last_7_days: week };
+    return { session: { seconds: Math.max(0, Math.round((this.uptime() - this.started) / 1000)), ...this.run }, today: { ...todays }, last_7_days: week };
   }
 
   /** Writes what was counted since the last write; a write that fails is tried again with the next count. */
@@ -150,7 +156,9 @@ export class RelayUsageLog {
     // a day after today (the clock was set back, or the PC moved west) is kept for when it is today again
     for (const day of [...this.days.keys()]) if (day < oldest) this.days.delete(day);
     try {
-      writeStateDocument(this.path, JSON.stringify({ v: FILE_VERSION, days: Object.fromEntries([...this.days].sort(([a], [b]) => a.localeCompare(b))) }), this.damaged);
+      // a save that set the damaged file aside and then failed has kept it already: there is none to keep again
+      const keepDamaged = this.damaged && existsSync(this.path);
+      writeStateDocument(this.path, JSON.stringify({ v: FILE_VERSION, days: Object.fromEntries([...this.days].sort(([a], [b]) => a.localeCompare(b))) }), keepDamaged);
       this.damaged = false;
       this.unsaved = false;
     } catch (error) {

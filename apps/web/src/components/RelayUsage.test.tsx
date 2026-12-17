@@ -15,7 +15,8 @@ const OLDER: RelayUsage = { session: { seconds: 60, sent: 0, received: 0 }, toda
 const NEVER: RelayUsage = { session: { seconds: 60, sent: 0, received: 0 }, today: { sent: 0, received: 0 }, last_7_days: { sent: 0, received: 0 } };
 const pc = (patch: Partial<Machine> = {}): Machine => ({ id: "local", name: "desk", kind: "local", enabled: true, state: "connected", error: null, snapshot: null, ...patch });
 
-const BROWSER_GLOBALS = ["HTMLElement", "Element", "Node", "Event", "CustomEvent", "MutationObserver", "CSS", "localStorage", "requestAnimationFrame", "cancelAnimationFrame"] as const;
+/** What the settings and their controls read beside what a page already brings (lib/page.fixture.ts). */
+const BROWSER_GLOBALS = ["Event", "CustomEvent", "MutationObserver", "CSS", "localStorage"] as const;
 let page: Page;
 let undo: (() => void)[];
 

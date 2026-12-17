@@ -185,12 +185,14 @@ const demoRelayStatus = (): RelayStatus => {
     ...(pass ? { pass } : {}),
   };
 };
-/** What the demo PC counted of its relay traffic: nothing while its relay was never on, as a PC that never used it. */
+/** Whether the demo PC used the relay before this page opened: its switch changes nothing of what was counted by then. */
+const DEMO_RELAY_USED = demoRelayOnline;
+/** What the demo PC counted of its relay traffic: nothing for one whose relay was never on. */
 function demoRelayUsage(): RelayUsage {
   const mib = 1024 ** 2;
   const seconds = 3 * 3600 + 5 * 60;
   const none = { sent: 0, received: 0 };
-  if (!demoRelayOnline) return { session: { seconds, ...none }, today: none, last_7_days: none };
+  if (!DEMO_RELAY_USED) return { session: { seconds, ...none }, today: none, last_7_days: none };
   return {
     session: { seconds, sent: 18 * mib, received: 640 * 1024 },
     today: { sent: 212 * mib, received: 5 * mib },

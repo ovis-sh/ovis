@@ -1,34 +1,41 @@
 import { afterEach, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as documents from "../platform/state-document.ts";
 import { RelayUsageLog, USAGE_SAVE_MS } from "./usage.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const step of cleanup.splice(0).reverse()) step(); });
 
 /**
- * A PC's state folder with its clock and its one pending save, both moved by hand. The clock starts at noon of
- * 10 December 2026 by the PC's own calendar, whatever time zone the test runs in.
+ * A PC's state folder with its clock, how long its server has run, and its one pending save, all moved by hand. The
+ * clock starts at noon of 10 December 2026 by the PC's own calendar, whatever time zone the test runs in.
  */
 function pc() {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-relay-usage-"));
   cleanup.push(() => rmSync(stateDir, { recursive: true, force: true }));
   let now = new Date(2026, 11, 10, 12).getTime();
+  let ran = 0;
   const pending: { run: () => void; ms: number }[] = [];
+  const at = (day: number, hour: number): number => new Date(2026, 11, day, hour).getTime();
+  const later = (ms: number): void => { now += ms; ran += ms; };
   return {
     stateDir, file: join(stateDir, "relay", "usage.json"),
     pending,
     open: () => new RelayUsageLog({
-      stateDir, now: () => now,
+      stateDir, now: () => now, uptime: () => ran,
       setTimeout: (run, ms) => {
         const save = { run, ms };
         pending.push(save);
         return () => { if (pending.includes(save)) pending.splice(pending.indexOf(save), 1); };
       },
     }),
-    day(day: number, hour = 12) { now = new Date(2026, 11, day, hour).getTime(); },
-    later(ms: number) { now += ms; },
+    later,
+    /** time passes until `hour` of December's `day` */
+    day(day: number, hour = 12) { later(at(day, hour) - now); },
+    /** the PC's clock is set to `hour` of December's `day`, with no time having passed */
+    clockSet(day: number, hour = 12) { now = at(day, hour); },
     due() { pending.shift()!.run(); },
     write(text: string) { mkdirSync(join(stateDir, "relay"), { recursive: true }); writeFileSync(join(stateDir, "relay", "usage.json"), text); },
   };
@@ -121,12 +128,22 @@ it("keeps a later day's count when the PC's clock is set back", () => {
   p.day(12);
   const log = p.open();
   log.count("sent", 4);
-  p.day(11);
+  p.clockSet(11);
   log.count("sent", 1);
   log.flush();
   expect(p.open().read()).toMatchObject({ today: { sent: 1, received: 0 }, last_7_days: { sent: 1, received: 0 } });
-  p.day(12);
+  p.clockSet(12);
   expect(p.open().read()).toMatchObject({ today: { sent: 4, received: 0 }, last_7_days: { sent: 5, received: 0 } });
+});
+
+it("tells how long the run has lasted, whatever the PC's clock is set to meanwhile", () => {
+  const p = pc();
+  const log = p.open();
+  p.later(3_600_000);
+  p.clockSet(9);
+  expect(log.read().session.seconds).toBe(3600);
+  p.clockSet(20);
+  expect(log.read().session.seconds).toBe(3600);
 });
 
 it("leaves a file a newer Ovis wrote as it is, and still counts for this run", () => {
@@ -157,4 +174,23 @@ it.each([
   log.count("received", 8);
   log.flush();
   expect([readFileSync(`${p.file}.bad`, "utf8"), JSON.parse(readFileSync(p.file, "utf8"))]).toEqual([damaged, { v: 1, days: { "2026-12-10": { sent: 0, received: 8 } } }]);
+});
+
+it("saves again after a save that set the damaged file aside and could not put the new one in its place", () => {
+  const p = pc();
+  quiet();
+  const warned = spyOn(console, "warn").mockImplementation(() => {});
+  cleanup.push(() => warned.mockRestore());
+  p.write("not json");
+  const log = p.open();
+  log.count("sent", 1);
+  const halfway = spyOn(documents, "writeStateDocument").mockImplementationOnce((path) => {
+    renameSync(path, documents.damagedCopy(path));
+    throw new Error("EIO");
+  });
+  cleanup.push(() => halfway.mockRestore());
+  log.flush();
+  log.count("sent", 1);
+  log.flush();
+  expect([readFileSync(`${p.file}.bad`, "utf8"), JSON.parse(readFileSync(p.file, "utf8"))]).toEqual(["not json", { v: 1, days: { "2026-12-10": { sent: 2, received: 0 } } }]);
 });
