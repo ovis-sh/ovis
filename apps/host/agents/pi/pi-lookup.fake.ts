@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename } from "node:path";
+import { agentSessionKey } from "../../../../packages/protocol/live-session.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
-import type { PiTranscriptOptions, piTranscriptPath } from "./pi.ts";
+import { isPiProcess, type PiTranscriptOptions, type piTranscriptPath } from "./pi.ts";
 
 type Found = NonNullable<Awaited<ReturnType<typeof piTranscriptPath>>>;
 type Agent = NonNullable<PiTranscriptOptions["agent"]>;
@@ -9,8 +10,11 @@ type Agent = NonNullable<PiTranscriptOptions["agent"]>;
 /**
  * A stand-in for piTranscriptPath that refuses what the real lookup refuses. herdr's agent record (the caller's
  * `options.agent` when given, else `agent`) must name Pi; a report on it must be herdr's own Pi path report, told to
- * `onAgent` as the real lookup tells it, and for a confirmed lookup name the found file; a lookup that needs the branch
- * (requireBranch, confirmExtensionSession) needs the extension's selection, which an unwritten session never has.
+ * `onAgent` as the real lookup tells it, and for a confirmed lookup name the found file as Pi wrote it; a lookup that needs
+ * the branch (requireBranch, confirmExtensionSession) needs the extension's selection, which an unwritten session never has.
+ * A Pi no longer in front (`processesAfter`) or a branch the extension could not have named fails it. A confirmed lookup
+ * reads herdr's record again (`agentAfter`, else `agent`): another terminal or report fails it. The file it returns is
+ * the one it authorized, symlinks resolved.
  */
 export async function heldToPiLookup(options: PiTranscriptOptions | undefined, agent: () => Promise<Agent | null>, found: Found | null): Promise<Found | null> {
   const record = options?.agent !== undefined ? options.agent : await agent();
@@ -19,9 +23,18 @@ export async function heldToPiLookup(options: PiTranscriptOptions | undefined, a
   if (session && (session.agent !== "pi" || session.source !== "herdr:pi" || session.kind !== "path" || typeof session.value !== "string")) return null;
   options?.onAgent?.(record);
   if ((options?.requireBranch || options?.confirmExtensionSession) && !("path" in found && found.selection)) return null;
+  const selection = "path" in found ? found.selection : undefined;
+  if (selection && (!selection.leaf.trim() || selection.leaf.length > 256 || !/^\S{1,128}$/.test(selection.generation))) return null;
+  if (options?.processesAfter && !(await options.processesAfter())?.some((entry) => isPiProcess(entry.argv ?? []))) return null;
   const path = "unwritten" in found ? found.unwritten.path : found.path;
   if (options?.confirmExtensionSession && session && session.value !== path) return null;
-  return found;
+  if (!("path" in found)) return found;
+  if (options?.confirmExtensionSession) {
+    const again = await (options.agentAfter ?? agent)();
+    if (!again || labelledAgent(again.agent) !== "pi" || again.terminal_id !== record.terminal_id
+      || agentSessionKey(again.agent_session ?? null) !== agentSessionKey(session ?? null)) return null;
+  }
+  return existsSync(path) ? { ...found, path: realpathSync(path) } : found;
 }
 
 /** herdr's agent record for a Pi pane whose terminal shares its ID, with no session report unless `extra` gives one. */

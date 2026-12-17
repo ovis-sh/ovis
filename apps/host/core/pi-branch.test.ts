@@ -1,6 +1,6 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { EventEmitter } from "node:events";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PI_ASK_BRIDGE_DIRECTORY, PI_ASK_EVENTS } from "../../../packages/protocol/pi-ask-bridge.ts";
@@ -34,8 +34,11 @@ const line = (entry: unknown) => JSON.stringify(entry) + "\n";
 const message = (id: string, parentId: string | null, role: string) =>
   ({ type: "message", id, parentId, message: { role, content: [{ type: "text", text: id }] } });
 
-async function fixture(legacy = false) {
-  const root = mkdtempSync(join(tmpdir(), "pb-"));
+/** `linked`: Pi's agent directory is reached through a symlink, as with a linked ~/.pi or a macOS temp folder. */
+async function fixture(legacy = false, linked = false) {
+  const real = mkdtempSync(join(tmpdir(), "pb-"));
+  const root = linked ? `${real}-alias` : real;
+  if (linked) symlinkSync(real, root);
   mkdirSync(join(root, "sessions"));
   const path = join(root, "sessions", "test.jsonl");
   const bus = new EventEmitter();
@@ -46,7 +49,7 @@ async function fixture(legacy = false) {
       emit(key, data) { bus.emit(key, data); },
     },
   });
-  cleanup.push(async () => { await bridge.stop(); rmSync(root, { recursive: true, force: true }); });
+  cleanup.push(async () => { await bridge.stop(); rmSync(root, { recursive: true, force: true }); rmSync(real, { recursive: true, force: true }); });
   const prompt = message("prompt", null, "user");
   const a = message("A", "prompt", "assistant"), b = message("B", "prompt", "assistant");
   writeFileSync(path, [{ type: "session", version: 3, id: "header" }, prompt, a, b].map(line).join(""));
@@ -76,7 +79,7 @@ async function fixture(legacy = false) {
   spyOn(client, "sessionSnapshot").mockImplementation(snapshot);
   spyOn(birth, "processStartedAtAsync").mockResolvedValue(1000);
   spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: processes });
-  spyOn(client, "paneGet").mockImplementation(async () => { await f.reportRead(); return f.lastRead(); });
+  spyOn(client, "paneGet").mockImplementation(async () => { await f.reportRead("pane"); return f.lastRead(); });
   const resolve = pi.piTranscriptPath;
   let lookups = 0;
   const f = { a, b, path, bus, select, pane, snapshot, leaf: () => branch.at(-1)?.id,
@@ -88,18 +91,18 @@ async function fixture(legacy = false) {
     agentAt: (call: number): HerdrPane | null => f.reportless(call) ? { ...pane, agent_session: null } : { ...pane },
     // herdr's pane as a later read of its report shows it (a lookup's last agent read, pane.get)
     lastRead: (): HerdrPane => ({ ...pane }),
-    // runs during every read of herdr's report, and after each lookup
-    reportRead: async () => {}, looked: (_lookup: number) => {}, wrote: (_write: string) => {} };
+    // runs during every read of herdr's report (a lookup's first, its last before the branch proof, pane.get), and after each lookup
+    reportRead: async (_phase: "start" | "again" | "pane") => {}, looked: (_lookup: number) => {}, wrote: (_write: string) => {} };
   const lookupStarted = Promise.withResolvers<void>();
   const lookup = spyOn(pi, "piTranscriptPath").mockImplementation(async (id, dir, opts) => {
     lookupStarted.resolve();
     const call = ++lookups;
-    await f.reportRead();
+    await f.reportRead("start");
     const found = await resolve(id, dir, {
       ...opts, agent: f.agentAt(call), processes, environOf: () => [`PI_CODING_AGENT_DIR=${root}`],
       processesAfter: async () => { await f.after(); return processes; },
       agentAfter: async () => {
-        await f.reportRead();
+        await f.reportRead("again");
         const now = f.lastRead();
         return f.reportless(call) ? { ...now, agent_session: null } : now;
       },
@@ -812,6 +815,46 @@ async function deliver(f: Awaited<ReturnType<typeof fixture>>, route: "queue" | 
   return { writes, delivery, owner, frames };
 }
 const routes2 = ["queue", "immediate"] as const;
+
+// herdr reports the path as Pi wrote it; the lookup resolves the file it authorizes. Both name one session.
+unix.each(routes2)("Pi %s sends to a session whose store is reached through a symlink", async route => {
+  const f = await fixture(false, true);
+  const { writes } = await deliver(f, route);
+  expect(writes).toEqual(["paste:A", "Enter:A"]);
+});
+
+// A file put in the transcript's place while the last lookup read herdr's record is not the file the message was pinned to.
+unix.each(routes2.flatMap(route => (["paste", "Enter"] as const).flatMap(step => [1, 2, 3, 4].map(k => [route, step, k] as const))))(
+  "Pi %s %s holds when the transcript is replaced at herdr record reread %d after attach", async (route, step, k) => {
+    const f = await fixture();
+    let armed = false, rereads = 0, written = 0, atReplace: number | null = null;
+    f.wrote = () => { written++; };
+    f.reportRead = async phase => {
+      if (!armed || phase !== "again" || ++rereads !== k) return;
+      const copy = `${f.path}.copy`;
+      copyFileSync(f.path, copy);
+      renameSync(copy, f.path);
+      atReplace = written;
+    };
+    const { writes } = await deliver(f, route, at => { if (at === step) armed = true; });
+    // nothing is written once another file stands at the pinned path
+    if (atReplace === null) expect(writes).toEqual(["paste:A", "Enter:A"]);
+    else expect(writes.length).toBe(atReplace);
+  },
+);
+
+// herdr's report of the extension's own file may appear during a lookup; one naming another file holds.
+unix.each(routes2.flatMap(route => (["same file", "another file"] as const).map(named => [route, named] as const)))(
+  "Pi %s takes herdr's report appearing during the last lookup only for the same file (%s)", async (route, named) => {
+    const f = await fixture();
+    const report = { ...f.pane.agent_session!, ...(named === "another file" ? { value: `${f.path}.other` } : {}) };
+    f.pane.agent_session = null;
+    let armed = false;
+    f.reportRead = async phase => { if (armed && phase === "again") { armed = false; f.pane.agent_session = report; } };
+    const { writes } = await deliver(f, route, at => { if (at === "paste") armed = true; });
+    expect(writes).toEqual(named === "same file" ? ["paste:A", "Enter:A"] : []);
+  },
+);
 
 // The branch proof is the last await before a write: a switch to B during any later read of herdr's report never lands on B.
 unix.each(routes2.flatMap(route => (["paste", "Enter"] as const).flatMap(step => [1, 2, 3, 4, 5, 6].map(k => [route, step, k] as const))))(

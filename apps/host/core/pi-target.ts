@@ -6,17 +6,18 @@ import { HerdrError } from "../herdr/client.ts";
 import { samePendingIdentity, type PendingIdentity } from "../panes/pending-input.ts";
 
 type Target = NonNullable<PendingIdentity["piSession"]>;
-/** What one confirmed lookup saw: the Pi target, and the terminal herdr's agent record named. */
-type Seen = Target & { readonly terminalId: string };
+/**
+ * What one confirmed lookup saw: the Pi target, and herdr's agent record it went by: its terminal and its report's key
+ * (`report`), as herdr gives it. The target's path is the file the lookup authorized, symlinks resolved; the report names
+ * the path as Pi wrote it, and the lookup has proven the two the same file.
+ */
+type Seen = Target & { readonly terminalId: string; readonly report: string | null };
 
 const piChanged = () => new HerdrError("pending_target_changed", "Pi changed conversations. Review the message before sending it again.");
 
-/** herdr's own report as it names a Pi file: the key a pane snapshot pins (`PendingIdentity.session`). */
-const piReportKey = (path: string): string | null => agentSessionKey({ agent: "pi", kind: "path", source: "herdr:pi", value: path });
-
-/** A pin whose snapshot report names another file than the extension's target is no pin. */
-const reportDisagrees = (pinned: PendingIdentity): boolean =>
-  pinned.session != null && pinned.piSession != null && pinned.session !== piReportKey(pinned.piSession.path);
+/** A snapshot report that is not the report the lookup saw names another session: compared as herdr gave both. */
+const reportDisagrees = (pinned: PendingIdentity, report: string | null): boolean =>
+  pinned.session != null && report !== null && report !== pinned.session;
 
 /** One confirmed lookup ending on the extension's branch proof (piTranscriptPath), and what it saw. */
 async function look(paneId: string, options: PiTranscriptOptions = {}) {
@@ -24,9 +25,10 @@ async function look(paneId: string, options: PiTranscriptOptions = {}) {
   const found = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true, ...options,
     onAgent: (seen) => { agent = seen; } }).catch(() => null);
   if (!found || !agent) return { found: null, seen: undefined };
-  const named = agent.agent_session ? { herdrNamed: true as const } : {};
-  const seen: Seen = "unwritten" in found ? { path: found.unwritten.path, fileIdentity: null, terminalId: agent.terminal_id, ...named }
-    : { path: found.path, fileIdentity: found.identity, selection: found.selection?.generation, terminalId: agent.terminal_id, ...named };
+  const report = agentSessionKey(agent.agent_session ?? null);
+  const herd = { terminalId: agent.terminal_id, report, ...(report === null ? {} : { herdrNamed: true as const }) };
+  const seen: Seen = "unwritten" in found ? { path: found.unwritten.path, fileIdentity: null, ...herd }
+    : { path: found.path, fileIdentity: found.identity, selection: found.selection?.generation, ...herd };
   return { found, seen };
 }
 
@@ -45,9 +47,9 @@ export async function piTarget(paneId: string, onForegroundPi?: () => void, agen
 export function checkPiTarget(pinned: PendingIdentity, now: Seen | undefined): void {
   const pin = pinned.piSession;
   const reported = pinned.session != null || pin?.herdrNamed === true;
-  if (!pin || !now || reportDisagrees(pinned) || now.path !== pin.path || now.selection !== pin.selection
+  if (!pin || !now || reportDisagrees(pinned, now.report) || now.path !== pin.path || now.selection !== pin.selection
     || (pin.fileIdentity !== null && now.fileIdentity !== pin.fileIdentity)
-    || now.terminalId !== pinned.terminalId || (reported && now.herdrNamed !== true)) {
+    || now.terminalId !== pinned.terminalId || (reported && now.report === null)) {
     throw piChanged();
   }
 }
@@ -59,9 +61,9 @@ export function pinPiTarget(identity: PendingIdentity, seen: Seen): void {
     if (seen.herdrNamed && !identity.piSession.herdrNamed) identity.piSession = { ...identity.piSession, herdrNamed: true };
     return;
   }
-  const { terminalId, ...target } = seen;
+  const { terminalId, report, ...target } = seen;
   identity.piSession = target;
-  if (terminalId !== identity.terminalId || reportDisagrees(identity)) throw piChanged();
+  if (terminalId !== identity.terminalId || reportDisagrees(identity, report)) throw piChanged();
 }
 
 /**
