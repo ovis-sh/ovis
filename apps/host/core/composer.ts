@@ -464,16 +464,18 @@ async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined
 
 type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined };
 
-/** `closeMention` / `closeBackslash` append a protective trailing space that hc's text read trims at row end. */
-const protectiveSpaceTrimmed = (pasted: string): string | undefined =>
-  /(?:(?:^|\s)@\S+|\\) $/.test(pasted) ? pasted.slice(0, -1) : undefined;
+/** Whitespace that ends a paste is cut from the row that shows it: hc's text read drops it at the row's end. */
+const rowEndTrimmed = (pasted: string): string | undefined => {
+  const trimmed = pasted.trimEnd();
+  return trimmed === pasted ? undefined : trimmed;
+};
 
 export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false): Promise<boolean> {
   const [before, colors] = await claudeBoxReads(paneId);
   const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
   if (screen !== before || maskedPrompt(screen, cols) || registry.waits("claude", screen)) return false;
   const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
-  const trimmedPasted = pasted !== undefined ? protectiveSpaceTrimmed(pasted) : undefined;
+  const trimmedPasted = pasted !== undefined ? rowEndTrimmed(pasted) : undefined;
   const prompt = parseInteractivePrompt("claude", screen);
   // Claude can leave its old invisible-character hint over our paste. Only our exact draft may take Enter.
   if (prompt && !(pasted !== undefined && isClaudeHeld(prompt)
@@ -486,13 +488,11 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
   if (expected && "restored" in expected) return draft && colors !== null && claudeDraftRows(screen) === expected.restored;
   if (expected && "box" in expected) return draft && claudeDraftRows(screen) === expected.box;
   if (expected?.over) {
-    return draft && (claudeSendAnywayMatches(screen, expected.over, expected.pasted)
-      || (trimmedPasted !== undefined && claudeSendAnywayMatches(screen, expected.over, trimmedPasted)));
+    return draft && claudeSendAnywayMatches(screen, expected.over, expected.pasted);
   }
   if (!draft) return !expected || (claudeInputBoxContent(screen) ?? "❯") === "❯";
   if (!expected) return false;
   return claudeRestoredDraft(screen, colors, expected.pasted, true) !== null
-    || (trimmedPasted !== undefined && claudeRestoredDraft(screen, colors, trimmedPasted, true) !== null)
     || claudeFoldedPasteMatches(screen, expected.pasted);
 }
 
