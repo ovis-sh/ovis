@@ -85,6 +85,8 @@ class Pipe {
   private buffer = "";
   private readonly waiting = new Map<number, { resolve(result: Record<string, unknown>): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
   private readonly listeners = new Map<string, Set<(params: Record<string, unknown>) => void>>();
+  /** events of sessions other than the page's and the browser's (a popup the page opened), with the session's id */
+  private readonly others = new Map<string, Set<(params: Record<string, unknown>, sessionId: string) => void>>();
   private ended: Error | null = null;
 
   constructor(private readonly output: Writable, input: Readable, private readonly sessionId: () => string | undefined) {
@@ -112,7 +114,11 @@ class Pipe {
       else call.resolve(message.result ?? {});
       return;
     }
-    if (message.method === undefined || (message.sessionId !== undefined && message.sessionId !== this.sessionId())) return;
+    if (message.method === undefined) return;
+    if (message.sessionId !== undefined && message.sessionId !== this.sessionId()) {
+      for (const listener of this.others.get(message.method) ?? []) listener(message.params ?? {}, message.sessionId);
+      return;
+    }
     for (const listener of this.listeners.get(message.method) ?? []) listener(message.params ?? {});
   }
 
@@ -136,6 +142,12 @@ class Pipe {
     set.add(listener);
     this.listeners.set(method, set);
     return () => set.delete(listener);
+  }
+
+  onOther(method: string, listener: (params: Record<string, unknown>, sessionId: string) => void): void {
+    const set = this.others.get(method) ?? new Set();
+    set.add(listener);
+    this.others.set(method, set);
   }
 
   end(error: Error): void {
@@ -219,13 +231,26 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
       void pipe.call(allowed ? "Fetch.continueRequest" : "Fetch.failRequest", allowed ? { requestId } : { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
     });
     await pipe.call("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] });
-    // one page: every new target is attached paused, before its first request; a tab the page opens (a link to a new
-    // window, window.open) is closed so, never resumed, and anything else goes on
+    // one page: every new target is attached paused, before its first request. A tab the page opens (a link to a new
+    // window, window.open) is held so: every request it would send is refused, and only then is it let run, since it
+    // may share the page's own process and keep the page waiting while it is held, and closed. Anything else goes on.
+    const popups = new Set<string>();
+    pipe.onOther("Fetch.requestPaused", (params, popup) => {
+      if (popups.has(popup)) void pipe.call("Fetch.failRequest", { requestId: params["requestId"], errorReason: "BlockedByClient" }, false, popup).catch(() => undefined);
+    });
     pipe.on("Target.attachedToTarget", (params) => {
       const info = params["targetInfo"] as { targetId: string; type: string };
+      const attached = params["sessionId"] as string;
       if (info.targetId === targetId) return;
-      if (info.type === "page") void pipe.call("Target.closeTarget", { targetId: info.targetId }, true).catch(() => undefined);
-      else if (params["waitingForDebugger"] === true) void pipe.call("Runtime.runIfWaitingForDebugger", {}, false, params["sessionId"] as string).catch(() => undefined);
+      if (info.type !== "page") {
+        if (params["waitingForDebugger"] === true) void pipe.call("Runtime.runIfWaitingForDebugger", {}, false, attached).catch(() => undefined);
+        return;
+      }
+      popups.add(attached);
+      void pipe.call("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, false, attached)
+        .then(() => pipe.call("Runtime.runIfWaitingForDebugger", {}, false, attached))
+        .finally(() => pipe.call("Target.closeTarget", { targetId: info.targetId }, true))
+        .catch(() => undefined);
     });
     await pipe.call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, true);
     await pipe.call("Page.enable");
