@@ -162,7 +162,7 @@ describe("a busy port: Try again is the action; quitting its holder is only ever
 
   it("asks before quitting it, naming its program, pid and path, and on Windows says it is closed at once", () => {
     const linux = quitPrompt(python, desktopText("en"), "linux");
-    const windows = quitPrompt({ pid: 9120, name: "python", path: "C:\\Python312\\python.exe" }, desktopText("en"), "win32");
+    const windows = quitPrompt({ pid: 9120, name: "python", path: "C:\\Python312\\python.exe", started: null }, desktopText("en"), "win32");
     expect([linux.message.includes("python3"), linux.message.includes("77"), linux.detail.includes("/usr/bin/python3.12"), windows.detail.includes("C:\\Python312\\python.exe")]).toEqual([true, true, true, true]);
     expect(windows.detail).not.toBe(linux.detail.replace("/usr/bin/python3.12", "C:\\Python312\\python.exe"));
   });

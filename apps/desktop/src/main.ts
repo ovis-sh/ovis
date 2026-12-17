@@ -285,6 +285,7 @@ function startActionHost(): StartActionHost {
       return true;
     },
     lastFailure: () => startFailure,
+    stillShown: (failure) => startFailure === failure,
     facts: { version: app.getVersion(), platform: process.platform, home: homedir() },
   };
 }
@@ -1029,8 +1030,14 @@ if (!app.requestSingleInstanceLock()) {
       // a reinstall that did not fix it is said on the failure its retry left
       const shown = startFailure;
       if (refusal === null || shown === null) return;
-      updateLog(`The start failure's action ${requested} did not go through: ${refusal.refused === "reinstall-failed" ? refusal.reason : `${refusal.name} still holds port ${failure.port}`}`);
-      showFailure(shown, { detail: refusal.refused === "reinstall-failed" ? `${refusal.reason}\n\n${status.detail}` : status.detail }, refusalWords(refusal, text));
+      const why = refusal.refused === "reinstall-failed" ? refusal.reason
+        : refusal.refused === "reinstall-no-help" ? "herdr-core still does not start after it was put back"
+        : refusal.refused === "port-held" ? `${refusal.name} still holds port ${failure.port}`
+        : `port ${failure.port} is held by ${refusal.holder.name} (pid ${refusal.holder.pid}) now, not the program the dialog named`;
+      updateLog(`The start failure's action ${requested} did not go through: ${why}`);
+      // another holder by now: named on the second button, for the user to look at and ask again
+      const next = refusal.refused === "holder-changed" ? withHolder(shown, refusal.holder) : shown;
+      showFailure(next, { detail: refusal.refused === "reinstall-failed" ? `${refusal.reason}\n\n${status.detail}` : status.detail }, refusalWords(refusal, text));
     }, (error: unknown) => updateLog(`The start failure's action ${requested} failed: ${message(error)}`)).finally(() => { acting = false; });
   });
   ipcMain.on("ovis:logs", (event) => {

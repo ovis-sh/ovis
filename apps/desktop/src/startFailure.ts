@@ -5,7 +5,7 @@
  */
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { DISK_FULL, NO_PERMISSION, WINDOWS_ACCESS_DENIED, WINDOWS_DISK_FULL } from "../../../packages/protocol/failure-causes.ts";
-import { runProcess } from "../../../packages/protocol/desktop-process.ts";
+import { processStart, runProcess } from "../../../packages/protocol/desktop-process.ts";
 import type { TextKey } from "./text.ts";
 
 /** the step that failed: the bundle check, the core's start, the server's start, the launch around them, a server that stopped later */
@@ -13,10 +13,12 @@ export type StartStage = "bundle" | "core" | "server" | "launch" | "stopped";
 export type StartCause = "port-in-use" | "other-instance" | "hc-missing" | "hc-failed" | "state-unwritable" | "disk-full" | "update-incomplete" | "server-crashed" | "server-slow" | "server-stopped" | "unknown";
 /** the failure's one action, and `free-port`, which is only ever asked for from the screen's second button (requestedAction) */
 export type StartAction = "retry" | "open-other" | "reinstall-hc" | "open-logs" | "free-port" | "report" | "reinstall-app";
-const ACTIONS: readonly string[] = ["retry", "open-other", "reinstall-hc", "open-logs", "free-port", "report", "reinstall-app"] satisfies StartAction[];
 
-/** the program listening on a port: its pid, its name, and its file where the system says it */
-export interface PortHolder { pid: number; name: string; path: string | null }
+/**
+ * the program listening on a port: its pid, its name, its file where the system says it, and when it started
+ * (desktop-process.ts processStart), which tells it from a later program given the same pid
+ */
+export interface PortHolder { pid: number; name: string; path: string | null; started: string | null }
 
 export interface StartFailure {
   cause: StartCause;
@@ -93,7 +95,7 @@ export interface ActRequest { action: StartAction; pid?: number }
 export function requestedAction(failure: StartFailure, request: unknown): StartAction | null {
   if (typeof request !== "object" || request === null) return null;
   const { action, pid } = request as { action?: unknown; pid?: unknown };
-  if (typeof action !== "string" || !ACTIONS.includes(action)) return null;
+  if (typeof action !== "string") return null;
   if (action === "free-port") return failure.holder !== null && pid === failure.holder.pid ? "free-port" : null;
   return action === failure.action ? failure.action : null;
 }
@@ -149,11 +151,31 @@ export function quitPrompt(holder: PortHolder, text: Text, platform: NodeJS.Plat
   };
 }
 
-/** why an action did not go through: herdr-core not put back (or still not starting), or the port's holder that did not let go */
-export type ActionRefusal = { refused: "reinstall-failed"; reason: string } | { refused: "port-held"; name: string };
+/**
+ * why an action did not go through: herdr-core could not be put back, or was and still does not start; the port's
+ * holder did not let go; or another program holds the port by the time the user confirmed (named for the next ask)
+ */
+export type ActionRefusal =
+  | { refused: "reinstall-failed"; reason: string }
+  | { refused: "reinstall-no-help" }
+  | { refused: "port-held"; name: string }
+  | { refused: "holder-changed"; holder: PortHolder };
 
 export function refusalWords(refusal: ActionRefusal, text: Text): string {
-  return refusal.refused === "reinstall-failed" ? text("Reinstalling herdr-core did not fix it.") : text("{name} did not quit, so the port is still in use.", { name: refusal.name });
+  switch (refusal.refused) {
+    case "reinstall-failed": return text("herdr-core could not be reinstalled.");
+    case "reinstall-no-help": return text("Reinstalling herdr-core did not fix it.");
+    case "port-held": return text("{name} did not quit, so the port is still in use.", { name: refusal.name });
+    case "holder-changed": return text("Another program holds the port now, so Ovis quit nothing.");
+  }
+}
+
+/**
+ * Whether `now` is the very program `named` was: the same pid, name and start time. A pid alone can be another
+ * program by now (one that exec()d, a pid given out again); a start time not known proves nothing, so it never matches.
+ */
+function sameHolder(now: PortHolder | null, named: PortHolder): boolean {
+  return now !== null && now.pid === named.pid && now.name === named.name && named.started !== null && now.started === named.started;
 }
 
 export interface StartActionHost {
@@ -169,6 +191,8 @@ export interface StartActionHost {
   portFreed: (port: number) => Promise<boolean>;
   /** the start failure shown once a retry settled, or null where Ovis runs */
   lastFailure: () => StartFailure | null;
+  /** whether the screen still shows `failure` (no start since, from the tray or elsewhere) */
+  stillShown: (failure: StartFailure) => boolean;
   facts: ReportFacts;
 }
 
@@ -195,18 +219,29 @@ export async function runStartAction(failure: StartFailure, requested: StartActi
       catch (error) { return { refused: "reinstall-failed", reason: error instanceof Error ? error.message : String(error) }; }
       await host.retry();
       const again = host.lastFailure();
-      return again !== null && (again.cause === "hc-missing" || again.cause === "hc-failed") ? { refused: "reinstall-failed", reason: "herdr-core still does not start after it was put back" } : null;
+      return again !== null && (again.cause === "hc-missing" || again.cause === "hc-failed") ? { refused: "reinstall-no-help" } : null;
     }
     case "open-logs":
       host.openLogs();
       return null;
     case "free-port": {
-      const named = failure.holder;
-      const now = failure.port === null || named === null ? null : await host.holderOf(failure.port);
-      if (named !== null && now !== null && now.pid === named.pid && now.name === named.name) {
-        if (!await host.confirmQuit(now)) return null;
-        try { host.quit(now.pid); } catch { return { refused: "port-held", name: now.name }; }
-        if (!await host.portFreed(failure.port!)) return { refused: "port-held", name: now.name };
+      const { holder: named, port } = failure;
+      if (named === null || port === null || !sameHolder(await host.holderOf(port), named)) {
+        await host.retry();
+        return null;
+      }
+      if (!await host.confirmQuit(named)) return null;
+      // the dialog stays open as long as the user likes: what it named is looked for again right before the quit
+      if (!host.stillShown(failure)) return null;
+      const still = await host.holderOf(port);
+      if (still !== null && !sameHolder(still, named)) return { refused: "holder-changed", holder: still };
+      if (still !== null) {
+        try { host.quit(still.pid); }
+        catch (error) {
+          // it ended on its own meanwhile: gone, not holding the port
+          if ((error as { code?: unknown }).code !== "ESRCH") return { refused: "port-held", name: named.name };
+        }
+        if (!await host.portFreed(port)) return { refused: "port-held", name: named.name };
       }
       await host.retry();
       return null;
@@ -231,13 +266,25 @@ export function reportUrl(failure: StartFailure, detail: string, facts: ReportFa
     url.searchParams.set("body", `Cause: ${failure.cause}\nOvis: ${facts.version}\nPlatform: ${facts.platform}\n\n\`\`\`\n${words}\n\`\`\`\n`);
     return url.href;
   };
-  let words = facts.home.length > 1 ? detail.trim().replaceAll(facts.home, "~") : detail.trim();
+  let words = withoutHome(detail.trim(), facts.home, facts.platform);
   let url = address(words);
   while (url.length > URL_MAX && words.length > 0) {
     words = words.slice(Math.ceil(words.length / 5));
     url = address(`…${words}`);
   }
   return url;
+}
+
+/**
+ * `words` with the home folder written `~` where the whole folder is named (an end, a separator, a space, a quote or
+ * a stop after it, never a longer name it begins); on Windows in any case and with either slash.
+ */
+function withoutHome(words: string, home: string, platform: string): string {
+  const parts = home.replace(/[\\/]+$/, "").split(/[\\/]/).filter((part, index) => part !== "" || index === 0);
+  if (parts.join("") === "") return words;
+  const windows = platform === "win32";
+  const folder = parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(windows ? "[\\\\/]" : "/");
+  return words.replace(new RegExp(`${folder}(?=$|[\\\\/\\s'"\`),;:])`, windows ? "gim" : "gm"), "~");
 }
 
 /** The inodes of the sockets listening on `port` in a /proc/net/tcp or tcp6 table. */
@@ -255,7 +302,7 @@ export function listeningInodes(table: string, port: number): string[] {
 export function parseLsofHolder(output: string): PortHolder | null {
   const pid = /^p(\d+)$/m.exec(output)?.[1];
   const name = /^c(.+)$/m.exec(output)?.[1];
-  return pid && name ? { pid: Number(pid), name, path: null } : null;
+  return pid && name ? { pid: Number(pid), name, path: null, started: null } : null;
 }
 
 /** The PowerShell lookup's tab-separated pid, name and file; the system's own Idle and System processes are no program to quit. */
@@ -263,7 +310,7 @@ export function parseWindowsHolder(output: string): PortHolder | null {
   const line = output.split(/\r?\n/).find((entry) => entry.trim() !== "");
   const [pid, name, path] = line?.split("\t").map((field) => field.trim()) ?? [];
   if (!pid || !/^\d+$/.test(pid) || Number(pid) <= 4 || !name) return null;
-  return { pid: Number(pid), name, path: path || null };
+  return { pid: Number(pid), name, path: path || null, started: null };
 }
 
 function linuxHolder(port: number): PortHolder | null {
@@ -280,14 +327,19 @@ function linuxHolder(port: number): PortHolder | null {
       if (!sockets.has(target)) continue;
       let path: string | null = null;
       try { path = readlinkSync(`/proc/${pid}/exe`); } catch {}
-      try { return { pid: Number(pid), name: readFileSync(`/proc/${pid}/comm`, "utf8").trim(), path }; } catch { return null; }
+      try { return { pid: Number(pid), name: readFileSync(`/proc/${pid}/comm`, "utf8").trim(), path, started: null }; } catch { return null; }
     }
   }
   return null;
 }
 
-/** The program listening on `port` on this PC, as far as this account may tell; null where none is found. */
+/** The program listening on `port` on this PC, as far as this account may tell, with its start time; null where none is found. */
 export async function portHolder(port: number, platform: NodeJS.Platform = process.platform): Promise<PortHolder | null> {
+  const found = await listener(port, platform);
+  return found === null ? null : { ...found, started: await processStart(found.pid) };
+}
+
+async function listener(port: number, platform: NodeJS.Platform): Promise<PortHolder | null> {
   if (platform === "linux") return linuxHolder(port);
   if (platform === "darwin") {
     const { code, output } = await runProcess("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"], process.env, null, 5_000);
