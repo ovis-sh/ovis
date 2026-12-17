@@ -12,13 +12,13 @@ type Agent = NonNullable<PiTranscriptOptions["agent"]>;
  * `options.agent` when given, else `agent`) must name Pi; a report on it must be herdr's own Pi path report, told to
  * `onAgent` as the real lookup tells it, and for a confirmed lookup name the found file as Pi wrote it; a lookup that needs
  * the branch (requireBranch, confirmExtensionSession) needs the extension's selection, which an unwritten session never has.
- * Pi must be the pane's one Pi in front at first (`options.processes`, when given) and still be (`processesAfter`), and
- * a branch the extension could not have named fails it. A written session's file must exist and hold something. A
- * confirmed lookup ends on one round, as the real one does: herdr's record again (`agentAfter`, else `agent`) and the Pi in
+ * Pi must be the pane's one Pi in front at first (`options.processInfo`'s foreground, else `options.processes`, when
+ * given) and still be (`processesAfter`), and a branch the extension could not have named fails it. A written session's
+ * file must exist and hold something. A confirmed lookup ends on one round, as the real one does: `onRound`, then herdr's
+ * record again (`agentAfter`, else `agent`, told to `onAgent` as it arrives, also when the round then fails) and the Pi in
  * front, read at once, then the file again. Another terminal, a lost or other report, another Pi in front, or a file
- * replaced, deleted or emptied fails it; a report that appears passes only as herdr's own Pi report of the found file, and
- * the round's record is told to `onAgent` too. The file it returns is the one it authorized, symlinks resolved, with its
- * identity.
+ * replaced, deleted or emptied fails it; a report that appears passes only as herdr's own Pi report of the found file. The
+ * file it returns is the one it authorized, symlinks resolved, with its identity, and `named` as Pi wrote it.
  *
  * Not modeled (the real lookup in apps/host/core/pi-branch.test.ts covers these): the extension's own reads within the
  * lookup, and the session store and agent directory each Pi process names.
@@ -32,7 +32,8 @@ export async function heldToPiLookup(options: PiTranscriptOptions | undefined, a
   if ((options?.requireBranch || options?.confirmExtensionSession) && !("path" in found && found.selection)) return null;
   const selection = "path" in found ? found.selection : undefined;
   if (selection && (!selection.leaf.trim() || selection.leaf.length > 256 || !/^\S{1,128}$/.test(selection.generation))) return null;
-  const firstPis = options?.processes?.filter((entry) => isPiProcess(entry.argv ?? []));
+  const first = options?.processInfo !== undefined ? options.processInfo?.foreground_processes ?? [] : options?.processes;
+  const firstPis = first?.filter((entry) => isPiProcess(entry.argv ?? []));
   if (firstPis !== undefined && firstPis.length !== 1) return null;
   const onePi = async (): Promise<boolean> => {
     if (!options?.processesAfter) return true;
@@ -46,13 +47,17 @@ export async function heldToPiLookup(options: PiTranscriptOptions | undefined, a
   const authorized = fileOf(path);
   if (authorized === null) return null;
   if (options?.confirmExtensionSession) {
-    const [again, front] = await Promise.all([(options.agentAfter ?? agent)(), onePi()]);
+    options.onRound?.();
+    const [again, front] = await Promise.all([(options.agentAfter ?? agent)().catch(() => null).then((told) => {
+      if (told) options.onAgent?.(told);
+      return told;
+    }), onePi()]);
     const before = agentSessionKey(session ?? null), after = agentSessionKey(again?.agent_session ?? null);
     const appeared = before === null && again?.agent_session?.agent === "pi" && again.agent_session.source === "herdr:pi"
       && again.agent_session.kind === "path" && again.agent_session.value === path;
     if (!again || !front || labelledAgent(again.agent) !== "pi" || again.terminal_id !== record.terminal_id || (after !== before && !appeared)) return null;
     if (fileOf(path)?.identity !== authorized.identity) return null;
-    options.onAgent?.(again);
+    return { ...found, path: authorized.path, identity: authorized.identity, named: path };
   }
   return { ...found, path: authorized.path, identity: authorized.identity };
 }

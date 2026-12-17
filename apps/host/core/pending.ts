@@ -42,7 +42,7 @@ import { agentProcessInFront } from "../panes/agent-process.ts";
 import { agentProcesses } from "../panes/transcript-paths.ts";
 import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
 import { matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
-import { checkPiTarget, pinPiTarget, piReceiptAnchor, piTarget, submittedPi } from "./pi-target.ts";
+import { checkPiTarget, piClock, pinPiTarget, piReceiptAnchor, piSnapshotHolds, piTarget, submittedPi } from "./pi-target.ts";
 import { isPiProcess, piTranscriptPath, processArgv } from "../agents/pi/pi.ts";
 import { PendingRequestBook } from "../panes/pending-requests.ts";
 import { captureCodexDelivery, CodexDeliveries, type CodexDeliveryAnchor } from "../agents/codex/codex-delivery.ts";
@@ -383,10 +383,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       submitted.watchNonPi(identity);
       return undefined;
     }
-    const pi = await submitted.target;
-    if (pi === undefined) return PI_SESSION_UNKNOWN;
-    pinPiTarget(identity, pi);
-    return undefined;
+    return pinPiTarget(identity, await submitted.looked) ? undefined : PI_SESSION_UNKNOWN;
   }
   const recordPiTyped = (owner: Client, paneId: string, requestId: number, text: string, identity: PendingIdentity, anchor: PiDeliveryAnchor | null | undefined,
     reservation?: PiReceiptReservation<Client> | null, template = false, receiptKey?: string): void => {
@@ -644,9 +641,12 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     /** the process, as the last read shows it, is the agent's own program (runsAgentProgram); a holder record alone is no proof */
     recognized: boolean;
     held: { pid: number; started: number | null } | null }> {
+    const asked = piClock();
     const pane = (await clientSnapshot()).panes.find((candidate) => candidate.pane_id === paneId);
     if (!pane) throw new HerdrError("pane_not_found", `pane ${paneId} not found`);
     const base = pendingIdentity(pane);
+    // this snapshot is a read of herdr's report too: asked and answered on pi-target.ts's clock
+    base.reportRead = { startedAt: asked, endedAt: piClock(), report: pane.agent_session ?? null };
     if (base.agent === "agy") {
       const selection = await agySelection(paneId);
       if (!selection) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
@@ -732,6 +732,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
         // A foreground PID can now run a shell or another program (#511). OpenCode can switch sessions at the same PID.
         const now = await currentIdentity(paneId, pid ?? null);
         livePane = now.pane;
+        if (pinned && piSnapshotHolds(pinned, now.identity)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
         if (pinned && needsMatch && (pid == null || now.identity.processPid !== pid || !now.recognized
           || !samePendingIdentity(pinned, now.identity) || (pinned.session !== null && now.identity.session === null))) {
           throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
@@ -854,6 +855,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     if (identity && (!samePendingIdentity(identity, current) || lost || lostSession || omoMismatch || (identity.requireProgram && !recognized))) {
       throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
     }
+    // a read of herdr's report too: a Pi pin judges it, an unpinned Pi message keeps it for the pin a Send now makes
+    if (identity && piSnapshotHolds(identity, current)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
     if (identity) {
       identity.session ??= current.session;
       if (identity.codexSelection === undefined) identity.codexSelection = current.codexSelection;
@@ -1207,9 +1210,14 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
    * never replaced, so a later session or process of the same kind is another; pendingContext holds the
    * message for it with pending_target_changed.
    */
-  function learn(item: PendingItem, identity: PendingIdentity, shellPid: number | null, processes: ProcessInfo | undefined, held: { pid: number } | null = null): void {
-    if (identity.terminalId !== item.identity.terminalId || identity.agent !== item.identity.agent || !samePendingIdentity(item.identity, identity)) return;
+  function learn(item: PendingItem, identity: PendingIdentity, shellPid: number | null, processes: ProcessInfo | undefined, held: { pid: number } | null = null): boolean {
+    if (identity.terminalId !== item.identity.terminalId || identity.agent !== item.identity.agent || !samePendingIdentity(item.identity, identity)) return false;
     item.identity.session ??= identity.session;
+    // the launch's snapshot is a read of herdr's report too (pi-target.ts): one the message's Pi pin refuses holds it
+    if (piSnapshotHolds(item.identity, identity)) {
+      holdFor(item, TARGET_CHANGED);
+      return true;
+    }
     if (item.identity.codexSelection === undefined) item.identity.codexSelection = identity.codexSelection;
     item.identity.agySelection ??= identity.agySelection;
     if (identity.processPid !== shellPid) {
@@ -1230,6 +1238,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       item.identity.omoSessionHeld = true;
     }
     item.identity.claudeSession ??= identity.claudeSession;
+    return false;
   }
   // Losing ownership at either automatic lookup ends this attempt even if the
   // same selection returns before the next drain. Only an explicit retry may send it.
@@ -1260,7 +1269,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
     }
     if (identity.terminalId === item.identity.terminalId && identity.agent === null) return "wait";
-    learn(item, identity, shellPid, processes, held);
+    if (learn(item, identity, shellPid, processes, held)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
     return "bound";
   }
   function targetChanged(item: PendingItem, identity: PendingIdentity): boolean {

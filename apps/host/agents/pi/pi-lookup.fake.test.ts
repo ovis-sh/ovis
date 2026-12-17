@@ -50,6 +50,32 @@ it.each(["no record after", "terminal after", "report after", "Pi left the front
   },
 );
 
+// T10: the fake reads the processes in front the way production does (processInfo first), tells its round's record even
+// when the round then fails, and names the file as Pi wrote it.
+it.each([
+  ["no Pi in processInfo", [{ pid: 3, argv: ["bash"] }]],
+  ["two Pis in processInfo", [{ pid: 1, argv: ["pi"] }, { pid: 2, argv: ["pi"] }]],
+] as const)("the Pi lookup fake refuses a confirmed lookup when %s, also beside one Pi in processes", async (_case, front) => {
+  const { path } = lookup("stable");
+  const record = piRecord("p", { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path } });
+  expect(await heldToPiLookup({ confirmExtensionSession: true, requireBranch: true, agent: record, agentAfter: async () => record,
+    processInfo: { shell_pid: 0, foreground_processes: [...front] }, processes: [{ pid: 1, argv: ["pi"] }] },
+  async () => record, { path, agentDir: null, identity: "1:1", selection: { generation: "g", leaf: "A" } })).toBeNull();
+});
+
+it("the Pi lookup fake tells its round's record when the round then fails, and names the file as written", async () => {
+  const { path } = lookup("stable");
+  const record = piRecord("p", { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path } });
+  const told: unknown[] = [];
+  let rounds = 0;
+  const options = (after: typeof record): PiTranscriptOptions => ({ confirmExtensionSession: true, requireBranch: true, agent: record,
+    agentAfter: async () => after, onAgent: agent => { told.push(agent); }, onRound: () => { rounds++; } } as PiTranscriptOptions);
+  const found = { path, agentDir: null, identity: "1:1", selection: { generation: "g", leaf: "A" } };
+  expect(await heldToPiLookup(options({ ...record, terminal_id: "q" }), async () => record, found)).toBeNull();
+  expect([told.length, rounds]).toEqual([2, 1]);
+  expect(await heldToPiLookup(options(record), async () => record, found)).toMatchObject({ named: path });
+});
+
 it.each(["stable", "a matching report appears"])("the Pi lookup fake returns the file it authorized, symlinks resolved (%s)", async change => {
   const { found, real } = lookup(change);
   expect(await found).toMatchObject({ path: join(realpathSync(real), "session.jsonl") });

@@ -63,10 +63,12 @@ export type PiTranscriptOptions = {
   /** A writer must not switch agents while a foreground Pi bridge is still proving its branch. */
   onForegroundPi?: (() => void) | undefined;
   /**
-   * The herdr agent records this lookup went by: its session report (a confirmed lookup requires the extension to name the
-   * same file) and its terminal. Told the first read, and for a write check again the one its last round read.
+   * The herdr agent records this lookup went by, each told as it arrives: its first read, and for a write check its last
+   * round's read, also when the lookup then confirms nothing (a caller keeping herdr's report as evidence needs both).
    */
   onAgent?: ((agent: Awaited<ReturnType<typeof agentGet>>) => void) | undefined;
+  /** A write check's last round is about to ask for herdr's record again: when it asked, for a caller that orders reads. */
+  onRound?: (() => void) | undefined;
   /** A file-only legacy bridge cannot identify the branch for Chat. */
   requireBranch?: boolean;
   /** The pane's pi processes this lookup went by, for a caller that names one of them alongside its answer. */
@@ -677,7 +679,9 @@ export async function piTranscriptPath(
   paneId: string,
   sessionDir = defaultPiSessionDir(),
   options: PiTranscriptOptions = {},
-): Promise<{ path: string; agentDir: string | null; identity: string; selection?: PiBranchSelection } | { unwritten: { id: string; path: string } } | null> {
+): Promise<{ path: string; agentDir: string | null; identity: string; selection?: PiBranchSelection;
+  /** a write check's: the file as the extension named it, as Pi wrote it (herdr's own report names exactly this) */
+  named?: string } | { unwritten: { id: string; path: string } } | null> {
   const agent = options.agent === undefined ? await agentGet(paneId).catch(() => null) : options.agent;
   if (!agent || labelledAgent(agent.agent) !== "pi") return null;
   const session = agent.agent_session;
@@ -744,8 +748,12 @@ export async function piTranscriptPath(
       // One last round before a write: herdr's record (report and terminal), the pane's one Pi in front, and the extension's
       // branch proof are read at once; then the file is authorized again without yielding. A change from before this round
       // is seen. One during it is not: herdr cannot compare and write in one call, and this round is the window left.
+      options.onRound?.();
       const [again, front, last] = await Promise.all([
-        (options.agentAfter ?? (() => agentGet(paneId)))().catch(() => null),
+        (options.agentAfter ?? (() => agentGet(paneId)))().catch(() => null).then((record) => {
+          if (record) options.onAgent?.(record);
+          return record;
+        }),
         bridge.still().catch(() => false),
         bridgeState(bridge.socket, undefined, platform),
       ]);
@@ -758,9 +766,7 @@ export async function piTranscriptPath(
         || typeof last.selection.leaf !== "string" || !last.selection.leaf.trim() || last.selection.leaf.length > 256) return null;
       const file = authorizedTranscript(reported, matches[0]!);
       if (file?.path !== authorized.path || file.identity !== authorized.identity || file.size === 0n) return null;
-      // the round's record too: the caller holds both reads, the first and this one, to the pin it keeps
-      options.onAgent?.(again);
-      return { path: authorized.path, agentDir, identity: authorized.identity, selection: last.selection };
+      return { path: authorized.path, named: reported, agentDir, identity: authorized.identity, selection: last.selection };
     }
     return { path: authorized.path, agentDir, identity: authorized.identity, ...(live?.selection ? { selection: live.selection } : {}) };
   }
