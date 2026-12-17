@@ -3,12 +3,16 @@
  * `phone-setup`, with what `link` needs of this terminal.
  */
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import type { AgentSkillsResponse } from "../../packages/protocol/agent-skills.ts";
+import { agentSkillsStatus, installAgentSkills, removeAgentSkills } from "../host/services/agent-skills.ts";
+import { buildVersion } from "../host/services/updates/app-revision.ts";
 import type { RemoteAccess } from "../../packages/protocol/protocol.ts";
 import { activePluginScript } from "./plugin-runtime.ts";
 import { discardTyped } from "../../scripts/libc.ts";
 import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../host/routes/static.ts";
-import { APP_STATE_DIR, env, GIVEN_STATE_DIR, GIVEN_STATE_DIR_VARIABLE, machineProfile, origin, pluginFile, port, ROOT } from "./plugin-context.ts";
+import { APP_STATE_DIR, env, GIVEN_STATE_DIR, GIVEN_STATE_DIR_VARIABLE, machineProfile, origin, pluginFile, port, ROOT, runningStateDir } from "./plugin-context.ts";
 import { health, notRunning, ownerFetch, serverDoor, serverFetch } from "./plugin-server.ts";
 import { link, pair, pairingParts, profileRelayOnly } from "./plugin-pair.ts";
 
@@ -105,6 +109,45 @@ export async function linkCommand(args: readonly string[]): Promise<number> {
     isTty: process.stdout.isTTY === true,
     size: () => process.stdout.isTTY === true ? { rows: process.stdout.rows, columns: process.stdout.columns } : null,
   });
+}
+
+function skillLines(status: AgentSkillsResponse): string {
+  const lines = [`this ovis: ${status.app_version}`];
+  for (const skill of status.skills) {
+    lines.push(skill.name);
+    for (const copy of skill.copies) {
+      const state = copy.state === "installed" ? `installed ${copy.version ?? "(unstamped)"}` : copy.state === "customized" ? "customized (yours: Ovis leaves it as it is)" : "not installed";
+      lines.push(`  ${copy.path}: ${state}`);
+    }
+  }
+  if (status.removed) lines.push("removed: Ovis installs none until you run ovis skill install");
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * `ovis skill`: the agent skills of the release that runs (handOn, as link does), so a copy it writes matches that ovis;
+ * the same files and record as the server's Settings → Agents (apps/host/services/agent-skills.ts).
+ */
+export async function skillCommand(args: readonly string[]): Promise<number> {
+  const active = activePluginScript(ROOT, port, APP_STATE_DIR);
+  if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(pluginFile)) return await handOn(active, ["skill", ...args]);
+  const json = args.includes("--json");
+  const words = args.filter((arg) => arg !== "--json");
+  const action = words[0] ?? "status";
+  if (words.length > 1 || (action !== "status" && action !== "install" && action !== "remove")) {
+    process.stderr.write(`ovis skill: unexpected argument ${words.at(-1)}\nRun ovis skill --help for what it takes.\n`);
+    return 2;
+  }
+  const places = { home: homedir(), env: process.env, stateDir: runningStateDir(APP_STATE_DIR), version: buildVersion() };
+  let status: AgentSkillsResponse;
+  try {
+    status = action === "install" ? installAgentSkills(places, { automatic: false }) : action === "remove" ? removeAgentSkills(places) : agentSkillsStatus(places);
+  } catch (error) {
+    process.stderr.write(`ovis skill ${action}: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+  process.stdout.write(json ? `${JSON.stringify(status)}\n` : skillLines(status));
+  return 0;
 }
 
 export async function phoneSetup(): Promise<number> {

@@ -3,14 +3,33 @@ import { act } from "react";
 
 import { AGENT_CATALOG, catalogRow } from "../../../../packages/protocol/agent-catalog.ts";
 import type { AgentModels } from "../../../../packages/protocol/agent-models.ts";
+import type { AgentSkillsResponse } from "../../../../packages/protocol/agent-skills.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
 import { AgentsSettings } from "./AgentsSettings.tsx";
 import { ModelsPage } from "./SettingsAgentTopics.tsx";
 
-async function withAgentsPage({ installed, pathProblem, recheck, antigravity, models = false, codexModels, refusals = {} }: {
+const SKILLS: AgentSkillsResponse = {
+  app_version: "0.5.17", removed: false,
+  skills: [
+    { name: "ovis-workspace", copies: [
+      { place: "agents", path: "/home/u/.agents/skills/ovis-workspace/SKILL.md", state: "installed", version: "0.5.16" },
+      { place: "claude", path: "/home/u/.claude/skills/ovis-workspace/SKILL.md", state: "customized", version: null },
+    ] },
+    { name: "ovis-setup", copies: [
+      { place: "agents", path: "/home/u/.agents/skills/ovis-setup/SKILL.md", state: "installed", version: "0.5.16" },
+      { place: "claude", path: "/home/u/.claude/skills/ovis-setup/SKILL.md", state: "installed", version: "0.5.16" },
+    ] },
+  ],
+};
+
+async function withAgentsPage({ installed, pathProblem, recheck, antigravity, models = false, codexModels, refusals = {}, skills = SKILLS, onSkills }: {
   installed: boolean | null;
+  /** what GET /api/agent-skills answers */
+  skills?: AgentSkillsResponse;
+  /** answers POST /api/agent-skills with what it is sent */
+  onSkills?: (action: string) => AgentSkillsResponse;
   /** Settings → Models instead of Agents */
   models?: boolean;
   /** what GET /api/agents/models answers for Codex; every agent answers 404 without it */
@@ -31,7 +50,7 @@ async function withAgentsPage({ installed, pathProblem, recheck, antigravity, mo
       ...(entry.id === "agy" ? { auth_mode: "gemini-api-key" } : {}),
     });
   });
-  const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
+  const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     switch (url.pathname) {
       case "/api/agent-catalog": return url.searchParams.get("recheck") === "1"
@@ -41,6 +60,9 @@ async function withAgentsPage({ installed, pathProblem, recheck, antigravity, mo
         ? Response.json(codexModels)
         : Response.json({ error: { code: refusals[url.searchParams.get("agent") ?? ""] ?? "no_model_list", message: "none" } }, { status: 404 });
       case "/api/integrations": return Response.json({ integrations: [] });
+      case "/api/agent-skills": return init?.method === "POST" && onSkills
+        ? Response.json(onSkills((JSON.parse(init.body as string) as { action: string }).action))
+        : Response.json(skills);
       case "/api/cliproxy": return Response.json({ configured: false });
       case "/api/usage": return Response.json({
         server_time: new Date().toISOString(), providers: [],
@@ -68,6 +90,27 @@ async function withAgentsPage({ installed, pathProblem, recheck, antigravity, mo
     }
   }
 }
+
+test("shows each agent skill's version beside this Ovis's, leaves a customized copy alone, and updates or removes them", () => {
+  const sent: string[] = [];
+  return withAgentsPage({ installed: true, onSkills: (action) => {
+    sent.push(action);
+    return action === "remove"
+      ? { ...SKILLS, removed: true, skills: SKILLS.skills.map((skill) => ({ ...skill, copies: skill.copies.map((copy) => copy.state === "installed" ? { ...copy, state: "missing" as const, version: null } : copy) })) }
+      : SKILLS;
+  } }, async (page) => {
+    await act(async () => {});
+    const group = page.one('[data-section="agent-skills"]');
+    expect(group.textContent).toContain("Installed 0.5.16 · this Ovis 0.5.17");
+    expect(group.textContent).toContain("/home/u/.claude/skills/ovis-workspace/SKILL.md");
+    const buttons = () => [...group.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons().map((button) => button.textContent)).toEqual(["Update to 0.5.17", "Remove"]);
+    await act(async () => { buttons()[1]!.click(); });
+    await act(async () => {});
+    expect(sent).toEqual(["remove"]);
+    expect(buttons().map((button) => button.textContent)).toEqual(["Install"]);
+  });
+});
 
 test.each(["missing-keyring-tool", "no-account"] as const)("shows API-key mode instead of Antigravity OAuth controls (%s)", (antigravity) =>
   withAgentsPage({ installed: false, antigravity }, async (page) => {
