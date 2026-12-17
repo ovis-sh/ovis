@@ -20,7 +20,9 @@
  *   not through the relay (`browser_control_elsewhere`), as agents run here. The pane it names is taken at its word,
  *   as everywhere in Ovis; the key ties every later action to the start.
  * - The page stays on this PC's loopback: `navigate` takes only such an address (`browser_wrong_pc`, B1's rule), and the
- *   browser refuses to load any other page itself, by a link, a redirect or a frame.
+ *   browser sends no request off this PC at all, from its page or any window that page opens (by a link, a redirect, a
+ *   frame, an image or a script): everything else goes to a closed proxy port. A page's own requests elsewhere (a CDN,
+ *   an outside API) fail too.
  * - The person's side (input, hand-back) is answered only for a request with an Origin header, as an Ovis window's
  *   are, or one through the relay, and never one that carries the agent's key (`browser_control_person_only`). The
  *   SDK and the CLI send no Origin; a program that forges one is not told apart from a window. A device that

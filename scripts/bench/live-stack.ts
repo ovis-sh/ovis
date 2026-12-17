@@ -83,6 +83,7 @@ export async function withLiveStack<T>(label: string, run: (stack: LiveStack) =>
         // the Chrome an agent's browser control starts, where the run names one (and runs it without a sandbox in a container)
         ...(process.env["OVIS_CHROME_PATH"] ? { OVIS_CHROME_PATH: process.env["OVIS_CHROME_PATH"] } : {}),
         ...(process.env["OVIS_BROWSER_NO_SANDBOX"] ? { OVIS_BROWSER_NO_SANDBOX: process.env["OVIS_BROWSER_NO_SANDBOX"] } : {}),
+        ...(process.env["OVIS_BROWSER_PROXY"] ? { OVIS_BROWSER_PROXY: process.env["OVIS_BROWSER_PROXY"] } : {}),
       },
     });
     const output = follow(host);
