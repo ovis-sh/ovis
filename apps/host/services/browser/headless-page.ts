@@ -8,15 +8,16 @@
  * user's own browser profile: what an agent signs in to there stays signed in for the next control. A control may ask
  * for a fresh profile instead: its page then opens in a browser context of its own (`Target.createBrowserContext`),
  * empty, kept in memory and gone with the control. The browser runs while a control has a page in it, and is asked to
- * close (SIGTERM, so it writes its profile out) once the last one ends. The agent drives its one page; a window that
- * page opens stays inside this browser, the page is brought back in front of it, and it is closed with the page.
+ * close over that pipe (`Browser.close`, so it writes its profile out and takes its lock off it) once the last one
+ * ends. The agent drives its one page; a window that page opens stays inside this browser, the page is brought back in
+ * front of it, and it is closed with the page.
  *
  * Chrome's sandbox stays on. Where it cannot start (a container, a distribution that restricts user namespaces), the
  * control is refused unless the person running Ovis set OVIS_BROWSER_NO_SANDBOX=1.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readlinkSync, rmdirSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { CONTROL_VIEWPORT, type ControlFrame } from "../../../../packages/protocol/browser-control.ts";
 
@@ -63,6 +64,12 @@ const FRAME_GAP_MS = 100;
 const CALL_WAIT_MS = 30_000;
 /** How long a browser asked to close has to write its profile out before it is killed. */
 const CLOSE_WAIT_MS = 5_000;
+/** How long the last words of a browser that ended as it started are waited for: they say why it did. */
+const LAST_WORDS_MS = 500;
+/** What Chrome keeps in a profile while it runs on it: who has it, and the socket and cookie another start reaches it by. */
+const PROFILE_LOCK = "SingletonLock";
+const PROFILE_SOCKET = "SingletonSocket";
+const PROFILE_COOKIE = "SingletonCookie";
 
 /** Where Chrome, Chromium, Edge or Brave is on this PC: OVIS_CHROME_PATH when set, else the usual places. */
 export function findChrome(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -185,6 +192,30 @@ interface Running {
   close(): void;
 }
 
+/**
+ * Takes away what the browser `pid` left in the profile when it ended without closing (it was killed, or it crashed):
+ * the lock that names it, and the socket it kept for the profile, with that socket's folder in the temp folder. A
+ * browser that closed took them away itself. Left there, they are the next start's to judge, by the PC's name and
+ * that process number: under another name Chrome refuses the profile until someone deletes the lock, and a process of
+ * Chrome's own name that has the number by then is waited on for 20 s and killed.
+ */
+function clearLock(profile: string, pid: number): void {
+  const link = (name: string): string | null => { try { return readlinkSync(join(profile, name)); } catch { return null; } };
+  if (link(PROFILE_LOCK)?.endsWith(`-${pid}`) !== true) return;
+  const socket = link(PROFILE_SOCKET);
+  const folder = socket !== null && basename(socket) === PROFILE_SOCKET ? dirname(socket) : null;
+  try {
+    for (const name of [PROFILE_SOCKET, PROFILE_COOKIE, PROFILE_LOCK]) rmSync(join(profile, name), { force: true });
+    if (folder !== null) for (const name of [PROFILE_SOCKET, PROFILE_COOKIE]) rmSync(join(folder, name), { force: true });
+  } catch (error) {
+    console.warn(`Could not clear what the agent's browser left in ${profile}: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  if (folder === null) return;
+  // the folder Chrome made for its socket held those two alone: with anything else in it, it is not this browser's to remove
+  try { rmdirSync(folder); } catch { /* it stays */ }
+}
+
 async function startBrowser(profile: string): Promise<Running> {
   const chrome = findChrome();
   if (chrome === null) throw new Error("no Chrome, Chromium, Edge or Brave found (set OVIS_CHROME_PATH)");
@@ -212,24 +243,37 @@ async function startBrowser(profile: string): Promise<Running> {
   let said = "";
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => { said = (said + chunk).slice(-4_000); });
+  const saidAll = new Promise<void>((resolve) => { if (child.stderr) child.stderr.once("end", () => resolve()); else resolve(); });
   const pipe = new Pipe(output as Writable, input as Readable);
   const exits = new Set<() => void>();
   let closing = false;
+  let ended = false;
   void gone.then(() => {
+    ended = true;
     pipe.end(new Error("the browser ended"));
+    if (child.pid !== undefined) clearLock(profile, child.pid);
     if (!closing) for (const exit of [...exits]) exit();
   });
   const close = (): void => {
     if (closing) return;
     closing = true;
-    child.kill("SIGTERM");
+    // Asked over its pipe, the browser closes as it does by hand: its profile is written out, and its lock and socket
+    // go with it. A SIGTERM is a session's end to Chrome on Linux, which then leaves at once with both left behind,
+    // and on Windows it ends the browser with nothing written.
+    void pipe.call("Browser.close").catch(() => undefined);
     const killer = setTimeout(() => child.kill("SIGKILL"), CLOSE_WAIT_MS);
     killer.unref();
     void gone.then(() => clearTimeout(killer));
   };
   try {
-    const started = await Promise.race([pipe.call("Target.getTargets"), gone.then(() => null)]);
+    // its answer, or null from a browser that ended before it gave one: its end is what refuses the call
+    const started = await pipe.call("Target.getTargets").catch((error: unknown) => { if (ended) return null; throw error; });
     if (started === null) {
+      // what it said last may still be on its way when its end is heard
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, LAST_WORDS_MS);
+        void saidAll.then(() => { clearTimeout(timer); resolve(); });
+      });
       throw new Error(/No usable sandbox/.test(said)
         ? "Chrome has no usable sandbox here; set OVIS_BROWSER_NO_SANDBOX=1 to run the agent's browser without one"
         : "the browser ended as it started");
