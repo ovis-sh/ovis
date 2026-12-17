@@ -15,10 +15,12 @@ export interface StoppedSession {
   /** the folder the agent ran in, the one its pane's shell came back in */
   cwd: string;
   /**
-   * true: the agent reopens the conversation it showed, which the host confirmed itself before the restart.
-   * false: the host could not confirm which conversation it showed, so the agent starts fresh.
+   * true: the agent reopens the conversation it showed, which it told the host of itself until the restart (a plain
+   * Claude's watched PID record). false: the agent starts fresh.
    */
   resumes: boolean;
+  /** for an agent that starts fresh: the conversation it was last seen on, which Earlier sessions can resume */
+  last_seen?: { id: string; title: string | null };
 }
 
 export interface StoppedSessionsResponse {

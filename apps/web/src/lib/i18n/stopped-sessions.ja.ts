@@ -15,4 +15,5 @@ export const STOPPED_SESSIONS_JA: Record<string, string> = {
   "{agent} ran here until the restart.": "再起動まで、ここで {agent} が動いていました。",
   "Not restored: {count}. {reason}": "復元できなかったもの: {count} 件。{reason}",
   "Its start did not answer. Check the pane before trying again.": "起動の応答がありませんでした。もう一度試す前にペインを確認してください。",
+  "Starts new · last seen on {conversation}": "新しく開始 · 最後に見た会話: {conversation}",
 };

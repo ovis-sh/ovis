@@ -15,4 +15,5 @@ export const STOPPED_SESSIONS_ZH: Record<string, string> = {
   "{agent} ran here until the restart.": "重启前 {agent} 一直在这里运行。",
   "Not restored: {count}. {reason}": "未恢复：{count} 个。{reason}",
   "Its start did not answer. Check the pane before trying again.": "启动没有回应。再试之前请先查看窗格。",
+  "Starts new · last seen on {conversation}": "重新开始 · 上次看到的对话：{conversation}",
 };

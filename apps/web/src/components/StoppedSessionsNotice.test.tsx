@@ -79,6 +79,17 @@ describe("the notice of agents a restart stopped", () => {
     expect(page.one("[role=alert]").textContent).toBe("Not restored: 2. A live pane already runs this session.");
   });
 
+  it("names the conversation an agent that starts fresh was last seen on, and opens Earlier sessions for its pane", async () => {
+    const opened: unknown[] = [];
+    const fresh: StoppedOnPc[] = [{ machineId: "local", restart: "life-2", sessions: [{ pane_id: "p5", agent: "codex", cwd: "/work/web", resumes: false, last_seen: { id: "019a0b1c-2d3e", title: "Fix the login form" } }] }];
+    const api: StoppedSessionsApi = { pcs: fresh, entry: () => null, act: async () => ({ results: [] }), openHistory: (...args) => { opened.push(args); } };
+    await page.render(<SettingsProvider><StoppedSessionsNotice api={api} pcName={() => "Desk"} /></SettingsProvider>);
+    await act(async () => { button("Choose…").click(); });
+    expect(document.querySelector("li")?.textContent).toContain("Fix the login form");
+    await act(async () => { button("Earlier sessions…").click(); });
+    expect(opened).toEqual([["local", "p5", "codex"]]);
+  });
+
   it("puts Restore over the pane that offers one, for that pane alone", async () => {
     const { api, asked } = recording();
     await page.render(<SettingsProvider><StoppedSessionsContext.Provider value={api}><MachineContext.Provider value="local">

@@ -15,4 +15,5 @@ export const STOPPED_SESSIONS_KO: Record<string, string> = {
   "{agent} ran here until the restart.": "{agent}: 재시작 전까지 여기서 실행 중이었어요.",
   "Not restored: {count}. {reason}": "복원하지 못함: {count}개. {reason}",
   "Its start did not answer. Check the pane before trying again.": "시작 응답이 오지 않았어요. 다시 하기 전에 패널을 확인하세요.",
+  "Starts new · last seen on {conversation}": "새로 시작 · 마지막으로 본 대화: {conversation}",
 };

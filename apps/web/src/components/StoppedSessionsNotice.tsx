@@ -13,6 +13,7 @@ import { agentDisplayName } from "../../../../packages/protocol/agent-names.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
 import { useStoppedSessionsApi, type StoppedSessionsApi } from "../lib/stoppedSessions.ts";
+import { sessionHistoryAgent } from "../../../../packages/protocol/session-history.ts";
 
 const folderName = (cwd: string): string => cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
 
@@ -25,7 +26,16 @@ function leftOver(outcome: StoppedSessionsOutcome, t: Translate): string | null 
 }
 
 const howItComesBack = (session: StoppedSession, t: Translate): string =>
-  session.resumes ? t("Reopens its conversation") : t("Starts new: Ovis could not confirm its conversation");
+  session.resumes ? t("Reopens its conversation")
+    : session.last_seen ? t("Starts new · last seen on {conversation}", { conversation: session.last_seen.title ?? session.last_seen.id.slice(0, 8) })
+      : t("Starts new: Ovis could not confirm its conversation");
+
+/** Earlier sessions for a pane whose agent starts fresh, where the conversation it was last seen on is resumed after its own checks. */
+function EarlierSessions({ api, machineId, session, className }: { api: StoppedSessionsApi; machineId: string; session: StoppedSession; className: string }) {
+  const t = useT();
+  if (session.resumes || !session.last_seen || !api.openHistory || sessionHistoryAgent(session.agent) === null) return null;
+  return <button type="button" className={className} onClick={() => api.openHistory?.(machineId, session.pane_id, session.agent)}>{t("Earlier sessions…")}</button>;
+}
 
 export function StoppedSessionsNotice({ api, pcName }: { api: StoppedSessionsApi; pcName: (machineId: string) => string }) {
   const t = useT();
@@ -68,6 +78,7 @@ export function StoppedSessionsNotice({ api, pcName }: { api: StoppedSessionsApi
                 {several ? `${pcName(pc.machineId)} · ` : ""}{t("{agent} in {folder}", { agent: agentDisplayName(session.agent), folder: folderName(session.cwd) })}
                 <span className="text-text-dim"> · {howItComesBack(session, t)}</span>
               </span>
+              <EarlierSessions api={api} machineId={pc.machineId} session={session} className="btn btn-ghost flex-none" />
               <button type="button" className="btn flex-none" disabled={busy} onClick={() => void run(async () => [await api.act(pc.machineId, "restore", [session.pane_id])])}>{t("Restore")}</button>
             </li>
           )))}
@@ -95,6 +106,7 @@ export function StoppedPaneBanner({ paneId }: { paneId: string }) {
   return (
     <div className="terminal-banner" role="status" data-testid="stopped-pane">
       <span>{session === null ? said : `${t("{agent} ran here until the restart.", { agent: agentDisplayName(session.agent) })} · ${howItComesBack(session, t)}`}</span>
+      {session !== null && <EarlierSessions api={api} machineId={machineId} session={session} className="btn terminal-banner-action" />}
       {session !== null && <button type="button" className="btn terminal-banner-action" disabled={busy} onClick={() => void restore()}>{busy ? t("Restoring…") : t("Restore")}</button>}
       {session === null && <button type="button" className="btn terminal-banner-action" onClick={() => setSaid(null)}>{t("Dismiss")}</button>}
     </div>
