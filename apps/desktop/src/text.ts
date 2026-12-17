@@ -61,6 +61,8 @@ const ENGLISH = [
   "Stopped",
   "herdr-core could not be reinstalled.",
   "Another program holds the port now, so Ovis quit nothing.",
+  "Ovis could not open that in the browser.",
+  "That did not work. Its reason is under Details.",
 ] as const;
 
 export type TextKey = (typeof ENGLISH)[number];
@@ -130,6 +132,8 @@ const TRANSLATIONS: Record<Exclude<DesktopLocale, "en">, Record<TextKey, string>
     "Stopped": "멈춤",
     "herdr-core could not be reinstalled.": "herdr-core를 다시 설치하지 못했습니다.",
     "Another program holds the port now, so Ovis quit nothing.": "지금은 다른 프로그램이 포트를 쓰고 있어 아무것도 종료하지 않았습니다.",
+    "Ovis could not open that in the browser.": "Ovis가 브라우저에서 열지 못했습니다.",
+    "That did not work. Its reason is under Details.": "실행하지 못했습니다. 이유는 자세히에 있습니다.",
   },
   ja: {
     "Open Ovis": "Ovis を開く",
@@ -194,6 +198,8 @@ const TRANSLATIONS: Record<Exclude<DesktopLocale, "en">, Record<TextKey, string>
     "Stopped": "停止",
     "herdr-core could not be reinstalled.": "herdr-core を再インストールできませんでした。",
     "Another program holds the port now, so Ovis quit nothing.": "いまは別のプログラムがポートを使っているため、何も終了しませんでした。",
+    "Ovis could not open that in the browser.": "Ovis はブラウザで開けませんでした。",
+    "That did not work. Its reason is under Details.": "実行できませんでした。理由は「詳細」にあります。",
   },
   zh: {
     "Open Ovis": "打开 Ovis",
@@ -258,6 +264,8 @@ const TRANSLATIONS: Record<Exclude<DesktopLocale, "en">, Record<TextKey, string>
     "Stopped": "已停止",
     "herdr-core could not be reinstalled.": "无法重新安装 herdr-core。",
     "Another program holds the port now, so Ovis quit nothing.": "现在由另一个程序占用该端口，因此 Ovis 没有退出任何程序。",
+    "Ovis could not open that in the browser.": "Ovis 无法在浏览器中打开它。",
+    "That did not work. Its reason is under Details.": "操作未成功，原因见详细信息。",
   },
 };
 

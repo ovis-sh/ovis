@@ -20,7 +20,7 @@ import { hideWindow, windowClosePolicy } from "./windowClose.ts";
 import { rendererGone } from "./rendererGone.ts";
 import { desktopRelays, onPcPage, serverFrame, serverRequest, widenedHeaders } from "./relayPages.ts";
 import { argvLinkQuery, LINK_SCHEME, openLinkQuery, tellsLink } from "./openLink.ts";
-import { openOutside } from "./openOutside.ts";
+import { openOutside, opensOutside } from "./openOutside.ts";
 import { choosableLinkBrowser, findBrowsers, linkBrowserChoices, readLinkBrowser, webAddress, writeLinkBrowser, type FoundBrowsers, type LinkBrowser } from "./browsers.ts";
 import { homedir, userInfo } from "node:os";
 import { commandState, installCommand, READ_TERMINAL_PATH, readMacShellPath, SHELL_PATH_SCRIPT, shellPath, writeLauncher, type CommandHost } from "./terminalCommand.ts";
@@ -265,7 +265,15 @@ function failStart(stage: StartStage, detail: string, steps: Pick<Partial<Status
 function startActionHost(): StartActionHost {
   return {
     retry: () => server ? restart() : start(),
-    openExternal: openOutside,
+    // the same addresses openOutside hands over, with whether the system took it: a failure is said on the screen
+    openExternal: async (url) => {
+      if (!opensOutside(url)) return false;
+      try { await shell.openExternal(url); return true; }
+      catch (error) {
+        updateLog(`Opening ${url} outside the app failed: ${message(error)}`);
+        return false;
+      }
+    },
     openLogs: () => void shell.openPath(logs),
     reinstallCore: () => repairCore(programs.hc, join(app.getPath("userData"), "bin"), process.env),
     holderOf: (port) => portHolder(port),
@@ -1033,12 +1041,18 @@ if (!app.requestSingleInstanceLock()) {
       const why = refusal.refused === "reinstall-failed" ? refusal.reason
         : refusal.refused === "reinstall-no-help" ? "herdr-core still does not start after it was put back"
         : refusal.refused === "port-held" ? `${refusal.name} still holds port ${failure.port}`
+        : refusal.refused === "open-failed" ? "the system did not open the address"
         : `port ${failure.port} is held by ${refusal.holder.name} (pid ${refusal.holder.pid}) now, not the program the dialog named`;
       updateLog(`The start failure's action ${requested} did not go through: ${why}`);
       // another holder by now: named on the second button, for the user to look at and ask again
       const next = refusal.refused === "holder-changed" ? withHolder(shown, refusal.holder) : shown;
       showFailure(next, { detail: refusal.refused === "reinstall-failed" ? `${refusal.reason}\n\n${status.detail}` : status.detail }, refusalWords(refusal, text));
-    }, (error: unknown) => updateLog(`The start failure's action ${requested} failed: ${message(error)}`)).finally(() => { acting = false; });
+    }, (error: unknown) => {
+      updateLog(`The start failure's action ${requested} failed: ${message(error)}`);
+      // said on the failure still shown, its reason behind Details
+      const shown = startFailure;
+      if (shown !== null) showFailure(shown, { detail: `${message(error)}\n\n${status.detail}` }, text("That did not work. Its reason is under Details."));
+    }).finally(() => { acting = false; });
   });
   ipcMain.on("ovis:logs", (event) => {
     if (event.senderFrame?.url.startsWith("file:")) void shell.openPath(logs);

@@ -159,7 +159,8 @@ export type ActionRefusal =
   | { refused: "reinstall-failed"; reason: string }
   | { refused: "reinstall-no-help" }
   | { refused: "port-held"; name: string }
-  | { refused: "holder-changed"; holder: PortHolder };
+  | { refused: "holder-changed"; holder: PortHolder }
+  | { refused: "open-failed" };
 
 export function refusalWords(refusal: ActionRefusal, text: Text): string {
   switch (refusal.refused) {
@@ -167,6 +168,7 @@ export function refusalWords(refusal: ActionRefusal, text: Text): string {
     case "reinstall-no-help": return text("Reinstalling herdr-core did not fix it.");
     case "port-held": return text("{name} did not quit, so the port is still in use.", { name: refusal.name });
     case "holder-changed": return text("Another program holds the port now, so Ovis quit nothing.");
+    case "open-failed": return text("Ovis could not open that in the browser.");
   }
 }
 
@@ -180,7 +182,8 @@ function sameHolder(now: PortHolder | null, named: PortHolder): boolean {
 
 export interface StartActionHost {
   retry: () => Promise<void>;
-  openExternal: (url: string) => void;
+  /** whether the system took the address to open (main.ts: shell.openExternal settled) */
+  openExternal: (url: string) => Promise<boolean>;
   openLogs: () => void;
   reinstallCore: () => Promise<void>;
   holderOf: (port: number) => Promise<PortHolder | null>;
@@ -207,16 +210,18 @@ const URL_MAX = 8_000;
  * if it still holds the port and they confirm it.
  */
 export async function runStartAction(failure: StartFailure, requested: StartAction, detail: string, host: StartActionHost): Promise<ActionRefusal | null> {
+  const open = async (url: string): Promise<ActionRefusal | null> => await host.openExternal(url) ? null : { refused: "open-failed" };
   switch (requested) {
     case "retry":
       await host.retry();
       return null;
     case "open-other":
-      if (failure.other !== null && LOOPBACK_ADDRESS.test(failure.other)) host.openExternal(failure.other);
-      return null;
+      return failure.other !== null && LOOPBACK_ADDRESS.test(failure.other) ? open(failure.other) : null;
     case "reinstall-hc": {
       try { await host.reinstallCore(); }
       catch (error) { return { refused: "reinstall-failed", reason: error instanceof Error ? error.message : String(error) }; }
+      // after every wait: a start since (Details' Try again, the tray) owns Ovis, and a retry would restart its server
+      if (!host.stillShown(failure)) return null;
       await host.retry();
       const again = host.lastFailure();
       return again !== null && (again.cause === "hc-missing" || again.cause === "hc-failed") ? { refused: "reinstall-no-help" } : null;
@@ -226,7 +231,13 @@ export async function runStartAction(failure: StartFailure, requested: StartActi
       return null;
     case "free-port": {
       const { holder: named, port } = failure;
-      if (named === null || port === null || !sameHolder(await host.holderOf(port), named)) {
+      if (named === null || port === null) {
+        await host.retry();
+        return null;
+      }
+      const now = await host.holderOf(port);
+      if (!host.stillShown(failure)) return null;
+      if (!sameHolder(now, named)) {
         await host.retry();
         return null;
       }
@@ -234,6 +245,7 @@ export async function runStartAction(failure: StartFailure, requested: StartActi
       // the dialog stays open as long as the user likes: what it named is looked for again right before the quit
       if (!host.stillShown(failure)) return null;
       const still = await host.holderOf(port);
+      if (!host.stillShown(failure)) return null;
       if (still !== null && !sameHolder(still, named)) return { refused: "holder-changed", holder: still };
       if (still !== null) {
         try { host.quit(still.pid); }
@@ -242,16 +254,15 @@ export async function runStartAction(failure: StartFailure, requested: StartActi
           if ((error as { code?: unknown }).code !== "ESRCH") return { refused: "port-held", name: named.name };
         }
         if (!await host.portFreed(port)) return { refused: "port-held", name: named.name };
+        if (!host.stillShown(failure)) return null;
       }
       await host.retry();
       return null;
     }
     case "report":
-      host.openExternal(reportUrl(failure, detail, host.facts));
-      return null;
+      return open(reportUrl(failure, detail, host.facts));
     case "reinstall-app":
-      host.openExternal(SITE);
-      return null;
+      return open(SITE);
   }
 }
 
@@ -287,22 +298,36 @@ function withoutHome(words: string, home: string, platform: string): string {
   return words.replace(new RegExp(`${folder}(?=$|[\\\\/\\s'"\`),;:])`, windows ? "gim" : "gm"), "~");
 }
 
-/** The inodes of the sockets listening on `port` in a /proc/net/tcp or tcp6 table. */
+/**
+ * The addresses whose listener blocks the server's bind on 127.0.0.1, as /proc/net/tcp and tcp6 write them: 127.0.0.1
+ * and 0.0.0.0, the IPv6 wildcard (dual-stack unless a program asked for IPv6 alone) and the IPv4-mapped two. Another
+ * loopback address (127.0.0.2) or ::1 leaves the bind free, and its program is not the one to quit.
+ */
+const BLOCKING_PROC_ADDRESSES = new Set(["0100007F", "00000000", "00000000000000000000000000000000", "0000000000000000FFFF00000100007F", "0000000000000000FFFF000000000000"]);
+/** the same, as lsof names a listener (`-Fn`): `127.0.0.1:P`, `*:P`, `0.0.0.0:P`, `[::]:P` or an IPv4-mapped one */
+const BLOCKING_LSOF_ADDRESS = /^(?:\*|127\.0\.0\.1|0\.0\.0\.0|\[::\]|\[::ffff:127\.0\.0\.1\]|\[::ffff:0\.0\.0\.0\]):(\d+)$/i;
+
+/** The inodes of the sockets listening on `port`, where they block 127.0.0.1, in a /proc/net/tcp or tcp6 table. */
 export function listeningInodes(table: string, port: number): string[] {
   const inodes: string[] = [];
   for (const line of table.split("\n").slice(1)) {
     const fields = line.trim().split(/\s+/);
-    const local = fields[1]?.split(":").at(-1);
-    if (fields[3] === "0A" && local !== undefined && parseInt(local, 16) === port && fields[9]) inodes.push(fields[9]);
+    const [address, local] = fields[1]?.split(":") ?? [];
+    if (fields[3] === "0A" && address !== undefined && BLOCKING_PROC_ADDRESSES.has(address.toUpperCase()) && local !== undefined && parseInt(local, 16) === port && fields[9]) inodes.push(fields[9]);
   }
   return inodes;
 }
 
-/** lsof's `-Fpc` fields: the first process (p) and its command (c); its file is asked of ps after. */
-export function parseLsofHolder(output: string): PortHolder | null {
-  const pid = /^p(\d+)$/m.exec(output)?.[1];
-  const name = /^c(.+)$/m.exec(output)?.[1];
-  return pid && name ? { pid: Number(pid), name, path: null, started: null } : null;
+/** lsof's `-Fpcn` fields: the first process (p, its command c) with a listener (n) where it blocks 127.0.0.1 on `port`; its file is asked of ps after. */
+export function parseLsofHolder(output: string, port: number): PortHolder | null {
+  let pid: string | null = null;
+  let name: string | null = null;
+  for (const line of output.split("\n")) {
+    if (line.startsWith("p")) { pid = line.slice(1); name = null; }
+    else if (line.startsWith("c")) name = line.slice(1);
+    else if (line.startsWith("n") && pid !== null && name !== null && Number(BLOCKING_LSOF_ADDRESS.exec(line.slice(1))?.[1]) === port) return { pid: Number(pid), name, path: null, started: null };
+  }
+  return null;
 }
 
 /** The PowerShell lookup's tab-separated pid, name and file; the system's own Idle and System processes are no program to quit. */
@@ -342,14 +367,15 @@ export async function portHolder(port: number, platform: NodeJS.Platform = proce
 async function listener(port: number, platform: NodeJS.Platform): Promise<PortHolder | null> {
   if (platform === "linux") return linuxHolder(port);
   if (platform === "darwin") {
-    const { code, output } = await runProcess("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"], process.env, null, 5_000);
-    const holder = code === 0 ? parseLsofHolder(output) : null;
+    const { code, output } = await runProcess("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpcn"], process.env, null, 5_000);
+    const holder = code === 0 ? parseLsofHolder(output, port) : null;
     if (holder === null) return null;
     const file = await runProcess("/bin/ps", ["-o", "comm=", "-p", String(holder.pid)], process.env, null, 5_000);
     return { ...holder, path: file.code === 0 && file.output.trim() !== "" ? file.output.trim() : null };
   }
   if (platform === "win32") {
-    const script = `$c = Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $p = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue; "$($c.OwningProcess)\`t$($p.ProcessName)\`t$($p.Path)" }`;
+    // Windows keeps an IPv6 wildcard to IPv6 unless asked otherwise: 127.0.0.1 and 0.0.0.0 are the ones that block
+    const script = `$c = Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -in @('127.0.0.1', '0.0.0.0') } | Select-Object -First 1; if ($c) { $p = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue; "$($c.OwningProcess)\`t$($p.ProcessName)\`t$($p.Path)" }`;
     const { code, output } = await runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], process.env, null, 15_000);
     return code === 0 ? parseWindowsHolder(output) : null;
   }

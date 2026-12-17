@@ -381,7 +381,9 @@ describe("runStartAction: what each action does", () => {
   });
 
   it("free-port runs nothing when the failure it was asked for is gone by the time the dialog closes (a restart from the tray)", async () => {
-    expect(await run(busy, "free-port", { stillShown: () => false })).toEqual({ calls: ["ask 77"], result: null });
+    let shown = true;
+    const restartedMeanwhile = { confirmQuit: async () => { shown = false; return true; }, stillShown: () => shown };
+    expect(await run(busy, "free-port", restartedMeanwhile)).toEqual({ calls: [], result: null });
   });
 
   it("free-port whose program had already ended counts it as gone, not as still holding the port", async () => {
