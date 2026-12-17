@@ -1,6 +1,7 @@
 import { machineVisibility } from "../services/machines/machine-events.ts";
+import { SDK_CLIENT_HEADER } from "../../../packages/protocol/delegation.ts";
 import { machineReadError, machineRoster } from "../services/machines/machine-profile.ts";
-import { connectionData } from "../core/index.ts";
+import { connectionData, markSdkConnection } from "../core/index.ts";
 import { bearerMatches, isSecureRequest, unauthorizedJson } from "../services/access/auth.ts";
 import { newStreamKey, streamCookie, streamKeys } from "../services/access/devices.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
@@ -171,13 +172,16 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
     ...machineVisibility(machines, windowCredential),
   } : undefined;
   const managedReceipts = options.bridgeOnly === true && ctx.peer.kind !== "relay" && bearerMatches(request, token);
-  const upgraded = ctx.upgrade(request, { headers, data: connectionData({
+  const data = connectionData({
     ...permissions.terminalGrant(bridgeAuthorized), bridge: bridgeAuthorized, managedReceipts,
     ...(machineEvents === undefined ? {} : { machineEvents }),
     ...(commandBrowser === undefined ? {} : { commandBrowser }),
     ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}),
     ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }),
-  }) });
+  });
+  // an agent's or a script's SDK socket, as it says itself (the relay's devices are people's pages)
+  if (ctx.peer.kind !== "relay" && request.headers.get(SDK_CLIENT_HEADER) === "sdk") markSdkConnection(data);
+  const upgraded = ctx.upgrade(request, { headers, data });
   if (upgraded) return undefined;
   return new Response("websocket upgrade required", { status: 426 });
 }

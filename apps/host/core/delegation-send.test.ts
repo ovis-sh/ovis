@@ -1,39 +1,43 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { join } from "node:path";
-import { HcConnection } from "../../../packages/hc/connection.ts";
-import { FakeHcCore } from "../../../packages/hc/core.fake.ts";
-import { withEnv, withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
-import { startCoreWire } from "../herdr-core/core-wire.ts";
-import { withTestServer } from "../server-test-helpers.ts";
-import { inputController } from "../terminal/input-ledger.ts";
-import type { Client } from "./connections.ts";
+import { readFileSync } from "node:fs";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
+import * as codex from "../approvals/codex.ts";
+import * as herdr from "../herdr/client.ts";
+import * as processStart from "../platform/process-start.ts";
+import { createSubmitText } from "./composer.ts";
+import { hostConnection } from "./connection-kinds.ts";
+import { createConnections, type Client } from "./connections.ts";
 import { sendDelegatedTask, type ConnectionHooks } from "./delegation-send.ts";
+import { DelegationBook } from "./delegations.ts";
+import { createPendingDelivery } from "./pending.ts";
 
 afterEach(() => mock.restore());
 
-/** Socket handlers that answer as the core does, by script: what the connection was sent and told is recorded. */
-function core(answer: (frame: Record<string, unknown>, tell: (message: unknown) => void, observing: boolean) => void) {
+/** Socket handlers that answer by script: what the connection was sent is recorded. */
+function scripted(answer: (frame: Record<string, unknown>, tell: (message: unknown) => void) => void) {
   const frames: Record<string, unknown>[] = [];
-  let observing = false;
   let client: Client | undefined;
   const tell = (message: unknown) => { client?.send(JSON.stringify(message)); };
   const hooks: ConnectionHooks = {
     open: (opened) => { client = opened; tell({ type: "features", features: ["submit", "input-ready", "agent-only", "session-target", "task-receipts"] }); },
-    message: (_client, raw) => { const frame = JSON.parse(raw) as Record<string, unknown>; frames.push(frame); answer(frame, tell, observing); },
+    message: (_client, raw) => { const frame = JSON.parse(raw) as Record<string, unknown>; frames.push(frame); answer(frame, tell); },
     close: () => { frames.push({ type: "closed" }); },
-    observe: () => { observing = true; },
   };
-  return { hooks, frames, connection: () => client! };
+  return { hooks, frames, tell, connection: () => client! };
 }
 
 const order = { id: "00000000-0000-4000-8000-000000000001", paneId: "B", text: "review\r\n", binding: "binding-B" };
 const ready = (frame: Record<string, unknown>, tell: (message: unknown) => void) => {
   if (frame["type"] === "attach") tell({ type: "input-ready", pane_id: "B" });
 };
+const queued = (frame: Record<string, unknown>, tell: (message: unknown) => void) => {
+  if (frame["type"] === "submit") tell({ type: "submit-result", id: frame["id"], pane_id: "B", ok: true, pending: { id: "row-1", state: "queued" } });
+};
+const row = (state: string) => ({ type: "pending-messages", pane_id: "B", messages: [{ id: "row-1", request_id: 1, text: "review", state, created_at: "" }] });
 
 describe("a delegated task's send", () => {
-  it("is one immediate agent-only submit to the pinned conversation, under the task id, on a connection with that task's receipts", async () => {
-    const { hooks, frames, connection } = core((frame, tell) => {
+  it("is one immediate agent-only submit to the pinned conversation, under the task id, on the host's own connection", async () => {
+    const { hooks, frames, connection } = scripted((frame, tell) => {
       ready(frame, tell);
       if (frame["type"] === "submit") tell({ type: "submit-result", id: frame["id"], pane_id: "B", ok: true, typed_now: true });
     });
@@ -41,108 +45,146 @@ describe("a delegated task's send", () => {
     expect(frames.map((frame) => frame["type"])).toEqual(["attach", "submit", "closed"]);
     expect(frames[1]).toMatchObject({ pane_id: "B", text: "review", agent_only: true, delivery: "immediate", expected_target: "binding-B", command_key: order.id });
     expect(connection().data).toMatchObject({ managedReceipts: true, commandBrowser: order.id, readOnly: false });
+    expect(hostConnection(connection().data)).toBe(true);
   });
 
   it("follows a submit the agent queued behind its turn until that row went", async () => {
-    const { hooks } = core((frame, tell) => {
-      ready(frame, tell);
-      if (frame["type"] !== "submit") return;
-      tell({ type: "submit-result", id: frame["id"], pane_id: "B", ok: true, pending: { id: "row-1", state: "queued" } });
-      queueMicrotask(() => tell({ type: "pending-messages", pane_id: "B", messages: [], removed: [{ id: "row-1", outcome: "sent" }] }));
+    const { hooks, tell } = scripted((frame, tellNow) => {
+      ready(frame, tellNow);
+      queued(frame, tellNow);
+      if (frame["type"] === "submit") queueMicrotask(() => tell({ type: "pending-messages", pane_id: "B", messages: [], removed: [{ id: "row-1", outcome: "sent" }] }));
     });
     expect(await sendDelegatedTask(hooks, order).done).toEqual({ sent: true });
   });
 
   it("answers a refusal before anything was typed as refused, and an unconfirmed write as unknown", async () => {
-    const refusing = core((frame, tell) => {
+    const refusing = scripted((frame, tell) => {
       ready(frame, tell);
       if (frame["type"] === "submit") tell({ type: "submit-result", id: frame["id"], pane_id: "B", ok: false, code: "pending_target_changed", message: "changed" });
     });
     expect(await sendDelegatedTask(refusing.hooks, order).done).toEqual({ refused: { code: "pending_target_changed", message: "changed" } });
-    const lost = core((frame, tell) => {
+    const lost = scripted((frame, tell) => {
       ready(frame, tell);
       if (frame["type"] === "submit") tell({ type: "submit-result", id: frame["id"], pane_id: "B", ok: false, code: "submit_partial", message: "pasted" });
     });
     expect(await sendDelegatedTask(lost.hooks, order).done).toEqual({ unknown: true });
   });
 
-  it("sends nothing once aborted before its submit, and has a submit on its way refused at its last check", async () => {
-    const early = core(() => {});
+  it("sends nothing once aborted before its submit", async () => {
+    const early = scripted(() => {});
     const before = sendDelegatedTask(early.hooks, order);
     before.abort();
     expect(await before.done).toMatchObject({ refused: { code: "cancelled" } });
     expect(early.frames.filter((frame) => frame["type"] === "submit")).toEqual([]);
-    let submitted: (() => void) | undefined;
-    const late = core((frame, tell, ) => {
-      ready(frame, tell);
-      // the core decides the submit after the abort: a connection that only watches is refused (authorizeSocket)
-      if (frame["type"] === "submit") submitted = () => tell({ type: "submit-result", id: frame["id"], pane_id: "B", ok: false, code: "read_only", message: "watch only" });
-    });
-    const during = sendDelegatedTask(late.hooks, order);
-    while (!submitted) await Promise.resolve();
-    during.abort();
-    submitted();
-    expect(await during.done).toEqual({ refused: { code: "read_only", message: "watch only" } });
+  });
+
+  it("says typing started for a queued row the host was already typing when the cancel came", async () => {
+    const { hooks, tell, frames } = scripted((frame, tellNow) => { ready(frame, tellNow); queued(frame, tellNow); });
+    const sending = sendDelegatedTask(hooks, order);
+    while (!frames.some((frame) => frame["type"] === "submit")) await Promise.resolve();
+    tell(row("sending"));
+    await Promise.resolve(); await Promise.resolve();
+    sending.abort();
+    expect(await sending.done).toEqual({ sent: true });
+  });
+
+  it("asks the host to hold a row a cancel caught queued, and calls it not typed only once the host says it held it", async () => {
+    const { hooks, tell, frames } = scripted((frame, tellNow) => { ready(frame, tellNow); queued(frame, tellNow); });
+    const sending = sendDelegatedTask(hooks, order);
+    while (!frames.some((frame) => frame["type"] === "submit")) await Promise.resolve();
+    await Promise.resolve(); await Promise.resolve();
+    sending.abort();
+    expect(frames.at(-1)).toEqual({ type: "role", mode: "observe" });
+    let ended = false;
+    void sending.done.then(() => { ended = true; });
+    await Promise.resolve();
+    expect(ended).toBe(false);
+    tell(row("held"));
+    expect(await sending.done).toMatchObject({ refused: { code: "cancelled" } });
+    // held while it was being typed: it may have been typed, so it runs
+    const second = scripted((frame, tellNow) => { ready(frame, tellNow); queued(frame, tellNow); });
+    const typing = sendDelegatedTask(second.hooks, order);
+    while (!second.frames.some((frame) => frame["type"] === "submit")) await Promise.resolve();
+    await Promise.resolve(); await Promise.resolve();
+    typing.abort();
+    second.tell(row("uncertain"));
+    expect(await typing.done).toEqual({ sent: true });
   });
 });
 
-describe("a delegated task through the real host", () => {
-  it("is refused by the existing send guard when its pinned conversation is not the pane's, typing nothing", () =>
-    withTempDir("delegation-send-", (dir) => withEnv({ HERDR_SOCKET: join(dir, "herdr.sock"), HOME: dir }, async () => {
-      const fake = new FakeHcCore();
-      fake.spawn({ cwd: dir, labels: { "herdr.space": "w", "herdr.tab": "t" } });
-      fake.spawn({ cwd: dir, labels: { "herdr.space": "w", "herdr.tab": "t" } });
-      fake.reportStatus("t2", { app: "codex", state: "idle" });
-      const hc = new HcConnection(() => fake.transport());
-      const wire = startCoreWire(hc, join(dir, "herdr.sock"));
-      const writes = [spyOn(inputController, "sendText"), spyOn(inputController, "sendKeys"), spyOn(inputController, "promptAgent")];
-      try {
-        await withTestServer({ token: crypto.randomUUID(), machines: false, tailscaleOwner: null, registerBridge: false }, async (server) => {
-          await server.statusReady;
-          const book = server.context.services.core.delegations;
-          const made = book.delegate("t1", "t2", "review", "k1", ["to", "t2", "review"], { from: null, to: "codex", status: "idle" },
-            { binding: "a conversation the pane does not show", terminal: "t2", agent: "codex", pid: null });
-          await made.sent;
-          expect(book.get(made.delegation.id)?.state).toBe("failed");
-          expect(book.runsDelegated("t2")).toBe(false);
-          for (const write of writes) expect(write).not.toHaveBeenCalled();
-          // a pane herdr moved takes its tasks along, as the host tells its pages
-          server.context.services.core.broadcastAll({ type: "pane-moved", from: "t2", to: "t9" });
-          expect(book.get(made.delegation.id)?.to).toBe("t9");
-        });
-      } finally {
-        await wire.stop();
-        hc.close();
-      }
-    })));
-});
+/**
+ * The real pending path (pending.ts, pending-frames.ts, composer.ts) and the real connection rules (connections.ts), as
+ * the host's socket handlers drive them; only the panes, the agent's process and Codex's own server are stand-ins.
+ */
+function realHost() {
+  const turns: string[] = [];
+  const gate = { held: undefined as PromiseWithResolvers<void> | undefined, reached: Promise.withResolvers<void>() };
+  const pane = { pane_id: "B", workspace_id: "w", tab_id: "t", terminal_id: "terminal-B", agent: "codex", agent_status: "idle",
+    agent_session: { agent: "codex", kind: "id", value: "thread-1", selection: "thread-1", source: "ovis:codex" } };
+  const roster = () => ({ herdr_lifetime: "runtime", workspaces: [{ workspace_id: "w" }], tabs: [{ tab_id: "t", workspace_id: "w" }], agents: [], panes: [pane] });
+  spyOn(herdr, "paneGet").mockImplementation(async () => pane as never);
+  spyOn(herdr, "paneProcessInfo").mockImplementation(async () => {
+    gate.reached.resolve();
+    await gate.held?.promise;
+    return { pane_id: "B", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "codex", argv: ["codex"] }] } as never;
+  });
+  spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
+  spyOn(herdr, "agentGet").mockResolvedValue(null as never);
+  spyOn(herdr, "paneRead").mockResolvedValue({ text: readFileSync(new URL("../../web/src/lib/fixtures-input-rows/codex-0.167.0/composer-ultra-empty-100.ansi", import.meta.url), "utf8") } as never);
+  spyOn(codex, "servedStatus").mockImplementation(() => ({ threadId: "thread-1", model: null, context: null }));
+  spyOn(codex, "servedSelection").mockImplementation(() => ({ threadId: "thread-1", selection: "thread-1" }));
+  spyOn(codex, "servedConnection").mockImplementation(() => ({ selection: () => ({ threadId: "thread-1", selection: "thread-1" }), confirmsSelection: async (s: string) => s === "thread-1" }) as never);
+  spyOn(codex, "servedTurn").mockImplementation(async (id, thread, text, _payload, mayWrite, confirm) => {
+    if ((confirm && !await confirm()) || !mayWrite()) return "unsent";
+    turns.push(`${id}/${thread}/${text}`);
+    return { turn: "started", over: Promise.resolve(true), task: { id: crypto.randomUUID(), outcome: Promise.resolve("finished" as const) } } as never;
+  });
+  const clients = new Set<Client>();
+  const connections = createConnections({ clients, present: new Set(), pending: { close() {} }, devices: {}, detachClaimed() {}, dropClaims() {} } as never);
+  const base = { options: { submitDelayMs: 0, currentLifetime: () => "runtime" }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+    SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0 };
+  const { pendingFrames, holdPending } = createPendingDelivery({
+    ...base, clients, serialize: async (_pane: string, run: () => Promise<void>) => run(), submitText: createSubmitText({ ...base, currentLifetime: () => "runtime" } as never),
+    sight: () => ({ facts: () => ({ attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true, member: true, ready: true, held: false, currentHeld: false, mirror: false, cols: 80 }), write: () => {} }),
+    authorizeSocket: connections.authorizeSocket, clientSnapshot: async () => roster(), omo: { sessionOf: () => null },
+  } as never);
+  // the socket handlers' own routing for the frames a delegated send makes (socket.ts: attach, submit, role)
+  const hooks: ConnectionHooks = {
+    open: (client) => { clients.add(client); client.send(JSON.stringify({ type: "features", features: [] })); },
+    message: async (client, raw) => {
+      const frame = JSON.parse(raw) as Record<string, unknown>;
+      if (frame["type"] === "attach") { client.data.attached.set("B", { keepSize: true }); client.send(JSON.stringify({ type: "input-ready", pane_id: "B" })); }
+      if (frame["type"] === "submit") await pendingFrames.submit(client, frame as never);
+      if (frame["type"] === "role" && frame["mode"] === "observe") { holdPending(client); connections.setRole(client, "observe"); }
+    },
+    close: (client) => { clients.delete(client); },
+  };
+  const book = new DelegationBook({ waiting: () => false, send: (task) => sendDelegatedTask(hooks, task), publish: () => {}, now: () => Date.now(),
+    newId: () => crypto.randomUUID(), schedule: () => () => {} });
+  pendingFrames.tasks.watch((receipt) => book.receipt(receipt));
+  const pin = { binding: sessionBinding(pane as never, "runtime")!, terminal: "terminal-B", agent: "codex", pid: 41001 };
+  const delegate = () => book.delegate({ pane: "A", terminal: "terminal-A" }, "B", "review", crypto.randomUUID(), null, { from: "claude", to: "codex" }, pin, book.mark());
+  return { book, turns, gate, delegate };
+}
 
-describe("a delegated task's interrupt through the real host", () => {
-  it("writes no key once the pane runs another terminal than the one the task was pinned to, checked in the pane's lane", () =>
-    withTempDir("delegation-interrupt-", (dir) => withEnv({ HERDR_SOCKET: join(dir, "herdr.sock"), HOME: dir }, async () => {
-      const fake = new FakeHcCore();
-      fake.spawn({ cwd: dir, labels: { "herdr.space": "w", "herdr.tab": "t" } });
-      fake.spawn({ cwd: dir, labels: { "herdr.space": "w", "herdr.tab": "t" } });
-      fake.reportStatus("t2", { app: "codex", state: "working" });
-      const hc = new HcConnection(() => fake.transport());
-      const wire = startCoreWire(hc, join(dir, "herdr.sock"));
-      const keys = spyOn(inputController, "sendKeys");
-      try {
-        await withTestServer({ token: crypto.randomUUID(), machines: false, tailscaleOwner: null, registerBridge: false }, async (server) => {
-          await server.statusReady;
-          const { delegations: book, broadcastAll } = server.context.services.core;
-          const made = book.delegate("t1", "t2", "review", "k1", ["to", "t2", "review"], { from: null, to: "codex", status: "working" },
-            { binding: "pinned", terminal: "a terminal this pane no longer runs", agent: "codex", pid: null });
-          book.receipt({ type: "task-receipt", pane_id: "t2", request_id: made.delegation.id, state: "accepted", accepted_at: 1 });
-          book.receipt({ type: "task-receipt", pane_id: "t2", request_id: made.delegation.id, state: "started", turn_id: "turn-1" });
-          broadcastAll({ type: "pane-status", pane_id: "t2", agent_status: "working" });
-          await expect(book.cancel(made.delegation.id, "t1", false)).rejects.toMatchObject({ code: "not_running" });
-          expect(keys).not.toHaveBeenCalled();
-          expect(book.get(made.delegation.id)?.cancel_requested).toBeUndefined();
-        });
-      } finally {
-        await wire.stop();
-        hc.close();
-      }
-    })));
+describe("a delegated task through the real send path", () => {
+  it("reaches the pinned Codex conversation once, as a page's send would", async () => {
+    const { book, turns, delegate } = realHost();
+    const made = delegate();
+    await made.sent;
+    expect(turns).toEqual(["B/thread-1/review"]);
+    expect(book.get(made.delegation.id)?.state).not.toBe("failed");
+  });
+
+  it("is refused at its last check once a cancel made its connection watch only, typing nothing", async () => {
+    const { book, turns, gate, delegate } = realHost();
+    gate.held = Promise.withResolvers<void>();
+    const made = delegate();
+    // the submit is on its way, deciding its target, when the delegator cancels
+    await gate.reached.promise;
+    const cancel = book.cancel(made.delegation.id, "A", false);
+    gate.held.resolve();
+    expect(await cancel).toMatchObject({ state: "cancelled" });
+    expect(turns).toEqual([]);
+  });
 });

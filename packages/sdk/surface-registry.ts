@@ -207,8 +207,8 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "sessions.delegate",
     category: "sessions",
     access: "write",
-    description: "Hand a task to the agent in another pane of this PC (to + its target from sessions.list), or to one a new tab starts (open). "
-      + "A pane with no target is refused before anything is sent: offer its Terminal. The same key never sends a task twice.",
+    description: "Hand a task to the agent in another open pane of this PC (to + its target from sessions.list). "
+      + "A pane with no target is refused before anything is sent: offer its Terminal. The same key never sends a task twice (kept 24 hours after the task ends).",
     inputSchema: {
       type: "object",
       properties: {
@@ -222,14 +222,8 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
           properties: { machineId: { type: "string" }, paneId: { type: "string" }, binding: { type: "string", minLength: 1 } },
           required: ["machineId", "paneId", "binding"], additionalProperties: false,
         },
-        open: {
-          type: "object", description: "Start the agent in a new tab of this workspace instead of naming an open pane.",
-          properties: { agent: { type: "string", minLength: 1 }, workspaceId: { type: "string", minLength: 1 }, label: { type: "string" } },
-          required: ["agent", "workspaceId"], additionalProperties: false,
-        },
-        waitMs: { type: "integer", minimum: 1, maximum: 120_000, description: "With open: how long to wait for the new agent's conversation." },
       },
-      required: ["from", "message", "key"],
+      required: ["from", "to", "message", "key"],
       additionalProperties: false,
     },
   },
@@ -255,7 +249,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "sessions.cancel_delegation",
     category: "sessions",
     access: "write",
-    description: "Cancel a task you delegated (by: your pane id): the target's running turn is interrupted. takeBack: you take the task over again.",
+    description: "Cancel a task you delegated (by: your pane id). Not typed yet: it is stopped (cancelled). Already typed: it is released, you stop waiting and the target is not touched. takeBack: you take the task over again.",
     inputSchema: {
       type: "object",
       properties: {

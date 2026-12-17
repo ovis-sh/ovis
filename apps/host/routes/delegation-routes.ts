@@ -9,7 +9,7 @@ import {
   DELEGATE_PATH, DELEGATION_CANCEL_PATH, DELEGATION_REFUSALS, DELEGATION_WAIT_MAX_MS, DELEGATIONS_PATH, SDK_CLIENT_HEADER,
   type DelegateAccepted, type Delegation,
 } from "../../../packages/protocol/delegation.ts";
-import { agentOf, DelegationRefused, pinTarget, type PinnedTarget } from "../core/index.ts";
+import { agentOf, DelegationRefused, pinTarget } from "../core/index.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
@@ -20,9 +20,6 @@ const refused = (error: DelegationRefused): Response =>
 /** what a person answers in a pane: a card's option, typed text, keys (an approval dialog takes a digit and Enter) */
 const PERSON_INPUT = new Set(["/api/pane/prompt/answer", "/api/pane/input", "/api/pane/keys"]);
 const MESSAGE_BYTES = 64 * 1024;
-/** How long an `open` waits by default, and at most, for the launched agent's conversation. */
-const OPEN_WAIT_MS = 60_000;
-const OPEN_WAIT_MAX_MS = 120_000;
 
 async function body(request: Pick<Request, "json">): Promise<Record<string, unknown> | null> {
   const value: unknown = await request.json().catch(() => null);
@@ -95,6 +92,7 @@ export async function delegationRoutes(route: RouteRequest): Promise<RouteAnswer
     // a person's page (or the relay) cancels any task; an agent names its own pane, which must be the delegator's
     const person = !fromSdk(route);
     if (!person && !text(by)) return refused(new DelegationRefused("not_delegator", 403));
+    // `by` is what the caller says it is, as the SDK header is: the check keeps honest agents apart, it proves nothing
     try {
       const delegation = await delegations.cancel(given["id"], person ? undefined : by as string, given["take_back"] === true);
       return jsonResponse({ delegation }, 200, NO_STORE);
@@ -108,89 +106,41 @@ export async function delegationRoutes(route: RouteRequest): Promise<RouteAnswer
 /** One request, one task: pinned, recorded and sent here, answered once its send ended. */
 async function delegate(route: RouteRequest, given: Record<string, unknown>): Promise<Response> {
   const { request, ctx } = route;
-  const { delegations, passiveSnapshot, agents, broadcastAll } = ctx.services.core;
-  const { from, to, target, open, message, key } = given;
-  const openSpec = isJsonObject(open) ? open : undefined;
-  if (!text(from) || !text(message) || !text(key) || key.length > 128 || (to === undefined) === (openSpec === undefined)
-    || (to !== undefined && !text(to)) || (target !== undefined && !text(target))
-    || (openSpec && (!text(openSpec["agent"]) || !text(openSpec["workspace_id"]) || (openSpec["label"] !== undefined && typeof openSpec["label"] !== "string")))) {
-    return badRequest("invalid_delegation", "from, message and key are required, with either to or open");
+  const { delegations, passiveSnapshot } = ctx.services.core;
+  const { from, to, target, message, key } = given;
+  if (!text(from) || !text(to) || !text(message) || !text(key) || key.length > 128 || (target !== undefined && !text(target))) {
+    return badRequest("invalid_delegation", "from, to, message and key are required");
   }
   if (new TextEncoder().encode(message).byteLength > MESSAGE_BYTES) return badRequest("invalid_delegation", "the task is too long");
-  const wait = given["wait_ms"] === undefined ? OPEN_WAIT_MS : Number(given["wait_ms"]);
-  if (!Number.isSafeInteger(wait) || wait < 1 || wait > OPEN_WAIT_MAX_MS) return badRequest("invalid_delegation", `wait_ms is at most ${OPEN_WAIT_MAX_MS}`);
   // what the key stands for: the same request under it is answered, never sent again; another is refused
-  const asked = openSpec ? ["open", openSpec["agent"], openSpec["workspace_id"], openSpec["label"] ?? null, message] : ["to", to, message];
-  ctx.timeout(request, Math.ceil((openSpec ? wait : 0) / 1000) + 90);
-  const answer = async (delegation: Delegation, sent: Promise<void>, replayed: boolean): Promise<Response> => {
-    await sent;
-    return jsonResponse({ delegation: delegations.get(delegation.id) ?? delegation, ...(replayed ? { replayed: true as const } : {}) } satisfies DelegateAccepted,
-      replayed ? 200 : 201, NO_STORE);
-  };
+  const asked = ["to", to, target ?? null, message];
+  ctx.timeout(request, 90);
   try {
-    const before = delegations.replay(from, key, asked);
-    if (before) return await answer(before.delegation, before.sent, true);
-    if (!openSpec) {
-      const snapshot = await passiveSnapshot();
-      if (!snapshot.panes.some((pane) => pane.pane_id === from) || !snapshot.panes.some((pane) => pane.pane_id === to)) {
-        return jsonResponse({ error: { code: "pane_not_found", message: "Both panes must be open on this PC." } }, 404, NO_STORE);
-      }
-      const pinned = await pinTarget(snapshot, to as string);
-      if (!pinned) throw new DelegationRefused("target_required", 409);
-      // a selection the caller made before: a pane that shows another conversation by now is not the one it chose
-      if (target !== undefined && target !== pinned.pin.binding) {
-        return jsonResponse({ error: { code: "pending_target_changed", message: "That pane shows another conversation now. List the sessions again." } }, 409, NO_STORE);
-      }
-      const made = delegations.delegate(from, to as string, message, key, asked, { from: agentOf(snapshot, from), to: pinned.agent, status: pinned.status }, pinned.pin);
-      return await answer(made.delegation, made.sent, made.replayed);
+    // taken before the panes are read: a pane that moves or ends from here on refuses the task (delegations.ts)
+    const seen = delegations.mark();
+    const snapshot = await passiveSnapshot();
+    const source = snapshot.panes.find((pane) => pane.pane_id === from);
+    if (!source?.terminal_id || !snapshot.panes.some((pane) => pane.pane_id === to)) {
+      return jsonResponse({ error: { code: "pane_not_found", message: "Both panes must be open on this PC." } }, 404, NO_STORE);
     }
-    const kind = openSpec["agent"] as string;
-    const release = delegations.reserve(from, key, asked);
-    try {
-      const snapshot = await passiveSnapshot();
-      if (!snapshot.panes.some((pane) => pane.pane_id === from)) {
-        return jsonResponse({ error: { code: "pane_not_found", message: "The delegating pane must be open on this PC." } }, 404, NO_STORE);
-      }
-      const created = await agents.open({ workspaceId: openSpec["workspace_id"] as string, ...(typeof openSpec["label"] === "string" ? { label: openSpec["label"] } : {}) }, { kind });
-      broadcastAll({ type: "session-changed" });
-      if (!created.agent_started) {
-        return jsonResponse({ error: { code: created.error?.code ?? "agent_start_failed", message: created.error?.message ?? `${kind} did not start.` }, pane_id: created.pane_id }, 409, NO_STORE);
-      }
-      const pinned = await launched(route, created.pane_id, kind, wait);
-      if (!pinned) {
-        return jsonResponse({ error: { code: "delegation_launch_failed", message: DELEGATION_REFUSALS.launch_failed }, pane_id: created.pane_id }, 409, NO_STORE);
-      }
-      const made = delegations.delegate(from, created.pane_id, message, key, asked, { from: agentOf(snapshot, from), to: pinned.agent, status: pinned.status }, pinned.pin);
-      return await answer(made.delegation, made.sent, made.replayed);
-    } finally {
-      release();
+    const asker = { pane: from, terminal: source.terminal_id };
+    const before = delegations.replay(asker, key, asked);
+    if (before) return await answer(delegations, before);
+    const pinned = await pinTarget(snapshot, to);
+    if (!pinned) throw new DelegationRefused("target_required", 409);
+    // a selection the caller made before: a pane that shows another conversation by now is not the one it chose
+    if (target !== undefined && target !== pinned.pin.binding) {
+      return jsonResponse({ error: { code: "pending_target_changed", message: "That pane shows another conversation now. List the sessions again." } }, 409, NO_STORE);
     }
+    const made = delegations.delegate(asker, to, message, key, asked, { from: agentOf(snapshot, from), to: pinned.agent, status: pinned.status }, pinned.pin, seen);
+    return await answer(delegations, made);
   } catch (error) {
     return error instanceof DelegationRefused ? refused(error) : errorResponse(error);
   }
 }
 
-/**
- * The agent `open` launched, once the host confirms its conversation and it rests at its prompt: the same kind, in the
- * terminal the launch made, with that kind's process in front. Anything else in that pane is not what was asked for.
- * Each frame about the pane asks again; none past `wait` ms.
- */
-async function launched(route: RouteRequest, paneId: string, kind: string, wait: number): Promise<PinnedTarget | null> {
-  const { delegations, passiveSnapshot } = route.ctx.services.core;
-  const until = AbortSignal.any([route.request.signal, AbortSignal.timeout(wait)]);
-  let terminal: string | undefined;
-  while (!until.aborted) {
-    const changed = delegations.paneChanged(paneId, until);
-    const snapshot = await passiveSnapshot();
-    const pane = snapshot.panes.find((each) => each.pane_id === paneId);
-    if (!pane) return null;
-    terminal ??= pane.terminal_id;
-    if (pane.terminal_id !== terminal) return null;
-    if (agentOf(snapshot, paneId) === kind && (pane.agent_status === "idle" || pane.agent_status === "done")) {
-      const pinned = await pinTarget(snapshot, paneId);
-      if (pinned && pinned.agent === kind && pinned.pin.terminal === terminal && pinned.pin.pid !== null) return pinned;
-    }
-    await changed;
-  }
-  return null;
+async function answer(delegations: RouteRequest["ctx"]["services"]["core"]["delegations"], made: { delegation: Delegation; sent: Promise<void>; replayed: boolean }): Promise<Response> {
+  await made.sent;
+  return jsonResponse({ delegation: delegations.get(made.delegation.id) ?? made.delegation, ...(made.replayed ? { replayed: true as const } : {}) } satisfies DelegateAccepted,
+    made.replayed ? 200 : 201, NO_STORE);
 }

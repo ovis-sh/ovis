@@ -10,7 +10,8 @@ import { type Client, connectionOf, presenceOf, relayClient, send, drainMachineE
 import { type AttachmentView, validGeometry } from "./terminals.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { knownMachineActions } from "../../../packages/protocol/machines.ts";
-import type { Delegation } from "../../../packages/protocol/delegation.ts";
+import { DELEGATION_REFUSALS, type Delegation } from "../../../packages/protocol/delegation.ts";
+import { hostConnection, sdkConnection } from "./connection-kinds.ts";
 
 const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "session-target", "pending-target", "input-receipt", "keys-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3", "input-ledger"];
 
@@ -31,6 +32,8 @@ export type SocketHandler = Omit<WebSocketHandler<SocketData>, "open" | "message
   drain(client: Client): void;
 };
 
+/** frames that write into a pane: text, keys, an insert, a Chat submit */
+const SDK_WRITES: ReadonlySet<string> = new Set(["input", "keys", "insert", "submit"]);
 type ConnectionFrame = "ping" | "watch" | "unwatch" | "role" | "machine-events";
 
 const INVALID_WATCH = "pane_id must be a pane's id: a string of at most 256 characters that is not blank, holds no control character and does not begin with a hyphen";
@@ -46,10 +49,12 @@ function watchablePane(paneId: unknown): paneId is string {
   return typeof paneId === "string" && paneId.length <= 256 && paneId.trim() !== "" && !paneId.trim().startsWith("-") && !/[\u0000-\u001f\u007f]/.test(paneId);
 }
 
-export function createSocket({ typingLease = () => false, clients, present, stopped, admit, setRole, watchable, terminalHistory, terminalModes, watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime, browserSnapshot, countVisit, drainOutput, frames, herdrFailure, chatLeft, delegations = () => [], accountEnabled = accountOpensAll(process.env[OVIS_ACCOUNT_OPENS_ALL]), rosterNotify = () => process.env["OVIS_MACHINE_EVENTS_NOTIFY"] !== "0" }: {
+export function createSocket({ typingLease = () => false, clients, present, stopped, admit, setRole, watchable, terminalHistory, terminalModes, watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime, browserSnapshot, countVisit, drainOutput, frames, herdrFailure, chatLeft, delegations = () => [], delegatedTo = () => false, accountEnabled = accountOpensAll(process.env[OVIS_ACCOUNT_OPENS_ALL]), rosterNotify = () => process.env["OVIS_MACHINE_EVENTS_NOTIFY"] !== "0" }: {
   chatLeft?: (() => void) | undefined;
   /** the delegated tasks a page is told when it connects, after its snapshot; none, nothing is sent */
   delegations?: () => readonly Delegation[];
+  /** the pane runs a task delegated to it (delegations.ts): an SDK socket's text, keys and submits there are refused */
+  delegatedTo?: (paneId: string) => boolean;
   /** whether this server grants typing leases (`typing-lease`): only while it is the one Ovis on its runtime (lease-frames.ts) */
   typingLease?: () => boolean;
   herdrFailure?: HerdrFailureView | undefined;
@@ -185,7 +190,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
       clients.add(client);
       sendFeatures(client, featuresOf(client));
       const snapshot = clientSnapshot();
-      countVisit(snapshot, { surface: client.data.surface, ingress: client.data.ingress });
+      if (!hostConnection(client.data)) countVisit(snapshot, { surface: client.data.surface, ingress: client.data.ingress });
       try {
         const read = await snapshot;
         send(client, { type: "snapshot", snapshot: client.data.bridge ? read : browserSnapshot(read), features: featuresOf(client), connection: client.data.connectionId });
@@ -226,6 +231,14 @@ export function createSocket({ typingLease = () => false, clients, present, stop
           send(client, { type: "notice-answer-result", id: message.id, receipts: message.blocks.map(refuseBlock) });
           return;
         }
+        // a delegated task's approvals, text and keys are its person's: an agent's SDK socket writes nothing there
+        if (sdkConnection(client.data) && SDK_WRITES.has(message.type) && typeof (message as { pane_id?: unknown }).pane_id === "string"
+          && delegatedTo((message as { pane_id: string }).pane_id)) {
+          const paneId = (message as { pane_id: string }).pane_id;
+          if (message.type === "submit") send(client, { type: "submit-result", id: message.id, pane_id: paneId, ok: false, code: "delegation_approval", message: DELEGATION_REFUSALS.approval });
+          else send(client, { type: "error", code: "delegation_approval", message: DELEGATION_REFUSALS.approval, pane_id: paneId });
+          return;
+        }
         try {
           const frame = typeof message.type === "string" && Object.hasOwn(handlers, message.type)
             ? handlers[message.type as keyof FrameHandlers] as (client: Client, message: ClientMessage) => void | Promise<void> : undefined;
@@ -235,7 +248,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
             if (attached) attached.visibleCards = message.enabled && message.visible_cards === true;
           }
           if (message.type === "detach" || (message.type === "role" && message.mode === "observe")
-            || ((message.type === "conversation-watch" || message.type === "prompt-watch") && !message.enabled)) chatLeft?.();
+            || ((message.type === "conversation-watch" || message.type === "prompt-watch") && !message.enabled)) { if (!hostConnection(client.data)) chatLeft?.(); }
         } catch (error) {
           const code = error instanceof HerdrError ? error.code : "command_failed";
           // an attach that could not start names its pane: the panes of a PC share this connection, and one
@@ -256,7 +269,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
         websocketDiagnostics.failed(operation, "closed", { operation, close_code: code });
       }
       end(client, "closed");
-      chatLeft?.();
+      if (!hostConnection(client.data)) chatLeft?.();
     },
   };
 }

@@ -2,7 +2,7 @@ import type { WebSocketHandler } from "bun";
 import { setImmediate } from "node:timers/promises";
 import type { PaneContext, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
-import { paneGet, paneProcessInfo, paneRead, ping, HerdrError } from "../herdr/client.ts";
+import { paneRead, ping, HerdrError } from "../herdr/client.ts";
 import { windowsControlBinary } from "../terminal/windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { heldCoreEndpoint } from "../herdr-core/runtime.ts";
@@ -33,7 +33,6 @@ import { createTerminalRegistry } from "./terminals.ts";
 import { onConversationDelta } from "../agents/common/conversation-delta.ts";
 import { DelegationBook } from "./delegations.ts";
 import { sendDelegatedTask } from "./delegation-send.ts";
-import { agentProcessInFront } from "../panes/agent-process.ts";
 
 type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & ConstructorParameters<typeof AgentController>[0] & Parameters<typeof createStatusHub>[0]["options"] & {
     herdrIdentity?: () => string | null;
@@ -107,39 +106,12 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   // deadlines move them; with no task it runs nothing
   const delegations = new DelegationBook({
     waiting: (paneId) => status.cards.waiting(paneId),
-    typed: (paneId) => typedInto(paneId),
     // one more connection of this host's own socket handlers, sending as a page does (delegation-send.ts)
     send: (order) => sendDelegatedTask({
       open: (client) => socketHandlers.open(client as Parameters<typeof socketHandlers.open>[0]),
       message: (client, raw) => socketHandlers.message(client as Parameters<typeof socketHandlers.message>[0], raw),
       close: (client, code, reason) => socketHandlers.close(client as Parameters<typeof socketHandlers.close>[0], code, reason),
-      observe: (client) => setRole(client, "observe"),
     }, order),
-    // not counted as a person's typing: the book's own interrupt supersedes nothing. A check that no longer holds in the
-    // lane or at the write refused it there: nothing was written
-    interrupt: async (paneId, { confirm, still }) => {
-      let occupied = true;
-      // in the pane's own lane, when it is this key's turn: the pane must still run the agent the task was pinned to
-      const confirmed = <T>(pane: string, task: () => Promise<T>) => serialize(pane, async () => {
-        occupied = await confirm().catch(() => false);
-        if (!occupied) throw new HerdrError("cancelled", "The pane no longer runs the agent the task was given to");
-        return task();
-      });
-      try {
-        await agents.interrupt(paneId, { serialize: confirmed, settleAfterTyping, guard: still });
-        return true;
-      } catch (error) {
-        if (!occupied || !still()) return false;
-        throw error;
-      }
-    },
-    occupant: async (paneId, pin) => {
-      const pane = await paneGet(paneId);
-      if (pane.terminal_id !== pin.terminal || pane.agent !== pin.agent) return false;
-      const front = agentProcessInFront(await paneProcessInfo(paneId), pin.agent, pin.pid);
-      return front !== null && (pin.pid === null || front.pid === pin.pid);
-    },
-    lifetime: () => sessions.captureLifetime(),
     publish: (frame) => status.broadcastAll(frame),
     now: () => Date.now(),
     newId: () => crypto.randomUUID(),
@@ -153,7 +125,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   const status = createStatusHub({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); },
-    observed: (message) => delegations.observe(message) });
+    observed: (message) => delegations.observe(message), paneGone: (paneId) => delegations.paneGone(paneId) });
   // the hub's one herdr lifetime: a pane ID the herdr before used names no pane of the next one
   sessions.lifetime.onReplace(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); delegations.runtimeReplaced(); });
   const { push, alertWebhook, currentHerdrLifetime, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = status;
@@ -170,6 +142,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
     delegations: () => delegations.list(),
+    delegatedTo: (paneId) => delegations.runsDelegated(paneId),
     typingLease: leaseAuthority,
     herdrFailure: options.herdrFailure,
     accountEnabled: options.accountOpensAll,

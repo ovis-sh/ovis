@@ -1,6 +1,6 @@
 ---
 name: ovis-workspace
-description: Finds the Ovis pane and PC the agent itself runs in, lists that PC's workspaces, tabs and panes, opens a new tab with a shell or an agent in it, splits a pane, and opens and drives any web page (read, click, type, scroll, screenshot) in a browser panel the person sees, beside its pane, in a split or in a new tab, and hands a task to another agent's pane (status, result, cancel, take back), all through the ovis command line (ovis sdk call). Use when the person asks what is open in their Ovis workspace, asks for a new tab or a split to work in, asks to start another agent beside this one, asks the agent to open, use or test a web page (a localhost dev server or any site) in the browser, or asks it to have another agent (Codex, Claude Code, Pi) do a task.
+description: Finds the Ovis pane and PC the agent itself runs in, lists that PC's workspaces, tabs and panes, opens a new tab with a shell or an agent in it, splits a pane, and opens and drives any web page (read, click, type, scroll, screenshot) in a browser panel the person sees, beside its pane, in a split or in a new tab, and hands a task to another agent's pane (status, result, cancel, take back), all through the ovis command line (ovis sdk call). Use when the person asks what is open in their Ovis workspace, asks for a new tab or a split to work in, asks to start another agent beside this one, asks the agent to open, use or test a web page (a localhost dev server or any site) in the browser, or asks it to have another agent (Codex, Claude Code, Pi) in an open pane do a task.
 ---
 
 # ovis-workspace
@@ -195,9 +195,8 @@ Only when the person asks you to have another agent do something. Do steps 1 and
 
    `TARGET` is the row's `target` object as listed. Ovis sends the task once and answers when it went: keep the
    answer's `id`. When the answer is not clear (`timeout`, `outcome_unknown`), call again with the same key and
-   message: it answers the same task and never sends it twice. For a new agent instead, give
-   `"open":{"agent":"codex","workspaceId":"WORKSPACE_ID"}` in place of `to` and `target`: Ovis starts it in a new tab
-   of your workspace (yours: step 7 closes it) and gives it the task once its conversation is confirmed.
+   message: it answers the same task and never sends it twice (for a day after the task ended). For a new agent, open
+   its tab first (step 6; yours: step 7 closes it), then delegate once `sessions.list` shows its `target`.
 3. **Follow it**, without quick repeated reads:
 
    ```sh
@@ -216,8 +215,9 @@ Only when the person asks you to have another agent do something. Do steps 1 and
    ovis sdk call sessions.cancel_delegation --input '{"id":"ID","by":"PANE_ID","takeBack":true}'
    ```
 
-   It interrupts the target's turn while that turn is the task's. With `takeBack` you do the task yourself from
-   here: read the target's reply first (step 4) for what it already did.
+   It never touches the target. Not typed yet: the task is stopped (`cancelled`). Already typed: it is `released`,
+   you stop waiting on it and the target goes on; tell the person, who can stop that turn in its Chat or Terminal.
+   With `takeBack` you do the task yourself from here: read the target's reply first (step 4) for what it did.
 
 The person sees each task as a card in both panes' Chat, with the other pane and a Cancel button.
 
@@ -226,13 +226,10 @@ The person sees each task as a card in both panes' Chat, with the other pane and
 | `delegation_target_required` | That pane offers no confirmed conversation. Tell the person and offer its Terminal. |
 | `delegation_loop`, `delegation_self` | That pane already works for yours, directly or through others. Do the task yourself, or ask the person. |
 | `delegation_key_reused` | That key was another task's. Use a new key for a new task. |
-| `delegation_in_progress` | That key's task is being made now. Read it with `sessions.delegations`; never ask again. |
+| `delegation_moved` | A pane moved or closed while the task was being made: nothing was sent. List the sessions again, then delegate with a new key. |
 | `pending_target_changed` | The pane shows another conversation than the one you listed. List the sessions again, and ask the person. |
-| `delegation_launch_failed` | The opened agent gave no confirmed conversation in time: nothing was sent. Tell the person; the tab is yours to close. |
 | `delegation_waiting` | The target asks its person something now. Tell the person; delegate after they answer. |
 | `delegation_not_delegator` | Only the pane that delegated a task (`by`), or the person, cancels it. |
-| `delegation_not_running` | The target does not show the task's turn running yet (or it waits behind another): an interrupt now could stop something else. Read the task again with `waitMs`, then retry once. |
-| `delegation_superseded`, `delegation_asks_person` | Something else reached the target, or it asks its person. Tell the person: they use the target's Chat or Terminal. |
 | `delegation_approval` | That pane runs a delegated task: its approvals and questions are the person's. Tell them. |
 
 ## Another PC

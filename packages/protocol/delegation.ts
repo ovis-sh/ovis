@@ -5,13 +5,15 @@
  * key, so its state is that send's task receipt (session-turn.ts):
  *
  * `sent`: the host's send is on its way. `accepted`: the target pane took the message (typed or queued).
- * `working`: the agent took it as the turn `turn_id` (Codex names one; no other agent does yet). Then how it ended:
- * `done`, `failed` or `cancelled` as that turn did, or `unknown` when the PC cannot see the end (the agent names no
- * turn, or the send went unconfirmed). `unknown` is never a guess at success: read the target's conversation.
+ * `working`: the agent runs it (as the turn `turn_id` when it names one: Codex does). Then how it ended: `done`,
+ * `failed` or `cancelled` as that turn did, or `unknown` when the PC cannot see the end (the agent names no turn, or
+ * the send went unconfirmed). `unknown` is never a guess at success: read the target's conversation.
+ * `cancelled` also ends a task cancelled before anything was typed. `released`: cancelled after typing started; the
+ * delegator stopped waiting on it, and the target was not touched (its person, or the target agent, ends that turn).
  * `waiting`: the target asks its person something (an approval or a question card) while the task is not over. Only a
  * person answers it: the delegator cannot (DELEGATED_APPROVAL).
  */
-export type DelegationState = "sent" | "accepted" | "working" | "done" | "failed" | "cancelled" | "unknown";
+export type DelegationState = "sent" | "accepted" | "working" | "done" | "failed" | "cancelled" | "released" | "unknown";
 
 export interface Delegation {
   readonly id: string;
@@ -26,8 +28,6 @@ export interface Delegation {
   readonly state: DelegationState;
   readonly waiting?: true;
   readonly turn_id?: string;
-  /** a cancel typed the target's interrupt; the state follows once its turn ends (`cancelled` at once for an agent that names none) */
-  readonly cancel_requested?: true;
   /** why the host's send was refused before anything was typed (`failed`), as the send path named it */
   readonly refused?: { readonly code: string; readonly message: string };
   /** the delegator took the task back: no one waits on it any more */
@@ -37,7 +37,7 @@ export interface Delegation {
   readonly updated_at: number;
 }
 
-export const DELEGATION_ENDED: ReadonlySet<DelegationState> = new Set(["done", "failed", "cancelled", "unknown"]);
+export const DELEGATION_ENDED: ReadonlySet<DelegationState> = new Set(["done", "failed", "cancelled", "released", "unknown"]);
 
 /** Every delegation the host keeps, whole, after each change; an empty list once none is left. */
 export interface DelegationsFrame {
@@ -46,19 +46,20 @@ export interface DelegationsFrame {
 }
 
 /**
- * POST /api/delegations/create, on the host of both panes: `to` an open pane, or `open` a new tab of a workspace that
- * starts the agent and takes the task once that agent's own conversation is confirmed (within `wait_ms`). `target`,
- * when given, is the binding of the target's row in sessions.list: a pane that shows another conversation by now is
+ * POST /api/delegations/create, on the host of both panes. `to` is an open pane with a verified conversation;
+ * `target`, when given, is the binding of its row in sessions.list: a pane that shows another conversation by now is
  * refused. The answer comes once the host's send ended.
  */
 export interface DelegateRequest {
   readonly from: string;
-  readonly to?: string;
+  readonly to: string;
   readonly target?: string;
-  readonly open?: { readonly agent: string; readonly workspace_id: string; readonly label?: string };
-  readonly wait_ms?: number;
   readonly message: string;
-  /** the delegator's idempotency key: the same key with the same request answers the task it made, sending nothing */
+  /**
+   * The delegator's idempotency key: the same key with the same request, from the same delegating terminal (its pane
+   * may have moved), answers the task it made and sends nothing, for 24 hours after that task ended
+   * (DELEGATION_KEY_KEEP_MS). Another request under the key is refused.
+   */
   readonly key: string;
 }
 
@@ -68,7 +69,10 @@ export interface DelegateAccepted {
   readonly replayed?: true;
 }
 
-/** POST /api/delegations/cancel. `by`: the delegator's pane; a person's page names none. */
+/**
+ * POST /api/delegations/cancel. `by`: the delegator's pane; a person's page names none. A task not typed yet is
+ * stopped there (`cancelled`); one already typed is `released`: the delegator stops waiting, the target is not touched.
+ */
 export interface DelegationCancelRequest {
   readonly id: string;
   readonly by?: string;
@@ -76,8 +80,9 @@ export interface DelegationCancelRequest {
 }
 
 /**
- * The header the SDK's HTTP transport sends on each request (`sdk`): what an agent's or a script's SDK call asks, never
- * an Ovis window's page. While a pane runs a delegated task, its approvals, text and keys are refused to such a call.
+ * The header the SDK's transport sends on each request and WebSocket (`sdk`): what an agent's or a script's SDK call
+ * asks, never an Ovis window's page. While a pane runs a delegated task, its approvals, text and keys are refused to
+ * such a call. The caller says so itself: the refusal is cooperative.
  */
 export const SDK_CLIENT_HEADER = "x-ovis-client";
 
@@ -86,22 +91,20 @@ export const DELEGATE_PATH = "/api/delegations/create";
 export const DELEGATION_CANCEL_PATH = "/api/delegations/cancel";
 /** The longest a delegations read may wait for a change (`wait_ms`). */
 export const DELEGATION_WAIT_MAX_MS = 60_000;
+/** How long the host remembers a delegator's key after its task ended. */
+export const DELEGATION_KEY_KEEP_MS = 24 * 60 * 60_000;
 
 /** A delegation the delegator cannot make or change. Each code is answered before anything is typed. */
 export const DELEGATION_REFUSALS = {
   self: "A pane cannot delegate to itself.",
   loop: "That pane is already working on a task from this one, directly or through others: a delegation back would loop.",
   key_reused: "This key belongs to another task. Use a new key for a new task.",
-  in_progress: "This key's task is being made now. Read it with sessions.delegations instead of asking again.",
-  launch_failed: "The new agent did not come up with a conversation Ovis can confirm in time. Nothing was sent; use its Terminal.",
+  moved: "The delegating or the target pane moved or closed while the task was being made. Nothing was sent; list the sessions again.",
   target_required: "This pane offers no verified target. Use Terminal for it.",
   waiting: "The target is asking its person something. Delegate after they answer it.",
   not_found: "This PC knows no such delegated task (it may have restarted, or the task ended long ago).",
   not_delegator: "Only the pane that delegated this task, or a person, can cancel it.",
-  not_running: "The target is not running the task now (it waits behind another turn, or has not taken it up): an interrupt would stop something else. Read its conversation, or use its Chat or Terminal.",
-  asks_person: "The target is asking its person something now: they answer it, or stop the turn, in its Chat or Terminal.",
-  superseded: "Another message reached the target after this task, so its interrupt would stop something else. Use the target's Chat or Terminal.",
-  limit: "Too many delegated tasks are open on this PC.",
+  limit: "Too many delegated tasks on this PC right now (ended ones stay listed for ten minutes). Try again later.",
   approval: "This pane runs a delegated task: its approvals and questions are its person's to answer, in Chat or Terminal.",
 } as const;
 export type DelegationRefusal = keyof typeof DELEGATION_REFUSALS;

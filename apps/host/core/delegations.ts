@@ -3,11 +3,12 @@
  * each task from its creation to its end: it pins the target conversation once, sends the task once through the
  * existing guarded Chat send (`send`, the task id as its command key), follows it by that send's task receipt
  * (task-receipts.ts) and its target's own status, and ends it on its own deadline. It refuses a loop, a reused key, a
- * target that asks its person something, and a cancel that is not the delegator's; a cancel interrupts at most once.
- * Kept in memory only. With no task it runs nothing: its one timer exists only while a task does.
+ * pane that moved while the task was made, a target that asks its person something, and a cancel that is not the
+ * delegator's. A cancel never touches the target: a task not typed yet is stopped where it is, one already typed is
+ * released. Kept in memory only. With no task it runs nothing: its one timer exists only while a task does.
  */
 import {
-  DELEGATION_ENDED, DELEGATION_REFUSALS,
+  DELEGATION_ENDED, DELEGATION_KEY_KEEP_MS, DELEGATION_REFUSALS,
   type Delegation, type DelegationRefusal, type DelegationState, type DelegationsFrame,
 } from "../../../packages/protocol/delegation.ts";
 import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
@@ -17,7 +18,7 @@ export class DelegationRefused extends Error {
   constructor(readonly code: DelegationRefusal, readonly status: number) { super(DELEGATION_REFUSALS[code]); }
 }
 
-/** The target as the host confirmed it when the task was made: the send and every interrupt hold to it. */
+/** The target as the host confirmed it when the task was made: the send holds to it. */
 export interface DelegationPin {
   readonly binding: string;
   readonly terminal: string;
@@ -26,7 +27,7 @@ export interface DelegationPin {
   readonly pid: number | null;
 }
 
-/** How the send ended: the target took it, it was refused before anything was typed, or the PC cannot tell. */
+/** How the send ended: typing started (`sent`), nothing was or will be typed (`refused`), or the PC cannot tell. */
 export type SendResult = { readonly sent: true } | { readonly refused: { readonly code: string; readonly message: string } } | { readonly unknown: true };
 
 export interface Sending {
@@ -38,19 +39,8 @@ export interface Sending {
 export interface DelegationPorts {
   /** the pane shows a card that waits for its person (an approval or a question) */
   waiting(paneId: string): boolean;
-  /** how many times a person typed into the pane (input.ts personTyped) */
-  typed(paneId: string): number;
   /** sends `text` to `paneId` through the existing guarded Chat send, bound to `binding`, under `id` as its command key */
   send(order: { readonly id: string; readonly paneId: string; readonly text: string; readonly binding: string }): Sending;
-  /**
-   * The pane's interrupt, as the SDK's: Ctrl+C in the pane's input lane. `confirm` runs inside that lane before the
-   * write (the pane still runs the pinned agent), and `still` again right before it. False: nothing was written.
-   */
-  interrupt(paneId: string, check: { readonly confirm: () => Promise<boolean>; readonly still: () => boolean }): Promise<boolean>;
-  /** the pane still shows the pinned terminal with the pinned agent's process in front */
-  occupant(paneId: string, pin: DelegationPin): Promise<boolean>;
-  /** the runtime as it is now: the returned check fails once it was replaced */
-  lifetime(): () => boolean;
   publish(frame: DelegationsFrame): void;
   now(): number;
   newId(): string;
@@ -58,12 +48,18 @@ export interface DelegationPorts {
   schedule(at: number, run: () => void): () => void;
 }
 
+/** Who asked, as the key remembers it: the delegating terminal (stable across moves) and the key. */
+export interface DelegationSource {
+  readonly pane: string;
+  readonly terminal: string;
+}
+
 interface Entry {
   delegation: Delegation;
   readonly hash: string;
-  readonly key: string;
-  readonly pin: DelegationPin;
-  readonly lifetime: () => boolean;
+  readonly slot: string;
+  /** every pane ID the target had while the task ran: its send's receipts name the one it began under */
+  readonly panes: Set<string>;
   /** the target's agent status as the roster read it at the start and its status changes told it since */
   status: string;
   /** the task's waiting flag as last told: a change is a change of the task */
@@ -72,15 +68,17 @@ interface Entry {
   sending?: Sending | undefined;
   /** settles once the send ended and its result is in the record */
   readonly sent: Promise<void>;
-  /** what the target had been sent when the task reached it: anything after is another's (cancel) */
-  typedAt?: number;
-  superseded?: boolean;
   /** typed with no turn the agent names (Claude, Pi): the task follows the target's own status instead */
   untracked?: boolean;
-  /** a cancel is on its way; `end` is a turn end its receipt told meanwhile, applied once the cancel is decided */
-  cancelling?: { end?: DelegationState } | undefined;
-  /** the one interrupt of this task was written */
-  interrupted?: boolean;
+  /** the cancel on its way: a second cancel answers what this one does */
+  cancelling?: Promise<Delegation> | undefined;
+}
+
+/** A key, kept past its task's listing (DELEGATION_KEY_KEEP_MS): the same request is answered with that task. */
+interface KeyRecord {
+  readonly id: string;
+  readonly hash: string;
+  last?: Delegation;
 }
 
 const RECEIPT_STATE: Record<TaskReceipt["state"], DelegationState> = {
@@ -96,15 +94,18 @@ export const DELEGATION_IDLE_MS = 10 * 60_000;
 export const DELEGATION_RUN_MS = 2 * 60 * 60_000;
 /** Readers waiting for a change at once: one more is answered with what is there now. */
 export const DELEGATION_WAITERS = 64;
+/** Keys remembered at most; past it the oldest ended task's key goes first. */
+export const DELEGATION_KEYS = 4096;
+const MOVES_KEPT = 256;
 const SUMMARY_CHARS = 80;
 
 export class DelegationBook {
   private readonly entries = new Map<string, Entry>();
-  private readonly keys = new Map<string, string>();
+  private readonly keys = new Map<string, KeyRecord>();
   private readonly waits = new Set<() => void>();
-  private readonly paneWaits = new Set<{ readonly paneId: string; readonly wake: () => void }>();
-  /** the keys of tasks being made now (an `open` launching its agent), with what each was asked */
-  private readonly making = new Map<string, string>();
+  /** each pane move, end or runtime replacement, numbered: a task made across one of its panes is refused */
+  private readonly moves: { readonly at: number; readonly pane: string | null }[] = [];
+  private structure = 0;
   private clock = 0;
   private timer: { at: number; cancel: () => void } | undefined;
   private pruning = false;
@@ -141,57 +142,43 @@ export class DelegationBook {
     });
   }
 
-  /** Settles at the next frame about `paneId` the host tells its pages (its status, a move, a new roster), or at `signal`. */
-  paneChanged(paneId: string, signal: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-      const waiter = { paneId, wake: () => { this.paneWaits.delete(waiter); signal.removeEventListener("abort", waiter.wake); resolve(); } };
-      if (signal.aborted) return resolve();
-      this.paneWaits.add(waiter);
-      signal.addEventListener("abort", waiter.wake, { once: true });
-    });
-  }
-
-  /**
-   * Holds `key` while its task is made by a longer way (an agent launched first): the same key meanwhile is refused,
-   * so one request launches one agent. The returned function lets it go.
-   */
-  reserve(from: string, key: string, request: unknown): () => void {
-    const slot = JSON.stringify([from, key]);
-    if (this.making.has(slot)) throw new DelegationRefused("in_progress", 409);
-    this.making.set(slot, JSON.stringify(request));
-    return () => { this.making.delete(slot); };
-  }
-
   /** A pane runs a task delegated to it that is not over: its cards are its person's to answer. */
   runsDelegated(paneId: string): boolean {
     for (const { delegation } of this.entries.values()) if (delegation.to === paneId && !DELEGATION_ENDED.has(delegation.state)) return true;
     return false;
   }
 
-  /**
-   * The task `from` made under `key`, when it made one: the same request answers it (and its send, never repeated),
-   * another request under the key is refused. Asked before anything is opened or sent.
-   */
-  replay(from: string, key: string, request: unknown): { delegation: Delegation; sent: Promise<void> } | undefined {
-    this.prune();
-    const id = this.keys.get(JSON.stringify([from, key]));
-    const entry = id === undefined ? undefined : this.entries.get(id);
-    if (!entry) return undefined;
-    if (entry.hash !== JSON.stringify(request)) throw new DelegationRefused("key_reused", 409);
-    return { delegation: this.shown(entry), sent: entry.sent };
+  /** Where the panes stand now: a task made later refuses one of its panes that moved or ended since (delegate). */
+  mark(): number {
+    return this.structure;
   }
 
   /**
-   * Records a task `from` hands to the pinned target and sends it, once. `request` is what the caller asked, for its
-   * key (replay). Refused, nothing is recorded and nothing is sent.
+   * The task `source` made under `key`, when it made one: the same request answers it (and its send, never repeated),
+   * another request under the key is refused. Asked before anything is pinned or sent.
    */
-  delegate(from: string, to: string, message: string, key: string, request: unknown,
-    roster: { from: string | null; to: string | null; status?: string }, pin: DelegationPin): { delegation: Delegation; sent: Promise<void>; replayed: boolean } {
-    const replayed = this.replay(from, key, request);
-    if (replayed) return { ...replayed, replayed: true };
-    const making = this.making.get(JSON.stringify([from, key]));
-    if (making !== undefined && making !== JSON.stringify(request)) throw new DelegationRefused("key_reused", 409);
+  replay(source: DelegationSource, key: string, request: unknown): { delegation: Delegation; sent: Promise<void>; replayed: true } | undefined {
+    this.prune();
+    const record = this.keys.get(slotOf(source, key));
+    if (!record) return undefined;
+    if (record.hash !== JSON.stringify(request)) throw new DelegationRefused("key_reused", 409);
+    const entry = this.entries.get(record.id);
+    if (entry) return { delegation: this.shown(entry), sent: entry.sent, replayed: true };
+    return record.last ? { delegation: record.last, sent: Promise.resolve(), replayed: true } : undefined;
+  }
+
+  /**
+   * Records a task `source` hands to the pinned target and sends it, once. `request` is what the caller asked, for its
+   * key (replay); `seen` is the mark (mark()) taken before the host read the panes. Refused, nothing is recorded and
+   * nothing is sent. Checked and recorded in one step: nothing moves in between.
+   */
+  delegate(source: DelegationSource, to: string, message: string, key: string, request: unknown,
+    roster: { from: string | null; to: string | null; status?: string }, pin: DelegationPin, seen: number): { delegation: Delegation; sent: Promise<void>; replayed: boolean } {
+    const replayed = this.replay(source, key, request);
+    if (replayed) return replayed;
+    const from = source.pane;
     if (from === to) throw new DelegationRefused("self", 409);
+    if (this.moves.some((move) => move.at > seen && (move.pane === null || move.pane === from || move.pane === to))) throw new DelegationRefused("moved", 409);
     if (this.leadsTo(to, from)) throw new DelegationRefused("loop", 409);
     if (this.ports.waiting(to)) throw new DelegationRefused("waiting", 409);
     if (this.entries.size >= DELEGATION_LIMIT) throw new DelegationRefused("limit", 429);
@@ -203,10 +190,12 @@ export class DelegationBook {
     const sending = this.ports.send({ id: delegation.id, paneId: to, text: message, binding: pin.binding });
     let entry!: Entry;
     const sent = sending.done.then((result) => this.sendEnded(entry, result), () => this.sendEnded(entry, { unknown: true }));
-    entry = { delegation, hash: JSON.stringify(request), key, pin, lifetime: this.ports.lifetime(), status: roster.status ?? "unknown",
-      waiting: false, sending, sent };
+    const slot = slotOf(source, key);
+    const hash = JSON.stringify(request);
+    entry = { delegation, hash, slot, panes: new Set([to]), status: roster.status ?? "unknown", waiting: false, sending, sent };
     this.entries.set(delegation.id, entry);
-    this.keys.set(JSON.stringify([from, key]), delegation.id);
+    this.keys.delete(slot);
+    this.keys.set(slot, { id: delegation.id, hash });
     this.publish();
     return { delegation, sent, replayed: false };
   }
@@ -214,15 +203,17 @@ export class DelegationBook {
   private sendEnded(entry: Entry, result: SendResult): void {
     entry.sending = undefined;
     if (this.entries.get(entry.delegation.id) !== entry) return;
-    // the target took it: its receipt (task-receipts.ts) moved the task already, or will
-    if ("sent" in result) {
-      if (entry.delegation.state === "sent") this.update(entry, { state: "accepted" });
-      return;
-    }
-    if (entry.delegation.state !== "sent") return;
-    // refused before anything was typed: a cancel's refusal is the cancel's, any other the task's failure
-    if ("refused" in result) this.update(entry, entry.cancelling ? { state: "cancelled" } : { state: "failed", refused: { code: result.refused.code, message: result.refused.message } });
-    else this.update(entry, { state: "unknown" });
+    const { state } = entry.delegation;
+    if ("refused" in result) {
+      // nothing was typed: a cancel's refusal is the cancel's, any other the task's failure, with its reason
+      if (entry.cancelling && (state === "sent" || state === "accepted" || state === "failed")) this.update(entry, { state: "cancelled" }, true);
+      else if (state === "sent" || state === "accepted" || state === "failed") this.update(entry, { state: "failed", refused: { ...result.refused } }, true);
+    } else if ("sent" in result) {
+      // typing started: its receipt (task-receipts.ts) moved the task already, or will
+      if (state === "sent") this.update(entry, { state: "accepted" });
+    } else if (state === "sent" && !entry.cancelling) this.update(entry, { state: "unknown" });
+    // the task's own deadline starts now that no send holds it
+    this.prune();
   }
 
   /** Whether `from` is, directly or through other open tasks, working for `to`: a task from `from` to `to` would loop. */
@@ -242,37 +233,19 @@ export class DelegationBook {
     return false;
   }
 
-  /** A send's receipt changed (TaskReceipts.watch). The book's own sends move their task; any other's supersedes. */
+  /** A send's receipt changed (TaskReceipts.watch). Only the book's own sends, by their command key and target, count. */
   receipt(receipt: TaskReceipt): void {
     const own = this.entries.get(receipt.request_id);
-    if (own && own.delegation.to === receipt.pane_id) {
-      if (receipt.state === "accepted" && own.typedAt === undefined) own.typedAt = this.ports.typed(receipt.pane_id);
-      if (receipt.state === "accepted") this.supersede(receipt.pane_id, own);
-      if (receipt.state === "outcome_unknown" && own.delegation.state !== "working" && own.delegation.turn_id === undefined
-        && own.delegation.state !== "sent") {
-        // typed with no turn named: the task stays open, following the target's status (observe), which may run it already
-        own.untracked = true;
-        if (own.status === "working" || own.status === "blocked") this.update(own, { state: "working" });
-        return;
-      }
-      const state = RECEIPT_STATE[receipt.state];
-      if (own.cancelling && DELEGATION_ENDED.has(state)) {
-        // decided by the cancel on its way: cancelled if its interrupt was written, this end otherwise
-        own.cancelling.end = state;
-        return;
-      }
-      this.update(own, { state, ...(receipt.turn_id === undefined ? {} : { turn_id: receipt.turn_id }) });
+    if (!own || !own.panes.has(receipt.pane_id)) return;
+    // a refusal while the send is still on its way is decided by the send's own end, which knows whether it was a cancel's
+    if (receipt.state === "failed" && own.sending) return;
+    if (receipt.state === "outcome_unknown" && own.delegation.state !== "working" && own.delegation.turn_id === undefined && own.delegation.state !== "sent") {
+      // typed with no turn named: the task stays open, following the target's status (observe), which may run it already
+      own.untracked = true;
+      if (own.status === "working" || own.status === "blocked") this.update(own, { state: "working" });
       return;
     }
-    // another send the target accepted after a task: an interrupt now could stop that one instead
-    if (receipt.state === "accepted") this.supersede(receipt.pane_id, undefined);
-  }
-
-  private supersede(paneId: string, by: Entry | undefined): void {
-    for (const entry of this.entries.values()) {
-      if (entry === by || entry.delegation.to !== paneId || entry.typedAt === undefined || DELEGATION_ENDED.has(entry.delegation.state)) continue;
-      entry.superseded = true;
-    }
+    this.update(own, { state: RECEIPT_STATE[receipt.state], ...(receipt.turn_id === undefined ? {} : { turn_id: receipt.turn_id }) });
   }
 
   /**
@@ -280,31 +253,19 @@ export class DelegationBook {
    * a pane herdr moved takes its tasks along, and a pane that ended ends the tasks it ran.
    */
   observe(message: ServerMessage): void {
-    for (const waiter of [...this.paneWaits]) {
-      const about = message.type === "pane-status" || message.type === "pane-exited" ? message.pane_id
-        : message.type === "session-changed" || message.type === "pane-moved" ? waiter.paneId : null;
-      if (about === waiter.paneId) waiter.wake();
-    }
-    if (this.entries.size === 0) return;
     if (message.type === "pane-moved") {
+      this.moved(message.from);
       for (const entry of this.entries.values()) {
         const { from, to } = entry.delegation;
-        if (from === message.from || to === message.from) {
-          entry.delegation = { ...entry.delegation, ...(from === message.from ? { from: message.to } : {}), ...(to === message.from ? { to: message.to } : {}) };
-          this.update(entry, {});
-        }
+        if (from !== message.from && to !== message.from) continue;
+        if (to === message.from) entry.panes.add(message.to);
+        entry.delegation = { ...entry.delegation, ...(from === message.from ? { from: message.to } : {}), ...(to === message.from ? { to: message.to } : {}) };
+        this.update(entry, {});
       }
       return;
     }
-    if (message.type === "pane-exited") {
-      for (const entry of this.entries.values()) {
-        if (entry.delegation.to !== message.pane_id || DELEGATION_ENDED.has(entry.delegation.state)) continue;
-        entry.sending?.abort();
-        this.update(entry, { state: "unknown" });
-      }
-      return;
-    }
-    if (message.type !== "pane-status") return;
+    if (message.type === "pane-exited") return this.paneGone(message.pane_id);
+    if (message.type !== "pane-status" || this.entries.size === 0) return;
     const status = message.agent_status;
     for (const entry of this.entries.values()) {
       const { delegation } = entry;
@@ -316,8 +277,19 @@ export class DelegationBook {
     }
   }
 
+  /** A pane closed or exited: the tasks it ran end there, and a send on its way stops. */
+  paneGone(paneId: string): void {
+    this.moved(paneId);
+    for (const entry of this.entries.values()) {
+      if (entry.delegation.to !== paneId || DELEGATION_ENDED.has(entry.delegation.state)) continue;
+      entry.sending?.abort();
+      this.update(entry, { state: "unknown" });
+    }
+  }
+
   /** The runtime was replaced: no pane ID names what it named. Every task not over ends; its send stops where it is. */
   runtimeReplaced(): void {
+    this.moved(null);
     for (const entry of this.entries.values()) {
       if (DELEGATION_ENDED.has(entry.delegation.state)) continue;
       entry.sending?.abort();
@@ -325,62 +297,32 @@ export class DelegationBook {
     }
   }
 
+  private moved(pane: string | null): void {
+    this.moves.push({ at: ++this.structure, pane });
+    if (this.moves.length > MOVES_KEPT) this.moves.splice(0, this.moves.length - MOVES_KEPT);
+  }
+
   /**
-   * Stops a task: by its delegator (`by`) or a person (`by` undefined). A send still on its way is stopped there; a
-   * running task gets the target's interrupt once, only while that turn is the task's and the pinned agent still
-   * runs it, rechecked right before the write. One that ended is only marked taken back when asked.
+   * Stops a task: by its delegator (`by`) or a person (`by` undefined). It never touches the target: a send still on
+   * its way is stopped there (`cancelled`, nothing typed); a task typing started for is `released`: the delegator stops
+   * waiting on it, and the target's person, or the target agent, ends that turn. One that ended is only marked taken
+   * back when asked.
    */
-  async cancel(id: string, by: string | undefined, takeBack: boolean): Promise<Delegation> {
+  cancel(id: string, by: string | undefined, takeBack: boolean): Promise<Delegation> {
     const entry = this.entries.get(id);
-    if (!entry) throw new DelegationRefused("not_found", 404);
-    if (by !== undefined && by !== entry.delegation.from) throw new DelegationRefused("not_delegator", 403);
+    if (!entry) return Promise.reject(new DelegationRefused("not_found", 404));
+    if (by !== undefined && by !== entry.delegation.from) return Promise.reject(new DelegationRefused("not_delegator", 403));
     const back = takeBack ? { taken_back: true as const } : {};
-    if (DELEGATION_ENDED.has(entry.delegation.state) || entry.interrupted || entry.cancelling) {
-      // one interrupt per task: a second cancel answers what the first did
-      if (takeBack && !entry.delegation.taken_back) this.update(entry, back);
+    const settle = (): Delegation => {
+      if (!DELEGATION_ENDED.has(entry.delegation.state)) this.update(entry, { state: "released", ...back });
+      else if (takeBack && !entry.delegation.taken_back) this.update(entry, back);
       return this.shown(entry);
-    }
-    if (entry.sending) {
-      entry.cancelling = {};
-      entry.sending.abort();
-      await entry.sent;
-      entry.cancelling = undefined;
-      // the abort was in time (nothing typed: `cancelled`), or the send failed or went unconfirmed meanwhile
-      if (DELEGATION_ENDED.has(entry.delegation.state)) {
-        if (takeBack) this.update(entry, back);
-        return this.shown(entry);
-      }
-    }
-    const supersededNow = () => entry.superseded === true || (entry.typedAt !== undefined && this.ports.typed(entry.delegation.to) !== entry.typedAt);
-    if (supersededNow()) throw new DelegationRefused("superseded", 409);
-    // accepted and not running yet (queued behind another turn, or typed and not taken up): an interrupt would stop that
-    if (entry.delegation.state !== "working") throw new DelegationRefused("not_running", 409);
-    // a card asks its person: a key now would answer it. They answer, or stop the turn, in the target's own Chat
-    if (entry.status === "blocked") throw new DelegationRefused("asks_person", 409);
-    // the target itself must show the turn running, in the runtime and pane the task was made in, right up to the
-    // write: an agent at rest takes Ctrl+C as quit
-    const running = () => entry.lifetime() && entry.status === "working" && entry.delegation.state === "working"
-      && !entry.interrupted && !supersededNow() && this.entries.get(id) === entry;
-    if (!running()) throw new DelegationRefused("not_running", 409);
-    const cancelling: { end?: DelegationState } = {};
-    entry.cancelling = cancelling;
-    let written = false;
-    try {
-      written = await this.ports.interrupt(entry.delegation.to, { still: running, confirm: () => this.ports.occupant(entry.delegation.to, entry.pin) });
-    } finally {
-      entry.cancelling = undefined;
-    }
-    if (!written) {
-      // nothing was written: a turn end told meanwhile is the task's own end, never a cancel
-      if (cancelling.end !== undefined) this.update(entry, { state: cancelling.end });
-      throw new DelegationRefused("not_running", 409);
-    }
-    entry.interrupted = true;
-    // a turn the agent named ends as its receipt says (an end told during the write is the cancel's, unless it finished);
-    // for one it names none, the interrupt is all the PC can tell
-    const end = cancelling.end === "done" ? "done" : cancelling.end !== undefined || entry.untracked ? "cancelled" : undefined;
-    this.update(entry, { cancel_requested: true, ...(end ? { state: end } : {}), ...back });
-    return this.shown(entry);
+    };
+    if (entry.cancelling) return entry.cancelling.then(settle);
+    if (!entry.sending) return Promise.resolve(settle());
+    entry.sending.abort();
+    entry.cancelling = entry.sent.then(settle).finally(() => { entry.cancelling = undefined; });
+    return entry.cancelling;
   }
 
   private tick(): number {
@@ -388,8 +330,9 @@ export class DelegationBook {
     return this.clock;
   }
 
-  private update(entry: Entry, change: Partial<Pick<Delegation, "state" | "turn_id" | "cancel_requested" | "taken_back" | "refused">>): void {
-    const ended = DELEGATION_ENDED.has(entry.delegation.state);
+  /** `over`: the change may carry the end over a refusal its receipt told first (sendEnded) */
+  private update(entry: Entry, change: Partial<Pick<Delegation, "state" | "turn_id" | "taken_back" | "refused">>, over = false): void {
+    const ended = DELEGATION_ENDED.has(entry.delegation.state) && !(over && entry.delegation.state === "failed");
     // a task's end is told once: a later receipt of its send changes nothing, as a later report changes no receipt
     const { state, ...rest } = change;
     // later than every change before, of any task: a reader waiting past what it saw (`since`) never misses one
@@ -421,7 +364,9 @@ export class DelegationBook {
       if (DELEGATION_ENDED.has(state)) {
         if (updated_at + DELEGATION_KEEP_MS <= now) {
           this.entries.delete(id);
-          this.keys.delete(JSON.stringify([entry.delegation.from, entry.key]));
+          // the key outlives the listing: the same request is still answered with this task
+          const record = this.keys.get(entry.slot);
+          if (record?.id === id) record.last = entry.delegation;
           this.publishOnly();
           continue;
         }
@@ -435,6 +380,12 @@ export class DelegationBook {
         this.update(entry, { state: "unknown" });
         next = Math.min(next, entry.delegation.updated_at + DELEGATION_KEEP_MS);
       } else next = Math.min(next, deadline);
+    }
+    // a remembered key goes once its day is over, or when too many are kept (the oldest first); no timer waits for it
+    for (const [slot, record] of this.keys) {
+      if (this.keys.size <= DELEGATION_KEYS && (!record.last || record.last.updated_at + DELEGATION_KEY_KEEP_MS > now)) continue;
+      if (!record.last && this.entries.has(record.id)) continue;
+      this.keys.delete(slot);
     }
     this.arm(next);
   }
@@ -454,6 +405,10 @@ export class DelegationBook {
     this.publishOnly();
     this.prune();
   }
+}
+
+function slotOf(source: DelegationSource, key: string): string {
+  return JSON.stringify([source.terminal, key]);
 }
 
 function summaryOf(message: string): string {

@@ -305,6 +305,7 @@ export const CHAT_ZH: Record<string, string> = {
   "Delegated to {agent}": "已委托给 {agent}",
   "Task from {agent}": "来自 {agent} 的任务",
   "Ended · check its reply": "已结束 · 请查看回复",
+  "Released · no longer waiting": "已放手 · 不再等待",
   "Could not cancel the task": "无法取消任务",
   "Delegated tasks": "委托的任务",
   "Opens the other pane": "打开另一个窗格",

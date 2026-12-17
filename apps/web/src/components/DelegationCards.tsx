@@ -34,6 +34,7 @@ function stateLabel(task: Delegation, t: Translate): string {
     case "done": return t("Done");
     case "failed": return t("Failed");
     case "cancelled": return t("Cancelled");
+    case "released": return t("Released · no longer waiting");
     case "unknown": return t("Ended · check its reply");
   }
 }

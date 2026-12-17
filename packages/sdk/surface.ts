@@ -628,23 +628,16 @@ export async function invokeSurface(
     }
     case "sessions.delegate": {
       const expected = readObject(args, "target", toolName);
-      const open = readObject(args, "open", toolName);
       return target.sessions.delegate({
         from: readString(args, "from", toolName, true),
+        to: readString(args, "to", toolName, true),
         message: readString(args, "message", toolName, true),
         key: readString(args, "key", toolName, true),
-        to: readString(args, "to", toolName),
         target: expected && {
           machineId: readString(expected, "machineId", toolName, true),
           paneId: readString(expected, "paneId", toolName, true),
           binding: readString(expected, "binding", toolName, true),
         },
-        open: open && {
-          agent: readString(open, "agent", toolName, true),
-          workspaceId: readString(open, "workspaceId", toolName, true),
-          label: readString(open, "label", toolName),
-        },
-        waitMs: readNumber(args, "waitMs", toolName),
         signal,
       });
     }

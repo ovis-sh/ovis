@@ -305,6 +305,7 @@ export const CHAT_JA: Record<string, string> = {
   "Delegated to {agent}": "{agent} に依頼",
   "Task from {agent}": "{agent} からの依頼",
   "Ended · check its reply": "終了 · 返答を確認してください",
+  "Released · no longer waiting": "手放しました · 待ちません",
   "Could not cancel the task": "タスクをキャンセルできませんでした",
   "Delegated tasks": "依頼したタスク",
   "Opens the other pane": "相手のペインを開きます",

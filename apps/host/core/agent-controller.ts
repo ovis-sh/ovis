@@ -57,8 +57,6 @@ export interface PaneInput {
   serialize?: PaneLane;
   settleAfterTyping?: (paneId: string) => Promise<void>;
   personTyped?: (paneId: string) => void;
-  /** what must still hold at admission and right before the write (a delegated task's cancel: its turn still runs) */
-  guard?: () => boolean;
 }
 
 interface FirstMessage {
@@ -233,8 +231,7 @@ export class AgentController {
   /** Raw terminal input from the HTTP API. Composer sends use delivery() with their own lease and receipts. */
   send(paneId: string, action: { text: string } | { keys: string[] }, input: PaneInput): Promise<void | "rewind_dialog_open"> {
     const serialize = input.serialize ?? (<T>(_pane: string, task: () => Promise<T>) => task());
-    const lifetime = this.sessions.captureLifetime();
-    const current = () => lifetime() && (input.guard?.() ?? true);
+    const current = this.sessions.captureLifetime();
     const writer = ovisWriter("http");
     return serialize(paneId, async () => {
       await input.settleAfterTyping?.(paneId);

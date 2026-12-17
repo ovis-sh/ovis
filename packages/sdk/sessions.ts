@@ -55,21 +55,19 @@ export interface SessionHandle {
 }
 
 /**
- * A task for another agent's pane (packages/protocol/delegation.ts), made whole by the host both panes run on: it pins
- * the target's conversation, sends the task once and answers once that send ended. `from` is the delegator's own pane.
- * `to` names an open pane (with its row's `target` from sessions.list, a pane that shows another conversation by now
- * is refused); `open` starts the agent in a new tab of a workspace and gives it the task once that agent's own
- * conversation is confirmed, within `waitMs`. `key` makes the call idempotent: the same key and request answer the
- * task it made, never sending again.
+ * A task for another agent's open pane (packages/protocol/delegation.ts), made whole by the host both panes run on: it
+ * pins the target's conversation, sends the task once and answers once that send ended. `from` is the delegator's own
+ * pane; with the row's `target` from sessions.list, a pane that shows another conversation by now is refused. `key`
+ * makes the call idempotent: the same key and request, from the same delegating terminal, answer the task it made and
+ * never send again, for 24 hours after that task ended. For a new agent, open its tab first (sessions, tabs) and
+ * delegate once sessions.list confirms its target.
  */
 export interface DelegateOptions extends RequestOptions {
   readonly from: string;
+  readonly to: string;
   readonly message: string;
   readonly key: string;
-  readonly to?: string | undefined;
   readonly target?: SessionTarget | undefined;
-  readonly open?: { readonly agent: string; readonly workspaceId: string; readonly label?: string | undefined } | undefined;
-  readonly waitMs?: number | undefined;
 }
 
 /** `since` with `waitMs`: the answer waits until a listed task changed after `since` (a task's `updated_at`). */
@@ -80,7 +78,10 @@ export interface DelegationsOptions extends RequestOptions {
   readonly waitMs?: number | undefined;
 }
 
-/** `by`: the delegator's pane, which an agent must name. `takeBack`: the delegator takes the task over again. */
+/**
+ * `by`: the delegator's pane, which an agent must name. `takeBack`: the delegator takes the task over again. A task not
+ * typed yet ends `cancelled`; one already typed ends `released`, its target untouched.
+ */
 export interface CancelDelegationOptions extends RequestOptions {
   readonly by?: string | undefined;
   readonly takeBack?: boolean | undefined;
@@ -181,21 +182,13 @@ export function createSessionsApi(transport: OvisTransport, terminals: Terminals
     get,
     delegations,
     async delegate(options) {
-      assertKnownKeys({ ...options }, ["from", "message", "key", "to", "target", "open", "waitMs", "signal"], "sessions.delegate");
-      const { from, message, key, to, target, open, waitMs } = options;
-      if (!filled(from) || !filled(message) || !filled(key)) throw invalidDelegation("sessions.delegate requires from, message and key.");
-      if ((to === undefined) === (open === undefined)) throw invalidDelegation("Name either an open pane (to) or a new one (open).");
-      if (to !== undefined && !filled(to)) throw invalidDelegation("to names a pane id.");
-      if (open !== undefined && (!filled(open.agent) || !filled(open.workspaceId))) throw invalidDelegation("open names an agent and a workspaceId.");
+      assertKnownKeys({ ...options }, ["from", "to", "message", "key", "target", "signal"], "sessions.delegate");
+      const { from, to, message, key, target } = options;
+      if (!filled(from) || !filled(to) || !filled(message) || !filled(key)) throw invalidDelegation("sessions.delegate requires from, to, message and key.");
       if (target !== undefined && (target.machineId !== machineId || target.paneId !== to || !filled(target.binding))) {
         throw new OvisError({ kind: "conflict", code: "pending_target_changed", message: "Use a target from sessions.list on this machine and pane." });
       }
-      const body = {
-        from, message, key,
-        ...(to !== undefined ? { to, ...(target === undefined ? {} : { target: target.binding }) } : {}),
-        ...(open !== undefined ? { open: { agent: open.agent, workspace_id: open.workspaceId, ...(open.label === undefined ? {} : { label: open.label }) } } : {}),
-        ...(waitMs === undefined ? {} : { wait_ms: waitMs }),
-      };
+      const body = { from, to, message, key, ...(target === undefined ? {} : { target: target.binding }) };
       // one request: the host pins, sends and answers. Asked again under the same key, it answers that task, never sending twice
       return (await post<DelegateAccepted>(machinePath(assertValidMachineId(machineId), "delegations/create"), body, options.signal)).delegation;
     },

@@ -2,12 +2,14 @@
  * A delegated task's one send (delegations.ts), made by the host itself as one more connection of its own socket
  * handlers: the same immediate agent-only Chat submit a page makes, to the pinned target (`expected_target`), under
  * the task id as its command key, on a connection whose receipts are that task's. Every check a page's send passes
- * through applies unchanged (pending-frames.ts); nothing here writes to a pane.
+ * through applies unchanged (pending-frames.ts); nothing here writes to a pane. Its end says exactly whether typing
+ * started: `refused` only when nothing was or will be typed, `sent` once typing started.
  */
 import { withoutTrailingBreaks } from "../../../packages/protocol/launch-rules.ts";
 import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { inputReady, submitFrame, submitReceipts } from "../../../packages/protocol/submit.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
+import { markHostConnection } from "./connection-kinds.ts";
 import { connectionData, type Client } from "./connections.ts";
 import type { SendResult, Sending } from "./delegations.ts";
 
@@ -15,8 +17,6 @@ export interface ConnectionHooks {
   open(client: Client): unknown;
   message(client: Client, raw: string): unknown;
   close(client: Client, code: number, reason: string): unknown;
-  /** the connection may watch only from now on: a write its submit has not made yet is refused (authorizeSocket) */
-  observe(client: Client): void;
 }
 
 /** How long a send may take from its connection to its end, a queued row's wait for its turn included. */
@@ -27,11 +27,13 @@ export function sendDelegatedTask(hooks: ConnectionHooks, order: { id: string; p
   const ended = Promise.withResolvers<SendResult>();
   let phase: "opening" | "attached" | "submitted" | "queued" | "done" = "opening";
   let queuedRow: string | undefined;
+  /** the queued row's state as the host last told it */
+  let rowState: string | undefined;
   let aborted = false;
   let open = true;
   const text = withoutTrailingBreaks(order.text).replace(/\r\n?/g, "\n");
   const client: Client = {
-    data: connectionData({ deviceId: undefined, readOnly: false, managedReceipts: true, commandBrowser: order.id }),
+    data: markHostConnection(connectionData({ deviceId: undefined, readOnly: false, managedReceipts: true, commandBrowser: order.id })),
     get readyState() { return open ? 1 : 3; },
     send(raw) {
       // the attached terminal's output, which this connection never reads
@@ -56,6 +58,13 @@ export function sendDelegatedTask(hooks: ConnectionHooks, order: { id: string; p
   }
 
   const deliver = (raw: unknown): void => { void Promise.resolve(hooks.message(client, JSON.stringify(raw))).catch(() => finish({ unknown: true })); };
+  const notTyped = (message: string): SendResult => ({ refused: { code: "cancelled", message } });
+  /**
+   * The cancel, as a page that stops typing says it (the socket's role frame): from then on a write this connection's
+   * submit has not made is refused at its last check, and a row of it still queued is held; one already being typed
+   * goes on (pending-input.ts hold).
+   */
+  const watchOnly = (): void => { deliver({ type: "role", mode: "observe" }); };
 
   function frame(message: ServerMessage): void {
     if (phase === "done") return;
@@ -75,16 +84,25 @@ export function sendDelegatedTask(hooks: ConnectionHooks, order: { id: string; p
       }
       const row = receipt.pending;
       if (!row) return finish({ sent: true });
-      // queued behind the agent's turn: it goes once that turn ends, and this connection follows it until then
+      if (row.state === "held" && aborted) return finish(notTyped("The task was held by its cancel; nothing was typed"));
       if (row.state === "held" || row.state === "uncertain" || !row.id) return finish({ unknown: true });
+      // queued behind the agent's turn: it goes once that turn ends, and this connection follows it until then
       phase = "queued";
       queuedRow = row.id;
+      rowState = row.state;
+      // a cancel that came while the submit was decided: the row may have been queued after its hold, so it is held now
+      if (aborted) watchOnly();
     } else if (phase === "queued" && message.type === "pending-messages" && message.pane_id === order.paneId) {
       const removed = message.removed?.find((entry) => entry.id === queuedRow);
       const state = message.messages.find((entry) => entry.id === queuedRow)?.state;
+      if (state !== undefined) rowState = state;
       if (removed?.outcome === "sent" || removed?.outcome === "consumed") finish({ sent: true });
-      else if (removed?.outcome === "discarded") finish({ refused: { code: "cancelled", message: "The queued task was discarded; nothing was typed" } });
-      else if (removed || state === "held" || state === "uncertain") finish({ unknown: true });
+      else if (removed?.outcome === "discarded") finish(notTyped("The queued task was discarded; nothing was typed"));
+      else if (removed) finish({ unknown: true });
+      // held while it waited: never typed. Held while it was being typed (uncertain), or seen typing after a cancel: it runs
+      else if (state === "held") finish(aborted ? notTyped("The queued task was held by its cancel; nothing was typed") : { unknown: true });
+      else if (state === "uncertain") finish(aborted ? { sent: true } : { unknown: true });
+      else if (state === "sending" && aborted) finish({ sent: true });
     } else if (message.type === "error" && (message.pane_id === undefined || message.pane_id === order.paneId) && message.operation !== "session.snapshot") {
       finish(phase === "submitted" || phase === "queued" ? { unknown: true } : { refused: { code: message.code, message: message.message } });
     }
@@ -96,10 +114,11 @@ export function sendDelegatedTask(hooks: ConnectionHooks, order: { id: string; p
     abort() {
       if (phase === "done" || aborted) return;
       aborted = true;
-      // a submit not yet written is refused at its last check; a row still queued is held once its owner leaves
-      hooks.observe(client);
-      if (phase === "opening" || phase === "attached") finish({ refused: { code: "cancelled", message: "The task was cancelled before it was sent; nothing was typed" } });
-      else if (phase === "queued") finish({ refused: { code: "cancelled", message: "The queued task was held by its cancel; nothing was typed" } });
+      if (phase === "opening" || phase === "attached") return finish(notTyped("The task was cancelled before it was sent; nothing was typed"));
+      // typing started: the task runs, and only its turn's interrupt stops it
+      if (phase === "queued" && rowState === "sending") return finish({ sent: true });
+      // the submit or its queued row: the host decides, and tells it (submit-result, pending-messages)
+      watchOnly();
     },
   };
 }

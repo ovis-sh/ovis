@@ -305,6 +305,7 @@ export const CHAT_KO: Record<string, string> = {
   "Delegated to {agent}": "{agent}에 맡김",
   "Task from {agent}": "{agent}가 맡긴 작업",
   "Ended · check its reply": "끝남 · 답을 확인하세요",
+  "Released · no longer waiting": "풀어줌 · 기다리지 않음",
   "Could not cancel the task": "작업을 취소하지 못했습니다",
   "Delegated tasks": "맡긴 작업",
   "Opens the other pane": "상대 패널을 엽니다",
