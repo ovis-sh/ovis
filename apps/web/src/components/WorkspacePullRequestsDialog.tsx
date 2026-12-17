@@ -116,8 +116,8 @@ export function WorkspacePullRequestsDialog({ target, machineName, onClose }: Wo
 
       <UiDialogBody
         className={cn(
-          "flex flex-col gap-3 max-h-[75dvh] overflow-y-auto px-[var(--space-5)] py-[var(--space-4)]",
-          selectedPr !== null && "min-h-[260px]",
+          "flex flex-col gap-3 max-h-[75dvh] px-[var(--space-5)] py-[var(--space-4)]",
+          selectedPr === null ? "overflow-y-auto" : "min-h-[260px] overflow-hidden",
         )}
       >
         {selectedPr === null ? (
@@ -181,14 +181,16 @@ export function WorkspacePullRequestsDialog({ target, machineName, onClose }: Wo
             })}
           </ul>
         ) : (
-          <PullRequestPanel
-            key={`${target.machineId}:${target.paneId}:${target.checkoutPath}:${selectedPr.repo}:${selectedPr.number}`}
-            paneId={target.paneId}
-            directory={target.checkoutPath}
-            prNumber={selectedPr.number}
-            prRepo={selectedPr.repo}
-            machineName={machineName}
-          />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <PullRequestPanel
+              key={`${target.machineId}:${target.paneId}:${target.checkoutPath}:${selectedPr.repo}:${selectedPr.number}`}
+              paneId={target.paneId}
+              directory={target.checkoutPath}
+              prNumber={selectedPr.number}
+              prRepo={selectedPr.repo}
+              machineName={machineName}
+            />
+          </div>
         )}
       </UiDialogBody>
     </UiDialog>
