@@ -99,6 +99,18 @@ describe("pinned tabs in the tab strip", () => {
     item.click();
     await until(() => optimisticRoster.version() >= before + 2 * closes, `herdr's answers to ${closes} closes are taken`);
   });
+  const dialogs = () => [...page.window.document.querySelectorAll('[role="alertdialog"]')];
+  const answer = (yes: boolean, closes = 0) => act(async () => {
+    const [cancel, confirm] = [...dialogs()[0]!.querySelectorAll("button")] as unknown as HTMLButtonElement[];
+    const before = optimisticRoster.version();
+    (yes ? confirm : cancel)!.click();
+    await until(() => optimisticRoster.version() >= before + 2 * closes, `herdr's answers to ${closes} closes are taken`);
+  });
+  const middleClick = (tabId: string, closes = 0) => act(async () => {
+    const before = optimisticRoster.version();
+    page.one(`[data-tab-id="${tabId}"]`).dispatchEvent(new page.window.MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }) as unknown as Event);
+    await until(() => optimisticRoster.version() >= before + 2 * closes, `herdr's answers to ${closes} closes are taken`);
+  });
   const drawnTabs = () => [...page.container.querySelectorAll<HTMLElement>('[role="tab"]')].map((el) => el.dataset["tabId"]);
   const pinnedDrawn = () => [...page.container.querySelectorAll<HTMLElement>('.tab-strip-item.is-pinned [role="tab"]')].map((el) => el.dataset["tabId"]);
 
@@ -150,7 +162,8 @@ describe("pinned tabs in the tab strip", () => {
     pin("t2");
     await draw(roster(["t1", "t2", "t3"]), "t1");
     await menuOf("t1");
-    await pressMenu("close-others", 1);
+    await pressMenu("close-others");
+    await answer(true, 1);
     expect(closed).toEqual(["t3"]);
     expect(drawnTabs()).toEqual(["t2", "t1"]);
     await page.render(null);
@@ -176,14 +189,37 @@ describe("pinned tabs in the tab strip", () => {
     expect(drawnTabs()).toEqual(["t9", "t1", "t3"]);
   });
 
-  it("closes a pinned tab by its own Close, and its pin leaves with it", async () => {
+  it("asks before a pinned tab's own Close, and its pin leaves with it on a yes", async () => {
     pin("t2", "t3");
     await draw(roster(["t1", "t2", "t3"]), "t1");
     expect(await menuOf("t2")).toContain("close-tab");
-    await pressMenu("close-tab", 1);
+    await pressMenu("close-tab");
+    expect(dialogs()).toHaveLength(1);
+    expect(closed).toEqual([]);
+    await answer(true, 1);
     expect(closed).toEqual(["t2"]);
     await act(() => until(() => JSON.stringify(storedPins()) === JSON.stringify([pinOf("t3")]), "the closed tab's pin left the stored pins"));
     expect(storedPins()).toEqual([pinOf("t3")]);
+  });
+
+  it("asks before a middle click closes a pinned tab, and closes one that is not pinned at once", async () => {
+    pin("t2");
+    await draw(roster(["t1", "t2", "t3"]), "t1");
+    await middleClick("t2");
+    expect(dialogs()).toHaveLength(1);
+    expect(closed).toEqual([]);
+    await answer(false);
+    expect(closed).toEqual([]);
+    await middleClick("t3", 1);
+    expect(dialogs()).toHaveLength(0);
+    expect(closed).toEqual(["t3"]);
+  });
+
+  it("draws no Close beside a pinned tab in the phone's tab list, as the header's row draws none on it", async () => {
+    pin("t2");
+    await draw(roster(["t1", "t2", "t3"]), "t1", { sheet: page.window.document.body as unknown as HTMLElement, onSheetClose: () => {} });
+    const closeBeside = (tabId: string): boolean => page.window.document.querySelector(`[data-item="tab:${tabId}"]`)?.nextElementSibling?.classList.contains("row-menu-aside") === true;
+    expect(["t1", "t2", "t3"].map(closeBeside)).toEqual([true, false, true]);
   });
 
   it("moves a pinned tab only among the pinned, and tells herdr the place in its own order", async () => {

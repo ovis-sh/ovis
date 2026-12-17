@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { bulkCloseTabs, tabsToBulkClose } from "./tabBulkClose.ts";
+import { bulkCloseTabs, offeredTabs, stillOffered, tabsToBulkClose } from "./tabBulkClose.ts";
 import { tabPinKey } from "./tabPins.ts";
 
 const row = ["t1", "t2", "t3", "t4"].map((tab_id) => ({ tab_id }));
@@ -34,6 +34,34 @@ describe("the tabs a bulk close takes", () => {
   it("never takes the tab itself, held back or not", () => {
     expect(ids(bulkCloseTabs(row, "t2", "others", (tab) => tab.tab_id === "t2"))).toEqual(["t1", "t3", "t4"]);
     expect(ids(bulkCloseTabs([{ tab_id: "only" }], "only", "others", none))).toEqual([]);
+  });
+});
+
+describe("the tabs a bulk close was offered over", () => {
+  const pane = (tab_id: string, terminal_id: string) => ({ tab_id, terminal_id });
+  const panes = [pane("t1", "a"), pane("t2", "b"), pane("t2", "c"), pane("t3", "d")];
+  const tabs = ["t1", "t2", "t3"].map((tab_id) => ({ tab_id }));
+  const offer = offeredTabs(panes, [{ tab_id: "t2" }, { tab_id: "t3" }]);
+
+  it("are the offered tabs that still hold the terminals they held, and no tab that came since", () => {
+    expect(ids(stillOffered(offer, panes, tabs))).toEqual(["t2", "t3"]);
+    expect(ids(stillOffered(offer, [...panes, pane("t4", "e")], [...tabs, { tab_id: "t4" }]))).toEqual(["t2", "t3"]);
+    expect(ids(stillOffered(offer, panes, [{ tab_id: "t3" }, { tab_id: "t1" }]))).toEqual(["t3"]);
+  });
+
+  it("leave out a tab whose id another tab took, and one whose terminals changed", () => {
+    expect(ids(stillOffered(offer, [pane("t1", "a"), pane("t2", "b"), pane("t2", "c"), pane("t3", "z")], tabs))).toEqual(["t2"]);
+    expect(ids(stillOffered(offer, [pane("t1", "a"), pane("t2", "b"), pane("t3", "d")], tabs))).toEqual(["t3"]);
+    expect(ids(stillOffered(offer, [...panes, pane("t3", "e")], tabs))).toEqual(["t2"]);
+  });
+
+  it("know a tab whatever order herdr lists its panes in", () => {
+    expect(ids(stillOffered(offer, [pane("t2", "c"), pane("t3", "d"), pane("t2", "b")], tabs))).toEqual(["t2", "t3"]);
+  });
+
+  it("are none where nothing was offered", () => {
+    expect(stillOffered([], panes, tabs)).toEqual([]);
+    expect(stillOffered(offeredTabs(panes, []), panes, tabs)).toEqual([]);
   });
 });
 

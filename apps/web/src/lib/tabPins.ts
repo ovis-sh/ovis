@@ -7,7 +7,8 @@
  * other, so the pin stays with the tab wherever it goes, whoever moves it (another workspace gives the tab and its pane
  * new ids), and a new tab that takes a closed tab's id shows no pin. A pane that names no terminal is keyed by its tab
  * instead. Keys of closed tabs leave with a change of the user's (`toggleTabPin`), never by themselves: the list is
- * shared, and reading a page writes nothing.
+ * shared, and reading a page writes nothing. Only a key whose pane this page has had in its roster, and has no more,
+ * is known to be of a closed tab: another device's pin of a tab this page has not been told of yet is not.
  */
 export const MAX_TAB_PINS = 100;
 
@@ -46,16 +47,20 @@ export function pinnedTabIds(keys: readonly string[], machineId: string, panes: 
 
 /**
  * The keys after the user pins or unpins `tabId`: a pin is one key per pane of the tab, an unpin takes the keys of
- * every pane it holds. Either way the keys of this PC that no pane of `panes` answers to any more leave too; another
- * PC's stay.
+ * every pane it holds. Either way the keys of this PC's panes that this page has seen (`seen`, by key) and that
+ * `panes` holds no more leave too. Every other key stays: another PC's, and one this page never saw a pane for.
  */
-export function toggleTabPin(keys: readonly string[], machineId: string, tabId: string, panes: readonly TabPane[]): string[] {
+export function toggleTabPin(keys: readonly string[], machineId: string, tabId: string, panes: readonly TabPane[], seen: ReadonlySet<string> = new Set()): string[] {
   const live = keysOf(machineId, panes);
-  const kept = keys.filter((key) => !key.startsWith(machinePrefix(machineId)) || live.has(key));
+  const kept = keys.filter((key) => !key.startsWith(machinePrefix(machineId)) || live.has(key) || !seen.has(key));
   const own = keysOf(machineId, panes.filter((pane) => pane.tab_id === tabId));
   const others = kept.filter((key) => !own.has(key));
-  const pinned = others.length < kept.length;
-  return pinned ? others : [...others, ...own].slice(-MAX_TAB_PINS);
+  if (others.length < kept.length) return others;
+  const next = [...others, ...own];
+  // past the limit, this PC's keys that no pane here answers to go first, oldest first: a closed tab's key this page
+  // never saw closing must not push a tab still pinned out of the list
+  const spare = new Set(next.filter((key) => key.startsWith(machinePrefix(machineId)) && !live.has(key)).slice(0, Math.max(0, next.length - MAX_TAB_PINS)));
+  return next.filter((key) => !spare.has(key)).slice(-MAX_TAB_PINS);
 }
 
 export function withoutTabPins(keys: readonly string[], machineId: string, panes: readonly TabPane[]): string[] {

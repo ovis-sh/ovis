@@ -161,7 +161,9 @@ async function checkTabPins(session: LiveBrowserSession, opened: Device[]): Prom
   const question = first.page.getByRole("alertdialog");
   await choose(first.page, "beta", "Close other tabs");
   await question.waitFor();
-  assert.match(await question.textContent() ?? "", /2/, "one question says how many tabs close");
+  const asked = await question.locator("p").first().textContent() ?? "";
+  assert.match(asked, /2/, "one question says how many tabs close");
+  assert.match(asked, /1/, "and how many of them hold an agent: herdr tells this one's status and names no agent for it");
   await shot(first.page, "desktop-question");
   await question.getByRole("button", { name: "Cancel", exact: true }).click();
   await question.waitFor({ state: "detached" });
@@ -174,15 +176,26 @@ async function checkTabPins(session: LiveBrowserSession, opened: Device[]): Prom
   await both(draws(id("delta", "gamma", "beta"), id("delta", "gamma")), "keeps both pinned tabs after Close other tabs");
   await waitUntil(async () => same(await openTabs(first.page), id("beta")), "the tab that stayed is open in place of the open tab that closed");
 
-  for (const label of ["zeta", "eta"]) await addTab(label);
-  await tabOf(first.page, "eta").waitFor();
+  // a tab that comes while a tab's menu is open is none of the tabs its bulk close was offered over
+  await addTab("zeta");
+  await tabOf(first.page, "zeta").waitFor();
+  const stillOpen = await tabMenu(first.page, "beta");
+  await addTab("eta");
+  await strip(first.page).locator(`[data-tab-id=${JSON.stringify(made["eta"]!.tabId)}]`).waitFor();
+  await stillOpen.getByRole("menuitem", { name: "Close tabs to the right", exact: true }).click();
+  await question.getByRole("button", { name: "Close tab", exact: true }).click();
+  await waitUntil(async () => same(await inHerdr(), ["beta", "delta", "gamma", "eta"]), "Close tabs to the right closed the one tab that was there when the menu opened");
+  assert.deepEqual(first.closes.slice(2), id("zeta"), "the tab that came while the menu was open was never asked to close");
+
   await first.page.keyboard.press("ControlOrMeta+Shift+k");
   const palette = first.page.getByRole("dialog", { name: "Command palette", exact: true });
   await palette.getByRole("searchbox", { name: "Search panes and actions", exact: true }).fill("Close tabs to the right");
   await palette.getByRole("option", { name: "Close tabs to the right", exact: true }).click();
-  await waitUntil(async () => same(await inHerdr(), ["beta", "delta", "gamma"]), "the command palette's Close tabs to the right closed the tabs drawn after the open tab");
-  assert.equal(await question.count(), 0, "tabs with no agent at work close without a question");
-  assert.deepEqual(sorted(first.closes.slice(2)), sorted(id("zeta", "eta")), "only the tabs to the right were asked to close");
+  await question.waitFor();
+  assert.equal(first.closes.length, 3, "the command palette's bulk close asks first too, though the tab holds a shell alone");
+  await question.getByRole("button", { name: "Close tab", exact: true }).click();
+  await waitUntil(async () => same(await inHerdr(), ["beta", "delta", "gamma"]), "the command palette's Close tabs to the right closed the tab drawn after the open tab");
+  assert.deepEqual(first.closes.slice(3), id("eta"), "only the tab to the right was asked to close");
   await both(draws(id("delta", "gamma", "beta"), id("delta", "gamma")), "keeps the pinned tabs after Close tabs to the right");
   const onlyPinnedLeft = await offered(first.page, "beta");
   assert.ok(!onlyPinnedLeft.includes("Close other tabs") && !onlyPinnedLeft.includes("Close tabs to the right"), "no bulk close is offered where only pinned tabs are left");
@@ -194,13 +207,18 @@ async function checkTabPins(session: LiveBrowserSession, opened: Device[]): Prom
   assert.equal(saved.status, 200, "the lock is saved in the shared preferences");
   await waitUntil(async () => !(await offered(first.page, "theta")).includes("Close tab"), "the first browser takes the lock: the locked agent's tab offers no Close");
   await choose(first.page, "beta", "Close other tabs");
+  await question.getByRole("button", { name: "Close tab", exact: true }).click();
   await waitUntil(async () => same(await inHerdr(), ["beta", "delta", "gamma", "theta"]), "herdr closed the one tab that was neither pinned nor holding a locked agent");
   assert.deepEqual(first.closes.slice(4), id("iota"), "the tab holding a locked agent was never asked to close");
 
   await choose(second.page, "gamma", "Unpin tab");
   await both(draws(id("delta", "beta", "gamma", "theta"), id("delta")), "draws the tab unpinned in the second browser back in herdr's order");
   await choose(second.page, "delta", "Close tab");
-  await waitUntil(async () => same(await inHerdr(), ["beta", "gamma", "theta"]), "a pinned tab closes by its own Close");
+  const pinnedQuestion = second.page.getByRole("alertdialog");
+  await pinnedQuestion.waitFor();
+  assert.equal((await inHerdr()).length, 4, "a pinned tab's own Close asks before it closes anything");
+  await pinnedQuestion.getByRole("button", { name: "Close tab", exact: true }).click();
+  await waitUntil(async () => same(await inHerdr(), ["beta", "gamma", "theta"]), "a pinned tab closes by its own Close, once its question is answered");
   await waitUntil(async () => (await sharedPins(origin)).length === 0, "the closed tab's pin leaves the shared preferences");
   await addTab("kappa");
   for (const device of devices) await tabOf(device.page, "kappa").waitFor();
@@ -245,7 +263,7 @@ async function checkTabPins(session: LiveBrowserSession, opened: Device[]): Prom
   assert.deepEqual(await sharedPins(origin), pinsBefore, "the move wrote nothing to the shared pins");
 
   for (const device of opened) assert.deepEqual(device.errors, [], "no page error");
-  console.log("PASS a tab pinned in one browser is drawn first and narrow in the other and on a phone with no reload, pins move only among themselves and go with a tab to another workspace, and Close other tabs and Close tabs to the right keep pinned tabs and a locked agent's tab, ask once for tabs at work and close through the tab route alone");
+  console.log("PASS a tab pinned in one browser is drawn first and narrow in the other and on a phone with no reload, pins move only among themselves and go with a tab to another workspace, a pinned tab's Close asks first, and Close other tabs and Close tabs to the right ask each time, keep pinned tabs, a locked agent's tab and a tab that came while their menu was open, and close through the tab route alone");
 }
 
 await withLiveBrowser({ tempPrefix: "ovis-tab-pins-", cleanupLabel: "Tab pins regression" }, async (session) => {

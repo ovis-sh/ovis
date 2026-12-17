@@ -72,13 +72,33 @@ describe("which tabs are pinned", () => {
     expect(toggleTabPin(keys, "local", "t1", unnamed)).toEqual([]);
   });
 
-  it("drops the keys of this PC's closed tabs at a toggle, and keeps another PC's", () => {
+  it("drops, at a toggle, the keys of this PC's tabs that this page saw and sees no more, and keeps another PC's", () => {
     const other = toggleTabPin([], "desk", "t9", [pane("t9", "term-9")]);
     const before = toggleTabPin(toggleTabPin(other, "local", "t1", panes), "local", "t3", panes);
-    const after = toggleTabPin(before, "local", "t2", [pane("t1", "term-1"), pane("t2", "term-2")]);
+    const seen = new Set([...panes.map((entry) => tabPinKey("local", entry)), tabPinKey("desk", pane("t9", "term-9"))]);
+    const after = toggleTabPin(before, "local", "t2", [pane("t1", "term-1"), pane("t2", "term-2")], seen);
     expect(pinned(after, "local", panes)).toEqual(["t1", "t2"]);
     expect(pinned(after, "desk", [pane("t9", "term-9")])).toEqual(["t9"]);
     expect(after).toHaveLength(3);
+  });
+
+  it("keeps, at a toggle, a pin another device made for a tab this page has not been told of yet", () => {
+    const theirs = tabPinKey("local", pane("t4", "term-4"));
+    const seen = new Set(panes.map((entry) => tabPinKey("local", entry)));
+    const after = toggleTabPin([theirs], "local", "t2", panes, seen);
+    expect(after).toContain(theirs);
+    expect(pinned(after, "local", [...panes, pane("t4", "term-4")])).toEqual(["t2", "t4"]);
+    expect(toggleTabPin(after, "local", "t2", panes, seen)).toEqual([theirs]);
+  });
+
+  it("past the limit, lets the keys no pane here answers to go before a tab that is still pinned", () => {
+    const long = pane("t1", "term-1");
+    const unseen = Array.from({ length: MAX_TAB_PINS }, (_, index) => tabPinKey("local", pane(`gone-${index}`, `gone-term-${index}`)));
+    const keys = toggleTabPin([tabPinKey("local", long), ...unseen], "local", "t2", panes);
+    expect(keys).toHaveLength(MAX_TAB_PINS);
+    expect(pinned(keys, "local", panes)).toEqual(["t1", "t2"]);
+    expect(keys).not.toContain(unseen[0]!);
+    expect(keys).toContain(unseen[MAX_TAB_PINS - 1]!);
   });
 
   it("keeps the newest pins when a toggle would pass the limit", () => {

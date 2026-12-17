@@ -4,6 +4,28 @@ import { pinnedFirst, pinnedTabIds } from "./tabPins.ts";
 export type TabCloseScope = "others" | "right";
 
 /**
+ * The tabs a bulk close was offered over, as they stood when its menu opened: each tab's id with the ids of the terminals
+ * it held. A tab close ends the tab's processes, so a bulk close closes none but these: a tab that came, moved into
+ * reach or changed its terminals since (herdr gives a new tab the id of a closed one) is not one the user chose.
+ */
+export type TabOffer = readonly (readonly string[])[];
+
+type OfferedPane = { tab_id: string; terminal_id?: string | undefined };
+
+const held = (panes: readonly OfferedPane[], tabId: string): string[] =>
+  [tabId, ...panes.filter((pane) => pane.tab_id === tabId).map((pane) => pane.terminal_id ?? "").sort((a, b) => a.localeCompare(b))];
+
+export function offeredTabs(panes: readonly OfferedPane[], tabs: readonly { tab_id: string }[]): TabOffer {
+  return tabs.map((tab) => held(panes, tab.tab_id));
+}
+
+/** The tabs of `tabs` that the offer named and that hold the terminals they held then, in the order of `tabs`. */
+export function stillOffered<T extends { tab_id: string }>(offer: TabOffer, panes: readonly OfferedPane[], tabs: readonly T[]): T[] {
+  const named = new Set(offer.map((entry) => JSON.stringify(entry)));
+  return tabs.filter((tab) => named.has(JSON.stringify(held(panes, tab.tab_id))));
+}
+
+/**
  * The tabs a bulk close takes from `tabId`, in the order the row draws them: every other tab, or the ones after it.
  * Never the tab itself, and never one `kept` holds back (a pinned tab, a tab holding a locked agent).
  */

@@ -16,9 +16,9 @@ import { autoTabLabel, customTabLabel, tabLabel } from "../lib/tabName.ts";
 import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { STRIP_AT_REST, stripPlaced, stripScrolled, stripSelected, type StripScroll } from "../lib/tabStripScroll.ts";
 import { TAB_MIN_WIDTH, tabsInRow } from "../lib/tabOverflow.ts";
-import { tabsToBulkClose, type TabCloseScope } from "../lib/tabBulkClose.ts";
+import { offeredTabs, stillOffered, tabsToBulkClose, type TabCloseScope, type TabOffer } from "../lib/tabBulkClose.ts";
 import { herdrTabBoundary } from "../lib/tabOrder.ts";
-import { pinnedFirst, pinnedTabIds, toggleTabPin, withoutTabPins } from "../lib/tabPins.ts";
+import { pinnedFirst, pinnedTabIds, tabPinKey, toggleTabPin, withoutTabPins } from "../lib/tabPins.ts";
 import { PANE_TABPANEL_ID, paneTabPanelLabel } from "../lib/paneRegion.ts";
 import { CRAMPED_QUERY, paneInput, SOLO_PANE_QUERY, tabRowHidden, withoutTabTwins } from "../lib/paneCanvas.ts";
 import { rosterPanes } from "../lib/dagPane.ts";
@@ -74,6 +74,10 @@ const HEADER_TABS_QUERY = "(min-width: 769px)";
 const EMPTY_WORKSPACE_TARGETS: ReadonlySet<string> = new Set();
 /** the open tab's own actions a phone's tab list offers under its tabs: the list is where a phone manages its tabs */
 const SHEET_TAB_ACTIONS: ReadonlySet<string> = new Set(["move-left", "move-right", "pin-tab", "unpin-tab", "close-others", "close-right"]);
+
+/** the tabs each bulk close of a tab was offered over, as they stood when its menu opened (lib/tabBulkClose.ts) */
+type TabOffers = Readonly<Record<TabCloseScope, TabOffer>>;
+interface TabMenu { anchor: HTMLElement; tab: HerdrTab; point?: { x: number; y: number } | undefined; previousFocus: HTMLElement | null; touch: boolean; workspaces?: true; typing?: true; offers: TabOffers }
 
 const said = (reason: unknown): string => reason instanceof ApiError ? reason.detail : reason instanceof Error ? reason.message : String(reason);
 
@@ -137,7 +141,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const cramped = useMediaQuery(CRAMPED_QUERY);
   const strip = useRef<HTMLDivElement>(null);
   const stripId = useId();
-  const [picker, setPicker] = useState<{ anchor: HTMLElement; tab: HerdrTab; point?: { x: number; y: number } | undefined; previousFocus: HTMLElement | null; touch: boolean; workspaces?: true; typing?: true } | null>(null);
+  const [picker, setPicker] = useState<TabMenu | null>(null);
   // whether the press on the row came while a pane's field held the typing (a phone's keyboard up): read before the press moves the focus
   const typingAtPress = useRef(false);
   // the sample is the press's own: taken once by the menu that press opens, and never by a keyboard's activation
@@ -149,8 +153,10 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const [editing, setEditing] = useState<{ tabId: string; value: string } | null>(null);
   const [sent, setSent] = useState<{ tabId: string; label: string } | null>(null);
   const [confirm, setConfirm] = useState<{ tab: HerdrTab; title: string; body: string } | null>(null);
-  // one question for a bulk close: `asked` is the tabs it named, so a yes closes those tabs and no others
-  const [bulk, setBulk] = useState<{ tabId: string; scope: TabCloseScope; asked: string; title: string; body: string; label: string } | null>(null);
+  // one question for a bulk close: `offer` is the tabs its menu was opened over, so a yes closes none but those
+  const [bulk, setBulk] = useState<{ tabId: string; scope: TabCloseScope; offer: TabOffer } | null>(null);
+  // the phone's tab list is the open tab's menu too: its offers, from when the list opened for that tab
+  const [listOffers, setListOffers] = useState<{ tabId: string; offers: TabOffers } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [room, setRoom] = useState<{ width: number; add: number; open: number; gap: number } | null>(null);
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
@@ -211,6 +217,9 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const ordered = snapshot.tabs.filter((tab) => tab.workspace_id === workspace.workspace_id);
   // the row draws pinned tabs first (lib/tabPins.ts); a tab's place in a name, and a move told to herdr, go by `ordered`
   const pinnedIds = pinnedTabIds(settings.pinnedTabs, machineId, snapshot.panes);
+  // the panes this strip has had in its roster, by pin key: only such a pane, gone since, tells that its pin is a closed tab's
+  const seenPanes = useRef(new Set<string>());
+  useEffect(() => { for (const pane of snapshot.panes) seenPanes.current.add(tabPinKey(machineId, pane)); }, [machineId, snapshot.panes]);
   const tabs = pinnedFirst(ordered, pinnedIds);
   const pinnedCount = ordered.filter((tab) => pinnedIds.has(tab.tab_id)).length;
   const openCompact = pinnedIds.has(selectedPane.tab_id) && editing?.tabId !== selectedPane.tab_id;
@@ -412,7 +421,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     if (pressed.owner !== previousOwner.current || !anchor.isConnected || !currentTabs.current.some((entry) => entry.tab_id === pressed.tabId)) { longPress.current = null; return; }
     pressed.fired = true;
     pressed.until = Infinity;
-    setPicker({ anchor, tab, previousFocus: anchor, touch: active, ...takeTyping(true) });
+    openMenu({ anchor, tab, previousFocus: anchor, touch: active, ...takeTyping(true) });
   };
   const liftLongPress = (): void => {
     const pressed = longPress.current;
@@ -466,7 +475,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     const tab = tabs.find((candidate) => candidate.tab_id === selectedPane.tab_id);
     if (tab && shown && !tabsHidden && closable) {
       if (closeRequest.scope === undefined) requestClose(tab);
-      else requestBulkClose(tab, closeRequest.scope);
+      // the palette lists no tabs: the question that follows says how many its bulk close takes
+      else requestBulkClose(tab, closeRequest.scope, offersOf(tab)[closeRequest.scope]);
     }
     onCloseHandled?.();
   }, [closeRequest]);
@@ -609,58 +619,78 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   // also one the strip draws at work while herdr still reads it at rest: the tab's own mark says it is
   const atWork = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting";
   const tabAtWork = (tab: HerdrTab): boolean => rosterPanes(ownPanes(tab), selectedPane.pane_id).some((pane) => atWork(paneStatus(pane)) || atWork(knownStatus(sidebarStatus(machineId, pane))));
-  // what a tab's own Close asks, and a bulk close too where that one tab is all it closes
-  const closeQuestion = (tab: HerdrTab): { title: string; body: string } => {
-    const own = ownPanes(tab);
-    const what = own.length === 1 && own[0] ? displayPaneTitle(own[0]) : t("{n} panes", { n: own.length });
-    return {
-      title: t("Close tab {name}?", { name: nameOf(tab, rosterPanes(own, selectedPane.pane_id)) }),
-      body: tabs.length > 1
-        ? t("Closes {name}. An agent in it is still at work, and stops with the tab.", { name: what })
-        : t("Closes {name}. It is the last tab of {workspace}: the workspace closes with it, and the agents and shells in it stop.", { name: what, workspace: workspace.label }),
-    };
-  };
+  // what closes with a tab, as a question names it: its one pane, or how many it has
+  const whatCloses = (own: readonly HerdrPane[]): string => own.length === 1 && own[0] ? displayPaneTitle(own[0]) : t("{n} panes", { n: own.length });
   const requestClose = (tab: HerdrTab): void => {
     if (tabLocked(tab)) return;
     setError(null);
-    if (tabs.length > 1 && !tabAtWork(tab)) {
+    // a pinned tab closes on no stray press (a middle click, a key, a Close beside it): its own Close asks first, whatever it holds
+    if (tabs.length > 1 && !tabAtWork(tab) && !pinnedIds.has(tab.tab_id)) {
       close(tab);
       return;
     }
-    setConfirm({ tab, ...closeQuestion(tab) });
+    const own = ownPanes(tab);
+    const name = whatCloses(own);
+    setConfirm({
+      tab,
+      title: t("Close tab {name}?", { name: nameOf(tab, rosterPanes(own, selectedPane.pane_id)) }),
+      body: tabs.length === 1
+        ? t("Closes {name}. It is the last tab of {workspace}: the workspace closes with it, and the agents and shells in it stop.", { name, workspace: workspace.label })
+        : tabAtWork(tab)
+          ? t("Closes {name}. An agent in it is still at work, and stops with the tab.", { name })
+          : t("Closes {name}, a pinned tab.", { name }),
+    });
   };
   // never a pinned tab or one holding a locked agent, and never for a watching device (lib/tabBulkClose.ts)
   const bulkTargets = (tab: HerdrTab, scope: TabCloseScope): HerdrTab[] => closable ? tabsToBulkClose(snapshot, machineId, tab.tab_id, scope, settings.pinnedTabs, paneLocked) : [];
-  // each tab with the terminals it holds: a tab that left and another that took its id are not the same tabs
-  const named = (targets: readonly HerdrTab[]): string => JSON.stringify(targets.map((target) => [target.tab_id, ...snapshot.panes.filter((pane) => pane.tab_id === target.tab_id).map((pane) => pane.terminal_id)]));
+  const offersOf = (tab: HerdrTab): TabOffers => ({ others: offeredTabs(snapshot.panes, bulkTargets(tab, "others")), right: offeredTabs(snapshot.panes, bulkTargets(tab, "right")) });
+  // a tab's menu opens with the tabs each of its bulk closes would take as they stand at that moment
+  const openMenu = (menu: Omit<TabMenu, "offers">): void => setPicker({ ...menu, offers: offersOf(menu.tab) });
+  // what a bulk close closes now: the tabs it was offered over that it may still take. One that came, moved into its
+  // reach or changed its terminals since the menu opened is not among them, and neither is one pinned or locked since
+  const offered = (tab: HerdrTab, scope: TabCloseScope, offer: TabOffer): HerdrTab[] => stillOffered(offer, snapshot.panes, bulkTargets(tab, scope));
   const bulkStays = bulk ? tabs.find((tab) => tab.tab_id === bulk.tabId) : undefined;
-  const bulkClosing = bulk && bulkStays ? bulkTargets(bulkStays, bulk.scope) : [];
-  // the tabs that would close are not the ones the question named any more (one went, was pinned or locked from
-  // elsewhere, or a new one came): nothing closes on an answer to another question
-  if (bulk && named(bulkClosing) !== bulk.asked) setBulk(null);
-  const requestBulkClose = (tab: HerdrTab, scope: TabCloseScope): void => {
-    const targets = bulkTargets(tab, scope);
-    const [only] = targets;
-    if (only === undefined) return;
+  const bulkClosing = bulk && bulkStays ? offered(bulkStays, bulk.scope, bulk.offer) : [];
+  // no tab it was asked about is left to close: the question goes, and nothing closes
+  if (bulk && bulkClosing.length === 0) setBulk(null);
+  // A bulk close always asks. A tab close ends what runs in the tab, and the roster does not tell a shell at its prompt
+  // from one running a command, or from an agent that has only just started: no bulk close is known to end nothing
+  const requestBulkClose = (tab: HerdrTab, scope: TabCloseScope, offer: TabOffer): void => {
+    if (offered(tab, scope, offer).length === 0) return;
     setError(null);
-    const stopping = targets.filter(tabAtWork).length;
-    if (stopping === 0) { for (const target of targets) close(target, tab); return; }
+    setBulk({ tabId: tab.tab_id, scope, offer });
+  };
+  // a tab holds an agent where a pane names one, whatever its status, or tells a status that only an agent tells: herdr
+  // reads a shell as idle or unknown, and may tell an agent's status before it names the agent
+  const holdsAgent = (tab: HerdrTab): boolean => ownPanes(tab).some((pane) =>
+    !!pane.agent || [paneStatus(pane), knownStatus(sidebarStatus(machineId, pane))].some((status) => status !== "idle" && status !== "unknown"));
+  // the question as it stands now, while it is open: how many tabs a yes closes, and how many of them hold an agent, at work or not
+  const bulkQuestion = (targets: readonly HerdrTab[]): { title: string; body: string; confirmLabel: string } => {
+    const agents = targets.filter(holdsAgent).length;
+    const [only] = targets;
+    if (targets.length === 1 && only) {
+      const own = ownPanes(only);
+      const name = whatCloses(own);
+      return {
+        title: t("Close tab {name}?", { name: nameOf(only, rosterPanes(own, selectedPane.pane_id)) }),
+        body: agents === 1
+          ? t("Closes {name}. Its agent and every command still running in it end with the tab.", { name })
+          : t("Closes {name}. Every command still running in it ends with the tab.", { name }),
+        confirmLabel: t("Close tab"),
+      };
+    }
     const n = targets.length;
-    setBulk({
-      tabId: tab.tab_id, scope, asked: named(targets),
-      // one tab is asked about as its own Close asks, and is this bulk close's still: it closes only while it is what the bulk close would close
-      ...(n === 1 ? { ...closeQuestion(only), label: t("Close tab") } : {
-        title: t("Close {n} tabs?", { n }),
-        body: stopping === 1
-          ? t("Closes {n} tabs. An agent in one of them is still at work, and stops with its tab.", { n })
-          : t("Closes {n} tabs. Agents in {m} of them are still at work, and stop with their tabs.", { n, m: stopping }),
-        label: t("Close {n} tabs", { n }),
-      }),
-    });
+    return {
+      title: t("Close {n} tabs?", { n }),
+      body: agents > 0
+        ? t("Closes {n} tabs, {m} with an agent. Every agent and every command still running in them ends.", { n, m: agents })
+        : t("Closes {n} tabs. Every command still running in them ends.", { n }),
+      confirmLabel: t("Close {n} tabs", { n }),
+    };
   };
   const togglePin = (tab: HerdrTab): void => {
     setError(null);
-    updateSettings(({ pinnedTabs }) => ({ pinnedTabs: toggleTabPin(pinnedTabs, machineId, tab.tab_id, snapshot.panes) }));
+    updateSettings(({ pinnedTabs }) => ({ pinnedTabs: toggleTabPin(pinnedTabs, machineId, tab.tab_id, snapshot.panes, seenPanes.current) }));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -678,7 +708,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
       event.preventDefault();
       const anchor = buttons[index]!;
       const tab = tabs.find((candidate) => candidate.tab_id === anchor.dataset["tabId"]);
-      if (tab && !event.repeat) setPicker({ anchor, tab, previousFocus: anchor, touch: false });
+      if (tab && !event.repeat) openMenu({ anchor, tab, previousFocus: anchor, touch: false });
       return;
     }
     if (event.key === "F2" && !renameOffered) return;
@@ -724,17 +754,18 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
       : event.clientX !== 0 || event.clientY !== 0 || pointerType === "touch" || pointerType === "pen";
     const typing = takeTyping(fromPointer);
     const tabButton = event.currentTarget.parentElement?.querySelector<HTMLElement>('[role="tab"]') ?? null;
-    setPicker(touch && picker?.tab.tab_id === tab.tab_id ? null : { anchor: event.currentTarget, tab,
+    if (touch && picker?.tab.tab_id === tab.tab_id) { setPicker(null); return; }
+    openMenu({ anchor: event.currentTarget, tab,
       point: !touch && (event.clientX !== 0 || event.clientY !== 0) ? { x: event.clientX, y: event.clientY } : undefined,
       previousFocus: touch ? tabButton : document.activeElement instanceof HTMLElement ? document.activeElement : null, touch,
       ...typing });
   };
 
   // A one-pane-at-a-time canvas omits split and zoom, but must keep unzoom to free the other panes.
-  const pickerItems = (tab: HerdrTab, touch: boolean, typing: boolean): RowMenuItem[] => {
+  const pickerItems = (tab: HerdrTab, touch: boolean, typing: boolean, offers: TabOffers): RowMenuItem[] => {
     const own = soloPanes ? panesOf(tab) : [];
     const layout = snapshot.layouts?.find((entry) => entry.tab_id === tab.tab_id);
-    const tabItems = tabActions(tab);
+    const tabItems = tabActions(tab, offers);
     const paneList = own.length < 2 ? [] : own.map((pane): RowMenuItem => ({
       id: `pane:${pane.pane_id}`, label: displayPaneTitle(pane), icon: Terminal,
       glyph: pane.agent ? <AgentMark agent={pane.agent} size={16} /> : undefined,
@@ -758,7 +789,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const workspaceItems = (tab: HerdrTab): RowMenuItem[] => destinations(tab).map((entry) => ({
     id: `workspace:${entry.workspace_id}`, label: entry.label, icon: Folder, run: () => moveToWorkspace(tab, entry.workspace_id),
   }));
-  const tabActions = (tab: HerdrTab): RowMenuItem[] => {
+  const tabActions = (tab: HerdrTab, offers: TabOffers): RowMenuItem[] => {
     const name = nameOf(tab);
     const about = (label: string): string => `${label} · ${name}`;
     const at = tabs.findIndex((entry) => entry.tab_id === tab.tab_id);
@@ -778,8 +809,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
         ? { id: "unpin-tab", label: t("Unpin tab"), title: about(t("Unpin tab")), icon: PinOff, disabled: !closable, run: () => togglePin(tab) }
         : { id: "pin-tab", label: t("Pin tab"), title: about(t("Pin tab")), icon: Pin, disabled: !closable, run: () => togglePin(tab) },
       ...(tabLocked(tab) || !closable ? [] : [{ id: "close-tab", label: t("Close tab"), title: t("Close {tab}", { tab: name }), icon: X, danger: true, run: () => requestClose(tab) }]),
-      ...(bulkTargets(tab, "others").length === 0 ? [] : [{ id: "close-others", label: t("Close other tabs"), title: about(t("Close other tabs")), icon: CopyX, danger: true, run: () => requestBulkClose(tab, "others") }]),
-      ...(bulkTargets(tab, "right").length === 0 ? [] : [{ id: "close-right", label: t("Close tabs to the right"), title: about(t("Close tabs to the right")), icon: ArrowRightToLine, danger: true, run: () => requestBulkClose(tab, "right") }]),
+      ...(offered(tab, "others", offers.others).length === 0 ? [] : [{ id: "close-others", label: t("Close other tabs"), title: about(t("Close other tabs")), icon: CopyX, danger: true, run: () => requestBulkClose(tab, "others", offers.others) }]),
+      ...(offered(tab, "right", offers.right).length === 0 ? [] : [{ id: "close-right", label: t("Close tabs to the right"), title: about(t("Close tabs to the right")), icon: ArrowRightToLine, danger: true, run: () => requestBulkClose(tab, "right", offers.right) }]),
     ];
   };
 
@@ -961,7 +992,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                     if (active && soloPanes && own.length > 1) {
                       const anchor = event.currentTarget;
                       const typing = takeTyping(event.detail !== 0);
-                      setPicker(picker?.tab.tab_id === tab.tab_id ? null : { anchor, tab, previousFocus: anchor, touch: true, ...typing });
+                      if (picker?.tab.tab_id === tab.tab_id) setPicker(null);
+                      else openMenu({ anchor, tab, previousFocus: anchor, touch: true, ...typing });
                       return;
                     }
                     const pane = paneFor(tab);
@@ -1058,6 +1090,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
       </div>
   );
   const openTab = tabs.find((tab) => tab.tab_id === selectedPane.tab_id);
+  const listTab = sheet !== null && onSheetClose !== undefined && closable ? openTab : undefined;
+  if (listOffers?.tabId !== listTab?.tab_id) setListOffers(listTab ? { tabId: listTab.tab_id, offers: offersOf(listTab) } : null);
   // a menu left open draws the tab as it is now: a rename from elsewhere is not sent back over
   const pickedTab = picker ? tabs.find((tab) => tab.tab_id === picker.tab.tab_id) ?? picker.tab : null;
   const tabItem = (tab: HerdrTab): RowMenuItem => {
@@ -1078,9 +1112,10 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const sheetItems = (): RowMenuItem[] => [
     ...tabs.map((tab): RowMenuItem => ({
       ...tabItem(tab),
-      ...(tabLocked(tab) || !closable ? {} : { aside: { label: t("Close {tab}", { tab: nameOf(tab) }), icon: X, run: () => requestClose(tab) } }),
+      // no Close beside a pinned tab, as its tab in the header's row draws none: its own Close is in its menu
+      ...(tabLocked(tab) || pinnedIds.has(tab.tab_id) || !closable ? {} : { aside: { label: t("Close {tab}", { tab: nameOf(tab) }), icon: X, run: () => requestClose(tab) } }),
     })),
-    ...(openTab && closable ? tabActions(openTab).filter((item) => SHEET_TAB_ACTIONS.has(item.id)) : [])
+    ...(listTab && listOffers?.tabId === listTab.tab_id ? tabActions(listTab, listOffers.offers).filter((item) => SHEET_TAB_ACTIONS.has(item.id)) : [])
       .map((item, index) => index === 0 ? { ...item, divider: true } : item),
     { id: "new-terminal", label: t("New terminal"), icon: Plus, divider: true, disabled: !closable, run: newTerminal },
     { id: "new-agent-tab", label: t("New tab with agent…"), icon: Bot, disabled: !closable, run: onNewTab },
@@ -1116,11 +1151,11 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
       {picker && pickedTab && <RowMenu key={picker.workspaces ? "workspaces" : "tab"} anchor={picker.anchor} point={picker.point} restoreFocusTo={picker.previousFocus}
         title={picker.workspaces ? t("Move {tab} to", { tab: nameOf(pickedTab) }) : nameOf(pickedTab)}
         header={<span className={TAB_MENU_TARGET_CLS}>{picker.workspaces ? t("Move {tab} to", { tab: nameOf(pickedTab) }) : nameOf(pickedTab)}</span>}
-        items={picker.workspaces ? workspaceItems(pickedTab) : pickerItems(pickedTab, picker.touch, picker.typing === true)} align="start" onClose={() => setPicker(null)} />}
+        items={picker.workspaces ? workspaceItems(pickedTab) : pickerItems(pickedTab, picker.touch, picker.typing === true, picker.offers)} align="start" onClose={() => setPicker(null)} />}
       {moreAnchor && leftOut.length > 0 && <RowMenu anchor={moreAnchor} restoreFocusTo={moreAnchor} title={t("More tabs")} items={leftOut.map(tabItem)} align="start" onClose={() => setMoreAnchor(null)} />}
       {sheet && onSheetClose && <RowMenu anchor={sheet} title={t("Tabs of {workspace}", { workspace: workspace.label })} items={sheetItems()} onClose={onSheetClose} />}
       {confirm && <ConfirmDialog title={confirm.title} body={confirm.body} confirmLabel={t("Close tab")} onConfirm={() => { const target = confirm.tab; setConfirm(null); close(target); }} onClose={() => setConfirm(null)} />}
-      {bulk && bulkStays && named(bulkClosing) === bulk.asked && <ConfirmDialog title={bulk.title} body={bulk.body} confirmLabel={bulk.label} onConfirm={() => { setBulk(null); for (const target of bulkClosing) close(target, bulkStays); }} onClose={() => setBulk(null)} />}
+      {bulk && bulkStays && bulkClosing.length > 0 && <ConfirmDialog {...bulkQuestion(bulkClosing)} onConfirm={() => { setBulk(null); for (const target of bulkClosing) close(target, bulkStays); }} onClose={() => setBulk(null)} />}
     </>
   );
 }
