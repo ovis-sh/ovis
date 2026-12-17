@@ -149,16 +149,23 @@ function setName(bundled: string, version: number[] | null): string {
 }
 
 /**
- * Reinstall herdr-core (the start failure's action, startFailure.ts): the files the bundled hc's set lost (its hc, a
- * ConPTY file) are copied back from the bundle, and its hc made runnable again where it holds the bundled bytes. No file
- * the set still has is replaced, as a core may run from it; a set not there yet is installCore's to place.
+ * Reinstall herdr-core (the start failure's action, startFailure.ts): the bundled hc's set gets the bundled hc back,
+ * checked byte for byte after, and runnable, and the ConPTY files it lost. The set is named after the bundled hc's bytes,
+ * so an hc there with other bytes is damaged: the bundled one is written aside and renamed over it, which a core still
+ * running the damaged file keeps (POSIX) or refuses (Windows, a file in use), and the refusal is the user's to see.
+ * ConPTY files the set still has stay, as a core may have them loaded. A set not there yet is installCore's to place.
  */
 export async function repairCore(bundled: string, dir: string, env: Env): Promise<void> {
   const set = join(dir, setName(bundled, await hcVersion(bundled, env)));
   if (!existsSync(set)) return;
   const exe = join(set, basename(bundled));
-  if (!existsSync(exe)) copyFileSync(bundled, exe);
-  if (sameBytes(bundled, exe)) chmodSync(exe, 0o755);
+  if (!existsSync(exe) || !sameBytes(bundled, exe)) {
+    const aside = `${exe}.${process.pid}.new`;
+    copyFileSync(bundled, aside);
+    try { renameSync(aside, exe); } finally { rmSync(aside, { force: true }); }
+  }
+  chmodSync(exe, 0o755);
+  if (!sameBytes(bundled, exe)) throw new Error(`${exe} still differs from this app's herdr-core`);
   const conpty = join(dirname(bundled), "conpty");
   if (existsSync(conpty)) cpSync(conpty, join(set, "conpty"), { recursive: true, force: false });
 }

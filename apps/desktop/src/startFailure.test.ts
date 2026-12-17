@@ -51,8 +51,8 @@ const REAL = {
   odd: "something nobody wrote down",
 };
 
-const cause = (stage: Parameters<typeof classifyStart>[0], text: string) => {
-  const { cause, action } = classifyStart(stage, text);
+const cause = (stage: Parameters<typeof classifyStart>[0], text: string, platform: NodeJS.Platform = "linux") => {
+  const { cause, action } = classifyStart(stage, text, platform);
   return `${cause}/${action}`;
 };
 const python: PortHolder = { pid: 77, name: "python3", path: "/usr/bin/python3.12" };
@@ -81,9 +81,9 @@ describe("classifyStart: a start failure as one coded cause and its one action",
       hcNotAnswering: cause("server", REAL.hcNotAnswering),
       hcExit: cause("core", REAL.hcExit),
       hcStartedNoAnswer: cause("server", REAL.hcStartedNoAnswer),
-      hcWindowsDiskFull: cause("core", REAL.hcWindowsDiskFull),
-      hcWindowsDiskFullLocalized: cause("core", REAL.hcWindowsDiskFullLocalized),
-      hcWindowsDenied: cause("core", REAL.hcWindowsDenied),
+      hcWindowsDiskFull: cause("core", REAL.hcWindowsDiskFull, "win32"),
+      hcWindowsDiskFullLocalized: cause("core", REAL.hcWindowsDiskFullLocalized, "win32"),
+      hcWindowsDenied: cause("core", REAL.hcWindowsDenied, "win32"),
       bundleMissing: cause("bundle", REAL.bundleMissing),
       serverBinaryGone: cause("server", REAL.serverBinaryGone),
       serverCrashed: cause("server", REAL.serverCrashed),
