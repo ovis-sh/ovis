@@ -83,6 +83,9 @@ export interface BrowserPanelState {
   reload: () => void;
 }
 
+/** Whether `tabId` holds the panel beside a pane of its own, as an agent placed it (packages/protocol/browser-panel.ts). */
+const besidePane = (panel: BrowserPanel, tabId: string): boolean => panel.owners.some((owner) => owner.tab_id === tabId && owner.placement === "pane");
+
 /** What the server said of where another PC's page is framed, for the page and the try it was asked for. */
 type Answer = { page: string; tries: number } & ({ frame: string } | { failure: PanelFailure });
 
@@ -218,8 +221,10 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
       return;
     }
     // Each page the tab in front holds stands in its pane's own panel where the layout places pages, whatever the
-    // window's own place shows
-    const unplaced = placed || !docked || frontTab === null ? [] : panels.forTab(machineId, frontTab).filter((kept) => act.current.place?.(kept, frontTab) !== true);
+    // window's own place shows. One an agent placed beside a pane waits for that pane, which this window's roster may
+    // show only after the list, rather than taking the window's place meanwhile
+    const unplaced = placed || !docked || frontTab === null ? [] : panels.forTab(machineId, frontTab)
+      .filter((kept) => act.current.place?.(kept, frontTab) !== true && !besidePane(kept, frontTab));
     if (page === null) {
       if (placed || !docked || hidden || frontTab === null) return;
       // The one opened last of those placed nowhere is shown in the window's free place, whatever Web links is set to
@@ -246,6 +251,12 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
       if (servedBy !== LOCAL_MACHINE && shownPage.current === page) setAnswer({ page, tries, failure: panelFailure(error) });
     });
   }, [panels, layout, page, address, servedBy, docked, hidden, drawn, watching, machineId, frontTab, openedFrom, tries, version, placed, asked]);
+
+  // a page placed beside a pane the roster did not show yet is placed once it does
+  useEffect(() => {
+    if (placed || !docked || frontTab === null) return;
+    for (const kept of panels.forTab(machineId, frontTab)) if (besidePane(kept, frontTab)) act.current.place?.(kept, frontTab);
+  }, [panels, version, machines, placed, docked, machineId, frontTab]);
 
   const reachable = machines.find((machine) => machine.id === servedBy)?.state === "connected";
   // asked again when its PC or this window's own connection comes back: what failed while either was away is tried anew

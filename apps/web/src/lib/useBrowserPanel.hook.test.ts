@@ -156,6 +156,24 @@ it("places each page its tab holds where the layout puts pages, while the window
   expect(placed).toContain("bp_agent");
 });
 
+it("waits for the pane an agent placed a page beside, rather than showing it in the window's own place, and places it once the roster shows that pane", async () => {
+  const backend = server([{ ...own("bp_split", "t1", "https://example.com/"), owners: [{ tab_id: "t1", pane_id: "t1:p9", placement: "pane" }] }]);
+  const placed: string[] = [];
+  let roster = ["t1:p1"];
+  const mounted = await mount(backend, { machines: pcs(roster), place: (panel) => {
+    const pane = panel.owners[0]!.pane_id;
+    if (!roster.includes(pane)) return false;
+    placed.push(pane);
+    return true;
+  } });
+  expect(mounted.opened).toEqual([]);
+  expect(placed).toEqual([]);
+  roster = ["t1:p1", "t1:p9"];
+  await mounted.set({ machines: pcs(roster) });
+  expect(placed).toContain("t1:p9");
+  expect(mounted.opened).toEqual([]);
+});
+
 it("draws a page of this PC first and tells the server once it has loaded; another PC's page is asked for at once", async () => {
   const backend = server();
   const mounted = await mount(backend, { page: "http://127.0.0.1:5173/app", drawn: false });
