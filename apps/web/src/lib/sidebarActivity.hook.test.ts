@@ -4,7 +4,8 @@ import { openPage, type Page } from "./page.fixture.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { AgentStatus, HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import machinesFixture from "../../site/demo/fixtures/machines.json";
-import { type PanePresence, useSidebarActivityState, type SidebarActivity } from "./sidebarActivity.tsx";
+import { type PanePresence, useSidebarActivityState, type SidebarActivity, WORKING_HOLD_MS } from "./sidebarActivity.tsx";
+import { groupAgentRows } from "../../../../packages/protocol/attention.ts";
 import { loadSeen, receiveSeen, saveSeen, seenKey, SEEN_LIMIT } from "./seenFinishes.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
 import { conversationFinishEvidence } from "./panePresentation.ts";
@@ -1019,6 +1020,77 @@ describe("sidebar finish acknowledgement through React effects", () => {
     // Acknowledging a finish updates seen and produces a new SidebarActivity reference.
     await client.update(epochMoved, "a");
     expect(client.activity).not.toBe(afterEpoch);
+    expect(client.status("a")).toBe("idle");
+  });
+
+  /** pane a at `status`, herdr's state-change counter at `seq`, beside pane b working since 4 */
+  function at(status: AgentStatus, seq: number, extra: Partial<HerdrPane> = {}): Machine[] {
+    const machines = roster({ a: 0, b: 0 }, { a: status, b: "working" });
+    const snapshot = machines[0]!.snapshot!;
+    Object.assign(snapshot.panes[0]!, extra);
+    snapshot.agents[0]!.state_change_seq = seq;
+    snapshot.agents[1]!.state_change_seq = 4;
+    return machines;
+  }
+  /** the Agents list's order by state, most recent change first, as the hook's status and counters draw it */
+  function listed(client: Awaited<ReturnType<typeof open>>): string[] {
+    const rows = ["a", "b"].map((id) => ({ machine: { id: "local" }, entry: { pane: { pane_id: id } } }));
+    return groupAgentRows(rows, { sort: "recent", name: () => "", status: (row) => client.status(row.entry.pane.pane_id), seqs: (id) => client.activity!.seqs(id) })
+      .flatMap((group) => group.rows.map((row) => row.entry.pane.pane_id));
+  }
+
+  it("draws a pause between steps as Working until the hold ends, the row kept in its place", async () => {
+    jest.useFakeTimers();
+    const client = await open(at("working", 3));
+    expect(listed(client)).toEqual(["b", "a"]);
+    await client.update(at("idle", 5));
+    expect(client.status("a")).toBe("working");
+    expect(client.activity?.seqs("local").get("a")).toBe(3);
+    expect(listed(client)).toEqual(["b", "a"]);
+
+    await act(async () => { jest.advanceTimersByTime(WORKING_HOLD_MS - 1); });
+    expect(client.status("a")).toBe("working");
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(client.status("a")).toBe("idle");
+    expect(client.activity?.seqs("local").get("a")).toBe(5);
+  });
+
+  it("keeps a row back at work within the hold in its place, and holds again from its next pause", async () => {
+    jest.useFakeTimers();
+    const client = await open(at("working", 3));
+    await client.update(at("idle", 5));
+    await act(async () => { jest.advanceTimersByTime(WORKING_HOLD_MS - 1); });
+    await client.update(at("working", 6));
+    expect(client.status("a")).toBe("working");
+    expect(listed(client)).toEqual(["b", "a"]);
+
+    // the first pause's deadline passes with the row at work: nothing changes
+    await act(async () => { jest.advanceTimersByTime(WORKING_HOLD_MS); });
+    expect(client.status("a")).toBe("working");
+    expect(listed(client)).toEqual(["b", "a"]);
+
+    await client.update(at("idle", 7));
+    await act(async () => { jest.advanceTimersByTime(WORKING_HOLD_MS - 1); });
+    expect(client.status("a")).toBe("working");
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(client.status("a")).toBe("idle");
+    expect(client.activity?.seqs("local").get("a")).toBe(7);
+  });
+
+  for (const [word, extra, shown] of [["done", { finish_id: 1 }, "done"], ["blocked", {}, "blocked"], ["idle", { turn_failed: true }, "failed"]] as const) {
+    it(`shows ${shown} at once when work ends there`, async () => {
+      jest.useFakeTimers();
+      const client = await open(at("working", 3));
+      await client.update(at(word, 5, extra));
+      expect(client.status("a")).toBe(shown);
+      expect(client.activity?.seqs("local").get("a")).toBe(5);
+    });
+  }
+
+  it("shows a finish read as it lands as Idle at once", async () => {
+    jest.useFakeTimers();
+    const client = await open(at("working", 3));
+    await client.update(at("done", 5, { finish_id: 1 }), "a");
     expect(client.status("a")).toBe("idle");
   });
 });

@@ -22,6 +22,41 @@ export function SidebarActivityProvider({ value, children }: { value: SidebarAct
 }
 export const useSidebarActivity = (): SidebarActivity => useContext(SidebarActivityContext);
 
+/**
+ * How long a row whose agent went from working straight to idle still draws Working, in its place: agents
+ * pause between steps, and the list should not flip and reorder on each pause. Done, blocked and failed
+ * show at once.
+ */
+export const WORKING_HOLD_MS = 15_000;
+
+/** a pane's run of work as the list draws it: the status seen last, the counter it sorts by, and the end of its pause's hold */
+interface WorkRun { raw: AgentStatus | undefined; seq: number | undefined; until?: number; resumedAt?: number | undefined }
+interface WorkHold {
+  /** per PC, the panes at rest that still draw Working */
+  held: ReadonlyMap<string, ReadonlySet<string>>;
+  /** per PC, herdr's counters with a held or resumed run's counter kept where its work began */
+  seqs: ReadonlyMap<string, ReadonlyMap<string, number>>;
+  /** when the earliest hold ends */
+  end: number;
+}
+
+function nextRun(run: WorkRun | undefined, raw: AgentStatus | undefined, seq: number | undefined, now: number): WorkRun {
+  const holding = run?.until !== undefined && run.until > now;
+  if (raw === "working") {
+    // back at work within the hold, or still at the counter it came back at: the run goes on where it stood
+    if (holding) return { raw, seq: run.seq, resumedAt: seq };
+    if (run?.raw === "working" && run.resumedAt !== undefined && run.resumedAt === seq) return run;
+    return { raw, seq };
+  }
+  if (raw === "idle" && run?.raw === "working") return { raw, seq: run.seq, until: now + WORKING_HOLD_MS };
+  if (raw === "idle" && holding) return run;
+  return { raw, seq };
+}
+
+function sameSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  return left.size === right.size && [...right].every((value) => left.has(value));
+}
+
 interface MachineSeen { epoch: string; record: SeenRecord }
 interface SharedFinish extends SeenFinish {
   presented: SeenPresentation;
@@ -89,6 +124,56 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
     prevSeqsByMachine.current = next;
     return next;
   }, [machines]);
+  const runs = useRef(new Map<string, ReadonlyMap<string, WorkRun>>());
+  const prevHold = useRef<WorkHold>({ held: new Map(), seqs: new Map(), end: Infinity });
+  /** when the last hold the timer below waited for ended: its rows are read at rest from then on */
+  const [holdEnded, setHoldEnded] = useState(0);
+  const hold = useMemo<WorkHold>(() => {
+    const now = Math.max(Date.now(), holdEnded);
+    const prev = prevHold.current;
+    const held = new Map<string, ReadonlySet<string>>();
+    const seqs = new Map<string, ReadonlyMap<string, number>>();
+    const kept = new Map<string, ReadonlyMap<string, WorkRun>>();
+    let end = Infinity;
+    let heldChanged = false, seqsChanged = false;
+    for (const machine of machines) {
+      if (kept.has(machine.id)) continue;
+      const before = runs.current.get(machine.id);
+      const after = new Map<string, WorkRun>();
+      const counters = seqsByMachine.get(machine.id) ?? NO_SEQS;
+      const resting = new Set<string>();
+      let drawn: Map<string, number> | undefined;
+      for (const pane of machine.snapshot?.panes ?? []) {
+        const counter = counters.get(pane.pane_id);
+        const run = nextRun(before?.get(pane.pane_id), shownStatus(pane, null), counter, now);
+        after.set(pane.pane_id, run);
+        if (run.until !== undefined) { resting.add(pane.pane_id); end = Math.min(end, run.until); }
+        if (run.seq !== counter) {
+          drawn ??= new Map(counters);
+          if (run.seq === undefined) drawn.delete(pane.pane_id);
+          else drawn.set(pane.pane_id, run.seq);
+        }
+      }
+      kept.set(machine.id, after);
+      const heldBefore = prev.held.get(machine.id), seqsBefore = prev.seqs.get(machine.id);
+      const heldNow = heldBefore !== undefined && sameSet(heldBefore, resting) ? heldBefore : resting;
+      const seqsNow = seqsBefore !== undefined && sameNumberMap(seqsBefore, drawn ?? counters) ? seqsBefore : drawn ?? counters;
+      held.set(machine.id, heldNow);
+      seqs.set(machine.id, seqsNow);
+      if (heldNow !== heldBefore) heldChanged = true;
+      if (seqsNow !== seqsBefore) seqsChanged = true;
+    }
+    runs.current = kept;
+    const keepHeld = !heldChanged && held.size === prev.held.size, keepSeqs = !seqsChanged && seqs.size === prev.seqs.size;
+    if (keepHeld && keepSeqs && end === prev.end) return prev;
+    return prevHold.current = { held: keepHeld ? prev.held : held, seqs: keepSeqs ? prev.seqs : seqs, end };
+  }, [machines, seqsByMachine, holdEnded]);
+  useEffect(() => {
+    if (hold.end === Infinity) return;
+    const { end } = hold;
+    const timer = setTimeout(() => setHoldEnded(end), end - Date.now());
+    return () => clearTimeout(timer);
+  }, [hold]);
   const prevEpochsByMachine = useRef<Map<string, string | undefined>>(new Map());
   const epochsByMachine = useMemo(() => {
     const prev = prevEpochsByMachine.current;
@@ -264,9 +349,10 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
   const status = useMemo<SidebarActivity["status"]>(() => (machineId, pane) => {
     const epoch = epochsByMachine.get(machineId);
     const kept = seen.get(machineId);
-    return shownStatus(pane, epoch && kept?.epoch === epoch ? kept.record : null);
-  }, [epochsByMachine, seen]);
+    const shown = shownStatus(pane, epoch && kept?.epoch === epoch ? kept.record : null);
+    return shown === "idle" && hold.held.get(machineId)?.has(pane.pane_id) ? "working" : shown;
+  }, [epochsByMachine, seen, hold.held]);
   return useMemo<SidebarActivity>(() => ({
-    seqs: (machineId) => seqsByMachine.get(machineId) ?? NO_SEQS, status,
-  }), [seqsByMachine, status]);
+    seqs: (machineId) => hold.seqs.get(machineId) ?? NO_SEQS, status,
+  }), [hold.seqs, status]);
 }
