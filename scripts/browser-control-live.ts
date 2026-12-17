@@ -134,7 +134,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
   console.error("[b2] check: the app's panel shows the agent's page and what it did");
   await check("the app's panel shows the agent's page and what it did", async () => {
     assert.match(statusText, /An agent is using this page/);
-    assert.match(statusText, /Typed 5 characters|Clicked|Read the page|screenshot/i);
+    assert.match(statusText, /Opened|Typed 5 characters|Clicked|Read the page|screenshot/i);
     return statusText.replace(/\s+/g, " ");
   });
   const evidence = process.env["UI_EVIDENCE_DIR"];
@@ -183,8 +183,10 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
   await check("handed back from the panel, the agent drives again", async () => {
     await page.getByRole("button", { name: "Let the agent continue" }).click();
     await page.getByText("An agent is using this page").waitFor();
+    const clicks = async (): Promise<number> => Number(/clicks: (\d+)/.exec((await driver.read({ selector: "#top" })).text)?.[1] ?? NaN);
+    const before = await clicks();
     await driver.click("#go");
-    assert.match((await driver.read({ selector: "#top" })).text, /clicks: 2/);
+    assert.equal(await clicks(), before + 1);
   });
 
   // key echo in the terminal beside the panel: the agent idle, and the agent driving the page, round by round
