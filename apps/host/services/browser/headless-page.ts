@@ -163,19 +163,27 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
     "about:blank",
   ];
   const child: ChildProcess = spawn(chrome, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  // a process that could not be started reports `error` and may never report `exit`
+  const gone = new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.once("error", () => resolve()); });
+  const [output, input] = [child.stdio[3], child.stdio[4]];
+  if (output === null || output === undefined || input === null || input === undefined) {
+    await gone;
+    rmSync(profile, { recursive: true, force: true });
+    throw new Error("the browser could not be started");
+  }
   let said = "";
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => { said = (said + chunk).slice(-4_000); });
   let sessionId: string | undefined;
-  const pipe = new Pipe(child.stdio[3] as Writable, child.stdio[4] as Readable, () => sessionId);
+  const pipe = new Pipe(output as Writable, input as Readable, () => sessionId);
   let closing = false;
-  const gone = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  /** the browser answered and the page is open: only its end after that is the control's to hear */
+  let running = false;
   void gone.then(() => {
     pipe.end(new Error("the browser ended"));
     rmSync(profile, { recursive: true, force: true });
-    if (!closing) onExit();
+    if (!closing && running) onExit();
   });
-  child.once("error", () => undefined);
   const close = (): void => {
     if (closing) return;
     closing = true;
@@ -206,6 +214,7 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
       setTimeout(() => void pipe.call("Page.screencastFrameAck", { sessionId: params["sessionId"] }).catch(() => undefined), FRAME_GAP_MS);
     });
     await pipe.call("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: CONTROL_VIEWPORT.width, maxHeight: CONTROL_VIEWPORT.height });
+    running = true;
     const mouse = (type: string, x: number, y: number, extra: Record<string, unknown> = {}) => pipe.call("Input.dispatchMouseEvent", { type, x, y, ...extra });
     const key = async (pressed: string): Promise<void> => {
       const named = KEYS[pressed];
