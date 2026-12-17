@@ -33,7 +33,7 @@ import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machi
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { browserPanels, panelFailure, type BrowserPanelStore, type PanelFailure, type ShownPanel } from "./browserPanels.ts";
 import { docPanels, type DocPanels } from "./docPanels.ts";
-import { ownAddress, panelUrl, pcPageOf, webPage as pageFor } from "./webPanel.ts";
+import { pageAddress, panelUrl, pcPageOf, webPage as pageFor } from "./webPanel.ts";
 
 export interface BrowserPanelOptions {
   /** what the web panel shows (lib/useWebPanel.ts) */
@@ -96,7 +96,7 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
   const [answer, setAnswer] = useState<Answer | null>(null);
   const pc = page === null ? null : pcPageOf(page);
   const servedBy = pc?.machineId ?? LOCAL_MACHINE;
-  const address = page === null ? null : pc?.address ?? ownAddress(page);
+  const address = page === null ? null : pageAddress(page);
   const frontTab = pane?.tab_id ?? null;
   const frontPane = pane?.pane_id ?? null;
   // the pane in front when the page came to be shown: the one it was opened from, whose tab it is kept for, whichever
@@ -116,8 +116,12 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
   // opened in this window, and not yet heard to be kept: only such a placed page is asked of the server
   const asked = placed && address !== null && frontPane !== null && layout.asked(servedBy, frontPane, address);
 
+  // read on every connect, and again whenever the server says its list changed: an agent opens and closes pages with
+  // no window asking
   useEffect(() => {
-    if (live && !watching && !placed) void panels.refresh();
+    if (!live || watching || placed) return;
+    void panels.refresh();
+    return panels.watch();
   }, [panels, live, watching, placed]);
 
   // a page an edit made here took out of a pane's panel: that pane's tab lets go of the panel the server keeps it as,
@@ -213,12 +217,14 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
       act.current.close(true);
       return;
     }
+    // Each page the tab in front holds stands in its pane's own panel where the layout places pages, whatever the
+    // window's own place shows
+    const unplaced = placed || !docked || frontTab === null ? [] : panels.forTab(machineId, frontTab).filter((kept) => act.current.place?.(kept, frontTab) !== true);
     if (page === null) {
       if (placed || !docked || hidden || frontTab === null) return;
-      // Each page the tab holds stands in its pane's own panel where the layout places pages, and the window's place
-      // stays free. The one opened last of those it places nowhere is shown here, whatever Web links is set to
+      // The one opened last of those placed nowhere is shown in the window's free place, whatever Web links is set to
       // (`reopening`): that setting says where a link opens, and this page is the tab's already
-      const panel = panels.forTab(machineId, frontTab).filter((kept) => act.current.place?.(kept, frontTab) !== true).at(-1);
+      const panel = unplaced.at(-1);
       const key = panel === undefined ? null : pageFor(panel.url, panel.machine_id, window.location, true);
       if (panel === undefined || key === null || !act.current.open(panel.url, false, panel.machine_id, true)) return;
       panels.show({ page: key, machineId: panel.machine_id, panelId: panel.id, tabId: frontTab });

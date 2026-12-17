@@ -28,8 +28,15 @@ function server(kept: BrowserPanel[] = []) {
     void request.then(() => undefined, () => undefined).finally(() => pending.delete(request));
     return request;
   };
+  let version = 0;
+  const waiting = new Set<(version: number) => void>();
   const store = new BrowserPanelStore({
     list: () => asked("list", () => { if (refuses.list) throw refuses.list; return structuredClone(kept); }),
+    // a wait on the list is no request the panel waits for: it answers once the test changes what the server keeps
+    changedAfter: (after: number, signal?: AbortSignal) => after !== version ? Promise.resolve(version) : new Promise<number>((resolve, reject) => {
+      waiting.add(resolve);
+      signal?.addEventListener("abort", () => { waiting.delete(resolve); reject(new DOMException("stopped", "AbortError")); }, { once: true });
+    }),
     open: ({ machine_id = "local", pane_id, url }: OpenBrowserPanelRequest) => asked(`open ${machine_id} ${pane_id} ${url}`, () => {
       if (refuses.open) throw refuses.open;
       let panel = kept.find((candidate) => candidate.machine_id === machine_id && candidate.url === url);
@@ -46,7 +53,9 @@ function server(kept: BrowserPanel[] = []) {
       return panel.owners.length === 0 ? null : structuredClone(panel);
     }),
   });
-  return { store, calls, kept, refuses, busy: () => pending.size > 0, idle: async () => { while (pending.size > 0) await Promise.allSettled([...pending]); } };
+  /** something other than this window (an agent) changed what the server keeps */
+  const change = (): void => { version += 1; for (const wake of [...waiting]) wake(version); waiting.clear(); };
+  return { store, calls, kept, refuses, change, busy: () => pending.size > 0, idle: async () => { while (pending.size > 0) await Promise.allSettled([...pending]); } };
 }
 
 const unchanging = (): (() => void) => () => {};
@@ -126,6 +135,25 @@ it("has the server keep a page opened from a pane as the panel of that pane's ta
   expect(backend.calls).toEqual(["list", "open local t1:p1 http://localhost:5173/app"]);
   expect(mounted.panel).toMatchObject({ servedBy: "local", address: "http://localhost:5173/app", held: { panelId: "panel-1", tabId: "t1" }, remote: null });
   expect(mounted.shown).toBe("http://127.0.0.1:5173/app");
+});
+
+it("shows a site an agent opened for the tab in front once the server says its list changed, with no reload", async () => {
+  const backend = server();
+  const mounted = await mount(backend);
+  expect(backend.calls).toEqual(["list"]);
+  backend.kept.push(own("bp_agent", "t1", "https://example.com/"));
+  backend.change();
+  await mounted.settle();
+  expect(backend.calls).toEqual(["list", "list"]);
+  expect(mounted.opened).toEqual(["site:https://example.com/"]);
+  expect(mounted.panel).toMatchObject({ servedBy: "local", address: "https://example.com/", held: { panelId: "bp_agent", tabId: "t1" }, remote: null });
+});
+
+it("places each page its tab holds where the layout puts pages, while the window's own place shows another page", async () => {
+  const backend = server([{ ...own("bp_agent", "t1", "https://example.com/"), owners: [{ tab_id: "t1", pane_id: "t1:p1", placement: "pane" }] }]);
+  const placed: string[] = [];
+  await mount(backend, { page: "http://127.0.0.1:5173/app", place: (panel) => { placed.push(panel.id); return true; } });
+  expect(placed).toContain("bp_agent");
 });
 
 it("draws a page of this PC first and tells the server once it has loaded; another PC's page is asked for at once", async () => {
@@ -582,6 +610,7 @@ it("lets go of a page closed in every panel of its tab while the server was stil
   const opened = Promise.withResolvers<BrowserPanel>();
   const store = new BrowserPanelStore({
     list: async () => [],
+    changedAfter: async () => 0,
     open: ({ pane_id }: OpenBrowserPanelRequest) => { calls.push(`open ${pane_id}`); return opened.promise; },
     display: async () => ({ url: "http://127.0.0.1:40001/" }),
     close: async (id: string, tabId?: string) => { calls.push(`close ${id} ${tabId}`); return null; },

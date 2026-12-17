@@ -34,7 +34,10 @@ export function panelFailure(error: unknown): PanelFailure {
 /** The page the web panel shows, by its key there (lib/webPanel.ts), as the panel the server keeps for `tabId`. */
 export interface ShownPanel { page: string; machineId: string; panelId: string; tabId: string }
 
-type Requests = Pick<typeof host.browser, "list" | "open" | "display" | "close">;
+type Requests = Pick<typeof host.browser, "list" | "changedAfter" | "open" | "display" | "close">;
+
+/** How long a wait for the server's list that failed (the connection dropped) is held before it is asked again. */
+const WATCH_RETRY_MS = 3_000;
 
 /** `panels` with `tabId` holding that panel no longer; a panel no tab holds is gone. */
 const lessTab = (panels: readonly BrowserPanel[], panelId: string, tabId: string): BrowserPanel[] => panels.flatMap((panel) => {
@@ -126,6 +129,34 @@ export class BrowserPanelStore {
       }
     })();
     return this.reading;
+  }
+
+  /**
+   * Waits on the server for a change of its list, one wait at a time, and reads the list again after each: an agent
+   * opens and closes panels with no window asking. Ends with the function it returns, or with a server that does not
+   * wait.
+   */
+  watch(): () => void {
+    const stop = new AbortController();
+    void (async () => {
+      let seen: number | null = null;
+      while (!stop.signal.aborted) {
+        let version: unknown;
+        try { version = await this.requests.changedAfter(seen ?? -1, stop.signal); } catch (error) {
+          if (stop.signal.aborted || routeMissing(error)) return;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, WATCH_RETRY_MS);
+            stop.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+          });
+          continue;
+        }
+        // a server that answers without a version does not wait: asking again would never rest
+        if (typeof version !== "number") return;
+        if (seen !== null && version !== seen) void this.readAgain();
+        seen = version;
+      }
+    })();
+    return () => stop.abort();
   }
 
   /** Reads the list anew for a change another window made: a read already on its way started before it, and is not applied. */

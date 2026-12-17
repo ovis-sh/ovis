@@ -27,6 +27,10 @@ export function browserRequests(ask: Ask) {
       const url = machineId === undefined ? BROWSER_PANELS_PATH : `${BROWSER_PANELS_PATH}?machine_id=${encodeURIComponent(machineId)}`;
       return (await ask<BrowserPanelList>(url, read(signal))).panels;
     },
+    /** The list's version once it differs from `after`, or after ~25 s with no change: read the list again when it moved. */
+    async changedAfter(after: number, signal?: AbortSignal): Promise<number> {
+      return (await ask<BrowserPanelList>(`${BROWSER_PANELS_PATH}?after=${after}`, read(signal))).version;
+    },
     async open(request: OpenBrowserPanelRequest, signal?: AbortSignal): Promise<BrowserPanel> {
       const init = { method: "POST", headers: { ...FROM_APP, "content-type": "application/json" }, body: JSON.stringify(request), ...(signal && { signal }) };
       return (await ask<BrowserPanelOpened>(BROWSER_PANELS_PATH, init)).panel;
@@ -54,8 +58,8 @@ export function browserRequests(ask: Ask) {
       const query = [...(after === undefined ? [] : [`after=${after}`]), ...(frame ? [] : ["frame=0"])].join("&");
       return ask<ControlState>(one(id, `/${CONTROL_SEGMENT}${query === "" ? "" : `?${query}`}`), read(signal));
     },
-    startControl(id: string, paneId: string, signal?: AbortSignal): Promise<ControlStarted> {
-      return ask<ControlStarted>(one(id, `/${CONTROL_SEGMENT}`), post({ pane_id: paneId }, {}, signal));
+    startControl(id: string, paneId: string, signal?: AbortSignal, fresh = false): Promise<ControlStarted> {
+      return ask<ControlStarted>(one(id, `/${CONTROL_SEGMENT}`), post({ pane_id: paneId, ...(fresh ? { fresh } : {}) }, {}, signal));
     },
     async act(id: string, key: string, action: AgentAction, signal?: AbortSignal): Promise<ActionResult> {
       return (await ask<{ result: ActionResult }>(one(id, `/${CONTROL_SEGMENT}/${ACT_SEGMENT}`), post({ action }, { [KEY_HEADER]: key }, signal))).result;

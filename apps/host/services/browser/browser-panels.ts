@@ -5,13 +5,17 @@
  *
  * Nothing runs for a panel on this PC but one thing: a page of an SSH PC is reached through a port this server
  * forwards to that PC's loopback (apps/host/services/machines/port-forward.ts), opened when a window asks where to
- * frame the page and ended once no panel shows that port. A page of this PC needs nothing.
+ * frame the page and ended once no panel shows that port. A page of this PC needs nothing, and a site is drawn only
+ * by the agent's browser while an agent drives it (browser-control.ts).
+ *
+ * Every change of what is kept counts up `version`, and a read can wait for the next one: an agent opens a page with
+ * no window watching, and every window shows it once it hears.
  */
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
-  BROWSER_PANEL_ID, BROWSER_REFUSALS, MAX_PANELS_PER_PC, VIEWER_PROFILE, browserPanelPort, browserPanelUrl, forwardedPanelUrl, ownersLeft,
-  type BrowserPanel, type BrowserPanelDisplay, type BrowserPanelOwner, type BrowserRefusal,
+  AGENT_PROFILE, BROWSER_PANEL_ID, BROWSER_REFUSALS, MAX_PANELS_PER_PC, PANELS_WAIT_MS, VIEWER_PROFILE, browserPanelPort, browserPanelUrl, forwardedPanelUrl,
+  isLocalhostPage, ownersLeft, type BrowserPanel, type BrowserPanelDisplay, type BrowserPanelOwner, type BrowserPanelPlacement, type BrowserRefusal,
 } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
@@ -63,6 +67,7 @@ export interface OpenPanel {
   paneId: string;
   url: string;
   profile?: string | undefined;
+  placement?: BrowserPanelPlacement | undefined;
 }
 
 export interface BrowserPanelsOptions {
@@ -87,20 +92,29 @@ function ownerOf(value: unknown): KeptOwner | null {
   return {
     tab_id: value["tab_id"], pane_id: value["pane_id"],
     ...(text(value["terminal_id"]) ? { terminal_id: value["terminal_id"] } : {}), ...(text(value["herdr_lifetime"]) ? { herdr_lifetime: value["herdr_lifetime"] } : {}),
+    ...(value["placement"] === "pane" ? { placement: "pane" } : {}),
   };
 }
 
+/** Where a page is drawn and in whose profile: a localhost page by the window that shows it, a site by the agent's browser. */
+const drawnBy = (url: string): Pick<BrowserPanel, "runs_in" | "profile"> =>
+  isLocalhostPage(url) ? { runs_in: "viewer", profile: VIEWER_PROFILE } : { runs_in: "pc", profile: AGENT_PROFILE };
+
 function keptPanel(value: unknown): KeptPanel | null {
   if (!isJsonObject(value) || typeof value["id"] !== "string" || !BROWSER_PANEL_ID.test(value["id"]) || !text(value["machine_id"])) return null;
-  if (value["runs_in"] !== "viewer" || value["profile"] !== VIEWER_PROFILE || typeof value["opened_at"] !== "number" || !Number.isFinite(value["opened_at"])) return null;
-  if (!text(value["url"]) || !/^https?:\/\//i.test(value["url"]) || !URL.canParse(value["url"])) return null;
+  if (typeof value["opened_at"] !== "number" || !Number.isFinite(value["opened_at"])) return null;
+  const url = typeof value["url"] === "string" ? browserPanelUrl(value["url"]) : null;
+  if (url === null) return null;
+  const drawn = drawnBy(url);
+  if (value["runs_in"] !== drawn.runs_in || value["profile"] !== drawn.profile) return null;
   const owners = Array.isArray(value["owners"]) ? value["owners"].map(ownerOf) : [];
   if (owners.length === 0 || owners.includes(null)) return null;
-  return { id: value["id"], machine_id: value["machine_id"], url: value["url"], runs_in: "viewer", profile: VIEWER_PROFILE, owners: owners as KeptOwner[], opened_at: value["opened_at"] };
+  return { id: value["id"], machine_id: value["machine_id"], url, ...drawn, owners: owners as KeptOwner[], opened_at: value["opened_at"] };
 }
 
 const shown = (panel: KeptPanel): BrowserPanel => ({ ...panel, owners: panel.owners.map(({ herdr_lifetime: _lifetime, ...owner }) => owner) });
-const sameOwner = (a: KeptOwner, b: KeptOwner): boolean => a.tab_id === b.tab_id && a.pane_id === b.pane_id && a.terminal_id === b.terminal_id && a.herdr_lifetime === b.herdr_lifetime;
+const sameOwner = (a: KeptOwner, b: KeptOwner): boolean =>
+  a.tab_id === b.tab_id && a.pane_id === b.pane_id && a.terminal_id === b.terminal_id && a.herdr_lifetime === b.herdr_lifetime && a.placement === b.placement;
 
 export class BrowserPanels {
   private readonly panels = new Map<string, KeptPanel>();
@@ -121,6 +135,8 @@ export class BrowserPanels {
    * has shown yet is one this server has not found yet (herdr's own PCs are read after it starts), not a removed one.
    */
   private readonly listed = new Set<string>();
+  private version = 0;
+  private readonly waiters = new Set<() => void>();
 
   constructor(private readonly options: BrowserPanelsOptions) {
     this.path = join(options.stateDir, BROWSER_PANELS_FILE);
@@ -154,6 +170,13 @@ export class BrowserPanels {
     if (this.damaged) console.error(`${this.path} is not a list of browser panels; the next change keeps it as ${damagedCopy(this.path)}`);
   }
 
+  /** What is kept changed: whoever waits on the list hears it, and the file is written. */
+  private changed(): void {
+    this.version += 1;
+    for (const wake of [...this.waiters]) wake();
+    this.save();
+  }
+
   private save(): void {
     if (this.readOnly) return;
     try {
@@ -168,6 +191,22 @@ export class BrowserPanels {
 
   list(machineId?: string): BrowserPanel[] {
     return [...this.panels.values()].filter((panel) => machineId === undefined || panel.machine_id === machineId).map(shown);
+  }
+
+  /** Counts every change of what is kept. */
+  seen(): number {
+    return this.version;
+  }
+
+  /** Resolves once what is kept changed since `after`, after PANELS_WAIT_MS, when `signal` ends or with the server. */
+  async changeAfter(after: number, signal?: AbortSignal): Promise<void> {
+    if (this.version !== after || signal?.aborted === true) return;
+    await new Promise<void>((resolve) => {
+      const wake = (): void => { clearTimeout(timer); signal?.removeEventListener("abort", wake); this.waiters.delete(wake); resolve(); };
+      const timer = setTimeout(wake, PANELS_WAIT_MS);
+      this.waiters.add(wake);
+      signal?.addEventListener("abort", wake, { once: true });
+    });
   }
 
   private held(id: string): KeptPanel {
@@ -214,32 +253,38 @@ export class BrowserPanels {
   stop(): void {
     clearTimeout(this.recheck);
     this.recheck = undefined;
+    for (const wake of [...this.waiters]) wake();
   }
 
   /**
    * The panel showing `url` for the pane's tab: the one already open for that page with this tab among its owners, or
-   * a new one. Every refusal leaves what is kept as it was.
+   * a new one. A localhost page is the pane's own PC's; a site opens on this PC alone, whose agent browser draws it.
+   * Every refusal leaves what is kept as it was.
    */
-  async open({ machineId, paneId, url: given, profile }: OpenPanel): Promise<BrowserPanel> {
-    if (profile !== undefined && profile !== VIEWER_PROFILE) throw new BrowserPanelRefused("browser_profile_not_shared");
+  async open({ machineId, paneId, url: given, profile, placement }: OpenPanel): Promise<BrowserPanel> {
+    const url = browserPanelUrl(given);
+    if (url === null) throw new BrowserPanelRefused("browser_not_web");
+    const drawn = drawnBy(url);
+    if (profile !== undefined && profile !== drawn.profile) throw new BrowserPanelRefused("browser_profile_not_shared");
     const machine = this.options.machines().find((candidate) => candidate.id === machineId);
     if (machine === undefined) throw new BrowserPanelRefused("machine_not_found");
     if (machine.kind !== "local" && machine.kind !== "ssh") throw new BrowserPanelRefused("browser_pc_unsupported");
-    const url = browserPanelUrl(given);
-    if (url === null) throw new BrowserPanelRefused("browser_wrong_pc");
+    if (drawn.runs_in === "pc" && machine.kind !== "local") throw new BrowserPanelRefused("browser_wrong_pc");
     if (machine.kind === "ssh" && machine.state !== "connected") throw new BrowserPanelRefused("machine_offline");
-    const { owner, ahead } = await this.owner(machine, paneId);
+    const found = await this.owner(machine, paneId);
+    const { ahead } = found;
+    const owner: KeptOwner = { ...found.owner, ...(placement === undefined ? {} : { placement }) };
     let panel = [...this.panels.values()].find((kept) => kept.machine_id === machineId && kept.url === url);
     if (panel === undefined) {
       if (this.list(machineId).length >= MAX_PANELS_PER_PC) throw new BrowserPanelRefused("browser_panels_full");
-      panel = { id: this.newId(), machine_id: machineId, url, runs_in: "viewer", profile: VIEWER_PROFILE, owners: [], opened_at: this.now() };
+      panel = { id: this.newId(), machine_id: machineId, url, ...drawn, owners: [], opened_at: this.now() };
       this.panels.set(panel.id, panel);
     }
     this.listed.add(machineId);
     const held = panel.owners.find((kept) => kept.tab_id === owner.tab_id);
     if (held === undefined || !sameOwner(held, owner)) {
       panel.owners = [...panel.owners.filter((kept) => kept !== held), owner];
-      this.save();
+      this.changed();
     } else if (this.unsaved) this.save();
     if (ahead) {
       this.ahead.set(`${panel.id}\n${owner.tab_id}`, this.now());
@@ -279,7 +324,7 @@ export class BrowserPanels {
     const owners = tabId === undefined ? [] : panel.owners.filter((owner) => owner.tab_id !== tabId);
     if (owners.length === panel.owners.length) return shown(panel);
     const left = this.keep(panel, owners);
-    this.save();
+    this.changed();
     if (left) return shown(panel);
     await this.letGo([panel]);
     return null;
@@ -352,7 +397,7 @@ export class BrowserPanels {
       if (!this.keep(panel, owners)) removed.push(panel);
     }
     if (!changed) return;
-    this.save();
+    this.changed();
     void this.letGo(removed);
   }
 }
