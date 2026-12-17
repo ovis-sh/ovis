@@ -117,6 +117,35 @@ light side is the JSON above; YAML that holds two sides (a `dark:` or `light:` b
 named twice) is refused rather than read as one, and the message says so. Keys may be quoted, as
 values may.
 
+## From a Ghostty config
+
+**Settings > Terminal > Ghostty config > Import** reads the [Ghostty](https://ghostty.org) config
+on the PC and takes what Ovis also has a setting for. With the path left empty it reads every file
+where Ghostty looks (`config.ghostty`, then `config`, under `$XDG_CONFIG_HOME/ghostty` or
+`~/.config/ghostty`, and on a Mac under `~/Library/Application Support/com.mitchellh.ghostty`); a
+path written there, absolute or starting with `~/`, reads that file instead. Its `config-file`
+includes are read as Ghostty reads them: after the file, relative to it, a `?` one only if it is
+there. A theme it names is looked up in `themes/` beside the config, then where Ghostty is installed.
+
+| Ghostty key | What it sets in Ovis |
+|---|---|
+| `font-family` (each line a fallback) | The terminal font |
+| `font-size` | The terminal text size, rounded and held to 9 to 22 |
+| `scrollback-limit-bytes` (`scrollback-limit`) | Scrollback, the nearest size offered; only where the PC runs herdr-core |
+| `theme`, `background`, `foreground`, `selection-background`, `palette` | An imported theme named Ghostty |
+
+The colors become a theme like a file's, with `background` as `base00`, `foreground` as `base05`,
+`selection-background` as `base02`, and palette colors 1 to 6 and 8 as `base08`, `base0B`, `base0A`,
+`base0D`, `base0E`, `base0C` and `base03`; the config's own colors win over its theme's, and a
+`light:…,dark:…` theme gives both sides. Importing again replaces that theme. Other palette
+colors have no place, since a dark theme's terminal keeps xterm's colors. A color must be written
+`#rrggbb` or `rrggbb`: an X11 color name is skipped.
+
+Every other key is listed as skipped, with why where it is close to a setting (`cursor-style`:
+the program in the pane sets its cursor; `copy-on-select`: herdr's `copy_on_select` decides).
+Only the values of the keys above leave the PC; the others are sent by name. A device that can
+only watch cannot import.
+
 ## Limits
 
 - A file is at most 64 KB, and a name at most 40 characters.
