@@ -20,7 +20,7 @@ function screen() {
   let showStatus: (status: unknown) => void = () => undefined;
   const sent: string[] = [];
   const window = {
-    ovisDesktop: { status: () => new Promise(() => undefined), onStatus: (listener: (status: unknown) => void) => { showStatus = listener; }, retry: () => sent.push("retry"), showLogs: () => sent.push("logs"), act: () => sent.push("act") },
+    ovisDesktop: { status: () => new Promise(() => undefined), onStatus: (listener: (status: unknown) => void) => { showStatus = listener; }, retry: () => sent.push("retry"), showLogs: () => sent.push("logs"), act: (request: unknown) => sent.push(`act ${JSON.stringify(request)}`) },
     ovisUpdate: {
       current: () => new Promise((resolve) => { answer = resolve; }),
       onChange: (listener: (update: unknown) => void) => { listeners.push(listener); return () => undefined; },
@@ -28,7 +28,7 @@ function screen() {
       close: () => undefined,
     },
   };
-  const document = { documentElement: { lang: "en" }, querySelectorAll: () => [], getElementById: element };
+  const document = { documentElement: { lang: "en" }, getElementById: element };
   new Function("document", "window", "navigator", source)(document, window, { language: "en-US" });
   return {
     answer: (update: unknown) => answer(update),
@@ -37,13 +37,15 @@ function screen() {
     status: (status: unknown) => showStatus(status),
     element,
     sent,
+    document,
   };
 }
 
+const words = { lang: "en", starting: "Starting Ovis…", opening: "Opening Ovis…", failed: "Ovis could not start", stopped: "Ovis stopped", terminals: "Terminals", server: "Ovis server", states: { pending: "Starting…", ok: "Running", failed: "Failed", stopped: "Stopped" } };
 const failed = {
-  core: "ok", server: "failed", versions: null,
+  core: "ok", server: "failed", versions: null, words,
   detail: "The Ovis server stopped (exit code 1)\nOvis cannot listen on 127.0.0.1:43817: the port is in use.",
-  failure: { cause: "port-in-use", action: "free-port", sentence: "Another program is using the port Ovis needs.", label: "Quit python3 to free the port", details: "Details", retry: "Try again", logs: "Show logs" },
+  failure: { cause: "port-in-use", action: "retry", sentence: "python3 is using port 43817, which Ovis needs.", label: "Try again", quit: { label: "Quit python3 (process 77)…", pid: 77 }, details: "Details", retry: "Try again", logs: "Show logs" },
 };
 
 describe("the connection screen's start failure", () => {
@@ -52,16 +54,35 @@ describe("the connection screen's start failure", () => {
     page.status(failed);
     const shown = (id: string) => page.element(id).hidden ? null : page.element(id).textContent;
     expect({ sentence: shown("sentence"), action: shown("action"), detail: shown("detail"), details: shown("details") })
-      .toEqual({ sentence: failed.failure.sentence, action: "Quit python3 to free the port", detail: null, details: "Details" });
+      .toEqual({ sentence: failed.failure.sentence, action: "Try again", detail: null, details: "Details" });
     page.element("details").click();
     expect(shown("detail")).toBe(failed.detail);
   });
 
-  it("sends the action itself, never its words: main reads which one from its own status", () => {
+  it("sends the action it showed, and for a quit the pid it named, so main runs nothing the page did not show", () => {
     const page = screen();
     page.status(failed);
     page.element("action").click();
-    expect(page.sent).toEqual(["act"]);
+    page.element("quit").click();
+    expect(page.sent).toEqual(['act {"action":"retry"}', 'act {"action":"free-port","pid":77}']);
+  });
+
+  it("offers quitting the port's holder only as a second button, and only when main named one", () => {
+    const page = screen();
+    page.status(failed);
+    expect([page.element("quit").hidden, page.element("quit").textContent]).toEqual([false, "Quit python3 (process 77)…"]);
+    page.status({ ...failed, failure: { ...failed.failure, quit: null } });
+    expect(page.element("quit").hidden).toBe(true);
+    page.element("quit").click();
+    expect(page.sent).toEqual([]);
+  });
+
+  it("draws every word of the screen in the app's language, as main sends them", () => {
+    const page = screen();
+    const ja = { lang: "ja", starting: "Ovis を起動しています…", opening: "Ovis を開いています…", failed: "Ovis を起動できませんでした", stopped: "Ovis が止まりました", terminals: "ターミナル", server: "Ovis サーバー", states: { pending: "起動中…", ok: "実行中", failed: "失敗", stopped: "停止" } };
+    page.status({ ...failed, words: ja });
+    expect([page.document.documentElement.lang, page.element("title").textContent, page.element("terminals").textContent, page.element("server-name").textContent, page.element("core-state").textContent, page.element("server-state").textContent])
+      .toEqual(["ja", "Ovis を起動できませんでした", "ターミナル", "Ovis サーバー", "実行中", "失敗"]);
   });
 
   it("keeps Try again and Show logs behind Details, Try again only when the action is not a retry, and hides it all while starting", () => {
@@ -69,11 +90,11 @@ describe("the connection screen's start failure", () => {
     page.status(failed);
     expect([page.element("retry").hidden, page.element("logs").hidden]).toEqual([true, true]);
     page.element("details").click();
-    expect([page.element("retry").hidden, page.element("logs").hidden]).toEqual([false, false]);
-    page.status({ ...failed, failure: { ...failed.failure, action: "retry", label: "Try again" } });
     expect([page.element("retry").hidden, page.element("logs").hidden]).toEqual([true, false]);
-    page.status({ core: "pending", server: "pending", detail: "", versions: null, failure: null });
-    expect([page.element("sentence").hidden, page.element("action").hidden, page.element("details").hidden, page.element("detail").hidden]).toEqual([true, true, true, true]);
+    page.status({ ...failed, failure: { ...failed.failure, cause: "hc-missing", action: "reinstall-hc", label: "Reinstall herdr-core", quit: null } });
+    expect([page.element("retry").hidden, page.element("logs").hidden]).toEqual([false, false]);
+    page.status({ core: "pending", server: "pending", detail: "", versions: null, words, failure: null });
+    expect([page.element("sentence").hidden, page.element("action").hidden, page.element("quit").hidden, page.element("details").hidden, page.element("detail").hidden]).toEqual([true, true, true, true, true]);
   });
 });
 

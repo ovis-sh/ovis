@@ -348,6 +348,22 @@ describe("installCore", () => {
     await new Promise<void>((resolve) => log.end(resolve));
   });
 
+  it.skipIf(!posix)("repairCore replaces a damaged hc in the bundled hc's set with the bundled one, checked byte for byte", async () => {
+    const root = tempDir();
+    const bundled = bundle(root, "0.1.17");
+    const bin = join(root, "data", "bin");
+    const log = openLog(join(root, "ovis.log"));
+    const installed = await installCore(bundled, bin, process.env, log);
+    writeFileSync(installed, "#!/bin/sh\necho 'hc 0.1.17' # damaged\n");
+    chmodSync(installed, 0o644);
+    rmSync(join(bin, HC_POINTER));
+    await expect(installCore(bundled, bin, process.env, log)).rejects.toThrow("holds another hc");
+    await repairCore(bundled, bin, process.env);
+    expect(readFileSync(installed, "utf8")).toBe(readFileSync(bundled, "utf8"));
+    expect(await installCore(bundled, bin, process.env, log)).toBe(installed);
+    await new Promise<void>((resolve) => log.end(resolve));
+  });
+
   it.skipIf(!posix)("keeps a newer hc selected instead of going back to an older bundled one", async () => {
     const root = tempDir();
     const bin = join(root, "data", "bin");
