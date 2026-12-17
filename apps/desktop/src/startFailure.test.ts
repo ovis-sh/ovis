@@ -198,9 +198,28 @@ describe("port holders, as each system tells them", () => {
     expect(listeningInodes(tcp, 1)).toEqual([]);
   });
 
-  it("reads lsof's -Fpc fields (macOS)", () => {
-    expect(parseLsofHolder("p4242\ncnode\nf23\n")).toEqual({ pid: 4242, name: "node", path: null, started: null });
-    expect(parseLsofHolder("")).toBeNull();
+  it("counts only listeners that block Ovis's 127.0.0.1 bind: 127.0.0.1 and the wildcards, not another loopback address or ::1", () => {
+    const tcp = [
+      "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+      "   0: 0200007F:AB29 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 333333 1 0000000000000000 100 0 0 10 0",
+      "   1: 0100007F:AB29 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 918273 1 0000000000000000 100 0 0 10 0",
+    ].join("\n");
+    const tcp6 = [
+      "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+      "   0: 00000000000000000000000001000000:AB29 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 444444 1 0000000000000000 100 0 0 10 0",
+      "   1: 00000000000000000000000000000000:AB29 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 555555 1 0000000000000000 100 0 0 10 0",
+      "   2: 0000000000000000FFFF00000100007F:AB29 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 666666 1 0000000000000000 100 0 0 10 0",
+    ].join("\n");
+    expect(listeningInodes(tcp, 43817)).toEqual(["918273"]);
+    expect(listeningInodes(tcp6, 43817)).toEqual(["555555", "666666"]);
+  });
+
+  it("reads lsof's -Fpcn fields (macOS), keeping only a process listening where it blocks 127.0.0.1", () => {
+    expect(parseLsofHolder("p4242\ncnode\nf23\nn127.0.0.1:43817\n", 43817)).toEqual({ pid: 4242, name: "node", path: null, started: null });
+    expect(parseLsofHolder("p4242\ncnode\nf23\nn*:43817\n", 43817)).toMatchObject({ pid: 4242 });
+    expect(parseLsofHolder("p10\ncother\nf5\nn127.0.0.2:43817\nf6\nn[::1]:43817\np4242\ncnode\nf23\nn127.0.0.1:43817\n", 43817)).toMatchObject({ pid: 4242, name: "node" });
+    expect(parseLsofHolder("p10\ncother\nf5\nn127.0.0.2:43817\n", 43817)).toBeNull();
+    expect(parseLsofHolder("", 43817)).toBeNull();
   });
 
   it("reads the PowerShell lookup's tab-separated pid, name and path (Windows)", () => {
@@ -255,7 +274,7 @@ describe("runStartAction: what each action does", () => {
     const calls: string[] = [];
     const base: StartActionHost = {
       retry: async () => { calls.push("retry"); },
-      openExternal: (url) => { calls.push(`open ${url}`); },
+      openExternal: async (url) => { calls.push(`open ${url}`); return true; },
       openLogs: () => { calls.push("logs"); },
       reinstallCore: async () => { calls.push("reinstall-hc"); },
       holderOf: async () => python,
@@ -286,8 +305,25 @@ describe("runStartAction: what each action does", () => {
     expect((await run(failure("open-other", { other: "http://evil.example" }))).calls).toEqual([]);
   });
 
+  it("an address the system could not open says so, for the other Ovis, the report and the download alike", async () => {
+    const refused = { openExternal: async () => false };
+    for (const shown of [classifyStart("server", REAL.otherInstance), classifyStart("server", REAL.serverCrashed), classifyStart("bundle", REAL.bundleMissing)]) {
+      expect((await run(shown, undefined, refused)).result).toEqual({ refused: "open-failed" });
+    }
+    expect(refusalWords({ refused: "open-failed" }, desktopText("ja"))).not.toBe(refusalWords({ refused: "open-failed" }, desktopText("en")));
+  });
+
   it("reinstall-hc puts herdr-core back, then starts Ovis again", async () => {
     expect((await run(classifyStart("core", REAL.hcCopyGone))).calls).toEqual(["reinstall-hc", "retry"]);
+  });
+
+  it("an action whose failure is gone by the time its own work is done starts nothing: a newer start owns Ovis", async () => {
+    let shown = true;
+    const reinstall = await run(classifyStart("core", REAL.hcCopyGone), undefined, { reinstallCore: async () => { shown = false; }, stillShown: () => shown });
+    expect(reinstall).toEqual({ calls: [], result: null });
+    shown = true;
+    const freePort = await run(busy, "free-port", { holderOf: async () => { shown = false; return null; }, stillShown: () => shown });
+    expect(freePort).toEqual({ calls: [], result: null });
   });
 
   it("reinstall-hc that could not reinstall says so, with why, and starts nothing", async () => {
