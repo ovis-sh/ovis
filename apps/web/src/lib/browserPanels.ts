@@ -10,7 +10,8 @@
  *
  * A page that stands in a pane's own panel instead (lib/docPanels.ts) is kept the same way, for that pane's tab, and
  * is no `shown` of the window's: there may be several, each its pane's. Its tab lets go when the layout shows it no
- * longer (`release`).
+ * longer (`release`), and where another window of this browser closed it, its tab's hold ends here at once too
+ * (`endedElsewhere`).
  */
 import { ApiError, routeMissing } from "@ovis/sdk/host";
 import { isBrowserRefusal, type BrowserPanel, type BrowserRefusal } from "../../../../packages/protocol/browser-panel.ts";
