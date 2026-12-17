@@ -929,7 +929,7 @@ export function App() {
           setTerminalPeek={setTerminalPeek} endPeek={endPeek} autoSelected={autoSelected} takesKeyboard={takesKeyboard} wideScreen={wideScreen} viewPicks={viewPicks} split={split}
           lastKeyAtRef={lastKeyAtRef} paneDragging={paneDragging} paneAreaRef={paneAreaRef} tabDrag={tabDrag} paneControls={paneControls} findRequest={findRequest}
           searchRequest={searchRequest} requestSearch={requestSearch} searchable={searchable} renameRequest={renameRequest} clearRenameRequest={clearRenameRequest}
-          closeTabRequest={closeTabRequest} clearCloseTabRequest={clearCloseTabRequest} paneActionsRef={paneActionsRef} openFile={openPaneFile} docPanels={filePanelAvailable} fileEditable={fileEditable} connected={connected} setConnected={setConnected}
+          closeTabRequest={closeTabRequest} clearCloseTabRequest={clearCloseTabRequest} paneActionsRef={paneActionsRef} openFile={openPaneFile} docPanels={filePanelAvailable} fileEditable={fileEditable} setConnected={setConnected}
           setConnectedBefore={setConnectedBefore} paneLost={paneLost} setOutputStopped={setOutputStopped} setReportedBy={setReportedBy}
           handleServerMessage={handleServerMessage} picks={picks} selectPane={selectPane} selectedPane={selectedPane} selectedWorkspace={selectedWorkspace}
           targetHerdr={targetHerdr} selectedTitle={selectedTitle} tabPanelLabel={tabPanelLabel} terminalAttach={terminalAttach} lenses={lenses} view={view}

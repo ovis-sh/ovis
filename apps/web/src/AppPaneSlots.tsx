@@ -92,7 +92,6 @@ export interface AppPaneSlotsProps {
   /** the window has room for a document panel beside a pane (lib/docPanels.ts) */
   docPanels: boolean;
   fileEditable: boolean;
-  connected: ReturnType<typeof useConnectionChip>["connected"];
   setConnected: ReturnType<typeof useConnectionChip>["setConnected"];
   setConnectedBefore: ReturnType<typeof useConnectionChip>["setConnectedBefore"];
   paneLost: ReturnType<typeof useConnectionChip>["paneLost"];
@@ -141,7 +140,7 @@ export interface AppPaneSlotsProps {
 export const AppPaneSlots = memo(function AppPaneSlots({
   apple, settings, resolvedEntry, auth, machines, selectedMachineId, selectedMachine, snapshot, viewOnly, selectedPaneId, terminalPeek, setTerminalPeek, endPeek,
   autoSelected, takesKeyboard, wideScreen, viewPicks, split, lastKeyAtRef, paneDragging, paneAreaRef, tabDrag, paneControls, findRequest, searchRequest, requestSearch, searchable,
-  renameRequest, clearRenameRequest, closeTabRequest, clearCloseTabRequest, paneActionsRef, openFile, docPanels, fileEditable, connected, setConnected, setConnectedBefore, paneLost, setOutputStopped,
+  renameRequest, clearRenameRequest, closeTabRequest, clearCloseTabRequest, paneActionsRef, openFile, docPanels, fileEditable, setConnected, setConnectedBefore, paneLost, setOutputStopped,
   setReportedBy, handleServerMessage, picks, selectPane, selectedPane, selectedWorkspace, targetHerdr, selectedTitle, tabPanelLabel, terminalAttach, lenses, view,
   pickView, setView, openUnsent, splitOn, others, shownSlots, rects, follows, activateSlot, closeSlot, selectInSlot, dockSide, splitDragOn, paneDragOver, paneDragLeave,
   paneDrop, dividers, resizeDivider, gridPreview, actions, tabsInHeader, tabSheet, closeTabSheet, classicStripInHeader, paneHeadInMore, paneSplit
@@ -243,10 +242,11 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                 closeTabRequest={active && pane && closeTabRequest?.machineId === machineId && closeTabRequest.paneId === pane.pane_id ? closeTabRequest : null}
                 renderDocPanel={docPanels ? (owner, panel, shown) => <DocPanel pane={owner} panel={panel} shown={shown} editable={fileEditable} watching={auth?.role === "watch"} reachable={machine?.state === "connected"} machineName={machine?.name ?? machineId}
                   onOpenFile={(path) => openFile({ path, paneId: owner.pane_id, machineId })} onPopup={(path) => openFile({ path, paneId: owner.pane_id, machineId, presentation: "popup" })}
-                  renderPage={(url, close) => {
-                    // the page as this window frames it; an address it cannot frame has nothing to show here
-                    const page = pageFor(url, machineId, window.location, true);
-                    return page === null ? null : <BrowserPanelSlot placed page={page} hidden={false} docked covered={false} watching={auth?.role === "watch"} live={connected}
+                  renderPage={(doc, close) => {
+                    // the page as this window frames it; an address it cannot frame has no page to show, and its tab says so.
+                    // Its connection is its own PC's, as the roster says: the header's chip speaks for the terminal in front alone
+                    const page = pageFor(doc.url, machineId, window.location, true);
+                    return page === null ? null : <BrowserPanelSlot placed panelId={doc.panelId} page={page} hidden={false} docked covered={false} watching={auth?.role === "watch"} live={machine?.state === "connected"}
                       machines={machines} machineId={machineId} pane={owner} open={opensNothing} close={close} />;
                   }} /> : undefined}
                 renderPane={(item, itemActive, herdrSplit) => <PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>

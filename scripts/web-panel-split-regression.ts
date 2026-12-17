@@ -3,9 +3,10 @@
  * it was opened from, as a tab of that pane's own panel next to its files (apps/web/src/lib/docPanels.ts), and no longer
  * beside the whole pane column. It is still the browser panel of that pane's tab (packages/protocol/browser-panel.ts):
  * the server keeps it, a reload and a browser that never showed it find it beside its pane, and closing its tab ends
- * it on the server. The other windows of the same browser show it, and lose it, as soon as one of them opens or closes
- * it, also where they read the server's panels before the server has heard of the close. A narrow window keeps its
- * popup.
+ * it on the server. Only opening it asks the server to keep it: a page another device closed stays closed, also in a
+ * browser that still has it in its own layout and reloads. The other windows of the same browser show it, and lose
+ * it, as soon as one of them opens or closes it, also where they read the server's panels before the server has heard
+ * of the close. A narrow window keeps its popup.
  * Run under `bun run check run --build bun scripts/web-panel-split-regression.ts`.
  */
 import assert from "node:assert/strict";
@@ -32,6 +33,12 @@ function panelChangesOf(page: Page, origin: string): string[] {
 
 const answered = (page: Page, method: string) =>
   page.waitForResponse((response) => response.request().method() === method && new URL(response.url()).pathname.startsWith(BROWSER_PANELS_PATH));
+
+/** the framed page has loaded: what the app does when a page loads has been started by then */
+const loaded = (heading: Locator): Promise<void> => heading.evaluate(() => new Promise<void>((resolve) => {
+  if (document.readyState === "complete") resolve();
+  else window.addEventListener("load", () => resolve(), { once: true });
+}));
 
 /** past the effects of what the page just heard: two frames drawn */
 const drawn = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
@@ -131,15 +138,18 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-split-" }, async (live) => {
     assert.deepEqual(changes, [`POST ${BROWSER_PANELS_PATH}`], "nothing was opened or closed to follow the tab");
     console.log("PASS the page stays with its tab while another is in front, and is there as it was left");
 
-    const again = answered(page, "POST");
+    const read = answered(page, "GET");
     await page.reload();
     await page.locator(".conn-live").waitFor();
     await heading(page).waitFor();
-    assert.equal((await (await again).json() as BrowserPanelOpened).panel.id, held.id, "the page a reload shows is the same panel");
+    await read;
+    await loaded(heading(page));
+    await drawn(page);
     assert.deepEqual(await tabs(page), [name, "notes.txt"]);
     assert.equal(await outside(page), 0);
-    assert.deepEqual(await kept(), [held]);
-    console.log("PASS the same page stands beside its pane again after a reload");
+    assert.deepEqual(await kept(), [held], "the page a reload shows is the same panel");
+    assert.deepEqual(changes, [`POST ${BROWSER_PANELS_PATH}`], "and the server, which kept it all along, was asked for nothing");
+    console.log("PASS the same page stands beside its pane again after a reload, and the server is asked to keep nothing again");
 
     const second = await context.newPage();
     second.setDefaultTimeout(20_000);
@@ -184,47 +194,71 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-split-" }, async (live) => {
     assert.deepEqual(errors, [], "the second window: no page errors");
     await second.close();
     console.log("PASS a page opened in one window shows in the other at once");
-  });
 
-  const fresh: { changes: string[] } = { changes: [] };
-  const watched = (page: Page): Promise<void> => {
-    fresh.changes = panelChangesOf(page, live.origin);
-    return Promise.resolve();
-  };
-  await live.openPage({ width: 1440, height: 900, settings, url, waitForLive: true, timeoutMs: 20_000, checkErrors: "a browser that never showed it", beforeGoto: watched }, async ({ page }) => {
-    const [panel] = await kept();
-    assert.ok(panel);
-    await heading(page).waitFor();
-    assert.deepEqual(await tabs(page), [name], "the page is placed from what the server keeps, beside the pane the server names");
-    assert.equal(await outside(page), 0);
-    assert.deepEqual((await kept()).map((held) => held.id), [panel.id], "and is the same panel");
-    console.log("PASS a browser that never showed the page places it beside its pane from what the server keeps");
+    // another device: a browser with a storage of its own, while the first still has the page in its layout
+    const fresh: { changes: string[] } = { changes: [] };
+    const watched = (other: Page): Promise<void> => {
+      fresh.changes = panelChangesOf(other, live.origin);
+      return Promise.resolve();
+    };
+    await live.openPage({ width: 1440, height: 900, settings, url, waitForLive: true, timeoutMs: 20_000, checkErrors: "a browser that never showed it", beforeGoto: watched }, async ({ page: other }) => {
+      const [panel] = await kept();
+      assert.ok(panel);
+      await heading(other).waitFor();
+      await loaded(heading(other));
+      await drawn(other);
+      assert.deepEqual(await tabs(other), [name], "the page is placed from what the server keeps, beside the pane the server names");
+      assert.equal(await outside(other), 0);
+      assert.deepEqual((await kept()).map((held) => held.id), [panel.id], "and is the same panel");
+      assert.equal(fresh.changes.length, 0, "which the server was not asked for again");
+      console.log("PASS a browser that never showed the page places it beside its pane from what the server keeps, and asks for nothing");
 
-    const ended = answered(page, "DELETE");
-    await docs(page).getByRole("button", { name: "Close documents", exact: true }).click();
-    await docs(page).waitFor({ state: "detached" });
-    assert.equal((await ended).status(), 200);
-    assert.deepEqual(await kept(), []);
-    for (let round = 0; round < 10; round++) {
-      const opened = answered(page, "POST");
-      await fromPalette(page);
-      await heading(page).waitFor();
-      await opened;
-      const closed = answered(page, "DELETE");
-      await docs(page).getByRole("button", { name: "Close documents", exact: true }).click();
-      await docs(page).waitFor({ state: "detached" });
-      await closed;
-    }
-    assert.deepEqual(await kept(), []);
-    assert.equal(page.frames().length, 1, "no frame of a closed page is left");
-    assert.equal(fresh.changes.filter((change) => change.startsWith("DELETE")).length, 11, "each close told the server once");
-    const read = answered(page, "GET");
-    await page.reload();
-    await page.locator(".conn-live").waitFor();
-    await read;
-    await drawn(page);
-    assert.equal(await page.locator(".web-panel").count(), 0, "a closed page does not come back");
-    console.log("PASS ten opens and closes leave no panel, no frame and nothing to come back");
+      const gone = answered(other, "DELETE");
+      await docs(other).getByRole("button", { name: "Close documents", exact: true }).click();
+      await docs(other).waitFor({ state: "detached" });
+      assert.equal((await gone).status(), 200);
+      assert.deepEqual(await kept(), []);
+
+      // the first browser still names the page in its layout, as its reload finds it in storage
+      const sent = changes.length;
+      const listed = answered(page, "GET");
+      await page.reload();
+      await page.locator(".conn-live").waitFor();
+      await listed;
+      await docs(page).getByRole("tab", { name, exact: true }).waitFor({ state: "detached" });
+      assert.deepEqual(await tabs(page), ["notes.txt"], "the page another device closed leaves the layout of a browser that still had it");
+      assert.deepEqual(changes.slice(sent), [], "and nothing is sent to bring it back");
+      assert.deepEqual(await kept(), [], "the server keeps nothing of it");
+      const again = answered(other, "GET");
+      await other.reload();
+      await other.locator(".conn-live").waitFor();
+      await again;
+      await drawn(other);
+      assert.equal(await other.locator(".web-panel").count(), 0, "and the device that closed it does not see it again");
+      assert.deepEqual(await kept(), []);
+      console.log("PASS a page another device closed stays closed: the browser that still had it in its layout drops it on a reload and asks the server for nothing");
+
+      for (let round = 0; round < 10; round++) {
+        const asked = answered(other, "POST");
+        await fromPalette(other);
+        await heading(other).waitFor();
+        await asked;
+        const told = answered(other, "DELETE");
+        await docs(other).getByRole("button", { name: "Close documents", exact: true }).click();
+        await docs(other).waitFor({ state: "detached" });
+        await told;
+      }
+      assert.deepEqual(await kept(), []);
+      assert.equal(other.frames().length, 1, "no frame of a closed page is left");
+      assert.equal(fresh.changes.filter((change) => change.startsWith("DELETE")).length, 11, "each close told the server once");
+      const reread = answered(other, "GET");
+      await other.reload();
+      await other.locator(".conn-live").waitFor();
+      await reread;
+      await drawn(other);
+      assert.equal(await other.locator(".web-panel").count(), 0, "a closed page does not come back");
+      console.log("PASS ten opens and closes leave no panel, no frame and nothing to come back");
+    });
   });
 
   await live.openPage({ phone: true, settings, url, waitForLive: true, timeoutMs: 20_000, checkErrors: "the phone page" }, async ({ page }) => {

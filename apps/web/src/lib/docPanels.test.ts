@@ -58,7 +58,7 @@ describe("a stored document panel", () => {
   });
 
   it("is neither drawn nor written over when a newer Ovis wrote it", () => {
-    const newer = JSON.stringify({ v: 2, layout: { rows: [] } });
+    const newer = JSON.stringify({ v: 3, layout: { rows: [] } });
     const { panels, raw } = store({ [KEY]: newer });
     expect(panels.of("local", pane("p1"))).toBeNull();
     expect(panels.open("local", pane("p1"), file("/r/a.md"), false)).toBe(false);
@@ -170,10 +170,89 @@ describe("a page among a pane's documents", () => {
   });
 
   it("is not added to a record a newer Ovis wrote", () => {
-    const newer = JSON.stringify({ v: 2, layout: { rows: [] } });
+    const newer = JSON.stringify({ v: 3, layout: { rows: [] } });
     const { panels, raw } = store({ [KEY]: newer });
     expect(panels.add("local", pane("p1"), web(PAGE))).toBe(false);
     expect(raw()).toBe(newer);
+  });
+
+  it("is written in a record an Ovis from before pages takes for a newer one's, while a panel without a page stays one every Ovis reads", () => {
+    const { panels, record } = store();
+    panels.open("local", pane("p1"), file("docs/a.md"), false);
+    expect(record()!["v"]).toBe(1);
+    panels.open("local", pane("p1"), web(PAGE), false);
+    expect(record()!["v"]).toBe(2);
+    panels.closeTab("local", pane("p1"), panels.of("local", pane("p1"))!.tabs[1]!.id);
+    expect(record()!["v"]).toBe(1);
+  });
+
+  it("is asked for in the window that opened it until the server is heard to keep it, and is known by that panel from then on, a reload included", () => {
+    const { panels, raw, record } = store();
+    panels.add("local", pane("p1"), web("http://localhost:3000/"));
+    panels.open("local", pane("p1"), web(PAGE), false);
+    expect(panels.asked("local", "p1", PAGE)).toBe(true);
+    expect(panels.asked("local", "p1", "http://localhost:3000/")).toBe(false);
+    panels.kept("local", "p1", "t1", PAGE, "bp_page");
+    expect(panels.asked("local", "p1", PAGE)).toBe(false);
+    expect((record()!["tabs"] as unknown[])[1]).toEqual({ id: "tab2", kind: "web", url: PAGE, panel_id: "bp_page" });
+    const parsed = parseDocPanel(raw());
+    expect(parsed.state === "ok" && parsed.panel.tabs[1]!.doc).toEqual({ kind: "web", url: PAGE, panelId: "bp_page" });
+  });
+
+  it("stays the panel it is when asked for again, and is asked for anew", () => {
+    const { panels } = store();
+    panels.open("local", pane("p1"), web(PAGE), false);
+    panels.kept("local", "p1", "t1", PAGE, "bp_page");
+    panels.open("local", pane("p1"), file("docs/a.md"), false);
+    panels.open("local", pane("p1"), web(PAGE), false);
+    expect(front(panels)).toBe(PAGE);
+    expect(panels.of("local", pane("p1"))!.tabs[0]!.doc).toEqual({ kind: "web", url: PAGE, panelId: "bp_page" });
+    expect(panels.asked("local", "p1", PAGE)).toBe(true);
+  });
+
+  it("is known by the server's panel in every panel of that tab that holds it, and in the asking pane's whichever tab its record names", () => {
+    const { panels } = store();
+    const known = (of: HerdrPane): string | undefined => {
+      const doc = panels.of("local", of)?.tabs[0]?.doc;
+      return doc?.kind === "web" ? doc.panelId : undefined;
+    };
+    panels.open("local", pane("p1"), web(PAGE), false);
+    panels.open("local", pane("p2"), web(PAGE), false);
+    panels.open("local", pane("p3", "t2"), web(PAGE), false);
+    panels.open("local", pane("p4", "t7"), web(PAGE), false);
+    panels.kept("local", "p4", "t1", PAGE, "bp_page");
+    expect([known(pane("p1")), known(pane("p2")), known(pane("p3", "t2")), known(pane("p4", "t7"))]).toEqual(["bp_page", "bp_page", undefined, "bp_page"]);
+    expect([panels.asked("local", "p1", PAGE), panels.asked("local", "p3", PAGE), panels.asked("local", "p4", PAGE)]).toEqual([false, true, false]);
+  });
+
+  it("added for the panel the server keeps, takes that panel where it stood with none, and stays the panel it is known by", () => {
+    const { panels } = store();
+    panels.open("local", pane("p1"), web(PAGE), false);
+    expect(panels.add("local", pane("p1"), { kind: "web", url: PAGE, panelId: "bp_first" })).toBe(true);
+    expect(panels.add("local", pane("p1"), { kind: "web", url: PAGE, panelId: "bp_other" })).toBe(true);
+    expect(panels.of("local", pane("p1"))!.tabs.map((tab) => tab.doc)).toEqual([{ kind: "web", url: PAGE, panelId: "bp_first" }]);
+  });
+
+  it("leaves its pane's panel when the server keeps it no longer, with nobody told to let go of it", () => {
+    const { panels, raw } = store();
+    const left: string[] = [];
+    panels.onLeft((_machineId, _from, doc) => { left.push(shownAs(doc)); });
+    panels.add("local", pane("p1"), { kind: "web", url: PAGE, panelId: "bp_page" });
+    panels.open("local", pane("p1"), file("docs/a.md"), false);
+    panels.add("local", pane("p2"), { kind: "web", url: PAGE, panelId: "bp_page" });
+    for (const found of panels.pages()) panels.dropped("local", found.paneId, found.id);
+    expect(names(panels)).toEqual(["docs/a.md"]);
+    expect(raw("ovis:pane-docs:p2")).toBeNull();
+    expect(left).toEqual([]);
+  });
+
+  it("is found among the pages of every panel that was read, or that a reload left in storage, with the tab its pane was last seen in", () => {
+    const { panels } = store({ "ovis:pane-docs:p2": JSON.stringify({ v: 2, tab_id: "t2", tabs: [{ id: "x", kind: "web", url: PAGE, panel_id: "bp_two" }, { id: "y", kind: "file", path: "a.md" }] }) });
+    panels.open("local", pane("p1"), web("http://localhost:3000/"), false);
+    const found = (): string[] => panels.pages().map((stands) => `${stands.paneId} ${stands.tabId} ${stands.doc.url} ${stands.doc.panelId} ${stands.asked}`);
+    expect(found()).toEqual(["p1 t1 http://localhost:3000/ undefined true"]);
+    panels.observe([roster([pane("p1"), pane("p2", "t2")])]);
+    expect(found()).toEqual(["p1 t1 http://localhost:3000/ undefined true", `p2 t2 ${PAGE} bp_two false`]);
   });
 });
 
@@ -424,7 +503,7 @@ describe("subscribers", () => {
   it.each([
     ["a write that only adds a document", JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }] }), JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }, { id: "b", kind: "file", path: "a.md" }] })],
     ["a record that was not there before", null, JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }] })],
-    ["a record a newer Ovis wrote over it", JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }] }), JSON.stringify({ v: 2, layout: {} })],
+    ["a record a newer Ovis wrote over it", JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }] }), JSON.stringify({ v: 3, layout: {} })],
     ["a record that names no tab for its pane", JSON.stringify({ v: 1, tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }] }), null],
   ])("are told of no closed document by %s", (_what, before, after) => {
     const { panels, kept } = store();

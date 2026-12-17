@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { BrowserPanel } from "../../../../packages/protocol/browser-panel.ts";
+import { browserPanelUrl, type BrowserPanel } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { docPanels, sameDocument, type PanelDocument } from "./docPanels.ts";
@@ -32,6 +32,11 @@ const paneKey = (machineId: string, paneId: string): string => `${machineId}\n${
 /** A page of another PC shows only as that PC's panel, opened from one of its panes (lib/browserPanels.ts). */
 const keptFor = (machineId: string, front: { selectedPaneId: string | null; selectedMachineId: string }): boolean =>
   machineId !== LOCAL_MACHINE && machineId === front.selectedMachineId && front.selectedPaneId !== null && browserPanels.offered() !== false;
+/**
+ * The address a page stands in a pane's own panel by (lib/docPanels.ts). Null for no page, and for one whose address
+ * the record would not read back: it would stand there until the next reload and be gone after it.
+ */
+const placedAddress = (page: string | null): string | null => page === null ? null : browserPanelUrl(pageAddress(page));
 
 type ClosedPanel =
   | { readonly kind: "file"; readonly preview: Preview }
@@ -123,24 +128,25 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
    */
   const openWebPage = useCallback((uri: string, shiftKey: boolean, machineId: string, reopening = false) => {
     if (machineId === selected.current.selectedMachineId && (reopening || wantsPanel(settings.webLinks, shiftKey))) {
-      const page = pageFor(uri, machineId, window.location, keptFor(machineId, selected.current));
-      if (page !== null && openInSplit(machineId, selected.current.selectedPaneId, { kind: "web", url: pageAddress(page) }, false)) return true;
+      const url = placedAddress(pageFor(uri, machineId, window.location, keptFor(machineId, selected.current)));
+      if (url !== null && openInSplit(machineId, selected.current.selectedPaneId, { kind: "web", url }, false)) return true;
     }
     return showWebPage(uri, shiftKey, machineId, reopening);
   }, [settings.webLinks, openInSplit, showWebPage]);
   /**
    * The panel the server keeps for `tabId`, put where this window's layout places pages (`place`, lib/useBrowserPanel.ts).
    * True where it stands in the panel of the pane the server names as its owner: it does already, or, where Open files
-   * is In a split, from now on.
+   * is In a split, from now on. A page that stood there with no panel known of it is that panel from now on.
    */
   const placeBrowserPanel = useCallback((panel: BrowserPanel, tabId: string): boolean => {
     if (!filePanelAvailable || findPane === undefined) return false;
     const owner = panel.owners.find((held) => held.tab_id === tabId);
     const pane = owner === undefined ? undefined : findPane(panel.machine_id, owner.pane_id);
-    const page = pageFor(panel.url, panel.machine_id, window.location, true);
-    if (pane === undefined || pane.tab_id !== tabId || page === null) return false;
-    const doc: PanelDocument = { kind: "web", url: pageAddress(page) };
-    return docPanels.of(panel.machine_id, pane)?.tabs.some((tab) => sameDocument(tab.doc, doc)) === true || (splitOn && docPanels.add(panel.machine_id, pane, doc));
+    const url = placedAddress(pageFor(panel.url, panel.machine_id, window.location, true));
+    if (pane === undefined || pane.tab_id !== tabId || url === null) return false;
+    const doc: PanelDocument = { kind: "web", url, panelId: panel.id };
+    const stands = docPanels.of(panel.machine_id, pane)?.tabs.some((tab) => sameDocument(tab.doc, doc)) === true;
+    return (stands || splitOn) && docPanels.add(panel.machine_id, pane, doc);
   }, [filePanelAvailable, findPane, splitOn]);
   const openFile = useCallback((preview: Parameters<typeof openPreview>[0], replace = false) => {
     const docks = filePanelAvailable && (preview.presentation ?? openPresentation(preview.path, settings.fileOpen)) === "panel";

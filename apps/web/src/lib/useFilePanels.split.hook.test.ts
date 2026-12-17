@@ -64,6 +64,8 @@ const frontTab = (): string | undefined => {
   const tab = panel?.tabs.find((candidate) => candidate.id === panel.active);
   return tab === undefined ? undefined : tab.doc.kind === "web" ? tab.doc.url : tab.doc.path;
 };
+/** the panel of the server's each page beside the pane is known as */
+const knownAs = (): (string | undefined)[] => (docPanels.of("local", PANE)?.tabs ?? []).flatMap((tab) => tab.doc.kind === "web" ? [tab.doc.panelId] : []);
 const PAGES = { webLinks: "panel" as const };
 const kept = (over: Partial<BrowserPanel> = {}): BrowserPanel => ({
   id: "bp_page", machine_id: "local", url: "http://localhost:5173/app", runs_in: "viewer", profile: "viewer", opened_at: 1,
@@ -273,4 +275,22 @@ it("says a panel stands in the layout where it does already, though Open files i
   await mount({}, { ...PAGES, fileOpen: "panel" });
   await act(async () => { expect(panels.placeBrowserPanel(kept(), "t1")).toBe(true); });
   expect(tabs()).toEqual(["web http://localhost:5173/app"]);
+});
+
+it("knows a placed page as the panel the server keeps: one that stood there with none takes it, and one known as a panel stays that panel", async () => {
+  await mount({}, PAGES);
+  await act(async () => { panels.openWebPage("http://localhost:5173/app", false, "local"); });
+  expect(knownAs()).toEqual([undefined]);
+  await act(async () => { expect(panels.placeBrowserPanel(kept(), "t1")).toBe(true); });
+  expect(knownAs()).toEqual(["bp_page"]);
+  await act(async () => { expect(panels.placeBrowserPanel(kept({ id: "bp_other" }), "t1")).toBe(true); });
+  expect(knownAs()).toEqual(["bp_page"]);
+});
+
+it("shows a page whose address the layout would not read back in the window's own place: in the split a reload would lose it", async () => {
+  await mount({}, PAGES);
+  const long = `http://localhost:5173/?q=${"a".repeat(2048)}`;
+  await act(async () => { expect(panels.openWebPage(long, false, "local")).toBe(true); });
+  expect(tabs()).toEqual([]);
+  expect(panels.webPage).toBe(long);
 });

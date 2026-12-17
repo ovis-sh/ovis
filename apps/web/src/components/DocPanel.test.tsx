@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { act, createElement, useContext, useSyncExternalStore } from "react";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
-import { docPanels } from "../lib/docPanels.ts";
+import { docPanels, type WebDocument } from "../lib/docPanels.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { stubGlobals } from "../lib/test-helpers.ts";
@@ -28,6 +28,10 @@ describe("a pane's document panel", () => {
   let opened: string[];
   let popups: string[];
   let pages: string[];
+  /** the panels the layout knew the pages by when they were drawn */
+  let panelIds: (string | undefined)[];
+  /** an address the app cannot frame has nothing put in its place */
+  let framed: boolean;
   let diffs: number;
 
   beforeEach(() => {
@@ -42,6 +46,8 @@ describe("a pane's document panel", () => {
     opened = [];
     popups = [];
     pages = [];
+    panelIds = [];
+    framed = true;
     diffs = 0;
     setTransport({
       ...nativeTransport,
@@ -94,7 +100,12 @@ describe("a pane's document panel", () => {
     return panel === null ? null : createElement("section", { className: "doc-panel" },
       createElement(DocPanel, {
         pane: P1, panel, shown: true, editable: false, watching: false, reachable: true, machineName: "pc", onOpenFile: (path: string) => { opened.push(path); }, onPopup: (path: string) => { popups.push(path); },
-        renderPage: (url: string, close: () => void) => { if (!pages.includes(url)) pages.push(url); return createElement(PageProbe, { url, close }); },
+        renderPage: ({ url, panelId }: WebDocument, close: () => void) => {
+          if (!framed) return null;
+          if (!pages.includes(url)) pages.push(url);
+          if (panelIds.at(-1) !== panelId || panelIds.length === 0) panelIds.push(panelId);
+          return createElement(PageProbe, { url, close });
+        },
       }));
   }
   const draw = () => page.render(createElement(SettingsProvider, null, createElement(Probe)));
@@ -264,6 +275,23 @@ describe("a pane's document panel", () => {
     await act(async () => { button("Reload page")!.click(); });
     expect(reloads()).toBe("1");
     expect(stats).toEqual(["docs/a.md"]);
+  });
+
+  it("hands a page's tab the panel the layout knows the page as, once the server keeps it", async () => {
+    await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }, false); });
+    await draw();
+    await act(async () => { docPanels.kept("local", "p1", "t1", PAGE, "bp_page"); });
+    expect(panelIds).toEqual([undefined, "bp_page"]);
+  });
+
+  it("says so in the tab of a page there is nothing to frame of, and still closes it as any tab", async () => {
+    framed = false;
+    await open("docs/a.md");
+    await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }, false); });
+    await draw();
+    expect(page.one<HTMLElement>('[role="tabpanel"]:not([hidden]) .web-panel-notice').dataset["failure"]).toBe("browser_wrong_pc");
+    await act(async () => { button("Close localhost:5173/app")!.click(); });
+    expect(tabs()).toEqual(["a.md"]);
   });
 
   it("sends a link inside a document to its owner, which decides where that file goes", async () => {

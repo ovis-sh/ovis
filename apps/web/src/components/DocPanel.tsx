@@ -15,7 +15,7 @@ import { FileDiff, Globe, RotateCw, X } from "lucide-react";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { noteBlock, noteBlockWord } from "../lib/diffLineNotes.ts";
-import { docPanels, type DiffDocument, type DocPanel as Panel, type DocTab, type FileDocument } from "../lib/docPanels.ts";
+import { docPanels, type DiffDocument, type DocPanel as Panel, type DocTab, type FileDocument, type WebDocument } from "../lib/docPanels.ts";
 import { fileFailure } from "../lib/fileFailure.ts";
 import { fileLineTarget, pathParts } from "../lib/filePaths.ts";
 import { useT } from "../lib/i18n.ts";
@@ -25,6 +25,7 @@ import { usePaneObserving } from "../lib/paneObserving.ts";
 import type { RepoDiffTarget } from "../lib/repoDiff.ts";
 import { pageLabel, shownAddress } from "../lib/webPanel.ts";
 import { wheelSideways } from "../lib/wheelSideways.ts";
+import { BrowserPanelNotice } from "./BrowserPanelFacts.tsx";
 import { FileGlyph } from "./FileGlyph.tsx";
 import { LazySurface } from "./LazySurface.tsx";
 import { FileViewer, RepoDiffViewer } from "./lazyViewers.ts";
@@ -49,10 +50,11 @@ export interface DocPanelProps {
   /** a tab's file is no text after all (a picture, a PDF, a folder named like one): it is shown in a popup, where such files go */
   onPopup: (path: string) => void;
   /**
-   * What stands in a tab that shows a page of the pane's PC, by the address that PC knows it by: the browser panel of
-   * the pane's tab (components/BrowserPanelSlot.tsx). `close` takes the tab out of the panel.
+   * What stands in a tab that shows a page of the pane's PC: the browser panel of the pane's tab
+   * (components/BrowserPanelSlot.tsx), or nothing for an address this window cannot frame, which the tab then says
+   * in the page's place. `close` takes the tab out of the panel.
    */
-  renderPage?: ((url: string, close: () => void) => ReactNode) | undefined;
+  renderPage?: ((doc: WebDocument, close: () => void) => ReactNode) | undefined;
 }
 
 const HEAD_BUTTON = "icon-button doc-panel-action flex-none w-[var(--pointer-target)] h-[var(--pointer-target)] rounded-sm text-inherit [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)] pointer-coarse:w-[var(--touch-target)] pointer-coarse:h-[var(--touch-target)]";
@@ -198,7 +200,9 @@ export function DocPanel({ pane, panel, shown, editable, watching, reachable, ma
       </div>
       {panel.tabs.map((tab) => (
         <UiTabsPanel key={tab.id} value={tab.id} keepMounted className="doc-panel-view flex-auto min-w-0 min-h-0 flex flex-col [&[hidden]]:hidden">
-          {opened.has(tab.id) && tab.doc.kind === "web" && <PageTab reloads={revisions.get(tab.id) ?? 0}>{renderPage?.(tab.doc.url, () => closeTab(tab.id))}</PageTab>}
+          {opened.has(tab.id) && tab.doc.kind === "web" && <PageTab reloads={revisions.get(tab.id) ?? 0}>
+            {renderPage?.(tab.doc, () => closeTab(tab.id)) ?? <BrowserPanelNotice address={nameOf(tab, machineId)} pc={machineName} failure="browser_wrong_pc" onRetry={() => reload(tab.id)} />}
+          </PageTab>}
           {opened.has(tab.id) && tab.doc.kind !== "web" && <LazySurface mode="pane" onClose={() => closeTab(tab.id)} resetKey={tab.id}>
             {tab.doc.kind === "file"
               ? <FileTab key={fileLineTarget(tab.doc.from ?? tab.doc.path).path} pane={pane} tab={tab} doc={tab.doc} shown={shown && tab.id === panel.active} editable={editable} reachable={reachable} revision={revisions.get(tab.id) ?? 0} onReload={() => reload(tab.id)} onClose={() => closeTab(tab.id)} onOpenFile={onOpenFile} onPopup={onPopup} />
