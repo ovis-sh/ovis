@@ -91,7 +91,7 @@ const VERSION_RETRY_MS = 60 * 60_000;
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
 
-export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, usage, usageLogin }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, paneStatusChanged, usage, usageLogin }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -133,6 +133,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   drainPending: (paneId: string) => void;
   holdPendingPane: (paneId: string, fault: { code: string; message: string }) => void;
   paneMoved?: (from: string, to: string) => void;
+  /** each pane status the hub tells its pages, as it tells them (delegations.ts follows a delegated task's target by it) */
+  paneStatusChanged?: (paneId: string, status: AgentStatus) => void;
   usage: UsageService;
   usageLogin: UsageLoginService;
 }) {
@@ -757,6 +759,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
 
   function broadcastAll(message: ServerMessage): void {
     if (message.type === "pane-status" || message.type === "pane-exited" || message.type === "session-changed") desktopActivity?.changed();
+    if (message.type === "pane-status") paneStatusChanged?.(message.pane_id, message.agent_status);
     machines?.localMessage(message);
     broadcastMessage(clients, message);
   }

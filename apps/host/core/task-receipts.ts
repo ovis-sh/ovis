@@ -29,6 +29,7 @@ export const taskKey = (scope: string, paneId: string, requestId: string): strin
 export class TaskReceipts {
   private readonly entries = new Map<string, Entry>();
   private readonly rows = new Map<string, string>();
+  private readonly watchers = new Set<(receipt: TaskReceipt) => void>();
 
   constructor(
     private readonly clients: ReadonlySet<Client>,
@@ -40,6 +41,12 @@ export class TaskReceipts {
     /** a receipt changed: its send's replay window starts again */
     private readonly changed: (key: string) => void,
   ) {}
+
+  /** Tells `watcher` each later state of every send that has a receipt (delegations.ts follows its own sends by command key). */
+  watch(watcher: (receipt: TaskReceipt) => void): () => void {
+    this.watchers.add(watcher);
+    return () => { this.watchers.delete(watcher); };
+  }
 
   /**
    * Whether the PC still works on the send: it answers the request, keeps its message queued, or awaits its turn's end.
@@ -76,6 +83,7 @@ export class TaskReceipts {
     entry.receipt = receipt;
     entry.at = this.elapsed();
     this.changed(key);
+    for (const watcher of this.watchers) watcher(receipt);
     if (entry.viewers === undefined) return;
     for (const client of this.clients) {
       if (!entry.viewers.has(client)) continue;

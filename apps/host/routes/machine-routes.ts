@@ -170,7 +170,10 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
     manager: machines, preferences, herdrSidebar, seen, browserPanels: ctx.services.browserPanels ?? undefined, pairings: events.pairings,
     ...machineVisibility(machines, windowCredential),
   } : undefined;
-  const managedReceipts = options.bridgeOnly === true && ctx.peer.kind !== "relay" && bearerMatches(request, token);
+  // a delegated task's send (delegations.ts): the agent's socket on this PC names the task, whose receipt its book follows
+  const delegationSend = commandBrowser !== undefined && loopback && !route.forwarded && ctx.peer.kind !== "relay"
+    && ctx.services.core.delegations.awaitsSend(commandBrowser);
+  const managedReceipts = (options.bridgeOnly === true && ctx.peer.kind !== "relay" && bearerMatches(request, token)) || delegationSend;
   const upgraded = ctx.upgrade(request, { headers, data: connectionData({
     ...permissions.terminalGrant(bridgeAuthorized), bridge: bridgeAuthorized, managedReceipts,
     ...(machineEvents === undefined ? {} : { machineEvents }),

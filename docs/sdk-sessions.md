@@ -262,6 +262,33 @@ ovis sdk call browser.read --input '{"panelId":"bp_...","controlKey":"..."}'
 
 The [ovis-workspace skill](../skills/ovis-workspace/SKILL.md#drive-a-page) walks an agent through it, refusals included.
 
+## Hand a task to another agent
+
+An agent in an Ovis pane can give a task to the agent in another pane of the same PC. Pass your own pane as
+`from`, the target row's `target` from `sessions.list`, and a key of your own: the same key with the same task
+answers the task it made and never sends it twice. `open` starts the agent in a new tab instead, and waits for
+the host to confirm its conversation.
+
+```ts
+const rows = await pc.sessions.list()
+const codex = rows.find(row => row.agent === "codex" && row.target)
+if (!codex?.target) throw new Error("No Codex pane with a confirmed conversation: use its Terminal")
+const task = await pc.sessions.delegate({ from: "w1:p1", to: codex.paneId, target: codex.target, message: "Add a test for parse()", key: crypto.randomUUID() })
+const [now] = await pc.sessions.delegations({ id: task.id, since: task.updated_at, waitMs: 60_000 })
+await pc.sessions.cancelDelegation(task.id, { by: "w1:p1", takeBack: true })
+```
+
+The task is an ordinary send to that target, so its `state` follows the send's task receipt: `sent`,
+`accepted`, `working`, then `done`, `failed`, `cancelled` or `unknown`. Codex names its turn, so its task ends
+as the turn does. Claude Code, Pi and agy name none: their task follows the pane's status, and ends `unknown`
+when that turn is over. Read the target's conversation for the result. `waiting` means the target asks its
+person something. While a pane runs a delegated task, the host refuses an SDK call's answer, text or keys
+there: only the person answers in Chat or Terminal. A pane whose row has no `target` takes no task
+(`delegation_target_required`). The host also refuses a task back to its delegator (`delegation_loop`), and a
+cancel by another pane than the delegator (`delegation_not_delegator`). A cancel interrupts the target's turn
+only while that turn is the task's. Both panes' Chat show the task as a card with Cancel. The host keeps tasks
+in memory, and nothing runs while there is none.
+
 ## Connect another tool
 
 `ovis mcp --stdio --only 'sessions.*'` exposes session tools except the two prompt tools.
