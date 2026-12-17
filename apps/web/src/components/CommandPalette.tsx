@@ -343,8 +343,8 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
   const selectedPane = snapshot?.panes.find((pane) => pane.pane_id === selectedPaneId);
   const browseStart = selectedPane && panePath(selectedPane) ? panePath(selectedPane) : null;
   const tabShown = selectedPane !== undefined;
-  // the open tab's bulk closes, only where its row's menu would close a tab too (lib/tabBulkClose.ts)
-  const bulkCloses = (scope: TabCloseScope): boolean => !!snapshot && selectedTab !== null && tabsToBulkClose(snapshot, machineId, selectedTab, scope, settings.pinnedTabs, paneLocked).length > 0;
+  // the open tab's bulk closes, only where its row's menu would close a tab too (lib/tabBulkClose.ts), and never on a PC this device only watches
+  const bulkCloses = (scope: TabCloseScope): boolean => !watching && !!snapshot && selectedTab !== null && tabsToBulkClose(snapshot, machineId, selectedTab, scope, settings.pinnedTabs, paneLocked).length > 0;
   const closesOthers = bulkCloses("others");
   const closesRight = bulkCloses("right");
   const { repositoryWorkspaces } = useRepositoryWorkspaces({ machineId, snapshot, online, watching, offered: worktreesOffered, listWorktrees: api.listWorktrees, readWorktreeInventory: api.readWorktreeInventory });

@@ -18,7 +18,7 @@ const roster = (tabs: string[], terminals: Record<string, string> = {}): Session
   tabs: tabs.map((tabId, index) => ({ tab_id: tabId, workspace_id: "w1", label: "", number: index + 1, pane_count: 1, focused: false, agent_status: "idle" })),
   panes: tabs.map((tabId) => pane(tabId, terminals[tabId])),
 });
-const pinOf = (tabId: string): string => tabPinKey("local", tabId, `${tabId}:term`);
+const pinOf = (tabId: string): string => tabPinKey("local", { tab_id: tabId, terminal_id: `${tabId}:term` });
 
 describe("pinned tabs in the tab strip", () => {
   let page: Page;
@@ -167,6 +167,13 @@ describe("pinned tabs in the tab strip", () => {
     await draw(roster(["t1", "t2", "t3"], { t3: "another terminal" }), "t1");
     expect(pinnedDrawn()).toEqual([]);
     expect(drawnTabs()).toEqual(["t1", "t2", "t3"]);
+  });
+
+  it("draws a pinned tab pinned under the new id a move gave it", async () => {
+    pin("t2");
+    await draw(roster(["t1", "t9", "t3"], { t9: "t2:term" }), "t1");
+    expect(pinnedDrawn()).toEqual(["t9"]);
+    expect(drawnTabs()).toEqual(["t9", "t1", "t3"]);
   });
 
   it("closes a pinned tab by its own Close, and its pin leaves with it", async () => {

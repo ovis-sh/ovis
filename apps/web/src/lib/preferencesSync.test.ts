@@ -273,8 +273,8 @@ describe("preferences sync", () => {
 });
 
 describe("pinned tabs between the devices of one server", () => {
-  const first = tabPinKey("local", "w1:t1", "term-1");
-  const second = tabPinKey("local", "w1:t2", "term-2");
+  const first = tabPinKey("local", { tab_id: "w1:t1", terminal_id: "term-1" });
+  const second = tabPinKey("local", { tab_id: "w1:t2", terminal_id: "term-2" });
   const pinning = (keys: string[]): Settings => ({ ...DEFAULT_SETTINGS, pinnedTabs: keys });
   let dir: string;
   let store: PreferenceStore;

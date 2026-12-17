@@ -20,10 +20,14 @@ export interface TabDragOut {
  * drag can still leave the strip (`outside`).
  * `lead`: the row's first tabs are a group of their own (the pinned tabs): a tab moves only among
  * its own group, so its insertion line stops at the group's edge.
+ * `order`: the tabs in the order herdr keeps, where the row draws another (pinned tabs first). A move
+ * is answered by that order, as `moveTab` returns it: a pin made meanwhile redraws the row and is no
+ * answer, and takes none away.
  */
-export function useTabReorder({ owner, tabs, strip, moveTab, failed, stale, outside, fixed = false, lead = 0 }: {
+export function useTabReorder({ owner, tabs, order = tabs, strip, moveTab, failed, stale, outside, fixed = false, lead = 0 }: {
   owner: string;
   tabs: HerdrTab[];
+  order?: readonly HerdrTab[];
   strip: RefObject<HTMLDivElement | null>;
   moveTab: (tabId: string, boundary: number) => Promise<TabMoved>;
   failed: (error: unknown) => void;
@@ -36,8 +40,9 @@ export function useTabReorder({ owner, tabs, strip, moveTab, failed, stale, outs
   const [moving, setMoving] = useState(false);
   const ids = tabs.map((tab) => tab.tab_id);
   const key = JSON.stringify(ids);
-  const current = useRef({ owner, key, ids, moveTab, failed, stale, outside, fixed, lead });
-  current.current = { owner, key, ids, moveTab, failed, stale, outside, fixed, lead };
+  const kept = JSON.stringify(order.map((tab) => tab.tab_id));
+  const current = useRef({ owner, kept, ids, moveTab, failed, stale, outside, fixed, lead });
+  current.current = { owner, kept, ids, moveTab, failed, stale, outside, fixed, lead };
   const press = useRef<Press | null>(null);
   const operation = useRef<Operation | null>(null);
   const suppressClick = useRef(false);
@@ -71,8 +76,8 @@ export function useTabReorder({ owner, tabs, strip, moveTab, failed, stale, outs
     // An unrelated snapshot received before the answer is not an acknowledgement, and must not enable
     // another stale-coordinate move.
     const op = operation.current;
-    if (op?.settled && key === op.expected) finishOperation(op);
-  }, [key, owner]);
+    if (op?.settled && kept === op.expected) finishOperation(op);
+  }, [key, kept, owner]);
   useLayoutEffect(() => {
     setMoving(false);
     suppressClick.current = false;
@@ -89,7 +94,7 @@ export function useTabReorder({ owner, tabs, strip, moveTab, failed, stale, outs
       if (operation.current !== op || current.current.owner !== saved.owner) return;
       op.expected = JSON.stringify(result.tabs.map((tab) => tab.tab_id));
       op.settled = true;
-      if (current.current.key === op.expected) finishOperation(op);
+      if (current.current.kept === op.expected) finishOperation(op);
       // Concurrent native edits may supersede this order before it is published. Give the gate
       // a deadline and report that the expected snapshot never arrived rather than getting stuck.
       else op.timer = window.setTimeout(() => {

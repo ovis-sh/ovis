@@ -13,12 +13,12 @@ import { TabStrip, type TabStripProps } from "./TabStrip.tsx";
 
 const TUI = appLayoutOf({ version: "0.9.5", protocol: 22 });
 const workspace: WorkspaceInfo = { workspace_id: "w1", label: "w1", active_tab_id: "t1", number: 1, tab_count: 1, pane_count: 1, focused: true, agent_status: "idle", worktree: null };
-const pane = (tabId: string, working = false): PaneInfo =>
-  ({ pane_id: `${tabId}:p`, workspace_id: "w1", tab_id: tabId, terminal_id: `${tabId}:term`, revision: 1, focused: false, agent_status: working ? "working" : "idle", ...(working ? { agent: "claude" } : {}) });
-const roster = (tabs: string[], working: string[] = []): SessionSnapshot => ({
+const pane = (tabId: string, working = false, terminal = `${tabId}:term`): PaneInfo =>
+  ({ pane_id: `${tabId}:p`, workspace_id: "w1", tab_id: tabId, terminal_id: terminal, revision: 1, focused: false, agent_status: working ? "working" : "idle", ...(working ? { agent: "claude" } : {}) });
+const roster = (tabs: string[], working: string[] = [], terminals: Record<string, string> = {}): SessionSnapshot => ({
   protocol: 22, version: "test", workspaces: [{ ...workspace, tab_count: tabs.length, pane_count: tabs.length }], layouts: [], agents: [],
   tabs: tabs.map((tabId, index) => ({ tab_id: tabId, workspace_id: "w1", label: "", number: index + 1, pane_count: 1, focused: false, agent_status: working.includes(tabId) ? "working" : "idle" })),
-  panes: tabs.map((tabId) => pane(tabId, working.includes(tabId))),
+  panes: tabs.map((tabId) => pane(tabId, working.includes(tabId), terminals[tabId])),
 });
 
 describe("closing several tabs from one tab's menu", () => {
@@ -215,6 +215,17 @@ describe("closing several tabs from one tab's menu", () => {
     expect(drawnTabs()).toEqual(["t1", "t2", "t3", "t4"]);
   });
 
+  it("drops the question once another tab took the id of a tab it named", async () => {
+    await draw(roster(["t1", "t2", "t3"], ["t3"]), "t1");
+    await menuOf("t1");
+    await pressMenu("close-others");
+    expect(dialogs()).toHaveLength(1);
+    // t3 was closed elsewhere and herdr gave its id to a new tab, at work too: the row reads the same, and is not
+    await draw(roster(["t1", "t2", "t3"], ["t3"], { t3: "another terminal" }), "t1");
+    expect(dialogs()).toHaveLength(0);
+    expect(closed).toEqual([]);
+  });
+
   it("asks nothing when the only agent at work is in the tab that stays", async () => {
     await draw(roster(["t1", "t2", "t3"], ["t1"]), "t1");
     await menuOf("t1");
@@ -225,12 +236,28 @@ describe("closing several tabs from one tab's menu", () => {
 
   it("asks the one tab's own question when a bulk close takes a single tab at work", async () => {
     await draw(roster(["t1", "t2"], ["t2"]), "t1");
+    await menuOf("t2");
+    await pressMenu("close-tab");
+    const ownQuestion = dialogs()[0]?.textContent;
+    await answer(false);
     await menuOf("t1");
     await pressMenu("close-others");
     expect(closed).toEqual([]);
     expect(dialogs()).toHaveLength(1);
+    expect(dialogs()[0]?.textContent).toBe(ownQuestion);
     await answer(true, 1);
     expect(closed).toEqual(["t2"]);
+  });
+
+  it("keeps that one-tab question a bulk close's: it goes, and closes nothing, once the bulk close would close other tabs", async () => {
+    await draw(roster(["t1", "t2"], ["t2"]), "t1");
+    await menuOf("t1");
+    await pressMenu("close-others");
+    expect(dialogs()).toHaveLength(1);
+    await draw(roster(["t1", "t2", "t3"], ["t2"]), "t1");
+    expect(dialogs()).toHaveLength(0);
+    expect(closed).toEqual([]);
+    expect(drawnTabs()).toEqual(["t1", "t2", "t3"]);
   });
 
   it("takes the palette's request for the open tab, and tells it was handled", async () => {

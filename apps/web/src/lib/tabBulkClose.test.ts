@@ -44,7 +44,7 @@ describe("the tabs a bulk close closes on a PC", () => {
     tabs: [tab("t1", "w1", 1), tab("t2", "w1", 2), tab("t3", "w1", 3), tab("t4", "w1", 4), tab("u1", "w2", 1)],
     panes: [pane("t1", "w1"), pane("t2", "w1"), pane("t3", "w1"), pane("t4", "w1"), pane("u1", "w2")],
   };
-  const pinned = [tabPinKey("local", "t3", "t3:term")];
+  const pinned = [tabPinKey("local", pane("t3", "w1"))];
   const locked = (paneId: string): boolean => paneId === "t4:p";
   const unlocked = (): boolean => false;
 
@@ -63,8 +63,8 @@ describe("the tabs a bulk close closes on a PC", () => {
     expect(ids(tabsToBulkClose(snapshot, "local", "t4", "right", pinned, unlocked))).toEqual([]);
   });
 
-  it("takes another PC's pin of the same tab id for no pin here", () => {
-    expect(ids(tabsToBulkClose(snapshot, "local", "t1", "others", [tabPinKey("desk", "t3", "t3:term")], unlocked))).toEqual(["t2", "t3", "t4"]);
+  it("takes another PC's pin of a terminal of the same id for no pin here", () => {
+    expect(ids(tabsToBulkClose(snapshot, "local", "t1", "others", [tabPinKey("desk", pane("t3", "w1"))], unlocked))).toEqual(["t2", "t3", "t4"]);
   });
 
   it("closes nothing for a tab the PC does not have", () => {

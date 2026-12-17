@@ -18,7 +18,7 @@ import { STRIP_AT_REST, stripPlaced, stripScrolled, stripSelected, type StripScr
 import { TAB_MIN_WIDTH, tabsInRow } from "../lib/tabOverflow.ts";
 import { tabsToBulkClose, type TabCloseScope } from "../lib/tabBulkClose.ts";
 import { herdrTabBoundary } from "../lib/tabOrder.ts";
-import { hasTabPins, pinnedFirst, pinnedTabIds, toggleTabPin, withoutTabPins } from "../lib/tabPins.ts";
+import { pinnedFirst, pinnedTabIds, toggleTabPin, withoutTabPins } from "../lib/tabPins.ts";
 import { PANE_TABPANEL_ID, paneTabPanelLabel } from "../lib/paneRegion.ts";
 import { CRAMPED_QUERY, paneInput, SOLO_PANE_QUERY, tabRowHidden, withoutTabTwins } from "../lib/paneCanvas.ts";
 import { rosterPanes } from "../lib/dagPane.ts";
@@ -148,7 +148,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   };
   const [editing, setEditing] = useState<{ tabId: string; value: string } | null>(null);
   const [sent, setSent] = useState<{ tabId: string; label: string } | null>(null);
-  const [confirm, setConfirm] = useState<{ tab: HerdrTab; title: string; body: string; stays?: HerdrTab | undefined } | null>(null);
+  const [confirm, setConfirm] = useState<{ tab: HerdrTab; title: string; body: string } | null>(null);
   // one question for a bulk close: `asked` is the tabs it named, so a yes closes those tabs and no others
   const [bulk, setBulk] = useState<{ tabId: string; scope: TabCloseScope; asked: string; title: string; body: string; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -258,16 +258,12 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   // a watching device moves no tab (the server refuses it read_only): the order is fixed for it as for the Herdr app's
   const reorderable = arrange && closable;
   const externalDragActive = useRef(false);
-  const latestPins = useRef(pinnedIds);
-  latestPins.current = pinnedIds;
-  // herdr keeps its own order: a move in the drawn row is told to it there, and its answer is read back as the row draws it
+  // herdr keeps its own order: a move in the drawn row is told to it there, and that order is what answers the move
   const moveDrawnTab = async (tabId: string, boundary: number): Promise<TabMoved> => {
     const told = herdrTabBoundary(ordered.map((tab) => tab.tab_id), tabs.map((tab) => tab.tab_id), pinnedCount, tabId, boundary);
-    if (told === null) return { ok: true, tabs };
-    const moved = await moveTab(tabId, told);
-    return { ...moved, tabs: pinnedFirst(moved.tabs, latestPins.current) };
+    return told === null ? { ok: true, tabs: ordered } : moveTab(tabId, told);
   };
-  const reorder = useTabReorder({ owner: `${machineId}:${workspace.workspace_id}`, tabs, strip, moveTab: moveDrawnTab, fixed: !reorderable, lead: pinnedCount,
+  const reorder = useTabReorder({ owner: `${machineId}:${workspace.workspace_id}`, tabs, order: ordered, strip, moveTab: moveDrawnTab, fixed: !reorderable, lead: pinnedCount,
     failed: (reason) => setError(t("Move failed: {reason}", { reason: said(reason) })),
     stale: () => setError(t("Tab order did not refresh. Try again.")),
     outside: splitDrag ? {
@@ -557,7 +553,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const close = (tab: HerdrTab, stays?: HerdrTab): void => {
     const index = tabs.findIndex((candidate) => candidate.tab_id === tab.tab_id);
     const beside = stays ?? tabs[index + 1] ?? tabs[index - 1];
-    const pinned = hasTabPins(settings.pinnedTabs, machineId, tab.tab_id);
+    // a pinned tab's panes as they are now: its pin leaves by them, and a closed tab has none
+    const pinnedPanes = pinnedIds.has(tab.tab_id) ? snapshot.panes.filter((pane) => pane.tab_id === tab.tab_id) : [];
     const key = JSON.stringify([machineId, workspace.workspace_id, tab.tab_id]);
     if (closing.current.has(key)) return;
     closing.current.add(key);
@@ -585,8 +582,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     void closeTab(tab.tab_id).then(
       () => {
         handle.commit();
-        // its pin leaves with it, so no later tab is pinned by a key it left behind
-        if (pinned) updateSettings(({ pinnedTabs }) => ({ pinnedTabs: withoutTabPins(pinnedTabs, machineId, tab.tab_id) }));
+        if (pinnedPanes.length > 0) updateSettings(({ pinnedTabs }) => ({ pinnedTabs: withoutTabPins(pinnedTabs, machineId, pinnedPanes) }));
         // If a parent controlled snapshot did not apply the optimistic switch (e.g. standalone test), ensure selection settles unless user made a newer pick.
         if (latest.current.machineId !== machineId || latest.current.workspaceId !== workspace.workspace_id) return;
         if (beside && besidePane && latest.current.tabId === tab.tab_id && picks?.current === pickedAfter) {
@@ -613,28 +609,30 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   // also one the strip draws at work while herdr still reads it at rest: the tab's own mark says it is
   const atWork = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting";
   const tabAtWork = (tab: HerdrTab): boolean => rosterPanes(ownPanes(tab), selectedPane.pane_id).some((pane) => atWork(paneStatus(pane)) || atWork(knownStatus(sidebarStatus(machineId, pane))));
-  const requestClose = (tab: HerdrTab, stays?: HerdrTab): void => {
-    if (tabLocked(tab)) return;
-    setError(null);
+  // what a tab's own Close asks, and a bulk close too where that one tab is all it closes
+  const closeQuestion = (tab: HerdrTab): { title: string; body: string } => {
     const own = ownPanes(tab);
-    const visible = rosterPanes(own, selectedPane.pane_id);
     const what = own.length === 1 && own[0] ? displayPaneTitle(own[0]) : t("{n} panes", { n: own.length });
-    if (tabs.length > 1 && !tabAtWork(tab)) {
-      close(tab, stays);
-      return;
-    }
-    setConfirm({
-      tab,
-      stays,
-      title: t("Close tab {name}?", { name: nameOf(tab, visible) }),
+    return {
+      title: t("Close tab {name}?", { name: nameOf(tab, rosterPanes(own, selectedPane.pane_id)) }),
       body: tabs.length > 1
         ? t("Closes {name}. An agent in it is still at work, and stops with the tab.", { name: what })
         : t("Closes {name}. It is the last tab of {workspace}: the workspace closes with it, and the agents and shells in it stop.", { name: what, workspace: workspace.label }),
-    });
+    };
+  };
+  const requestClose = (tab: HerdrTab): void => {
+    if (tabLocked(tab)) return;
+    setError(null);
+    if (tabs.length > 1 && !tabAtWork(tab)) {
+      close(tab);
+      return;
+    }
+    setConfirm({ tab, ...closeQuestion(tab) });
   };
   // never a pinned tab or one holding a locked agent, and never for a watching device (lib/tabBulkClose.ts)
   const bulkTargets = (tab: HerdrTab, scope: TabCloseScope): HerdrTab[] => closable ? tabsToBulkClose(snapshot, machineId, tab.tab_id, scope, settings.pinnedTabs, paneLocked) : [];
-  const named = (targets: readonly HerdrTab[]): string => targets.map((target) => target.tab_id).join("\n");
+  // each tab with the terminals it holds: a tab that left and another that took its id are not the same tabs
+  const named = (targets: readonly HerdrTab[]): string => JSON.stringify(targets.map((target) => [target.tab_id, ...snapshot.panes.filter((pane) => pane.tab_id === target.tab_id).map((pane) => pane.terminal_id)]));
   const bulkStays = bulk ? tabs.find((tab) => tab.tab_id === bulk.tabId) : undefined;
   const bulkClosing = bulk && bulkStays ? bulkTargets(bulkStays, bulk.scope) : [];
   // the tabs that would close are not the ones the question named any more (one went, was pinned or locked from
@@ -642,20 +640,22 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   if (bulk && named(bulkClosing) !== bulk.asked) setBulk(null);
   const requestBulkClose = (tab: HerdrTab, scope: TabCloseScope): void => {
     const targets = bulkTargets(tab, scope);
-    // one tab is that tab's own close, with its own question
-    if (targets.length === 1) { requestClose(targets[0]!, tab); return; }
-    if (targets.length === 0) return;
+    const [only] = targets;
+    if (only === undefined) return;
     setError(null);
     const stopping = targets.filter(tabAtWork).length;
     if (stopping === 0) { for (const target of targets) close(target, tab); return; }
     const n = targets.length;
     setBulk({
       tabId: tab.tab_id, scope, asked: named(targets),
-      title: t("Close {n} tabs?", { n }),
-      body: stopping === 1
-        ? t("Closes {n} tabs. An agent in one of them is still at work, and stops with its tab.", { n })
-        : t("Closes {n} tabs. Agents in {m} of them are still at work, and stop with their tabs.", { n, m: stopping }),
-      label: t("Close {n} tabs", { n }),
+      // one tab is asked about as its own Close asks, and is this bulk close's still: it closes only while it is what the bulk close would close
+      ...(n === 1 ? { ...closeQuestion(only), label: t("Close tab") } : {
+        title: t("Close {n} tabs?", { n }),
+        body: stopping === 1
+          ? t("Closes {n} tabs. An agent in one of them is still at work, and stops with its tab.", { n })
+          : t("Closes {n} tabs. Agents in {m} of them are still at work, and stop with their tabs.", { n, m: stopping }),
+        label: t("Close {n} tabs", { n }),
+      }),
     });
   };
   const togglePin = (tab: HerdrTab): void => {
@@ -1119,7 +1119,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
         items={picker.workspaces ? workspaceItems(pickedTab) : pickerItems(pickedTab, picker.touch, picker.typing === true)} align="start" onClose={() => setPicker(null)} />}
       {moreAnchor && leftOut.length > 0 && <RowMenu anchor={moreAnchor} restoreFocusTo={moreAnchor} title={t("More tabs")} items={leftOut.map(tabItem)} align="start" onClose={() => setMoreAnchor(null)} />}
       {sheet && onSheetClose && <RowMenu anchor={sheet} title={t("Tabs of {workspace}", { workspace: workspace.label })} items={sheetItems()} onClose={onSheetClose} />}
-      {confirm && <ConfirmDialog title={confirm.title} body={confirm.body} confirmLabel={t("Close tab")} onConfirm={() => { const { tab: target, stays } = confirm; setConfirm(null); close(target, stays); }} onClose={() => setConfirm(null)} />}
+      {confirm && <ConfirmDialog title={confirm.title} body={confirm.body} confirmLabel={t("Close tab")} onConfirm={() => { const target = confirm.tab; setConfirm(null); close(target); }} onClose={() => setConfirm(null)} />}
       {bulk && bulkStays && named(bulkClosing) === bulk.asked && <ConfirmDialog title={bulk.title} body={bulk.body} confirmLabel={bulk.label} onConfirm={() => { setBulk(null); for (const target of bulkClosing) close(target, bulkStays); }} onClose={() => setBulk(null)} />}
     </>
   );

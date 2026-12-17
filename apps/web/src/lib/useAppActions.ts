@@ -14,7 +14,7 @@ import { rosterPanes } from "./dagPane.ts";
 import { adjacentTabPane, adjacentWorkspacePane, agentStepOrder, drawnAgentList, numberedTabPane, drawnWorkspaceRows, sidebarWorkspaceSteps, stepAgent, zoomedAway, type AgentTarget, type ViewedPane } from "./adjacentTarget.ts";
 import { lastViewedPane } from "./lastViewedPane.ts";
 import { currentSidebarPins, pinnedWorkspaceIds } from "./sidebarPins.ts";
-import { hasTabPins, movedTabPins, pinnedTabIds } from "./tabPins.ts";
+import { pinnedTabIds } from "./tabPins.ts";
 import { sortWorkspacesByName } from "./workspaceOrder.ts";
 import type { AppActions, PaneView, PaneControls } from "./actions.ts";
 import { selectionStill } from "./selectionMark.ts";
@@ -269,8 +269,6 @@ export function useAppActions({
         if (moving !== null) movingPanes.current.add(moving);
         try {
           const moved = await host.workspaces.moveTabToWorkspace(tabId, workspaceId, machineId);
-          // the tab changed its ID with its workspace too: its pin goes with it (lib/tabPins.ts)
-          if (hasTabPins(latestSettings.current.pinnedTabs, machineId, tabId)) updateSettings(({ pinnedTabs }) => ({ pinnedTabs: movedTabPins(pinnedTabs, machineId, tabId, moved.tab_id) }));
           if (from === null) return;
           // the pane changed its ID with its workspace: what was kept under the old one, and the view showing it,
           // go with it; the server's pane-moved for the same move finds nothing left to carry

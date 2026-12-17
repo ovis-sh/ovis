@@ -351,7 +351,7 @@ describe("saved theme migration", () => {
   });
 
   it("keeps the pinned tabs in a key of their own, out of an old tab's whole-record save", () => {
-    const key = tabPinKey("local", "w1:t1", "term-1");
+    const key = tabPinKey("local", { tab_id: "w1:t1", terminal_id: "term-1" });
     expect(loadSettings().pinnedTabs).toEqual([]);
     saveSettings(sanitizeSettings({ pinnedTabs: [key] }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("pinnedTabs");
@@ -1903,7 +1903,7 @@ describe("shared settings", () => {
   });
 
   it("pins no tab until one is pinned, shares the pins with every browser, and keeps only well-formed keys", () => {
-    const key = tabPinKey("local", "w1:t1", "term-1");
+    const key = tabPinKey("local", { tab_id: "w1:t1", terminal_id: "term-1" });
     expect(DEFAULT_SETTINGS.pinnedTabs).toEqual([]);
     expect(SETTING_SCOPE.pinnedTabs).toBe("shared");
     expect(sanitizeSettings({ pinnedTabs: [key, 3, "", key, "local:p1"] }).pinnedTabs).toEqual([key]);
