@@ -52,6 +52,7 @@ import { FilePanelResizer } from "./components/FilePanelResizer.tsx";
 import { type RowMenuItem } from "./components/RowMenu.tsx";
 import { headerCrumb, showsChat } from "./lib/headerCrumb.ts";
 import { type Machine, LOCAL_MACHINE, paneStorageId } from "../../../packages/protocol/machines.ts";
+import type { WorkspacePrSelection } from "./lib/useSidebarPullRequests.ts";
 import { inNativeApp } from "./lib/nativeApp.ts";
 import { useTellAppWhichPc } from "./lib/useTellAppWhichPc.ts";
 import { serverIdOfPath, shellMode } from "./lib/shellMode.ts";
@@ -99,7 +100,7 @@ import { RemotePairingPrompt } from "./components/RemotePairingPrompt.tsx";
 import { useOwnWindowPrompts } from "./lib/useOwnWindowPrompts.ts";
 import { TelemetryNotice } from "./components/TelemetryControls.tsx";
 import { folderQueryFor } from "./lib/paletteFolders.ts";
-import { WebPanel } from "./components/WebPanel.tsx";
+import { BrowserPanelSlot } from "./components/BrowserPanelSlot.tsx";
 import { WebPanelContext } from "./lib/webPanel.ts";
 import { directHostOf, useDirectNotice } from "./lib/directNotice.ts";
 import { relayNoticeOf, useRelayNotice } from "./lib/relayNotice.ts";
@@ -326,7 +327,8 @@ export function App() {
   const addPcTo = addPcExit({ nativeApp: inNativeApp(), relayShell: shellMode() === "relay", pathname: window.location.pathname });
   const paneActionsRef = useRef<PaneActions | null>(null);
   const paneLocked = usePaneLocked(selectedMachineId);
-  const { filesOpen, setFilesOpen, filesDocked, filesCovered, revealFiles, viewing, openFile, closeFile, leaveFile, restoreFile, fileFromPop, forgetLeftFiles, diffViewing, openDiff, closeDiff, releaseDiff, presentation, fileDocked, webPage, closeWebPage, openWebPage, openDiffFile, reportFileKind, toggleFilePresentation, viewFile, canReopenPanel, reopenClosedPanel } = useFilePanels({ settings, filePanelAvailable, selectedPaneId, selectedMachineId });
+  const findPane = useCallback((machineId: string, paneId: string) => machinesRef.current.find((machine) => machine.id === machineId)?.snapshot?.panes.find((pane) => pane.pane_id === paneId), [machinesRef]);
+  const { filesOpen, setFilesOpen, filesDocked, filesCovered, revealFiles, viewing, openFile, openPaneFile, closeFile, leaveFile, restoreFile, fileFromPop, forgetLeftFiles, diffViewing, openDiff, closeDiff, releaseDiff, presentation, fileDocked, webPage, closeWebPage, openWebPage, openDiffFile, reportFileKind, toggleFilePresentation, viewFile, canReopenPanel, reopenClosedPanel } = useFilePanels({ settings, filePanelAvailable, selectedPaneId, selectedMachineId, findPane });
   // a diff's line notes go to its own pane: none while this window only watches that pane
   const diffPaneObserving = usePaneObserving(diffViewing?.paneId ? paneStorageId(diffViewing.machineId, diffViewing.paneId) : null);
   const { settingsOpen, setSettingsOpen, settingsLinkPage, setSettingsLinkPage, settingsLinkSection, setSettingsLinkSection, settingsPage, settingsSection, setSettingsSection, closeSettings, closeSettingsForLanding, onSettingsPage } = useSettingsDialog(initialLink);
@@ -756,11 +758,14 @@ export function App() {
   // More's header keeps only the path (the status bar's tooltip has it from 769px) and an omo goal
   const moreCrumbGoal = sessionLines?.goal ?? null;
   const [prOverviewOpen, setPrOverviewOpen] = useState(false);
-  const filesTabRequestSeqRef = useRef(0);
-  const [filesTabRequest, setFilesTabRequest] = useState<{ tab: "browse" | "changes" | "pr" | "docs"; seq: number; machineId?: string | undefined; paneId?: string | undefined; prDirectory?: string | null | undefined } | null>(null);
-  const consumeFilesTabRequest = useCallback((seq: number): void => {
-    setFilesTabRequest((current) => (current && current.seq === seq ? null : current));
-  }, []);
+  const [workspacePrDialog, setWorkspacePrDialog] = useState<WorkspacePrSelection | null>(null);
+  useEffect(() => {
+    if (!workspacePrDialog) return;
+    const machine = machines.find((item) => item.id === workspacePrDialog.machineId);
+    if (!machine || (machine.snapshot && !machine.snapshot.panes.some((pane) => pane.pane_id === workspacePrDialog.paneId))) {
+      setWorkspacePrDialog(null);
+    }
+  }, [workspacePrDialog, machines]);
   const openNewOn = useCallback((id: string): void => { setNewSessionMachineId(id); setNewTab(null); setNewSessionOpen(true); setDrawerOpen(false); }, []);
   const openNewGitUrl = useCallback((gitUrl: string): void => {
     setNewSessionMachineId(selectedMachineId);
@@ -769,13 +774,12 @@ export function App() {
     setNewSessionOpen(true);
     setDrawerOpen(false);
   }, [selectedMachineId]);
-  const openWorkspacePr = useCallback((machineId: string, paneId: string, checkoutPath?: string | null): void => {
+  const openWorkspacePr = useCallback((selection: WorkspacePrSelection): void => {
     if (fapOpenRef.current) closeFapSurface();
-    selectTarget(machineId, paneId, undefined, false, false);
-    setFilesTabRequest({ tab: "pr", seq: ++filesTabRequestSeqRef.current, machineId, paneId, prDirectory: checkoutPath ?? null });
-    revealFiles();
+    selectTarget(selection.machineId, selection.paneId, undefined, false, false);
+    setWorkspacePrDialog(selection);
     setDrawerOpen(false);
-  }, [closeFapSurface, selectTarget, revealFiles]);
+  }, [closeFapSurface, selectTarget]);
   const machineIds = useMemo(() => machines.map((machine) => machine.id), [machines]);
   const onRosterOpen = useCallback((machineId: string, paneId: string | null, focusInput = true): void => { if (fapOpenRef.current) closeFapSurface(); selectTarget(machineId, paneId, undefined, false, focusInput); }, [closeFapSurface, selectTarget]);
   const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
@@ -809,8 +813,6 @@ export function App() {
         onBrowseFolders={(path) => actions.openPalette(folderQueryFor(path, null))}
         onReopenPanel={actions.reopenPanel}
         machineName={selectedMachineId !== LOCAL_MACHINE || machines.length > 1 ? selectedMachine?.name : undefined}
-        tabRequest={filesTabRequest}
-        onConsumeTabRequest={consumeFilesTabRequest}
         onClose={() => setFilesOpen(false)} />
     </LazyFilesHost>
   );
@@ -927,7 +929,7 @@ export function App() {
           setTerminalPeek={setTerminalPeek} endPeek={endPeek} autoSelected={autoSelected} takesKeyboard={takesKeyboard} wideScreen={wideScreen} viewPicks={viewPicks} split={split}
           lastKeyAtRef={lastKeyAtRef} paneDragging={paneDragging} paneAreaRef={paneAreaRef} tabDrag={tabDrag} paneControls={paneControls} findRequest={findRequest}
           searchRequest={searchRequest} requestSearch={requestSearch} searchable={searchable} renameRequest={renameRequest} clearRenameRequest={clearRenameRequest}
-          closeTabRequest={closeTabRequest} clearCloseTabRequest={clearCloseTabRequest} paneActionsRef={paneActionsRef} openFile={openFile} setConnected={setConnected}
+          closeTabRequest={closeTabRequest} clearCloseTabRequest={clearCloseTabRequest} paneActionsRef={paneActionsRef} openFile={openPaneFile} docPanels={filePanelAvailable} fileEditable={fileEditable} setConnected={setConnected}
           setConnectedBefore={setConnectedBefore} paneLost={paneLost} setOutputStopped={setOutputStopped} setReportedBy={setReportedBy}
           handleServerMessage={handleServerMessage} picks={picks} selectPane={selectPane} selectedPane={selectedPane} selectedWorkspace={selectedWorkspace}
           targetHerdr={targetHerdr} selectedTitle={selectedTitle} tabPanelLabel={tabPanelLabel} terminalAttach={terminalAttach} lenses={lenses} view={view}
@@ -971,8 +973,9 @@ export function App() {
           <FileViewer key={fileViewerKey(viewing)} docked panelStart={<FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} />} path={viewing.path} paneId={viewing.paneId} onClose={closeFile} onOpen={(path) => openFile({ ...viewing, path, presentation })} onKind={reportFileKind} onTogglePresentation={toggleFilePresentation} keyboardActive={!settingsOpen} editable={fileEditable} />
         </LazySurface></MachineContext.Provider>}
         {filesOpen && filesDocked && filesDialog(true)}
-        {webPage !== null && !(viewing !== null && fileDocked) &&
-          <WebPanel key={webPage} url={webPage} docked={filePanelAvailable} covered={webDialogCover} onClose={() => closeWebPage()} panelStart={filePanelAvailable ? <FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} /> : undefined} />}
+        <BrowserPanelSlot page={webPage} hidden={viewing !== null && fileDocked} docked={filePanelAvailable} covered={webDialogCover} watching={auth?.role === "watch"} live={connected}
+          machines={machines} machineId={selectedMachineId} pane={selectedPane} open={openWebPage} close={closeWebPage}
+          panelStart={filePanelAvailable ? <FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} /> : undefined} />
       </div>
       </PanePressContext.Provider>
 
@@ -996,6 +999,8 @@ export function App() {
         filesDialog={filesDialog}
         prOverviewOpen={prOverviewOpen}
         onClosePrOverview={() => setPrOverviewOpen(false)}
+        workspacePrDialog={workspacePrDialog}
+        onCloseWorkspacePr={() => setWorkspacePrDialog(null)}
         onOpenGitUrl={openNewGitUrl}
         onOpenNewWorkspace={() => openNewOn(selectedMachineId)} />
     </div></AppLayoutContext.Provider></MachineContext.Provider></MachineSessionsProvider>

@@ -41,6 +41,7 @@ import { paneAfterClose } from "../lib/paneAfterClose.ts";
 import { optimisticRoster, useOptimisticSnapshot } from "../lib/optimisticRoster.ts";
 import { prefetchAgentKinds } from "../lib/dialogCache.ts";
 import { cancelHoverPrefetch, immediatePanePrefetch, scheduleHoverPrefetch, warmPaneSwitch } from "../lib/hoverPrefetch.ts";
+import { wheelSideways } from "../lib/wheelSideways.ts";
 import { cn } from "./ui/cn.ts";
 
 const DOT_STATUS_COLOR: Partial<Record<KnownStatus, string>> = {
@@ -383,11 +384,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   useLayoutEffect(() => {
     if (!scroll.current.moved) bringOpenTab();
   }, [faces]);
-  // a mouse wheel turns vertically: over a strip whose tabs do not fit it moves them sideways.
-  // Anything with sideways motion (a trackpad, even a mostly vertical diagonal swipe) is the
-  // browser's: moved by deltaY alone, the strip would go against the swipe's sideways part (#2103).
-  // React's own onWheel is passive, so the listener is the strip's own; `end` coming or going (a
-  // split opened or closed) draws the strip as a new node, which needs it again.
+  // a mouse wheel moves a strip whose tabs do not fit sideways (lib/wheelSideways.ts); `end` coming or going (a
+  // split opened or closed) draws the strip as a new node, which needs the listener again.
   const tabsHidden = !phoneRow && tabRowHidden(cramped, tabs.length, inHeader);
   const currentTabs = useRef(tabs);
   currentTabs.current = tabs;
@@ -426,17 +424,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   }, [browserTabs, shown, tabsHidden]);
   useEffect(() => {
     const row = strip.current;
-    if (!row) return;
-    const onWheel = (event: WheelEvent): void => {
-      if (event.ctrlKey || event.deltaX !== 0 || event.deltaY === 0 || row.scrollWidth <= row.clientWidth) return;
-      event.preventDefault();
-      // deltaY is in pixels, lines (Firefox's mouse wheel) or pages, as deltaMode says
-      const step = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? Number.parseFloat(getComputedStyle(row).fontSize) * 1.5 || 16
-        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? row.clientWidth : 1;
-      row.scrollLeft += event.deltaY * step;
-    };
-    row.addEventListener("wheel", onWheel, { passive: false });
-    return () => row.removeEventListener("wheel", onWheel);
+    return row ? wheelSideways(row) : undefined;
   }, [shown, tabsHidden, end === undefined]);
   const onScroll = (): void => {
     const row = strip.current;
@@ -776,7 +764,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                     )
                   : browserTabs
                     ? cn(
-                        "items-center flex-[0_1_auto] min-w-[var(--tab-min-w)] max-w-[var(--tab-max-w)] h-[var(--tab-h)] mb-0 border-[length:var(--hairline)] border-solid rounded-sm [@media(pointer:coarse)]:h-[44px]",
+                        "items-center flex-[0_1_auto] min-w-[var(--tab-min-w)] max-w-[var(--tab-max-w)] h-[var(--tab-h)] mb-0 border-[length:var(--hairline)] border-solid rounded-sm bg-clip-padding transition-[background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none [@media(pointer:coarse)]:h-[44px]",
                         active
                           ? "is-active bg-[var(--tab-open-bg)] border-[var(--tab-open-border)] shadow-[var(--tab-open-shadow)] [@media(pointer:coarse)]:min-w-[160px] [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:bg-transparent [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:border-[var(--divider)] [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:shadow-none"
                           : "border-transparent hover:bg-[var(--tab-hover-bg)]",

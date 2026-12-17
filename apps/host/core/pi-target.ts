@@ -1,5 +1,7 @@
 import { capturePiDeliveryAnchorRetrying, type PiDeliveryAnchor } from "../agents/pi/pi-delivery.ts";
 import { piTranscriptPath, piUnwrittenHeaderId, type PiTranscriptOptions } from "../agents/pi/pi.ts";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
+import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { AgentInfo, AgentSessionInfo } from "../../../packages/protocol/runtime-api.ts";
 import { HerdrError } from "../herdr/client.ts";
 import { reportAnsweredAt, reportClock } from "../herdr/report-clock.ts";
@@ -95,9 +97,23 @@ async function look(paneId: string, options: PiTranscriptOptions = {}, askedAt =
   return { found, seen: reportHolds(seen, reads) ? undefined : seen, reads };
 }
 
-/** A write check's lookup: each of its reads goes into the pin of the message it checks as herdr answers it. */
-export async function piTarget(paneId: string, pinned: PendingIdentity): Promise<Look> {
-  return look(paneId, {}, undefined, (read) => keepRead(pinned, read));
+/**
+ * A confirmed lookup outside a send's arrival: a write check's, whose reads each go into the pin of the message it checks as
+ * herdr answers them, or (no message) a roster's, which only wants the target it confirms (session-targets.ts).
+ */
+export async function piTarget(paneId: string, pinned?: PendingIdentity): Promise<Look> {
+  return look(paneId, {}, undefined, pinned && ((read) => keepRead(pinned, read)));
+}
+
+/**
+ * The send target of the branch a running Pi's own extension confirmed in its session file, or null: a file not
+ * written yet, or one whose branch the extension did not name, is no target. The file goes in as a hash, so its
+ * private path stays off the wire, and the branch beside it, as one file holds every branch.
+ */
+export function piBinding(pane: HerdrPane, target: Pin | undefined, lifetime: string | undefined): string | null {
+  if (!target?.selection || !target.fileIdentity || pane.agent !== "pi") return null;
+  const value = new Bun.CryptoHasher("sha256").update(JSON.stringify([target.path, target.fileIdentity])).digest("hex");
+  return sessionBinding({ ...pane, agent_session: { agent: "pi", source: "ovis:pi", kind: "id", value, selection: target.selection } }, lifetime);
 }
 
 /**

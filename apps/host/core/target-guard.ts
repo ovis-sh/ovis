@@ -20,7 +20,7 @@ import type { PendingIdentity } from "../panes/pending-input.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { ovisWriter, type OvisSource, type Writer, type WriteTargetGuard } from "../terminal/input-ledger.ts";
-import { checkPiTarget, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
+import { checkPiTarget, piBinding, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
 
 export const TARGET_CHANGED_FAULT = {
   code: "pending_target_changed",
@@ -184,6 +184,7 @@ export async function windowsShellIdle(
 }
 
 export interface TargetWriterDeps {
+  readonly currentLifetime?: (() => string | undefined) | undefined;
   readonly omoRequiresLivePin: (agent: string | null | undefined) => boolean;
   readonly omoSessionOf: (paneId: string) => { sessionId: string } | null | undefined;
   readonly verifyLiveOmoOwner: (paneId: string, pinned: PendingIdentity, pane?: HerdrPane) => Promise<boolean>;
@@ -248,6 +249,8 @@ export function createTargetWriter(
     // a loss any send of the message recorded on the shared Pi pin after this one arrived (pi-target.ts), read without awaiting
     if (identity.piConflict || piPinLost(identity)) return fail(targetChanged());
     const pane = livePane();
+    if (identity.agent === "pi" && identity.pendingTarget !== undefined &&
+        (!pane || piBinding(pane, identity.piSession, deps.currentLifetime?.()) !== identity.pendingTarget)) return fail(targetChanged());
     if (identity.codexSelection !== undefined || identity.agent === "codex") {
       const token = identity.codexSelection;
       if (token === undefined || (options.standaloneCodexCommand && token === null)) {

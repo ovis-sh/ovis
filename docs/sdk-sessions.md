@@ -7,11 +7,12 @@ an Ovis host and no separate agent service.
 ## Find a live agent
 
 In a terminal of the desktop app, `ovis sdk` reaches that app, on whatever port it picked; elsewhere
-it asks the address `ovis status` reports. For any other host (for example an Ovis whose port is set
-only in its own service environment), set `OVIS_URL`, with the usual `OVIS_TOKEN` or
-`OVIS_DEVICE_TOKEN`, or pass `--url`. `OVIS_URL` and `--url` always win. A `--url` on another origin
-than `OVIS_URL` takes no token from the environment: name it with `--token-env OVIS_TOKEN` or
-`--device-token-env OVIS_DEVICE_TOKEN`.
+it asks the address `ovis status` reports, and sends the environment's `OVIS_TOKEN` or
+`OVIS_DEVICE_TOKEN` there only after that address answers as an Ovis (`host_unverified` otherwise).
+For any other host (for example an Ovis whose port is set only in its own service environment), set
+`OVIS_URL`, with the usual `OVIS_TOKEN` or `OVIS_DEVICE_TOKEN`, or pass `--url`. `OVIS_URL` and
+`--url` always win. A `--url` on another origin than `OVIS_URL` takes no token from the environment:
+name it with `--token-env OVIS_TOKEN` or `--device-token-env OVIS_DEVICE_TOKEN`.
 Use the pane ID from the list in subsequent commands. Add `--machine-id` to target a connected PC.
 
 ```sh
@@ -61,8 +62,9 @@ pane before trying again.
 ## Keep a selection across a delay
 
 If a person chooses a pane before a send, pass the selected row's `target`. The SDK checks
-the machine and pane. The host checks the runtime, terminal and reported conversation again
-after waiting for input. A target is a check against a stale selection. It grants no access.
+the machine and pane. The host checks the runtime, terminal and verified conversation again
+after waiting for input. For an agent it cannot verify itself, that is the conversation the
+runtime reported. A target is a check against a stale selection. It grants no access.
 
 ```ts
 const row = (await pc.sessions.list()).find(item => item.paneId === "w1:p1")
@@ -75,6 +77,20 @@ A missing runtime identity or an unconfirmed session gives `target: null`. This 
 terminals where the runtime only knows the last conversation it saw. A targeted send requires
 the `session-target` feature and a driver that can address the selected conversation directly.
 Examples include a Codex turn on a verified thread and commands bound to a specific session.
+
+For Claude Code and Pi, the host decides the target itself. For Claude Code, it checks the
+foreground process against its current session record. For Pi, the running extension must
+confirm the selected branch of a saved session file. A hook report or a file path alone is
+not enough, so an older host gives these two agents no target. Neither does a pane on a
+herdr-core machine bridge, a machine this PC's core reaches (`hc machine add`): its
+processes run there, where this host cannot look. The row's `session` still
+shows only what the runtime reported, and it can be empty beside a target. Treat the binding
+as opaque. The host checks the selection again before the paste and before Enter. A switch
+the host sees invalidates the old target, even after a return to the same conversation in
+the same terminal and process. The terminal applies the bytes to the pane, so a switch in
+the moment between that last check and the write is not seen. Read the conversation to
+confirm where a message landed. If Enter was withheld, inspect Terminal for an unsent draft
+before doing anything else.
 
 If the host or driver cannot enforce the target, the SDK returns `session_target_unsupported`
 without typing into the pane. Do not automatically retry without the target. If the target
@@ -100,10 +116,22 @@ can still submit a model or effort without a binding.
 
 ## Identify a local Codex conversation
 
-Run `/statusline` in local Codex and enable `thread-id`. You can keep
-the other items in your footer. When two panes show the same answer, Chat can use the
-visible ID to find the matching conversation. With `/side` open, Chat checks which
-editor has focus. A new thread may have no saved history until the first message.
+On Linux and macOS, the first local Codex launch or resume through Ovis adds
+`thread-id` to the built-in status line in `$CODEX_HOME/config.toml`. The default
+folder is `~/.codex`. Ovis keeps your other items and skips an empty list or a
+custom provider. Anyone who sees that terminal can see the ID, including outside Ovis.
+
+To skip automatic setup, start the Ovis host with `OVIS_CODEX_THREAD_ID=0`.
+To change the footer yourself, run `/statusline` in Codex. Ovis records the first
+setup in `$CODEX_HOME/.ovis-thread-id-v1` so it won't undo your choice.
+If you save `config.toml` at the instant Ovis replaces it, Ovis keeps the displaced
+file as `$CODEX_HOME/.ovis-config-<uuid>.bak`. Compare it with `config.toml` to
+recover any settings you changed.
+
+On Windows, run `/statusline` in local Codex and enable `thread-id` to show the ID.
+When two panes show the same answer, Chat can use the visible ID to find the matching
+conversation. With `/side` open, Chat checks which editor has focus. A new thread
+may have no saved history until the first message.
 
 If the full ID takes up too much space, Codex 0.178.0 supports a custom MCP status line.
 On the machine running Codex, register the optional provider once with
