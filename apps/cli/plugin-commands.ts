@@ -129,6 +129,11 @@ function skillLines(status: AgentSkillsResponse): string {
  * the same files and record as the server's Settings → Agents (apps/host/services/agent-skills.ts).
  */
 export async function skillCommand(args: readonly string[]): Promise<number> {
+  // as the server's start and /api/agent-skills: the machine profile keeps no agent skills
+  if (machineProfile) {
+    process.stderr.write("ovis skill: the machine profile keeps no agent skills, so nothing was read or changed\n");
+    return 1;
+  }
   const active = activePluginScript(ROOT, port, APP_STATE_DIR);
   if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(pluginFile)) return await handOn(active, ["skill", ...args]);
   const json = args.includes("--json");
@@ -138,7 +143,8 @@ export async function skillCommand(args: readonly string[]): Promise<number> {
     process.stderr.write(`ovis skill: unexpected argument ${words.at(-1)}\nRun ovis skill --help for what it takes.\n`);
     return 2;
   }
-  const places = { home: homedir(), env: process.env, version: buildVersion() };
+  // the settings files merged in, as the server started from them reads CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME
+  const places = { home: homedir(), env, version: buildVersion() };
   let status: AgentSkillsResponse;
   try {
     status = action === "install" ? installAgentSkills(places, { automatic: false }) : action === "remove" ? removeAgentSkills(places) : agentSkillsStatus(places);

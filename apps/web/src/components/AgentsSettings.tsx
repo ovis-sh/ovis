@@ -232,7 +232,11 @@ function AgentSkillsGroup({ watching }: { watching: boolean }) {
   }, []);
   const change = (action: AgentSkillsChange["action"]): void => {
     setBusy(true);
-    changeAgentSkills(action).then((changed) => { setStatus(changed); setProblem(null); }, failed).finally(() => setBusy(false));
+    // a change can fail part way: what is there now is read again, under the change's own error
+    changeAgentSkills(action).then((changed) => { setStatus(changed); setProblem(null); }, (cause: unknown) => {
+      failed(cause);
+      return fetchAgentSkills().then(setStatus, () => undefined);
+    }).finally(() => setBusy(false));
   };
   if (status === null && problem === null) return null;
   const copies = status?.skills.flatMap((skill) => skill.copies) ?? [];

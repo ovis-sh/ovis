@@ -166,6 +166,26 @@ describe("installAgentSkills", () => {
     expect(existsSync(lock)).toBe(false);
   });
 
+  it("writes and removes nothing through a skills folder linked into a checkout, even inside the home", () => {
+    const checkout = join(home(), "code", "ovis", "skills");
+    mkdirSync(join(checkout, "ovis-workspace"), { recursive: true });
+    const shipped = renderAgentSkill("ovis-workspace", "0.5.17");
+    writeFileSync(join(checkout, "ovis-workspace", "SKILL.md"), shipped);
+    writeFileSync(join(checkout, "ovis-workspace", ".ovis-skill.json"), JSON.stringify({ version: "0.5.16", sha256: "0".repeat(64), replaces: null }));
+    mkdirSync(join(home(), ".agents"), { recursive: true });
+    symlinkSync(checkout, join(home(), ".agents", "skills"), "dir");
+    rmSync(join(home(), ".claude"), { recursive: true });
+    mkdirSync(join(home(), "dotfiles", "claude"), { recursive: true });
+    symlinkSync(join(home(), "dotfiles", "claude"), join(home(), ".claude"), "dir");
+
+    const status = installAgentSkills(places, { automatic: false });
+    expect(copies(status).map(({ place, state }) => `${place}:${state}`)).toEqual(["agents:customized", "claude:customized", "agents:customized", "claude:customized"]);
+    expect(existsSync(join(checkout, "ovis-setup"))).toBe(false);
+    expect(existsSync(join(home(), "dotfiles", "claude", "skills"))).toBe(false);
+    removeAgentSkills(places);
+    expect(readFileSync(join(checkout, "ovis-workspace", "SKILL.md"), "utf8")).toBe(shipped);
+  });
+
   it("writes nothing through a skills folder linked to a place outside the home", () => {
     const outside = join(root, "dotfiles", "agents-skills");
     mkdirSync(outside, { recursive: true });
@@ -213,6 +233,16 @@ describe("removeAgentSkills", () => {
     expect(existsSync(join(home(), ".agents"))).toBe(false);
     expect(existsSync(join(home(), ".claude", "skills"))).toBe(false);
     expect(existsSync(join(home(), ".claude"))).toBe(true);
+  });
+
+  it("records the removal before it touches a copy, so a start meanwhile installs none, though one copy could not be removed", () => {
+    installAgentSkills(places, { automatic: true });
+    // Claude Code's copy of ovis-setup cannot be taken away: where its lock goes is a folder
+    mkdirSync(join(home(), ".claude", "skills", "ovis-setup", ".ovis-skill.lock"));
+    expect(() => removeAgentSkills(places)).toThrow("could not be changed");
+    expect(agentSkillsStatus(places).removed).toBe(true);
+    installAgentSkills(at("0.5.18"), { automatic: true });
+    expect(existsSync(agentsCopy("ovis-workspace"))).toBe(false);
   });
 
   it("takes away Ovis's record where the person deleted the skill beside it", () => {

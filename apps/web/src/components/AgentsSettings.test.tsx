@@ -24,12 +24,14 @@ const SKILLS: AgentSkillsResponse = {
   ],
 };
 
-async function withAgentsPage({ installed, pathProblem, recheck, antigravity, models = false, codexModels, refusals = {}, skills = SKILLS, onSkills }: {
+async function withAgentsPage({ installed, pathProblem, recheck, antigravity, models = false, codexModels, refusals = {}, skills = SKILLS, onSkills, failSkills }: {
   installed: boolean | null;
   /** what GET /api/agent-skills answers */
   skills?: AgentSkillsResponse;
   /** answers POST /api/agent-skills with what it is sent */
   onSkills?: (action: string) => AgentSkillsResponse;
+  /** answers POST /api/agent-skills with a failure, after which GET answers what it gives (a change that went partly through) */
+  failSkills?: (action: string) => AgentSkillsResponse;
   /** Settings → Models instead of Agents */
   models?: boolean;
   /** what GET /api/agents/models answers for Codex; every agent answers 404 without it */
@@ -60,9 +62,14 @@ async function withAgentsPage({ installed, pathProblem, recheck, antigravity, mo
         ? Response.json(codexModels)
         : Response.json({ error: { code: refusals[url.searchParams.get("agent") ?? ""] ?? "no_model_list", message: "none" } }, { status: 404 });
       case "/api/integrations": return Response.json({ integrations: [] });
-      case "/api/agent-skills": return init?.method === "POST" && onSkills
-        ? Response.json(onSkills((JSON.parse(init.body as string) as { action: string }).action))
-        : Response.json(skills);
+      case "/api/agent-skills": {
+        const action = init?.method === "POST" ? (JSON.parse(init.body as string) as { action: string }).action : null;
+        if (action !== null && failSkills) {
+          skills = failSkills(action);
+          return Response.json({ error: { code: "agent_skills_unwritable", message: "Some agent skills could not be changed" } }, { status: 500 });
+        }
+        return Response.json(action !== null && onSkills ? onSkills(action) : skills);
+      }
       case "/api/cliproxy": return Response.json({ configured: false });
       case "/api/usage": return Response.json({
         server_time: new Date().toISOString(), providers: [],
@@ -111,6 +118,19 @@ test("shows each agent skill's version beside this Ovis's, leaves a customized c
     expect(buttons().map((button) => button.textContent)).toEqual(["Install"]);
   });
 });
+
+test("reads the agent skills again after a change that failed part way, and offers what fits what is there", () => withAgentsPage({ installed: true, skills: { ...SKILLS, outdated: false },
+  failSkills: () => ({ ...SKILLS, removed: true, outdated: false, skills: SKILLS.skills.map((skill) => ({ ...skill, copies: skill.copies.map((copy, index) => index === 0 && copy.state === "installed" ? { ...copy, state: "missing" as const, version: null } : copy) })) }),
+}, async (page) => {
+  await act(async () => {});
+  const group = page.one('[data-section="agent-skills"]');
+  const buttons = () => [...group.querySelectorAll<HTMLButtonElement>("button")].map((button) => button.textContent);
+  expect(buttons()).toEqual(["Remove"]);
+  await act(async () => { group.querySelector<HTMLButtonElement>("button")!.click(); });
+  await act(async () => {});
+  expect(group.textContent).toContain("Some agent skills could not be changed");
+  expect(buttons()).toEqual(["Install", "Remove"]);
+}));
 
 test("offers no update over agent skills a later Ovis on this PC wrote", () => withAgentsPage({ installed: true, skills: {
   ...SKILLS, app_version: "0.5.16", outdated: false,

@@ -106,35 +106,44 @@ function readMarker(folder: string): Marker | null {
   return { version: marker.version, sha256: marker.sha256, replaces: typeof marker.replaces === "string" ? marker.replaces : null };
 }
 
-/** Whether `dir`, as far as it exists, stays inside `base` once its links are followed. */
-function within(dir: string, base: string): boolean {
+/**
+ * Whether `dir`, as far as it exists, is reached from `base` through no link: a skills folder linked anywhere, a checkout
+ * or a dotfiles folder in the home included, is the person's, whose copies are never written or removed through it.
+ */
+function unlinked(dir: string, base: string): boolean {
   let existing = dir;
   while (lstatSync(existing, { throwIfNoEntry: false }) === undefined && dirname(existing) !== existing) existing = dirname(existing);
-  try {
-    const path = relative(realpathSync(base), realpathSync(existing));
-    return path === "" || (!path.startsWith("..") && !isAbsolute(path));
-  } catch { return false; }
+  try { return relative(realpathSync(base), realpathSync(existing)) === relative(base, existing); }
+  catch { return false; }
 }
 
-interface Found { copy: AgentSkillCopy; marker: Marker | null; hash: string | null }
+/** `folder`: the skill's folder is a real one, reached through no link, so Ovis may take its lock there and look again */
+interface Found { copy: AgentSkillCopy; marker: Marker | null; hash: string | null; folder: boolean }
 
 function find(name: AgentSkillName, { place, dir, base }: Root): Found {
   const folder = join(dir, name);
   const path = join(folder, "SKILL.md");
-  const as = (state: "missing" | "customized", marker: Marker | null = null): Found => ({ copy: { place, path, state, version: null }, marker, hash: null });
-  if (!within(dir, base)) return as("customized");
+  const as = (state: "missing" | "customized", inFolder: boolean, marker: Marker | null = null): Found => ({ copy: { place, path, state, version: null }, marker, hash: null, folder: inFolder });
+  if (!unlinked(dir, base)) return as("customized", false);
   const folderStat = lstatSync(folder, { throwIfNoEntry: false });
-  if (folderStat === undefined) return as("missing");
-  if (!folderStat.isDirectory()) return as("customized");
+  if (folderStat === undefined) return as("missing", false);
+  if (!folderStat.isDirectory()) return as("customized", false);
   const marker = readMarker(folder);
   const fileStat = lstatSync(path, { throwIfNoEntry: false });
-  if (fileStat === undefined) return as("missing", marker);
-  if (!fileStat.isFile() || marker === null) return as("customized");
-  const hash = sha256(readFileSync(path, "utf8"));
-  if (hash === marker.sha256) return { copy: { place, path, state: "installed", version: marker.version }, marker, hash };
+  if (fileStat === undefined) return as("missing", true, marker);
+  if (!fileStat.isFile() || marker === null) return as("customized", true);
+  let text: string;
+  try { text = readFileSync(path, "utf8"); }
+  catch (error) {
+    // taken away since the look above, by a removal
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return as("missing", true, marker);
+    throw error;
+  }
+  const hash = sha256(text);
+  if (hash === marker.sha256) return { copy: { place, path, state: "installed", version: marker.version }, marker, hash, folder: true };
   // a write that stopped after the record: the copy it replaced, of a version the record no longer names
-  if (hash === marker.replaces) return { copy: { place, path, state: "installed", version: null }, marker, hash };
-  return as("customized");
+  if (hash === marker.replaces) return { copy: { place, path, state: "installed", version: null }, marker, hash, folder: true };
+  return as("customized", true);
 }
 
 const found = (places: AgentSkillPlaces) => AGENT_SKILL_NAMES.map((name) => ({ name, copies: roots(places).map((root) => find(name, root)) }));
@@ -176,36 +185,58 @@ function eachCopy(places: AgentSkillPlaces, change: (name: AgentSkillName, root:
 function staleLock(path: string): boolean {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat === undefined || Date.now() - stat.mtimeMs > LOCK_STALE_MS) return true;
-  const pid = Number(readFileSync(path, "utf8").trim());
+  let text: string;
+  try { text = readFileSync(path, "utf8"); }
+  catch (error) {
+    // let go of since the look above: free to take
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+  const pid = Number(text.trim());
   if (!Number.isSafeInteger(pid) || pid <= 0) return true;
   try { process.kill(pid, 0); return false; }
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
 }
 
+/** how long a removal waits for a copy another Ovis is writing: its write takes milliseconds */
+const LOCK_WAIT_MS = 5_000;
+const pause = new Int32Array(new SharedArrayBuffer(4));
+
 /**
- * The copy in `folder` for this Ovis alone while it writes its record and skill (two files, which another Ovis of the PC
- * starting at the same moment could otherwise interleave into a copy neither takes for its own): the release, or null
- * while another Ovis holds it, whose copy is left to it.
+ * The copy in `folder` for this Ovis alone while it writes or removes its record and skill (two files, which another Ovis
+ * of the PC at the same moment could otherwise interleave into a copy neither takes for its own): the release, or null
+ * while another Ovis still holds it after `waitMs`.
  */
-function lockCopy(folder: string): (() => void) | null {
+function lockCopy(folder: string, waitMs: number): (() => void) | "gone" | null {
   const path = join(folder, LOCK);
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
     try {
       writeFileSync(path, `${process.pid}\n`, { flag: "wx" });
       return () => rmSync(path, { force: true });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !staleLock(path)) return null;
-      rmSync(path, { force: true });
+      // the folder went meanwhile (a removal took it): nothing is there to change
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return "gone";
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (staleLock(path)) { rmSync(path, { force: true }); continue; }
+      if (Date.now() >= deadline) return null;
+      Atomics.wait(pause, 0, 0, 5);
     }
   }
-  return null;
 }
 
-/** Runs `write` on the copy in `folder` as it is under its lock; nothing while another Ovis holds it. */
-function underLock(folder: string, name: AgentSkillName, root: Root, write: (now: Found) => void): void {
-  const release = lockCopy(folder);
-  if (release === null) return;
-  try { write(find(name, root)); }
+/**
+ * Runs `change` on the copy in `folder` as it is under its lock. An install leaves a copy another Ovis holds to it; a
+ * removal waits for it, as that Ovis may be writing the copy the person asked to remove.
+ */
+function underLock(folder: string, name: AgentSkillName, root: Root, { wait }: { wait: boolean }, change: (now: Found) => void): void {
+  const release = lockCopy(folder, wait ? LOCK_WAIT_MS : 0);
+  if (release === "gone") return;
+  if (release === null) {
+    if (wait) throw new Error("another Ovis of this PC is still writing it");
+    return;
+  }
+  try { change(find(name, root)); }
   finally { release(); }
 }
 
@@ -217,7 +248,7 @@ function underLock(folder: string, name: AgentSkillName, root: Root, write: (now
 export function installAgentSkills(places: AgentSkillPlaces, { automatic }: { automatic: boolean }): AgentSkillsResponse {
   const record = readRecord(places);
   if (automatic && record.removed) return agentSkillsStatus(places);
-  const created = new Set(record.created);
+  const created = new Set<string>();
   const stays = (copy: AgentSkillCopy) => copy.state === "customized" || (copy.state === "installed" && !updatable(copy, places.version));
   try {
     eachCopy(places, (name, root, { copy }) => {
@@ -225,8 +256,9 @@ export function installAgentSkills(places: AgentSkillPlaces, { automatic }: { au
       const folder = dirname(copy.path);
       const made = mkdirSync(folder, { recursive: true });
       if (made !== undefined) created.add(made);
-      underLock(folder, name, root, ({ copy: now, marker, hash }) => {
-        if (stays(now)) return;
+      underLock(folder, name, root, { wait: false }, ({ copy: now, marker, hash }) => {
+        // a removal recorded since this start began wins: Remove records it before it takes any copy, each under its lock
+        if (stays(now) || (automatic && readRecord(places).removed)) return;
         const text = renderAgentSkill(name, places.version);
         // the record first: a stop before the skill leaves the old copy, which the record still names (replaces)
         writeAtomic(join(folder, MARKER), `${JSON.stringify({ version: places.version, sha256: sha256(text), replaces: hash ?? marker?.sha256 ?? null } satisfies Marker)}\n`);
@@ -234,8 +266,12 @@ export function installAgentSkills(places: AgentSkillPlaces, { automatic }: { au
       });
     });
   } finally {
-    // what was written is recorded even when another copy failed: the removal is undone, and the folders made are known
-    if (record.removed || created.size !== record.created.length) writeRecord(places, { removed: false, created: [...created] });
+    // what was written is recorded even when another copy failed: an asked install undoes the removal, and the folders
+    // made are known; merged into the record as it is now, which a Remove meanwhile may have changed
+    const now = readRecord(places);
+    const removed = automatic && now.removed;
+    const all = [...new Set([...now.created, ...created])];
+    if (removed !== now.removed || all.length !== now.created.length) writeRecord(places, { removed, created: all });
   }
   return agentSkillsStatus(places);
 }
@@ -258,19 +294,26 @@ function prune(folder: string, top: string): void {
  * one), and keeps them removed for every Ovis on this PC.
  */
 export function removeAgentSkills(places: AgentSkillPlaces): AgentSkillsResponse {
-  const record = readRecord(places);
-  eachCopy(places, (name, root, { copy, marker }) => {
-    if (copy.state !== "installed" && marker === null) return;
-    const folder = dirname(copy.path);
-    underLock(folder, name, root, ({ copy: now, marker: record }) => {
-      if (now.state === "installed") rmSync(now.path, { force: true });
-      if (now.state === "installed" || record !== null) rmSync(join(folder, MARKER), { force: true });
+  // recorded before any copy is taken, so a start that reads it under a copy's lock writes nothing after this removal
+  const record = { ...readRecord(places), removed: true };
+  writeRecord(places, record);
+  try {
+    // decided under each copy's lock, not by a look before it: a write landing between the two files could pass for the
+    // person's copy for that moment
+    eachCopy(places, (name, root, { copy, folder: lockable }) => {
+      if (!lockable) return;
+      const folder = dirname(copy.path);
+      underLock(folder, name, root, { wait: true }, ({ copy: now, marker: kept }) => {
+        if (now.state === "installed") rmSync(now.path, { force: true });
+        if (now.state === "installed" || kept !== null) rmSync(join(folder, MARKER), { force: true });
+      });
+      const top = record.created.filter((made) => { const path = relative(made, folder); return !path.startsWith("..") && !isAbsolute(path); })
+        .sort((a, b) => a.length - b.length)[0];
+      prune(folder, top ?? folder);
     });
-    const top = record.created.filter((made) => { const path = relative(made, folder); return !path.startsWith("..") && !isAbsolute(path); })
-      .sort((a, b) => a.length - b.length)[0];
-    prune(folder, top ?? folder);
-  });
-  const left = record.created.filter((made) => lstatSync(made, { throwIfNoEntry: false }) !== undefined);
-  writeRecord(places, { removed: true, created: left });
+  } finally {
+    const now = readRecord(places);
+    writeRecord(places, { removed: now.removed, created: now.created.filter((made) => lstatSync(made, { throwIfNoEntry: false }) !== undefined) });
+  }
   return agentSkillsStatus(places);
 }
