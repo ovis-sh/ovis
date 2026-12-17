@@ -46,9 +46,13 @@ export function browserRequests(ask: Ask) {
       const query = tabId === undefined ? "" : `?tab_id=${encodeURIComponent(tabId)}`;
       return (await ask<BrowserPanelClosed>(one(id, query), { method: "DELETE", headers: FROM_APP, ...(signal && { signal }) })).panel;
     },
-    /** The panel's control and newest frame; with `after`, once they differ from the state numbered `after` (or ~25 s). */
-    controlState(id: string, after?: number, signal?: AbortSignal): Promise<ControlState> {
-      return ask<ControlState>(one(id, `/${CONTROL_SEGMENT}${after === undefined ? "" : `?after=${after}`}`), read(signal));
+    /**
+     * The panel's control and, with `frame`, its newest frame; with `after`, once they differ from the state numbered
+     * `after` (or ~25 s). Without `frame` the image (about 100 KB) is left out.
+     */
+    controlState(id: string, after?: number, signal?: AbortSignal, frame = true): Promise<ControlState> {
+      const query = [...(after === undefined ? [] : [`after=${after}`]), ...(frame ? [] : ["frame=0"])].join("&");
+      return ask<ControlState>(one(id, `/${CONTROL_SEGMENT}${query === "" ? "" : `?${query}`}`), read(signal));
     },
     startControl(id: string, paneId: string, signal?: AbortSignal): Promise<ControlStarted> {
       return ask<ControlStarted>(one(id, `/${CONTROL_SEGMENT}`), post({ pane_id: paneId }, {}, signal));

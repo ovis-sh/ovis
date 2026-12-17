@@ -14,9 +14,24 @@
  * - `holder`: who acts now. `person` from the moment the person uses the page in the panel until they hand it back
  *   or leave it alone for `PERSON_HOLD_MS`; the agent's actions are refused meanwhile, none is queued for later.
  * The control ends with that pane, with its tab's hold on the panel, with the panel, or when the agent ends it.
+ *
+ * Who may do what:
+ * - The agent's side (start, act, end) is answered only for a caller on this PC: its own loopback, not forwarded,
+ *   not through the relay (`browser_control_elsewhere`), as agents run here. The pane it names is taken at its word,
+ *   as everywhere in Ovis; the key ties every later action to the start.
+ * - The page stays on this PC's loopback: `navigate` takes only such an address (`browser_wrong_pc`, B1's rule), and the
+ *   browser refuses to load any other page itself, by a link, a redirect or a frame.
+ * - The person's side (input, hand-back) is answered only for an Ovis window: a request with its page's Origin, or one
+ *   through the relay, and never one that carries the agent's key (`browser_control_person_only`). A device that
+ *   drives this PC, through the relay or over the network too, sees the page's frames and may take it over, as it may
+ *   type into its terminals; a device that only watches sees who holds the page and what was done, never the page.
  */
+import { browserPanelUrl } from "./browser-panel.ts";
 
-/** `<panel>/control`: GET reads (`?after=<seq>` waits for a change), POST starts, DELETE ends. */
+/**
+ * `<panel>/control`: GET reads (`?after=<seq>` waits for a change; `?frame=0` leaves the image out), POST starts,
+ * DELETE ends.
+ */
 export const CONTROL_SEGMENT = "control";
 /** `<panel>/control/act`: one agent action, with the key in KEY_HEADER. */
 export const ACT_SEGMENT = "act";
@@ -147,20 +162,14 @@ const isSelector = (value: unknown): value is string => isText(value, MAX_SELECT
 const record = (value: unknown): Record<string, unknown> | null => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const only = (value: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(value).every((key) => keys.includes(key));
 
-/** An address the agent may open: http(s) without credentials. */
-export function controlUrl(given: unknown): string | null {
-  if (typeof given !== "string" || given.length > 2048 || !/^https?:\/\//i.test(given)) return null;
-  try {
-    const url = new URL(given);
-    return url.username === "" && url.password === "" ? url.href : null;
-  } catch { return null; }
-}
+/** An address the agent may open: one of this PC's own, as a panel's page is (browserPanelUrl). */
+export const controlUrl = (given: unknown): string | null => typeof given === "string" ? browserPanelUrl(given) : null;
 
 /** The action as the wire carries it, or null for anything else. */
 export function agentAction(value: unknown): AgentAction | null {
   const action = record(value);
   switch (action?.["kind"]) {
-    case "navigate": return only(action, ["kind", "url"]) && controlUrl(action["url"]) !== null ? { kind: "navigate", url: controlUrl(action["url"])! } : null;
+    case "navigate": return only(action, ["kind", "url"]) && typeof action["url"] === "string" && action["url"] !== "" ? { kind: "navigate", url: action["url"] } : null;
     case "read":
       if (!only(action, ["kind", "selector"]) || (action["selector"] !== undefined && !isSelector(action["selector"]))) return null;
       return action["selector"] === undefined ? { kind: "read" } : { kind: "read", selector: action["selector"] as string };

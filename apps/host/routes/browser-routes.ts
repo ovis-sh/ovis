@@ -29,9 +29,17 @@ const OPEN_FIELDS = new Set(["machine_id", "pane_id", "url", "profile"]);
  * approval: the agent's pane must be in a tab that holds the panel, and each action carries the key the start returned.
  */
 async function control(route: RouteRequest, controls: BrowserControls, id: string, rest: readonly string[]): Promise<Response> {
-  const { request, url } = route;
+  const { request, url, ctx, loopback, forwarded, permissions } = route;
   const { method } = request;
   const key = request.headers.get(KEY_HEADER) ?? "";
+  const relay = ctx.peer.kind === "relay";
+  // the agent's side: agents run on this PC, so only a caller here (B1's test for a page of this PC's loopback)
+  const agentHere = (): void => { if (!loopback || forwarded || relay) throw new BrowserPanelRefused("browser_control_elsewhere"); };
+  // the person's side: an Ovis window (its page's Origin, which admission checked) or the relay, never the agent's key
+  const person = (): void => {
+    const agentLike = request.headers.has(KEY_HEADER) || (!relay && !request.headers.has("origin"));
+    if (agentLike) throw new BrowserPanelRefused("browser_control_person_only");
+  };
   const body = async (): Promise<Record<string, unknown> | null> => {
     const value: unknown = await request.json().catch(() => null);
     return isJsonObject(value) ? value : null;
@@ -42,9 +50,13 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       const after = url.searchParams.get("after");
       const seq = after === null ? undefined : Number(after);
       if (seq !== undefined && !Number.isSafeInteger(seq)) return fail("invalid_query", "after is a whole number", 400);
-      return jsonResponse(await controls.state(id, seq, request.signal) satisfies ControlState, 200, NO_STORE);
+      const state = await controls.state(id, seq, request.signal);
+      // a device that only watches sees who holds the page and what was done, never the page
+      const framed = url.searchParams.get("frame") !== "0" && !permissions.readOnly;
+      return jsonResponse((framed ? state : { ...state, frame: null }) satisfies ControlState, 200, NO_STORE);
     }
     if (method === "POST") {
+      agentHere();
       const given = await body();
       if (given === null || Object.keys(given).some((field) => field !== "pane_id") || typeof given["pane_id"] !== "string" || given["pane_id"] === "") {
         return fail("invalid_body", "Expected { pane_id }", 400);
@@ -52,19 +64,25 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       return jsonResponse(await controls.start(id, given["pane_id"]) satisfies ControlStarted, 200, NO_STORE);
     }
     if (method !== "DELETE") return fail("method_not_allowed", "Use GET, POST or DELETE", 405);
+    agentHere();
     controls.endByAgent(id, key);
     return jsonResponse({ ended: true }, 200, NO_STORE);
   }
   if (rest.length > 1 || ![ACT_SEGMENT, INPUT_SEGMENT, HAND_BACK_SEGMENT].includes(rest[0]!)) return fail("not_found", "not found", 404);
   setRequestRoute(`${BROWSER_PANELS_PATH}/:id/${CONTROL_SEGMENT}/${rest[0]}`);
   if (method !== "POST") return fail("method_not_allowed", "Use POST", 405);
-  if (rest[0] === HAND_BACK_SEGMENT) return jsonResponse({ control: controls.handBack(id) } satisfies { control: BrowserControl }, 200, NO_STORE);
+  if (rest[0] === HAND_BACK_SEGMENT) {
+    person();
+    return jsonResponse({ control: controls.handBack(id) } satisfies { control: BrowserControl }, 200, NO_STORE);
+  }
   const given = await body();
   if (rest[0] === INPUT_SEGMENT) {
+    person();
     const input = personInput(given?.["input"]);
     if (input === null || Object.keys(given ?? {}).length !== 1) return fail("invalid_body", "Expected { input }", 400);
     return jsonResponse({ control: await controls.input(id, input) } satisfies { control: BrowserControl }, 200, NO_STORE);
   }
+  agentHere();
   const action = agentAction(given?.["action"]);
   if (action === null || Object.keys(given ?? {}).length !== 1) return fail("invalid_body", "Expected { action }", 400);
   return jsonResponse({ result: await controls.act(id, key, action) } satisfies { result: ActionResult }, 200, NO_STORE);

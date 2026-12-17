@@ -139,7 +139,7 @@ describe("client.browser control", () => {
       { path: `${at}/act`, method: "POST", body: { action: { kind: "type", text: "hi", selector: "#name", submit: true } }, key: "k-secret" },
       { path: `${at}/act`, method: "POST", body: { action: { kind: "scroll", dy: 200, dx: -10 } }, key: "k-secret" },
       { path: `${at}/act`, method: "POST", body: { action: { kind: "screenshot" } }, key: "k-secret" },
-      { path: at, method: "GET", body: undefined, key: null },
+      { path: `${at}?frame=0`, method: "GET", body: undefined, key: null },
       { path: at, method: "DELETE", body: undefined, key: "k-secret" },
     ]);
     expect(JSON.stringify(calls.map(({ path, body }) => ({ path, body })))).not.toContain("k-secret");
@@ -166,7 +166,7 @@ describe("client.browser control", () => {
     }
     expect(await invokeSurface(client, "browser.state", { panelId: PANEL.id }, { readOnly: true })).toEqual({ seq: 1, control: null, frame: null });
     expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
-      `POST /api/browser-panels/${PANEL.id}/control`, `POST /api/browser-panels/${PANEL.id}/control/act`, `GET /api/browser-panels/${PANEL.id}/control`,
+      `POST /api/browser-panels/${PANEL.id}/control`, `POST /api/browser-panels/${PANEL.id}/control/act`, `GET /api/browser-panels/${PANEL.id}/control?frame=0`,
     ]);
   });
 });

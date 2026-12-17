@@ -151,12 +151,14 @@ Only when the person asks you to use, test or look at a page this PC serves, suc
    `browser.click` (`"selector"`), `browser.type` (`"text"`, and `"selector"` to click into first,
    `"submit":true` to press Enter after), `browser.press` (`"key"`: `Enter`, `Tab`, `Escape`, an arrow key or one
    character), `browser.scroll` (`"dy"`, down when positive), `browser.navigate` (`"url"`) and
-   `browser.screenshot` (a PNG, base64 in `data`). Use only selectors from your latest read, and read again after
-   an action that changes the page.
+   `browser.screenshot` (a PNG, base64 in `data`). `browser.navigate` opens only another address of this PC
+   (`localhost` or `127.0.0.1` and a port), and the page cannot leave this PC by a link or a redirect either. Use
+   only selectors from your latest read, and read again after an action that changes the page.
 4. **When the person takes over**, an action answers `browser_control_paused`: they are using the page. Do not
-   retry in a loop. `ovis sdk call browser.state --input '{"panelId":"PANEL_ID"}'` says who holds it: wait until
-   its `holder` is `agent` again (they hand it back, or leave it alone for 10 seconds), then read the page again
-   before you act, since it may have changed. Reading and screenshots still answer meanwhile.
+   retry in a loop. `ovis sdk call browser.state --input '{"panelId":"PANEL_ID"}'` says who holds it (it carries no
+   image): check it about every 10 seconds, no more often, until its `holder` is `agent` again (they hand it back,
+   or leave the page alone for 10 seconds). Then read the page again before you act, since it may have changed. Only
+   the person can hand the page back: never try to. Reading and screenshots still answer meanwhile.
 5. **End** when you are done: `browser.end` with the same two fields. The panel stays open for the person. Your
    control also ends when your pane closes, or your tab lets go of the panel.
 
@@ -171,6 +173,7 @@ one unless the person gave it to you for that page. A key you hold drives only t
 | `browser_control_unavailable` | This PC has no Chrome, Chromium, Edge or Brave, or the page is another PC's. Tell the person. |
 | `browser_action_failed` | The page did not finish it: part of it may have happened (typed text half in, a click that landed). Read again and check what changed before you repeat a write; when you cannot tell, stop and tell the person. |
 | `browser_wrong_pc` | The address is not this PC's own. Ask the person for the page's `localhost` address. |
+| `browser_control_elsewhere` | Your call did not come from this PC itself (`OVIS_URL` points elsewhere, or through a forward). Use this terminal's own Ovis (step 1). |
 
 ## Another PC
 

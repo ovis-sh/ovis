@@ -13,13 +13,15 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { browserPanelUrl } from "../../../../packages/protocol/browser-panel.ts";
 import { CONTROL_VIEWPORT, type ControlFrame } from "../../../../packages/protocol/browser-control.ts";
 
 export interface ControlledPage {
   readonly targetId: string;
   url(): string;
   title(): string;
-  navigate(url: string): Promise<void>;
+  /** waits for the page's load, unless `signal` ends the wait first (the person took the page) */
+  navigate(url: string, signal?: AbortSignal): Promise<void>;
   evaluate(script: string): Promise<unknown>;
   /** `beforePress` runs between the move and the press, and stops the click by throwing: the press is never sent */
   click(x: number, y: number, beforePress?: () => void): Promise<void>;
@@ -92,7 +94,10 @@ class Pipe {
       for (let at = this.buffer.indexOf("\0"); at >= 0; at = this.buffer.indexOf("\0")) {
         const text = this.buffer.slice(0, at);
         this.buffer = this.buffer.slice(at + 1);
-        this.receive(JSON.parse(text) as Message);
+        let message: Message;
+        // Chrome is trusted, but one bad message must not take the host down: it is left out
+        try { message = JSON.parse(text) as Message; } catch { continue; }
+        this.receive(message);
       }
     });
   }
@@ -143,11 +148,14 @@ class Pipe {
 }
 
 /** The page's own events for one load: resolves at its `load`, rejects when it did not load. */
-function loaded(pipe: Pipe): { promise: Promise<void>; stop(): void } {
+function loaded(pipe: Pipe, signal?: AbortSignal): { promise: Promise<void>; stop(): void } {
   const { promise, resolve, reject } = Promise.withResolvers<void>();
   const timer = setTimeout(() => reject(new Error("the page did not finish loading")), LOAD_WAIT_MS);
   const off = pipe.on("Page.loadEventFired", () => resolve());
-  const stop = (): void => { clearTimeout(timer); off(); };
+  const abort = (): void => reject(new Error("the wait for the page was stopped"));
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
+  const stop = (): void => { clearTimeout(timer); off(); signal?.removeEventListener("abort", abort); };
   void promise.then(stop, stop);
   return { promise, stop };
 }
@@ -202,6 +210,20 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
     const target = (started["targetInfos"] as { targetId: string; type: string }[]).find((info) => info.type === "page");
     const targetId = target?.targetId ?? (await pipe.call("Target.createTarget", { url: "about:blank" }, true))["targetId"] as string;
     sessionId = (await pipe.call("Target.attachToTarget", { targetId, flatten: true }, true))["sessionId"] as string;
+    // the page stays on this PC's loopback: any other page load, by a link, a redirect or a frame, is refused here
+    pipe.on("Fetch.requestPaused", (params) => {
+      const requestId = params["requestId"];
+      const asked = (params["request"] as { url: string }).url;
+      const allowed = asked === "about:blank" || browserPanelUrl(asked) !== null;
+      void pipe.call(allowed ? "Fetch.continueRequest" : "Fetch.failRequest", allowed ? { requestId } : { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
+    });
+    await pipe.call("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] });
+    // one page: a tab the page opens (a link to a new window, window.open) is closed as it comes
+    pipe.on("Target.targetCreated", (params) => {
+      const info = params["targetInfo"] as { targetId: string; type: string };
+      if (info.type === "page" && info.targetId !== targetId) void pipe.call("Target.closeTarget", { targetId: info.targetId }, true).catch(() => undefined);
+    });
+    await pipe.call("Target.setDiscoverTargets", { discover: true }, true);
     await pipe.call("Page.enable");
     await pipe.call("Emulation.setDeviceMetricsOverride", { ...CONTROL_VIEWPORT, deviceScaleFactor: 1, mobile: false });
     let url = "about:blank";
@@ -230,8 +252,8 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
       targetId,
       url: () => url,
       title: () => title,
-      async navigate(to) {
-        const load = loaded(pipe);
+      async navigate(to, signal) {
+        const load = loaded(pipe, signal);
         const answer = await pipe.call("Page.navigate", { url: to }).catch((error: unknown) => { load.stop(); throw error; });
         if (typeof answer["errorText"] === "string" && answer["errorText"] !== "") {
           load.stop();

@@ -27,7 +27,11 @@ function pages() {
     const page = {
       targetId: `target-${n}`, closed: false,
       url: () => url, title: () => "Test page",
-      navigate: async (to: string) => { await step("navigate", ""); url = to; },
+      navigate: async (to: string, signal?: AbortSignal) => {
+        const stopped = new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(new Error("wait stopped")), { once: true }));
+        await Promise.race([step("navigate", ""), stopped]);
+        url = to;
+      },
       evaluate: async (script: string) => {
         await step("evaluate", "");
         return script.includes("elementFromPoint") ? { x: 40, y: 60, name: "Go" } : { url, title: "Test page", text: "hello", cut: false, elements: [] };
@@ -421,5 +425,30 @@ describe("review round 1", () => {
     tick(PERSON_HOLD_MS);
     expect((await controls.state(panelId)).control?.holder).toBe("agent");
     expect((await waiting).control?.holder).toBe("agent");
+  }));
+});
+
+describe("review round 2", () => {
+  it("the person's input does not wait for the agent's page load, and the load answers paused", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1");
+    const loading = fake.hold("navigate");
+    const navigating = controls.act(panelId, key, { kind: "navigate", url: "http://localhost:5173/slow" }).then(() => null, (error: unknown) => error);
+    await loading.began;
+    await controls.input(panelId, { kind: "click", x: 1, y: 1 });
+    expect(fake.sent).toEqual(["1 click 1,1"]);
+    expect(await navigating).toMatchObject({ code: "browser_control_paused" });
+    loading.release();
+  }));
+
+  it("opens no address but this PC's own", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1");
+    for (const url of ["http://192.168.1.20:3000/", "http://169.254.169.254/latest/meta-data/", "http://100.64.0.9:8080/", "https://example.com/", "file:///etc/passwd", "http://user:pw@localhost:1/"]) {
+      await refused(controls.act(panelId, key, { kind: "navigate", url }), "browser_wrong_pc");
+    }
+    expect(await controls.act(panelId, key, { kind: "navigate", url: "http://127.0.0.1:4000/x" })).toMatchObject({ kind: "done", url: "http://127.0.0.1:4000/x" });
   }));
 });

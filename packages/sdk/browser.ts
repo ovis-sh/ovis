@@ -24,6 +24,7 @@ export interface BrowserDriver {
   readonly panelId: string;
   /** Needed for every call; keep it to this task, never in a file or a log. */
   readonly key: string;
+  /** Opens another address of this PC's own (`localhost`, `127.0.0.1` and a port); any other is `browser_wrong_pc`. */
   navigate(url: string, options?: BrowserPanelOptions): Promise<ActionResult>;
   /** The page's text and its clickable or typable elements, each with a selector for `click` and `type`. */
   read(options?: BrowserPanelOptions & { readonly selector?: string | undefined }): Promise<PageRead>;
@@ -35,6 +36,7 @@ export interface BrowserDriver {
   scroll(dy: number, options?: BrowserPanelOptions & { readonly dx?: number | undefined }): Promise<ActionResult>;
   /** The page's view as a PNG, base64. */
   screenshot(options?: BrowserPanelOptions): Promise<{ mime: "image/png"; data: string }>;
+  /** Who holds the page and what was last done; no image (`screenshot` takes one). */
   state(options?: BrowserPanelOptions): Promise<ControlState>;
   end(options?: BrowserPanelOptions): Promise<void>;
 }
@@ -47,8 +49,10 @@ export interface CloseBrowserPanelOptions extends BrowserPanelOptions {
 /**
  * A PC's browser panels (packages/protocol/browser-panel.ts): pages that PC serves on its own localhost, each shown
  * as a panel of the tab it was opened from. The panel is drawn by the app's own window, in that browser's profile;
- * these calls open, read and close what the server keeps, and start no browser. A refusal rejects with an OvisError
- * under the protocol's own code (`BrowserRefusal`), as `browser_wrong_pc` for an address of another computer.
+ * `list`, `open`, `get`, `display` and `close` open, read and close what the server keeps and start no browser.
+ * `control` is the one that does: a headless browser on the panel's PC for an agent there to drive (BrowserDriver).
+ * A refusal rejects with an OvisError under the protocol's own code (`BrowserRefusal`), as `browser_wrong_pc` for an
+ * address of another computer.
  */
 export interface BrowserApi {
   list(options?: BrowserPanelOptions): Promise<BrowserPanel[]>;
@@ -66,6 +70,7 @@ export interface BrowserApi {
   control(panelId: string, paneId: string, options?: BrowserPanelOptions): Promise<{ control: BrowserControl; driver: BrowserDriver }>;
   /** The driver of a control started earlier, from its key. */
   driver(panelId: string, key: string): BrowserDriver;
+  /** Who holds the panel's page and what was last done, without the image. */
   controlState(panelId: string, options?: BrowserPanelOptions): Promise<ControlState>;
 }
 
@@ -119,7 +124,7 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
         if (result.kind !== "screenshot") throw new OvisError({ kind: "protocol", code: "unexpected_response", message: "browser.screenshot got no image back." });
         return { mime: result.mime, data: result.data };
       },
-      state: (options) => requests.controlState(panelId, undefined, checked(options, SIGNAL_KEYS, "browser.state")?.signal),
+      state: (options) => requests.controlState(panelId, undefined, checked(options, SIGNAL_KEYS, "browser.state")?.signal, false),
       end: (options) => requests.endControl(panelId, key, checked(options, SIGNAL_KEYS, "browser.end")?.signal),
     };
   };
@@ -155,7 +160,7 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
     driver,
     async controlState(panelId, options) {
       requireText(panelId, "panelId", "browser.controlState");
-      return requests.controlState(panelId, undefined, checked(options, SIGNAL_KEYS, "browser.controlState")?.signal);
+      return requests.controlState(panelId, undefined, checked(options, SIGNAL_KEYS, "browser.controlState")?.signal, false);
     },
   };
 }

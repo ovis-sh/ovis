@@ -8,6 +8,7 @@
 //
 // Prints one JSON report; exits 1 when a check fails.
 import assert from "node:assert/strict";
+import { networkInterfaces } from "node:os";
 import { createOvisClient } from "../packages/sdk/index.ts";
 import { withBrowser } from "./browser-page.ts";
 import { chromePath } from "./chrome-path.ts";
@@ -23,7 +24,7 @@ const PAGE = String.raw`<!doctype html><html><head><title>B2 test page</title><s
 </style></head><body>
   <div id="top"><h1>B2 test page</h1>
     <button id="go">Go</button> <span id="clicks">clicks: 0</span>
-    <form id="form"><input id="name" aria-label="Name"><button>Send</button></form><p id="sent">sent: none</p><pre id="events"></pre></div>
+    <form id="form"><input id="name" aria-label="Name"><button>Send</button></form><p id="sent">sent: none</p><pre id="events"></pre><a id="out" href="__LAN__">Out</a></div>
   <div id="tall"></div><div id="person">person</div>
   <script>
     window.events = [];
@@ -51,7 +52,19 @@ const code = async (run: Promise<unknown>): Promise<string> => run.then(() => "o
 process.env["OVIS_CHROME_PATH"] ||= chromePath();
 // the test boxes are containers, where Chrome's sandbox cannot start (headless-page.ts)
 process.env["OVIS_BROWSER_NO_SANDBOX"] ||= "1";
-const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
+// on every address of this machine: its LAN address answers with a page of its own, the one the agent must never load
+const lanAddress = Object.values(networkInterfaces()).flat().find((one) => one !== undefined && one.family === "IPv4" && !one.internal)?.address;
+let lanUrl = "";
+const site = Bun.serve({
+  hostname: "0.0.0.0", port: 0,
+  fetch(request): Response {
+    const url = new URL(request.url);
+    if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return new Response("<title>LAN</title>LAN_ONLY_PAGE", { headers: { "content-type": "text/html" } });
+    if (url.pathname === "/away") return Response.redirect(lanUrl, 302);
+    return new Response(PAGE.replace("__LAN__", lanUrl), { headers: { "content-type": "text/html" } });
+  },
+});
+lanUrl = `http://${lanAddress}:${site.port}/`;
 const pageUrl = `http://127.0.0.1:${site.port}/`;
 
 const report = await withBrowser(undefined, (browser) => withScene({ browser, tree: repo, label: "b2-live", renderer: "dom", runs: RUNS }, async (scene) => {
@@ -92,6 +105,21 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     const shot = await driver.screenshot();
     assert.equal(Buffer.from(shot.data, "base64").subarray(1, 4).toString(), "PNG");
   });
+  console.error("[b2] check: the page stays on this PC's loopback: an address, a redirect and a link to the LAN all fail");
+  await check("the page stays on this PC's loopback: an address, a redirect and a link to the LAN all fail", async () => {
+    assert.ok(lanAddress, "the machine has a LAN address");
+    const lan = lanUrl;
+    assert.match(await (await fetch(lan)).text(), /LAN_ONLY_PAGE/, "the LAN address answers this script");
+    assert.equal(await code(driver.navigate(lan)), "browser_wrong_pc");
+    assert.equal(await code(driver.navigate(`${pageUrl}away`)), "browser_action_failed");
+    assert.doesNotMatch((await driver.read()).text, /LAN_ONLY_PAGE/);
+    await driver.navigate(pageUrl);
+    await driver.click("#out").catch(() => undefined);
+    const after = await driver.read();
+    assert.doesNotMatch(after.text, /LAN_ONLY_PAGE/);
+    await driver.navigate(pageUrl);
+    return `refused ${lan} directly, by redirect and by link`;
+  });
   console.error("[b2] check: a pane of a tab that does not hold the panel cannot drive it, and a second agent waits for the first");
   await check("a pane of a tab that does not hold the panel cannot drive it, and a second agent waits for the first", async () => {
     assert.equal(await code(sdk.browser.control(panel.id, paneB)), "browser_control_not_yours");
@@ -119,7 +147,8 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     for (let attempt = 0; attempt < 3 && !paused; attempt++) {
       // each attempt starts with the agent holding the page, and counts only what reaches the page from then on
       if ((await sdk.browser.controlState(panel.id)).control?.holder === "person") {
-        await fetch(`${stack.origin}/api/browser-panels/${panel.id}/control/hand-back`, { method: "POST", headers: { "x-herdr-machine": "1" } });
+        // as the panel does: the person's side answers an Ovis window, which sends its page's Origin
+        await fetch(`${stack.origin}/api/browser-panels/${panel.id}/control/hand-back`, { method: "POST", headers: { "x-herdr-machine": "1", origin: stack.origin } });
       }
       from = (await pageEvents()).length;
       const before = await sdk.browser.controlState(panel.id);

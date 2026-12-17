@@ -1047,7 +1047,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "browser.control",
     category: "browser",
     access: "write",
-    description: "Start driving a browser panel's page as the agent in paneId (a pane of a tab that holds the panel). Returns the control and its key.",
+    description: "Start driving a browser panel's page as the agent in paneId (a pane of a tab that holds the panel), from this PC. Returns the control and its key.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1063,7 +1063,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     category: "browser",
     access: "read",
     readOnly: true,
-    description: "Read a browser panel's control: who holds the page (agent or person), its address and title, and the last action.",
+    description: "Read a browser panel's control: who holds the page (agent or person), its address and title, and the last action. No image: use browser.screenshot.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1077,7 +1077,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "browser.navigate",
     category: "browser",
     access: "write",
-    description: "Open an http(s) address in the controlled page.",
+    description: "Open another page of this PC's own (http://localhost:<port>/... or 127.0.0.1) in the controlled page; any other address is refused (browser_wrong_pc).",
     inputSchema: {
       type: "object",
       properties: {

@@ -12,7 +12,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  CONTROL_WAIT_MS, MAX_READ_ELEMENTS, MAX_READ_TEXT, PERSON_HOLD_MS,
+  CONTROL_WAIT_MS, MAX_READ_ELEMENTS, MAX_READ_TEXT, PERSON_HOLD_MS, controlUrl,
   type ActionResult, type AgentAction, type BrowserControl, type ControlAction, type ControlAgent, type ControlFrame,
   type ControlStarted, type ControlState, type PageRead, type PersonInput,
 } from "../../../../packages/protocol/browser-control.ts";
@@ -50,6 +50,8 @@ interface Control {
   lane: Promise<unknown>;
   /** counts the person's inputs: an agent action admitted before one of them sends nothing more after it */
   turn: number;
+  /** the agent's action running now, which the person's input stops waiting for (a slow page load) */
+  inflight: AbortController | null;
   ended: boolean;
   release: ReturnType<typeof setTimeout> | undefined;
 }
@@ -135,7 +137,7 @@ export class BrowserControls {
     const key = this.newKey();
     const control: Control = {
       panelId, agent, keyHash: hash(key), startedAt: this.now(), page: null, holder: "agent", personUntil: 0, lastAction: null,
-      lane: Promise.resolve(), turn: 0, ended: false, release: undefined,
+      lane: Promise.resolve(), turn: 0, inflight: null, ended: false, release: undefined,
     };
     // kept before the first await: a second agent asking meanwhile finds it held
     this.controls.set(panelId, control);
@@ -162,7 +164,10 @@ export class BrowserControls {
     }
     control.page = page;
     await this.turn(control, async () => {
-      try { await page.navigate(panel.url); } catch { /* the page says why itself (a dev server not up yet): the control stands */ }
+      const stop = new AbortController();
+      control.inflight = stop;
+      try { await page.navigate(panel.url, stop.signal); } catch { /* the page says why itself (a dev server not up yet): the control stands */ }
+      finally { if (control.inflight === stop) control.inflight = null; }
       control.lastAction = { by: "agent", kind: "navigate", target: panel.url, at: this.now() };
     });
     // its pane, its panel or its browser went while the page loaded: no key for a control that is gone
@@ -218,15 +223,21 @@ export class BrowserControls {
 
   async act(panelId: string, key: string, action: AgentAction): Promise<ActionResult> {
     const control = this.keyed(panelId, key);
+    // the page stays on this PC's own loopback, as a panel's page does (the browser refuses any other load itself)
+    if (action.kind === "navigate" && controlUrl(action.url) === null) throw new BrowserPanelRefused("browser_wrong_pc");
     const looks = action.kind === "read" || action.kind === "screenshot";
     const turn = control.turn;
     // the person's page is not changed, but the agent may still look at what they do
     if (!looks) this.agentTurn(control, turn);
     const result = await this.turn(control, async () => {
-      try { return await this.perform(control, action, turn); } catch (error) {
+      const stop = new AbortController();
+      control.inflight = stop;
+      try { return await this.perform(control, action, turn, stop.signal); } catch (error) {
         if (error instanceof BrowserPanelRefused || error instanceof ActionFailed) throw error;
         if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
         throw new ActionFailed("The page did not do it.");
+      } finally {
+        if (control.inflight === stop) control.inflight = null;
       }
     });
     this.changed(panelId);
@@ -237,7 +248,7 @@ export class BrowserControls {
     control.lastAction = { by: "agent", kind, ...extra, at: this.now() };
   }
 
-  private async perform(control: Control, action: AgentAction, turn: number): Promise<ActionResult> {
+  private async perform(control: Control, action: AgentAction, turn: number, signal: AbortSignal): Promise<ActionResult> {
     const page = control.page;
     if (page === null || control.ended) throw new BrowserPanelRefused("browser_control_ended");
     const done = (): ActionResult => ({ kind: "done", url: page.url(), title: page.title() });
@@ -255,7 +266,11 @@ export class BrowserControls {
       }
       case "navigate":
         this.agentTurn(control, turn);
-        await page.navigate(action.url).catch(() => { throw new ActionFailed(`The page at ${action.url} did not load.`); });
+        await page.navigate(action.url, signal).catch(() => {
+          // the person took the page while it loaded: that is why the wait ended
+          this.agentTurn(control, turn);
+          throw new ActionFailed(`The page at ${action.url} did not load.`);
+        });
         this.did(control, "navigate", { target: action.url });
         return done();
       case "click": {
@@ -321,6 +336,7 @@ export class BrowserControls {
     control.holder = "person";
     control.personUntil = this.now() + PERSON_HOLD_MS;
     control.turn += 1;
+    control.inflight?.abort();
     if (took) control.lastAction = { by: "person", kind: "take-over", at: this.now() };
     clearTimeout(control.release);
     // the panel hears when the page goes back to the agent, though nothing else changes then
