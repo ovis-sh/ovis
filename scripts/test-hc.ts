@@ -12,7 +12,7 @@
  * the real program beside itself, which still works under a scratch HOME.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { coreSocket, userCore } from "../packages/hc/core-socket.ts";
@@ -302,7 +302,7 @@ export async function stopTestCores(bin: string, cores: TestCore[], waitMs = STO
     await settle(() => !ended.some(pidAlive), waitMs);
     if (unproven.length > unprovenBefore) break;
   }
-  for (const [at, core] of cores.slice(0, stopped.length).entries()) if (core.root !== undefined) await stopCodexDaemon(envs[at]!, waitMs);
+  for (const [at, core] of cores.slice(0, stopped.length).entries()) if (core.root !== undefined) await stopCodexDaemon(envs[at]!, core.root, waitMs);
   return { stopped, killed, unproven, socketsLeft: envs.map((env) => env["HC_SOCKET"]!).filter((socket) => existsSync(socket)) };
 }
 
@@ -311,22 +311,25 @@ export async function stopTestCores(bin: string, cores: TestCore[], waitMs = STO
  * home's .codex/packages/app-server-daemon and starts it in a session of its own, so no pane's end and no core's stop
  * ends it, and it outlives the folder it runs from (hundreds of them, each holding its files open, ran out of fds on a
  * shared box). For a core whose environment is proven under its own folder (`root`: HOME, else the user's own Codex
- * would be ended), the daemon's own `app-server daemon stop` runs first, then whatever still runs from that package
- * folder (the stop leaves its pid-update-loop) is killed, before the folder can be deleted. Only Linux names a
- * process's program in /proc; elsewhere the stop alone runs.
+ * would be ended), and only for a Codex home under that folder too (CODEX_HOME, which isolationProblem does not
+ * check, may name one elsewhere), the daemon's own `app-server daemon stop` runs first, then whatever still runs from
+ * that package folder (the stop leaves its pid-update-loop) is killed, before the folder can be deleted. Only Linux
+ * names a process's program in /proc, by its real path (a TMPDIR reached through a link would match none of it);
+ * elsewhere the stop alone runs.
  */
-async function stopCodexDaemon(env: Record<string, string>, waitMs: number): Promise<void> {
+async function stopCodexDaemon(env: Record<string, string>, root: string, waitMs: number): Promise<void> {
   const packages = join(env["CODEX_HOME"] || join(env["HOME"]!, ".codex"), "packages", "app-server-daemon");
-  if (!existsSync(packages)) return;
+  if (!within(root, packages) || !existsSync(packages)) return;
   const codex = join(packages, "current", "bin", "codex");
   if (existsSync(codex)) {
     await Bun.spawn([codex, "app-server", "daemon", "stop"], { env, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: STOP_WAIT_MS, killSignal: "SIGKILL" }).exited;
   }
   if (process.platform !== "linux") return;
+  const installed = realpathSync(packages);
   const program = (pid: string): string | null => {
     try { return readlinkSync(`/proc/${pid}/exe`); } catch { return null; }
   };
-  const running = () => readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && within(packages, program(pid) ?? "/")).map(Number);
+  const running = () => readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && within(installed, program(pid) ?? "/")).map(Number);
   for (const pid of running()) {
     try {
       process.kill(pid, "SIGKILL");

@@ -343,19 +343,29 @@ const codexDaemon = async (home: string) => {
 };
 
 it.skipIf(process.platform !== "linux")("ends the Codex app-server daemon a Codex left in the core's own folder, and only there", async () => {
-  const own = coreFolder(root);
+  // a folder reached through a link, as under a linked TMPDIR: /proc names the daemon's program by its real path
+  const linked = join(root, "linked");
+  symlinkSync(mkdtempSync(join(root, "real-")), linked);
+  const own = coreFolder(linked);
   const daemon = await codexDaemon(own.env["HOME"]!);
-  // the same program outside the daemon's folder, and a daemon in a home no folder of the core's holds, are not the core's
+  // the same program outside the daemon's folder, a daemon in a home no folder of the core's holds, and one a core's
+  // CODEX_HOME names outside its folder are not the core's
   const other = join(own.root, "other-codex");
   copyFileSync(Bun.which("sleep")!, other);
   const bystander = Number((await new Response(Bun.spawn(["/bin/sh", "-c", '"$0" 60 >/dev/null 2>&1 & echo $!', other], { stdout: "pipe" }).stdout).text()).trim());
   const unowned = isolatedHcEnv(join(root, "no-folder"));
   const theirs = await codexDaemon(unowned["HOME"]);
+  const pointed = coreFolder(root);
+  const outside = join(root, "outside-codex");
+  const user = await codexDaemon(outside);
+  pointed.env["CODEX_HOME"] = join(outside, ".codex");
+  const pids = [daemon, bystander, theirs, user];
   try {
-    expect(await stopTestCores(silent, [{ env: own.env, pids: [], root: own.root }, { env: unowned, pids: [] }], 200)).toEqual({ stopped: [null, null], killed: [], unproven: [], socketsLeft: [] });
-    expect([daemon, bystander, theirs].map(alive)).toEqual([false, true, true]);
+    expect(await stopTestCores(silent, [{ env: own.env, pids: [], root: own.root }, { env: unowned, pids: [] }, { env: pointed.env, pids: [], root: pointed.root }], 200))
+      .toEqual({ stopped: [null, null, null], killed: [], unproven: [], socketsLeft: [] });
+    expect(pids.map(alive)).toEqual([false, true, true, true]);
   } finally {
-    for (const pid of [daemon, bystander, theirs]) try { process.kill(pid, "SIGKILL"); } catch {}
+    for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
   }
 });
 
