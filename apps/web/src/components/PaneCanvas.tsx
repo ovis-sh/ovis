@@ -351,7 +351,8 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     if (tab) setRenamingTab(tab);
   }, [renameRequest]);
   useLayoutEffect(() => {
-    if (closeTabRequest === null || !loneRowHidden || tabsInHeader || !presented || watching) return;
+    // a close asked for several tabs is the tab row's (TabStrip): a lone tab with no row has no other tab to close
+    if (closeTabRequest === null || closeTabRequest.scope !== undefined || !loneRowHidden || tabsInHeader || !presented || watching) return;
     rowItems(presented)?.tab.find((item) => item.id === "close-tab" && !item.disabled)?.run();
   }, [closeTabRequest]);
   useEffect(() => { if (menu && !snapshot?.panes.some((item) => item.pane_id === menu.paneId)) setMenu(null); }, [snapshot, menu]);

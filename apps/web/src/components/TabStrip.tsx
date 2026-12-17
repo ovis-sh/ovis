@@ -1,11 +1,11 @@
 /** The + opens a shell tab at once, as herdr's own new tab does. */
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, ArrowRight, Bot, ChevronDown, Ellipsis, Folder, FolderInput, Pencil, Plus, Terminal, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowRightToLine, Bot, ChevronDown, CopyX, Ellipsis, Folder, FolderInput, Pencil, Pin, PinOff, Plus, Terminal, X } from "lucide-react";
 
 import { flushSync } from "react-dom";
 import "./TabStrip.css";
 
-import type { HerdrPane, HerdrTab, PaneInfo, SessionSnapshot, WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
+import type { HerdrPane, HerdrTab, PaneInfo, SessionSnapshot, TabMoved, WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
 import { MAX_LABEL_CHARS } from "../../../../packages/protocol/labels.ts";
 import { ApiError, routeMissing } from "@ovis/sdk/host";
 import { useFacesArrived } from "../lib/fontFaces.ts";
@@ -16,6 +16,9 @@ import { autoTabLabel, customTabLabel, tabLabel } from "../lib/tabName.ts";
 import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { STRIP_AT_REST, stripPlaced, stripScrolled, stripSelected, type StripScroll } from "../lib/tabStripScroll.ts";
 import { TAB_MIN_WIDTH, tabsInRow } from "../lib/tabOverflow.ts";
+import { tabsToBulkClose, type TabCloseScope } from "../lib/tabBulkClose.ts";
+import { herdrTabBoundary } from "../lib/tabOrder.ts";
+import { hasTabPins, pinnedFirst, pinnedTabIds, toggleTabPin, withoutTabPins } from "../lib/tabPins.ts";
 import { PANE_TABPANEL_ID, paneTabPanelLabel } from "../lib/paneRegion.ts";
 import { CRAMPED_QUERY, paneInput, SOLO_PANE_QUERY, tabRowHidden, withoutTabTwins } from "../lib/paneCanvas.ts";
 import { rosterPanes } from "../lib/dagPane.ts";
@@ -69,6 +72,8 @@ const stripLayout = (): string => typeof window === "undefined" || !window.match
 const FOCUS_HANDOFF_MS = 500;
 const HEADER_TABS_QUERY = "(min-width: 769px)";
 const EMPTY_WORKSPACE_TARGETS: ReadonlySet<string> = new Set();
+/** the open tab's own actions a phone's tab list offers under its tabs: the list is where a phone manages its tabs */
+const SHEET_TAB_ACTIONS: ReadonlySet<string> = new Set(["move-left", "move-right", "pin-tab", "unpin-tab", "close-others", "close-right"]);
 
 const said = (reason: unknown): string => reason instanceof ApiError ? reason.detail : reason instanceof Error ? reason.message : String(reason);
 
@@ -112,7 +117,7 @@ export const LONG_PRESS_CLICK_MS = 600;
 
 export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, picks, onNewTab, onNewTerminal, onMoveToWorkspace, paneActions, panelId = PANE_TABPANEL_ID, splitDrag = false, renameRequest = null, onRenameHandled, closeRequest = null, onCloseHandled, end, inHeader = false, sheet = null, onSheetClose, browserTabs = false, closable = true, phoneRow = false }: TabStripProps) {
   const t = useT();
-  const { settings } = useSettings();
+  const { settings, update: updateSettings } = useSettings();
   const machineId = useMachineId();
   const roster = useRosterStore();
   const sidebarStatus = useSidebarStatus();
@@ -143,7 +148,9 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   };
   const [editing, setEditing] = useState<{ tabId: string; value: string } | null>(null);
   const [sent, setSent] = useState<{ tabId: string; label: string } | null>(null);
-  const [confirm, setConfirm] = useState<{ tab: HerdrTab; title: string; body: string } | null>(null);
+  const [confirm, setConfirm] = useState<{ tab: HerdrTab; title: string; body: string; stays?: HerdrTab | undefined } | null>(null);
+  // one question for a bulk close: `asked` is the tabs it named, so a yes closes those tabs and no others
+  const [bulk, setBulk] = useState<{ tabId: string; scope: TabCloseScope; asked: string; title: string; body: string; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [room, setRoom] = useState<{ width: number; add: number; open: number; gap: number } | null>(null);
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
@@ -194,14 +201,19 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     // a press held across the change (an alert opening another PC) would open the previous PC's tab menu over this one's
     cancelLongPress();
     // Native IDs can repeat on another PC. A pending dialog never changes its target PC.
-    setPicker(null); setEditing(null); setConfirm(null); setSent(null); setError(null);
+    setPicker(null); setEditing(null); setConfirm(null); setBulk(null); setSent(null); setError(null);
     refocus.current = null; closed.current = null;
   }, [owner]);
   const menuSnapshot = useOptimisticSnapshot(machineId, useRosterSnapshot(machineId, snapshot, picker !== null || moreAnchor !== null || sheet !== null));
   const panes = rosterPanes(menuSnapshot.panes.filter((pane) => pane.workspace_id === workspace.workspace_id), selectedPane.pane_id);
   const panesOf = (tab: HerdrTab): HerdrPane[] => panes.filter((pane) => pane.tab_id === tab.tab_id);
   // The snapshot order is authoritative; number identifies a tab and does not change on a move.
-  const tabs = snapshot.tabs.filter((tab) => tab.workspace_id === workspace.workspace_id);
+  const ordered = snapshot.tabs.filter((tab) => tab.workspace_id === workspace.workspace_id);
+  // the row draws pinned tabs first (lib/tabPins.ts); a tab's place in a name, and a move told to herdr, go by `ordered`
+  const pinnedIds = pinnedTabIds(settings.pinnedTabs, machineId, snapshot.panes);
+  const tabs = pinnedFirst(ordered, pinnedIds);
+  const pinnedCount = ordered.filter((tab) => pinnedIds.has(tab.tab_id)).length;
+  const openCompact = pinnedIds.has(selectedPane.tab_id) && editing?.tabId !== selectedPane.tab_id;
   // every tab still open on this PC: a tab moved to another workspace keeps its unfinished name
   const tabIds = snapshot.tabs.map((tab) => tab.tab_id).join("\n");
   // herdr numbers a new tab after the highest one left, so a closed tab's id comes back: its unfinished name must not come back with it
@@ -246,7 +258,16 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   // a watching device moves no tab (the server refuses it read_only): the order is fixed for it as for the Herdr app's
   const reorderable = arrange && closable;
   const externalDragActive = useRef(false);
-  const reorder = useTabReorder({ owner: `${machineId}:${workspace.workspace_id}`, tabs, strip, moveTab, fixed: !reorderable,
+  const latestPins = useRef(pinnedIds);
+  latestPins.current = pinnedIds;
+  // herdr keeps its own order: a move in the drawn row is told to it there, and its answer is read back as the row draws it
+  const moveDrawnTab = async (tabId: string, boundary: number): Promise<TabMoved> => {
+    const told = herdrTabBoundary(ordered.map((tab) => tab.tab_id), tabs.map((tab) => tab.tab_id), pinnedCount, tabId, boundary);
+    if (told === null) return { ok: true, tabs };
+    const moved = await moveTab(tabId, told);
+    return { ...moved, tabs: pinnedFirst(moved.tabs, latestPins.current) };
+  };
+  const reorder = useTabReorder({ owner: `${machineId}:${workspace.workspace_id}`, tabs, strip, moveTab: moveDrawnTab, fixed: !reorderable, lead: pinnedCount,
     failed: (reason) => setError(t("Move failed: {reason}", { reason: said(reason) })),
     stale: () => setError(t("Tab order did not refresh. Try again.")),
     outside: splitDrag ? {
@@ -282,7 +303,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     }
   }, [splitDrag]);
   const firstLines = useSyncExternalStore(subscribeTabLabels, shownTabLabels, shownTabLabels);
-  const placeOf = (tab: HerdrTab): number => tabs.findIndex((candidate) => candidate.tab_id === tab.tab_id) + 1;
+  const placeOf = (tab: HerdrTab): number => ordered.findIndex((candidate) => candidate.tab_id === tab.tab_id) + 1;
   const givenName = (tab: HerdrTab): string => sent?.tabId === tab.tab_id ? sent.label : tabLabel(tab, t, placeOf(tab));
   // a tab herdr still names by its number shows a few words of its first message (#2019); never herdr's own label
   const nameOf = (tab: HerdrTab, own: readonly HerdrPane[] = panesOf(tab)): string => {
@@ -413,7 +434,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
       const add = row.querySelector<HTMLElement>(".tab-strip-add");
       const addWidth = add ? add.getBoundingClientRect().width + (Number.parseFloat(getComputedStyle(add).marginLeft) || 0) : 0;
       const openTab = row.querySelector<HTMLElement>(".tab-strip-item.is-active");
-      const openWidth = (openTab && Number.parseFloat(getComputedStyle(openTab).minWidth)) || TAB_MIN_WIDTH;
+      // a pinned tab does not shrink: its drawn width, with the menu button beside it, is what it needs
+      const openWidth = (openTab && (openTab.classList.contains("is-compact") ? openTab.getBoundingClientRect().width : Number.parseFloat(getComputedStyle(openTab).minWidth))) || TAB_MIN_WIDTH;
       const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
       setRoom((was) => was?.width === row.clientWidth && was.add === addWidth && was.open === openWidth && was.gap === gap ? was : { width: row.clientWidth, add: addWidth, open: openWidth, gap });
     };
@@ -421,7 +443,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     const observer = new ResizeObserver(measure);
     observer.observe(row);
     return () => observer.disconnect();
-  }, [browserTabs, shown, tabsHidden]);
+  }, [browserTabs, shown, tabsHidden, openCompact, menuButton]);
   useEffect(() => {
     const row = strip.current;
     return row ? wheelSideways(row) : undefined;
@@ -433,7 +455,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
 
   const beginRename = (tab: HerdrTab): void => {
     setError(null);
-    const saved = sent?.tabId === tab.tab_id ? sent.label : customTabLabel(tab, tabs.findIndex((candidate) => candidate.tab_id === tab.tab_id) + 1) ?? "";
+    const saved = sent?.tabId === tab.tab_id ? sent.label : customTabLabel(tab, placeOf(tab)) ?? "";
     const draft = renameDrafts.current.get(tab.tab_id);
     setEditing({ tabId: tab.tab_id, value: draft !== undefined ? draft : saved });
   };
@@ -446,7 +468,10 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   useLayoutEffect(() => {
     if (closeRequest === null) return;
     const tab = tabs.find((candidate) => candidate.tab_id === selectedPane.tab_id);
-    if (tab && shown && !tabsHidden && closable) requestClose(tab);
+    if (tab && shown && !tabsHidden && closable) {
+      if (closeRequest.scope === undefined) requestClose(tab);
+      else requestBulkClose(tab, closeRequest.scope);
+    }
     onCloseHandled?.();
   }, [closeRequest]);
 
@@ -457,7 +482,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const rowShown = !tabsHidden || editing !== null;
   const openIndex = Math.max(0, tabs.findIndex((tab) => tab.tab_id === selectedPane.tab_id));
   const editingIndex = editing ? tabs.findIndex((tab) => tab.tab_id === editing.tabId) : -1;
-  const inRow = room === null ? null : new Set(tabsInRow(tabs.length, openIndex, room.width, room.add, room.open, editingIndex, room.gap));
+  const inRow = room === null ? null : new Set(tabsInRow(tabs.length, openIndex, room.width, room.add, room.open, editingIndex, room.gap, pinnedCount));
   const leftOut = inRow === null ? [] : tabs.filter((_, index) => !inRow.has(index));
   const drawnNext = (index: number): boolean => inRow === null ? index + 1 < tabs.length : inRow.has(index + 1);
   if (moreAnchor && leftOut.length === 0) setMoreAnchor(null);
@@ -481,13 +506,14 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     return opens?.agent ? opens : own.find((candidate) => candidate.agent);
   };
   const statusOf = (own: readonly HerdrPane[]): KnownStatus => rollupStatus(own.map((pane) => sidebarStatus(machineId, pane)));
-  const statusMark = (status: KnownStatus, inSheet = false): ReactNode => {
+  // `compact`: beside the icon of a pinned tab, which draws no name for the mark to stand after
+  const statusMark = (status: KnownStatus, inSheet = false, compact = false): ReactNode => {
     const classicIdle = inSheet && settings.statusIndicators === "classic" && (status === "idle" || status === "unknown");
     return (
       <span
         className={cn(
           "tab-strip-dot inline-flex flex-none items-center justify-center",
-          !inSheet && (browserTabs || phoneRow) && "order-2 ml-auto",
+          !inSheet && (compact ? "order-2" : (browserTabs || phoneRow) && "order-2 ml-auto"),
           settings.statusIndicators !== "classic" && "tab-strip-glyph",
           classicIdle
             ? "w-[var(--dot-size)] min-w-0 h-[var(--dot-size)] rounded-pill shadow-[inset_0_0_0_1.5px_var(--status-marker-idle)]"
@@ -527,9 +553,11 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     });
   };
 
-  const close = (tab: HerdrTab): void => {
+  // `stays`: the tab a bulk close was asked on, which takes the selection and the focus in place of a neighbour that may be closing too
+  const close = (tab: HerdrTab, stays?: HerdrTab): void => {
     const index = tabs.findIndex((candidate) => candidate.tab_id === tab.tab_id);
-    const beside = tabs[index + 1] ?? tabs[index - 1];
+    const beside = stays ?? tabs[index + 1] ?? tabs[index - 1];
+    const pinned = hasTabPins(settings.pinnedTabs, machineId, tab.tab_id);
     const key = JSON.stringify([machineId, workspace.workspace_id, tab.tab_id]);
     if (closing.current.has(key)) return;
     closing.current.add(key);
@@ -557,6 +585,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     void closeTab(tab.tab_id).then(
       () => {
         handle.commit();
+        // its pin leaves with it, so no later tab is pinned by a key it left behind
+        if (pinned) updateSettings(({ pinnedTabs }) => ({ pinnedTabs: withoutTabPins(pinnedTabs, machineId, tab.tab_id) }));
         // If a parent controlled snapshot did not apply the optimistic switch (e.g. standalone test), ensure selection settles unless user made a newer pick.
         if (latest.current.machineId !== machineId || latest.current.workspaceId !== workspace.workspace_id) return;
         if (beside && besidePane && latest.current.tabId === tab.tab_id && picks?.current === pickedAfter) {
@@ -578,27 +608,59 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const tabLocked = (tab: HerdrTab): boolean => snapshot.panes.some((pane) => pane.tab_id === tab.tab_id && paneLocked(pane.pane_id));
   // a lock that lands while the confirmation is open (from another browser) takes the confirmation with it
   if (confirm && tabLocked(confirm.tab)) setConfirm(null);
-  const requestClose = (tab: HerdrTab): void => {
+  const ownPanes = (tab: HerdrTab): HerdrPane[] => snapshot.panes.filter((pane) => pane.tab_id === tab.tab_id).map((pane) => roster.pane(machineId, pane));
+  // a turn that waits on its background work would lose that work too
+  // also one the strip draws at work while herdr still reads it at rest: the tab's own mark says it is
+  const atWork = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting";
+  const tabAtWork = (tab: HerdrTab): boolean => rosterPanes(ownPanes(tab), selectedPane.pane_id).some((pane) => atWork(paneStatus(pane)) || atWork(knownStatus(sidebarStatus(machineId, pane))));
+  const requestClose = (tab: HerdrTab, stays?: HerdrTab): void => {
     if (tabLocked(tab)) return;
     setError(null);
-    const own = snapshot.panes.filter((pane) => pane.tab_id === tab.tab_id).map((pane) => roster.pane(machineId, pane));
+    const own = ownPanes(tab);
     const visible = rosterPanes(own, selectedPane.pane_id);
     const what = own.length === 1 && own[0] ? displayPaneTitle(own[0]) : t("{n} panes", { n: own.length });
-    // a turn that waits on its background work would lose that work too
-    // also one the strip draws at work while herdr still reads it at rest: the tab's own mark says it is
-    const atWork = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting";
-    const busy = visible.some((pane) => atWork(paneStatus(pane)) || atWork(knownStatus(sidebarStatus(machineId, pane))));
-    if (tabs.length > 1 && !busy) {
-      close(tab);
+    if (tabs.length > 1 && !tabAtWork(tab)) {
+      close(tab, stays);
       return;
     }
     setConfirm({
       tab,
+      stays,
       title: t("Close tab {name}?", { name: nameOf(tab, visible) }),
       body: tabs.length > 1
         ? t("Closes {name}. An agent in it is still at work, and stops with the tab.", { name: what })
         : t("Closes {name}. It is the last tab of {workspace}: the workspace closes with it, and the agents and shells in it stop.", { name: what, workspace: workspace.label }),
     });
+  };
+  // never a pinned tab or one holding a locked agent, and never for a watching device (lib/tabBulkClose.ts)
+  const bulkTargets = (tab: HerdrTab, scope: TabCloseScope): HerdrTab[] => closable ? tabsToBulkClose(snapshot, machineId, tab.tab_id, scope, settings.pinnedTabs, paneLocked) : [];
+  const named = (targets: readonly HerdrTab[]): string => targets.map((target) => target.tab_id).join("\n");
+  const bulkStays = bulk ? tabs.find((tab) => tab.tab_id === bulk.tabId) : undefined;
+  const bulkClosing = bulk && bulkStays ? bulkTargets(bulkStays, bulk.scope) : [];
+  // the tabs that would close are not the ones the question named any more (one went, was pinned or locked from
+  // elsewhere, or a new one came): nothing closes on an answer to another question
+  if (bulk && named(bulkClosing) !== bulk.asked) setBulk(null);
+  const requestBulkClose = (tab: HerdrTab, scope: TabCloseScope): void => {
+    const targets = bulkTargets(tab, scope);
+    // one tab is that tab's own close, with its own question
+    if (targets.length === 1) { requestClose(targets[0]!, tab); return; }
+    if (targets.length === 0) return;
+    setError(null);
+    const stopping = targets.filter(tabAtWork).length;
+    if (stopping === 0) { for (const target of targets) close(target, tab); return; }
+    const n = targets.length;
+    setBulk({
+      tabId: tab.tab_id, scope, asked: named(targets),
+      title: t("Close {n} tabs?", { n }),
+      body: stopping === 1
+        ? t("Closes {n} tabs. An agent in one of them is still at work, and stops with its tab.", { n })
+        : t("Closes {n} tabs. Agents in {m} of them are still at work, and stop with their tabs.", { n, m: stopping }),
+      label: t("Close {n} tabs", { n }),
+    });
+  };
+  const togglePin = (tab: HerdrTab): void => {
+    setError(null);
+    updateSettings(({ pinnedTabs }) => ({ pinnedTabs: toggleTabPin(pinnedTabs, machineId, tab.tab_id, snapshot.panes) }));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -699,16 +761,25 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const tabActions = (tab: HerdrTab): RowMenuItem[] => {
     const name = nameOf(tab);
     const about = (label: string): string => `${label} · ${name}`;
+    const at = tabs.findIndex((entry) => entry.tab_id === tab.tab_id);
+    const pinned = pinnedIds.has(tab.tab_id);
+    // a tab moves only among its own group: the pinned tabs, or the ones drawn after them
+    const [first, last] = pinned ? [0, pinnedCount - 1] : [pinnedCount, tabs.length - 1];
     return [
-      ...(reorderable && !reorder.moving && tabs.findIndex((entry) => entry.tab_id === tab.tab_id) > 0
+      ...(reorderable && !reorder.moving && at > first
         ? [{ id: "move-left", label: t("Move tab left"), title: about(t("Move tab left")), icon: ArrowLeft, run: () => reorder.moveAdjacent(tab.tab_id, -1) }] : []),
-      ...(reorderable && !reorder.moving && tabs.findIndex((entry) => entry.tab_id === tab.tab_id) < tabs.length - 1
+      ...(reorderable && !reorder.moving && at < last
         ? [{ id: "move-right", label: t("Move tab right"), title: about(t("Move tab right")), icon: ArrowRight, run: () => reorder.moveAdjacent(tab.tab_id, 1) }] : []),
       ...(canMoveOut(tab) ? [{ id: "move-workspace", label: t("Move to workspace…"), title: t("Move {tab} to", { tab: name }), icon: FolderInput, disabled: !closable,
         run: () => { if (picker) setPicker({ ...picker, workspaces: true }); } }] : []),
       { id: "new-agent-tab", label: t("New tab with agent…"), icon: Bot, disabled: !closable, run: onNewTab },
       ...(!renameOffered ? [] : [{ id: "rename-tab", label: t("Rename tab"), title: about(t("Rename tab")), icon: Pencil, disabled: !closable, run: () => beginRename(tab) }]),
+      pinned
+        ? { id: "unpin-tab", label: t("Unpin tab"), title: about(t("Unpin tab")), icon: PinOff, disabled: !closable, run: () => togglePin(tab) }
+        : { id: "pin-tab", label: t("Pin tab"), title: about(t("Pin tab")), icon: Pin, disabled: !closable, run: () => togglePin(tab) },
       ...(tabLocked(tab) || !closable ? [] : [{ id: "close-tab", label: t("Close tab"), title: t("Close {tab}", { tab: name }), icon: X, danger: true, run: () => requestClose(tab) }]),
+      ...(bulkTargets(tab, "others").length === 0 ? [] : [{ id: "close-others", label: t("Close other tabs"), title: about(t("Close other tabs")), icon: CopyX, danger: true, run: () => requestBulkClose(tab, "others") }]),
+      ...(bulkTargets(tab, "right").length === 0 ? [] : [{ id: "close-right", label: t("Close tabs to the right"), title: about(t("Close tabs to the right")), icon: ArrowRightToLine, danger: true, run: () => requestBulkClose(tab, "right") }]),
     ];
   };
 
@@ -743,7 +814,10 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
           const name = nameOf(tab, own);
           const shownName = chipName(tab, name, open);
           const tabStatusId = `${stripId}-desc-${tab.tab_id}`;
-          const tabDescription = [agentName ?? (browserTabs || phoneRow ? t("Shell") : null), status !== "unknown" ? t(STATUS_WORD[status]) : null].filter(Boolean).join(" · ");
+          const pinned = pinnedIds.has(tab.tab_id);
+          // a pinned tab is its icon and status alone; its name stays the button's name, and its rename field takes a full tab's room
+          const compact = pinned && editing?.tabId !== tab.tab_id;
+          const tabDescription = [agentName ?? (browserTabs || phoneRow || compact ? t("Shell") : null), status !== "unknown" ? t(STATUS_WORD[status]) : null, pinned ? t("Pinned") : null].filter(Boolean).join(" · ");
           const paneTitle = own.length === 1 && own[0] ? displayPaneTitle(own[0]) : t("{n} panes", { n: own.length });
           const tabTitle = paneTitle.includes(shownName) ? paneTitle : `${shownName} — ${paneTitle}`;
           const dropBefore = reorder.drag?.boundary === index;
@@ -753,6 +827,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
               className={cn(
                 "tab-strip-item relative flex",
                 own.length > 1 && "has-panes",
+                pinned && "is-pinned",
+                compact && "is-compact",
                 editing?.tabId === tab.tab_id && "is-editing",
                 reorder.drag?.tabId === tab.tab_id && "is-dragging opacity-55",
                 phoneRow
@@ -764,9 +840,10 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                     )
                   : browserTabs
                     ? cn(
-                        "items-center flex-[0_1_auto] min-w-[var(--tab-min-w)] max-w-[var(--tab-max-w)] h-[var(--tab-h)] mb-0 border-[length:var(--hairline)] border-solid rounded-sm bg-clip-padding transition-[background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none [@media(pointer:coarse)]:h-[44px]",
+                        "items-center h-[var(--tab-h)] mb-0 border-[length:var(--hairline)] border-solid rounded-sm bg-clip-padding transition-[background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none [@media(pointer:coarse)]:h-[44px]",
+                        compact ? "flex-none" : "flex-[0_1_auto] min-w-[var(--tab-min-w)] max-w-[var(--tab-max-w)]",
                         active
-                          ? "is-active bg-[var(--tab-open-bg)] border-[var(--tab-open-border)] shadow-[var(--tab-open-shadow)] [@media(pointer:coarse)]:min-w-[160px] [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:bg-transparent [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:border-[var(--divider)] [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:shadow-none"
+                          ? cn("is-active bg-[var(--tab-open-bg)] border-[var(--tab-open-border)] shadow-[var(--tab-open-shadow)] [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:bg-transparent [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:border-[var(--divider)] [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:shadow-none", !compact && "[@media(pointer:coarse)]:min-w-[160px]")
                           : "border-transparent hover:bg-[var(--tab-hover-bg)]",
                       )
                     : cn("items-stretch flex-none", active && "is-active bg-[var(--tab-open-bg)]"),
@@ -808,20 +885,24 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                     phoneRow
                       ? cn(
                           "relative flex-auto gap-[var(--space-1)] min-w-0 h-full py-0 px-[var(--space-2)] overflow-hidden select-none [-webkit-touch-callout:none] [&_.tab-strip-agent]:order-0 [&_.tab-strip-label]:order-1 [&_.tab-strip-label]:min-w-0 [&_.tab-strip-label]:overflow-hidden [&_.tab-strip-label]:text-ellipsis",
+                          compact && "justify-center",
                           active ? "text-text-strong font-semibold" : "text-text-dim font-normal",
                         )
                       : browserTabs
                         ? cn(
-                            "flex-auto gap-[var(--space-1)] min-w-0 h-full py-0 pl-[var(--space-1-5)] overflow-hidden [&_.tab-strip-agent]:order-0 [&_.tab-strip-label]:order-1 [&_.tab-strip-label]:min-w-0 [&_.tab-strip-label]:overflow-hidden [&_.tab-strip-label]:text-ellipsis",
-                            active && menuButton ? "pr-[var(--space-1)]" : "pr-[var(--space-half)]",
+                            "gap-[var(--space-1)] h-full py-0 overflow-hidden [&_.tab-strip-agent]:order-0 [&_.tab-strip-label]:order-1 [&_.tab-strip-label]:min-w-0 [&_.tab-strip-label]:overflow-hidden [&_.tab-strip-label]:text-ellipsis",
+                            compact
+                              ? "flex-none justify-center min-w-[calc(var(--tab-pinned-w)-2*var(--hairline))] px-[var(--space-1)]"
+                              : cn("flex-auto min-w-0 pl-[var(--space-1-5)]", active && menuButton ? "pr-[var(--space-1)]" : "pr-[var(--space-half)]"),
                             active
                               ? "text-text-strong font-semibold [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:text-text"
                               : "text-text-dim font-normal",
                           )
                         : cn(
-                            "gap-[var(--space-2)] py-0 px-[var(--space-3)] [.pane-slot_&]:gap-[var(--space-1)] [.pane-slot_&]:px-[var(--space-2)] [@media(max-width:768px)]:[.pane-slot_&_.tab-strip-label]:max-w-[min(var(--tab-max-w),40vw)] [@media(max-width:768px)]:[.pane-slot_&_.tab-strip-label]:overflow-hidden [@media(max-width:768px)]:[.pane-slot_&_.tab-strip-label]:text-ellipsis",
+                            "gap-[var(--space-2)] py-0 [.pane-slot_&]:gap-[var(--space-1)] [@media(max-width:768px)]:[.pane-slot_&_.tab-strip-label]:max-w-[min(var(--tab-max-w),40vw)] [@media(max-width:768px)]:[.pane-slot_&_.tab-strip-label]:overflow-hidden [@media(max-width:768px)]:[.pane-slot_&_.tab-strip-label]:text-ellipsis",
+                            compact ? "justify-center min-w-[var(--tab-pinned-w)] px-[var(--space-1)]" : "px-[var(--space-3)] [.pane-slot_&]:px-[var(--space-2)]",
                             active ? "text-text-strong font-semibold" : "text-text-dim font-medium",
-                            active && menuButton && "pr-[var(--space-1)] [.pane-slot_&]:pr-[var(--space-1)]",
+                            active && menuButton && !compact && "pr-[var(--space-1)] [.pane-slot_&]:pr-[var(--space-1)]",
                           ),
                   )}
                   data-tab-id={tab.tab_id}
@@ -897,10 +978,10 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                   // the middle button closes a tab, as it does a browser's
                   onAuxClick={(event) => { if (event.button === 1 && closable) { event.preventDefault(); requestClose(tab); } }}
                 >
-                  {busyStatus(status) && statusMark(status)}
+                  {busyStatus(status) && statusMark(status, false, compact)}
                   {agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentMark agent={agent} size={14} /></span>
-                    : (browserTabs || phoneRow) && <span className="tab-strip-agent is-shell [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)] [&_svg]:text-text-dim" aria-hidden="true"><Terminal /></span>}
-                  <span className="tab-strip-label">{shownName}</span>
+                    : (browserTabs || phoneRow || compact) && <span className="tab-strip-agent is-shell [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)] [&_svg]:text-text-dim" aria-hidden="true"><Terminal /></span>}
+                  <span className={compact ? "tab-strip-label visually-hidden" : "tab-strip-label"}>{shownName}</span>
                   {(phoneRow || soloPanes) && active && own.length > 1 && (() => {
                     const index = own.findIndex((pane) => pane.pane_id === selectedPane.pane_id) + 1;
                     return <span className={cn("tab-strip-position flex-none text-text-dim text-xs font-normal tabular-nums", phoneRow && "order-3")}><span aria-hidden="true">{index}/{own.length}</span><span className="visually-hidden">{", "}{t("Pane {index} of {count}", { index, count: own.length })}</span></span>;
@@ -928,7 +1009,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                   <Ellipsis aria-hidden="true" />
                 </button>
               )}
-              {browserTabs && closable && editing?.tabId !== tab.tab_id && !tabLocked(tab) && (
+              {browserTabs && closable && editing?.tabId !== tab.tab_id && !tabLocked(tab) && !pinned && (
                 <button
                   type="button"
                   className={cn(
@@ -986,7 +1067,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     return {
       id: `tab:${tab.tab_id}`, label: nameOf(tab, own), icon: Terminal,
       glyph: <span className="tab-sheet-marks inline-grid [grid-template-columns:calc(var(--dot-size)+3px)_18px] items-center justify-items-center gap-[var(--space-2)] flex-none" aria-hidden="true">{statusMark(status, true)}{agent ? <AgentMark agent={agent} size={18} /> : <Terminal aria-hidden="true" />}</span>,
-      ...(busyStatus(status) ? { hint: t(STATUS_WORD[status]) } : {}),
+      ...(pinnedIds.has(tab.tab_id) || busyStatus(status) ? { hint: [pinnedIds.has(tab.tab_id) ? t("Pinned") : null, busyStatus(status) ? t(STATUS_WORD[status]) : null].filter(Boolean).join(" · ") } : {}),
       current: tab.tab_id === selectedPane.tab_id,
       run: () => {
         const pane = paneFor(tab);
@@ -999,7 +1080,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
       ...tabItem(tab),
       ...(tabLocked(tab) || !closable ? {} : { aside: { label: t("Close {tab}", { tab: nameOf(tab) }), icon: X, run: () => requestClose(tab) } }),
     })),
-    ...(openTab && closable ? tabActions(openTab).filter((item) => item.id === "move-left" || item.id === "move-right") : [])
+    ...(openTab && closable ? tabActions(openTab).filter((item) => SHEET_TAB_ACTIONS.has(item.id)) : [])
       .map((item, index) => index === 0 ? { ...item, divider: true } : item),
     { id: "new-terminal", label: t("New terminal"), icon: Plus, divider: true, disabled: !closable, run: newTerminal },
     { id: "new-agent-tab", label: t("New tab with agent…"), icon: Bot, disabled: !closable, run: onNewTab },
@@ -1038,7 +1119,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
         items={picker.workspaces ? workspaceItems(pickedTab) : pickerItems(pickedTab, picker.touch, picker.typing === true)} align="start" onClose={() => setPicker(null)} />}
       {moreAnchor && leftOut.length > 0 && <RowMenu anchor={moreAnchor} restoreFocusTo={moreAnchor} title={t("More tabs")} items={leftOut.map(tabItem)} align="start" onClose={() => setMoreAnchor(null)} />}
       {sheet && onSheetClose && <RowMenu anchor={sheet} title={t("Tabs of {workspace}", { workspace: workspace.label })} items={sheetItems()} onClose={onSheetClose} />}
-      {confirm && <ConfirmDialog title={confirm.title} body={confirm.body} confirmLabel={t("Close tab")} onConfirm={() => { const target = confirm.tab; setConfirm(null); close(target); }} onClose={() => setConfirm(null)} />}
+      {confirm && <ConfirmDialog title={confirm.title} body={confirm.body} confirmLabel={t("Close tab")} onConfirm={() => { const { tab: target, stays } = confirm; setConfirm(null); close(target, stays); }} onClose={() => setConfirm(null)} />}
+      {bulk && bulkStays && named(bulkClosing) === bulk.asked && <ConfirmDialog title={bulk.title} body={bulk.body} confirmLabel={bulk.label} onConfirm={() => { setBulk(null); for (const target of bulkClosing) close(target, bulkStays); }} onClose={() => setBulk(null)} />}
     </>
   );
 }

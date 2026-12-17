@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import type { HerdrTab, TabMoved } from "../../../../packages/protocol/protocol.ts";
-import { adjacentTabBoundary, drawnTabBoundary, movedTabOrder, tabDropBoundary } from "./tabOrder.ts";
+import { adjacentTabBoundary, drawnTabBoundary, groupTabBoundary, movedTabOrder, tabDropBoundary } from "./tabOrder.ts";
 
 type Drag = { tabId: string; boundary: number | null };
 type Press = { tabId: string; pointerId: number; element: HTMLElement; x: number; y: number; startX: number; startY: number; started: boolean };
@@ -18,8 +18,10 @@ export interface TabDragOut {
  * `fixed`: the order is not this client's to change (the Herdr app's window lays the PC out,
  * lib/machineContext.tsx AppLayoutContext): no insertion line and no move, as among one tab; a
  * drag can still leave the strip (`outside`).
+ * `lead`: the row's first tabs are a group of their own (the pinned tabs): a tab moves only among
+ * its own group, so its insertion line stops at the group's edge.
  */
-export function useTabReorder({ owner, tabs, strip, moveTab, failed, stale, outside, fixed = false }: {
+export function useTabReorder({ owner, tabs, strip, moveTab, failed, stale, outside, fixed = false, lead = 0 }: {
   owner: string;
   tabs: HerdrTab[];
   strip: RefObject<HTMLDivElement | null>;
@@ -28,13 +30,14 @@ export function useTabReorder({ owner, tabs, strip, moveTab, failed, stale, outs
   stale: () => void;
   outside?: TabDragOut | undefined;
   fixed?: boolean;
+  lead?: number;
 }) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [moving, setMoving] = useState(false);
   const ids = tabs.map((tab) => tab.tab_id);
   const key = JSON.stringify(ids);
-  const current = useRef({ owner, key, ids, moveTab, failed, stale, outside, fixed });
-  current.current = { owner, key, ids, moveTab, failed, stale, outside, fixed };
+  const current = useRef({ owner, key, ids, moveTab, failed, stale, outside, fixed, lead });
+  current.current = { owner, key, ids, moveTab, failed, stale, outside, fixed, lead };
   const press = useRef<Press | null>(null);
   const operation = useRef<Operation | null>(null);
   const suppressClick = useRef(false);
@@ -102,7 +105,7 @@ export function useTabReorder({ owner, tabs, strip, moveTab, failed, stale, outs
   };
   const moveAdjacent = (tabId: string, direction: -1 | 1): void => {
     const boundary = adjacentTabBoundary(current.current.ids, tabId, direction);
-    if (boundary !== null) requestMove(tabId, boundary);
+    if (boundary !== null) requestMove(tabId, groupTabBoundary(current.current.ids, current.current.lead, tabId, boundary));
   };
   const overStrip = (held: Press): boolean => {
     const box = strip.current?.getBoundingClientRect();
@@ -114,7 +117,7 @@ export function useTabReorder({ owner, tabs, strip, moveTab, failed, stale, outs
     const items = [...row.querySelectorAll<HTMLElement>(".tab-strip-item")];
     const shown = tabDropBoundary(items.map((item) => item.getBoundingClientRect()), held.x);
     const places = items.map((item, index) => Number(item.dataset["tabIndex"] ?? index));
-    return drawnTabBoundary(places, shown);
+    return groupTabBoundary(current.current.ids, current.current.lead, held.tabId, drawnTabBoundary(places, shown));
   };
   const paintDrag = (held: Press): void => {
     const boundary = boundaryAt(held);
