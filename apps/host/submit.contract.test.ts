@@ -67,23 +67,21 @@ const chunks = (recorder: Recorder): Chunk[] =>
 const typed = (recorder: Recorder, from: number) => chunks(recorder).slice(from).map((chunk) => chunk.data).join("");
 
 /**
- * `found()`'s first answer other than undefined, asked now and on each write into the recorders' folder; a log read
- * mid-line is not an answer yet. Rejects with `missing()` after `ms`.
+ * `found()`'s first answer other than undefined, read from the recorders' logs every 25 ms for at most `ms`: a count of
+ * reads, as some tests hold Date.now still, and no file watch, which can miss a write that lands right behind another.
+ * A log read mid-line is not an answer yet. Rejects with `missing()`.
  */
-function logged<T>(found: () => T | undefined, ms: number, missing: () => string): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const look = () => {
-      let value: T | undefined;
-      try { value = found(); } catch { return; }
-      if (value === undefined) return;
-      clearTimeout(timer);
-      watcher.close();
-      resolve(value);
-    };
-    const watcher = watch(root, look);
-    const timer = setTimeout(() => { watcher.close(); reject(new Error(missing())); }, ms);
-    look();
-  });
+async function logged<T>(found: () => T | undefined, ms: number, missing: () => string): Promise<T> {
+  const tries = Math.ceil(ms / 25);
+  for (let i = 0; i <= tries; i++) {
+    let value: T | undefined;
+    try { value = found(); } catch { value = undefined; }
+    if (value !== undefined) return value;
+    if (i < tries) await Bun.sleep(25);
+  }
+  let why: string;
+  try { why = missing(); } catch (error) { why = `nothing found within ${ms} ms, and the log did not read: ${String(error)}`; }
+  throw new Error(why);
 }
 
 const received = (recorder: Recorder, from: number, count: number): Promise<Chunk[]> => logged(
@@ -94,37 +92,40 @@ const receivedText = (recorder: Recorder, from: number, expected: string): Promi
   () => typed(recorder, from).includes(expected) || undefined, 5000,
   () => `no ${JSON.stringify(expected)} within 5s: ${JSON.stringify(chunks(recorder).slice(from))}`);
 
+/** The shared server's wait between a paste and its own Enter (ServerOptions.submitWait): the real one unless held. */
+let submitWait = (ms: number): Promise<void> => Bun.sleep(ms);
+
 /**
- * Holds the server's wait between a paste and its own Enter (composer.ts settlePaste: Bun.sleep(SUBMIT_DELAY_MS)) until
+ * Holds the shared server's next wait between a paste and its own Enter (ServerOptions.submitWait, core/composer.ts) until
  * `release()`. A recorder stamps a chunk when it reads it, and the pty can hand it a paste late, bunched up against the
  * Enter (61 ms apart on CI), so the gap it sees proves nothing; held here, the paste must be in and the Enter not.
- * `waiting` rejects when the server never waits.
+ * `waiting` gives the wait's length, and rejects when the server never waits.
  */
 function holdSubmitDelay() {
-  const sleep = Bun.sleep;
-  const waiting = Promise.withResolvers<void>(), released = Promise.withResolvers<void>();
-  const timer = setTimeout(() => waiting.reject(new Error(`the server did not wait ${SUBMIT_DELAY_MS} ms before an Enter within 10s`)), 10_000);
-  let held = false;
-  Object.assign(Bun, { sleep: (ms: number | Date) => {
-    if (held || ms !== SUBMIT_DELAY_MS) return sleep(ms);
-    held = true;
+  const plain = submitWait;
+  const waiting = Promise.withResolvers<number>(), released = Promise.withResolvers<void>();
+  const timer = setTimeout(() => waiting.reject(new Error("the server did not wait between the paste and its Enter within 10s")), 10_000);
+  submitWait = (ms) => {
+    submitWait = plain;
     clearTimeout(timer);
-    waiting.resolve();
+    waiting.resolve(ms);
     return released.promise;
-  } });
+  };
   return {
     waiting: waiting.promise,
     release: () => released.resolve(),
-    restore: () => { clearTimeout(timer); released.resolve(); Object.assign(Bun, { sleep }); },
+    restore: () => { clearTimeout(timer); released.resolve(); submitWait = plain; },
   };
 }
 
 /**
- * Nothing reached the pane since `from`: a marker written into it straight through herdr after the refusal lands behind
- * anything the server wrote before answering, as one pane's writes keep their order, and a refusal answers once its
- * turn is over.
+ * Nothing reached the pane since `from`, then or later. For three Enter gaps after the refusal answered, nothing may
+ * arrive (a late retry, paste or Enter would land in them). Then a marker written into the pane straight through herdr
+ * lands behind anything the server had written, as one pane's writes keep their order: the pane holds the marker alone.
  */
 async function typedNothing(recorder: Recorder, from: number): Promise<void> {
+  const late = await logged(() => typed(recorder, from) || undefined, SUBMIT_DELAY_MS * 3, () => "").catch(() => "");
+  expect(late).toBe("");
   const marker = `nothing-before-${crypto.randomUUID()}`;
   await herdrRpc("pane.send_text", { pane_id: recorder.pane, text: marker });
   await receivedText(recorder, from, marker);
@@ -241,7 +242,7 @@ const processInfo = herdr.paneProcessInfo;
 const foreground = spyOn(herdr, "paneProcessInfo").mockImplementation(async (...args) => shellRecorder(await processInfo(...args), root));
 
 beforeAll(async () => {
-  server = createServer({ port: 0, stateDir: join(root, "push") });
+  server = createServer({ port: 0, stateDir: join(root, "push"), submitWait: (ms) => submitWait(ms) });
   writeFileSync(join(root, "record.cjs"), RECORDER);
   // herdr's agent.prompt checks that the pane's foreground process is the agent
   copyFileSync(process.execPath, join(root, "claude"));
@@ -559,7 +560,7 @@ describe("WebSocket submit", () => {
     try {
       const from = chunks(shell).length;
       socket.send({ type: "submit", id: 1, pane_id: shell.pane, text: "hello", payload: paste("hello") });
-      await delay.waiting;
+      expect(await delay.waiting).toBe(SUBMIT_DELAY_MS);
       await receivedText(shell, from, paste("hello"));
       expect(typed(shell, from)).toBe(paste("hello"));
       delay.release();
@@ -593,7 +594,7 @@ describe("WebSocket submit", () => {
     try {
       const from = chunks(agent).length;
       socket.send({ type: "submit", id: 2, pane_id: agent.pane, text: "line one\nline two", payload: paste("line one\rline two") });
-      await delay.waiting;
+      expect(await delay.waiting).toBe(SUBMIT_DELAY_MS);
       await receivedText(agent, from, paste("line one\nline two"));
       expect(typed(agent, from)).toBe(paste("line one\nline two"));
       delay.release();
@@ -1757,7 +1758,7 @@ describe("WebSocket submit", () => {
     try {
       const from = chunks(agent).length;
       socket.send({ type: "submit", id: 12, pane_id: agent.pane, text: "2", payload: "2", typed: true });
-      await delay.waiting;
+      expect(await delay.waiting).toBe(SUBMIT_DELAY_MS);
       await receivedText(agent, from, "2");
       expect(typed(agent, from)).toBe("2");
       delay.release();
@@ -1990,7 +1991,7 @@ describe("WebSocket submit", () => {
       const from = chunks(shell).length;
       socket.send({ type: "submit", id: 6, pane_id: shell.pane, text: "gone", payload: "gone" });
       // the sender leaves between the paste and its Enter
-      await delay.waiting;
+      expect(await delay.waiting).toBe(SUBMIT_DELAY_MS);
       await socket.closed();
       delay.release();
       await received(shell, from, 1);
