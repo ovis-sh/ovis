@@ -1635,7 +1635,7 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
       }
     })();
     const call = async (id: number, method: string, params: object = {}) => {
-      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      await child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
       await child.stdin.flush();
       for (;;) {
         const next = await lines.next();
@@ -1661,7 +1661,7 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
       expect(later.result.isError, JSON.stringify(later)).toBeFalsy();
       expect(later.result.content[0].text).toBe("[]");
       expect(sent).toEqual(["/api/health?scope=bridge none", "/api/session/passive Bearer SENTINEL_TOKEN"]);
-      child.stdin.end();
+      await child.stdin.end();
       expect(await child.exited).toBe(0);
     } finally {
       child.kill();
