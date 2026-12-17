@@ -130,10 +130,11 @@ export class BrowserPanelStore {
 
   /**
    * The server says its list changed (a `browser-panels` machine event): an agent opened or closed a page with no
-   * window asking. A window that reads the list reads it again; one that never read it (it only watches) has none to.
+   * window asking. A window that reads the list, or is reading it now, reads it again: a read on its way may have been
+   * answered before the change. One that never read it (it only watches) has none to.
    */
   changedOnServer(): void {
-    if (this.offer === true) void this.readAgain();
+    if (this.offer === true || this.reading !== null) void this.readAgain();
   }
 
   /** Reads the list anew for a change another window made: a read already on its way started before it, and is not applied. */

@@ -286,15 +286,16 @@ it("tells a watch device's machine-event socket that no relay pairing waits for 
   }
 });
 
-it("tells each change of the browser panels, and nothing once the subscription ends", () => {
+it("tells each change of the browser panels, and once as it opens for what a reconnect missed, and nothing once it ends", () => {
   const listeners = new Set<() => void>();
   const sent: MachineEvent[] = [];
   const stop = subscribeMachineEvents({
     manager: { subscribe: () => () => {}, list: () => [] },
     browserPanels: { subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
   }, (event) => sent.push(event));
-  for (const listener of [...listeners]) listener();
   expect(sent).toEqual([{ type: "browser-panels" }]);
+  for (const listener of [...listeners]) listener();
+  expect(sent).toEqual([{ type: "browser-panels" }, { type: "browser-panels" }]);
   stop();
   expect(listeners.size).toBe(0);
 });

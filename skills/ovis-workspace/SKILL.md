@@ -124,8 +124,8 @@ steps the person asked for. How Ovis keeps tabs and splits is in
 Only when the person asks you to open, use, test or look at a web page: a dev server on `localhost` or any site.
 Do steps 1 and 2 first: you need your own `pane_id`.
 
-1. **Open the page in a panel.** `ovis sdk call browser.list` lists the panels: reuse the `id` of one whose `url`
-   is the page. Otherwise open it:
+1. **Open the page in a panel**, even when `ovis sdk call browser.list` shows it already: a panel another tab holds is
+   not shown in yours, and `browser.open` reuses it and puts it beside your pane. Use the `panel.id` it answers:
 
    ```sh
    ovis sdk call browser.open --input '{"paneId":"PANE_ID","url":"https://example.com/"}'

@@ -142,6 +142,13 @@ it("shows a site an agent opened for the tab in front once the server says its l
   expect(mounted.panel).toMatchObject({ servedBy: "local", address: "https://example.com/", held: { panelId: "bp_agent", tabId: "t1" }, remote: null });
 });
 
+it("has the server keep a site shown again in the window's own place at once, with no frame to load first", async () => {
+  const backend = server();
+  const mounted = await mount(backend, { page: "site:https://example.com/", drawn: false });
+  expect(backend.calls).toEqual(["list", "open local t1:p1 https://example.com/"]);
+  expect(mounted.panel?.held).toMatchObject({ panelId: "panel-1", tabId: "t1" });
+});
+
 it("places each page its tab holds where the layout puts pages, while the window's own place shows another page", async () => {
   const backend = server([{ ...own("bp_agent", "t1", "https://example.com/"), owners: [{ tab_id: "t1", pane_id: "t1:p1", placement: "pane" }] }]);
   const placed: string[] = [];

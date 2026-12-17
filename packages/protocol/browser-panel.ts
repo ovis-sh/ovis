@@ -121,10 +121,11 @@ export const isLoopbackHost = (hostname: string): boolean => LOOPBACK_HOST.test(
  * sees the panel. Any other scheme (`file:`, `chrome:`, `javascript:`, `data:`) is no web page.
  */
 export function browserPanelUrl(given: string): string | null {
-  if (given.length > MAX_URL_LENGTH || !/^https?:\/\//i.test(given)) return null;
+  if (!/^https?:\/\//i.test(given)) return null;
   let url: URL;
   try { url = new URL(given); } catch { return null; }
-  if (url.username !== "" || url.password !== "") return null;
+  // measured as it is kept: an address the server took always reads back the same after a restart
+  if (url.username !== "" || url.password !== "" || url.href.length > MAX_URL_LENGTH) return null;
   return url.href;
 }
 

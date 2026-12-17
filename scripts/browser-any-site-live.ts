@@ -70,6 +70,21 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
 
   const beside = await sdk.browser.open(paneA, SITE);
   const first = await sdk.browser.control(beside.panel.id, paneA);
+  const home = new URL(SITE).href;
+  /** where the page is now; a read in the middle of a load fails (browser_action_failed) and counts as not moved yet */
+  const where = (): Promise<string> => first.driver.read().then((read) => read.url, () => home);
+  /**
+   * The page's address once it has left `home`, or `home` after 30 s. Between two reads it waits for the control's next
+   * change after the read (a frame the page draws, at most 25 s apart), so a read's own change never counts as one.
+   */
+  const leaves = async (): Promise<string> => {
+    const deadline = Date.now() + 30_000;
+    for (let url = await where(); ; url = await where()) {
+      if (new URL(url).href !== home || Date.now() > deadline) return url;
+      const { seq } = await sdk.browser.controlState(beside.panel.id);
+      await fetch(`${stack.origin}/api/browser-panels/${beside.panel.id}/control?after=${seq}&frame=0`, { headers: { "x-herdr-machine": "1" } }).then((response) => response.body?.cancel());
+    }
+  };
   await check("a site opens beside the agent's pane, in the agent browser, and the panel shows it with no reload", async () => {
     assert.equal(beside.panel.runs_in, "pc");
     assert.deepEqual([beside.tabId, beside.paneId], [scene.tabA, paneA]);
@@ -85,10 +100,11 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
   await check("the agent clicks a link of the site, and the page follows it", async () => {
     const link = (await first.driver.read()).elements.find((element) => element.href !== undefined);
     assert.ok(link, "the site has a link");
-    const done = await first.driver.click(link.selector);
-    assert.notEqual(done.kind === "done" ? new URL(done.url).href : "", new URL(SITE).href);
+    await first.driver.click(link.selector);
+    const url = await leaves();
+    assert.notEqual(new URL(url).href, home, "the link did not move the page in 30 s");
     await first.driver.navigate(SITE);
-    return `followed ${link.name} to ${done.kind === "done" ? done.url : "?"}`;
+    return `followed ${link.name} to ${url}`;
   });
 
   await check("the person takes the site over in the panel: the agent waits, the person's keys reach the page, and it is handed back", async () => {
@@ -98,21 +114,14 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     await page.getByText("You have this page. The agent waits.").waitFor();
     assert.equal(await code(first.driver.click("a")), "browser_control_paused");
     assert.equal((await sdk.browser.controlState(beside.panel.id)).control?.holder, "person");
-    let state = await sdk.browser.controlState(beside.panel.id);
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
-    // the page is read after each change of the control (a frame the page drew, at most 25 s apart), until it has left;
-    // a read in the middle of the load fails (browser_action_failed) and is made again at the next change
-    const where = (): Promise<string> => first.driver.read().then((read) => read.url, () => SITE);
-    let url = await where();
-    for (let reads = 0; reads < 40 && new URL(url).href === new URL(SITE).href; reads++) {
-      state = await fetch(`${stack.origin}/api/browser-panels/${beside.panel.id}/control?after=${state.seq}&frame=0`, { headers: { "x-herdr-machine": "1" } })
-        .then((response) => response.json() as Promise<typeof state>);
-      url = await where();
-    }
-    assert.notEqual(new URL(url).href, new URL(SITE).href, "the person's Tab and Enter followed the link");
-    await page.getByRole("button", { name: "Let the agent continue" }).click();
+    const url = await leaves();
+    assert.notEqual(new URL(url).href, home, "the person's Tab and Enter followed the link");
+    // the page goes back to the agent with the button, or on its own once the person left it alone long enough
+    if ((await sdk.browser.controlState(beside.panel.id)).control?.holder === "person") await page.getByRole("button", { name: "Let the agent continue" }).click();
     await page.getByText("An agent is using this page").first().waitFor();
+    assert.equal((await sdk.browser.controlState(beside.panel.id)).control?.holder, "agent");
     await first.driver.navigate(SITE);
     return `the person's keys opened ${url}`;
   });

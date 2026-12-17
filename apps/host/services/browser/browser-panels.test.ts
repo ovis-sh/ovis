@@ -378,6 +378,21 @@ describe("browser-panels.json", () => {
     expect(after.panels.list()).toEqual([remote]);
   }));
 
+  it("is version 2 only while it holds a site or a placement, which a reader of version 1 would drop, and reads both", () => withTempDir("ovis-panels-", async (dir) => {
+    const path = join(dir, BROWSER_PANELS_FILE);
+    const { panels } = registry(dir, here());
+    const page = await panels.open({ machineId: "local", paneId: "w1:p1", url: "http://localhost:5173/" });
+    expect(JSON.parse(readFileSync(path, "utf8")).v).toBe(1);
+    const site = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
+    expect(JSON.parse(readFileSync(path, "utf8")).v).toBe(2);
+    expect(registry(dir, here()).panels.list()).toEqual([page, site]);
+    await panels.close(site.id);
+    expect(JSON.parse(readFileSync(path, "utf8")).v).toBe(1);
+    await panels.open({ machineId: "local", paneId: "w1:p2", url: "http://localhost:5173/", placement: "pane" });
+    expect(JSON.parse(readFileSync(path, "utf8")).v).toBe(2);
+    expect(registry(dir, here()).panels.list()[0]!.owners.map((owner) => owner.placement)).toEqual([undefined, "pane"]);
+  }));
+
   it("starts empty over a damaged file and keeps it beside the next one written", () => withTempDir("ovis-panels-", async (dir) => {
     silenced = spyOn(console, "error").mockImplementation(() => {});
     const path = join(dir, BROWSER_PANELS_FILE);
@@ -408,7 +423,7 @@ describe("browser-panels.json", () => {
   it("never writes over a file a newer Ovis wrote", () => withTempDir("ovis-panels-", async (dir) => {
     silenced = spyOn(console, "error").mockImplementation(() => {});
     const path = join(dir, BROWSER_PANELS_FILE);
-    const newer = JSON.stringify({ v: 2, panels: [{ id: "panel-9999", runs_in: "pc" }] });
+    const newer = JSON.stringify({ v: 3, panels: [{ id: "panel-9999", runs_in: "pc" }] });
     writeFileSync(path, newer);
     const { panels } = registry(dir, here());
     expect(panels.list()).toEqual([]);

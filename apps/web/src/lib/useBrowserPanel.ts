@@ -33,7 +33,7 @@ import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machi
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { browserPanels, panelFailure, type BrowserPanelStore, type PanelFailure, type ShownPanel } from "./browserPanels.ts";
 import { docPanels, type DocPanels } from "./docPanels.ts";
-import { pageAddress, panelUrl, pcPageOf, webPage as pageFor } from "./webPanel.ts";
+import { pageAddress, panelUrl, pcPageOf, siteOf, webPage as pageFor } from "./webPanel.ts";
 
 export interface BrowserPanelOptions {
   /** what the web panel shows (lib/useWebPanel.ts) */
@@ -236,8 +236,9 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
     if (showing !== null || address === null || openedFrom === null || openedFrom.machineId !== servedBy || panels.offered() === false) return;
     // a placed page the layout brought is kept already, or not at all: the server is asked for none of them from here
     if (placed && !asked) return;
-    // this PC's page is framed as it stands: the server hears of it after the page is there, not before
-    if (servedBy === LOCAL_MACHINE && !drawn) return;
+    // this PC's page is framed as it stands: the server hears of it after the page is there, not before. A site is
+    // framed by no window, and is the server's to keep at once
+    if (servedBy === LOCAL_MACHINE && !drawn && siteOf(page) === null) return;
     // a placed page is wanted for as long as its pane's panel, or another of that tab, holds it; the layout then knows
     // it as that panel, and it is asked for no longer
     const beside = openedFrom.paneId;

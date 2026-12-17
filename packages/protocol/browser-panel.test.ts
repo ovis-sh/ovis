@@ -40,6 +40,13 @@ describe("browserPanelUrl", () => {
     expect(browserPanelUrl(given)).toBeNull();
   });
 
+  it("measures an address as it is kept, so one it takes reads back as itself after a restart", () => {
+    expect(browserPanelUrl(`http://localhost:5173/${"é".repeat(400)}`)).toBeNull();
+    const kept = browserPanelUrl(`http://localhost:5173/${"é".repeat(300)}`);
+    expect(kept).not.toBeNull();
+    expect(browserPanelUrl(kept!)).toBe(kept);
+  });
+
 });
 
 describe("a panel's port and its forward", () => {

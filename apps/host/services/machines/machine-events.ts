@@ -89,7 +89,11 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
       tell({ type: "seen", finishes: seen.list().filter(shown) });
       stops.push(seen.subscribe((finish) => { if (shown(finish)) tell({ type: "seen", finishes: [finish] }); }));
     }
-    if (browserPanels) stops.push(browserPanels.subscribe(() => tell({ type: "browser-panels" })));
+    if (browserPanels) {
+      stops.push(browserPanels.subscribe(() => tell({ type: "browser-panels" })));
+      // a stream opened anew (a reconnect) may have missed a change meanwhile: the list is read again once
+      tell({ type: "browser-panels" });
+    }
     if (pairings) stops.push(pairings.subscribe(tell));
     return stop;
   } catch (error) { stop(); throw error; }

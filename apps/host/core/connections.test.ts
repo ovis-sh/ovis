@@ -439,7 +439,7 @@ it("tells a client of a change of the browser panels only when it said it reads 
     manager: { subscribe: () => () => {}, list: () => [] },
     browserPanels: { subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
   };
-  for (const [wire, told] of [[UNASKED_ROSTER_WIRE, []], [COMPACT, []], [{ ...COMPACT, browserPanels: true }, [{ type: "machine-event", event: { type: "browser-panels" } }]]] as const) {
+  for (const [wire, told] of [[UNASKED_ROSTER_WIRE, []], [COMPACT, []], [{ ...COMPACT, browserPanels: true }, [{ type: "machine-event", event: { type: "browser-panels" } }, { type: "machine-event", event: { type: "browser-panels" } }]]] as const) {
     const { client } = harness({ machineEvents });
     const sent: unknown[] = [];
     Object.assign(client, { send: (raw: string) => { sent.push(JSON.parse(raw)); return raw.length; } });

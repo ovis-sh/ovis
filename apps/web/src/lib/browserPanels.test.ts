@@ -39,6 +39,19 @@ function server() {
 }
 
 describe("the server's list", () => {
+  it("is read again when the server says it changed while its first read is on its way: that read may predate the change", async () => {
+    const { store, calls, lists, nextList } = server();
+    const read = store.refresh();
+    store.changedOnServer();
+    const second = nextList();
+    lists[0]!.resolve([]);
+    await second;
+    expect(calls).toEqual(["list", "list"]);
+    lists[1]!.resolve([panel("p1", ["t1"])]);
+    await read;
+    expect(store.list().map(({ id }) => id)).toEqual(["p1"]);
+  });
+
   it("is read again when the server says it changed, by a window that reads it, and by none that never did", async () => {
     const { store, calls, lists } = server();
     store.changedOnServer();

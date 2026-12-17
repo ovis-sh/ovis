@@ -24,7 +24,12 @@ import { damagedCopy, readStateDocument, writeStateDocument } from "../../platfo
 import { MachineForwardError } from "../machines/port-forward.ts";
 
 export const BROWSER_PANELS_FILE = "browser-panels.json";
-const FILE_VERSION = 1;
+/**
+ * The file's version: 2 once it holds a site (`runs_in: pc`) or an owner's `placement`, which a reader of version 1
+ * would drop; 1 otherwise, which every release reads. A file of a newer version is kept as it is and never written.
+ */
+const FILE_VERSION = 2;
+const PLAIN_VERSION = 1;
 const FORWARD_BIND = "127.0.0.1";
 /**
  * How long a tab found only in a read taken now is held against this PC's kept roster, which may still be one read
@@ -159,7 +164,7 @@ export class BrowserPanels {
       console.error(`${this.path} was written by a newer Ovis; browser panels start empty here and that file is left as it is`);
       return;
     }
-    const rows = version === FILE_VERSION && Array.isArray(document?.["panels"]) ? document["panels"] as unknown[] : null;
+    const rows = (version === FILE_VERSION || version === PLAIN_VERSION) && Array.isArray(document?.["panels"]) ? document["panels"] as unknown[] : null;
     this.damaged = rows === null;
     for (const row of rows ?? []) {
       const panel = keptPanel(row);
@@ -178,7 +183,9 @@ export class BrowserPanels {
   private save(): void {
     if (this.readOnly) return;
     try {
-      writeStateDocument(this.path, JSON.stringify({ v: FILE_VERSION, panels: [...this.panels.values()] }), this.damaged);
+      const panels = [...this.panels.values()];
+      const newer = panels.some((panel) => panel.runs_in === "pc" || panel.owners.some((owner) => owner.placement !== undefined));
+      writeStateDocument(this.path, JSON.stringify({ v: newer ? FILE_VERSION : PLAIN_VERSION, panels }), this.damaged);
       this.damaged = false;
       this.unsaved = false;
     } catch (error) {
