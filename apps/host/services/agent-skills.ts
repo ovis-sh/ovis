@@ -24,6 +24,9 @@ export type AgentSkillName = typeof AGENT_SKILL_NAMES[number];
 const BUNDLED: Record<AgentSkillName, string> = { "ovis-workspace": workspaceSkill, "ovis-setup": setupSkill };
 
 const MARKER = ".ovis-skill.json";
+const LOCK = ".ovis-skill.lock";
+/** a lock older than this is one its Ovis left behind: a write under it takes milliseconds */
+const LOCK_STALE_MS = 60_000;
 const REPOSITORY = "https://github.com/ovis-sh/ovis/blob";
 
 export interface AgentSkillPlaces {
@@ -158,15 +161,52 @@ export function agentSkillsStatus(places: AgentSkillPlaces): AgentSkillsResponse
 }
 
 /** Runs `change` on every copy, and throws once for every copy it could not change, after trying them all. */
-function eachCopy(places: AgentSkillPlaces, change: (name: AgentSkillName, found: Found) => void): void {
+function eachCopy(places: AgentSkillPlaces, change: (name: AgentSkillName, root: Root, found: Found) => void): void {
   const failures: string[] = [];
-  for (const { name, copies } of found(places)) {
-    for (const one of copies) {
-      try { change(name, one); }
-      catch (error) { failures.push(`${one.copy.path}: ${error instanceof Error ? error.message : String(error)}`); }
+  for (const name of AGENT_SKILL_NAMES) {
+    for (const root of roots(places)) {
+      try { change(name, root, find(name, root)); }
+      catch (error) { failures.push(`${join(root.dir, name)}: ${error instanceof Error ? error.message : String(error)}`); }
     }
   }
   if (failures.length > 0) throw new Error(`Some agent skills could not be changed: ${failures.join("; ")}`);
+}
+
+/** Whether the Ovis that took the lock at `path` is gone: its process ended, or the lock is older than any write. */
+function staleLock(path: string): boolean {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat === undefined || Date.now() - stat.mtimeMs > LOCK_STALE_MS) return true;
+  const pid = Number(readFileSync(path, "utf8").trim());
+  if (!Number.isSafeInteger(pid) || pid <= 0) return true;
+  try { process.kill(pid, 0); return false; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
+/**
+ * The copy in `folder` for this Ovis alone while it writes its record and skill (two files, which another Ovis of the PC
+ * starting at the same moment could otherwise interleave into a copy neither takes for its own): the release, or null
+ * while another Ovis holds it, whose copy is left to it.
+ */
+function lockCopy(folder: string): (() => void) | null {
+  const path = join(folder, LOCK);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(path, `${process.pid}\n`, { flag: "wx" });
+      return () => rmSync(path, { force: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !staleLock(path)) return null;
+      rmSync(path, { force: true });
+    }
+  }
+  return null;
+}
+
+/** Runs `write` on the copy in `folder` as it is under its lock; nothing while another Ovis holds it. */
+function underLock(folder: string, name: AgentSkillName, root: Root, write: (now: Found) => void): void {
+  const release = lockCopy(folder);
+  if (release === null) return;
+  try { write(find(name, root)); }
+  finally { release(); }
 }
 
 /**
@@ -178,17 +218,25 @@ export function installAgentSkills(places: AgentSkillPlaces, { automatic }: { au
   const record = readRecord(places);
   if (automatic && record.removed) return agentSkillsStatus(places);
   const created = new Set(record.created);
-  eachCopy(places, (name, { copy, marker, hash }) => {
-    if (copy.state === "customized" || (copy.state === "installed" && !updatable(copy, places.version))) return;
-    const text = renderAgentSkill(name, places.version);
-    const folder = dirname(copy.path);
-    const made = mkdirSync(folder, { recursive: true });
-    if (made !== undefined) created.add(made);
-    // the record first: a stop before the skill leaves the old copy, which the record still names (replaces)
-    writeAtomic(join(folder, MARKER), `${JSON.stringify({ version: places.version, sha256: sha256(text), replaces: hash ?? marker?.sha256 ?? null } satisfies Marker)}\n`);
-    writeAtomic(copy.path, text);
-  });
-  if (record.removed || created.size !== record.created.length) writeRecord(places, { removed: false, created: [...created] });
+  const stays = (copy: AgentSkillCopy) => copy.state === "customized" || (copy.state === "installed" && !updatable(copy, places.version));
+  try {
+    eachCopy(places, (name, root, { copy }) => {
+      if (stays(copy)) return;
+      const folder = dirname(copy.path);
+      const made = mkdirSync(folder, { recursive: true });
+      if (made !== undefined) created.add(made);
+      underLock(folder, name, root, ({ copy: now, marker, hash }) => {
+        if (stays(now)) return;
+        const text = renderAgentSkill(name, places.version);
+        // the record first: a stop before the skill leaves the old copy, which the record still names (replaces)
+        writeAtomic(join(folder, MARKER), `${JSON.stringify({ version: places.version, sha256: sha256(text), replaces: hash ?? marker?.sha256 ?? null } satisfies Marker)}\n`);
+        writeAtomic(now.path, text);
+      });
+    });
+  } finally {
+    // what was written is recorded even when another copy failed: the removal is undone, and the folders made are known
+    if (record.removed || created.size !== record.created.length) writeRecord(places, { removed: false, created: [...created] });
+  }
   return agentSkillsStatus(places);
 }
 
@@ -211,11 +259,13 @@ function prune(folder: string, top: string): void {
  */
 export function removeAgentSkills(places: AgentSkillPlaces): AgentSkillsResponse {
   const record = readRecord(places);
-  eachCopy(places, (_name, { copy, marker }) => {
+  eachCopy(places, (name, root, { copy, marker }) => {
     if (copy.state !== "installed" && marker === null) return;
     const folder = dirname(copy.path);
-    if (copy.state === "installed") rmSync(copy.path, { force: true });
-    rmSync(join(folder, MARKER), { force: true });
+    underLock(folder, name, root, ({ copy: now, marker: record }) => {
+      if (now.state === "installed") rmSync(now.path, { force: true });
+      if (now.state === "installed" || record !== null) rmSync(join(folder, MARKER), { force: true });
+    });
     const top = record.created.filter((made) => { const path = relative(made, folder); return !path.startsWith("..") && !isAbsolute(path); })
       .sort((a, b) => a.length - b.length)[0];
     prune(folder, top ?? folder);

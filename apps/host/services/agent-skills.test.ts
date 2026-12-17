@@ -137,6 +137,35 @@ describe("installAgentSkills", () => {
     expect(readFileSync(join(folder, "SKILL.md"), "utf8")).toBe(renderAgentSkill("ovis-workspace", "0.5.17"));
   });
 
+  it("undoes a removal for what an asked install did write, though another copy could not be written", () => {
+    installAgentSkills(places, { automatic: true });
+    removeAgentSkills(places);
+    // Claude Code's copy cannot be written: where Ovis keeps its record of it is a folder
+    mkdirSync(join(home(), ".claude", "skills", "ovis-workspace", ".ovis-skill.json"), { recursive: true });
+    expect(() => installAgentSkills(places, { automatic: false })).toThrow("could not be changed");
+    expect(agentSkillsStatus(places).removed).toBe(false);
+    expect(readFileSync(agentsCopy("ovis-workspace"), "utf8")).toBe(renderAgentSkill("ovis-workspace", "0.5.17"));
+    // so the next start keeps what it wrote current
+    expect(() => installAgentSkills(at("0.5.18"), { automatic: true })).toThrow("could not be changed");
+    expect(stampOf(readFileSync(agentsCopy("ovis-workspace"), "utf8"))).toBe("0.5.18");
+  });
+
+  it("leaves a copy another Ovis of this PC is writing that moment to it, and takes one over from an Ovis that is gone", () => {
+    installAgentSkills(at("0.5.16"), { automatic: true });
+    const lock = join(home(), ".agents", "skills", "ovis-setup", ".ovis-skill.lock");
+    writeFileSync(lock, `${process.ppid}\n`);
+    installAgentSkills(at("0.5.17"), { automatic: true });
+    expect(stampOf(readFileSync(agentsCopy("ovis-setup"), "utf8"))).toBe("0.5.16");
+    expect(stampOf(readFileSync(agentsCopy("ovis-workspace"), "utf8"))).toBe("0.5.17");
+    expect(readFileSync(lock, "utf8")).toBe(`${process.ppid}\n`);
+
+    const gone = Bun.spawnSync(["true"]).pid;
+    writeFileSync(lock, `${gone}\n`);
+    installAgentSkills(at("0.5.17"), { automatic: true });
+    expect(stampOf(readFileSync(agentsCopy("ovis-setup"), "utf8"))).toBe("0.5.17");
+    expect(existsSync(lock)).toBe(false);
+  });
+
   it("writes nothing through a skills folder linked to a place outside the home", () => {
     const outside = join(root, "dotfiles", "agents-skills");
     mkdirSync(outside, { recursive: true });
