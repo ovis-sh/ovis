@@ -309,7 +309,8 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
             retell();
           };
           const wire = rosterWire(url.searchParams);
-          stop = subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, browserPanels, pairings, ...visibility },
+          // `browser-panels` only to a stream that asked for it (browser_panels=1): an older client would not know it
+          stop = subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, browserPanels: wire.browserPanels ? browserPanels : undefined, pairings, ...visibility },
             (event) => send(`data: ${JSON.stringify(wireMachineEvent(event, wire))}\n\n`));
           if (closed) { stop(); return; }
           // Named SSE event so EventSource clients can observe liveness via addEventListener("heartbeat")
