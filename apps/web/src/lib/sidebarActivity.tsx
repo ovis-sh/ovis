@@ -10,6 +10,11 @@ import { fetchBridgeHealth } from "./api.ts";
 export interface SidebarActivity {
   seqs: (machineId: string) => ReadonlyMap<string, number>;
   status: (machineId: string, pane: Pick<HerdrPane, "pane_id" | "agent_status" | "background_wait" | "finish_id" | "turn_failed">) => AgentStatus | undefined;
+  /**
+   * The hub's change time the Activity order of several PCs' agents goes by (lib/agentRoster.ts), a held row's where
+   * its work began; absent, the pane's own.
+   */
+  changedAt?: (machineId: string, pane: Pick<HerdrPane, "pane_id" | "changed_at">) => number | undefined;
 }
 const NO_SEQS: ReadonlyMap<string, number> = new Map();
 const defaultActivity: SidebarActivity = { seqs: () => NO_SEQS, status: (_machineId, pane) => shownStatus(pane, null) };
@@ -29,32 +34,40 @@ export const useSidebarActivity = (): SidebarActivity => useContext(SidebarActiv
  */
 export const WORKING_HOLD_MS = 15_000;
 
-/** a pane's run of work as the list draws it: the status seen last, the counter it sorts by, and the end of its pause's hold */
-interface WorkRun { raw: AgentStatus | undefined; seq: number | undefined; until?: number; resumedAt?: number | undefined }
+/**
+ * A pane's run of work as the list draws it: the status seen last, the counter and the hub's change time it sorts by,
+ * the end of its pause's hold, and whether it came back to work within one.
+ */
+interface WorkRun { raw: AgentStatus | undefined; seq: number | undefined; at: number | undefined; until?: number; resumed?: true }
 interface WorkHold {
   /** per PC, the panes at rest that still draw Working */
   held: ReadonlyMap<string, ReadonlySet<string>>;
   /** per PC, herdr's counters with a held or resumed run's counter kept where its work began */
   seqs: ReadonlyMap<string, ReadonlyMap<string, number>>;
+  /** per PC, the change times a held or resumed run keeps in place of its pane's (undefined: it had none) */
+  times: ReadonlyMap<string, ReadonlyMap<string, number | undefined>>;
   /** when the earliest hold ends */
   end: number;
 }
 
-function nextRun(run: WorkRun | undefined, raw: AgentStatus | undefined, seq: number | undefined, now: number): WorkRun {
+function nextRun(run: WorkRun | undefined, raw: AgentStatus | undefined, seq: number | undefined, at: number | undefined, now: number): WorkRun {
   const holding = run?.until !== undefined && run.until > now;
   if (raw === "working") {
-    // back at work within the hold, or still at the counter it came back at: the run goes on where it stood
-    if (holding) return { raw, seq: run.seq, resumedAt: seq };
-    if (run?.raw === "working" && run.resumedAt !== undefined && run.resumedAt === seq) return run;
-    return { raw, seq };
+    // back at work within the hold, and at work since: the same run, where it stood, whatever herdr counts its return as later
+    if (holding || (run?.raw === "working" && run.resumed)) return run.raw === "working" ? run : { raw, seq: run.seq, at: run.at, resumed: true };
+    return { raw, seq, at };
   }
-  if (raw === "idle" && run?.raw === "working") return { raw, seq: run.seq, until: now + WORKING_HOLD_MS };
+  if (raw === "idle" && run?.raw === "working") return { raw, seq: run.seq, at: run.at, until: now + WORKING_HOLD_MS };
   if (raw === "idle" && holding) return run;
-  return { raw, seq };
+  return { raw, seq, at };
 }
 
 function sameSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
   return left.size === right.size && [...right].every((value) => left.has(value));
+}
+
+function sameTimes(left: ReadonlyMap<string, number | undefined>, right: ReadonlyMap<string, number | undefined>): boolean {
+  return left.size === right.size && [...right].every(([key, value]) => left.has(key) && left.get(key) === value);
 }
 
 interface MachineSeen { epoch: string; record: SeenRecord }
@@ -125,7 +138,7 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
     return next;
   }, [machines]);
   const runs = useRef(new Map<string, ReadonlyMap<string, WorkRun>>());
-  const prevHold = useRef<WorkHold>({ held: new Map(), seqs: new Map(), end: Infinity });
+  const prevHold = useRef<WorkHold>({ held: new Map(), seqs: new Map(), times: new Map(), end: Infinity });
   /** when the last hold the timer below waited for ended: its rows are read at rest from then on */
   const [holdEnded, setHoldEnded] = useState(0);
   const hold = useMemo<WorkHold>(() => {
@@ -133,19 +146,21 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
     const prev = prevHold.current;
     const held = new Map<string, ReadonlySet<string>>();
     const seqs = new Map<string, ReadonlyMap<string, number>>();
+    const times = new Map<string, ReadonlyMap<string, number | undefined>>();
     const kept = new Map<string, ReadonlyMap<string, WorkRun>>();
     let end = Infinity;
-    let heldChanged = false, seqsChanged = false;
+    let heldChanged = false, seqsChanged = false, timesChanged = false;
     for (const machine of machines) {
       if (kept.has(machine.id)) continue;
       const before = runs.current.get(machine.id);
       const after = new Map<string, WorkRun>();
       const counters = seqsByMachine.get(machine.id) ?? NO_SEQS;
       const resting = new Set<string>();
+      const keptTimes = new Map<string, number | undefined>();
       let drawn: Map<string, number> | undefined;
       for (const pane of machine.snapshot?.panes ?? []) {
         const counter = counters.get(pane.pane_id);
-        const run = nextRun(before?.get(pane.pane_id), shownStatus(pane, null), counter, now);
+        const run = nextRun(before?.get(pane.pane_id), shownStatus(pane, null), counter, pane.changed_at, now);
         after.set(pane.pane_id, run);
         if (run.until !== undefined) { resting.add(pane.pane_id); end = Math.min(end, run.until); }
         if (run.seq !== counter) {
@@ -153,20 +168,25 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
           if (run.seq === undefined) drawn.delete(pane.pane_id);
           else drawn.set(pane.pane_id, run.seq);
         }
+        if (run.at !== pane.changed_at) keptTimes.set(pane.pane_id, run.at);
       }
       kept.set(machine.id, after);
-      const heldBefore = prev.held.get(machine.id), seqsBefore = prev.seqs.get(machine.id);
+      const heldBefore = prev.held.get(machine.id), seqsBefore = prev.seqs.get(machine.id), timesBefore = prev.times.get(machine.id);
       const heldNow = heldBefore !== undefined && sameSet(heldBefore, resting) ? heldBefore : resting;
       const seqsNow = seqsBefore !== undefined && sameNumberMap(seqsBefore, drawn ?? counters) ? seqsBefore : drawn ?? counters;
+      const timesNow = timesBefore !== undefined && sameTimes(timesBefore, keptTimes) ? timesBefore : keptTimes;
       held.set(machine.id, heldNow);
       seqs.set(machine.id, seqsNow);
+      times.set(machine.id, timesNow);
       if (heldNow !== heldBefore) heldChanged = true;
       if (seqsNow !== seqsBefore) seqsChanged = true;
+      if (timesNow !== timesBefore) timesChanged = true;
     }
     runs.current = kept;
     const keepHeld = !heldChanged && held.size === prev.held.size, keepSeqs = !seqsChanged && seqs.size === prev.seqs.size;
-    if (keepHeld && keepSeqs && end === prev.end) return prev;
-    return prevHold.current = { held: keepHeld ? prev.held : held, seqs: keepSeqs ? prev.seqs : seqs, end };
+    const keepTimes = !timesChanged && times.size === prev.times.size;
+    if (keepHeld && keepSeqs && keepTimes && end === prev.end) return prev;
+    return prevHold.current = { held: keepHeld ? prev.held : held, seqs: keepSeqs ? prev.seqs : seqs, times: keepTimes ? prev.times : times, end };
   }, [machines, seqsByMachine, holdEnded]);
   useEffect(() => {
     if (hold.end === Infinity) return;
@@ -354,5 +374,9 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
   }, [epochsByMachine, seen, hold.held]);
   return useMemo<SidebarActivity>(() => ({
     seqs: (machineId) => hold.seqs.get(machineId) ?? NO_SEQS, status,
-  }), [hold.seqs, status]);
+    changedAt: (machineId, pane) => {
+      const kept = hold.times.get(machineId);
+      return kept?.has(pane.pane_id) ? kept.get(pane.pane_id) : pane.changed_at;
+    },
+  }), [hold.seqs, hold.times, status]);
 }

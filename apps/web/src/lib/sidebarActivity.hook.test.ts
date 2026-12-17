@@ -6,6 +6,7 @@ import type { AgentStatus, HerdrPane } from "../../../../packages/protocol/proto
 import machinesFixture from "../../site/demo/fixtures/machines.json";
 import { type PanePresence, useSidebarActivityState, type SidebarActivity, WORKING_HOLD_MS } from "./sidebarActivity.tsx";
 import { groupAgentRows } from "../../../../packages/protocol/attention.ts";
+import { agentRoster } from "./agentRoster.ts";
 import { loadSeen, receiveSeen, saveSeen, seenKey, SEEN_LIMIT } from "./seenFinishes.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
 import { conversationFinishEvidence } from "./panePresentation.ts";
@@ -1075,6 +1076,44 @@ describe("sidebar finish acknowledgement through React effects", () => {
     await act(async () => { jest.advanceTimersByTime(1); });
     expect(client.status("a")).toBe("idle");
     expect(client.activity?.seqs("local").get("a")).toBe(7);
+  });
+
+  it("keeps a run back at work within the hold in its place when herdr counts its change only after the hold", async () => {
+    jest.useFakeTimers();
+    const client = await open(at("working", 3));
+    await client.update(at("idle", 5));
+    // back at work before herdr counts the change: the list dates it with a stand-in counter
+    await client.update(at("working", 5));
+    await act(async () => { jest.advanceTimersByTime(WORKING_HOLD_MS); });
+    await client.update(at("working", 6));
+    expect(client.status("a")).toBe("working");
+    expect(client.activity?.seqs("local").get("a")).toBe(3);
+    expect(listed(client)).toEqual(["b", "a"]);
+  });
+
+  it("keeps a paused row in its place among several PCs' agents, which Activity orders by the hub's change times", async () => {
+    jest.useFakeTimers();
+    /** pane a on this PC at `status` since `changedAt`, beside pane b on another PC, working since 4000 */
+    const pcs = (status: AgentStatus, changedAt: number): Machine[] => {
+      const local = roster({ a: 0 }, { a: status })[0]!;
+      const remote: Machine = { ...roster({ b: 0 }, { b: "working" })[0]!, id: "remote" };
+      local.snapshot!.panes[0]!.changed_at = changedAt;
+      remote.snapshot!.panes[0]!.changed_at = 4_000;
+      return [local, remote];
+    };
+    let shown = pcs("working", 3_000);
+    const client = await open(shown);
+    const order = () => agentRoster(shown, { byActivity: true, seqs: client.activity!.seqs, changedAt: client.activity!.changedAt, pinned: [] })
+      .rest.map(({ machine, entry }) => `${machine.id}:${entry.pane.pane_id}`);
+    expect(order()).toEqual(["remote:b", "local:a"]);
+
+    shown = pcs("idle", 5_000);
+    await client.update(shown);
+    expect(client.statusAt("local", "a")).toBe("working");
+    expect(order()).toEqual(["remote:b", "local:a"]);
+    await act(async () => { jest.advanceTimersByTime(WORKING_HOLD_MS); });
+    expect(client.statusAt("local", "a")).toBe("idle");
+    expect(order()).toEqual(["local:a", "remote:b"]);
   });
 
   for (const [word, extra, shown] of [["done", { finish_id: 1 }, "done"], ["blocked", {}, "blocked"], ["idle", { turn_failed: true }, "failed"]] as const) {
