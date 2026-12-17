@@ -76,6 +76,19 @@ it("the Pi lookup fake tells the first record when nothing is found, and counts 
   async () => record, { path, agentDir: null, identity: "1:1", selection: { generation: "g", leaf: "A" } })).toBeNull();
 });
 
+// Q5: the foreground read again counts a Pi argvOf names, as production does: a second one refuses, one alone passes
+it.each([
+  ["a second Pi only argvOf names", [{ pid: 1, argv: ["pi"] }, { pid: 2 }], null],
+  ["the one Pi, named only by argvOf", [{ pid: 1 }], "found"],
+] as const)("the Pi lookup fake reads the processes in front again with argvOf (%s)", async (_case, after, expected) => {
+  const { path } = lookup("stable");
+  const record = piRecord("p", { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path } });
+  const found = await heldToPiLookup({ confirmExtensionSession: true, requireBranch: true, agent: record, agentAfter: async () => record,
+    processInfo: { shell_pid: 0, foreground_processes: [{ pid: 1 }] }, argvOf: () => ["pi"], processesAfter: async () => [...after] },
+  async () => record, { path, agentDir: null, identity: "1:1", selection: { generation: "g", leaf: "A" } });
+  expect(found === null ? null : "found").toBe(expected);
+});
+
 it("the Pi lookup fake tells its round's record when the round then fails, and names the file as written", async () => {
   const { path } = lookup("stable");
   const record = piRecord("p", { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path } });

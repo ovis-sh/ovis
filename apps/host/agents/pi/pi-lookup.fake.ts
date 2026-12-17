@@ -33,12 +33,14 @@ export async function heldToPiLookup(options: PiTranscriptOptions | undefined, a
   const selection = "path" in found ? found.selection : undefined;
   if (selection && (!selection.leaf.trim() || selection.leaf.length > 256 || !/^\S{1,128}$/.test(selection.generation))) return null;
   const first = options?.processInfo !== undefined ? options.processInfo?.foreground_processes ?? [] : options?.processes;
-  // a process listed without its argv is told by argvOf, as production does
-  const firstPis = first?.filter((entry) => isPiProcess(entry.argv?.length ? entry.argv : entry.pid === undefined ? [] : options?.argvOf?.(entry.pid) ?? []));
+  // a process listed without its argv is told by argvOf, as production does, at the first read and again
+  const pi = (entry: { pid?: number; argv?: readonly string[] | null }): boolean =>
+    isPiProcess(entry.argv?.length ? entry.argv : entry.pid === undefined ? [] : options?.argvOf?.(entry.pid) ?? []);
+  const firstPis = first?.filter(pi);
   if (firstPis !== undefined && firstPis.length !== 1) return null;
   const onePi = async (): Promise<boolean> => {
     if (!options?.processesAfter) return true;
-    const pis = (await options.processesAfter())?.filter((entry) => isPiProcess(entry.argv ?? [])) ?? [];
+    const pis = (await options.processesAfter())?.filter(pi) ?? [];
     return pis.length === 1 && (firstPis?.length !== 1 || pis[0]!.pid === firstPis[0]!.pid);
   };
   if (!await onePi()) return null;

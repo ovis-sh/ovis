@@ -36,9 +36,13 @@ export interface PendingIdentity {
    * held receipt, a resend of it) keeps what any of them saw.
    */
   piSession?: { readonly path: string; readonly named: string; readonly fileIdentity: string | null; readonly selection?: string | undefined;
-    seenAt?: number; missedAt?: number };
+    seenAt?: number; missedAt?: number;
+    /** when a read, of any send of the message, last showed the report lost: every send under way then is held */
+    lostAt?: number };
   /** The pane snapshot this identity was read from, as a read of herdr's report (pending.ts currentIdentity). An unpinned Pi message keeps its latest for the pin a Send now makes. */
   reportRead?: ReportRead;
+  /** When the send using this identity's Pi pin arrived (report-clock.ts): a loss found after it holds that send. */
+  piSince?: number;
 }
 
 /** One read of herdr's agent record for a pane: its report as herdr gave it, and when this process asked and had the answer (pi-target.ts piClock). */

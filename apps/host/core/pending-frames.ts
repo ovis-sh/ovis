@@ -14,7 +14,7 @@ import { capabilities } from "../runtime/capabilities.ts";
 import type { PendingInputs, FirstMessageAsk, PendingIdentity } from "../panes/pending-input.ts";
 import { canQueueText, isQueueAgent } from "../../../packages/protocol/submit.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
-import { adoptHeldPiPin, piSnapshotHolds, submittedPi } from "./pi-target.ts";
+import { adoptHeldPiPin, submittedPi } from "./pi-target.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
 import { opencodeSessionOnScreen } from "../agents/opencode/opencode.ts";
@@ -66,7 +66,7 @@ export type PendingFramesContext = {
   ompWaits: Set<string>;
   ompStarts: Map<string, { typed: number; until: number; }>;
   linesTyped: Map<string, number>;
-  currentIdentity: (paneId: string, bound?: number | null, kind?: string | null) => Promise<{ pane: HerdrPane; identity: PendingIdentity; shellPid: number | null; processes: ProcessInfo | undefined; recognized: boolean; held: { pid: number; started: number | null; } | null; }>;
+  currentIdentity: (paneId: string, bound?: number | null, kind?: string | null, pinned?: PendingIdentity) => Promise<{ pane: HerdrPane; identity: PendingIdentity; shellPid: number | null; processes: ProcessInfo | undefined; recognized: boolean; held: { pid: number; started: number | null; } | null; }>;
   behindCodexTurn: (paneId: string, over: Promise<boolean>) => void;
   pushResumed: (owner: Client, paneId: string, kept: string, part: { removed: PendingRemoval[]; } | { held: string[]; held_ms: Record<string, number>; held_until: Record<string, number>; server_time: number }) => void;
   prunePi: () => void;
@@ -375,10 +375,13 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
         const way = queuable && arrived === null ? askFirstMessage(client.data.connectionId) as Asked : null;
         way?.at(message.pane_id);
         const submitted = message.typed === true ? undefined : submittedPi(message.pane_id);
+        // a saved copy's held Pi pin takes this send's reads from its arrival, also while it waits for the pane or once refused
+        if (message.resend_id !== undefined) submitted?.into(pending.resendPi(message.resend_id));
         const dispatch = async (heldAgy?: string, heldPi?: PendingIdentity) => {
-          // a saved copy's held Pi pin keeps what this send reads as each read completes, also when the send is refused early
           const originalPi = message.resend_id === undefined ? undefined : pending.resendPi(message.resend_id) ?? heldPi;
+          // a held receipt alone (its sender's record gone) is known only here; this send arrived when its frame came
           submitted?.into(originalPi);
+          if (originalPi && submitted) originalPi.piSince = submitted.since;
           // a message that was queued after all (below) is answered from its record when its frame comes again, asked in
           // the frame's turn as the choice below is: listed once, and never typed again once it was sent or discarded
           if (queuable && pendingRequests.get(client)?.has(message.id)) { recorded = requestBook(client).get(message.id, fingerprint); return; }
@@ -413,8 +416,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           };
           if (waitsForOmp()) return queueForOmp();
           if (message.typed === true && ompStarts.has(message.pane_id)) linesTyped.set(message.pane_id, (linesTyped.get(message.pane_id) ?? 0) + 1);
-          const current = message.typed === true ? null : await currentIdentity(message.pane_id);
-          if (current && originalPi) piSnapshotHolds(originalPi, current.identity);
+          const current = message.typed === true ? null : await currentIdentity(message.pane_id, null, null, originalPi);
           if (current) {
             const confirmedOther = current.identity.agent !== "agy"
               && (current.recognized || (current.identity.agent === null
@@ -595,11 +597,15 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
       try {
         authorizeSocket(client);
         const lease = message.action === "steer" ? pendingLease(client, message.pane_id) : null;
+        // a pane's first message is every attached connection's to send now or discard
+        const pendingItem = (): PendingItem | undefined => pending.get(client, message.pane_id, message.pending_id)
+          ?? (client.data.attached.has(message.pane_id) ? pending.get(FIRST_MESSAGE_OWNER, message.pane_id, message.pending_id) : undefined);
         const submitted = lease ? submittedPi(message.pane_id) : undefined;
+        // the held message's Pi pin takes this send's reads from its arrival, also while it waits for the pane
+        submitted?.into(pendingItem()?.identity);
         let marked: PendingItem | undefined;
         if (message.action === "discard") {
-          const sending = pending.get(client, message.pane_id, message.pending_id)
-            ?? (client.data.attached.has(message.pane_id) ? pending.get(FIRST_MESSAGE_OWNER, message.pane_id, message.pending_id) : undefined);
+          const sending = pendingItem();
           if (sending?.inFlight) { marked = sending; withdrawn.add(sending); }
         }
         const answer = await serialize(message.pane_id, async (): Promise<SubmitReply> => {
@@ -616,10 +622,9 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             return discardPiReceipt(client, message.pane_id, message.pending_id)
               ? { ok: true } : { ok: false, code: "pending_busy", message: "Pi transcript confirmation is still pending" };
           }
-          // a pane's first message is every attached connection's to send now or discard
-          const item = pending.get(client, message.pane_id, message.pending_id)
-            ?? (client.data.attached.has(message.pane_id) ? pending.get(FIRST_MESSAGE_OWNER, message.pane_id, message.pending_id) : undefined);
-          submitted?.into(item?.identity);
+          const item = pendingItem();
+          // this send's arrival: a loss any send of the message finds after it holds this one
+          if (item && submitted) item.identity.piSince = submitted.since;
           if (!item) return replayPendingOutcome(client, message.pane_id, message.pending_id)
             ? { ok: true } : { ok: false, code: "pending_not_found", message: "This pending message does not belong to this connection" };
           if (message.action === "discard") return pending.discard(item, message.withdrawal_only) ? { ok: true }

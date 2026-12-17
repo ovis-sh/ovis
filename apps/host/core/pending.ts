@@ -42,6 +42,7 @@ import { agentProcessInFront } from "../panes/agent-process.ts";
 import { agentProcesses } from "../panes/transcript-paths.ts";
 import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
 import { matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
+import { createLaunchBinding, LAUNCH_GONE } from "./pending-launch.ts";
 import { checkPiTarget, pinPiTarget, piReceiptAnchor, piSnapshotHolds, piTarget, snapshotRead, submittedPi } from "./pi-target.ts";
 import { reportClock } from "../herdr/report-clock.ts";
 import { isPiProcess, piTranscriptPath, processArgv } from "../agents/pi/pi.ts";
@@ -138,7 +139,6 @@ function runsOtherProgram(entry: { name?: string | null; argv0?: string | null; 
 }
 const agentRuns = (identity: PendingIdentity, recognized: boolean): boolean => identity.agent !== null && identity.processPid !== null && recognized;
 export const PI_SESSION_UNKNOWN = { code: "input_not_ready", message: "Pi's session could not be confirmed; review the saved message before sending it" };
-const LAUNCH_GONE = { code: "first_message_launch_ended", message: "The agent started for this message has ended; review the message before sending it" };
 /** why a message that waited for a starting omp is held: its paste would follow what was typed into omp's input box meanwhile, and its Enter send both */
 const TYPED_WHILE_WAITING = { code: "typed_while_waiting", message: "Something was typed in this terminal while omp was starting. Check its input line there, then send this message" };
 const FIRST_MESSAGE_RECEIPTS = 8;
@@ -638,7 +638,10 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     id.omoSessionHeld === true && id.omoSession != null;
   const omoUnpinnedFault = (id: PendingIdentity): typeof TARGET_CHANGED | undefined =>
     omoRequiresLivePin(id.agent) && !hasVerifiedOmoPin(id) ? TARGET_CHANGED : undefined;
-  async function currentIdentity(paneId: string, bound: number | null = null, kind: string | null = null): Promise<{ pane: HerdrPane; identity: PendingIdentity; shellPid: number | null; processes: ProcessInfo | undefined;
+  const { learn, holdChangedLaunch, learnLaunched, bindLaunched } = createLaunchBinding({ launchBound, launchedNames, launchBoundIn, holdFor, processName,
+    currentIdentity, runsOtherProgram, omoRequiresLivePin, hasVerifiedOmoPin });
+  /** `pinned`: a message whose Pi pin takes this snapshot's report as herdr answers it, before any check below can refuse the send */
+  async function currentIdentity(paneId: string, bound: number | null = null, kind: string | null = null, pinned?: PendingIdentity): Promise<{ pane: HerdrPane; identity: PendingIdentity; shellPid: number | null; processes: ProcessInfo | undefined;
     /** the process, as the last read shows it, is the agent's own program (runsAgentProgram); a holder record alone is no proof */
     recognized: boolean;
     held: { pid: number; started: number | null } | null }> {
@@ -648,6 +651,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const base = pendingIdentity(pane);
     // this snapshot is a read of herdr's report too, counted from herdr's answer (pi-target.ts)
     base.reportRead = snapshotRead(pane.agent_session ?? null, asked);
+    if (pinned) piSnapshotHolds(pinned, base);
     if (base.agent === "agy") {
       const selection = await agySelection(paneId);
       if (!selection) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
@@ -731,7 +735,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const inFront = async (): Promise<NonNullable<ProcessInfo["foreground_processes"]>> => {
       if (agentOnly || needsMatch) {
         // A foreground PID can now run a shell or another program (#511). OpenCode can switch sessions at the same PID.
-        const now = await currentIdentity(paneId, pid ?? null);
+        const now = await currentIdentity(paneId, pid ?? null, null, pinned ?? undefined);
         livePane = now.pane;
         if (pinned && piSnapshotHolds(pinned, now.identity)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
         if (pinned && needsMatch && (pid == null || now.identity.processPid !== pid || !now.recognized
@@ -803,7 +807,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const pi = pinned?.piSession;
     if (pinned?.agent === "pi" && !pi) throw new HerdrError(PI_SESSION_UNKNOWN.code, PI_SESSION_UNKNOWN.message);
     if (pinned !== null && pi !== undefined) {
-      checkPiTarget(pinned, await piTarget(paneId));
+      checkPiTarget(pinned, await piTarget(paneId, pinned));
       await stillInFront(paneId, pinned.processPid, pinned, false, pane);
     }
     const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
@@ -822,12 +826,12 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     }
     await sameStart(pinned);
     // /tree can leave and return to the same leaf during either read without changing the PID.
-    if (pinned && pi) checkPiTarget(pinned, await piTarget(paneId));
+    if (pinned && pi) checkPiTarget(pinned, await piTarget(paneId, pinned));
     return screen;
   }
   async function pendingContext(owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted = false, agentOnly = false, acceptWaitingCard = false, submittedOmoDisplayed?: string | null): Promise<PendingContextRead> {
     authorizePending(owner, paneId, lease);
-    let { pane, identity: current, processes, held: holder, recognized } = await currentIdentity(paneId, identity?.processPid ?? null);
+    let { pane, identity: current, processes, held: holder, recognized } = await currentIdentity(paneId, identity?.processPid ?? null, null, identity);
     // a Claude session known before and unknown now (its PID record or its job's state cannot be read) may be
     // another one: nothing is typed for it (#2125). It is read once more first, as a record being rewritten
     // fails only for a moment. After this delivery's own paste too: an Enter for a session that cannot be told
@@ -840,7 +844,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     // after submit arrival, #6647), keep the enqueue unverified so it holds.
     const unknown = (): boolean => (identity?.claudeSession != null && current.claudeSession == null)
       || (identity !== undefined && omoRequiresLivePin(identity.agent) && hasVerifiedOmoPin(identity) && !hasVerifiedOmoPin(current));
-    if (unknown()) ({ pane, identity: current, processes, held: holder, recognized } = await currentIdentity(paneId, identity?.processPid ?? null));
+    if (unknown()) ({ pane, identity: current, processes, held: holder, recognized } = await currentIdentity(paneId, identity?.processPid ?? null, null, identity));
     const displayedOmo = current.agent === "omo" ? omo.sessionOf(paneId)?.sessionId ?? null : null;
     const arrivalOmo = submittedOmoDisplayed !== undefined ? submittedOmoDisplayed : displayedOmo;
     if (identity === undefined && current.agent === "omo"
@@ -1205,102 +1209,6 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     }).finally(() => ask.end());
     drainPending(paneId);
     return { ...message };
-  }
-  /**
-   * The first agent seen there is the launched one, and a part once learned is
-   * never replaced, so a later session or process of the same kind is another; pendingContext holds the
-   * message for it with pending_target_changed.
-   */
-  function learn(item: PendingItem, identity: PendingIdentity, shellPid: number | null, processes: ProcessInfo | undefined, held: { pid: number } | null = null): boolean {
-    // the launch's snapshot is a read of herdr's report too (pi-target.ts), judged before anything is learned from it
-    if (launchReportLost(item, identity)) return true;
-    if (identity.terminalId !== item.identity.terminalId || identity.agent !== item.identity.agent || !samePendingIdentity(item.identity, identity)) return false;
-    item.identity.session ??= identity.session;
-    if (item.identity.codexSelection === undefined) item.identity.codexSelection = identity.codexSelection;
-    item.identity.agySelection ??= identity.agySelection;
-    if (identity.processPid !== shellPid) {
-      const foreground = (processes?.foreground_processes ?? []).filter((entry) => entry.pid !== shellPid);
-      const entry = foreground.find((candidate) => candidate.pid === identity.processPid);
-      if (identity.processPid == null || held?.pid === identity.processPid
-        || (entry !== undefined && (foreground.length === 1 || !runsOtherProgram(entry, item.identity.agent)))) {
-        item.identity.processPid ??= identity.processPid;
-        item.identity.processBirth ??= identity.processBirth;
-      }
-      const name = identity.processPid === item.identity.processPid ? processName(processes, identity.processPid) : undefined;
-      if (name) launchedNames.set(item, name);
-    }
-    if (!omoRequiresLivePin(item.identity.agent)) {
-      item.identity.omoSession ??= identity.omoSession;
-    } else if (launchBound.has(item) && item.identity.omoSession == null && hasVerifiedOmoPin(identity)) {
-      item.identity.omoSession = identity.omoSession;
-      item.identity.omoSessionHeld = true;
-    }
-    item.identity.claudeSession ??= identity.claudeSession;
-    return false;
-  }
-  // Losing ownership at either automatic lookup ends this attempt even if the
-  // same selection returns before the next drain. Only an explicit retry may send it.
-  function holdChangedLaunch(item: PendingItem, error: unknown): null {
-    if (!(error instanceof HerdrError) || error.code !== TARGET_CHANGED.code) throw error;
-    holdFor(item, TARGET_CHANGED);
-    return null;
-  }
-  async function learnLaunched(paneId: string): Promise<void> {
-    const items = launchBoundIn(paneId);
-    if (items.length === 0) return;
-    for (const item of items) {
-      const current = await currentIdentity(paneId, item.identity.processPid ?? null, item.identity.agent === "pi" ? "pi" : null).catch(error => holdChangedLaunch(item, error));
-      if (!current) continue;
-      const { identity, shellPid, processes, held } = current;
-      if (launchGone(item, identity, shellPid, processes)) holdFor(item, LAUNCH_GONE);
-      else if (launchReportLost(item, identity) || birthUnread(item, identity)) continue;
-      else if (targetChanged(item, identity)) holdFor(item, TARGET_CHANGED);
-      else learn(item, identity, shellPid, processes, held);
-    }
-  }
-  async function bindLaunched(item: PendingItem): Promise<"bound" | "wait" | "ended"> {
-    if (!launchBound.has(item)) return "bound";
-    const { identity, shellPid, processes, held } = await currentIdentity(item.paneId, item.identity.processPid ?? null, item.identity.agent === "pi" ? "pi" : null);
-    if (launchGone(item, identity, shellPid, processes)) return "ended";
-    // A mismatch here must end the attempt, not just prevent learn() from overwriting the original.
-    if (item.identity.agySelection !== undefined && item.identity.agySelection !== identity.agySelection) {
-      throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
-    }
-    if (learn(item, identity, shellPid, processes, held)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
-    if (identity.terminalId === item.identity.terminalId && identity.agent === null) return "wait";
-    // another Pi target is no binding: the send would otherwise go on with what an earlier read learned (a cold Claude
-    // first message still differs here until Send now adopts its selection)
-    if (item.identity.agent === "pi" && !birthUnread(item, identity) && targetChanged(item, identity)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
-    return "bound";
-  }
-  function launchReportLost(item: PendingItem, identity: PendingIdentity): boolean {
-    if (!piSnapshotHolds(item.identity, identity)) return false;
-    holdFor(item, TARGET_CHANGED);
-    return true;
-  }
-  // the process's start could not be read this time: the same process may be there, so this read tells nothing of a change
-  const birthUnread = (item: PendingItem, identity: PendingIdentity): boolean =>
-    identity.processBirth == null && item.identity.processBirth != null && identity.processPid === item.identity.processPid;
-  function targetChanged(item: PendingItem, identity: PendingIdentity): boolean {
-    return identity.terminalId !== item.identity.terminalId || (identity.agent !== null && !samePendingIdentity(item.identity, identity));
-  }
-  /**
-   * Whether the agent launched for a first message came up and left: the process learned for it is no longer
-   * the one in front, and herdr names no agent in its terminal, or still names the launched kind while the
-   * pane's shell itself is back in front (herdr's name can outlast the process). An exec keeps the shell's
-   * pid, so the process there counts as the shell only under a name other than the launched agent's.
-   */
-  function launchGone(item: PendingItem, identity: PendingIdentity, shellPid: number | null, processes: ProcessInfo | undefined): boolean {
-    const launched = item.identity.processPid;
-    if (launched == null || identity.terminalId !== item.identity.terminalId) return false;
-    const front = processName(processes, identity.processPid);
-    const launchedName = launchedNames.get(item);
-    const shellBack = shellPid !== null && identity.processPid === shellPid && identity.agent === item.identity.agent
-      && front !== undefined && launchedName !== undefined && front !== launchedName;
-    if (identity.agent !== null && !shellBack) return false;
-    return identity.processPid !== launched
-      || (item.identity.processBirth != null && identity.processBirth != null
-        && Math.abs(identity.processBirth - item.identity.processBirth) > (process.platform === "darwin" ? 1000 : 0));
   }
   function canMonitorAccess({ data }: Client): boolean {
     if (data.bridge || data.managedReceipts || data.recheckMs !== undefined) return false;

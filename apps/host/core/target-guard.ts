@@ -314,7 +314,7 @@ export function createTargetWriter(
         return fail(new HerdrError("input_not_ready", "Pi's session could not be confirmed; review the saved message before sending it"));
       }
       try {
-        checkPiTarget(identity, await piTarget(paneId));
+        checkPiTarget(identity, await piTarget(paneId, identity));
       } catch (error) {
         return fail(error);
       }
