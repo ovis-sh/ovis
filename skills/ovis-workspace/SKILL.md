@@ -152,8 +152,8 @@ Only when the person asks you to use, test or look at a page this PC serves, suc
    `"submit":true` to press Enter after), `browser.press` (`"key"`: `Enter`, `Tab`, `Escape`, an arrow key or one
    character), `browser.scroll` (`"dy"`, down when positive), `browser.navigate` (`"url"`) and
    `browser.screenshot` (a PNG, base64 in `data`). `browser.navigate` opens only another address of this PC
-   (`localhost` or `127.0.0.1` and a port). Nothing in that browser reaches beyond this PC: a link, a redirect, a new
-   window or a file the page asks for from elsewhere (a CDN, an outside API) fails, so a page that needs one looks
+   (`localhost` or `127.0.0.1` and a port). No request of that browser reaches beyond this PC: a link, a redirect, a
+   new window or a file the page asks for from elsewhere (a CDN, an outside API) fails, so a page that needs one looks
    broken there. Use
    only selectors from your latest read, and read again after an action that changes the page.
 4. **When the person takes over**, an action answers `browser_control_paused`: they are using the page. Do not

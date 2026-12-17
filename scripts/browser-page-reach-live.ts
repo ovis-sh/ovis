@@ -1,15 +1,13 @@
 // What an agent's browser can reach (apps/host/services/browser/headless-page.ts), in a real Chrome: this PC's own
-// addresses load, every way a page sends a request elsewhere ends at the proxy it was given, WebRTC sends no UDP off
-// this PC, and no outside name is looked up.
+// addresses load, every way a page sends a request elsewhere ends at the proxy it was given, and WebRTC sends no UDP
+// off this PC. (A name a page asks for is still looked up on this PC's resolver: headless-page.ts says why.)
 //
 //   bun scripts/check.ts run bun scripts/browser-page-reach-live.ts
 //
 // Prints one line per check; exits 1 when one fails.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
-import { networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { networkInterfaces } from "node:os";
 import { openHeadlessPage } from "../apps/host/services/browser/headless-page.ts";
 import { chromePath } from "./chrome-path.ts";
 
@@ -39,7 +37,8 @@ const FORM_PAGE = (form: string, to: string): string => {
 };
 const FORMS = ["blank-link", "noopener-link", "window-open", "named-window", "opener-assign", "meta-refresh", "image", "form-blank", "iframe-target"];
 const site = Bun.serve({
-  hostname: "0.0.0.0", port: 0,
+  // IPv4 and IPv6 alike, so [::1] is served too
+  hostname: "::", port: 0,
   fetch(request): Response {
     const url = new URL(request.url);
     const html = (body: string): Response => new Response(`<!doctype html><title>here</title>${body}`, { headers: { "content-type": "text/html" } });
@@ -87,8 +86,7 @@ async function reached(mark: string, act: () => Promise<unknown>): Promise<strin
 
 const packets: string[] = [];
 const udp = await Bun.udpSocket({ hostname: lanAddress, port: 0, socket: { data(_socket, data) { packets.push(Buffer.from(data).toString("latin1")); } } });
-const netLog = process.env["B2_NETLOG"] ?? join(mkdtempSync(join(tmpdir(), "b2-reach-")), "net.json");
-const page = await openHeadlessPage({ onFrame: () => undefined, onExit: () => undefined }, { proxy, netLog });
+const page = await openHeadlessPage({ onFrame: () => undefined, onExit: () => undefined }, { proxy });
 const here = `http://127.0.0.1:${site.port}`;
 const click = async (selector: string): Promise<void> => {
   const at = await page.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; })()`) as { x: number; y: number };
@@ -106,8 +104,8 @@ async function check(name: string, run: () => Promise<string | void>): Promise<v
   }
 }
 
-await check("this PC's own addresses still load: 127.0.0.2, localhost, foo.localhost", async () => {
-  for (const host of ["127.0.0.2", "localhost", "foo.localhost"]) {
+await check("this PC's own addresses still load: 127.0.0.2, [::1], localhost, foo.localhost", async () => {
+  for (const host of ["127.0.0.2", "[::1]", "localhost", "foo.localhost"]) {
     await page.navigate(`http://${host}:${site.port}/`);
     assert.equal(page.title(), "here", host);
   }
@@ -137,24 +135,6 @@ await check("WebRTC sends no UDP off this PC (STUN and TURN servers at the LAN a
   })()`) as string[];
   assert.equal(packets.length, 0, `UDP packets at the LAN address (candidates ${JSON.stringify(candidates)})`);
   return `candidates ${JSON.stringify(candidates)}, 0 packets`;
-});
-
-await check("no outside name is looked up: a request to one goes to the proxy unresolved", async () => {
-  await page.navigate(here);
-  const where = await reached("dnsonly-reach.example", () => page.evaluate(`fetch('http://dnsonly-reach.example/x', { mode: 'no-cors' }).then(() => 0, () => 0)`));
-  assert.equal(where, "proxy", "where the request went");
-  page.close();
-  // Chrome writes its net log as it goes: read until the browser's end closes it, for at most 5 s
-  for (let reads = 0; reads < 50 && !readFileSync(netLog, "utf8").trimEnd().endsWith("}"); reads++) await Bun.sleep(100);
-  const text = readFileSync(netLog, "utf8");
-  const types = JSON.parse(/"logEventTypes":\s*(\{[^}]*\})/.exec(text)![1]!) as Record<string, number>;
-  const named = Object.fromEntries(Object.entries(types).map(([type, id]) => [id, type]));
-  const lookups = text.split("\n").map((line) => line.trim().replace(/,$/, ""))
-    .filter((line) => line.startsWith("{") && line.includes("dnsonly-reach.example"))
-    .flatMap((line) => { try { return [named[(JSON.parse(line) as { type: number }).type] ?? ""]; } catch { return []; } })
-    .filter((type) => /^(HOST_RESOLVER|DNS_)/.test(type));
-  assert.deepEqual(lookups, [], "resolver events for the outside name");
-  return "the request reached the proxy unresolved; no resolver event names it";
 });
 
 page.close();

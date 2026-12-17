@@ -41,10 +41,9 @@ export interface PageEvents {
   readonly onExit: () => void;
 }
 
-/** Only for a script that checks what the browser sends: a proxy that counts what reaches it, and a net log to read. */
+/** Only for a script that checks what the browser sends: a proxy that counts what reaches it. */
 export interface PageTestSeam {
   readonly proxy?: string | undefined;
-  readonly netLog?: string | undefined;
 }
 
 export type OpenPage = (events: PageEvents, test?: PageTestSeam) => Promise<ControlledPage>;
@@ -52,21 +51,20 @@ export type OpenPage = (events: PageEvents, test?: PageTestSeam) => Promise<Cont
 const LOAD_WAIT_MS = 30_000;
 /** This PC's own addresses, the ones a panel's page may have (browserPanelUrl): only these go direct. */
 const LOOPBACK_BYPASS = ["localhost", "*.localhost", "127.0.0.0/8", "[::1]", "0.0.0.0", "[::]"];
-/** The names and literals of those that are looked up or used as they are; every other name maps to "not found". */
-const LOOPBACK_NAMES = ["localhost", "*.localhost", "127.*", "[::1]", "0.0.0.0", "[::]"];
 
 /**
  * The page reaches this PC and nothing else, whichever page or window of it asks, by an address, a link, a redirect, a
  * frame, an image or a script. Set on the browser as it starts, so no window it opens is ever out of reach of it:
  * - every request is sent to `proxy`, a port that refuses it, except those to this PC's own addresses, listed here
  *   rather than left to Chrome's own default;
- * - no name but this PC's own is looked up, so a name a page asks for never leaves as a DNS query either.
- * WebRTC is held to the proxy by the profile's own preferences (webrtcPreferences): Chrome reads that policy there.
+ * - WebRTC is held to the proxy by the profile's own preferences (webrtcPreferences): Chrome reads that policy there.
+ * Not covered: a request to an outside name has that name looked up on this PC's resolver before it fails at the
+ * proxy. A host-resolver map was tried and left out: it stopped [::1] from loading, and its loopback exceptions are
+ * name globs that an outside name can match.
  */
 function offThisPc(proxy: string): string[] {
   return [
     `--proxy-server=${proxy}`, `--proxy-bypass-list=${LOOPBACK_BYPASS.join(";")}`,
-    `--host-resolver-rules=MAP * ~NOTFOUND, ${LOOPBACK_NAMES.map((name) => `EXCLUDE ${name}`).join(", ")}`,
   ];
 }
 
@@ -218,7 +216,6 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }, test) => {
     "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling",
     `--window-size=${CONTROL_VIEWPORT.width},${CONTROL_VIEWPORT.height}`,
     ...offThisPc(test?.proxy ?? held!.url),
-    ...(test?.netLog === undefined ? [] : [`--log-net-log=${test.netLog}`, "--net-log-capture-mode=Default"]),
     ...(process.env["OVIS_BROWSER_NO_SANDBOX"] === "1" ? ["--no-sandbox"] : []),
     "about:blank",
   ];
