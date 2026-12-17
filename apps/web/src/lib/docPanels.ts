@@ -59,6 +59,11 @@ export interface DocPanel {
 
 export type ParsedDocPanel = { state: "none" } | { state: "newer" } | { state: "ok"; panel: DocPanel };
 
+/** One pane's record as another window wrote it: what the browser's `storage` event says of the write. */
+export interface OutsideWrite { key: string; before: string | null; after: string | null }
+/** A document another window took out of the panel beside `paneId`, which no panel of that pane's tab holds any more. */
+export interface LeftDocument { machineId: string; paneId: string; tabId: string; doc: PanelDocument }
+
 type Anchor = Pick<HerdrPane, "pane_id" | "tab_id" | "terminal_id">;
 
 const NONE: ParsedDocPanel = Object.freeze({ state: "none" });
@@ -226,7 +231,7 @@ export class DocPanels {
   private readonly scanned = new Map<string, string | null>();
   private readonly listeners = new Set<() => void>();
   private readonly leavers = new Set<(machineId: string, pane: Anchor, doc: PanelDocument) => void>();
-  private readonly outsiders = new Set<() => void>();
+  private readonly outsiders = new Set<(left: readonly LeftDocument[]) => void>();
   private version = 0;
 
   constructor({ storage = paneLifetimes.paneStorage, generation = (machineId) => paneLifetimes.generation(machineId), storedKeys = localKeys, newId = () => crypto.randomUUID() }: DocPanelsOptions = {}) {
@@ -245,17 +250,37 @@ export class DocPanels {
    */
   onLeft = (listener: (machineId: string, pane: Anchor, doc: PanelDocument) => void): (() => void) => { this.leavers.add(listener); return () => { this.leavers.delete(listener); }; };
 
-  /** Hears of a write another window made to a panel, once what is kept was read again for it (`outside`). */
-  onOutside = (listener: () => void): (() => void) => { this.outsiders.add(listener); return () => { this.outsiders.delete(listener); }; };
+  /**
+   * Hears of a write another window made to a panel, once what is kept was read again for it (`outside`), with the
+   * documents that write took out of a tab's panels.
+   */
+  onOutside = (listener: (left: readonly LeftDocument[]) => void): (() => void) => { this.outsiders.add(listener); return () => { this.outsiders.delete(listener); }; };
 
   /**
    * Another window of this browser wrote a panel, as the browser's `storage` event says: what is kept is read again,
-   * so this window draws it at once, and whoever keeps something beside the panels is told.
+   * so this window draws it at once, and whoever keeps something beside the panels is told what that write closed.
+   * A write of which the event says nothing more (the storage was cleared) names no document.
    */
-  outside = (): void => {
+  outside = (write?: OutsideWrite): void => {
     this.invalidate();
-    for (const listener of [...this.outsiders]) listener();
+    const left = write === undefined ? [] : this.leftBy(write);
+    for (const listener of [...this.outsiders]) listener(left);
   };
+
+  private leftBy({ key, before, after }: OutsideWrite): LeftDocument[] {
+    const owner = paneStateKey(key);
+    if (owner === null) return [];
+    const now = parseDocPanel(after);
+    if (now.state === "ok") this.hold(owner.machineId, owner.paneId);
+    const was = parseDocPanel(before);
+    if (was.state !== "ok" || now.state === "newer") return [];
+    const { tabId } = was.panel;
+    if (tabId === null) return [];
+    const kept = now.state === "ok" ? now.panel.tabs : [];
+    return was.panel.tabs
+      .filter((tab) => !kept.some((held) => sameDocument(held.doc, tab.doc)) && !this.holds(owner.machineId, tabId, tab.doc))
+      .map((tab) => ({ machineId: owner.machineId, paneId: owner.paneId, tabId, doc: tab.doc }));
+  }
 
   /**
    * What is kept may read differently now: a PC's herdr was replaced or proven (lib/paneLifetime.ts), or another window
@@ -317,6 +342,15 @@ export class DocPanels {
     if (parsed.state !== "ok") return null;
     const { terminalId } = parsed.panel;
     return terminalId !== null && pane.terminal_id !== "" && terminalId !== pane.terminal_id ? null : parsed.panel;
+  }
+
+  /** Whether a panel beside some pane of `tabId` holds `doc`, by the tab each record last saw its pane in. */
+  holds(machineId: string, tabId: string, doc: PanelDocument): boolean {
+    for (const paneId of this.held.get(machineId) ?? []) {
+      const parsed = this.load(machineId, paneId);
+      if (parsed.state === "ok" && parsed.panel.tabId === tabId && parsed.panel.tabs.some((tab) => sameDocument(tab.doc, doc))) return true;
+    }
+    return false;
   }
 
   private edit(machineId: string, pane: Anchor, change: (panel: DocPanel | null) => DocPanel | null): boolean {
@@ -436,7 +470,8 @@ export const docPanels = new DocPanels();
 paneLifetimes.onRetire(docPanels.invalidate);
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
-    if (event.key === null || event.key.startsWith(PANE_DOCS_PREFIX)) docPanels.outside();
+    if (event.key === null) docPanels.outside();
+    else if (event.key.startsWith(PANE_DOCS_PREFIX)) docPanels.outside({ key: event.key, before: event.oldValue, after: event.newValue });
     else if (event.key.startsWith("ovis:pane-lifetime:")) docPanels.invalidate();
   });
 }

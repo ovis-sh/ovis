@@ -19,8 +19,8 @@
  * layout then says where the page stands and whether it does: it is with its tab whichever tab is in front, closing
  * its tab there lets the pane's tab go of it, and other windows of this browser draw it as they draw every change of
  * the layout. The window's own panel does what a window does once, whatever it shows: it reads the server's panels,
- * places the one a tab holds that this browser's layout does not show yet, and tells the server what the layout let
- * go of.
+ * places the one a tab holds that this browser's layout does not show yet, tells the server what the layout let go
+ * of, and takes a page another window closed for closed, whichever of the two the server hears of first.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -60,7 +60,7 @@ export interface BrowserPanelOptions {
    */
   place?: ((panel: BrowserPanel, tabId: string) => boolean) | undefined;
   panels?: BrowserPanelStore;
-  layout?: Pick<DocPanels, "onLeft" | "onOutside">;
+  layout?: Pick<DocPanels, "onLeft" | "onOutside" | "holds">;
 }
 
 export interface BrowserPanelState {
@@ -110,21 +110,32 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
     if (live && !watching && !placed) void panels.refresh();
   }, [panels, live, watching, placed]);
 
-  // a page an edit made here took out of a pane's panel: that pane's tab lets go of it
+  // a page an edit made here took out of a pane's panel: that pane's tab lets go of it, unless the page still stands
+  // beside another pane of that tab, which holds it once for both
   useEffect(() => {
     if (placed) return;
     return layout.onLeft((servedOn, from, doc) => {
-      if (doc.kind !== "web") return;
+      if (doc.kind !== "web" || layout.holds(servedOn, from.tab_id, doc)) return;
       const left = pageFor(doc.url, servedOn, window.location, true);
       if (left !== null) panels.release(left, servedOn, from.pane_id, doc.url, from.tab_id);
     });
   }, [panels, layout, placed]);
 
-  // another window of this browser changed the layout, and may have opened or closed a panel with it: what the
-  // server keeps is read again, so this window knows of it without a reconnect
+  // another window of this browser closed a page in the layout: its tab holds it no longer here either, at once and
+  // whatever the server answers next, which may be read before it has heard of that close. The list is then read again
   useEffect(() => {
-    if (placed || watching || !live) return;
-    return layout.onOutside(() => { void panels.readAgain(); });
+    if (placed) return;
+    return layout.onOutside((left) => {
+      let closed = false;
+      for (const { machineId: servedOn, paneId, tabId, doc } of left) {
+        if (doc.kind !== "web") continue;
+        const gone = pageFor(doc.url, servedOn, window.location, true);
+        if (gone === null) continue;
+        panels.endedElsewhere(gone, servedOn, paneId, doc.url, tabId);
+        closed = true;
+      }
+      if (closed && live && !watching) void panels.readAgain();
+    });
   }, [panels, layout, placed, watching, live]);
 
   // a panel whose tab a roster no longer shows is gone on the server too (it goes with its tab): its list is read

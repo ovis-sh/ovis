@@ -100,21 +100,18 @@ describe("the server's list", () => {
     expect(store.forTab("local", "t1")).toBeUndefined();
   });
 
-  it("reads again when another window changed the layout its panels stand in, a read on its way included, and shows no tab a panel from before", async () => {
+  it("reads anew for a change another window made, and applies no read that was on its way before it", async () => {
     const { store, calls, lists, nextList } = server();
     let read = store.refresh();
     lists[0]!.resolve([panel("p1", ["t1"])]);
     await read;
-    expect(store.forTab("local", "t1")?.id).toBe("p1");
 
     read = store.refresh();
     expect(store.readAgain()).toBe(read);
-    expect(store.forTab("local", "t1")).toBeUndefined();
-    expect(store.list().map(({ id }) => id)).toEqual(["p1"]);
     const asked = nextList();
-    lists[1]!.resolve([panel("p1", ["t1"])]);
+    lists[1]!.resolve([]);
     await asked;
-    expect(store.forTab("local", "t1")).toBeUndefined();
+    expect(store.list().map(({ id }) => id)).toEqual(["p1"]);
     lists[2]!.resolve([panel("p2", ["t1"])]);
     await read;
     expect(calls).toEqual(["list", "list", "list"]);
@@ -287,6 +284,89 @@ describe("a page placed in a pane's own panel", () => {
     const { store, calls } = server();
     store.release(PAGE, "local", "t1:pane", ADDRESS, "t1");
     expect(calls).toEqual([]);
+  });
+});
+
+describe("a page another window of this browser closed", () => {
+  const PAGE = "http://127.0.0.1:5173/";
+  const ADDRESS = "http://localhost:5173/";
+  async function listed(...panels: BrowserPanel[]) {
+    const made = server();
+    const read = made.store.refresh();
+    made.lists[0]!.resolve(panels);
+    await read;
+    made.calls.length = 0;
+    return made;
+  }
+  const closedElsewhere = (store: BrowserPanelStore): void => store.endedElsewhere(PAGE, "local", "t1:pane", ADDRESS, "t1");
+
+  it("is its tab's no longer at once, and stays so through a list the server answers before it heard of the close", async () => {
+    const { store, calls, lists } = await listed(panel("p1", ["t1", "t2"]));
+    closedElsewhere(store);
+    expect(store.forTab("local", "t1")).toBeUndefined();
+    expect(store.forTab("local", "t2")?.id).toBe("p1");
+    expect(store.keeps({ page: PAGE, machineId: "local", panelId: "p1", tabId: "t1" })).toBe(false);
+    expect(calls).toEqual([]);
+
+    const read = store.readAgain();
+    lists[1]!.resolve([panel("p1", ["t1", "t2"])]);
+    await read;
+    expect(store.forTab("local", "t1")).toBeUndefined();
+    expect(store.forTab("local", "t2")?.id).toBe("p1");
+  });
+
+  it("is its tab's again where a later list shows the tab holding it anew: the close was heard, and the page was opened again", async () => {
+    const { store, lists } = await listed(panel("p1", ["t1"]));
+    closedElsewhere(store);
+    let read = store.readAgain();
+    lists[1]!.resolve([]);
+    await read;
+    read = store.refresh();
+    lists[2]!.resolve([panel("p1", ["t1"])]);
+    await read;
+    expect(store.forTab("local", "t1")?.id).toBe("p1");
+  });
+
+  it("does not hide another panel of that page the tab has come to hold meanwhile", async () => {
+    const { store, lists } = await listed(panel("p1", ["t1"]));
+    closedElsewhere(store);
+    const read = store.readAgain();
+    lists[1]!.resolve([panel("p9", ["t1"])]);
+    await read;
+    expect(store.forTab("local", "t1")?.id).toBe("p9");
+  });
+
+  it("is kept again by this window's own asking, from which on a list that shows it is believed", async () => {
+    const { store, lists, opens } = await listed(panel("p1", ["t1"]));
+    closedElsewhere(store);
+    const kept = store.keep(PAGE, "local", "t1:pane", ADDRESS, () => true, true);
+    opens[0]!.resolve(panel("p1", ["t1"]));
+    const held = await kept;
+    expect(store.keeps(held!)).toBe(true);
+    const read = store.refresh();
+    lists[1]!.resolve([panel("p1", ["t1"])]);
+    await read;
+    expect(store.keeps(held!)).toBe(true);
+  });
+
+  it("lets go of what this window was still asking the server to keep of it, once the server answers", async () => {
+    const { store, calls, opens, closes } = await listed();
+    const kept = store.keep(PAGE, "local", "t1:pane", ADDRESS, () => true, true);
+    closedElsewhere(store);
+    opens[0]!.resolve(panel("p1", ["t1"]));
+    expect(await kept).toBeNull();
+    expect(calls).toEqual(["open local t1:pane http://localhost:5173/", "close p1 t1"]);
+    closes[0]!.resolve(null);
+  });
+
+  it("stays out of what the server answers another tab's keep of the same page with", async () => {
+    const { store, opens } = await listed(panel("p1", ["t1"]));
+    closedElsewhere(store);
+    const kept = store.keep(PAGE, "local", "t2:pane", ADDRESS, () => true, true);
+    opens[0]!.resolve(panel("p1", ["t1", "t2"]));
+    await kept;
+    expect(store.forTab("local", "t1")).toBeUndefined();
+    expect(store.forTab("local", "t2")?.id).toBe("p1");
   });
 });
 

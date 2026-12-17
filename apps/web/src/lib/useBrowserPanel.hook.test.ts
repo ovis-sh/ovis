@@ -350,13 +350,20 @@ it("says so when no pane of the page's PC is in front, or the server keeps no pa
   expect(old.calls).toEqual([]);
 });
 
-function layoutInMemory(): DocPanels {
+function layoutInMemory(): DocPanels & { otherWindowCloses: (paneId: string) => void } {
   const kept = new Map<string, string>();
   let made = 0;
-  return new DocPanels({
+  const layout = new DocPanels({
     storage: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => { kept.set(key, value); }, removeItem: (key) => { kept.delete(key); } },
     generation: () => "L1", storedKeys: () => [...kept.keys()], newId: () => `tab${++made}`,
   });
+  const otherWindowCloses = (paneId: string): void => {
+    const key = `ovis:pane-docs:${paneId}`;
+    const before = kept.get(key) ?? null;
+    kept.delete(key);
+    layout.outside({ key, before, after: null });
+  };
+  return Object.assign(layout, { otherWindowCloses });
 }
 
 it("has the server keep a page that stands in a pane's own panel for that pane's tab, once it has loaded, and takes no place of the window's", async () => {
@@ -451,32 +458,83 @@ it("tells the server when an edit made here takes a placed page out of the layou
   expect(backend.kept).toEqual([]);
 });
 
-it("reads the server's panels again when another window of this browser changed the layout, and places nothing that window closed", async () => {
+it("tells the server only when the last view of a page leaves its tab: one beside another pane of that tab holds it for both", async () => {
   const layout = layoutInMemory();
-  const backend = server([own("kept", "t1")]);
-  const asked: string[] = [];
-  const mounted = await mount(backend, { layout, place: (panel) => { asked.push(panel.id); return true; } });
-  expect(backend.calls).toEqual(["list"]);
-  backend.kept.length = 0;
-  asked.length = 0;
-  await act(async () => { layout.outside(); });
+  const backend = server([own("kept", "t1", "http://localhost:5173/app")]);
+  const mounted = await mount(backend, { layout, place: () => true });
+  const first = { pane_id: "t1:p1", tab_id: "t1", terminal_id: "" };
+  const second = { pane_id: "t1:p2", tab_id: "t1", terminal_id: "" };
+  await act(async () => {
+    layout.open("local", first, { kind: "web", url: "http://localhost:5173/app" }, false);
+    layout.open("local", second, { kind: "web", url: "http://localhost:5173/app" }, false);
+  });
+  await act(async () => { layout.close("local", first); });
   await mounted.settle();
-  expect(backend.calls).toEqual(["list", "list"]);
-  expect(asked).toEqual([]);
-  expect(backend.store.list()).toEqual([]);
+  expect(backend.calls).toEqual(["list"]);
+  await act(async () => { layout.close("local", second); });
+  await mounted.settle();
+  expect(backend.calls).toEqual(["list", "close kept t1"]);
 });
 
-it("reads nothing again for a layout change while it only watches, or while its connection is down", async () => {
+it("does not place again a page another window of this browser closed, though the server answers a list before it has heard of the close", async () => {
   const layout = layoutInMemory();
+  const backend = server([own("kept", "t1")]);
+  const beside = { pane_id: "t1:p1", tab_id: "t1", terminal_id: "" };
+  const places = (panel: BrowserPanel): boolean => layout.add("local", beside, { kind: "web", url: panel.url });
+  const mounted = await mount(backend, { layout, place: places });
+  expect(layout.of("local", beside)?.tabs.map((tab) => tab.doc)).toEqual([{ kind: "web", url: "http://localhost:5173/" }]);
+  expect(backend.calls).toEqual(["list"]);
+
+  await act(async () => { layout.otherWindowCloses("t1:p1"); });
+  await mounted.settle();
+  expect(backend.calls).toEqual(["list", "list"]);
+  expect(backend.store.list().map((panel) => panel.id)).toEqual([]);
+  expect(layout.of("local", beside)).toBeNull();
+  expect(mounted.opened).toEqual([]);
+
+  backend.kept.length = 0;
+  await act(async () => { await backend.store.refresh(); });
+  backend.kept.push(own("again", "t1"));
+  await act(async () => { await backend.store.refresh(); });
+  await mounted.settle();
+  expect(layout.of("local", beside)?.tabs).toHaveLength(1);
+});
+
+it("closes a popup of the page another window of this browser closed, at once", async () => {
+  const layout = layoutInMemory();
+  const backend = server();
+  const narrow = await mount(backend, { layout, page: "http://127.0.0.1:5173/", docked: false });
+  const beside = { pane_id: "t1:p1", tab_id: "t1", terminal_id: "" };
+  await act(async () => { layout.open("local", beside, { kind: "web", url: "http://localhost:5173/" }, false); });
+  expect(narrow.shown).toBe("http://127.0.0.1:5173/");
+  await act(async () => { layout.otherWindowCloses("t1:p1"); });
+  await narrow.settle();
+  expect(narrow.shown).toBeNull();
+  expect(narrow.closed).toEqual([true]);
+});
+
+it("reads nothing again for a file another window closed, nor for a page while it only watches or its connection is down", async () => {
+  const layout = layoutInMemory();
+  const beside = { pane_id: "t1:p1", tab_id: "t1", terminal_id: "" };
+  const live = server([own("kept", "t1")]);
+  const mounted = await mount(live, { layout, place: () => true });
+  await act(async () => { layout.open("local", beside, { kind: "file", path: "a.md" }, false); });
+  await act(async () => { layout.otherWindowCloses("t1:p1"); });
+  await mounted.settle();
+  expect(live.calls).toEqual(["list"]);
+  await page!.close();
+
   const watching = server([own("kept", "t1")]);
   await mount(watching, { layout, watching: true });
-  await act(async () => { layout.outside(); });
+  await act(async () => { layout.open("local", beside, { kind: "web", url: "http://localhost:5173/" }, false); });
+  await act(async () => { layout.otherWindowCloses("t1:p1"); });
   expect(watching.calls).toEqual([]);
   await page!.close();
 
   const away = server([own("kept", "t1")]);
-  const mounted = await mount(away, { layout, live: false });
-  await act(async () => { layout.outside(); });
-  await mounted.settle();
+  const offline = await mount(away, { layout, live: false });
+  await act(async () => { layout.open("local", beside, { kind: "web", url: "http://localhost:5173/" }, false); });
+  await act(async () => { layout.otherWindowCloses("t1:p1"); });
+  await offline.settle();
   expect(away.calls).toEqual([]);
 });

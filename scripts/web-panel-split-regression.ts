@@ -4,7 +4,8 @@
  * beside the whole pane column. It is still the browser panel of that pane's tab (packages/protocol/browser-panel.ts):
  * the server keeps it, a reload and a browser that never showed it find it beside its pane, and closing its tab ends
  * it on the server. The other windows of the same browser show it, and lose it, as soon as one of them opens or closes
- * it. A narrow window keeps its popup.
+ * it, also where they read the server's panels before the server has heard of the close. A narrow window keeps its
+ * popup.
  * Run under `bun run check run --build bun scripts/web-panel-split-regression.ts`.
  */
 import assert from "node:assert/strict";
@@ -150,13 +151,27 @@ await withLiveBrowser({ tempPrefix: "ovis-web-panel-split-" }, async (live) => {
     assert.deepEqual(await tabs(second), [name, "notes.txt"]);
     console.log("PASS another window of the same browser shows the page beside its pane");
 
+    // the server hears of the close only once the first window has read its panels again: the list it reads still names the page
+    const heard = Promise.withResolvers<void>();
+    const closes = (address: URL): boolean => address.pathname.startsWith(BROWSER_PANELS_PATH);
+    await second.route(closes, async (route) => {
+      if (route.request().method() === "DELETE") await heard.promise;
+      await route.continue();
+    });
+    const early = answered(page, "GET");
     const ended = answered(second, "DELETE");
     await docs(second).getByRole("button", { name: `Close ${name}`, exact: true }).click();
-    assert.equal((await ended).status(), 200);
     await docs(page).locator(".web-panel-page").waitFor({ state: "detached" });
-    assert.deepEqual(await tabs(page), ["notes.txt"]);
+    assert.deepEqual(((await (await early).json()) as BrowserPanelList).panels.map((panel) => panel.id), [held.id], "the first window read its panels before the server heard of the close");
+    await drawn(page);
+    assert.deepEqual(await tabs(page), ["notes.txt"], "a list from before the close brings no closed page back");
+    assert.deepEqual(await tabs(second), ["notes.txt"]);
+    heard.resolve();
+    assert.equal((await ended).status(), 200);
+    await second.unroute(closes);
     assert.deepEqual(await kept(), [], "its tab closed it: the server keeps nothing");
-    console.log("PASS closing its tab in one window ends it on the server and takes it out of the other window at once");
+    assert.deepEqual(await tabs(page), ["notes.txt"]);
+    console.log("PASS closing its tab in one window ends it on the server and takes it out of the other window at once, whichever the server hears of first");
 
     await page.bringToFront();
     const reopened = answered(page, "POST");

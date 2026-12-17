@@ -35,15 +35,27 @@ export interface ShownPanel { page: string; machineId: string; panelId: string; 
 
 type Requests = Pick<typeof host.browser, "list" | "open" | "display" | "close">;
 
+/** `panels` with `tabId` holding that panel no longer; a panel no tab holds is gone. */
+const lessTab = (panels: readonly BrowserPanel[], panelId: string, tabId: string): BrowserPanel[] => panels.flatMap((panel) => {
+  if (panel.id !== panelId) return [panel];
+  const owners = panel.owners.filter((owner) => owner.tab_id !== tabId);
+  return owners.length === 0 ? [] : [{ ...panel, owners }];
+});
+const holdKey = (machineId: string, address: string, tabId: string): string => `${machineId}\n${address}\n${tabId}`;
+
 export class BrowserPanelStore {
   private panels: readonly BrowserPanel[] = [];
   private offer: boolean | null = null;
   private showing: ShownPanel | null = null;
   private version = 0;
-  /** counts what this window opened and closed, and what another may have (`readAgain`): a list read before one of them is read again, not applied */
+  /** counts what this window opened and closed, and what another window did (`readAgain`): a list read before one of them is read again, not applied */
   private edits = 0;
-  /** another window may have opened or closed a panel since the list was read: no tab is shown one from it until it is read again */
-  private behind = false;
+  /**
+   * The holds another window of this browser ended by closing a page in the layout (`endedElsewhere`), by PC, address
+   * and tab, each with the panel the list named for it. The server may answer a list before it has heard of that
+   * close, so such a hold is taken out of every list read until one shows it no longer.
+   */
+  private readonly ended = new Map<string, string | null>();
   private reading: Promise<void> | null = null;
   private readonly keeping = new Map<string, Promise<ShownPanel | null>>();
   /** the pages the layout let go of while the server was still asked to keep them: let go again once it answers */
@@ -72,9 +84,8 @@ export class BrowserPanelStore {
     return this.panels.some((panel) => panel.id === panelId && panel.owners.some((owner) => owner.tab_id === tabId));
   }
 
-  /** The panel `tabId` holds, the one opened last where it holds several; none from a list another window's change is ahead of. */
+  /** The panel `tabId` holds, the one opened last where it holds several. */
   forTab(machineId: string, tabId: string): BrowserPanel | undefined {
-    if (this.behind) return undefined;
     let found: BrowserPanel | undefined;
     for (const panel of this.panels) {
       if (panel.machine_id !== machineId || !panel.owners.some((owner) => owner.tab_id === tabId)) continue;
@@ -94,13 +105,12 @@ export class BrowserPanelStore {
         const edits = this.edits;
         let panels: unknown;
         try { panels = await this.requests.list(); } catch (error) {
-          if (routeMissing(error)) { this.behind = false; this.offer = false; this.panels = []; this.changed(); }
+          if (routeMissing(error)) { this.offer = false; this.panels = []; this.changed(); }
           return;
         }
         if (edits !== this.edits || this.leaving.size > 0) continue;
-        this.behind = false;
         this.offer = Array.isArray(panels);
-        this.panels = Array.isArray(panels) ? panels as BrowserPanel[] : [];
+        this.panels = this.withoutEnded(Array.isArray(panels) ? panels as BrowserPanel[] : []);
         this.changed();
         return;
       }
@@ -108,15 +118,38 @@ export class BrowserPanelStore {
     return this.reading;
   }
 
-  /**
-   * Another window of this browser changed the layout pages stand in (lib/docPanels.ts), and so may have opened or
-   * closed a panel on the server: the list is read again, a read already on its way included, and until it is no tab
-   * is shown a panel from the list of before.
-   */
+  /** Reads the list anew for a change another window made: a read already on its way started before it, and is not applied. */
   readAgain(): Promise<void> {
     this.edits += 1;
-    this.behind = true;
     return this.refresh();
+  }
+
+  /** `read` without the holds another window ended; one is remembered only while a list still shows it, as that panel's. */
+  private withoutEnded(read: readonly BrowserPanel[]): readonly BrowserPanel[] {
+    let panels = read;
+    for (const [key, panelId] of this.ended) {
+      const [machineId, address, tabId] = key.split("\n") as [string, string, string];
+      const held = panels.find((panel) => panel.machine_id === machineId && panel.url === address && panel.owners.some((owner) => owner.tab_id === tabId));
+      if (held === undefined || (panelId !== null && held.id !== panelId)) this.ended.delete(key);
+      else panels = lessTab(panels, held.id, tabId);
+    }
+    return panels;
+  }
+
+  /**
+   * Another window of this browser closed the page that stood beside `paneId`, as the layout says (lib/docPanels.ts):
+   * `tabId` holds it no longer in this window either, at once, whatever a list the server answers before it has heard
+   * of that close still says. A request of this window to keep that page there is let go of when it is answered.
+   */
+  endedElsewhere(page: string, machineId: string, paneId: string, address: string, tabId: string): void {
+    const asked = `${machineId}\n${paneId}\n${page}`;
+    if (this.keeping.has(asked)) this.unwanted.add(asked);
+    const held = this.panels.find((panel) => panel.machine_id === machineId && panel.url === address && panel.owners.some((owner) => owner.tab_id === tabId));
+    this.ended.set(holdKey(machineId, address, tabId), held?.id ?? null);
+    this.edits += 1;
+    if (held === undefined) return;
+    this.panels = lessTab(this.panels, held.id, tabId);
+    this.changed();
   }
 
   show(shown: ShownPanel): void {
@@ -144,11 +177,15 @@ export class BrowserPanelStore {
       asked = this.requests.open({ machine_id: machineId, pane_id: paneId, url: address }).then((panel) => {
         this.edits += 1;
         this.offer = true;
-        this.panels = [...this.panels.filter((kept) => kept.id !== panel.id), panel];
         const tabId = panel.owners.find((owner) => owner.pane_id === paneId)?.tab_id ?? panel.owners.at(-1)?.tab_id;
+        const unwanted = this.unwanted.delete(key);
+        const mine = tabId !== undefined && !unwanted && wanted();
+        // the tab holds the page again, by this window's own asking: what ended that hold in another window is past
+        if (mine) this.ended.delete(holdKey(machineId, address, tabId));
+        this.panels = this.withoutEnded([...this.panels.filter((kept) => kept.id !== panel.id), panel]);
         if (tabId === undefined) { this.changed(); return null; }
+        if (!mine) { this.letGo(panel.id, tabId); return null; }
         const shown: ShownPanel = { page, machineId, panelId: panel.id, tabId };
-        if (this.unwanted.delete(key) || !wanted()) { this.letGo(panel.id, tabId); return null; }
         if (placed) this.changed();
         else this.show(shown);
         return shown;
@@ -173,11 +210,7 @@ export class BrowserPanelStore {
    */
   letGo(panelId: string, tabId: string): void {
     this.edits += 1;
-    this.panels = this.panels.flatMap((panel) => {
-      if (panel.id !== panelId) return [panel];
-      const owners = panel.owners.filter((owner) => owner.tab_id !== tabId);
-      return owners.length === 0 ? [] : [{ ...panel, owners }];
-    });
+    this.panels = lessTab(this.panels, panelId, tabId);
     this.changed();
     const left: Promise<void> = this.requests.close(panelId, tabId).then(() => true, (error: unknown) => panelFailure(error) === "browser_panel_closed").then((gone) => {
       this.leaving.delete(left);

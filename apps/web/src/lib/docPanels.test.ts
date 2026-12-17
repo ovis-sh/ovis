@@ -225,6 +225,21 @@ describe("the documents an edit takes out of a panel", () => {
     expect(left).toEqual([]);
   });
 
+  it("leave the tab holding a document for as long as a panel beside another of its panes holds it", () => {
+    const { panels } = store();
+    const page = web("http://localhost:5173/");
+    panels.open("local", pane("p1"), page, false);
+    panels.open("local", pane("p2"), page, false);
+    panels.open("local", pane("p3", "t2"), file("a.md"), false);
+    expect(panels.holds("local", "t1", page)).toBe(true);
+    expect(panels.holds("local", "t2", page)).toBe(false);
+    expect(panels.holds("other-pc", "t1", page)).toBe(false);
+    panels.close("local", pane("p1"));
+    expect(panels.holds("local", "t1", page)).toBe(true);
+    panels.close("local", pane("p2"));
+    expect(panels.holds("local", "t1", page)).toBe(false);
+  });
+
   it("are told to no one who stopped listening", () => {
     const { panels } = store();
     const left: string[] = [];
@@ -382,21 +397,60 @@ describe("subscribers", () => {
     expect(heard).toBe(2);
   });
 
-  it("draw what another window wrote at once, and those who keep something beside the panels are told of the write", () => {
+  it("draw what another window wrote at once, and those who keep something beside the panels are told what the write closed", () => {
     const { panels, kept } = store();
     let drawn = 0;
-    let told = 0;
+    const told: string[][] = [];
     panels.subscribe(() => { drawn += 1; });
-    const stop = panels.onOutside(() => { told += 1; });
+    const stop = panels.onOutside((left) => { told.push(left.map((gone) => `${gone.machineId} ${gone.paneId} ${gone.tabId} ${shownAs(gone.doc)}`)); });
+    panels.open("local", pane("p1"), web("http://localhost:5173/"), false);
     panels.open("local", pane("p1"), file("a.md"), false);
-    expect([drawn, told]).toEqual([1, 0]);
-    kept.set(KEY, JSON.stringify({ v: 1, tabs: [{ id: "x", kind: "web", url: "http://localhost:5173/" }] }));
-    panels.outside();
-    expect([drawn, told]).toEqual([2, 1]);
-    expect(names(panels)).toEqual(["http://localhost:5173/"]);
+    const before = kept.get(KEY)!;
+    const after = JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "x", kind: "file", path: "a.md" }, { id: "y", kind: "file", path: "b.md" }] });
+    kept.set(KEY, after);
+    panels.outside({ key: KEY, before, after });
+    expect(drawn).toBe(3);
+    expect(told).toEqual([["local p1 t1 http://localhost:5173/"]]);
+    expect(names(panels)).toEqual(["a.md", "b.md"]);
+
+    kept.delete(KEY);
+    panels.outside({ key: KEY, before: after, after: null });
+    expect(told[1]).toEqual(["local p1 t1 a.md", "local p1 t1 b.md"]);
     stop();
     panels.outside();
-    expect(told).toBe(1);
+    expect(told).toHaveLength(2);
+  });
+
+  it.each([
+    ["a write that only adds a document", JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }] }), JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }, { id: "b", kind: "file", path: "a.md" }] })],
+    ["a record that was not there before", null, JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }] })],
+    ["a record a newer Ovis wrote over it", JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }] }), JSON.stringify({ v: 2, layout: {} })],
+    ["a record that names no tab for its pane", JSON.stringify({ v: 1, tabs: [{ id: "a", kind: "web", url: "http://localhost:5173/" }] }), null],
+  ])("are told of no closed document by %s", (_what, before, after) => {
+    const { panels, kept } = store();
+    const told: number[] = [];
+    panels.onOutside((left) => { told.push(left.length); });
+    if (after !== null) kept.set(KEY, after);
+    panels.outside({ key: KEY, before, after });
+    panels.outside({ key: "ovis:settings", before: "{}", after: null });
+    expect(told).toEqual([0, 0]);
+  });
+
+  it("are not told of a document another window closed beside one pane while a panel beside another pane of that tab holds it", () => {
+    const { panels, kept } = store();
+    const told: string[] = [];
+    panels.onOutside((left) => { told.push(...left.map((gone) => `${gone.paneId} ${shownAs(gone.doc)}`)); });
+    const page = web("http://localhost:5173/");
+    panels.open("local", pane("p1"), page, false);
+    panels.open("local", pane("p2"), page, false);
+    const before = kept.get(KEY)!;
+    kept.delete(KEY);
+    panels.outside({ key: KEY, before, after: null });
+    expect(told).toEqual([]);
+    const other = kept.get("ovis:pane-docs:p2")!;
+    kept.delete("ovis:pane-docs:p2");
+    panels.outside({ key: "ovis:pane-docs:p2", before: other, after: null });
+    expect(told).toEqual(["p2 http://localhost:5173/"]);
   });
 
   it("hear nothing of a PC none of whose panels was read", () => {
