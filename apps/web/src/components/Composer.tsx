@@ -109,7 +109,7 @@ export interface ComposerProps {
   role?: ClientRole;
   inert?: boolean;
   onOpenHistory?: (() => void) | undefined;
-  onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean) => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
+  onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean, withheld?: "send" | "take_back") => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
   onClaim?: (delta: 1 | -1) => void;
   onAbort: () => void;
   onUploadImage: (file: File) => Promise<string>;
@@ -508,7 +508,8 @@ export function Composer({
     textRef.current = value;
     setCaret(selectionStart);
     setMenuDismissed(false);
-    setNote((current) => typeof current === "object" && current !== null && "failure" in current ? current : pasteCutNote.current);
+    // a withheld message stays in Claude Code's box whatever is typed here, and so does its way out
+    setNote((current) => typeof current === "object" && current !== null && ("failure" in current || "withheld" in current) ? current : pasteCutNote.current);
   };
 
   // the box clamps at its cap without a word: the cap is said once, as it is reached, through the
@@ -598,7 +599,8 @@ export function Composer({
 
   /** `clearDraft`: the terminal draft a DraftRefusal named, which the user asked to clear and send over;
    * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter. */
-  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false): boolean => {
+  // `withheld`: Send it on the message a withheld note names, which goes only while the box still holds it
+  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false, withheld?: string): boolean => {
     if (composingRef.current) return false;
     if (viewOnly || !connected || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
     if (origin !== undefined && origin !== thread) {
@@ -641,6 +643,10 @@ export function Composer({
     if (message.length > MAX_COMPOSER_CHARS) {
       setNote(carried.length > 0 ? t("Too long with the comments: remove a comment or shorten the message.")
         : t("{max}-character limit · {count} over", { max: formatChars(MAX_COMPOSER_CHARS), count: formatChars(message.length - MAX_COMPOSER_CHARS) }));
+      return false;
+    }
+    if (withheld !== undefined && message !== withheld) {
+      setNote(t("The message here changed since it was pasted, so nothing was pressed. Check Claude Code's input box in the terminal."));
       return false;
     }
     const sentComments = carried;
@@ -701,7 +707,8 @@ export function Composer({
       try {
         // a message with comments goes only to an agent: a shell would read `> quote` as a redirect
         const agentOnly = sentComments.length > 0 || composerDrafts.isAgentOnly(draftKey);
-        const result = now ? onSend(message, clearDraft, sendAnyway, agentOnly, true)
+        const result = withheld !== undefined ? onSend(message, undefined, false, agentOnly, false, false, "send")
+          : now ? onSend(message, clearDraft, sendAnyway, agentOnly, true)
           : hold ? onSend(message, clearDraft, sendAnyway, agentOnly, false, true)
           : agentOnly ? onSend(message, clearDraft, sendAnyway, true) : onSend(message, clearDraft, sendAnyway);
         if (!(result instanceof Promise)) { settle(result); ended(); return true; }
@@ -747,7 +754,7 @@ export function Composer({
       if (!mounted.current) return;
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
-      if (typeof result !== "boolean") setNote(typeof result === "string" ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
+      if (typeof result !== "boolean") setNote(typeof result === "string" || "withheld" in result ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
     };
     const unconfirmed = (): void => {
       const note = t("Not confirmed. Check the terminal before sending again.");
@@ -770,6 +777,8 @@ export function Composer({
   }, [connected, draftKey, sending]);
   const sendQuick = useCallback((reply: string) => sendBeside(() => onSend(reply)), [onSend, sendBeside]);
   const sendDraft = useCallback((draft: string) => sendBeside(() => onSend(draft, draft), draft), [onSend, sendBeside]);
+  // the message stays in this box, where it has been since its Enter was withheld
+  const takeBack = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "take_back")), [onSend, sendBeside]);
   const { pasteReading, pasteAndSend } = usePasteAndSend({
     connected, sending, text, saved, draftKey, draftKeyRef, send, secretUp, textRef, caretRef, setCaret, attachmentsRef, composingRef,
     mounted, drops, connectedRef, setNote,
@@ -919,7 +928,8 @@ export function Composer({
       <ComposerNoteLine note={note} attachments={attachments} connected={connected} sending={sending}
         cannotSend={!connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
         onRetry={retryUpload} onPasteAsText={pasteAttachmentAsText} onSendDraft={sendDraft}
-        onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)} />
+        onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)}
+        onSendWithheld={(message) => send(undefined, false, false, false, message)} onTakeBack={takeBack} />
 
       <SideQuestions paneId={paneId} readOnly={viewOnly} onAddToMessage={addToMessage} />
 
