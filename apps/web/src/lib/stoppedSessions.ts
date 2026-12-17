@@ -45,7 +45,7 @@ export interface StoppedSessionsApi {
   readonly pcs: StoppedOnPc[];
   entry(machineId: string, paneId: string): StoppedSession | null;
   act(machineId: string, action: StoppedSessionsRequest["action"], paneIds: readonly string[]): Promise<StoppedSessionsOutcome>;
-  /** opens Earlier sessions for the pane, where the conversation an agent started fresh was last seen on is resumed */
+  /** opens Earlier sessions for the pane's folder, where the person picks the conversation to reopen */
   openHistory?(machineId: string, paneId: string, agent: string): void;
 }
 

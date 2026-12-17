@@ -75,7 +75,7 @@ it("offers the agent a herdr restart stopped, starts it again in its pane on Res
   herdr = await privateTestHerdr(dir);
   const after = await lifetimeOtherThan(before);
   const listed = { body: await offer() };
-  expect(listed.body).toEqual({ restart: after, sessions: [{ pane_id: pane, agent: "muse", cwd: folder, resumes: false }] });
+  expect(listed.body).toEqual({ restart: after, sessions: [{ pane_id: pane, agent: "muse", cwd: folder, last_seen_at: expect.any(Number) }] });
 
   const stale = await api<StoppedSessionsOutcome>("/api/sessions/stopped", { method: "POST", body: JSON.stringify({ restart: before, action: "restore", pane_ids: [pane] }) });
   expect(stale.body).toEqual({ results: [{ pane_id: pane, outcome: "refused", error: { code: "restart_changed", message: expect.any(String) } }] } as never);

@@ -96,45 +96,43 @@ leaves those panes alone. Nothing is offered until 5 seconds after the restart i
 and only for panes still in the same folder with no agent in them.
 
 While the runtime runs, the host records the agents in this PC's panes every 10 seconds:
-kind, folder, and the conversation it read from the agent's own process. The record is
-`stopped-sessions-<hash>.json` in the state folder, one per runtime socket, so it outlives
-the server. When the host finds the runtime under a new `herdr_lifetime`, these agents
-are the restart's:
+kind and folder. The record is `stopped-sessions-<hash>.json` in the state folder, one
+per runtime socket, so it outlives the server. When the host finds the runtime under a new
+`herdr_lifetime`, these agents are the restart's:
 
 - the agents of the last record;
 - those that ended at most 30 seconds before it;
 - any agent an earlier restart left offered without an answer, for up to a week.
 
-An agent reopens its conversation only when the agent itself tells every switch as it
-makes it. Today that is a plain Claude: its PID record, which `/clear` and `/resume`
-rewrite, is watched, and a rewrite marks it unsure at once, before a look reads it again.
-Codex, pi, agy and a `claude attach` client start new in their pane and folder. The list
-names the conversation each was last seen on, with **Earlier sessions…** to resume it after
-that picker's own checks. Nothing else here can tell a switch made between two looks, and
-herdr's report of a conversation can be just as old.
-
 The app shows one line, "N agent sessions were stopped by the restart", with **Restore
-all**, **Choose…** and **Not now**, and each such pane shows **Restore** over its terminal.
-Nothing starts until the person presses one.
+all**, **Choose…** and **Not now**. Each such pane also shows **Restore** over its
+terminal, with when the agent was last seen running. Nothing starts until the person
+presses one.
+
+A restore starts the agent new, the same harness through the same launch Ovis uses for
+it, in its own pane and folder. Options typed by hand when it was first started are not
+carried over.
+
+Ovis never resumes a conversation on its own. No reading of a running agent tells for
+sure which conversation it showed the moment the runtime stopped: a `/clear`, `/resume`
+or a crash between two looks, or a record the agent removes as it exits, would make a
+guess wrong. **Earlier sessions…** beside each offer opens the picker for that pane's
+folder, where the person picks the conversation to reopen, and the picker checks it as it
+checks any resume.
 
 Before each start the host checks again that the pane's shell is in front, in that
 folder, under the same runtime. Where the runtime cannot say what is in front of the shell
 (Windows), nothing is started and the pane says to start the agent from its terminal.
-
-A resumed Claude starts with `claude --resume <id>` through the same launch Earlier
-sessions uses, which refuses a conversation a live pane already shows. That check leaves
-out the restored pane itself: herdr keeps naming its last conversation there with no agent
-running.
 
 Each pane is answered once for every Ovis server of the runtime. A claim file in
 `ovis-stopped-sessions/` beside the runtime's socket is made before anything is typed, so
 a pane one server restored or set aside is offered by none. On Windows a named pipe has no
 folder, so the claims are kept in the state folder and only servers sharing it agree.
 Claims older than a week are removed. A server that stops between the claim and the start
-leaves the pane answered, so it is not offered again; start the agent from its terminal or
-from **Earlier sessions…**. A start refused before anything was typed is offered again. Any
-other failure, `agent_start_failed` included, is not: herdr-core answers it after typing the
-line when the agent is slow to come up.
+leaves the pane answered, so it is not offered again; start the agent from its terminal. A
+start refused before anything was typed is offered again. Any other failure,
+`agent_start_failed` included, is not: herdr-core answers it after typing the line when the
+agent is slow to come up.
 
 ## How a message reaches the agent
 

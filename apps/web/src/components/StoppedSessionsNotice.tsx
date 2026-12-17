@@ -1,7 +1,8 @@
 /**
  * The agents a restart of a PC stopped (lib/stoppedSessions.ts): one line in the pane column with Restore all, Choose…
- * to restore them one by one, and Not now. Nothing starts until the person presses one. A pane offering one also says
- * so over its terminal (StoppedPaneBanner), with its own Restore.
+ * to restore them one by one, and Not now. Nothing starts until the person presses one, and a restore starts each agent
+ * new in its pane and folder; Earlier sessions… opens the picker for the pane's folder, where the person reopens a
+ * conversation. A pane offering one also says so over its terminal (StoppedPaneBanner), with its own Restore.
  */
 import { useState } from "react";
 import { X } from "lucide-react";
@@ -10,7 +11,8 @@ import "./LanExposureNotice.css";
 
 import type { StoppedSession, StoppedSessionsOutcome } from "../../../../packages/protocol/stopped-sessions.ts";
 import { agentDisplayName } from "../../../../packages/protocol/agent-names.ts";
-import { useT, type Translate } from "../lib/i18n.ts";
+import { formatChatTimestamp } from "../lib/chatTimestamp.ts";
+import { useLocale, useT, type Translate } from "../lib/i18n.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
 import { useStoppedSessionsApi, type StoppedSessionsApi } from "../lib/stoppedSessions.ts";
 import { sessionHistoryAgent } from "../../../../packages/protocol/session-history.ts";
@@ -25,20 +27,22 @@ function leftOver(outcome: StoppedSessionsOutcome, t: Translate): string | null 
   return t("Not restored: {count}. {reason}", { count: failed.length, reason });
 }
 
-const howItComesBack = (session: StoppedSession, t: Translate): string =>
-  session.resumes ? t("Reopens its conversation")
-    : session.last_seen ? t("Starts new · last seen on {conversation}", { conversation: session.last_seen.title ?? session.last_seen.id.slice(0, 8) })
-      : t("Starts new: Ovis could not confirm its conversation");
+/** When the agent was last seen running, as the chat's own timestamps say it. */
+function lastSeen(session: StoppedSession, locale: string, t: Translate): string {
+  const when = formatChatTimestamp(new Date(session.last_seen_at).toISOString(), Date.now(), locale, t);
+  return t("last seen {time}", { time: when?.label ?? "" });
+}
 
-/** Earlier sessions for a pane whose agent starts fresh, where the conversation it was last seen on is resumed after its own checks. */
+/** Earlier sessions for the pane's folder, where the person picks the conversation to reopen, checked as that picker checks it. */
 function EarlierSessions({ api, machineId, session, className }: { api: StoppedSessionsApi; machineId: string; session: StoppedSession; className: string }) {
   const t = useT();
-  if (session.resumes || !session.last_seen || !api.openHistory || sessionHistoryAgent(session.agent) === null) return null;
+  if (!api.openHistory || sessionHistoryAgent(session.agent) === null) return null;
   return <button type="button" className={className} onClick={() => api.openHistory?.(machineId, session.pane_id, session.agent)}>{t("Earlier sessions…")}</button>;
 }
 
 export function StoppedSessionsNotice({ api, pcName }: { api: StoppedSessionsApi; pcName: (machineId: string) => string }) {
   const t = useT();
+  const locale = useLocale();
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
@@ -76,7 +80,7 @@ export function StoppedSessionsNotice({ api, pcName }: { api: StoppedSessionsApi
             <li key={`${pc.machineId}\u0000${session.pane_id}`} className="flex items-center gap-[var(--space-2)] min-w-0">
               <span className="flex-auto min-w-0 truncate" title={session.cwd}>
                 {several ? `${pcName(pc.machineId)} · ` : ""}{t("{agent} in {folder}", { agent: agentDisplayName(session.agent), folder: folderName(session.cwd) })}
-                <span className="text-text-dim"> · {howItComesBack(session, t)}</span>
+                <span className="text-text-dim"> · {lastSeen(session, locale, t)} · {t("Starts new")}</span>
               </span>
               <EarlierSessions api={api} machineId={pc.machineId} session={session} className="btn btn-ghost flex-none" />
               <button type="button" className="btn flex-none" disabled={busy} onClick={() => void run(async () => [await api.act(pc.machineId, "restore", [session.pane_id])])}>{t("Restore")}</button>
@@ -91,6 +95,7 @@ export function StoppedSessionsNotice({ api, pcName }: { api: StoppedSessionsApi
 /** Over a pane that offers an agent the restart stopped: what ran there, and Restore for it alone. */
 export function StoppedPaneBanner({ paneId }: { paneId: string }) {
   const t = useT();
+  const locale = useLocale();
   const machineId = useMachineId();
   const api = useStoppedSessionsApi();
   const [busy, setBusy] = useState(false);
@@ -105,7 +110,7 @@ export function StoppedPaneBanner({ paneId }: { paneId: string }) {
   };
   return (
     <div className="terminal-banner" role="status" data-testid="stopped-pane">
-      <span>{session === null ? said : `${t("{agent} ran here until the restart.", { agent: agentDisplayName(session.agent) })} · ${howItComesBack(session, t)}`}</span>
+      <span>{session === null ? said : `${t("{agent} ran here until the restart ({time}). Restore starts it new.", { agent: agentDisplayName(session.agent), time: lastSeen(session, locale, t) })}`}</span>
       {session !== null && <EarlierSessions api={api} machineId={machineId} session={session} className="btn terminal-banner-action" />}
       {session !== null && <button type="button" className="btn terminal-banner-action" disabled={busy} onClick={() => void restore()}>{busy ? t("Restoring…") : t("Restore")}</button>}
       {session === null && <button type="button" className="btn terminal-banner-action" onClick={() => setSaid(null)}>{t("Dismiss")}</button>}

@@ -10,10 +10,9 @@ export const STOPPED_SESSIONS_JA: Record<string, string> = {
   "Choose…|stopped sessions": "選んで復元…",
   "Stopped agent sessions": "止まったエージェントのセッション",
   "{agent} in {folder}": "{folder} の {agent}",
-  "Reopens its conversation": "元の会話を再開します",
-  "Starts new: Ovis could not confirm its conversation": "新しく始めます: Ovis が会話を確認できませんでした",
-  "{agent} ran here until the restart.": "再起動まで、ここで {agent} が動いていました。",
   "Not restored: {count}. {reason}": "復元できなかったもの: {count} 件。{reason}",
   "Its start did not answer. Check the pane before trying again.": "起動の応答がありませんでした。もう一度試す前にペインを確認してください。",
-  "Starts new · last seen on {conversation}": "新しく開始 · 最後に見た会話: {conversation}",
+  "last seen {time}": "最終確認 {time}",
+  "Starts new": "新しく開始",
+  "{agent} ran here until the restart ({time}). Restore starts it new.": "再起動まで、ここで {agent} が動いていました ({time})。復元すると新しく開始します。",
 };

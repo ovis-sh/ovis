@@ -1,16 +1,13 @@
 /**
  * Agents a restart stopped (a reboot, herdr's or herdr-core's server going down), offered to the person to start again
- * in their own panes. Nothing is started without their ask.
+ * in their own panes. Nothing is started without their ask, and nothing is resumed: each agent starts fresh in its pane
+ * and folder, and the person reopens a conversation through Earlier sessions, which checks what it resumes. No reading
+ * of a running agent tells for sure which conversation it showed the moment the runtime stopped (a switch or a crash
+ * between two looks, a record the agent removes as it exits), so none is guessed.
  *
- * While the runtime runs, the host records the agents in this PC's panes: their kind, their folder, and the conversation
- * each shows where this host reads it from the agent's own process (verifiedConversation). It looks every
- * STOPPED_SWEEP_MS. The record is a file of the state folder named by the runtime's socket, so it outlives this server.
- *
- * An agent reopens its conversation only where the agent itself tells every switch the moment it makes it: today a plain
- * Claude, whose PID record (rewritten on /clear and /resume) is watched, so a rewrite marks it `unsure` in the file at
- * once, before a look reads it. Every other agent (Codex, pi, agy, a `claude attach` client) starts fresh in its pane
- * and folder, and the offer names the conversation it was last seen on, for Earlier sessions to resume after its own
- * checks: no other source here can tell a switch made between two looks.
+ * While the runtime runs, the host records the agents in this PC's panes: their kind and folder, in a file of the state
+ * folder named by the runtime's socket, so it outlives this server. It looks every STOPPED_SWEEP_MS, and writes when what
+ * it recorded changes, or at least every SEEN_REFRESH_MS so the time an agent was last seen stays near the truth.
  *
  * When a look finds the runtime under another lifetime (`herdr_lifetime`), the agents of the last record, the ones that
  * ended just before its last look (STOPPED_GRACE_MS), and every offer an earlier restart left that nobody answered for
@@ -19,39 +16,25 @@
  * still there in the same folder with no agent in it.
  *
  * A restore starts each agent only while its pane is a bare shell in that folder now, under the runtime the restart left,
- * through the launch every other start uses, whose check that no live pane shows the conversation leaves out the pane
- * restored: herdr keeps naming its last conversation there with no agent running (launchExcept). Each pane is answered
- * once for every server of this runtime by a claim file (folderClaims), taken before anything is typed, and in this
- * server's file; a start refused before anything was typed (START_REFUSED) is offered again, any other is not. A server
- * that stops between the claim and the start leaves the pane answered: it is offered no more, and the person starts the
- * agent from its terminal or Earlier sessions.
+ * through the launch every other start uses. Each pane is answered once for every server of this runtime by a claim file
+ * (folderClaims), taken before anything is typed, and in this server's file; a start refused before anything was typed
+ * (START_REFUSED) is offered again, any other is not. A server that stops between the claim and the start leaves the
+ * pane answered: it is offered no more, and the person starts the agent from its terminal.
  */
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { StoppedSession, StoppedSessionResult, StoppedSessionsOutcome, StoppedSessionsResponse } from "../../../packages/protocol/stopped-sessions.ts";
-import { userHome } from "../../../packages/protocol/user-home.ts";
-import { agentDriver } from "../agents/agent-driver.ts";
-import { readAgyStore } from "../agents/agy/agy-store.ts";
-import { claudeAttachArgs } from "../agents/claude/claude-argv.ts";
-import { claudeForegroundSession, defaultClaudeConfigDir, processClaudeConfigDir } from "../agents/claude/claude-sessions.ts";
-import { claudeProcesses } from "../agents/claude/transcript-claude.ts";
-import { codexShownRollout, rolloutThread } from "../agents/codex/codex.ts";
-import { herdrSocketPath, paneGet, paneProcessInfo, sessionSnapshot } from "../herdr/client.ts";
+import { herdrSocketPath, paneGet, paneProcessInfo } from "../herdr/client.ts";
 import { isNamedPipe } from "../herdr-core/pipe.ts";
 import { coreIdentity } from "../herdr-core/runtime.ts";
 import { herdrLifetime } from "../panes/finishes.ts";
-import { listSessions } from "../panes/session-history.ts";
-import { beginPersonResume, storedSessionOfLaunch } from "../panes/session-resume.ts";
-import { sessionHistoryAgent } from "../../../packages/protocol/session-history.ts";
-import { headerId } from "../services/machines/runtime-move-agents.ts";
 import { START_REFUSED } from "../services/machines/runtime-move-reopen.ts";
 import type { AgentController } from "./agent-controller.ts";
-import { piTarget } from "./pi-target.ts";
 import type { SessionManager } from "./session-manager.ts";
 
-/** How often every agent is looked at besides the looks a watched record's change asks for. */
+/** How often the agents are looked at. */
 export const STOPPED_SWEEP_MS = 10_000;
 /** An agent that ended at most this long before the last look at a runtime that then restarted is the restart's. */
 export const STOPPED_GRACE_MS = 30_000;
@@ -59,6 +42,8 @@ export const STOPPED_GRACE_MS = 30_000;
 export const STOPPED_SETTLE_MS = 5_000;
 /** How long an offer nobody answered is kept, across restarts, and a claim beside the runtime's socket with it. */
 export const OFFER_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+/** The record is written again at least this often while agents run, for the time they were last seen. */
+const SEEN_REFRESH_MS = 60_000;
 
 /** The file's format; a file of another version is never written over. */
 const VERSION = 1;
@@ -67,25 +52,17 @@ interface Seen {
   pane_id: string;
   agent: string;
   cwd: string;
-  /** the conversation the host read from the agent's process at that look, null when it read none */
-  conversation: string | null;
-  /** the folder of the agent's own record, watched since that look, and the record's name: a rewrite is a change told at once */
-  watch?: string;
-  record?: string;
-  /** a change was told after that look, and no look has read it since */
-  unsure?: true;
   /** when it was first seen gone from its pane, under the same runtime */
   ended_at?: number;
 }
 
-/** An agent a restart stopped, as offered: `argv` reopens its conversation, null starts it fresh. */
+/** An agent a restart stopped, as offered. */
 interface Offer {
   pane_id: string;
   agent: string;
   cwd: string;
-  argv: string[] | null;
-  /** for an agent started fresh: the conversation it was last seen on, for Earlier sessions */
-  last_seen: { id: string; title: string | null } | null;
+  /** when it was last seen running */
+  last_seen_at: number;
   /** the restart it was first offered after: its claim among this runtime's servers is under that one */
   origin: string;
   /** when it was first offered */
@@ -113,14 +90,6 @@ export interface PaneNow {
   shellInFront: boolean | null;
 }
 
-/** The conversation an agent shows, read from its own process, and where its own record of it is kept, if anywhere. */
-export interface Shown {
-  id: string;
-  /** the folder of that record, and the record's own name in it */
-  watch?: string;
-  record?: string;
-}
-
 /** The answers every server of one runtime shares: a pane one restored or set aside, another offers no more. */
 export interface Claims {
   /** true for the first to claim the pane of that restart */
@@ -137,15 +106,10 @@ export interface StoppedSessionPorts {
   file(): string | null;
   /** this PC's roster, null while the runtime cannot be identified */
   roster(): Promise<Roster | null>;
-  conversation(pane: HerdrPane): Promise<Shown | null>;
-  /** calls `changed` with the file's name (null: not told) when anything in `folder` changes, until the returned call; throws when it cannot */
-  watch(folder: string, changed: (name: string | null) => void): () => void;
   claims: Claims;
-  /** the title Earlier sessions lists for a conversation of that agent and folder, null for none */
-  title(agent: string, cwd: string, id: string): Promise<string | null>;
   pane(paneId: string): Promise<PaneNow | null>;
   /** starts the agent while `current` holds, the check every start makes before each step */
-  launch(paneId: string, agent: { kind: string; args?: string[] }, current: () => boolean): Promise<Launched>;
+  launch(paneId: string, agent: { kind: string }, current: () => boolean): Promise<Launched>;
   /** a check that the runtime is still the one of `lifetime`, or null when it is not now */
   current(lifetime: string): (() => boolean) | null;
   now(): number;
@@ -154,34 +118,6 @@ export interface StoppedSessionPorts {
 /** The state file of the runtime at `socket`: one per runtime, whatever port this server listens on. */
 export function stoppedSessionsFile(stateDir: string, socket: string): string {
   return join(stateDir, `stopped-sessions-${createHash("sha256").update(socket).digest("hex").slice(0, 16)}.json`);
-}
-
-/** The Claude in front of a pane: the session its own PID record names, and the folder that record is in. */
-async function claudeShown(paneId: string): Promise<Shown | null> {
-  const front = await claudeProcesses(paneId);
-  if (front.length !== 1) return null;
-  const id = await claudeForegroundSession(front);
-  if (id === null) return null;
-  const only = front[0]!;
-  // a `claude attach` client shows the job's conversation, kept in that job's state, not in a PID record of its own
-  if (claudeAttachArgs(only.argv ?? []) !== null) return { id };
-  const dir = await processClaudeConfigDir(only.pid, only.argv ?? []).catch(() => null) ?? defaultClaudeConfigDir(userHome());
-  return { id, watch: join(dir, "sessions"), record: `${only.pid}.json` };
-}
-
-/** The conversation the agent in front of a pane shows, where this host reads it from the agent's process itself. */
-export async function verifiedConversation(pane: HerdrPane): Promise<Shown | null> {
-  const id = async (read: Promise<string | null | undefined>): Promise<Shown | null> => {
-    const found = await read;
-    return found ? { id: found } : null;
-  };
-  switch (pane.agent ?? "") {
-    case "claude": return process.env["OVIS_HC_MACHINE"] ? null : claudeShown(pane.pane_id);
-    case "codex": return id(codexShownRollout(pane.pane_id).then((rollout) => rollout === null ? null : rolloutThread(rollout)));
-    case "agy": return id(readAgyStore(pane).then((store) => store?.session));
-    case "pi": return id(piTarget(pane.pane_id).then(({ seen }) => seen === undefined ? null : headerId(seen.path)));
-    default: return null;
-  }
 }
 
 /**
@@ -217,21 +153,6 @@ export function folderClaims(folder: () => string): Claims {
   };
 }
 
-/**
- * Starts `agent` in `paneId` through `launch`, the person's resume of its conversation refused only where another pane
- * names that conversation: the pane restored has no agent (its shell is in front), whatever herdr still names there.
- */
-export async function launchExcept(paneId: string, agent: { kind: string; args?: string[] }, current: () => boolean, deps: {
-  panes: () => Promise<readonly HerdrPane[]>;
-  launch: (paneId: string, agent: { kind: string; args?: string[] }, current: () => boolean, lock?: Parameters<AgentController["launch"]>[3]) => Promise<Launched>;
-}): Promise<Launched> {
-  const session = storedSessionOfLaunch(agent.kind, agent.args ?? []);
-  if (session === null) return deps.launch(paneId, agent, current);
-  const begun = await beginPersonResume(agent.kind, session, async () => ({ panes: (await deps.panes()).filter((pane) => pane.pane_id !== paneId) }));
-  if ("error" in begun) return begun;
-  try { return await deps.launch(paneId, agent, current, begun.lock); } finally { begun.lock[Symbol.dispose](); }
-}
-
 /** The pane now as herdr or herdr-core tells it: its shell is in front when its foreground process group is the shell's. */
 async function paneNow(paneId: string): Promise<PaneNow | null> {
   try {
@@ -250,25 +171,12 @@ export function serverPorts(stateDir: string, core: { sessions: SessionManager; 
       const snapshot = await core.passiveSnapshot().catch(() => null);
       return snapshot?.herdr_lifetime ? { lifetime: snapshot.herdr_lifetime, panes: snapshot.panes } : null;
     },
-    conversation: verifiedConversation,
-    watch: (folder, changed) => {
-      const watcher = watch(folder, (_event, name) => changed(typeof name === "string" ? name : null));
-      watcher.on("error", () => watcher.close());
-      return () => watcher.close();
-    },
     claims: folderClaims(() => {
       const at = socket();
       return process.platform === "win32" && isNamedPipe(at) ? join(stateDir, "stopped-session-claims") : join(dirname(at), "ovis-stopped-sessions");
     }),
-    title: async (agent, cwd, id) => {
-      const kind = sessionHistoryAgent(agent);
-      return kind === null ? null : (await listSessions(kind, cwd)).find((row) => row.id === id)?.title ?? null;
-    },
     pane: paneNow,
-    launch: (paneId, agent, current) => launchExcept(paneId, agent, current, {
-      panes: async () => (await sessionSnapshot()).panes,
-      launch: (target, started, holds, lock) => core.agents.launch(target, started, undefined, lock, holds),
-    }),
+    launch: (paneId, agent, current) => core.agents.launch(paneId, agent, undefined, undefined, current),
     // the runtime's own identity, as the roster's lifetime was read: the collector may not have caught up after a restart
     current: (lifetime) => {
       const { identity, current } = core.sessions.lifetime.checkpoint();
@@ -278,19 +186,14 @@ export function serverPorts(stateDir: string, core: { sessions: SessionManager; 
   };
 }
 
-const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((arg) => typeof arg === "string");
 const isSeen = (value: unknown): value is Seen => {
   const row = value as Seen;
-  return typeof row?.pane_id === "string" && typeof row.agent === "string" && typeof row.cwd === "string"
-    && (row.conversation === null || typeof row.conversation === "string")
-    && (row.watch === undefined || typeof row.watch === "string") && (row.record === undefined || typeof row.record === "string") && (row.unsure === undefined || row.unsure === true)
-    && (row.ended_at === undefined || typeof row.ended_at === "number");
+  return typeof row?.pane_id === "string" && typeof row.agent === "string" && typeof row.cwd === "string" && (row.ended_at === undefined || typeof row.ended_at === "number");
 };
 const isOffer = (value: unknown): value is Offer => {
   const row = value as Offer;
-  return typeof row?.pane_id === "string" && typeof row.agent === "string" && typeof row.cwd === "string"
-    && (row.argv === null || strings(row.argv)) && typeof row.origin === "string" && typeof row.found_at === "number"
-    && (row.last_seen === null || (typeof row.last_seen?.id === "string" && (row.last_seen.title === null || typeof row.last_seen.title === "string")));
+  return typeof row?.pane_id === "string" && typeof row.agent === "string" && typeof row.cwd === "string" && typeof row.last_seen_at === "number"
+    && typeof row.origin === "string" && typeof row.found_at === "number";
 };
 
 /**
@@ -321,22 +224,10 @@ function writeLedger(path: string, ledger: Ledger): void {
 /** A pane of this PC, not one a machine bridge lists from another (`machine/pane`). */
 const local = (pane: Pick<HerdrPane, "pane_id">): boolean => !pane.pane_id.includes("/");
 
-/** A recorded agent still offered by the roster now: its pane there, in its folder, with no agent and nothing herdr could not restore. */
-function offered(entry: Pick<Seen, "pane_id" | "cwd">, panes: readonly HerdrPane[]): boolean {
-  const pane = panes.find((candidate) => candidate.pane_id === entry.pane_id);
-  return pane !== undefined && !pane.agent && !pane.restore_error && pane.cwd === entry.cwd;
-}
-
-/**
- * An agent the restart `origin` stopped, as offered: its conversation reopened only where the agent's own record of it was
- * watched (a plain Claude's PID record) and no change was told after the look that read it; any other starts fresh, with
- * the conversation it was last seen on (not one a change was told after) for Earlier sessions.
- */
-async function offerOf(entry: Seen, origin: string, now: number, title: StoppedSessionPorts["title"]): Promise<Offer> {
-  const sure = entry.conversation !== null && entry.unsure !== true;
-  const argv = sure && entry.watch !== undefined ? agentDriver(entry.agent).resume?.argv(entry.conversation!) ?? null : null;
-  const last_seen = argv === null && sure ? { id: entry.conversation!, title: await title(entry.agent, entry.cwd, entry.conversation!).catch(() => null) } : null;
-  return { pane_id: entry.pane_id, agent: entry.agent, cwd: entry.cwd, argv, last_seen, origin, found_at: now };
+/** An offer still made by the roster now: its pane there, in its folder, with no agent and nothing herdr could not restore. */
+function offered(offer: Pick<Offer, "pane_id" | "cwd">, panes: readonly HerdrPane[]): boolean {
+  const pane = panes.find((candidate) => candidate.pane_id === offer.pane_id);
+  return pane !== undefined && !pane.agent && !pane.restore_error && pane.cwd === offer.cwd;
 }
 
 /** The same lifetime, agents and restart, whenever each was last seen. */
@@ -345,11 +236,6 @@ const sameRecord = (a: Ledger, b: Ledger): boolean => JSON.stringify({ ...a, see
 export class StoppedSessions {
   private queue: Promise<unknown> = Promise.resolve();
   private timer: ReturnType<typeof setInterval> | null = null;
-  /** a look asked for by a change and not begun yet: more changes meanwhile are that same look */
-  private asked: Promise<unknown> | null = null;
-  /** the changes told for each pane, counted: a look that began before the last one of its pane leaves it unsure */
-  private readonly told = new Map<string, number>();
-  private readonly watchers = new Map<string, () => void>();
 
   constructor(private readonly ports: StoppedSessionPorts) {}
 
@@ -363,8 +249,6 @@ export class StoppedSessions {
   stop(): void {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
-    for (const close of this.watchers.values()) close();
-    this.watchers.clear();
   }
 
   /** One at a time: a look, a list and a restore each read and write the file whole. */
@@ -374,115 +258,41 @@ export class StoppedSessions {
     return run;
   }
 
-  /** Settles once every look, list and restore asked for so far has. */
-  settled(): Promise<void> {
-    return this.queue.then(() => undefined);
-  }
-
-  /** Read from the file each time: another server of the state folder may have written it since. */
-  private load(path: string): Ledger | null | "foreign" {
-    return readLedger(path);
-  }
-
-  private save(path: string, ledger: Ledger): void {
-    writeLedger(path, ledger);
-  }
-
   /** One look at every agent of the runtime. */
   sweep(): Promise<Roster | null> {
-    return this.serial(() => this.look("all"));
+    return this.serial(() => this.look());
   }
 
-  /** A watched record changed: a look at the agents whose record says so. */
-  private changed(): void {
-    this.asked ??= this.serial(async () => { this.asked = null; await this.look("changed"); }).catch(() => {});
-  }
-
-  /**
-   * The agents in `paneIds` told a change of their own: written unsure in the record at once, before the look that reads
-   * it, so a runtime that stops meanwhile leaves no conversation the agent already left as its own.
-   */
-  private tell(paneIds: readonly string[]): void {
-    for (const paneId of paneIds) this.told.set(paneId, (this.told.get(paneId) ?? 0) + 1);
-    const path = this.ports.file();
-    const ledger = path === null ? null : this.load(path);
-    if (path !== null && ledger !== null && ledger !== "foreign" && ledger.agents.some((entry) => paneIds.includes(entry.pane_id) && !entry.unsure)) {
-      this.save(path, { ...ledger, agents: ledger.agents.map((entry) => paneIds.includes(entry.pane_id) ? { ...entry, unsure: true as const } : entry) });
-    }
-    this.changed();
-  }
-
-  /** Watches the folders of the agents' own records, and stops watching the ones no agent keeps; the folders it could not watch. */
-  private watchFolders(agents: readonly Seen[]): Set<string> {
-    const wanted = new Set(agents.flatMap((entry) => entry.watch === undefined ? [] : [entry.watch]));
-    const failed = new Set<string>();
-    for (const [folder, close] of this.watchers) if (!wanted.has(folder)) { close(); this.watchers.delete(folder); }
-    for (const folder of wanted) {
-      if (this.watchers.has(folder)) continue;
-      try {
-        this.watchers.set(folder, this.ports.watch(folder, (name) => {
-          const path = this.ports.file();
-          const ledger = path === null ? null : this.load(path);
-          // a record named is that agent's own; one not named may be any agent's of the folder; another process's is nobody's here
-          const told = ledger === null || ledger === "foreign" ? [] : ledger.agents.filter((entry) => entry.watch === folder && (name === null || entry.record === undefined || entry.record === name)).map((entry) => entry.pane_id);
-          if (told.length > 0) this.tell(told);
-        }));
-      } catch { failed.add(folder); }
-    }
-    return failed;
-  }
-
-  /** What a look reads of one pane's agent: the conversation it shows, and the folder of its own record. */
-  private async read(pane: HerdrPane & { agent: string; cwd: string }): Promise<Seen> {
-    const shown = await this.ports.conversation(pane).catch(() => null);
-    return { pane_id: pane.pane_id, agent: pane.agent, cwd: pane.cwd, conversation: shown?.id ?? null, ...(shown?.watch !== undefined ? { watch: shown.watch, ...(shown.record === undefined ? {} : { record: shown.record }) } : {}) };
-  }
-
-  /** One look at the runtime: the restart it finds, the agents running now (`changed`: only those whose record changed). */
-  private async look(scope: "all" | "changed"): Promise<Roster | null> {
+  /** One look at the runtime: the restart it finds, the agents running now. Read from the file each time: another server of the state folder may have written it. */
+  private async look(): Promise<Roster | null> {
     const path = this.ports.file();
     const roster = path === null ? null : await this.ports.roster();
     if (path === null || roster === null) return null;
-    const before = this.load(path);
+    const before = readLedger(path);
     if (before === "foreign") return roster;
     const now = this.ports.now();
-    // the changes told before this look began: one told since may not be in what it reads
-    const toldBefore = new Map(this.told);
     let restart = before?.restart?.lifetime === roster.lifetime ? before.restart : undefined;
     if (before !== null && before.lifetime !== roster.lifetime) {
-      const fresh = await Promise.all(before.agents.filter((entry) => entry.ended_at === undefined || entry.ended_at >= before.seen_at - STOPPED_GRACE_MS)
-        .map((entry) => offerOf(entry, roster.lifetime, now, (agent, cwd, id) => this.ports.title(agent, cwd, id))));
+      const fresh = before.agents.filter((entry) => entry.ended_at === undefined || entry.ended_at >= before.seen_at - STOPPED_GRACE_MS)
+        .map(({ pane_id, agent, cwd, ended_at }): Offer => ({ pane_id, agent, cwd, last_seen_at: ended_at ?? before.seen_at, origin: roster.lifetime, found_at: now }));
       // offers nobody answered after an earlier restart stay offered, unless their pane ran an agent again since
       const carried = (before.restart?.stopped ?? []).filter((offer) => !fresh.some((entry) => entry.pane_id === offer.pane_id));
       restart = { lifetime: roster.lifetime, found_at: now, stopped: [...fresh, ...carried] };
       this.ports.claims.prune(OFFER_KEPT_MS);
     }
     if (restart !== undefined) restart = { ...restart, stopped: restart.stopped.filter((offer) => now - offer.found_at <= OFFER_KEPT_MS && offered(offer, roster.panes) && !this.ports.claims.answered(offer.origin, offer.pane_id)) };
-    const kept = before?.lifetime === roster.lifetime ? before.agents : [];
-    const agents: Seen[] = [];
-    for (const pane of roster.panes) {
-      if (!local(pane) || !pane.agent || !pane.cwd) continue;
-      const last = kept.find((entry) => entry.pane_id === pane.pane_id);
-      const same = last !== undefined && last.ended_at === undefined && last.agent === pane.agent && last.cwd === pane.cwd && last.unsure !== true;
-      agents.push(scope === "changed" && same ? last : await this.read({ ...pane, agent: pane.agent, cwd: pane.cwd }));
-    }
-    for (const entry of kept) {
+    const agents: Seen[] = roster.panes.filter((pane) => local(pane) && pane.agent && pane.cwd).map((pane) => ({ pane_id: pane.pane_id, agent: pane.agent!, cwd: pane.cwd! }));
+    for (const entry of before?.lifetime === roster.lifetime ? before.agents : []) {
       if (agents.some((agent) => agent.pane_id === entry.pane_id)) continue;
       // a pane closed is the person's doing; one whose agent ended long before is not the restart's
       if (!roster.panes.some((pane) => pane.pane_id === entry.pane_id)) continue;
       const ended = entry.ended_at ?? now;
       if (now - ended <= STOPPED_GRACE_MS) agents.push({ ...entry, ended_at: ended });
     }
-    // a record not watched cannot vouch for its conversation, and a change told during this look stays to be read
-    const unwatched = this.watchFolders(agents);
-    const recorded = agents.map(({ watch: folder, record, unsure, ...entry }): Seen => ({
-      ...entry,
-      ...(folder === undefined || unwatched.has(folder) ? {} : { watch: folder, ...(record === undefined ? {} : { record }) }),
-      ...(unsure === true && entry.ended_at !== undefined) || this.told.get(entry.pane_id) !== toldBefore.get(entry.pane_id) ? { unsure: true as const } : {},
-    }));
-    const next: Ledger = { v: VERSION, lifetime: roster.lifetime, seen_at: now, agents: recorded, ...(restart === undefined || restart.stopped.length === 0 ? {} : { restart }) };
-    // written only when what it says changes: an agent that ended is written then, and again once it leaves the grace
-    if (before === null ? recorded.length > 0 || next.restart !== undefined : !sameRecord(before, next)) this.save(path, next);
+    const next: Ledger = { v: VERSION, lifetime: roster.lifetime, seen_at: now, agents, ...(restart === undefined || restart.stopped.length === 0 ? {} : { restart }) };
+    // written when what it says changes, and while agents run often enough for the time they were last seen
+    const stale = before !== null && agents.length > 0 && now - before.seen_at >= SEEN_REFRESH_MS;
+    if (before === null ? agents.length > 0 || next.restart !== undefined : stale || !sameRecord(before, next)) writeLedger(path, next);
     return roster;
   }
 
@@ -491,9 +301,9 @@ export class StoppedSessions {
    * resume what it resumes itself, while nothing of it is offered yet.
    */
   private async settledLook(): Promise<{ roster: Roster | null; restart: Ledger["restart"]; path: string | null; settling: number }> {
-    const roster = await this.look("all");
+    const roster = await this.look();
     const path = this.ports.file();
-    const ledger = path === null ? null : this.load(path);
+    const ledger = path === null ? null : readLedger(path);
     const found = ledger === null || ledger === "foreign" ? undefined : ledger.restart;
     const restart = roster !== null && found?.lifetime === roster.lifetime ? found : undefined;
     return { roster, restart, path, settling: restart === undefined ? 0 : Math.max(0, restart.found_at + STOPPED_SETTLE_MS - this.ports.now()) };
@@ -505,7 +315,7 @@ export class StoppedSessions {
       const { restart, settling } = await this.settledLook();
       if (settling > 0) return { restart: null, sessions: [], ready_in_ms: settling };
       if (restart === undefined) return { restart: null, sessions: [] };
-      const sessions: StoppedSession[] = restart.stopped.map((offer) => ({ pane_id: offer.pane_id, agent: offer.agent, cwd: offer.cwd, resumes: offer.argv !== null, ...(offer.last_seen === null ? {} : { last_seen: offer.last_seen }) }));
+      const sessions: StoppedSession[] = restart.stopped.map(({ pane_id, agent, cwd, last_seen_at }) => ({ pane_id, agent, cwd, last_seen_at }));
       return { restart: restart.lifetime, sessions };
     });
   }
@@ -514,7 +324,7 @@ export class StoppedSessions {
   async dismiss(restartId: string, paneIds: readonly string[]): Promise<StoppedSessionsOutcome> {
     return this.serial(async () => {
       const { roster, restart, path, settling } = await this.settledLook();
-      const ledger = path === null ? null : this.load(path);
+      const ledger = path === null ? null : readLedger(path);
       if (path === null || ledger === null || ledger === "foreign" || roster?.lifetime !== restartId || settling > 0) return { results: paneIds.map((pane_id) => changed(pane_id)) };
       // every pane of this restart already answered: nothing is offered any more
       if (restart === undefined) return { results: paneIds.map((pane_id) => notOffered(pane_id)) };
@@ -522,17 +332,17 @@ export class StoppedSessions {
         const offer = restart.stopped.find((entry) => entry.pane_id === pane_id);
         return offer !== undefined && this.ports.claims.claim(offer.origin, pane_id) ? { pane_id, outcome: "dismissed" } : notOffered(pane_id);
       });
-      this.save(path, withStopped(ledger, restart.stopped.filter((entry) => !paneIds.includes(entry.pane_id))));
+      writeLedger(path, withStopped(ledger, restart.stopped.filter((entry) => !paneIds.includes(entry.pane_id))));
       return { results };
     });
   }
 
-  /** Starts each pane named that is still offered, once, in its own pane and folder, under the runtime `restartId` names. */
+  /** Starts each pane named that is still offered, once, fresh in its own pane and folder, under the runtime `restartId` names. */
   async restore(restartId: string, paneIds: readonly string[]): Promise<StoppedSessionsOutcome> {
     return this.serial(async () => {
       const { roster, restart, path, settling } = await this.settledLook();
       const current = this.ports.current(restartId);
-      let ledger = path === null ? null : this.load(path);
+      let ledger = path === null ? null : readLedger(path);
       if (roster === null || path === null || current === null || roster.lifetime !== restartId || ledger === null || ledger === "foreign" || settling > 0) {
         return { results: paneIds.map((pane_id) => changed(pane_id)) };
       }
@@ -547,17 +357,15 @@ export class StoppedSessions {
         // claimed before the start, among this runtime's servers and in this one's file: none is started twice
         const ours = this.ports.claims.claim(offer.origin, paneId);
         ledger = withStopped(ledger, ledger.restart!.stopped.filter((candidate) => candidate !== offer));
-        this.save(path, ledger);
+        writeLedger(path, ledger);
         if (!ours) { results.push(notOffered(paneId)); continue; }
-        const agent = offer.argv === null ? { kind: offer.agent } : { kind: offer.agent, args: offer.argv.slice(1) };
-        const started = await this.ports.launch(paneId, agent, current).catch((error: unknown): Launched => ({ agent_started: false, error: { code: "unconfirmed", message: error instanceof Error ? error.message : String(error) } }));
-        if (started.agent_started) { results.push({ pane_id: paneId, outcome: offer.argv === null ? "started" : "resumed" }); continue; }
+        const started = await this.ports.launch(paneId, { kind: offer.agent }, current).catch((error: unknown): Launched => ({ agent_started: false, error: { code: "unconfirmed", message: error instanceof Error ? error.message : String(error) } }));
+        if (started.agent_started) { results.push({ pane_id: paneId, outcome: "started" }); continue; }
         // only a start refused before anything was typed is offered again; any other may have typed its line already
         if (!START_REFUSED.has(started.error.code)) { results.push({ pane_id: paneId, outcome: "unconfirmed", error: started.error }); continue; }
         results.push({ pane_id: paneId, outcome: "refused", error: started.error });
-        const again = { ...offer, origin: `${offer.origin}+${this.ports.now()}` };
-        ledger = withStopped(ledger, [...ledger.restart!.stopped, again]);
-        this.save(path, ledger);
+        ledger = withStopped(ledger, [...ledger.restart!.stopped, { ...offer, origin: `${offer.origin}+${this.ports.now()}` }]);
+        writeLedger(path, ledger);
       }
       return { results };
     });

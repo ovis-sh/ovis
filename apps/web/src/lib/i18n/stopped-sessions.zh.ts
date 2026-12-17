@@ -10,10 +10,9 @@ export const STOPPED_SESSIONS_ZH: Record<string, string> = {
   "Choose…|stopped sessions": "选择恢复…",
   "Stopped agent sessions": "已停止的智能体会话",
   "{agent} in {folder}": "{folder} 中的 {agent}",
-  "Reopens its conversation": "重新打开原来的对话",
-  "Starts new: Ovis could not confirm its conversation": "重新开始：Ovis 无法确认它原来的对话",
-  "{agent} ran here until the restart.": "重启前 {agent} 一直在这里运行。",
   "Not restored: {count}. {reason}": "未恢复：{count} 个。{reason}",
   "Its start did not answer. Check the pane before trying again.": "启动没有回应。再试之前请先查看窗格。",
-  "Starts new · last seen on {conversation}": "重新开始 · 上次看到的对话：{conversation}",
+  "last seen {time}": "最后看到 {time}",
+  "Starts new": "重新开始",
+  "{agent} ran here until the restart ({time}). Restore starts it new.": "重启前 {agent} 一直在这里运行（{time}）。恢复会重新启动它。",
 };

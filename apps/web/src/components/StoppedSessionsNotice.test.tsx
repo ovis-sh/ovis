@@ -26,11 +26,11 @@ afterEach(async () => {
 });
 
 const pcs: StoppedOnPc[] = [{ machineId: "local", restart: "life-2", sessions: [
-  { pane_id: "p1", agent: "claude", cwd: "/work/api", resumes: true },
-  { pane_id: "p2", agent: "codex", cwd: "/work/web", resumes: false },
+  { pane_id: "p1", agent: "claude", cwd: "/work/api", last_seen_at: Date.now() - 60_000 },
+  { pane_id: "p2", agent: "codex", cwd: "/work/web", last_seen_at: Date.now() - 60_000 },
 ] }];
 
-function recording(answer: (request: { machineId: string; action: StoppedSessionsRequest["action"]; paneIds: readonly string[] }) => StoppedSessionsOutcome = ({ paneIds }) => ({ results: paneIds.map((pane_id) => ({ pane_id, outcome: "resumed" })) })) {
+function recording(answer: (request: { machineId: string; action: StoppedSessionsRequest["action"]; paneIds: readonly string[] }) => StoppedSessionsOutcome = ({ paneIds }) => ({ results: paneIds.map((pane_id) => ({ pane_id, outcome: "started" })) })) {
   const asked: { machineId: string; action: StoppedSessionsRequest["action"]; paneIds: readonly string[] }[] = [];
   const api: StoppedSessionsApi = {
     pcs,
@@ -52,16 +52,17 @@ describe("the notice of agents a restart stopped", () => {
     expect(asked).toEqual([{ machineId: "local", action: "restore", paneIds: ["p1", "p2"] }]);
   });
 
-  it("lists each one under Choose…, saying which reopens its conversation, and restores the one pressed alone", async () => {
+  it("lists each one under Choose…, each starting new, with Earlier sessions for its folder, and restores the one pressed alone", async () => {
     const { api, asked } = recording();
-    await page.render(<SettingsProvider><StoppedSessionsNotice api={api} pcName={() => "Desk"} /></SettingsProvider>);
+    const opened: unknown[] = [];
+    await page.render(<SettingsProvider><StoppedSessionsNotice api={{ ...api, openHistory: (...args) => { opened.push(args); } }} pcName={() => "Desk"} /></SettingsProvider>);
     await act(async () => { button("Choose…").click(); });
     const rows = [...document.querySelectorAll("li")];
-    expect(rows.map((row) => row.textContent)).toEqual([
-      "Claude Code in api · Reopens its conversationRestore",
-      "Codex in web · Starts new: Ovis could not confirm its conversationRestore",
-    ]);
-    await act(async () => { rows[1]!.querySelector("button")!.click(); });
+    expect(rows.map((row) => row.textContent?.split(" · ")[0])).toEqual(["Claude Code in api", "Codex in web"]);
+    expect(rows.every((row) => row.textContent?.includes("Starts new"))).toBe(true);
+    await act(async () => { rows[0]!.querySelector<HTMLButtonElement>("button")!.click(); });
+    expect(opened).toEqual([["local", "p1", "claude"]]);
+    await act(async () => { [...rows[1]!.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent === "Restore")!.click(); });
     expect(asked).toEqual([{ machineId: "local", action: "restore", paneIds: ["p2"] }]);
   });
 
@@ -77,17 +78,6 @@ describe("the notice of agents a restart stopped", () => {
     await page.render(<SettingsProvider><StoppedSessionsNotice api={api} pcName={() => "Desk"} /></SettingsProvider>);
     await act(async () => { button("Restore all").click(); });
     expect(page.one("[role=alert]").textContent).toBe("Not restored: 2. A live pane already runs this session.");
-  });
-
-  it("names the conversation an agent that starts fresh was last seen on, and opens Earlier sessions for its pane", async () => {
-    const opened: unknown[] = [];
-    const fresh: StoppedOnPc[] = [{ machineId: "local", restart: "life-2", sessions: [{ pane_id: "p5", agent: "codex", cwd: "/work/web", resumes: false, last_seen: { id: "019a0b1c-2d3e", title: "Fix the login form" } }] }];
-    const api: StoppedSessionsApi = { pcs: fresh, entry: () => null, act: async () => ({ results: [] }), openHistory: (...args) => { opened.push(args); } };
-    await page.render(<SettingsProvider><StoppedSessionsNotice api={api} pcName={() => "Desk"} /></SettingsProvider>);
-    await act(async () => { button("Choose…").click(); });
-    expect(document.querySelector("li")?.textContent).toContain("Fix the login form");
-    await act(async () => { button("Earlier sessions…").click(); });
-    expect(opened).toEqual([["local", "p5", "codex"]]);
   });
 
   it("puts Restore over the pane that offers one, for that pane alone", async () => {
