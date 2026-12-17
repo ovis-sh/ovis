@@ -101,12 +101,14 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     let state = await sdk.browser.controlState(beside.panel.id);
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
-    // the page is read after each change of the control (a frame the page drew, at most 25 s apart), until it has left
-    let url = (await first.driver.read()).url;
+    // the page is read after each change of the control (a frame the page drew, at most 25 s apart), until it has left;
+    // a read in the middle of the load fails (browser_action_failed) and is made again at the next change
+    const where = (): Promise<string> => first.driver.read().then((read) => read.url, () => SITE);
+    let url = await where();
     for (let reads = 0; reads < 40 && new URL(url).href === new URL(SITE).href; reads++) {
       state = await fetch(`${stack.origin}/api/browser-panels/${beside.panel.id}/control?after=${state.seq}&frame=0`, { headers: { "x-herdr-machine": "1" } })
         .then((response) => response.json() as Promise<typeof state>);
-      url = (await first.driver.read()).url;
+      url = await where();
     }
     assert.notEqual(new URL(url).href, new URL(SITE).href, "the person's Tab and Enter followed the link");
     await page.getByRole("button", { name: "Let the agent continue" }).click();
