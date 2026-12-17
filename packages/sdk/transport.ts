@@ -202,7 +202,8 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
     if (sameOrigin && !headers.has("origin")) {
       headers.set("origin", origin);
     }
-    if (sameOrigin && !headers.has(SDK_CLIENT_HEADER)) headers.set(SDK_CLIENT_HEADER, "sdk");
+    // a client that names itself nothing still says it is one (a delegated pane's approvals stay with its person)
+    if (sameOrigin && options.client === undefined && !headers.has(SDK_CLIENT_HEADER)) headers.set(SDK_CLIENT_HEADER, "sdk");
     if (sameOrigin && isMachinePath(target.pathname) && !headers.has("x-herdr-machine")) {
       headers.set("x-herdr-machine", "1");
     }
@@ -250,7 +251,7 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
     const socketHeaders: Record<string, string> = {};
     if (sameOrigin) {
       socketHeaders["Origin"] = origin;
-      socketHeaders[SDK_CLIENT_HEADER] = "sdk";
+      if (options.client === undefined) socketHeaders[SDK_CLIENT_HEADER] = "sdk";
       if (authHeader !== undefined) socketHeaders["Authorization"] = authHeader;
       Object.assign(socketHeaders, callerHeaders());
     }

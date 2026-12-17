@@ -80,11 +80,15 @@ export interface DelegationCancelRequest {
 }
 
 /**
- * The header the SDK's transport sends on each request and WebSocket (`sdk`): what an agent's or a script's SDK call
- * asks, never an Ovis window's page. While a pane runs a delegated task, its approvals, text and keys are refused to
- * such a call. The caller says so itself: the refusal is cooperative.
+ * The header the SDK's transport, `ovis sdk` and `ovis mcp` send on each request and WebSocket, with the caller's own
+ * name (`ovis-sdk`, `mcp:<client>`, or `sdk` when it names none): what an agent's or a script's call asks, never an
+ * Ovis window's page. While a pane runs a delegated task, its approvals, text and keys are refused to such a call. The
+ * caller says so itself: the refusal is cooperative.
  */
 export const SDK_CLIENT_HEADER = "x-ovis-client";
+
+/** Whether a request or socket names itself an SDK caller (SDK_CLIENT_HEADER, any name). */
+export const fromSdkCaller = (headers: Pick<Headers, "get">): boolean => (headers.get(SDK_CLIENT_HEADER) ?? "").trim() !== "";
 
 export const DELEGATIONS_PATH = "/api/delegations";
 export const DELEGATE_PATH = "/api/delegations/create";

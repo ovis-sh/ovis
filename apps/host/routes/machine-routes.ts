@@ -1,5 +1,5 @@
 import { machineVisibility } from "../services/machines/machine-events.ts";
-import { SDK_CLIENT_HEADER } from "../../../packages/protocol/delegation.ts";
+import { fromSdkCaller } from "../../../packages/protocol/delegation.ts";
 import { machineReadError, machineRoster } from "../services/machines/machine-profile.ts";
 import { connectionData, markSdkConnection } from "../core/index.ts";
 import { bearerMatches, isSecureRequest, unauthorizedJson } from "../services/access/auth.ts";
@@ -182,7 +182,7 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
     ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }),
   }), ctx.services.auditLog, route.actor);
   // an agent's or a script's SDK socket, as it says itself (the relay's devices are people's pages)
-  if (ctx.peer.kind !== "relay" && request.headers.get(SDK_CLIENT_HEADER) === "sdk") markSdkConnection(data);
+  if (ctx.peer.kind !== "relay" && fromSdkCaller(request.headers)) markSdkConnection(data);
   const upgraded = ctx.upgrade(request, { headers, data });
   if (upgraded) return undefined;
   return new Response("websocket upgrade required", { status: 426 });

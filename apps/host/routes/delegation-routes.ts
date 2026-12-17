@@ -6,7 +6,7 @@
  * The dispatcher's gate ran first: a watching device changes nothing here.
  */
 import {
-  DELEGATE_PATH, DELEGATION_CANCEL_PATH, DELEGATION_REFUSALS, DELEGATION_WAIT_MAX_MS, DELEGATIONS_PATH, SDK_CLIENT_HEADER,
+  DELEGATE_PATH, DELEGATION_CANCEL_PATH, DELEGATION_REFUSALS, DELEGATION_WAIT_MAX_MS, DELEGATIONS_PATH, fromSdkCaller,
   type DelegateAccepted, type Delegation,
 } from "../../../packages/protocol/delegation.ts";
 import { agentOf, DelegationRefused, pinTarget } from "../core/index.ts";
@@ -28,7 +28,7 @@ async function body(request: Pick<Request, "json">): Promise<Record<string, unkn
 
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 /** an agent's or a script's SDK call (its transport says so, kept by a PC's proxy), never a person's page or the relay */
-const fromSdk = ({ request, ctx }: RouteRequest): boolean => ctx.peer.kind !== "relay" && request.headers.get(SDK_CLIENT_HEADER) === "sdk";
+const fromSdk = ({ request, ctx }: RouteRequest): boolean => ctx.peer.kind !== "relay" && fromSdkCaller(request.headers);
 
 export async function delegationRoutes(route: RouteRequest): Promise<RouteAnswer> {
   const { request, url, pathname, ctx } = route;

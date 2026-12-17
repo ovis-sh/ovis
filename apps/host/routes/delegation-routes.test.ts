@@ -50,9 +50,9 @@ function host() {
     publish: () => {}, now: () => Date.now(), newId: () => crypto.randomUUID(), schedule: () => () => {},
   });
   const core = { delegations: book, passiveSnapshot: async () => snapshot() };
-  const ask = async (path: string, body?: unknown, who: "sdk" | "page" = "sdk") => {
+  const ask = async (path: string, body?: unknown, who: "sdk" | "mcp:claude-code" | "page" = "sdk") => {
     const url = new URL(`http://host${path}`);
-    const headers: Record<string, string> = { "content-type": "application/json", ...(who === "sdk" ? { [SDK_CLIENT_HEADER]: "sdk" } : { origin: "http://host" }) };
+    const headers: Record<string, string> = { "content-type": "application/json", ...(who === "page" ? { origin: "http://host" } : { [SDK_CLIENT_HEADER]: who }) };
     const request = new Request(url, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
     const answer = await delegationRoutes({ url, pathname: url.pathname, request, ctx: { services: { core }, peer: { kind: "direct" }, timeout() {} } } as never);
     if (answer === NO_ROUTE) return { status: 0, code: "no_route", json: null as Record<string, unknown> | null };
@@ -154,6 +154,8 @@ describe("delegation routes", () => {
       ["/api/pane/keys", { pane_id: "B", keys: ["enter"] }],
     ] as const) {
       expect(await ask(path, body)).toMatchObject({ status: 403, code: "delegation_approval" });
+      // `ovis mcp` names its caller: any name is an SDK caller's
+      expect(await ask(path, body, "mcp:claude-code")).toMatchObject({ status: 403, code: "delegation_approval" });
       expect(await ask(path, body, "page")).toMatchObject({ code: "no_route" });
     }
     expect(await ask("/api/pane/keys", { pane_id: "A", keys: ["enter"] })).toMatchObject({ code: "no_route" });
