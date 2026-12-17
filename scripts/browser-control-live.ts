@@ -46,6 +46,8 @@ async function check(name: string, run: () => Promise<string | void>): Promise<v
   } catch (error) {
     checks.push({ name, ok: false, detail: error instanceof Error ? error.message : String(error) });
   }
+  const done = checks.at(-1)!;
+  console.error(`[b2] ${done.ok ? "ok" : "FAIL"}: ${done.name}${done.detail ? ` (${done.detail.slice(0, 300)})` : ""}`);
 }
 const code = async (run: Promise<unknown>): Promise<string> => run.then(() => "ok", (error: unknown) => (error as { code?: string }).code ?? String(error));
 
@@ -251,10 +253,12 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
   const loop = (async () => {
     for (let step = 0; !stopped; step++) {
       if (!driving) { await new Promise<void>((resolve) => { wakeUp = resolve; }); continue; }
+      const what = step % 3 === 2 ? "click #go" : "scroll";
       inflight = step % 3 === 2 ? driver.click("#go") : driver.scroll(step % 2 === 0 ? 900 : -900);
       try { await inflight; } catch (error) {
         // a refused action ends the measurement rather than leaving a round waiting for one that never comes
-        failed = error;
+        const url = await driver.read().then((read) => read.url, () => "unreadable");
+        failed = new Error(`${what} at ${url}: ${(error as { code?: string }).code ?? String(error)}`);
         return;
       }
       actions += 1;
@@ -278,17 +282,24 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
   const idle: number[] = [];
   const busy: number[] = [];
   console.error(`[b2] echo: ${sampler.rounds} rounds, idle and driving in turns`);
-  for (let round = 0; round < sampler.rounds; round++) {
-    if (round % 5 === 0) console.error(`[b2] echo round ${round}, agent actions so far ${actions}`);
-    // idle, driving, driving, idle, ...: neither side always follows the other
-    for (const on of round % 2 === 0 ? [false, true] : [true, false]) {
-      await mode(on);
-      const { typing_echo } = await sampler.sample(round * 2 + (on ? 1 : 0));
-      if (round >= sampler.warmup) (on ? busy : idle).push(typing_echo!);
+  try {
+    for (let round = 0; round < sampler.rounds; round++) {
+      if (round % 5 === 0) console.error(`[b2] echo round ${round}, agent actions so far ${actions}`);
+      // idle, driving, driving, idle, ...: neither side always follows the other
+      for (const on of round % 2 === 0 ? [false, true] : [true, false]) {
+        await mode(on);
+        const { typing_echo } = await sampler.sample(round * 2 + (on ? 1 : 0));
+        if (round >= sampler.warmup) (on ? busy : idle).push(typing_echo!);
+      }
     }
+    await mode(false);
+  } catch (error) {
+    // the rounds stop; what failed is a result of its own, and the checks after still run
+    const said = (failed ?? error) as Error;
+    checks.push({ name: "the agent drives the page through the key-echo rounds", ok: false, detail: said.message });
+    console.error(`[b2] FAIL: the agent drives the page through the key-echo rounds (${said.message})`);
+    driving = false;
   }
-  await mode(false);
-  if (failed !== null) throw failed;
   stopped = true;
   wake();
   await loop;
