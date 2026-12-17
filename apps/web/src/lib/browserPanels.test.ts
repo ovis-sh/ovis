@@ -100,6 +100,27 @@ describe("the server's list", () => {
     expect(store.forTab("local", "t1")).toBeUndefined();
   });
 
+  it("reads again when another window changed the layout its panels stand in, a read on its way included, and shows no tab a panel from before", async () => {
+    const { store, calls, lists, nextList } = server();
+    let read = store.refresh();
+    lists[0]!.resolve([panel("p1", ["t1"])]);
+    await read;
+    expect(store.forTab("local", "t1")?.id).toBe("p1");
+
+    read = store.refresh();
+    expect(store.readAgain()).toBe(read);
+    expect(store.forTab("local", "t1")).toBeUndefined();
+    expect(store.list().map(({ id }) => id)).toEqual(["p1"]);
+    const asked = nextList();
+    lists[1]!.resolve([panel("p1", ["t1"])]);
+    await asked;
+    expect(store.forTab("local", "t1")).toBeUndefined();
+    lists[2]!.resolve([panel("p2", ["t1"])]);
+    await read;
+    expect(calls).toEqual(["list", "list", "list"]);
+    expect(store.forTab("local", "t1")?.id).toBe("p2");
+  });
+
   it("finds a tab's panel on its own PC, the one opened last", async () => {
     const { store, lists } = server();
     const read = store.refresh();
@@ -202,6 +223,70 @@ describe("letting go", () => {
     expect(store.forTab("local", "t1")?.id).toBe("p1");
     expect(calls).toEqual([]);
     expect(changes()).toBe(before + 1);
+  });
+});
+
+describe("a page placed in a pane's own panel", () => {
+  const PAGE = "http://127.0.0.1:5173/";
+  const ADDRESS = "http://localhost:5173/";
+
+  it("is kept for its pane's tab and answered with, and is not what the window shows", async () => {
+    const { store, calls, opens, changes } = server();
+    const kept = store.keep(PAGE, "local", "t1:pane", ADDRESS, () => true, true);
+    const before = changes();
+    opens[0]!.resolve(panel("p1", ["t1"]));
+    const held = await kept;
+    expect(held).toEqual({ page: PAGE, machineId: "local", panelId: "p1", tabId: "t1" });
+    expect(store.shown()).toBeNull();
+    expect(store.keeps(held!)).toBe(true);
+    expect(changes()).toBe(before + 1);
+    expect(calls).toEqual(["open local t1:pane http://localhost:5173/"]);
+  });
+
+  it("is let go of by its pane's tab when the layout shows it no longer, and stays the other tabs'", async () => {
+    const { store, calls, opens, closes } = server();
+    const kept = store.keep(PAGE, "local", "t1:pane", ADDRESS, () => true, true);
+    opens[0]!.resolve(panel("p1", ["t1", "t2"]));
+    await kept;
+    calls.length = 0;
+    store.release(PAGE, "local", "t1:pane", ADDRESS, "t1");
+    expect(calls).toEqual(["close p1 t1"]);
+    expect(store.forTab("local", "t1")).toBeUndefined();
+    expect(store.forTab("local", "t2")?.id).toBe("p1");
+    closes[0]!.resolve(panel("p1", ["t2"]));
+  });
+
+  it("is let go of under the tab its pane is in now, though the list last read names another", async () => {
+    const { store, calls, opens, closes } = server();
+    const kept = store.keep(PAGE, "local", "t1:pane", ADDRESS, () => true, true);
+    opens[0]!.resolve(panel("p1", ["t1"]));
+    await kept;
+    calls.length = 0;
+    store.release(PAGE, "local", "t1:pane", ADDRESS, "t9");
+    expect(calls).toEqual(["close p1 t9"]);
+    closes[0]!.resolve(null);
+  });
+
+  it("is let go of once the server answers, where the layout let go of it while the server was still asked", async () => {
+    const { store, calls, opens, closes } = server();
+    const kept = store.keep(PAGE, "local", "t1:pane", ADDRESS, () => true, true);
+    store.release(PAGE, "local", "t1:pane", ADDRESS, "t1");
+    expect(calls).toEqual(["open local t1:pane http://localhost:5173/"]);
+    opens[0]!.resolve(panel("p1", ["t1"]));
+    expect(await kept).toBeNull();
+    expect(calls).toEqual(["open local t1:pane http://localhost:5173/", "close p1 t1"]);
+    expect(store.list()).toEqual([]);
+    closes[0]!.resolve(null);
+
+    const again = store.keep(PAGE, "local", "t1:pane", ADDRESS, () => true, true);
+    opens[1]!.resolve(panel("p2", ["t1"]));
+    expect(await again).toMatchObject({ panelId: "p2", tabId: "t1" });
+  });
+
+  it("asks the server nothing for a page it keeps no panel of", () => {
+    const { store, calls } = server();
+    store.release(PAGE, "local", "t1:pane", ADDRESS, "t1");
+    expect(calls).toEqual([]);
   });
 });
 

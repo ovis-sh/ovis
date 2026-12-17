@@ -7,6 +7,10 @@
  * The web panel shows one page (lib/useWebPanel.ts). `shown` says which of the server's panels that page is, once
  * the server keeps it: closing the page then lets its tab go of the panel, and a page the server does not keep
  * (it could not be asked, or this device only watches) is a page of this window alone, as every page was before.
+ *
+ * A page that stands in a pane's own panel instead (lib/docPanels.ts) is kept the same way, for that pane's tab, and
+ * is no `shown` of the window's: there may be several, each its pane's. Its tab lets go when the layout shows it no
+ * longer (`release`).
  */
 import { ApiError, routeMissing } from "@ovis/sdk/host";
 import { isBrowserRefusal, type BrowserPanel, type BrowserRefusal } from "../../../../packages/protocol/browser-panel.ts";
@@ -36,10 +40,14 @@ export class BrowserPanelStore {
   private offer: boolean | null = null;
   private showing: ShownPanel | null = null;
   private version = 0;
-  /** counts what this window opened and closed: a list read before one of them is read again, not applied */
+  /** counts what this window opened and closed, and what another may have (`readAgain`): a list read before one of them is read again, not applied */
   private edits = 0;
+  /** another window may have opened or closed a panel since the list was read: no tab is shown one from it until it is read again */
+  private behind = false;
   private reading: Promise<void> | null = null;
-  private readonly keeping = new Map<string, Promise<void>>();
+  private readonly keeping = new Map<string, Promise<ShownPanel | null>>();
+  /** the pages the layout let go of while the server was still asked to keep them: let go again once it answers */
+  private readonly unwanted = new Set<string>();
   /** the closes still on their way: a list the server reads before one of them takes effect still holds what was let go */
   private readonly leaving = new Set<Promise<void>>();
   private readonly listeners = new Set<() => void>();
@@ -64,8 +72,9 @@ export class BrowserPanelStore {
     return this.panels.some((panel) => panel.id === panelId && panel.owners.some((owner) => owner.tab_id === tabId));
   }
 
-  /** The panel `tabId` holds, the one opened last where it holds several. */
+  /** The panel `tabId` holds, the one opened last where it holds several; none from a list another window's change is ahead of. */
   forTab(machineId: string, tabId: string): BrowserPanel | undefined {
+    if (this.behind) return undefined;
     let found: BrowserPanel | undefined;
     for (const panel of this.panels) {
       if (panel.machine_id !== machineId || !panel.owners.some((owner) => owner.tab_id === tabId)) continue;
@@ -85,10 +94,11 @@ export class BrowserPanelStore {
         const edits = this.edits;
         let panels: unknown;
         try { panels = await this.requests.list(); } catch (error) {
-          if (routeMissing(error)) { this.offer = false; this.panels = []; this.changed(); }
+          if (routeMissing(error)) { this.behind = false; this.offer = false; this.panels = []; this.changed(); }
           return;
         }
         if (edits !== this.edits || this.leaving.size > 0) continue;
+        this.behind = false;
         this.offer = Array.isArray(panels);
         this.panels = Array.isArray(panels) ? panels as BrowserPanel[] : [];
         this.changed();
@@ -96,6 +106,17 @@ export class BrowserPanelStore {
       }
     })().finally(() => { this.reading = null; });
     return this.reading;
+  }
+
+  /**
+   * Another window of this browser changed the layout pages stand in (lib/docPanels.ts), and so may have opened or
+   * closed a panel on the server: the list is read again, a read already on its way included, and until it is no tab
+   * is shown a panel from the list of before.
+   */
+  readAgain(): Promise<void> {
+    this.edits += 1;
+    this.behind = true;
+    return this.refresh();
   }
 
   show(shown: ShownPanel): void {
@@ -111,11 +132,12 @@ export class BrowserPanelStore {
   }
 
   /**
-   * Has the server keep `page` as the panel of the tab `paneId` is in, and takes it as what this window shows.
-   * `wanted` is asked once the server answered: a page closed or replaced meanwhile is let go of again. One
-   * request for a page and a pane at a time; the server's refusal rejects.
+   * Has the server keep `page` as the panel of the tab `paneId` is in, and takes it as what this window shows; a
+   * page `placed` in that pane's own panel is not the window's to show, and is only answered with.
+   * `wanted` is asked once the server answered: a page closed or replaced meanwhile is let go of again, as is one the
+   * layout let go of (`release`). One request for a page and a pane at a time; the server's refusal rejects.
    */
-  keep(page: string, machineId: string, paneId: string, address: string, wanted: () => boolean): Promise<void> {
+  keep(page: string, machineId: string, paneId: string, address: string, wanted: () => boolean, placed = false): Promise<ShownPanel | null> {
     const key = `${machineId}\n${paneId}\n${page}`;
     let asked = this.keeping.get(key);
     if (asked === undefined) {
@@ -124,10 +146,14 @@ export class BrowserPanelStore {
         this.offer = true;
         this.panels = [...this.panels.filter((kept) => kept.id !== panel.id), panel];
         const tabId = panel.owners.find((owner) => owner.pane_id === paneId)?.tab_id ?? panel.owners.at(-1)?.tab_id;
-        if (tabId === undefined) { this.changed(); return; }
-        if (wanted()) this.show({ page, machineId, panelId: panel.id, tabId });
-        else this.letGo(panel.id, tabId);
+        if (tabId === undefined) { this.changed(); return null; }
+        const shown: ShownPanel = { page, machineId, panelId: panel.id, tabId };
+        if (this.unwanted.delete(key) || !wanted()) { this.letGo(panel.id, tabId); return null; }
+        if (placed) this.changed();
+        else this.show(shown);
+        return shown;
       }, (error: unknown) => {
+        this.unwanted.delete(key);
         if (routeMissing(error) && this.offer !== false) { this.offer = false; this.changed(); }
         throw error;
       }).finally(() => { this.keeping.delete(key); });
@@ -158,6 +184,19 @@ export class BrowserPanelStore {
       if (!gone) void this.refresh();
     });
     this.leaving.add(left);
+  }
+
+  /**
+   * The layout shows `page` beside `paneId` no longer (lib/docPanels.ts): `tabId`, that pane's tab, lets go of the
+   * panel the server keeps of that page, here at once and then on the server. The server is told whichever tab the
+   * list last read names as its owner: the pane may have moved since. Where the server is still being asked to keep
+   * the page, it is let go of once that is answered. Nothing for a page the server keeps no panel of.
+   */
+  release(page: string, machineId: string, paneId: string, address: string, tabId: string): void {
+    const key = `${machineId}\n${paneId}\n${page}`;
+    if (this.keeping.has(key)) this.unwanted.add(key);
+    const kept = this.panels.find((panel) => panel.machine_id === machineId && panel.url === address);
+    if (kept !== undefined) this.letGo(kept.id, tabId);
   }
 
   /** The tab lets go of the panel `page` was shown as; nothing for a page the server never kept. */

@@ -13,13 +13,22 @@
  * A page of another PC is not an address this window can frame: the server names where it is framed (a port it
  * forwards to that PC), and until it has, or when it will not, the panel says so in the page's place. A device that
  * only watches has the server keep nothing: its pages are this window's alone, as every page was before.
+ *
+ * Where Open files is In a split, a wide window places the page in the tab of the pane it was opened from instead, as
+ * a tab of that pane's own panel (lib/docPanels.ts), and each such page is a panel of its own here (`placed`). The
+ * layout then says where the page stands and whether it does: it is with its tab whichever tab is in front, closing
+ * its tab there lets the pane's tab go of it, and other windows of this browser draw it as they draw every change of
+ * the layout. The window's own panel does what a window does once, whatever it shows: it reads the server's panels,
+ * places the one a tab holds that this browser's layout does not show yet, and tells the server what the layout let
+ * go of.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { isLoopbackHost } from "../../../../packages/protocol/browser-panel.ts";
+import { isLoopbackHost, type BrowserPanel } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { browserPanels, panelFailure, type BrowserPanelStore, type PanelFailure, type ShownPanel } from "./browserPanels.ts";
+import { docPanels, type DocPanels } from "./docPanels.ts";
 import { ownAddress, panelUrl, pcPageOf, webPage as pageFor } from "./webPanel.ts";
 
 export interface BrowserPanelOptions {
@@ -39,7 +48,19 @@ export interface BrowserPanelOptions {
   pane: Pick<HerdrPane, "pane_id" | "tab_id"> | null;
   open: (uri: string, shiftKey: boolean, machineId: string, reopening?: boolean) => boolean;
   close: (replace?: boolean) => void;
+  /**
+   * The page stands in the panel of `pane`'s own tab (lib/docPanels.ts), not in the window's one place: `pane` and
+   * `machineId` are the pane it stands beside and that pane's PC, whichever pane is in front. `close(true)` takes it
+   * out of the layout once the server keeps it for that tab no longer.
+   */
+  placed?: boolean;
+  /**
+   * Puts the panel `tabId` holds where this window's layout places pages, where it does: true once it stands there,
+   * and it is then not shown in the window's own place. Asked of the window's own panel only.
+   */
+  place?: ((panel: BrowserPanel, tabId: string) => boolean) | undefined;
   panels?: BrowserPanelStore;
+  layout?: Pick<DocPanels, "onLeft" | "onOutside">;
 }
 
 export interface BrowserPanelState {
@@ -60,12 +81,12 @@ export interface BrowserPanelState {
 /** What the server said of where another PC's page is framed, for the page and the try it was asked for. */
 type Answer = { page: string; tries: number } & ({ frame: string } | { failure: PanelFailure });
 
-export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, machines, machineId, pane, open, close, panels = browserPanels }: BrowserPanelOptions): BrowserPanelState | null {
+export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, machines, machineId, pane, open, close, placed = false, place, panels = browserPanels, layout = docPanels }: BrowserPanelOptions): BrowserPanelState | null {
   const version = useSyncExternalStore(panels.subscribe, panels.snapshot, panels.snapshot);
   const shownPage = useRef(page);
   shownPage.current = page;
-  const act = useRef({ open, close });
-  act.current = { open, close };
+  const act = useRef({ open, close, place });
+  act.current = { open, close, place };
   const [tries, setTries] = useState(0);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const pc = page === null ? null : pcPageOf(page);
@@ -79,18 +100,38 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
   if (opener.current !== null && opener.current.page !== page) opener.current = null;
   if (page !== null && opener.current === null && frontPane !== null) opener.current = { page, machineId, paneId: frontPane };
   const openedFrom = opener.current;
-  const held = panels.shownAs(page);
+  // a placed page's panel is what the server answered this page's own request with: the store's `shown` is the
+  // window's one place, and several placed pages may be drawn at once
+  const [kept, setKept] = useState<ShownPanel | null>(null);
+  const held = placed ? (kept !== null && kept.page === page ? kept : null) : panels.shownAs(page);
   const heldPanel = held?.panelId ?? null;
 
   useEffect(() => {
-    if (live && !watching) void panels.refresh();
-  }, [panels, live, watching]);
+    if (live && !watching && !placed) void panels.refresh();
+  }, [panels, live, watching, placed]);
+
+  // a page an edit made here took out of a pane's panel: that pane's tab lets go of it
+  useEffect(() => {
+    if (placed) return;
+    return layout.onLeft((servedOn, from, doc) => {
+      if (doc.kind !== "web") return;
+      const left = pageFor(doc.url, servedOn, window.location, true);
+      if (left !== null) panels.release(left, servedOn, from.pane_id, doc.url, from.tab_id);
+    });
+  }, [panels, layout, placed]);
+
+  // another window of this browser changed the layout, and may have opened or closed a panel with it: what the
+  // server keeps is read again, so this window knows of it without a reconnect
+  useEffect(() => {
+    if (placed || watching || !live) return;
+    return layout.onOutside(() => { void panels.readAgain(); });
+  }, [panels, layout, placed, watching, live]);
 
   // a panel whose tab a roster no longer shows is gone on the server too (it goes with its tab): its list is read
   // again, once for each such set of tabs
   const gone = useRef("");
   useEffect(() => {
-    if (watching) return;
+    if (watching || placed) return;
     const missing = panels.list().flatMap((panel) => {
       const roster = machines.find((machine) => machine.id === panel.machine_id);
       if (roster === undefined) return [`${panel.id}:`];
@@ -101,11 +142,19 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
     if (missing === gone.current) return;
     gone.current = missing;
     if (missing !== "") void panels.refresh();
-  }, [panels, machines, version, watching]);
+  }, [panels, machines, version, watching, placed]);
 
   useEffect(() => {
     if (watching) return;
-    const showing = panels.shown();
+    if (placed && held !== null) {
+      if (panels.keeps(held) || panels.offered() === false) return;
+      // the server keeps it for that tab no longer. Its pane is in another tab now, which holds it there: it went with
+      // its pane. Else the tab let go of it on another device, or went: it leaves the layout too
+      if (frontTab !== null && panels.keeps({ ...held, tabId: frontTab })) setKept({ ...held, tabId: frontTab });
+      else act.current.close(true);
+      return;
+    }
+    const showing = placed ? null : panels.shown();
     if (showing !== null && showing.page !== page) {
       // its page left without being closed here: Back closed it, a popup or the docked page, so its tab lets go. Kept,
       // the tab in front would show it again at once and Back could never close a wide window's page
@@ -130,19 +179,22 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
       if (!docked || hidden || frontTab === null) return;
       const panel = panels.forTab(machineId, frontTab);
       const key = panel === undefined ? null : pageFor(panel.url, panel.machine_id, window.location, true);
-      // shown whatever Web links is set to (`reopening`): that setting says where a link opens, and this page is the tab's already
-      if (panel === undefined || key === null || !act.current.open(panel.url, false, panel.machine_id, true)) return;
+      // shown whatever Web links is set to (`reopening`): that setting says where a link opens, and this page is the tab's already.
+      // Where the layout places it, it stands in its pane's own panel and the window's place stays free
+      if (panel === undefined || key === null || act.current.place?.(panel, frontTab) === true || !act.current.open(panel.url, false, panel.machine_id, true)) return;
       panels.show({ page: key, machineId: panel.machine_id, panelId: panel.id, tabId: frontTab });
       return;
     }
     if (showing !== null || address === null || openedFrom === null || openedFrom.machineId !== servedBy || panels.offered() === false) return;
     // this PC's page is framed as it stands: the server hears of it after the page is there, not before
     if (servedBy === LOCAL_MACHINE && !drawn) return;
-    panels.keep(page, servedBy, openedFrom.paneId, address, () => shownPage.current === page).catch((error: unknown) => {
+    panels.keep(page, servedBy, openedFrom.paneId, address, () => shownPage.current === page, placed).then((shown) => {
+      if (placed) setKept(shown);
+    }, (error: unknown) => {
       // a page of this PC shows all the same, as this window's alone; another PC's has nowhere to be framed
       if (servedBy !== LOCAL_MACHINE && shownPage.current === page) setAnswer({ page, tries, failure: panelFailure(error) });
     });
-  }, [panels, page, address, servedBy, docked, hidden, drawn, watching, machineId, frontTab, openedFrom, tries, version]);
+  }, [panels, page, address, servedBy, docked, hidden, drawn, watching, machineId, frontTab, openedFrom, tries, version, placed, held]);
 
   const reachable = machines.find((machine) => machine.id === servedBy)?.state === "connected";
   // asked again when its PC or this window's own connection comes back: what failed while either was away is tried anew

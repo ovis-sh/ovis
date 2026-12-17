@@ -1,12 +1,13 @@
 /**
- * The documents a pane shows beside it, inside its tab's layout: files and repository diffs, as the tabs of one
- * panel that stands right of the pane (Settings > Chat > Open files > In a split). The panel is this browser's
- * own, as the pane's lens is: it is kept under the pane's ID behind the herdr fence (lib/paneLifetime.ts), so it
- * comes back after a reload or a reconnect and goes with the herdr that gave the ID out. It holds no terminal
- * and starts none: closing it, or its pane closing, ends nothing in the other.
+ * The documents a pane shows beside it, inside its tab's layout: files, repository diffs and pages the pane's PC
+ * serves on its localhost, as the tabs of one panel that stands right of the pane (Settings > Chat > Open files >
+ * In a split). The panel is this browser's own, as the pane's lens is: it is kept under the pane's ID behind the
+ * herdr fence (lib/paneLifetime.ts), so it comes back after a reload or a reconnect and goes with the herdr that gave
+ * the ID out. It holds no terminal and starts none: closing it, or its pane closing, ends nothing in the other.
  *
  * The record is versioned: one a newer Ovis wrote is neither drawn nor written over.
  */
+import { browserPanelUrl } from "../../../../packages/protocol/browser-panel.ts";
 import { paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, RepoBranchComparison, RepoDiffScope } from "../../../../packages/protocol/protocol.ts";
 import { fileLineTarget } from "./filePaths.ts";
@@ -34,7 +35,13 @@ export interface DiffDocument {
   oldPath: string | null;
   terminal?: string;
 }
-export type PanelDocument = FileDocument | DiffDocument;
+/**
+ * A page the pane's own PC serves on its localhost, by the address that PC knows it by (`pageAddress`, lib/webPanel.ts).
+ * Where it stands is this browser's to keep, as for every document; that the pane's tab holds the page is the server's
+ * (packages/protocol/browser-panel.ts), which a window with no record of it places it from (lib/useBrowserPanel.ts).
+ */
+export interface WebDocument { kind: "web"; url: string }
+export type PanelDocument = FileDocument | DiffDocument | WebDocument;
 
 /** `reused`: the tab the next file opened from the pane takes over, as an editor's preview tab is. */
 export interface DocTab { id: string; doc: PanelDocument; reused: boolean }
@@ -76,6 +83,10 @@ function documentOf(record: Record<string, unknown>): PanelDocument | null {
     if (typeof path !== "string" || path === "") return null;
     return { kind: "file", path, ...(typeof record["from"] === "string" && record["from"] !== "" ? { from: record["from"] } : {}) };
   }
+  if (record["kind"] === "web") {
+    const url = typeof record["url"] === "string" ? browserPanelUrl(record["url"]) : null;
+    return url === null ? null : { kind: "web", url };
+  }
   if (record["kind"] !== "diff") return null;
   const scope = REPO_DIFF_SCOPES.find((known) => known === record["scope"]);
   const path = record["path"];
@@ -115,6 +126,7 @@ function tabRecord(tab: DocTab): Record<string, unknown> {
   const { doc } = tab;
   const own = doc.kind === "file"
     ? { kind: doc.kind, path: doc.path, ...(doc.from === undefined ? {} : { from: doc.from }) }
+    : doc.kind === "web" ? { kind: doc.kind, url: doc.url }
     : { kind: doc.kind, directory: doc.directory, scope: doc.scope, base: doc.base, head: doc.head, comparison: doc.comparison, path: doc.path, old_path: doc.oldPath, ...(doc.terminal === undefined ? {} : { terminal: doc.terminal }) };
   return { id: tab.id, ...own, ...(tab.reused ? { reused: true } : {}) };
 }
@@ -126,9 +138,10 @@ export function serializeDocPanel(panel: DocPanel): string {
 const stem = (path: string): string => fileLineTarget(path).path;
 const lineOf = (path: string): string => path.slice(stem(path).length);
 
-/** Whether two tabs would show the same document: one file whatever line it is asked at, one comparison of one path. */
+/** Whether two tabs would show the same document: one file whatever line it is asked at, one comparison of one path, one page. */
 export function sameDocument(open: PanelDocument, asked: PanelDocument): boolean {
   if (open.kind === "file") return asked.kind === "file" && (stem(open.path) === stem(asked.path) || (open.from !== undefined && stem(open.from) === stem(asked.path)));
+  if (open.kind === "web") return asked.kind === "web" && open.url === asked.url;
   return asked.kind === "diff" && open.scope === asked.scope && open.base === asked.base && open.head === asked.head && open.directory === asked.directory && open.path === asked.path;
 }
 
@@ -212,6 +225,8 @@ export class DocPanels {
   private readonly held = new Map<string, Set<string>>();
   private readonly scanned = new Map<string, string | null>();
   private readonly listeners = new Set<() => void>();
+  private readonly leavers = new Set<(machineId: string, pane: Anchor, doc: PanelDocument) => void>();
+  private readonly outsiders = new Set<() => void>();
   private version = 0;
 
   constructor({ storage = paneLifetimes.paneStorage, generation = (machineId) => paneLifetimes.generation(machineId), storedKeys = localKeys, newId = () => crypto.randomUUID() }: DocPanelsOptions = {}) {
@@ -223,6 +238,24 @@ export class DocPanels {
 
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = (): number => this.version;
+
+  /**
+   * Hears of each document an edit made in this window took out of a pane's panel: one closed, or one another document
+   * pushed out. A panel that went with its pane or its herdr, or that another window changed, takes none out.
+   */
+  onLeft = (listener: (machineId: string, pane: Anchor, doc: PanelDocument) => void): (() => void) => { this.leavers.add(listener); return () => { this.leavers.delete(listener); }; };
+
+  /** Hears of a write another window made to a panel, once what is kept was read again for it (`outside`). */
+  onOutside = (listener: () => void): (() => void) => { this.outsiders.add(listener); return () => { this.outsiders.delete(listener); }; };
+
+  /**
+   * Another window of this browser wrote a panel, as the browser's `storage` event says: what is kept is read again,
+   * so this window draws it at once, and whoever keeps something beside the panels is told.
+   */
+  outside = (): void => {
+    this.invalidate();
+    for (const listener of [...this.outsiders]) listener();
+  };
 
   /**
    * What is kept may read differently now: a PC's herdr was replaced or proven (lib/paneLifetime.ts), or another window
@@ -291,7 +324,12 @@ export class DocPanels {
     if (parsed.state === "newer") return false;
     const before = parsed.state === "ok" && (parsed.panel.terminalId === null || pane.terminal_id === "" || parsed.panel.terminalId === pane.terminal_id) ? parsed.panel : null;
     const after = change(before);
-    if (after !== before) this.store(machineId, pane.pane_id, after);
+    if (after === before) return true;
+    this.store(machineId, pane.pane_id, after);
+    for (const tab of before?.tabs ?? []) {
+      if (after?.tabs.some((kept) => sameDocument(kept.doc, tab.doc))) continue;
+      for (const listener of [...this.leavers]) listener(machineId, pane, tab.doc);
+    }
     return true;
   }
 
@@ -299,6 +337,14 @@ export class DocPanels {
   open(machineId: string, pane: Anchor, doc: PanelDocument, reuse: boolean): boolean {
     const asked: PanelDocument = doc.kind === "diff" && pane.terminal_id !== "" ? { ...doc, terminal: pane.terminal_id } : doc;
     return this.edit(machineId, pane, (panel) => withDocument(panel, asked, reuse, pane, this.newId));
+  }
+
+  /**
+   * `doc` beside the pane as `open` puts one there, unless the panel holds it already: what is in front there then
+   * stays in front. For a document nobody asked for in this window, such as the page the server keeps for the pane's tab.
+   */
+  add(machineId: string, pane: Anchor, doc: PanelDocument): boolean {
+    return this.edit(machineId, pane, (panel) => panel?.tabs.some((tab) => sameDocument(tab.doc, doc)) ? panel : withDocument(panel, doc, false, pane, this.newId));
   }
 
   closeTab(machineId: string, pane: Anchor, tabId: string): void {
@@ -390,6 +436,7 @@ export const docPanels = new DocPanels();
 paneLifetimes.onRetire(docPanels.invalidate);
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
-    if (event.key === null || event.key.startsWith(PANE_DOCS_PREFIX) || event.key.startsWith("ovis:pane-lifetime:")) docPanels.invalidate();
+    if (event.key === null || event.key.startsWith(PANE_DOCS_PREFIX)) docPanels.outside();
+    else if (event.key.startsWith("ovis:pane-lifetime:")) docPanels.invalidate();
   });
 }
