@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { classifyStart, failureWords, listeningInodes, parseLsofHolder, parseWindowsHolder, quitPrompt, reportUrl, requestedAction, runStartAction, withHolder, type PortHolder, type StartAction, type StartActionHost, type StartFailure } from "./startFailure.ts";
+import { classifyStart, failureWords, listeningInodes, parseLsofHolder, parseWindowsHolder, portHolder, quitPrompt, refusalWords, reportUrl, requestedAction, runStartAction, withHolder, type PortHolder, type StartAction, type StartActionHost, type StartFailure } from "./startFailure.ts";
 import { desktopText, type DesktopLocale } from "./text.ts";
+import { readlinkSync } from "node:fs";
+import { processStart } from "../../../packages/protocol/desktop-process.ts";
 
 /**
  * What each failure says: captured from real runs where the note says "captured", else the sentence its code writes
@@ -55,7 +57,7 @@ const cause = (stage: Parameters<typeof classifyStart>[0], text: string, platfor
   const { cause, action } = classifyStart(stage, text, platform);
   return `${cause}/${action}`;
 };
-const python: PortHolder = { pid: 77, name: "python3", path: "/usr/bin/python3.12" };
+const python: PortHolder = { pid: 77, name: "python3", path: "/usr/bin/python3.12", started: "Thu Dec 17 18:00:00 2026" };
 
 describe("classifyStart: a start failure as one coded cause and its one action", () => {
   it("names each cause from the words the failing step said", () => {
@@ -197,17 +199,31 @@ describe("port holders, as each system tells them", () => {
   });
 
   it("reads lsof's -Fpc fields (macOS)", () => {
-    expect(parseLsofHolder("p4242\ncnode\nf23\n")).toEqual({ pid: 4242, name: "node", path: null });
+    expect(parseLsofHolder("p4242\ncnode\nf23\n")).toEqual({ pid: 4242, name: "node", path: null, started: null });
     expect(parseLsofHolder("")).toBeNull();
   });
 
   it("reads the PowerShell lookup's tab-separated pid, name and path (Windows)", () => {
-    expect(parseWindowsHolder("9120\tpython\tC:\\Program Files\\Python312\\python.exe\r\n")).toEqual({ pid: 9120, name: "python", path: "C:\\Program Files\\Python312\\python.exe" });
-    expect(parseWindowsHolder("9120\tpython\t\r\n")).toEqual({ pid: 9120, name: "python", path: null });
+    expect(parseWindowsHolder("9120\tpython\tC:\\Program Files\\Python312\\python.exe\r\n")).toEqual({ pid: 9120, name: "python", path: "C:\\Program Files\\Python312\\python.exe", started: null });
+    expect(parseWindowsHolder("9120\tpython\t\r\n")).toEqual({ pid: 9120, name: "python", path: null, started: null });
     expect(parseWindowsHolder("\r\n")).toBeNull();
     expect(parseWindowsHolder("4\tSystem\t\r\n")).toBeNull();
   });
 });
+
+it.skipIf(process.platform !== "linux")("portHolder names a real listener of this account by pid, name, file and start time", async () => {
+  const child = Bun.spawn([process.execPath, "-e", "const s = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') }); console.log(s.port); setInterval(() => {}, 1e6)"], { stdout: "pipe", stderr: "ignore" });
+  try {
+    const { value } = await child.stdout.getReader().read();
+    const port = Number(new TextDecoder().decode(value).trim());
+    const found = await portHolder(port, "linux");
+    expect(found).toEqual({ pid: child.pid, name: "bun", path: readlinkSync(`/proc/${child.pid}/exe`), started: await processStart(child.pid) });
+    expect(found?.started).not.toBeNull();
+  } finally {
+    child.kill();
+    await child.exited;
+  }
+}, 15_000);
 
 describe("failureWords: one plain sentence and one action label, in the app's language", () => {
   const causes: StartFailure[] = [
@@ -247,6 +263,7 @@ describe("runStartAction: what each action does", () => {
       quit: (pid) => { calls.push(`quit ${pid}`); },
       portFreed: async () => true,
       lastFailure: () => null,
+      stillShown: () => true,
       facts: { version: "0.5.17", platform: "linux", home: "/home/jane" },
     };
     return { calls, host: { ...base, ...overrides } };
@@ -273,16 +290,17 @@ describe("runStartAction: what each action does", () => {
     expect((await run(classifyStart("core", REAL.hcCopyGone))).calls).toEqual(["reinstall-hc", "retry"]);
   });
 
-  it("reinstall-hc that fails says why and starts nothing", async () => {
+  it("reinstall-hc that could not reinstall says so, with why, and starts nothing", async () => {
     const { calls, result } = await run(classifyStart("core", REAL.hcCopyGone), undefined, { reinstallCore: async () => { throw new Error("EACCES: permission denied, copyfile"); } });
     expect({ calls, result }).toEqual({ calls: [], result: { refused: "reinstall-failed", reason: "EACCES: permission denied, copyfile" } });
+    expect(refusalWords(result!, desktopText("en"))).not.toBe(refusalWords({ refused: "reinstall-no-help" }, desktopText("en")));
   });
 
-  it("reinstall-hc after which herdr-core still does not start says so", async () => {
+  it("reinstall-hc after which herdr-core still does not start says the reinstall did not help", async () => {
     const still = classifyStart("core", REAL.hcExit);
     const { calls, result } = await run(classifyStart("core", REAL.hcCopyGone), undefined, { lastFailure: () => still });
     expect(calls).toEqual(["reinstall-hc", "retry"]);
-    expect(result).toMatchObject({ refused: "reinstall-failed" });
+    expect(result).toEqual({ refused: "reinstall-no-help" });
   });
 
   it("open-logs shows the logs folder", async () => {
@@ -300,7 +318,39 @@ describe("runStartAction: what each action does", () => {
   it("free-port quits nothing when another program holds the port by now, or none does: it starts again", async () => {
     expect((await run(busy, "free-port", { holderOf: async () => ({ ...python, pid: 78 }) })).calls).toEqual(["retry"]);
     expect((await run(busy, "free-port", { holderOf: async () => ({ ...python, name: "nginx" }) })).calls).toEqual(["retry"]);
+    expect((await run(busy, "free-port", { holderOf: async () => ({ ...python, started: "Thu Dec 17 19:00:00 2026" }) })).calls).toEqual(["retry"]);
     expect((await run(busy, "free-port", { holderOf: async () => null })).calls).toEqual(["retry"]);
+  });
+
+  it("free-port never quits a holder whose start time is not known: the same pid may be another program", async () => {
+    const unproven = withHolder(classifyStart("server", REAL.portInUse), { ...python, started: null });
+    expect((await run(unproven, "free-port", { holderOf: async () => ({ ...python, started: null }) })).calls).toEqual(["retry"]);
+  });
+
+  it("free-port looks again after the dialog: a pid that became another program (exec) or a reused pid is never quit", async () => {
+    let lookups = 0;
+    const became = (changed: PortHolder | null) => async () => (++lookups === 1 ? python : changed);
+    lookups = 0;
+    const exec = await run(busy, "free-port", { holderOf: became({ ...python, name: "sleep", path: "/usr/bin/sleep" }) });
+    expect(exec).toEqual({ calls: ["ask 77"], result: { refused: "holder-changed", holder: { ...python, name: "sleep", path: "/usr/bin/sleep" } } });
+    lookups = 0;
+    const reused = await run(busy, "free-port", { holderOf: became({ ...python, started: "Thu Dec 17 19:00:00 2026" }) });
+    expect(reused.calls).toEqual(["ask 77"]);
+    expect(reused.result).toMatchObject({ refused: "holder-changed" });
+  });
+
+  it("free-port whose holder let go of the port while the dialog was open quits nothing and starts again", async () => {
+    let lookups = 0;
+    expect((await run(busy, "free-port", { holderOf: async () => (++lookups === 1 ? python : null) })).calls).toEqual(["ask 77", "retry"]);
+  });
+
+  it("free-port runs nothing when the failure it was asked for is gone by the time the dialog closes (a restart from the tray)", async () => {
+    expect(await run(busy, "free-port", { stillShown: () => false })).toEqual({ calls: ["ask 77"], result: null });
+  });
+
+  it("free-port whose program had already ended counts it as gone, not as still holding the port", async () => {
+    const ended = Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+    expect(await run(busy, "free-port", { quit: () => { throw ended; } })).toEqual({ calls: ["ask 77", "retry"], result: null });
   });
 
   it("free-port whose program does not let go says so and starts nothing", async () => {
@@ -324,6 +374,17 @@ describe("runStartAction: what each action does", () => {
 });
 
 describe("reportUrl", () => {
+  const body = (detail: string, platform: string, home: string) => new URL(reportUrl(classifyStart("server", REAL.odd), detail, { version: "0.5.17", platform, home })).searchParams.get("body") ?? "";
+
+  it("writes the home folder as ~ only where the whole folder is named, not a longer name it begins", () => {
+    expect(body("open '/home/jan/x' and /home/janet/y; cwd /home/jan", "linux", "/home/jan")).toContain("open '~/x' and /home/janet/y; cwd ~");
+  });
+
+  it("on Windows matches the home folder in any case and with either slash", () => {
+    const shown = body("C:\\Users\\jane\\a, c:\\users\\JANE\\b, C:/Users/jane/c and C:\\Users\\janet\\d", "win32", "C:\\Users\\jane");
+    expect(shown).toContain("~\\a, ~\\b, ~/c and C:\\Users\\janet\\d");
+  });
+
   it("keeps the address within what a browser opens, cutting the detail from its start", () => {
     const long = `${"x".repeat(20_000)}THE END`;
     const url = reportUrl(classifyStart("server", REAL.odd), long, { version: "0.5.17", platform: "win32", home: "C:\\Users\\jane" });
