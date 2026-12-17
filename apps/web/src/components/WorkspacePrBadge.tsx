@@ -47,21 +47,14 @@ export function prPresentation(item: PullRequestOverviewItem): PrPresentation {
   if (item.checks_state === "pending") {
     return {
       Icon: GitPullRequest,
-      badgeClass: "bg-status-working-tint text-status-working",
-      iconClass: "text-status-working",
-    };
-  }
-  if (item.checks_state === "pass") {
-    return {
-      Icon: GitPullRequest,
-      badgeClass: "bg-status-done-tint text-status-done",
-      iconClass: "text-status-done",
+      badgeClass: "bg-amber-500/12 text-amber-700 dark:text-amber-300",
+      iconClass: "text-amber-600 dark:text-amber-400",
     };
   }
   return {
     Icon: GitPullRequest,
-    badgeClass: "bg-accent-tint text-accent",
-    iconClass: "text-accent",
+    badgeClass: "bg-status-done-tint text-status-done",
+    iconClass: "text-status-done",
   };
 }
 
@@ -105,7 +98,7 @@ export interface WorkspacePrBadgeProps {
   prs: readonly PullRequestOverviewItem[];
   twoLine: boolean;
   menuOpen: boolean;
-  onOpenPanel: (prNumber?: number) => void;
+  onOpenPanel: (pr?: { repo: string; number: number }) => void;
 }
 
 /**
@@ -215,7 +208,7 @@ export function WorkspacePrBadge({ prs, twoLine, menuOpen, onOpenPanel }: Worksp
                   onClick={(event) => {
                     event.stopPropagation();
                     setOpen(false);
-                    onOpenPanel(item.number);
+                    onOpenPanel({ repo: item.repo, number: item.number });
                   }}
                 >
                   <ItemIcon className={cn("mt-0.5 h-3.5 w-3.5 flex-none", p.iconClass)} aria-hidden />

@@ -10,6 +10,7 @@ import type { MachineRelay } from "../services/machines/machine-relay.ts";
 import { badRequest, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { FAP_SOCKET_PATH, handleFapSocket } from "./fap-routes.ts";
+import { auditConnection } from "../services/access/audit-log.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleMachineFileRequest } from "../services/files/machine-files.ts";
@@ -115,6 +116,7 @@ export function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer
       {
         ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
         ...(options.localFiles !== undefined ? { localFiles: options.localFiles } : {}),
+        ...(route.actor === null ? {} : { audit: { log: ctx.services.auditLog, actor: route.actor } }),
       },
     );
   }
@@ -172,13 +174,13 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
     ...machineVisibility(machines, windowCredential),
   } : undefined;
   const managedReceipts = options.bridgeOnly === true && ctx.peer.kind !== "relay" && bearerMatches(request, token);
-  const data = connectionData({
+  const data = auditConnection(connectionData({
     ...permissions.terminalGrant(bridgeAuthorized), bridge: bridgeAuthorized, managedReceipts,
     ...(machineEvents === undefined ? {} : { machineEvents }),
     ...(commandBrowser === undefined ? {} : { commandBrowser }),
     ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}),
     ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }),
-  });
+  }), ctx.services.auditLog, route.actor);
   // an agent's or a script's SDK socket, as it says itself (the relay's devices are people's pages)
   if (ctx.peer.kind !== "relay" && request.headers.get(SDK_CLIENT_HEADER) === "sdk") markSdkConnection(data);
   const upgraded = ctx.upgrade(request, { headers, data });
