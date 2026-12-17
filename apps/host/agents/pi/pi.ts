@@ -63,8 +63,8 @@ export type PiTranscriptOptions = {
   /** A writer must not switch agents while a foreground Pi bridge is still proving its branch. */
   onForegroundPi?: (() => void) | undefined;
   /**
-   * The herdr agent record this lookup went by: its session report (a confirmed lookup requires the extension to name the
-   * same file) and its terminal. A write check reads it again before its last extension read.
+   * The herdr agent records this lookup went by: its session report (a confirmed lookup requires the extension to name the
+   * same file) and its terminal. Told the first read, and for a write check again the one its last round read.
    */
   onAgent?: ((agent: Awaited<ReturnType<typeof agentGet>>) => void) | undefined;
   /** A file-only legacy bridge cannot identify the branch for Chat. */
@@ -741,24 +741,25 @@ export async function piTranscriptPath(
   if (authorized !== null) {
     if (authorized.size === 0n) return null;
     if (options.confirmExtensionSession && bridge && live?.selection) {
-      // herdr's record once more, before the extension's last word: a report or terminal that changed while this lookup
-      // awaited is not the one it started from. The branch proof below stays the last read before a write.
-      const again = await (options.agentAfter ?? (() => agentGet(paneId)))().catch(() => null);
+      // One last round before a write: herdr's record (report and terminal), the pane's one Pi in front, and the extension's
+      // branch proof are read at once; then the file is authorized again without yielding. A change from before this round
+      // is seen. One during it is not: herdr cannot compare and write in one call, and this round is the window left.
+      const [again, front, last] = await Promise.all([
+        (options.agentAfter ?? (() => agentGet(paneId)))().catch(() => null),
+        bridge.still().catch(() => false),
+        bridgeState(bridge.socket, undefined, platform),
+      ]);
       const before = agentSessionKey(session ?? null), after = agentSessionKey(again?.agent_session ?? null);
-      // A report that appeared meanwhile passes when it is herdr's own, of the extension's file. The caller keeps the first
-      // read (onAgent): a report a message was pinned with is not proven by one that came back only at this reread.
+      // A report that appeared meanwhile passes when it is herdr's own, of the extension's file.
       const appeared = before === null && after !== null && again?.agent_session?.agent === "pi" && again.agent_session.source === "herdr:pi"
         && again.agent_session.kind === "path" && again.agent_session.value === live.path;
-      if (!again || labelledAgent(again.agent) !== "pi" || again.terminal_id !== agent.terminal_id || (after !== before && !appeared)) return null;
-      // the extension below answers for its own pi: that pi must still be the pane's one in front after the reread
-      if (!await bridge.still()) return null;
-      // Authorizing the file also yields. End a write check on the extension, not a filesystem result.
-      const last = await bridgeState(bridge.socket, undefined, platform);
+      if (!again || labelledAgent(again.agent) !== "pi" || again.terminal_id !== agent.terminal_id || (after !== before && !appeared) || !front) return null;
       if (last?.pid !== bridge.pid || last.sessionFile !== live.path || last.selection?.generation !== live.selection.generation
         || typeof last.selection.leaf !== "string" || !last.selection.leaf.trim() || last.selection.leaf.length > 256) return null;
-      // The file once more, without yielding: one put in its place while the reads above awaited is not the one authorized.
-      const still = authorizedTranscript(reported, matches[0]!);
-      if (still?.path !== authorized.path || still.identity !== authorized.identity || still.size === 0n) return null;
+      const file = authorizedTranscript(reported, matches[0]!);
+      if (file?.path !== authorized.path || file.identity !== authorized.identity || file.size === 0n) return null;
+      // the round's record too: the caller holds both reads, the first and this one, to the pin it keeps
+      options.onAgent?.(again);
       return { path: authorized.path, agentDir, identity: authorized.identity, selection: last.selection };
     }
     return { path: authorized.path, agentDir, identity: authorized.identity, ...(live?.selection ? { selection: live.selection } : {}) };

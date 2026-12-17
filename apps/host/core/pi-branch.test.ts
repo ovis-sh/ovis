@@ -877,6 +877,37 @@ unix.each(routes2.flatMap(route => (["paste", "Enter"] as const).flatMap(step =>
   },
 );
 
+// A report herdr gives only at the submission lookup's last read is evidence the message keeps: losing it later holds.
+unix.each(routes2.flatMap(route => ([false, true] as const).map(linked => [route, linked] as const)))(
+  "Pi %s keeps a report first seen at the submission's last read (store through a symlink: %p)", async (route, linked) => {
+    const f = await fixture(false, linked);
+    const report = f.pane.agent_session!;
+    f.pane.agent_session = null;
+    f.lastRead = () => ({ ...f.pane, agent_session: f.lookups() === 1 ? report : null });
+    const { writes } = await deliver(f, route, undefined, f.snapshot, false);
+    expect(writes).toEqual([]);
+  },
+);
+
+// The last round reads herdr's record together with the Pi in front: a report lost or changed during that foreground read
+// is not missed by a record read that finished before it.
+unix.each(routes2.flatMap(route => (["paste", "Enter"] as const).flatMap(step => (["lost", "changed"] as const)
+  .flatMap(change => [1, 2, 3, 4, 5, 6].map(k => [route, step, change, k] as const)))))(
+  "Pi %s %s writes nothing after its report is %s at foreground read %d after attach", async (route, step, change, k) => {
+    const f = await fixture();
+    let armed = false, reads = 0, written = 0, atChange: number | null = null;
+    f.wrote = () => { written++; };
+    f.after = async () => {
+      if (!armed || ++reads !== k) return;
+      atChange = written;
+      f.pane.agent_session = change === "lost" ? null : { ...f.pane.agent_session!, value: `${f.path}.other` };
+    };
+    const { writes } = await deliver(f, route, at => { if (at === step) armed = true; });
+    if (atChange === null) expect(writes).toEqual(["paste:A", "Enter:A"]);
+    else expect(writes.length).toBe(atChange);
+  },
+);
+
 // herdr's report of the extension's own file may appear during a lookup; one naming another file holds.
 unix.each(routes2.flatMap(route => (["same file", "another file"] as const).map(named => [route, named] as const)))(
   "Pi %s takes herdr's report appearing during the last lookup only for the same file (%s)", async (route, named) => {

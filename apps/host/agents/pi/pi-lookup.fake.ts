@@ -13,14 +13,15 @@ type Agent = NonNullable<PiTranscriptOptions["agent"]>;
  * `onAgent` as the real lookup tells it, and for a confirmed lookup name the found file as Pi wrote it; a lookup that needs
  * the branch (requireBranch, confirmExtensionSession) needs the extension's selection, which an unwritten session never has.
  * Pi must still be the one Pi in front (`processesAfter`, the same PID as in `options.processes` when that names one), and
- * a branch the extension could not have named fails it. A written session's file must exist. A confirmed lookup reads
- * herdr's record again (`agentAfter`, else `agent`): another terminal, a lost report or another report fails it, and a
- * report that appears there passes only when it names the found file. The file it returns is the one it authorized,
- * symlinks resolved.
+ * a branch the extension could not have named fails it. A written session's file must exist and hold something. A
+ * confirmed lookup ends on one round, as the real one does: herdr's record again (`agentAfter`, else `agent`) and the Pi in
+ * front, read at once, then the file again. Another terminal, a lost or other report, another Pi in front, or a file
+ * replaced, deleted or emptied fails it; a report that appears passes only as herdr's own Pi report of the found file, and
+ * the round's record is told to `onAgent` too. The file it returns is the one it authorized, symlinks resolved, with its
+ * identity.
  *
- * Not modeled (the real lookup in apps/host/core/pi-branch.test.ts covers these): the order of its reads (a change between
- * them), a file replaced or emptied in place (callers give a fixed `identity`), and the session store and agent directory
- * each Pi process names.
+ * Not modeled (the real lookup in apps/host/core/pi-branch.test.ts covers these): the extension's own reads within the
+ * lookup, and the session store and agent directory each Pi process names.
  */
 export async function heldToPiLookup(options: PiTranscriptOptions | undefined, agent: () => Promise<Agent | null>, found: Found | null): Promise<Found | null> {
   const record = options?.agent !== undefined ? options.agent : await agent();
@@ -31,22 +32,37 @@ export async function heldToPiLookup(options: PiTranscriptOptions | undefined, a
   if ((options?.requireBranch || options?.confirmExtensionSession) && !("path" in found && found.selection)) return null;
   const selection = "path" in found ? found.selection : undefined;
   if (selection && (!selection.leaf.trim() || selection.leaf.length > 256 || !/^\S{1,128}$/.test(selection.generation))) return null;
-  if (options?.processesAfter) {
+  const firstPis = options?.processes?.filter((entry) => isPiProcess(entry.argv ?? []));
+  const onePi = async (): Promise<boolean> => {
+    if (!options?.processesAfter) return true;
     const pis = (await options.processesAfter())?.filter((entry) => isPiProcess(entry.argv ?? [])) ?? [];
-    const first = options.processes?.filter((entry) => isPiProcess(entry.argv ?? []));
-    if (pis.length !== 1 || (first?.length === 1 && pis[0]!.pid !== first[0]!.pid)) return null;
-  }
+    return pis.length === 1 && (firstPis?.length !== 1 || pis[0]!.pid === firstPis[0]!.pid);
+  };
+  if (!await onePi()) return null;
   const path = "unwritten" in found ? found.unwritten.path : found.path;
   if (options?.confirmExtensionSession && session && session.value !== path) return null;
   if (!("path" in found)) return found;
-  if (!existsSync(path)) return null;
+  const authorized = fileOf(path);
+  if (authorized === null) return null;
   if (options?.confirmExtensionSession) {
-    const again = await (options.agentAfter ?? agent)();
+    const [again, front] = await Promise.all([(options.agentAfter ?? agent)(), onePi()]);
     const before = agentSessionKey(session ?? null), after = agentSessionKey(again?.agent_session ?? null);
-    const appeared = before === null && again?.agent_session?.source === "herdr:pi" && again.agent_session.kind === "path" && again.agent_session.value === path;
-    if (!again || labelledAgent(again.agent) !== "pi" || again.terminal_id !== record.terminal_id || (after !== before && !appeared)) return null;
+    const appeared = before === null && again?.agent_session?.agent === "pi" && again.agent_session.source === "herdr:pi"
+      && again.agent_session.kind === "path" && again.agent_session.value === path;
+    if (!again || !front || labelledAgent(again.agent) !== "pi" || again.terminal_id !== record.terminal_id || (after !== before && !appeared)) return null;
+    if (fileOf(path)?.identity !== authorized.identity) return null;
+    options.onAgent?.(again);
   }
-  return { ...found, path: realpathSync(path) };
+  return { ...found, path: authorized.path, identity: authorized.identity };
+}
+
+/** The file a path names, symlinks resolved, with its identity; null for none, or one with nothing in it. */
+function fileOf(path: string): { path: string; identity: string } | null {
+  try {
+    const real = realpathSync(path);
+    const stat = statSync(real, { bigint: true });
+    return stat.isFile() && stat.size > 0n ? { path: real, identity: `${stat.dev}:${stat.ino}` } : null;
+  } catch { return null; }
 }
 
 /** herdr's agent record for a Pi pane whose terminal shares its ID, with no session report unless `extra` gives one. */

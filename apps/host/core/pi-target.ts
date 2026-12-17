@@ -7,26 +7,29 @@ import { samePendingIdentity, type PendingIdentity } from "../panes/pending-inpu
 
 type Target = NonNullable<PendingIdentity["piSession"]>;
 /**
- * What one confirmed lookup saw: the Pi target, and herdr's agent record it went by: its terminal and its report's key
- * (`report`), as herdr gives it. The target's path is the file the lookup authorized, symlinks resolved; the report names
- * the path as Pi wrote it, and the lookup has proven the two the same file.
+ * What one confirmed lookup saw: the Pi target, and herdr's agent records it went by: the terminal, and the report's key at
+ * its first read (`report`) and at its last round (`reportAfter`, the same read for a lookup with no round), as herdr gives
+ * them. The target's path is the file the lookup authorized, symlinks resolved; a report names the path as Pi wrote it, and
+ * the lookup has proven the two the same file.
  */
-type Seen = Target & { readonly terminalId: string; readonly report: string | null };
+type Seen = Target & { readonly terminalId: string; readonly report: string | null; readonly reportAfter: string | null };
 
 const piChanged = () => new HerdrError("pending_target_changed", "Pi changed conversations. Review the message before sending it again.");
 
-/** A snapshot report that is not the report the lookup saw names another session: compared as herdr gave both. */
-const reportDisagrees = (pinned: PendingIdentity, report: string | null): boolean =>
-  pinned.session != null && report !== null && report !== pinned.session;
+/** A snapshot report that is not a report the lookup saw names another session: compared as herdr gave both. */
+const reportDisagrees = (pinned: PendingIdentity, seen: Pick<Seen, "report" | "reportAfter">): boolean =>
+  pinned.session != null && [seen.report, seen.reportAfter].some((report) => report !== null && report !== pinned.session);
 
 /** One confirmed lookup ending on the extension's branch proof (piTranscriptPath), and what it saw. */
 async function look(paneId: string, options: PiTranscriptOptions = {}) {
-  let agent: AgentInfo | undefined;
+  let first: AgentInfo | undefined, last: AgentInfo | undefined;
   const found = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true, ...options,
-    onAgent: (seen) => { agent = seen; } }).catch(() => null);
-  if (!found || !agent) return { found: null, seen: undefined };
-  const report = agentSessionKey(agent.agent_session ?? null);
-  const herd = { terminalId: agent.terminal_id, report, ...(report === null ? {} : { herdrNamed: true as const }) };
+    onAgent: (seen) => { first ??= seen; last = seen; } }).catch(() => null);
+  if (!found || !first || !last) return { found: null, seen: undefined };
+  const report = agentSessionKey(first.agent_session ?? null), reportAfter = agentSessionKey(last.agent_session ?? null);
+  // a report either read saw is evidence the pin keeps (pinPiTarget)
+  const herd = { terminalId: first.terminal_id, report, reportAfter,
+    ...(report === null && reportAfter === null ? {} : { herdrNamed: true as const }) };
   const seen: Seen = "unwritten" in found ? { path: found.unwritten.path, fileIdentity: null, ...herd }
     : { path: found.path, fileIdentity: found.identity, selection: found.selection?.generation, ...herd };
   return { found, seen };
@@ -40,16 +43,16 @@ export async function piTarget(paneId: string, onForegroundPi?: () => void, agen
 /**
  * The extension's live session and branch are the primary proof. herdr-core never reports a Pi session, so there the
  * extension alone counts. A herdr report pinned by either capture (the pane snapshot's `session`, or a lookup's own
- * agent.get, `herdrNamed`) is evidence too: it must name the pinned file, and the lookup now must have seen it at its start
- * and again before its last extension read, in the pinned terminal. Losing it (an exit or replacement herdr saw first) is
- * no proof that nothing changed. A report that appears later is taken only when it names the extension's file.
+ * agent.get, `herdrNamed`) is evidence too: it must name the pinned file, and the lookup now must have seen it at its first
+ * read and in its last round, in the pinned terminal. Losing it (an exit or replacement herdr saw first) is no proof that
+ * nothing changed. A report that appears later is taken only when it names the extension's file.
  */
 export function checkPiTarget(pinned: PendingIdentity, now: Seen | undefined): void {
   const pin = pinned.piSession;
   const reported = pinned.session != null || pin?.herdrNamed === true;
-  if (!pin || !now || reportDisagrees(pinned, now.report) || now.path !== pin.path || now.selection !== pin.selection
+  if (!pin || !now || reportDisagrees(pinned, now) || now.path !== pin.path || now.selection !== pin.selection
     || (pin.fileIdentity !== null && now.fileIdentity !== pin.fileIdentity)
-    || now.terminalId !== pinned.terminalId || (reported && now.report === null)) {
+    || now.terminalId !== pinned.terminalId || (reported && (now.report === null || now.reportAfter === null))) {
     throw piChanged();
   }
 }
@@ -61,9 +64,9 @@ export function pinPiTarget(identity: PendingIdentity, seen: Seen): void {
     if (seen.herdrNamed && !identity.piSession.herdrNamed) identity.piSession = { ...identity.piSession, herdrNamed: true };
     return;
   }
-  const { terminalId, report, ...target } = seen;
+  const { terminalId, report, reportAfter, ...target } = seen;
   identity.piSession = target;
-  if (terminalId !== identity.terminalId || reportDisagrees(identity, report)) throw piChanged();
+  if (terminalId !== identity.terminalId || reportDisagrees(identity, { report, reportAfter })) throw piChanged();
 }
 
 /**

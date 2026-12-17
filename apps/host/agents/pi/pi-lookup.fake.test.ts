@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heldToPiLookup, piRecord } from "./pi-lookup.fake.ts";
@@ -18,14 +18,20 @@ function lookup(change: string) {
   const path = join(linked, "session.jsonl");
   writeFileSync(path, "{}\n");
   const report = { agent: "pi", source: "herdr:pi", kind: "path", value: change === "report names another file" ? `${path}.other` : path };
-  const record = piRecord("p", { agent_session: change === "a matching report appears" ? null : report });
+  const appears = change === "a matching report appears" || change === "another agent's report appears";
+  const record = piRecord("p", { agent_session: appears ? null : report });
   if (change === "the file is gone") unlinkSync(path);
   const options: PiTranscriptOptions = {
     confirmExtensionSession: true, requireBranch: true, agent: record, processes: [{ pid: 1, argv: ["pi"] }],
-    agentAfter: async () => change === "no record after" ? null
-      : change === "terminal after" ? { ...record, terminal_id: "q" }
-      : change === "report after" ? { ...record, agent_session: { ...report, value: `${path}.other` } }
-      : change === "a matching report appears" ? { ...record, agent_session: report } : record,
+    agentAfter: async () => {
+      if (change === "the file is replaced meanwhile") { copyFileSync(path, `${path}.copy`); renameSync(`${path}.copy`, path); }
+      if (change === "the file is deleted meanwhile") unlinkSync(path);
+      return change === "no record after" ? null
+        : change === "terminal after" ? { ...record, terminal_id: "q" }
+        : change === "report after" ? { ...record, agent_session: { ...report, value: `${path}.other` } }
+        : change === "another agent's report appears" ? { ...record, agent_session: { ...report, agent: "claude" } }
+        : change === "a matching report appears" ? { ...record, agent_session: report } : record;
+    },
     processesAfter: async () => change === "Pi left the front" ? [{ pid: 2, argv: ["bash"] }]
       : change === "another Pi in front" ? [{ pid: 2, argv: ["pi"] }]
       : change === "two Pis in front" ? [{ pid: 1, argv: ["pi"] }, { pid: 2, argv: ["pi"] }] : [{ pid: 1, argv: ["pi"] }],
@@ -35,7 +41,7 @@ function lookup(change: string) {
 }
 
 it.each(["no record after", "terminal after", "report after", "Pi left the front", "another Pi in front", "two Pis in front", "empty leaf",
-  "report names another file", "the file is gone"])(
+  "report names another file", "the file is gone", "the file is replaced meanwhile", "the file is deleted meanwhile", "another agent's report appears"])(
   "the Pi lookup fake refuses a confirmed lookup when %s", async change => {
     expect(await lookup(change).found).toBeNull();
   },
