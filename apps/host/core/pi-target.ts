@@ -42,7 +42,7 @@ export async function piTarget(paneId: string, onForegroundPi?: () => void, agen
  * and again before its last extension read, in the pinned terminal. Losing it (an exit or replacement herdr saw first) is
  * no proof that nothing changed. A report that appears later is taken only when it names the extension's file.
  */
-export function checkPiPin(pinned: PendingIdentity, now: Seen | undefined): void {
+export function checkPiTarget(pinned: PendingIdentity, now: Seen | undefined): void {
   const pin = pinned.piSession;
   const reported = pinned.session != null || pin?.herdrNamed === true;
   if (!pin || !now || reportDisagrees(pinned) || now.path !== pin.path || now.selection !== pin.selection
@@ -55,7 +55,7 @@ export function checkPiPin(pinned: PendingIdentity, now: Seen | undefined): void
 /** Pin what a lookup saw, or check it against the pin already held and keep the stronger evidence of the two. */
 export function pinPiTarget(identity: PendingIdentity, seen: Seen): void {
   if (identity.piSession) {
-    checkPiPin(identity, seen);
+    checkPiTarget(identity, seen);
     if (seen.herdrNamed && !identity.piSession.herdrNamed) identity.piSession = { ...identity.piSession, herdrNamed: true };
     return;
   }
@@ -80,7 +80,7 @@ export function adoptHeldPiPin(current: PendingIdentity, held: PendingIdentity):
  */
 async function receiptLookup(paneId: string, identity: PendingIdentity) {
   const { found, seen } = await look(paneId);
-  try { checkPiPin(identity, seen); } catch {
+  try { checkPiTarget(identity, seen); } catch {
     identity.piConflict = true;
     return null;
   }

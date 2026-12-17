@@ -20,7 +20,7 @@ import type { PendingIdentity } from "../panes/pending-input.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { ovisWriter, type OvisSource, type Writer, type WriteTargetGuard } from "../terminal/input-ledger.ts";
-import { checkPiPin, piTarget, submittedPi } from "./pi-target.ts";
+import { checkPiTarget, piTarget, submittedPi } from "./pi-target.ts";
 
 export const TARGET_CHANGED_FAULT = {
   code: "pending_target_changed",
@@ -314,7 +314,7 @@ export function createTargetWriter(
         return fail(new HerdrError("input_not_ready", "Pi's session could not be confirmed; review the saved message before sending it"));
       }
       try {
-        checkPiPin(identity, await piTarget(paneId));
+        checkPiTarget(identity, await piTarget(paneId));
       } catch (error) {
         return fail(error);
       }

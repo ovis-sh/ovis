@@ -42,7 +42,7 @@ import { agentProcessInFront } from "../panes/agent-process.ts";
 import { agentProcesses } from "../panes/transcript-paths.ts";
 import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
 import { matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
-import { checkPiPin, pinPiTarget, piReceiptAnchor, piTarget, submittedPi } from "./pi-target.ts";
+import { checkPiTarget, pinPiTarget, piReceiptAnchor, piTarget, submittedPi } from "./pi-target.ts";
 import { isPiProcess, piTranscriptPath, processArgv } from "../agents/pi/pi.ts";
 import { PendingRequestBook } from "../panes/pending-requests.ts";
 import { captureCodexDelivery, CodexDeliveries, type CodexDeliveryAnchor } from "../agents/codex/codex-delivery.ts";
@@ -801,7 +801,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const pi = pinned?.piSession;
     if (pinned?.agent === "pi" && !pi) throw new HerdrError(PI_SESSION_UNKNOWN.code, PI_SESSION_UNKNOWN.message);
     if (pinned !== null && pi !== undefined) {
-      checkPiPin(pinned, await piTarget(paneId));
+      checkPiTarget(pinned, await piTarget(paneId));
       await stillInFront(paneId, pinned.processPid, pinned, false, pane);
     }
     const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
@@ -820,7 +820,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     }
     await sameStart(pinned);
     // /tree can leave and return to the same leaf during either read without changing the PID.
-    if (pinned && pi) checkPiPin(pinned, await piTarget(paneId));
+    if (pinned && pi) checkPiTarget(pinned, await piTarget(paneId));
     return screen;
   }
   async function pendingContext(owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted = false, agentOnly = false, acceptWaitingCard = false, submittedOmoDisplayed?: string | null): Promise<PendingContextRead> {
