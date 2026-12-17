@@ -5,6 +5,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { displayWidth, secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
+import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneProcessInfo, paneRead, paneScrollInfo, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
 import { claudeGeneration, claudeWriteTarget, localClaude, selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
 import { ovisWriter, type Writer, admitted, inputController } from "../terminal/input-ledger.ts";
@@ -56,6 +57,7 @@ export class InputDraftError extends HerdrError {
   readonly draft: string | null;
   constructor(draft: string | null, readonly identity?: PendingIdentity, readonly box: string | null = null, message = CLAUDE_INPUT_DRAFT_MESSAGE) {
     super("input_draft", message);
+    withCheck(this, "input-draft");
     this.draft = draft;
   }
 }
@@ -122,13 +124,13 @@ export async function untilOmpReported(paneId: string, pane: HerdrPane, inTime: 
     inTime();
     pane = await paneGet(paneId);
     // an omp that quit while it started leaves its shell: the message was for omp, so it is not typed there
-    if (resolveAgent(pane).agent !== "omp") throw new HerdrError("pending_target_changed", "The omp this message waited for stopped while it started; nothing was sent");
+    if (resolveAgent(pane).agent !== "omp") throw withCheck(new HerdrError("pending_target_changed", "The omp this message waited for stopped while it started; nothing was sent"), "omp-stopped-while-starting");
     if (pane.agent_session?.source === "herdr:omp") { reported = true; break; }
   }
   // reported or out of time, a pane restarted into another omp meanwhile is not the one the message waited for
   // (a lookup that finds no omp proves nothing: the look above already found the pane's agent still omp)
   const now = (await ompProcess(paneId).catch(() => null))?.pid ?? null;
-  if (now !== null && now !== starting.pid) throw new HerdrError("pending_target_changed", "The omp this message waited for was replaced while it started; nothing was sent");
+  if (now !== null && now !== starting.pid) throw withCheck(new HerdrError("pending_target_changed", "The omp this message waited for was replaced while it started; nothing was sent"), "omp-replaced-while-starting");
   if (!reported) console.warn(`[omp] ${paneId}: herdr's omp integration reported no session within ${startupMs / 1000} s of omp starting; sending anyway`);
   return pane;
 }
@@ -223,8 +225,13 @@ export function submitFraming(text: string, payload: string, typed: boolean): { 
   return { text: message, payload };
 }
 
-export const pendingFault = (error: unknown, view: HerdrFailureView | undefined) => error instanceof PendingInputError
-  ? { code: error.code, message: error.message } : faultOf(error, "submit_failed", view);
+export const pendingFault = (error: unknown, view: HerdrFailureView | undefined): { code: string; message: string; check?: string } => {
+  const fault: { code: string; message: string; check?: string } = error instanceof PendingInputError
+    ? { code: error.code, message: error.message } : faultOf(error, "submit_failed", view);
+  const check = error instanceof HerdrError ? error.check : undefined;
+  if (check !== undefined) fault.check = check;
+  return fault;
+};
 
 export async function freeHermesInput(paneId: string, identity?: PendingIdentity): Promise<string> {
   const before = (await paneRead({ paneId, source: "detection", format: "text" })).text;
@@ -595,7 +602,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
     ({ text, payload } = submitFraming(text, payload, fromTerminal));
     const requireTarget = (pane: HerdrPane | undefined) => {
       if (expectedTarget !== undefined && (!pane || sessionBinding(pane, currentLifetime?.()) !== expectedTarget || !selectionCurrent(pane))) {
-        throw new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending.");
+        throw withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "expected-target-mismatch");
       }
     };
     const unsupported = () => new HerdrError("session_target_unsupported", "This operation cannot address the selected conversation. Nothing was sent.");
@@ -625,17 +632,17 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
     // to watching, while the connection opens. Its refusal sends nothing, and nothing is typed instead.
     let refused: unknown;
     let codexTarget: PendingIdentity | undefined;
-    const changedTarget = () => new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending.");
+    const changedTarget = (check: string) => withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), check);
     const currentCodex = (): boolean => {
       if (!codexTarget) return true;
       const token = codexTarget.codexSelection;
       if (typeof token === "string" && servedSelection(paneId)?.selection === token) return true;
-      refused = changedTarget();
+      refused = changedTarget("codex-selection-changed");
       return false;
     };
     const confirmTarget = async (): Promise<boolean> => {
       if (!codexTarget || await confirmCodexMessage(paneId, codexTarget)) return currentCodex();
-      refused = changedTarget();
+      refused = changedTarget("codex-confirm-failed");
       return false;
     };
     const mayType = (check = authorize): boolean => {
@@ -705,20 +712,20 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           ?? (submission.agyBound ? (identity?.agent === "agy" ? null : undefined)
             : identity?.agent === "agy" ? await agySelection(paneId) : undefined);
         if (agyTarget === null || (agyTarget !== undefined && identity?.agent !== "agy")) {
-          throw new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending.");
+          throw withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed");
         }
         if (submission.nonPiOnly && await paneIs(pane, "pi")) {
-          throw new HerdrError("pending_target_changed", "The pane now runs Pi. Check its conversation before sending.");
+          throw withCheck(new HerdrError("pending_target_changed", "The pane now runs Pi. Check its conversation before sending."), "pane-now-pi");
         }
         const sameClaude = (current: PendingIdentity | null): boolean => current?.agent === "claude"
           && confirmation !== undefined && confirmation.draft === clearDraft
           && current.terminalId === confirmation.identity.terminalId && current.session === confirmation.identity.session;
         if (clearDraft !== undefined && !sameClaude(identity)) {
-          throw new HerdrError("pending_target_changed", "The named draft's Claude terminal or session changed; nothing was cleared or sent");
+          throw withCheck(new HerdrError("pending_target_changed", "The named draft's Claude terminal or session changed; nothing was cleared or sent"), "claude-draft-session-changed");
         }
         if (sendAnyway && !(identity?.agent === "claude" && confirmation !== undefined && confirmation.draft === null
           && identity.terminalId === confirmation.identity.terminalId && identity.session === confirmation.identity.session)) {
-          throw new HerdrError("pending_target_changed", "The refused message's Claude terminal or session changed, or nothing was refused; nothing was sent");
+          throw withCheck(new HerdrError("pending_target_changed", "The refused message's Claude terminal or session changed, or nothing was refused; nothing was sent"), "claude-refused-session-changed");
         }
         let sendAnywayBox: string | null | undefined;
         if (sendAnyway) {
@@ -733,7 +740,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           const now = pendingIdentity(await paneGet(paneId));
           inTime();
           if (now.agent !== "claude" || now.terminalId !== confirmation!.identity.terminalId || now.session !== confirmation!.identity.session) {
-            throw new HerdrError("pending_target_changed", "The refused message's Claude terminal or session changed; nothing was sent");
+            throw withCheck(new HerdrError("pending_target_changed", "The refused message's Claude terminal or session changed; nothing was sent"), "claude-send-anyway-session-changed");
           }
         }
         const labelledClaude = pane && resolveAgent(pane).agent === "claude" ? await paneProcessRoots(pane.pane_id, "claude") : null;
@@ -741,7 +748,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         const claude = claudeRoots !== null;
         const target = claude && localClaude(identity?.agent) ? claudeWriteTarget(paneId, submittedClaude) : undefined;
         if (submittedClaude !== identity?.claudeSelection || (submittedClaude && !target)) {
-          throw new HerdrError("pending_target_changed", "Claude's conversation changed. Continue in the terminal.");
+          throw withCheck(new HerdrError("pending_target_changed", "Claude's conversation changed. Continue in the terminal."), "claude-selection-changed");
         }
         seen = claudeRoots?.processes;
         // the process lookup waited on herdr: the device may have lost its access meanwhile
@@ -762,7 +769,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           const clearScreenReady = async (): Promise<void> => {
             const current = await paneGet(paneId);
             if (clearDraft !== undefined && !sameClaude(pendingIdentity(current))) {
-              throw new HerdrError("pending_target_changed", "The named draft's Claude terminal or session changed; nothing was cleared or sent");
+              throw withCheck(new HerdrError("pending_target_changed", "The named draft's Claude terminal or session changed; nothing was cleared or sent"), "claude-draft-session-changed-clear");
             }
             reads = await claudeBoxReads(paneId);
             if (secretPrompt(reads[0], attachments.get(paneId)?.cols) !== null
@@ -823,7 +830,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           beforeScreen = reads[0];
         }
         if (target?.current() === false) {
-          throw new HerdrError("pending_target_changed", "Claude's conversation could not be verified. Continue in the terminal.");
+          throw withCheck(new HerdrError("pending_target_changed", "Claude's conversation could not be verified. Continue in the terminal."), "claude-selection-unverified");
         }
         const hermesRoots = await paneRootsAs(pane, "hermes");
         const hermes = hermesRoots !== null;
@@ -895,7 +902,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           const targetConfirm = activeWriter.kind === "ovis" ? activeWriter.targetGuard?.confirm : undefined;
           const confirmData = targetConfirm ? async () => {
             if (await targetConfirm()) return true;
-            refused ??= writerRefusal() ?? changedTarget();
+            refused ??= writerRefusal() ?? changedTarget("target-guard-refused");
             return false;
           } : undefined;
           const viaData = await sendCommandAsData(pane, route, mayWrite, options.openCodeStateDir, confirmData).catch((error: unknown) => {
@@ -939,7 +946,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
             inTime();
             const now = pendingIdentity(current);
             if (now.agent !== expected.agent || now.terminalId !== expected.terminalId || now.session !== expected.session) {
-              throw new HerdrError("pending_target_changed", "The pane's terminal or agent session changed; nothing more was typed");
+              throw withCheck(new HerdrError("pending_target_changed", "The pane's terminal or agent session changed; nothing more was typed"), "typing-target-changed");
             }
             if (current.agent_status === "blocked") throw new HerdrError("agent_blocked", "The agent is waiting for an answer in the terminal");
             await noMaskedPrompt();
@@ -1046,7 +1053,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           const pasteTarget = withFinalConfirm(activeWriter, () => confirm(over ? { box: over } : undefined));
           const delivery = inputController.sendText(pasteTarget.writer, paneId, paste, { confirm: pasteTarget.confirm, guard: () => allowed(inTime) }).catch((error: unknown) => {
             if (error instanceof HerdrError && error.code === "cancelled" && refused === undefined) {
-              refused = writerRefusal() ?? new HerdrError("pending_target_changed", "Check Claude's conversation in the terminal.");
+              refused = writerRefusal() ?? withCheck(new HerdrError("pending_target_changed", "Check Claude's conversation in the terminal."), "claude-paste-cancelled");
             }
             firstWriteFailure(error);
           });
@@ -1068,13 +1075,13 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
             throw unsupported();
           }
           if (agyTarget !== undefined && agyTarget !== await agySelection(paneId)) {
-            throw new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending.");
+            throw withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed-prompt");
           }
           inTime();
           const sentAt = Date.now();
           const confirm = codexTarget ? confirmTarget : agyTarget === undefined ? undefined : async () => {
             if (agyTarget === await agySelection(paneId).catch(() => null)) return true;
-            refused = new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending.");
+            refused = withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed-confirm");
             return false;
           };
           const delivery = inputController.promptAgent(activeWriter, paneId, closeMention(sent), mayStart, confirm).catch(firstWriteFailure);
@@ -1114,7 +1121,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       }
       inTime();
       if (!fromTerminal && submission.nonPiOnly && await paneIs(await paneGet(paneId), "pi")) {
-        throw new HerdrError("pending_target_changed", "The pane now runs Pi. Check its conversation before sending.");
+        throw withCheck(new HerdrError("pending_target_changed", "The pane now runs Pi. Check its conversation before sending."), "pane-now-pi");
       }
       const shaped = await mirrorInput(closeMention(payload), async () => await terminalAttach() ? null : await paneAgentOf(paneId));
       const beforePaste = pickerAgent !== undefined && pickerAgent !== "codex" ? await freeAgentPicker(paneId, pickerAgent) : undefined;

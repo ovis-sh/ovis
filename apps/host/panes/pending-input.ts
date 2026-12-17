@@ -89,7 +89,7 @@ export interface PendingRecord<Owner, Lease> {
   inFlight: boolean;
 }
 type Fault = { code: string; message: string };
-interface HeldCopyReply { ok: boolean; code?: string; message?: string }
+interface HeldCopyReply { ok: boolean; code?: string; message?: string; check?: string }
 type Removed = { id: string; outcome: "sent" | "discarded" | "consumed" | "dismissed" };
 /**
  * `joined`: until then a ready status may be the end of the turn a Send now's Enter joined, or of one that ended just

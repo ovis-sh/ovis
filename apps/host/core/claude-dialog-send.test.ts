@@ -296,7 +296,7 @@ it.skipIf(!linux)("keeps Chat in the terminal when the foreground cannot be read
   record("waiting", "dialog open");
   await foregroundChoice("w:p1");
   processInfoFails = true;
-  await expect(submit()("w:p1", "hello from chat", "hello from chat", Date.now())).rejects.toMatchObject({ code: "pending_target_changed" });
+  await expect(submit()("w:p1", "hello from chat", "hello from chat", Date.now())).rejects.toMatchObject({ code: "pending_target_changed", check: "claude-selection-changed" });
   expect(typed()).toEqual([]);
 });
 

@@ -233,6 +233,22 @@ it.each(["current", "last seen", "missing", "changed", "no target"])("only queue
   if (scenario !== "current") expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
 });
 
+it("logs which check refused a Chat send, and never its text", async () => {
+  const d = openCodeDelivery();
+  d.show("ses_B");
+  const info = spyOn(console, "info").mockImplementation(() => {});
+  try {
+    await d.submit(1, "queue", "follow up private words", { queue_agent: "opencode", pending_target: d.target });
+    expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(d.result("submit-result", 1)).not.toHaveProperty("check");
+    const lines = info.mock.calls.map((call) => String(call[0]));
+    const refused = lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line["event"] === "submit.refused");
+    expect(refused).toEqual([{ time: expect.any(String), event: "submit.refused", code: "pending_target_changed", check: expect.stringMatching(/^[a-z][a-z-]+$/), agent: "opencode", delivery: "queue" }]);
+    expect(refused[0]!["check"]).not.toBe("untagged");
+    expect(lines.join("\n")).not.toContain("private words");
+  } finally { info.mockRestore(); }
+});
+
 it("does not wait for the legacy OpenCode target lookup in other agents", async () => {
   const d = delivery({ pid: 41001, name: "gjc" }, "working", undefined, "gjc");
   const lookup = Promise.withResolvers<Awaited<ReturnType<typeof herdr.agentGet>>>();

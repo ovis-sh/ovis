@@ -32,7 +32,7 @@ import { agySteeringPending, interruptCodexSteering } from "../agents/codex/code
 import { connectionData } from "./connections.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery } from "./pending.ts";
-import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, verifyAgyArrival, windowsShellIdle } from "./target-guard.ts";
+import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
 
 afterEach(() => {
   mock.restore();
@@ -1524,5 +1524,24 @@ describe("the Pi write gate and the shared pin's loss", () => {
     const guard = gate(since, lostAt);
     expect(guard.stillCurrent()).toBe(passes);
     if (!passes) expect(guard.refusal?.()).toMatchObject({ code: "pending_target_changed" });
+  });
+});
+
+describe("the check behind a refused arrival", () => {
+  const refused = (run: () => void): unknown => { try { run(); } catch (error) { return error; } return undefined; };
+  const arrival = (over: Partial<SubmittedTarget>): SubmittedTarget => ({ paneId: "p", agyOwned: false, agyVisit: 0, codexServedAtArrival: false, codexSelection: null, omoDisplayedSession: null, ...over }) as SubmittedTarget;
+
+  it("tells Codex, Agy and OmO refusals apart", () => {
+    const checks = [
+      refused(() => verifyCodexArrival(arrival({ codexServedAtArrival: true, codexSelection: "a" }), { agent: "codex", codexSelection: "b" })),
+      refused(() => verifyCodexArrival(arrival({}), { agent: "codex", codexSelection: "b" })),
+      refused(() => verifyOmoArrival(arrival({ omoDisplayedSession: "s1" }), { agent: "omo", omoSession: "s2" })),
+      refused(() => verifyOmoArrival(arrival({ omoDisplayedSession: "s1" }), { agent: "claude", omoSession: undefined })),
+      refused(() => verifyAgyArrival(arrival({ agyOwned: true }), { agent: "claude" })),
+    ].map((error) => (error as { code: string; check?: string }));
+    expect(checks.map((error) => error.code)).toEqual(Array(5).fill("pending_target_changed"));
+    expect(checks.map((error) => error.check)).toEqual([
+      "codex-arrival-selection-changed", "codex-arrival-unexpected-selection", "omo-arrival-session-changed", "omo-arrival-agent-changed", "agy-owned-agent-changed",
+    ]);
   });
 });

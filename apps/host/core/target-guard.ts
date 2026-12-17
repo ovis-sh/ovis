@@ -13,6 +13,7 @@ import { agyOwnsPane, agyVisit, releaseAgyPane } from "../agents/agy/agy-store.t
 import { claudeGeneration, claudeWriteTarget, localClaude } from "../agents/claude/claude-selection.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { servedSelection, servesCommands } from "../approvals/codex.ts";
+import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, type ProcessInfo } from "../herdr/client.ts";
 import { CONSOLE_HOSTS, startShellOf, windowsProgram } from "../herdr-core/core-wire-parts.ts";
 import { agySelection } from "../panes/agy-selection.ts";
@@ -77,15 +78,15 @@ export function verifyAgyArrival(
   if (submitted.agyOwned) {
     if (identity.agent !== "agy") {
       if (confirmedOtherForeground) releaseAgyPane(submitted.paneId, submitted.agyVisit);
-      throw new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message);
+      throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "agy-owned-agent-changed");
     }
     if (currentVisit !== submitted.agyVisit) {
-      throw new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message);
+      throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "agy-owned-visit-changed");
     }
     return;
   }
   if (identity.agent === "agy" && currentVisit !== submitted.agyVisit) {
-    throw new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message);
+    throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "agy-visit-changed");
   }
 }
 
@@ -101,12 +102,12 @@ export function verifyCodexArrival(
   if (submitted.codexServedAtArrival) {
     if (identity.agent !== "codex" || typeof submitted.codexSelection !== "string"
       || identity.codexSelection !== submitted.codexSelection) {
-      throw new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message);
+      throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "codex-arrival-selection-changed");
     }
     return;
   }
   if (identity.agent === "codex" && typeof identity.codexSelection === "string") {
-    throw new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message);
+    throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "codex-arrival-unexpected-selection");
   }
 }
 
@@ -122,10 +123,10 @@ export function verifyOmoArrival(
 ): void {
   if (submitted.omoDisplayedSession === null) return;
   if (identity.agent !== "omo") {
-    throw new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message);
+    throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "omo-arrival-agent-changed");
   }
   if (!allowSameAgentHold && identity.omoSession !== submitted.omoDisplayedSession) {
-    throw new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message);
+    throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "omo-arrival-session-changed");
   }
 }
 
@@ -243,36 +244,36 @@ export function createTargetWriter(
     failure ??= error;
     return false;
   };
-  const targetChanged = () => new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message);
+  const targetChanged = (check: string) => withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), check);
 
   const stillCurrent = (): boolean => {
     // a loss any send of the message recorded on the shared Pi pin after this one arrived (pi-target.ts), read without awaiting
-    if (identity.piConflict || piPinLost(identity)) return fail(targetChanged());
+    if (identity.piConflict || piPinLost(identity)) return fail(targetChanged("pi-pin-lost"));
     const pane = livePane();
     if (identity.agent === "pi" && identity.pendingTarget !== undefined &&
-        (!pane || piBinding(pane, identity.piSession, deps.currentLifetime?.()) !== identity.pendingTarget)) return fail(targetChanged());
+        (!pane || piBinding(pane, identity.piSession, deps.currentLifetime?.()) !== identity.pendingTarget)) return fail(targetChanged("pi-binding-changed"));
     if (identity.codexSelection !== undefined || identity.agent === "codex") {
       const token = identity.codexSelection;
       if (token === undefined || (options.standaloneCodexCommand && token === null)) {
-        if (servedSelection(paneId) !== null || servesCommands(paneId)) return fail(targetChanged());
+        if (servedSelection(paneId) !== null || servesCommands(paneId)) return fail(targetChanged("codex-served-selection-conflict"));
       } else {
-        if (!token) return fail(targetChanged());
+        if (!token) return fail(targetChanged("codex-selection-token-missing"));
         const current = servedSelection(paneId);
         if (current === null || current.selection !== token
           || (pane !== undefined && codexDisagrees(pane, current.threadId))) {
-          return fail(targetChanged());
+          return fail(targetChanged("codex-selection-changed"));
         }
       }
     }
     const claudeTarget = claude();
-    if (claudeTarget && !claudeTarget.current()) return fail(targetChanged());
+    if (claudeTarget && !claudeTarget.current()) return fail(targetChanged("claude-target-not-current"));
     const expectedAgyVisit = options.submittedAgyVisit ?? identity.agyVisit;
     if (expectedAgyVisit !== undefined && agyVisit(paneId) !== expectedAgyVisit) {
-      return fail(targetChanged());
+      return fail(targetChanged("agy-visit-changed-before-write"));
     }
     if (identity.agent === "omo" && !deps.omoRequiresLivePin(identity.agent) && identity.omoSession != null) {
       if (deps.omoSessionOf(paneId)?.sessionId !== identity.omoSession) {
-        return fail(targetChanged());
+        return fail(targetChanged("omo-session-changed"));
       }
     }
     return true;
@@ -283,19 +284,19 @@ export function createTargetWriter(
     const pane = livePane();
     if (identity.codexSelection !== undefined || identity.agent === "codex") {
       if (options.standaloneCodexCommand && identity.codexSelection === null) {
-        if (servedSelection(paneId) !== null || servesCommands(paneId)) return fail(targetChanged());
+        if (servedSelection(paneId) !== null || servesCommands(paneId)) return fail(targetChanged("codex-command-selection-conflict"));
       } else {
         const proven = await confirmCodexMessage(paneId, identity).catch(() => false);
-        if (!proven) return fail(targetChanged());
+        if (!proven) return fail(targetChanged("codex-unproven"));
       }
     }
     if (deps.omoRequiresLivePin(identity.agent)) {
       const proven = await deps.verifyLiveOmoOwner(paneId, identity, pane).catch(() => false);
-      if (!proven) return fail(targetChanged());
+      if (!proven) return fail(targetChanged("omo-owner-unproven"));
     }
     if (identity.agySelection !== undefined) {
       const live = await agySelection(paneId).catch(() => null);
-      if (live !== identity.agySelection) return fail(targetChanged());
+      if (live !== identity.agySelection) return fail(targetChanged("agy-selection-changed"));
     }
     if (identity.requireProgram === true || identity.processPid != null) {
       try {
@@ -309,7 +310,7 @@ export function createTargetWriter(
     }
     if (identity.agent === null
       && !await windowsShellIdle(identity.processPid, undefined, deps.platform, deps.processTable)) {
-      return fail(targetChanged());
+      return fail(targetChanged("shell-not-idle"));
     }
     // Keep Pi branch verification as the final asynchronous check after foreground PID lookup so a
     // same-PID branch switch during `stillInFront` cannot commit paste or Enter into the wrong branch.

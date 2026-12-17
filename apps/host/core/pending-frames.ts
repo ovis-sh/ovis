@@ -7,6 +7,8 @@ import { InputDraftError, pendingFault, pendingText, submitFraming } from "./com
 import { type Client, type SocketLike, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
 import type { HerdrPane, PendingMessage, PendingRemoval } from "../../../packages/protocol/protocol.ts";
+import { withCheck } from "../herdr/channel.ts";
+import { logSubmitRefused } from "../platform/connection-diagnostics.ts";
 import { agentGet, HerdrError, type ProcessInfo } from "../herdr/client.ts";
 import { noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { shownInputBox } from "../agents/claude/claude-input.ts";
@@ -24,7 +26,7 @@ import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { RECEIPT_RESUME_ID } from "../../../packages/protocol/receipt-resume.ts";
 import { taskKey, TaskReceipts } from "./task-receipts.ts";
 import type { HarnessTask } from "../agents/common/command-driver.ts";
-import { AGENT_NOT_READY, type PendingContextRead, TARGET_CHANGED, type createPendingTextDispatch } from "./pending-dispatch.ts";
+import { AGENT_NOT_READY, type PendingContextRead, TARGET_CHANGED, targetChanged, type createPendingTextDispatch } from "./pending-dispatch.ts";
 import { isKnownShellForeground, isStandaloneCodexCommand, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
 import type { MessageWriter, Asked, BrowserLease, FirstMessageOwner, Frame, PI_SESSION_UNKNOWN, PendingItem, PendingLease, PendingOwner, PiTypedReceipt, SubmitReply, createPendingDelivery } from "./pending.ts";
 
@@ -125,7 +127,10 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
       };
       let uncertain = false;
       const afterWriteFailure = (): void => { uncertain = true; };
+      // the code-owned name of the check behind the refusal being answered, for the log line only
+      let refusedCheck: string | undefined;
       const result = (ok: boolean, code?: string, text?: string, accepted?: PendingMessage, draft?: string | null, box?: string | null, typedNow = false, sendingAt?: string) => {
+        if (!ok && code) logSubmitRefused(code, refusedCheck, message.queue_agent !== undefined && isQueueAgent(message.queue_agent) ? message.queue_agent : undefined, message.delivery === "queue" || message.delivery === "hold" ? message.delivery : "now");
         const fault = !ok && code && uncertain ? { code, message: text } : undefined;
         if ((ok || fault) && claim) {
           if (commands.size >= PI_RESUME_LIMIT) {
@@ -225,7 +230,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
       let framed = { text: message.text, payload: message.payload };
       if (!waits) {
         try { framed = submitFraming(message.text, message.payload, message.typed === true); }
-        catch (error) { const fault = pendingFault(error, options.herdrFailure); result(false, fault.code, fault.message); return; }
+        catch (error) { const fault = pendingFault(error, options.herdrFailure); refusedCheck = fault.check; result(false, fault.code, fault.message); return; }
       }
       const arrivedAt = Date.now();
       // A startup wait may end while this submit awaits the lane, the roster or the write gate.
@@ -303,7 +308,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             if (context.identity.agent === "opencode" && atArrival) {
               const shown = await atArrival;
               const binding = shown && sessionBinding(shown, lifetime);
-              if (!binding) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+              if (!binding) throw targetChanged("opencode-binding-missing");
               target = binding;
             }
             const confirmedOther = context.identity.agent !== "agy"
@@ -315,17 +320,17 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               requireCodex(context.identity);
               // Reject if OmO exited to a shell/other agent while queued admission waited; same-agent session switches stay held (#6647).
               verifyOmoArrival(arrival, context.identity, true);
-              if (agent !== undefined && agent !== context.identity.agent) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+              if (agent !== undefined && agent !== context.identity.agent) throw targetChanged("queue-agent-mismatch");
               if (agent === "codex" && message.pending_target === undefined && context.identity.codexSelection !== undefined) {
-                throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+                throw targetChanged("codex-selection-unexpected");
               }
               if (!matchesTarget(context, target, agentOnly)) {
-                throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+                throw targetChanged("pending-target-mismatch");
               }
             };
             requireTarget();
             if (target !== undefined) context.identity.pendingTarget = target;
-            if (submittedClaude !== undefined && context.identity.agent !== "claude") throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+            if (submittedClaude !== undefined && context.identity.agent !== "claude") throw targetChanged("submitted-claude-not-claude");
             if (localClaude(context.identity.agent)) {
               context.identity = { ...context.identity, claudeSelection: submittedClaude,
                 claudeRecovery: canRecover ? context.identity.claudeSelection : undefined };
@@ -401,6 +406,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             confirmations.set(message.pane_id, refusal);
           }
           const typedNow = !previous && answer.ok && answer.pending === undefined;
+          refusedCheck = answer.check;
           result(answer.ok, answer.code, answer.message, accepted, refusal?.draft ?? null, refusal && refusal.box !== null ? shownInputBox(refusal.box) : null,
             typedNow, typedNow ? answer.sending_at : undefined);
           drainPending(message.pane_id);
@@ -471,7 +477,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           if (waitsForOmp()) return queueForOmp();
           if (current && (submittedClaude !== undefined || localClaude(current.identity.agent))
             && (!submittedClaude || current.identity.claudeSelection !== submittedClaude)) {
-            throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+            throw targetChanged("claude-selection-changed");
           }
           if (message.resend_id !== undefined) {
             const stored = pending.resendTarget(message.resend_id);
@@ -481,7 +487,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               || (localClaude(current?.identity.agent) && message.pending_target === undefined)
               || (stored !== undefined && stored !== message.pending_target)
               || !current || !matchesTarget(current, message.pending_target, agentOnly)) {
-              throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+              throw targetChanged("queued-target-mismatch");
             }
             if (originalPi) adoptHeldPiPin(current.identity, originalPi);
           }
@@ -503,19 +509,19 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               // the writer asks again before the paste and before Enter (target-guard.ts).
               if ((message.expected_target !== undefined && piBinding(current.pane, current.identity.piSession, options.currentLifetime?.()) !== message.expected_target)
                 || message.clear_draft !== undefined || message.send_anyway) {
-                throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+                throw targetChanged("expected-target-mismatch");
               }
               if (message.expected_target !== undefined) current.identity.requireProgram = true;
               // Use the queued writer's independently guarded paste, Enter and receipt even for Send now.
               const reply = await dispatchPendingText(client, message.pane_id, framed.text, arrived ?? pendingLease(client, message.pane_id),
                 current.identity, false, arrivedAt, undefined, false, message.id, agentOnly, false, { uncertain: afterWriteFailure, started });
-              if (!reply.ok) throw new HerdrError(reply.code ?? TARGET_CHANGED.code, reply.message ?? TARGET_CHANGED.message);
+              if (!reply.ok) throw withCheck(new HerdrError(reply.code ?? TARGET_CHANGED.code, reply.message ?? TARGET_CHANGED.message), reply.check);
               return;
             }
           }
           const authorize = () => {
             authorizeSocket(client);
-            if (current?.identity.piConflict) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+            if (current?.identity.piConflict) throw targetChanged("pi-conflict");
             if (queuable && typedDuringStart()) throw new HerdrError(TYPED_WHILE_WAITING.code, TYPED_WHILE_WAITING.message);
           };
           authorize();
@@ -596,6 +602,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             prunePi();
             return sent;
           });
+          refusedCheck = answer.check;
           result(answer.ok, answer.code, answer.message, undefined, undefined, undefined, answer.ok && typedNow, typedNow ? sendingAt : undefined);
           return;
         }
@@ -604,6 +611,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           const answer = await recorded;
           const accepted = answer.pending ? pending.get(client, message.pane_id, answer.pending.id)?.message : undefined;
           if (answer.pending && !accepted) replayPendingOutcome(client, message.pane_id, answer.pending.id);
+          refusedCheck = answer.check;
           result(answer.ok, answer.code, answer.message, accepted);
           return;
         }
@@ -618,6 +626,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           confirmations.set(message.pane_id, { draft: error.draft, identity: error.identity, box: error.box });
         }
         const fault = pendingFault(error, options.herdrFailure);
+        refusedCheck = fault.check;
         result(false, fault.code, fault.message, undefined, error instanceof InputDraftError ? error.draft : null,
           error instanceof InputDraftError && error.identity && error.box !== null ? shownInputBox(error.box) : null);
       } finally {
@@ -629,6 +638,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
       const known = (full: SubmitReply): SubmitReply => {
         const reply: SubmitReply = { ...full };
         delete reply.unannounced;
+        delete reply.check;
         return reply.code === LAUNCH_GONE.code && message.launch_ended !== true ? { ...reply, code: TARGET_CHANGED.code } : reply;
       };
       const result = (reply: SubmitReply) => send(client, { type: "pending-result", id: message.id, pane_id: message.pane_id, pending_id: message.pending_id, ...known(reply) });
