@@ -45,11 +45,11 @@ function normalizeConfigBom(text: string): string {
 }
 
 /**
- * The text of a config file at `path`, or null when it is no regular file of a config's size or cannot
- * be read whole. The opened file is checked too: a FIFO swapped in after a stat must not block the
- * server. A file that grew while being read is not taken (a later read takes it whole).
+ * herdr's config.toml at `path`, parsed, or null when it is no regular file of a config's size, cannot
+ * be read whole, or is no TOML. The opened file is checked too: a FIFO swapped in after a stat must not
+ * block the server. A file that grew while being read is not taken (a later read takes it whole).
  */
-export function readConfigText(path: string): string | null {
+export function readHerdrConfig(path: string): unknown {
   let fd: number | undefined;
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
@@ -58,14 +58,8 @@ export function readConfigText(path: string): string | null {
     const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
     for (let count = 1; count > 0 && length < buffer.length; length += count) count = readSync(fd, buffer, length, buffer.length - length, null);
-    return length > stat.size ? null : buffer.subarray(0, length).toString("utf8");
+    if (length > stat.size) return null;
+    return Bun.TOML.parse(normalizeConfigBom(buffer.subarray(0, length).toString("utf8")));
   } catch { return null; }
   finally { if (fd !== undefined) closeSync(fd); }
-}
-
-/** herdr's config.toml at `path`, parsed, or null when readConfigText refuses it or it is no TOML. */
-export function readHerdrConfig(path: string): unknown {
-  const text = readConfigText(path);
-  if (text === null) return null;
-  try { return Bun.TOML.parse(normalizeConfigBom(text)); } catch { return null; }
 }

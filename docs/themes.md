@@ -121,11 +121,15 @@ values may.
 
 **Settings > Terminal > Ghostty config > Import** reads the [Ghostty](https://ghostty.org) config
 on the PC and takes what Ovis also has a setting for. With the path left empty it reads every file
-where Ghostty looks (`config.ghostty`, then `config`, under `$XDG_CONFIG_HOME/ghostty` or
-`~/.config/ghostty`, and on a Mac under `~/Library/Application Support/com.mitchellh.ghostty`); a
-path written there, absolute or starting with `~/`, reads that file instead. Its `config-file`
-includes are read as Ghostty reads them: after the file, relative to it, a `?` one only if it is
-there. A theme it names is looked up in `themes/` beside the config, then where Ghostty is installed.
+where Ghostty looks, in Ghostty's order (`config`, then `config.ghostty`, under
+`$XDG_CONFIG_HOME/ghostty` or `~/.config/ghostty`, then on a Mac under
+`~/Library/Application Support/com.mitchellh.ghostty`), so a later file wins; a path written there,
+absolute or starting with `~/`, reads that file instead. Its `config-file` includes are read as
+Ghostty reads them: after the files, as one list in the order they were met (an include of an
+include comes after the ones already listed), each relative to the file that named it, a `?` one
+only if it is there, and an empty `config-file =` clearing the list. A theme it names is looked up
+in `themes/` beside the config, then where Ghostty is installed; `~/` in a theme path is the home
+folder.
 
 | Ghostty key | What it sets in Ovis |
 |---|---|
@@ -143,8 +147,12 @@ colors have no place, since a dark theme's terminal keeps xterm's colors. A colo
 
 Every other key is listed as skipped, with why where it is close to a setting (`cursor-style`:
 the program in the pane sets its cursor; `copy-on-select`: herdr's `copy_on_select` decides).
-Only the values of the keys above leave the PC; the others are sent by name. A device that can
-only watch cannot import.
+Only the values of the keys above leave the PC. Other keys are sent by name, at most 50 and the
+rest counted, and only names shaped as Ghostty's (`lowercase-words`); any other line is only
+counted, never sent. Every file is read under the same rules as a file opened in Ovis: nothing in
+a protected folder (`~/.ssh`, `~/.claude`, Ovis's own state) and no sensitive file (`.env`, a
+key file) is read, and a path that is missing, refused or no file is answered alike. A device that
+can only watch cannot import, and neither can a PC whose files Ovis reads on another machine.
 
 ## Limits
 

@@ -26,8 +26,7 @@ function skippedText(t: Translate, { reason, detail = "" }: GhosttySkipped): str
     case "not-color": return t("Not a color written #rrggbb: {detail}", { detail });
     case "not-font": return t("No font name Ovis can use: {detail}", { detail });
     case "history-herdr": return t("herdr keeps this PC's terminal history itself.");
-    case "missing": return t("Not found: {detail}", { detail });
-    case "unreadable": return t("Could not be read: {detail}", { detail });
+    case "unreadable": return t("Not a readable file: {detail}", { detail });
     case "repeated": return t("Read once already: {detail}", { detail });
     case "too-many": return t("Too many files, not read: {detail}", { detail });
     case "cursor": return t("Ovis has no cursor setting: the program in the pane sets its cursor.");
@@ -41,7 +40,8 @@ function skippedText(t: Translate, { reason, detail = "" }: GhosttySkipped): str
 function failureText(t: Translate, status: number, body: unknown): string {
   const error = typeof body === "object" && body !== null ? (body as { error?: { code?: unknown; paths?: unknown } }).error : undefined;
   switch (error?.code) {
-    case "ghostty_config_missing": return t("No Ghostty config was found on this PC at {paths}.", { paths: Array.isArray(error.paths) ? error.paths.join(", ") : "" });
+    case "ghostty_config_unreadable": return Array.isArray(error.paths) ? t("No readable Ghostty config was found on this PC at {paths}.", { paths: error.paths.join(", ") }) : t("That is not a readable Ghostty config on this PC.");
+    case "unsupported": return t("Ovis here reads no Ghostty config: this PC's files are on another machine.");
     case "invalid_path": return t("Write the path from / or ~/.");
     case "read_only": return t("This device can only watch, so it cannot read this PC's files.");
     case "not_found": return status === 404 ? t("Ovis on this PC cannot read a Ghostty config yet. Update Ovis on it.") : t("The Ghostty config could not be read.");
@@ -50,7 +50,7 @@ function failureText(t: Translate, status: number, body: unknown): string {
 }
 
 export function GhosttyConfigImport({ keepsHistory }: { keepsHistory: boolean }) {
-  const { settings, update } = useSettings();
+  const { update } = useSettings();
   const t = useT();
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
@@ -74,9 +74,10 @@ export function GhosttyConfigImport({ keepsHistory }: { keepsHistory: boolean })
       if (!response.ok || body === null) return setStatus({ text: failureText(t, response.status, body), failed: true });
       const read = body as GhosttyConfigRead;
       const result = ghosttyImport(read, keepsHistory);
-      const full = result.theme !== null && withImported(settings.customThemes, result.theme) === null;
+      let full = false;
       update((current) => {
         const customThemes = result.theme === null ? null : withImported(current.customThemes, result.theme);
+        full = result.theme !== null && customThemes === null;
         return { ...result.patch, ...customThemes === null ? {} : { customThemes } };
       });
       setReport({ ...result, full });
@@ -134,8 +135,9 @@ export function GhosttyConfigImport({ keepsHistory }: { keepsHistory: boolean })
             <h4 className="m-0 text-sm font-semibold">{t("Skipped|ghostty keys")}</h4>
             <ul className="flex flex-col gap-1 m-0 p-0 list-none" aria-label={t("Skipped|ghostty keys")}>{report.skipped.map((entry, at) => item(entry.key, skippedText(t, entry), at))}</ul>
           </>}
-          {report.unused.length > 0 && <p className="m-0 text-sm text-text-dim break-words">{t("Ovis has no setting for: {keys}", { keys: report.unused.join(", ") })}</p>}
-          {report.applied.length === 0 && report.skipped.length === 0 && report.unused.length === 0 && <p className="m-0 text-sm text-text-dim">{t("The config sets nothing.")}</p>}
+          {report.unused.length > 0 && <p className="m-0 text-sm text-text-dim break-words">{t("Ovis has no setting for: {keys}", { keys: report.unused.join(", ") })}{report.moreUnused > 0 && ` ${t("And {count} more.", { count: report.moreUnused })}`}</p>}
+          {report.unparsed > 0 && <p className="m-0 text-sm text-text-dim">{t("{count} lines are no Ghostty setting and were not read.", { count: report.unparsed })}</p>}
+          {report.applied.length === 0 && report.skipped.length === 0 && report.unused.length === 0 && report.unparsed === 0 && <p className="m-0 text-sm text-text-dim">{t("The config sets nothing.")}</p>}
         </div>
       )}
     </>

@@ -40,7 +40,7 @@ describe("readGhosttyConfig", () => {
     if (!("files" in read)) throw new Error(JSON.stringify(read));
     expect(read.fontSize).toBe("11");
     expect(read.unread).toEqual([
-      { kind: "config-file", path: join(home, ".config", "ghostty", "nowhere"), reason: "missing" },
+      { kind: "config-file", path: join(home, ".config", "ghostty", "nowhere"), reason: "unreadable" },
       { kind: "config-file", path: config, reason: "repeated" },
     ]);
   });
@@ -77,10 +77,10 @@ describe("readGhosttyConfig", () => {
 
   it("reports a theme it cannot find, and one named with a path that is not absolute", () => {
     put(join(home, ".config", "ghostty", "config"), "theme = No Such Theme\n");
-    expect(readGhosttyConfig(null, places)).toMatchObject({ themes: [], unread: [{ kind: "theme", path: "No Such Theme", reason: "missing" }] });
+    expect(readGhosttyConfig(null, places)).toMatchObject({ themes: [], unread: [{ kind: "theme", path: "No Such Theme", reason: "unreadable" }] });
     put(join(home, ".config", "ghostty", "themes", "sub", "x"), "background = #000000\n");
     put(join(home, ".config", "ghostty", "config"), "theme = sub/x\n");
-    expect(readGhosttyConfig(null, places)).toMatchObject({ themes: [], unread: [{ kind: "theme", path: "sub/x", reason: "missing" }] });
+    expect(readGhosttyConfig(null, places)).toMatchObject({ themes: [], unread: [{ kind: "theme", path: "sub/x", reason: "unreadable" }] });
   });
 
   it("reads a chosen file at an absolute or ~/ path, an include relative to the path as given (as Ghostty, a link not followed), and refuses a relative one", () => {
@@ -139,8 +139,8 @@ describe("readGhosttyConfig", () => {
     for (const path of [config, fifo, env, join(home, "none"), home]) expect(readGhosttyConfig(path, places, { stateDir: state })).toEqual({ unreadable: [] });
   });
 
-  it("names the files it looked for when there is no config", () => {
-    expect(readGhosttyConfig(null, places)).toEqual({ missing: ghosttyConfigFiles(places) });
-    expect(readGhosttyConfig(join(home, "none"), places)).toEqual({ missing: [join(home, "none")] });
+  it("names the files it looked for when there is no config, and nothing of a typed path", () => {
+    expect(readGhosttyConfig(null, places)).toEqual({ unreadable: ghosttyConfigFiles(places) });
+    expect(readGhosttyConfig(join(home, "none"), places)).toEqual({ unreadable: [] });
   });
 });

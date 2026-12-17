@@ -1,28 +1,28 @@
 import { describe, expect, it } from "bun:test";
-import { emptyGhostty, foldGhostty, ghosttyThemeNames, parseGhosttyConfig } from "./ghostty-config.ts";
+import { emptyGhostty, foldGhostty, ghosttyInteger, ghosttyThemeNames, parseGhosttyConfig, type GhosttyInclude } from "./ghostty-config.ts";
 
-const fold = (text: string, themeFile = false) => {
+const fold = (text: string, themeFile = false, queue: GhosttyInclude[] = []) => {
   const values = emptyGhostty();
-  const includes = foldGhostty(values, parseGhosttyConfig(text), themeFile);
-  return { values, includes };
+  foldGhostty(values, parseGhosttyConfig(text), themeFile ? null : { queue, resolve: (path) => `/base/${path}` });
+  return { values, includes: queue };
 };
 
 describe("parseGhosttyConfig", () => {
   it("reads key = value lines as Ghostty does: comments only on their own line, whitespace and CRLF trimmed, one pair of quotes taken off", () => {
     const text = "\ufeff# my config\r\n\r\n  font-family = \"JetBrains Mono\"  \r\nbackground=#282c34\n\t# indented comment\nfont-size   =   13.5\nkeybind = ctrl+z=close_surface\ntitle = \"a \\\"quoted\\\" word\"\nwindow-decoration\n";
     expect(parseGhosttyConfig(text)).toEqual([
-      { key: "font-family", value: "JetBrains Mono", quoted: true },
-      { key: "background", value: "#282c34", quoted: false },
-      { key: "font-size", value: "13.5", quoted: false },
-      { key: "keybind", value: "ctrl+z=close_surface", quoted: false },
-      { key: "title", value: "a \\\"quoted\\\" word", quoted: true },
-      { key: "window-decoration", value: null, quoted: false },
+      { key: "font-family", value: "JetBrains Mono" },
+      { key: "background", value: "#282c34" },
+      { key: "font-size", value: "13.5" },
+      { key: "keybind", value: "ctrl+z=close_surface" },
+      { key: "title", value: "a \\\"quoted\\\" word" },
+      { key: "window-decoration", value: null },
     ]);
   });
 
   it("keeps a # after the start of a line as part of the value, and skips a line past Ghostty's 4096 limit", () => {
     expect(parseGhosttyConfig(`foreground = #ffffff # not a comment\nfont-family = ${"x".repeat(5000)}\n`)).toEqual([
-      { key: "foreground", value: "#ffffff # not a comment", quoted: false },
+      { key: "foreground", value: "#ffffff # not a comment" },
     ]);
   });
 });
@@ -51,9 +51,15 @@ describe("foldGhostty", () => {
   });
 
   it("names the other keys once each, keeping none of their values", () => {
-    const { values } = fold("keybind = a=b\ncursor-style = bar\nkeybind = c=d\nwindow-padding-x = 4\n");
-    expect(values.others).toEqual(["keybind", "cursor-style", "window-padding-x"]);
+    const { values } = fold("keybind = a=b\ncursor-style = bar\nkeybind = c=d\nwindow-padding-x = 4\nwindow-decoration\n");
+    expect(values.others).toEqual(["keybind", "cursor-style", "window-padding-x", "window-decoration"]);
     expect(JSON.stringify(values)).not.toContain("window-padding-x = 4");
+  });
+
+  it("counts a line whose key is no Ghostty key, and keeps none of its text", () => {
+    const { values } = fold("-----BEGIN OPENSSH PRIVATE KEY-----\nOPENAI_API_KEY=sk-live\n{\"token\": \"x\"}\nroot:x:0:0:root:/root:/bin/bash\nFont-Size = 30\nfont-size = 12\n");
+    expect([values.unparsed, values.others, values.fontSize]).toEqual([5, [], "12"]);
+    expect(JSON.stringify(values)).not.toMatch(/BEGIN|OPENAI|sk-live|token|root:x|30/);
   });
 
   it("takes scrollback-limit as the older name of scrollback-limit-bytes", () => {
@@ -61,13 +67,17 @@ describe("foldGhostty", () => {
     expect(fold("scrollback-limit = 1000\nscrollback-limit-bytes = 2000\n").values.scrollbackLimit).toBe("2000");
   });
 
-  it("returns config-file includes in order, a ? one optional unless the value was quoted, an empty one clearing the file's earlier ones", () => {
+  it("queues config-file includes in order, resolved, a ? one optional, quoted or not, as Ghostty strips the quotes first", () => {
     expect(fold("config-file = themes/local\nconfig-file = ?machine/extra\nconfig-file = \"?odd name\"\n").includes).toEqual([
-      { path: "themes/local", optional: false },
-      { path: "machine/extra", optional: true },
-      { path: "?odd name", optional: false },
+      { path: "/base/themes/local", optional: false },
+      { path: "/base/machine/extra", optional: true },
+      { path: "/base/odd name", optional: true },
     ]);
-    expect(fold("config-file = a\nconfig-file =\nconfig-file = b\n").includes).toEqual([{ path: "b", optional: false }]);
+  });
+
+  it("clears the whole include queue on an empty config-file, the entries other files queued included", () => {
+    const queue: GhosttyInclude[] = [{ path: "/earlier", optional: false }];
+    expect(fold("config-file = a\nconfig-file =\nconfig-file = b\n", false, queue).includes).toEqual([{ path: "/base/b", optional: false }]);
   });
 
   it("takes neither theme nor config-file from a theme file, as Ghostty ignores both there", () => {
@@ -86,9 +96,17 @@ describe("ghosttyThemeNames", () => {
     expect(ghosttyThemeNames(" dark: Nord , light: Nord Light ")).toEqual({ dark: "Nord", light: "Nord Light" });
   });
 
-  it("refuses a pair with one side, a side twice or an unknown side", () => {
+  it("refuses a pair with one side, a side twice or an unknown side, and takes any colon for a pair, as Ghostty does", () => {
     expect(ghosttyThemeNames("light:Rose Pine Dawn")).toBeNull();
+    expect(ghosttyThemeNames("/home/me/a:b")).toBeNull();
     expect(ghosttyThemeNames("dark:A,dark:B")).toBeNull();
     expect(ghosttyThemeNames("dim:A,dark:B")).toBeNull();
+  });
+});
+
+describe("ghosttyInteger", () => {
+  it("reads Zig's base-0 integers: decimal, 0x, 0o and 0b in either case, _ between digits; NaN for anything else", () => {
+    expect(["10_000_000", "0x10", "0X10", "0o17", "0b101", " 42 "].map(ghosttyInteger)).toEqual([10_000_000, 16, 16, 15, 5, 42]);
+    expect(["", "-1", "1.5", "0x", "ten", "unlimited"].map(ghosttyInteger).every(Number.isNaN)).toBe(true);
   });
 });

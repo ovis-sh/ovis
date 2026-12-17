@@ -1,8 +1,9 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { readConfigText } from "../../../packages/hc/config-file.ts";
-import { emptyGhostty, foldGhostty, ghosttyThemeNames, parseGhosttyConfig, type GhosttyConfigRead, type GhosttyTheme, type GhosttyUnread } from "../../../packages/protocol/ghostty-config.ts";
+import { MAX_CONFIG_BYTES } from "../../../packages/hc/config-file.ts";
+import { emptyGhostty, foldGhostty, GHOSTTY_OTHERS_SHOWN, ghosttyThemeNames, parseGhosttyConfig, type GhosttyConfigRead, type GhosttyInclude, type GhosttyTheme, type GhosttyUnread } from "../../../packages/protocol/ghostty-config.ts";
+import { type FileSafetyPolicy, openVerifiedAbsolute } from "./files/fs-safety.ts";
 
 /** A config with more files than this is not one a person wrote: the rest are not read. */
 const MAX_FILES = 64;
@@ -17,10 +18,10 @@ const herePlaces = (): GhosttyPlaces => ({ env: process.env, platform: process.p
 
 const configDir = ({ env, home }: GhosttyPlaces): string => join(env["XDG_CONFIG_HOME"] || join(home, ".config"), "ghostty");
 
-/** Where Ghostty looks for its config, in the order it loads every one there (https://ghostty.org/docs/config). */
+/** Where Ghostty looks for its config, in the order it loads every one there (its loadDefaultFiles: `config`, then `config.ghostty`). */
 export function ghosttyConfigFiles(places: GhosttyPlaces = herePlaces()): string[] {
   const dirs = [configDir(places), ...places.platform === "darwin" ? [join(places.home, "Library", "Application Support", "com.mitchellh.ghostty")] : []];
-  return dirs.flatMap((dir) => [join(dir, "config.ghostty"), join(dir, "config")]);
+  return dirs.flatMap((dir) => [join(dir, "config"), join(dir, "config.ghostty")]);
 }
 
 /** The `themes` folders Ghostty looks a theme name up in: the user's, then the ones an install ships. */
@@ -34,59 +35,89 @@ function themeDirs(places: GhosttyPlaces): string[] {
 
 const expandHome = (path: string, home: string): string => path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
 
-const realOf = (path: string): string => {
-  try { return realpathSync(path); } catch { return resolve(path); }
-};
+type Opened = { readonly real: string; readonly text: string } | "absent" | "refused";
 
-export type GhosttyConfigAnswer = GhosttyConfigRead | { missing: string[] } | { refused: string };
+/**
+ * The text of the config file at `path`, read as /api/fs/file reads one: the link a dotfiles folder makes is followed,
+ * and the file it names is opened through the file policy (fs-safety.ts: no protected folder such as ~/.ssh or Ovis's
+ * state, no sensitive name such as .env, a regular file only), from the handle that check opened.
+ */
+function openConfig(path: string, policy: FileSafetyPolicy): Opened {
+  let real: string;
+  try { real = realpathSync(path); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "refused"; }
+  let opened: ReturnType<typeof openVerifiedAbsolute>;
+  try { opened = openVerifiedAbsolute(real, "file", policy); } catch { return "refused"; }
+  if (opened === null) return "absent";
+  try {
+    const size = opened.stat.size;
+    if (size > MAX_CONFIG_BYTES) return "refused";
+    const buffer = Buffer.alloc(size + 1);
+    let length = 0;
+    for (let count = 1; count > 0 && length < buffer.length; length += count) count = opened.handle.read(buffer, length, buffer.length - length, length);
+    return length > size ? "refused" : { real, text: buffer.subarray(0, length).toString("utf8") };
+  } catch { return "refused"; }
+  finally { opened.handle.close(); }
+}
+
+/** `unreadable`: the default files where Ghostty looks, or none for a typed path, which is not told apart further. */
+export type GhosttyConfigAnswer = GhosttyConfigRead | { unreadable: string[] } | { refused: string };
 
 /**
  * The Ghostty config at `asked` (absolute, or under `~/`), else every file where Ghostty looks for one, read as Ghostty
- * reads it: each file's `config-file` includes after the file itself, relative to it, a `?` one only if it is there,
- * and a file met again not twice; then the theme it names, from an absolute path or its `themes` folders.
+ * reads it (its loadDefaultFiles, then loadRecursiveFiles): the files first, then the one queue of their `config-file`
+ * includes, each relative to the file that listed it, a `?` one only if it is there, a nested include joining the end,
+ * and a file met again not twice; then the theme the config names. Every file goes through `policy` (openConfig).
  */
-export function readGhosttyConfig(asked: string | null, places: GhosttyPlaces = herePlaces()): GhosttyConfigAnswer {
-  const roots = asked === null ? ghosttyConfigFiles(places) : [expandHome(asked.trim(), places.home)];
-  if (asked !== null && !isAbsolute(roots[0]!)) return { refused: "the path has to be absolute or start with ~/" };
-  const present = roots.filter((path) => existsSync(path));
-  if (present.length === 0) return { missing: roots };
-
+export function readGhosttyConfig(asked: string | null, places: GhosttyPlaces = herePlaces(), policy: FileSafetyPolicy = {}): GhosttyConfigAnswer {
+  const typed = asked === null ? null : expandHome(asked.trim(), places.home);
+  if (typed !== null && !isAbsolute(typed)) return { refused: "the path has to be absolute or start with ~/" };
   const values = emptyGhostty();
   const files: string[] = [];
   const unread: GhosttyUnread[] = [];
   const seen = new Set<string>();
-  const take = (path: string, kind: GhosttyUnread["kind"]): string | null => {
-    const real = realOf(path);
-    if (seen.has(real)) { unread.push({ kind, path, reason: "repeated" }); return null; }
+  const queue: GhosttyInclude[] = [];
+  const take = (path: string, kind: GhosttyUnread["kind"], optional: boolean): string | null => {
     if (seen.size >= MAX_FILES) { unread.push({ kind, path, reason: "too-many" }); return null; }
-    seen.add(real);
-    const text = readConfigText(path);
-    if (text === null) unread.push({ kind, path, reason: "unreadable" });
-    else files.push(path);
-    return text;
+    const opened = openConfig(path, policy);
+    if (opened === "absent" || opened === "refused") {
+      if (!(opened === "absent" && optional)) unread.push({ kind, path, reason: "unreadable" });
+      return null;
+    }
+    if (seen.has(opened.real)) { unread.push({ kind, path, reason: "repeated" }); return null; }
+    seen.add(opened.real);
+    files.push(path);
+    return opened.text;
   };
   const load = (path: string, optional: boolean): void => {
-    if (!existsSync(path)) {
-      if (!optional) unread.push({ kind: "config-file", path, reason: "missing" });
-      return;
-    }
-    const text = take(path, "config-file");
-    if (text === null) return;
-    for (const include of foldGhostty(values, parseGhosttyConfig(text))) load(resolve(dirname(path), expandHome(include.path, places.home)), include.optional);
+    const text = take(path, "config-file", optional);
+    if (text !== null) foldGhostty(values, parseGhosttyConfig(text), { queue, resolve: (include) => resolve(dirname(path), expandHome(include, places.home)) });
   };
-  for (const root of present) load(root, false);
+
+  if (typed !== null) {
+    load(typed, false);
+    if (files.length === 0) return { unreadable: [] };
+  } else {
+    for (const path of ghosttyConfigFiles(places)) load(path, true);
+    if (files.length === 0) return { unreadable: ghosttyConfigFiles(places) };
+  }
+  for (let at = 0; at < queue.length; at++) load(queue[at]!.path, queue[at]!.optional);
 
   const themes: GhosttyTheme[] = [];
   const names = values.theme === undefined ? null : ghosttyThemeNames(values.theme);
-  if (values.theme !== undefined && names === null) unread.push({ kind: "theme", path: values.theme, reason: "missing" });
+  if (values.theme !== undefined && names === null) unread.push({ kind: "theme", path: values.theme, reason: "unreadable" });
   for (const [name, side] of names === null ? [] : "name" in names ? [[names.name, undefined] as const] : [[names.dark, "dark"] as const, [names.light, "light"] as const]) {
-    const path = isAbsolute(name) ? name : /[/\\]/.test(name) ? null : themeDirs(places).map((dir) => join(dir, name)).find((candidate) => existsSync(candidate)) ?? null;
-    if (path === null || !existsSync(path)) { unread.push({ kind: "theme", path: name, reason: "missing" }); continue; }
-    const text = take(path, "theme");
-    if (text === null) continue;
+    const written = expandHome(name, places.home);
+    const candidates = isAbsolute(written) ? [written] : /[/\\]/.test(written) ? [] : themeDirs(places).map((dir) => join(dir, written));
+    const path = candidates.find((candidate) => existsSync(candidate));
+    const text = path === undefined ? null : take(path, "theme", false);
+    if (text === null) {
+      if (path === undefined) unread.push({ kind: "theme", path: name, reason: "unreadable" });
+      continue;
+    }
     const theme = emptyGhostty();
-    foldGhostty(theme, parseGhosttyConfig(text), true);
+    foldGhostty(theme, parseGhosttyConfig(text), null);
     themes.push({ name, ...side ? { side } : {}, colors: theme.colors });
   }
-  return { ...values, files, unread, themes };
+  const others = values.others.slice(0, GHOSTTY_OTHERS_SHOWN);
+  return { ...values, others, moreOthers: values.others.length - others.length, files, unread, themes };
 }

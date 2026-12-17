@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { emptyGhostty, type GhosttyConfigRead } from "../../../../packages/protocol/ghostty-config.ts";
 import { GHOSTTY_THEME_NAME, ghosttyImport } from "./ghosttyConfig.ts";
 
-const read = (over: Partial<GhosttyConfigRead> = {}): GhosttyConfigRead => ({ ...emptyGhostty(), files: ["/home/me/.config/ghostty/config"], unread: [], themes: [], ...over });
+const read = (over: Partial<GhosttyConfigRead> = {}): GhosttyConfigRead => ({ ...emptyGhostty(), files: ["/home/me/.config/ghostty/config"], unread: [], themes: [], moreOthers: 0, ...over });
 
 describe("ghosttyImport", () => {
   it("takes the terminal font list, its size rounded into Ovis's range, and the nearest scrollback choice", () => {
@@ -26,6 +26,8 @@ describe("ghosttyImport", () => {
       { key: "font-family-bold", reason: "font-style" },
     ]);
     expect(result.unused).toEqual(["keybind", "window-padding-x"]);
+    expect([result.moreUnused, result.unparsed]).toEqual([0, 0]);
+    expect(ghosttyImport(read({ others: ["keybind"], moreOthers: 7, unparsed: 3 }), true)).toMatchObject({ unused: ["keybind"], moreUnused: 7, unparsed: 3 });
   });
 
   it("makes the colors one imported theme: background and foreground as base00 and base05, palette 1-6 and 8 as its hues", () => {
@@ -55,10 +57,10 @@ describe("ghosttyImport", () => {
   });
 
   it("lists includes and themes that were not read as skipped", () => {
-    const result = ghosttyImport(read({ theme: "/abs/theme", unread: [{ kind: "config-file", path: "/home/me/nowhere", reason: "missing" }, { kind: "theme", path: "/abs/theme", reason: "missing" }] }), true);
+    const result = ghosttyImport(read({ theme: "/abs/theme", unread: [{ kind: "config-file", path: "/home/me/nowhere", reason: "unreadable" }, { kind: "theme", path: "/abs/theme", reason: "unreadable" }] }), true);
     expect(result.skipped).toEqual([
-      { key: "config-file", reason: "missing", detail: "/home/me/nowhere" },
-      { key: "theme", reason: "missing", detail: "/abs/theme" },
+      { key: "config-file", reason: "unreadable", detail: "/home/me/nowhere" },
+      { key: "theme", reason: "unreadable", detail: "/abs/theme" },
     ]);
     expect(result.theme).toBeNull();
   });

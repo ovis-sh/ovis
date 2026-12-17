@@ -4,7 +4,7 @@
  * much history this device keeps, and the colors as an imported theme (customThemes.ts). Every other key is reported
  * as skipped, with why.
  */
-import type { GhosttyColors, GhosttyConfigRead } from "../../../../packages/protocol/ghostty-config.ts";
+import { ghosttyInteger, type GhosttyColors, type GhosttyConfigRead } from "../../../../packages/protocol/ghostty-config.ts";
 import { customTheme, hexColor, type CustomTheme } from "./customThemes.ts";
 import { sanitizeFontFamily } from "./fontFamily.ts";
 import type { Settings } from "./settings-model.ts";
@@ -26,7 +26,7 @@ const PALETTE_SEEDS: Readonly<Record<string, Base16Key>> = { "1": "base08", "2":
 
 export type GhosttySkip =
   | "not-number" | "not-color" | "not-font" | "history-herdr"
-  | "missing" | "unreadable" | "repeated" | "too-many"
+  | "unreadable" | "repeated" | "too-many"
   | "cursor" | "copy-on-select" | "theme-drawn" | "palette-ansi" | "font-style";
 
 /** Keys Ovis has no setting for but a reason worth saying; any other is only listed as unused. */
@@ -48,6 +48,10 @@ export interface GhosttyImport {
   readonly applied: GhosttyApplied[];
   readonly skipped: GhosttySkipped[];
   readonly unused: string[];
+  /** more such keys than the PC names, counted */
+  readonly moreUnused: number;
+  /** lines that are no Ghostty setting at all, counted */
+  readonly unparsed: number;
 }
 
 /** Indices as runs: [1, 2, 3, 7] → "1–3, 7". */
@@ -63,12 +67,8 @@ function runs(indices: readonly number[]): string {
   return out.join(", ");
 }
 
-/** Ghostty's integer syntax (Zig's base-0 parse: 0x, 0o, 0b, `_` between digits) or `unlimited`; NaN otherwise. */
-function ghosttyBytes(value: string): number {
-  const plain = value.trim().toLowerCase().replaceAll("_", "");
-  if (plain === "unlimited") return Infinity;
-  return /^(?:\d+|0x[0-9a-f]+|0o[0-7]+|0b[01]+)$/.test(plain) ? Number(plain) : NaN;
-}
+/** A Ghostty byte limit: its integer syntax, or `unlimited`; NaN otherwise. */
+const ghosttyBytes = (value: string): number => value.trim().toLowerCase() === "unlimited" ? Infinity : ghosttyInteger(value);
 
 const nearestScrollback = (bytes: number): number => Number.isFinite(bytes)
   ? TERMINAL_SCROLLBACK_MB_CHOICES.reduce((best, mb) => Math.abs(mb * 1_000_000 - bytes) < Math.abs(best * 1_000_000 - bytes) ? mb : best)
@@ -160,5 +160,5 @@ export function ghosttyImport(read: GhosttyConfigRead, keepsHistory: boolean): G
     if (reason === undefined) unused.push(key);
     else skipped.push({ key, reason });
   }
-  return { patch, theme, applied, skipped, unused };
+  return { patch, theme, applied, skipped, unused, moreUnused: read.moreOthers, unparsed: read.unparsed };
 }

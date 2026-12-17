@@ -1247,9 +1247,10 @@ describe("herdr's selection preference", () => {
 describe("this PC's Ghostty config", () => {
   it("answers the keys Ovis can take from a chosen config and its includes, the others by name, uncached and behind the token gate", async () => {
     const state = mkdtempSync(join(tmpdir(), "ovis-ghostty-config-route-"));
-    const config = join(state, "ghostty");
+    const dotfiles = mkdtempSync(join(tmpdir(), "ovis-ghostty-dotfiles-"));
+    const config = join(dotfiles, "ghostty");
     writeFileSync(config, "font-family = Iosevka\nkeybind = ctrl+z=close_surface\nconfig-file = colors\n");
-    writeFileSync(join(state, "colors"), "background = #101010\npalette = 1=#cc6666\n");
+    writeFileSync(join(dotfiles, "colors"), "background = #101010\npalette = 1=#cc6666\n");
     const gated = createServer({ port: 0, stateDir: state, token: "test-ghostty-token" });
     try {
       const url = (path: string) => `http://localhost:${gated.port}/api/ghostty-config?path=${encodeURIComponent(path)}`;
@@ -1259,14 +1260,14 @@ describe("this PC's Ghostty config", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
       const body = await response.json();
-      expect(body).toMatchObject({ files: [config, join(state, "colors")], fontFamily: ["Iosevka"], colors: { background: "#101010", palette: { "1": "#cc6666" } }, others: ["keybind"], unread: [], themes: [] });
+      expect(body).toMatchObject({ files: [config, join(dotfiles, "colors")], fontFamily: ["Iosevka"], colors: { background: "#101010", palette: { "1": "#cc6666" } }, others: ["keybind"], unread: [], themes: [] });
       expect(JSON.stringify(body)).not.toContain("close_surface");
-      const missing = await fetch(url(join(state, "none")), { headers });
+      const missing = await fetch(url(join(dotfiles, "none")), { headers });
       expect(missing.status).toBe(404);
-      expect(await missing.json()).toMatchObject({ error: { code: "ghostty_config_missing", paths: [join(state, "none")] } });
+      expect(await missing.json()).toEqual({ error: { code: "ghostty_config_unreadable", message: "Not a readable Ghostty config" } });
       expect((await fetch(url("relative/config"), { headers })).status).toBe(400);
       expect((await fetch(url(config), { method: "POST", headers: { ...headers, origin: `http://localhost:${gated.port}` } })).status).toBe(400);
-    } finally { await gated.stop(); rmSync(state, { recursive: true, force: true }); }
+    } finally { await gated.stop(); rmSync(state, { recursive: true, force: true }); rmSync(dotfiles, { recursive: true, force: true }); }
   });
 
   it("sends no text of a file that is no Ghostty config, typed or included, and answers a missing, a protected and a sensitive path alike", async () => {

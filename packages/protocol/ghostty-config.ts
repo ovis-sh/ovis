@@ -13,7 +13,6 @@ export interface GhosttyLine {
   readonly key: string;
   /** null for a line with no `=` */
   readonly value: string | null;
-  readonly quoted: boolean;
 }
 
 /** Ghostty's own limit for a line; a longer one is not read. */
@@ -26,15 +25,24 @@ export function parseGhosttyConfig(text: string): GhosttyLine[] {
     if (line === "" || line.startsWith("#") || line.length > MAX_LINE) continue;
     const at = line.indexOf("=");
     if (at === -1) {
-      lines.push({ key: line, value: null, quoted: false });
+      lines.push({ key: line, value: null });
       continue;
     }
     const value = line.slice(at + 1).replace(/^[ \t]+|[ \t]+$/g, "");
     const quoted = value.length >= 2 && value.startsWith('"') && value.endsWith('"');
-    lines.push({ key: line.slice(0, at).replace(/[ \t]+$/, ""), value: quoted ? value.slice(1, -1) : value, quoted });
+    lines.push({ key: line.slice(0, at).replace(/[ \t]+$/, ""), value: quoted ? value.slice(1, -1) : value });
   }
   return lines;
 }
+
+/** Ghostty's integer syntax (Zig's base-0 parse: decimal, 0x, 0o or 0b, `_` between digits); NaN for anything else. */
+export function ghosttyInteger(written: string): number {
+  const plain = written.trim().toLowerCase().replaceAll("_", "");
+  return /^(?:\d+|0x[0-9a-f]+|0o[0-7]+|0b[01]+)$/.test(plain) ? Number(plain) : NaN;
+}
+
+/** The shape of every Ghostty key: a line whose key is not one is no setting, and its text is never kept. */
+const GHOSTTY_KEY = /^[a-z][a-z0-9-]*$/;
 
 export interface GhosttyColors {
   background?: string;
@@ -53,49 +61,57 @@ export interface GhosttyValues {
   scrollbackLimit?: string;
   theme?: string;
   colors: GhosttyColors;
-  /** every other key the files set, by name, in the order first met: their values never leave the PC */
+  /** every other key-shaped key the files set, by name, in the order first met: their values never leave the PC */
   others: string[];
+  /** lines whose key is no Ghostty key, counted: their text never leaves the PC */
+  unparsed: number;
 }
 
 export interface GhosttyInclude {
   readonly path: string;
-  /** a `?` before an unquoted path: a missing file is passed over */
+  /** a `?` before the path: a missing file is passed over */
   readonly optional: boolean;
 }
 
-export const emptyGhostty = (): GhosttyValues => ({ fontFamily: [], colors: { palette: {} }, others: [] });
+/** Where a config file's `config-file` lines go: the one queue Ghostty loads after the files, each path made absolute. */
+export interface GhosttyIncludes {
+  readonly queue: GhosttyInclude[];
+  readonly resolve: (path: string) => string;
+}
+
+export const emptyGhostty = (): GhosttyValues => ({ fontFamily: [], colors: { palette: {} }, others: [], unparsed: 0 });
 
 type Scalar = "fontSize" | "scrollbackLimit" | "theme";
 type Color = "background" | "foreground" | "selectionBackground";
 const SCALARS: Record<string, Scalar> = { "font-size": "fontSize", "scrollback-limit": "scrollbackLimit", "scrollback-limit-bytes": "scrollbackLimit", theme: "theme" };
 const COLORS: Record<string, Color> = { background: "background", foreground: "foreground", "selection-background": "selectionBackground" };
 
-/** `N=COLOR`, N in decimal or with a 0x, 0o or 0b prefix, 0 to 255; null for anything else. */
+/** `N=COLOR`, N in Ghostty's integer syntax, 0 to 255; null for anything else. */
 function paletteEntry(value: string): [index: string, color: string] | null {
   const at = value.indexOf("=");
   if (at === -1) return null;
-  const written = value.slice(0, at).trim().toLowerCase();
-  const prefixed = /^0([xob])([0-9a-f]+)$/.exec(written);
-  const index = prefixed ? parseInt(prefixed[2]!, { x: 16, o: 8, b: 2 }[prefixed[1] as "x" | "o" | "b"]) : /^\d+$/.test(written) ? Number(written) : NaN;
+  const index = ghosttyInteger(value.slice(0, at));
   const color = value.slice(at + 1).trim();
-  return Number.isInteger(index) && index >= 0 && index <= 255 && color !== "" ? [String(index), color] : null;
+  return Number.isInteger(index) && index <= 255 && color !== "" ? [String(index), color] : null;
 }
 
 /**
  * One file's lines folded into `into` as Ghostty applies them: a later line wins, `font-family` and `palette` add up,
- * and an empty value clears. Returns the file's `config-file` includes, which Ghostty loads after the whole file. A
- * theme file (`themeFile`) sets neither `theme` nor `config-file`: Ghostty ignores both there.
+ * and an empty value clears. A config file's `config-file` lines join `includes`, the one queue Ghostty loads after
+ * the files, which an empty one clears whole; a theme file (`includes` null) sets neither those nor `theme`.
  */
-export function foldGhostty(into: GhosttyValues, lines: readonly GhosttyLine[], themeFile = false): GhosttyInclude[] {
-  const includes: GhosttyInclude[] = [];
-  const other = (key: string): void => { if (!into.others.includes(key)) into.others.push(key); };
-  for (const { key, value, quoted } of lines) {
+export function foldGhostty(into: GhosttyValues, lines: readonly GhosttyLine[], includes: GhosttyIncludes | null): void {
+  for (const { key, value } of lines) {
+    if (!GHOSTTY_KEY.test(key)) {
+      into.unparsed += 1;
+      continue;
+    }
     const scalar = SCALARS[key];
     const color = COLORS[key];
-    if (value === null) other(key);
+    if (value === null) { if (!into.others.includes(key)) into.others.push(key); }
     else if (key === "font-family") into.fontFamily = value === "" ? [] : [...into.fontFamily, value];
     else if (scalar !== undefined) {
-      if (scalar === "theme" && themeFile) continue;
+      if (scalar === "theme" && includes === null) continue;
       if (value === "") delete into[scalar];
       else into[scalar] = value;
     } else if (color !== undefined) {
@@ -106,17 +122,19 @@ export function foldGhostty(into: GhosttyValues, lines: readonly GhosttyLine[], 
       const entry = paletteEntry(value);
       if (entry !== null) into.colors.palette[entry[0]] = entry[1];
     } else if (key === "config-file") {
-      if (themeFile) continue;
-      if (value === "") includes.length = 0;
-      else includes.push(!quoted && value.startsWith("?") ? { path: value.slice(1), optional: true } : { path: value, optional: false });
-    } else other(key);
+      if (includes === null) continue;
+      if (value === "") includes.queue.length = 0;
+      else {
+        const optional = value.startsWith("?");
+        includes.queue.push({ path: includes.resolve(optional ? value.slice(1) : value), optional });
+      }
+    } else if (!into.others.includes(key)) into.others.push(key);
   }
-  return includes;
 }
 
 /** `theme = name` or `theme = light:name,dark:name` (either order, both needed); null for a pair that is not one. */
 export function ghosttyThemeNames(value: string): { name: string } | { dark: string; light: string } | null {
-  if (!value.includes(":") || value.startsWith("/")) return { name: value };
+  if (!value.includes(":")) return { name: value };
   const sides: Record<string, string> = {};
   for (const part of value.split(",")) {
     const at = part.indexOf(":");
@@ -139,13 +157,19 @@ export interface GhosttyUnread {
   readonly kind: "config-file" | "theme";
   /** a file's path, or a theme's name as written */
   readonly path: string;
-  readonly reason: "missing" | "unreadable" | "repeated" | "too-many";
+  /** "unreadable": not there, refused by the PC's file policy, or no file a config can be; the three are not told apart */
+  readonly reason: "unreadable" | "repeated" | "too-many";
 }
 
 /** GET /api/ghostty-config[?path=]: the Ghostty config of the PC serving the web UI, only what Ovis can take of it. */
 export interface GhosttyConfigRead extends GhosttyValues {
-  /** the files read, in the order Ghostty loads them: the config, its includes, then the theme files */
+  /** the files read, in the order Ghostty loads them: the configs, their includes, then the theme files */
   files: string[];
   unread: GhosttyUnread[];
   themes: GhosttyTheme[];
+  /** key-shaped names past the first GHOSTTY_OTHERS_SHOWN of `others`, counted */
+  moreOthers: number;
 }
+
+/** How many other key names the PC sends at most; the rest are counted in `moreOthers`. */
+export const GHOSTTY_OTHERS_SHOWN = 50;

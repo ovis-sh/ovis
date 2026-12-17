@@ -3,6 +3,7 @@ import { confirmedTargets, targetRefusals } from "../core/index.ts";
 import { errorResponse, wordedHeaders } from "../herdr/worded-errors.ts";
 import { readHerdrUi } from "../herdr-host/herdr-ui.ts";
 import { readGhosttyConfig } from "../services/ghostty-config.ts";
+import { scopeToPolicy, serverFileScope } from "../services/files/file-view.ts";
 import { TAILSCALE_CONTROLS } from "./dispatch-routes.ts";
 import { openTailscaleApp, remoteAccess, serveTailscale } from "../services/access/tailscale.ts";
 import { DEFAULT_PORT } from "../../../packages/protocol/protocol.ts";
@@ -23,13 +24,20 @@ export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAns
     return jsonResponse(readHerdrUi(options.herdrConfigPath), 200, { "cache-control": "no-store" });
   }
 
-  // reads files of this PC, as /api/fs/file does: a device that can only watch is refused it
+  // reads files of this PC under /api/fs/file's policy (readGhosttyConfig): a device that can only watch is refused it,
+  // as is a server that reads no files of this disk (OTHER_MACHINE_FILES); a typed path that is no readable config is
+  // answered alike whether it is missing, refused or no file, so the answer tells nothing more of that path
   if (pathname === "/api/ghostty-config") {
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     if (route.readOnly) return jsonResponse({ error: { code: "read_only", message: "this device can only watch" } }, 403);
-    const read = readGhosttyConfig(route.url.searchParams.get("path"));
+    if (options.localFiles === false) return jsonResponse({ error: { code: "unsupported", message: "This server reads no Ghostty config: the files are on another machine" } }, 501);
+    const asked = route.url.searchParams.get("path");
+    const read = readGhosttyConfig(asked, undefined, scopeToPolicy(serverFileScope(options)));
     if ("refused" in read) return badRequest("invalid_path", read.refused);
-    if ("missing" in read) return jsonResponse({ error: { code: "ghostty_config_missing", message: "No Ghostty config is there", paths: read.missing } }, 404, { "cache-control": "no-store" });
+    if ("unreadable" in read) {
+      const paths = asked === null ? { paths: read.unreadable } : {};
+      return jsonResponse({ error: { code: "ghostty_config_unreadable", message: "Not a readable Ghostty config", ...paths } }, 404, { "cache-control": "no-store" });
+    }
     return jsonResponse(read, 200, { "cache-control": "no-store" });
   }
 
