@@ -909,6 +909,16 @@ describe("providers", () => {
     expect(requests.map((request) => (request.init.headers as Record<string, string>)["authorization"])).toEqual(["Bearer personal", "Bearer work"]);
   });
 
+  it.skipIf(process.platform === "win32")("reads a sign-in once where a ~/.claude-* link and the default home share ~/.claude's credentials file", async () => {
+    write(join(home, ".claude", ".credentials.json"), { claudeAiOauth: { accessToken: "shared", expiresAt: NOW + HOUR } });
+    write(join(home, ".claude.json"), { oauthAccount: { accountUuid: "uuid-1", emailAddress: "me@example.com" } });
+    symlinkSync(join(home, ".claude"), join(home, ".claude-work"), "dir");
+    replies.set(CLAUDE_USAGE, { body: { five_hour: { utilization: 1, resets_at: null } } });
+    const report = await new UsageService(context("linux"), only("claude")).report();
+    expect(report.providers.map((usage) => [usage.key, usage.account])).toEqual([["claude:uuid-1", "me@example.com"]]);
+    expect(requests.map((request) => (request.init.headers as Record<string, string>)["authorization"])).toEqual(["Bearer shared"]);
+  });
+
   it.skipIf(process.platform === "win32")("skips a ~/.claude-* link that is not the user's own, leads to a folder not theirs, or names no folder", async () => {
     const credentials = (token: string) => JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt: NOW + HOUR } });
     const linkTo = (name: string, target: string) => {
