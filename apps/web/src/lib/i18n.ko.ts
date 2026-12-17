@@ -21,6 +21,7 @@ import { RELAY_KO } from "./i18n/relay.ko.ts";
 import { DASHBOARD_KO } from "./i18n/dashboard.ko.ts";
 import { RUNTIME_MOVE_KO } from "./i18n/runtime-move.ko.ts";
 import { MOVE_SUGGESTION_KO } from "./i18n/move-suggestion.ko.ts";
+import { BROWSER_KO } from "./i18n/browser.ko.ts";
 import { APP_NAMES_KO } from "./i18n/app-names.ts";
 
 /**
@@ -393,6 +394,8 @@ const BASE: Record<string, string> = {
   "It changed on the PC while you were acting. Check it and try again.": "작업하는 동안 PC에서 내용이 바뀌었습니다. 확인한 뒤 다시 시도하세요.",
   "The move's details did not come in time. Try again.": "옮기기 정보가 제때 오지 않았습니다. 다시 시도하세요.",
   "The PC took too long to answer. Try again.": "PC가 너무 오래 응답하지 않았습니다. 다시 시도하세요.",
+  "The PC couldn't read it just now. Try again in a moment.": "PC가 지금은 읽지 못했습니다. 잠시 후 다시 시도하세요.",
+  "Try again in a moment.": "잠시 후 다시 시도하세요.",
   "OpenCode did not confirm the answer. Check the question before sending again.": "OpenCode에서 답변을 받았는지 확인되지 않았습니다. 다시 보내기 전에 질문을 확인하세요.",
   "The PC could not do that. Try again; if it keeps failing, restart Ovis on the PC.": "PC에서 그 작업을 할 수 없었습니다. 다시 시도하고, 계속 실패하면 PC에서 Ovis를 다시 시작하세요.",
   "Can't reach the PC. Check your connection, then try again.": "PC에 연결할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.",
@@ -785,6 +788,7 @@ export const KO_PARTS: Record<string, Record<string, string>> = {
   dashboard: DASHBOARD_KO,
   "runtime-move": RUNTIME_MOVE_KO,
   "move-suggestion": MOVE_SUGGESTION_KO,
+  browser: BROWSER_KO,
 };
 
 export const KO: Record<string, string> = Object.assign({}, ...Object.values(KO_PARTS));

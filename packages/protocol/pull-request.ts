@@ -76,6 +76,8 @@ export interface PullRequestMergeRequest {
   /** the base the view showed: a pull request moved to another base since is refused, not merged there */
   base_ref: string;
   method: PullRequestMergeMethod;
+  /** explicit owner/name (or host/owner/name) repository when merging a numbered PR from a non-default remote */
+  repo?: string;
 }
 
 export const PULL_REQUEST_MAX_THREADS = 100;
@@ -139,6 +141,8 @@ export interface PullRequestOverviewItem {
   url: string;
   head_ref: string;
   base_ref: string;
+  /** PR lifecycle state on the forge; absent defaults to "open" for older servers. */
+  state?: "open" | "merged" | "closed";
   draft: boolean;
   author: string | null;
   checks_state: "pass" | "fail" | "pending" | "none";

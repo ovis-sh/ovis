@@ -21,6 +21,7 @@ import { RELAY_JA } from "./i18n/relay.ja.ts";
 import { DASHBOARD_JA } from "./i18n/dashboard.ja.ts";
 import { RUNTIME_MOVE_JA } from "./i18n/runtime-move.ja.ts";
 import { MOVE_SUGGESTION_JA } from "./i18n/move-suggestion.ja.ts";
+import { BROWSER_JA } from "./i18n/browser.ja.ts";
 import { APP_NAMES_JA } from "./i18n/app-names.ts";
 
 /**
@@ -395,6 +396,8 @@ const BASE: Record<string, string> = {
   "It changed on the PC while you were acting. Check it and try again.": "操作中に PC 側で変更されました。確認してからもう一度お試しください。",
   "The move's details did not come in time. Try again.": "移行の情報が時間内に届きませんでした。もう一度お試しください。",
   "The PC took too long to answer. Try again.": "PC の応答に時間がかかりすぎました。もう一度お試しください。",
+  "The PC couldn't read it just now. Try again in a moment.": "PC は今は読み取れませんでした。少し待ってからもう一度お試しください。",
+  "Try again in a moment.": "少し待ってからもう一度お試しください。",
   "OpenCode did not confirm the answer. Check the question before sending again.": "OpenCode から回答の受信確認が届きませんでした。再送する前に質問を確認してください。",
   "The PC could not do that. Try again; if it keeps failing, restart Ovis on the PC.": "PC でその操作を実行できませんでした。もう一度お試しください。失敗が続く場合は PC で Ovis を再起動してください。",
   "Can't reach the PC. Check your connection, then try again.": "PC に接続できません。接続を確認してからもう一度お試しください。",
@@ -787,6 +790,7 @@ export const JA_PARTS: Record<string, Record<string, string>> = {
   dashboard: DASHBOARD_JA,
   "runtime-move": RUNTIME_MOVE_JA,
   "move-suggestion": MOVE_SUGGESTION_JA,
+  browser: BROWSER_JA,
 };
 
 export const JA: Record<string, string> = Object.assign({}, ...Object.values(JA_PARTS));
