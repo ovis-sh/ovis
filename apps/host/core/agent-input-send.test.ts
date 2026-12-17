@@ -324,7 +324,8 @@ it.each([
   ["pi", ["pi"], "pi/draft-typed-119.ansi"],
   ["codex", ["codex"], "codex-0.167.0/composer-ultra-draft-100.ansi"],
   ["codex", ["codex"], "codex/mention-closed-120.ansi"],
-  ...["gjc", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-typed-119.ansi`]),
+  ...["gjc", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "opencode", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-typed-119.ansi`]),
+  ["opencode", ["opencode"], "opencode/draft-session-typed-119.ansi"],
   ["omp", ["omp"], "omp/draft-lines-119.ansi"],
   ["omp", ["omp"], "omp/draft-slash-119.ansi"],
 ])("refuses an immediate send to %s over text typed in its input box (%s), typing nothing", async (agent, argv, screen) => {
@@ -339,7 +340,8 @@ it.each([
   // pi's autocomplete pushes its box up past the footer: the box is not made out, so the send goes as before
   ["pi", ["pi"], "pi/draft-slash-119.ansi"],
   ["codex", ["codex"], "codex-0.167.0/composer-ultra-empty-100.ansi"],
-  ...["gjc", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-empty-119.ansi`]),
+  ...["gjc", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "opencode", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-empty-119.ansi`]),
+  ["opencode", ["opencode"], "opencode/draft-session-empty-119.ansi"],
   // omp 18.8.7's framed editor was recorded only empty: its box reports no typed cells, so it is sent to as before
   ["omp", ["omp"], "omp/settings-idle-119.ansi"],
   ["an-unrecorded-agent", ["an-unrecorded-agent"], "pi/draft-typed-119.ansi"],
