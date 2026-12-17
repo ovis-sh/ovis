@@ -36,13 +36,13 @@ import { heldCandidate } from "../panes/command-sends.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { claudeAskPending } from "../dialogs/claude.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
-import { PendingInputs, samePendingIdentity, sameProcessBirth, type FirstMessageAsk, type HeldPiPin, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
+import { PendingInputs, samePendingIdentity, sameProcessBirth, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
 import { processStartedAtAsync } from "../platform/process-start.ts";
 import { agentProcessInFront } from "../panes/agent-process.ts";
 import { agentProcesses } from "../panes/transcript-paths.ts";
 import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
 import { matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
-import { checkPiTarget, piReceiptAnchor, piReportKept, piTarget, submittedPi } from "./pi-target.ts";
+import { checkPiPin, pinPiTarget, piReceiptAnchor, piTarget, submittedPi } from "./pi-target.ts";
 import { isPiProcess, piTranscriptPath, processArgv } from "../agents/pi/pi.ts";
 import { PendingRequestBook } from "../panes/pending-requests.ts";
 import { captureCodexDelivery, CodexDeliveries, type CodexDeliveryAnchor } from "../agents/codex/codex-delivery.ts";
@@ -297,7 +297,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
    * proof a page counts on its own clock, and one set back must not stretch it.
    */
   const completed: Array<{ paneId: string; key: string; id: string; outcome: "sent" | "discarded" | "consumed" | "held" | "uncertain" | "sending"; at: number; /** a resend's text, when one sent it */ hash?: string;
-    agySelection?: string | undefined; pi?: HeldPiPin | undefined;
+    agySelection?: string | undefined; pi?: PendingIdentity | undefined;
     /** a `sending` claim whose pane ended while its send was on its way: its held receipt is not put back */ gone?: true }> = [];
   const elapsed = (): number => performance.now();
   /**
@@ -385,8 +385,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     }
     const pi = await submitted.target;
     if (pi === undefined) return PI_SESSION_UNKNOWN;
-    if (identity.piSession) checkPiTarget(identity.piSession, pi);
-    else identity.piSession = pi;
+    pinPiTarget(identity, pi);
     return undefined;
   }
   const recordPiTyped = (owner: Client, paneId: string, requestId: number, text: string, identity: PendingIdentity, anchor: PiDeliveryAnchor | null | undefined,
@@ -802,7 +801,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const pi = pinned?.piSession;
     if (pinned?.agent === "pi" && !pi) throw new HerdrError(PI_SESSION_UNKNOWN.code, PI_SESSION_UNKNOWN.message);
     if (pinned !== null && pi !== undefined) {
-      checkPiTarget(pi, await piTarget(paneId));
+      checkPiPin(pinned, await piTarget(paneId));
       await stillInFront(paneId, pinned.processPid, pinned, false, pane);
     }
     const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
@@ -821,8 +820,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     }
     await sameStart(pinned);
     // /tree can leave and return to the same leaf during either read without changing the PID.
-    if (pi) checkPiTarget(pi, await piTarget(paneId));
-    if (pinned) await piReportKept(paneId, pinned);
+    if (pinned && pi) checkPiPin(pinned, await piTarget(paneId));
     return screen;
   }
   async function pendingContext(owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted = false, agentOnly = false, acceptWaitingCard = false, submittedOmoDisplayed?: string | null): Promise<PendingContextRead> {
@@ -910,7 +908,6 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       omoSessionOf: (id) => omo.sessionOf(id),
       verifyLiveOmoOwner,
       stillInFront,
-      piReportKept,
     }, targetOptions);
 
   const dispatchPendingText = createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo: verifyLiveOmoOwner, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped });

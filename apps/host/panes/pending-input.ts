@@ -34,8 +34,6 @@ export interface PendingIdentity {
   piSession?: { readonly path: string; readonly fileIdentity: string | null; readonly selection?: string | undefined; readonly herdrNamed?: true };
 }
 
-export type HeldPiPin = { readonly session: string | null; readonly piSession: PendingIdentity["piSession"] };
-
 /** Whether two reads of a process's start name the same process. macOS allows a second: its birth was once read from
  * `ps`'s whole elapsed seconds, now from the kernel exactly. */
 export function sameProcessBirth(before: number, after: number, platform: NodeJS.Platform = process.platform): boolean {
@@ -311,10 +309,10 @@ export class PendingInputs<Owner, Lease> {
   unverifiedLaunch(id: string): Fault | undefined { return this.records.get(id)?.identity.unverifiedLaunch; }
   resendTarget(id: string): string | undefined { return this.records.get(id)?.identity.pendingTarget; }
   resendAgySelection(id: string): string | undefined { return this.records.get(id)?.identity.agySelection; }
-  /** The Pi session a held copy was pinned to: herdr's report and the branch target, for a resend of that copy. */
-  resendPi(id: string): HeldPiPin | undefined {
+  /** The identity a held Pi copy was pinned to (agent, terminal, process, herdr's report, branch), for a resend of that copy. */
+  resendPi(id: string): PendingIdentity | undefined {
     const identity = this.records.get(id)?.identity;
-    return identity?.agent === "pi" ? { session: identity.session, piSession: identity.piSession } : undefined;
+    return identity?.agent === "pi" ? { ...identity } : undefined;
   }
 
   holds(paneId: string): boolean { return [...this.records.values()].some((item) => item.paneId === paneId); }

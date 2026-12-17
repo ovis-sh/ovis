@@ -20,7 +20,7 @@ import type { PendingIdentity } from "../panes/pending-input.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { ovisWriter, type OvisSource, type Writer, type WriteTargetGuard } from "../terminal/input-ledger.ts";
-import { checkPiTarget, piTarget, submittedPi } from "./pi-target.ts";
+import { checkPiPin, piTarget, submittedPi } from "./pi-target.ts";
 
 export const TARGET_CHANGED_FAULT = {
   code: "pending_target_changed",
@@ -188,8 +188,6 @@ export interface TargetWriterDeps {
   readonly omoSessionOf: (paneId: string) => { sessionId: string } | null | undefined;
   readonly verifyLiveOmoOwner: (paneId: string, pinned: PendingIdentity, pane?: HerdrPane) => Promise<boolean>;
   readonly stillInFront: (paneId: string, current: number | null | undefined, pinned?: PendingIdentity | null, agentOnly?: boolean, pane?: HerdrPane) => Promise<void>;
-  /** herdr's own Pi report, once part of the identity, read again after the Pi branch check (pi-target.ts piReportKept). */
-  readonly piReportKept: (paneId: string, pinned: PendingIdentity) => Promise<void>;
   readonly platform?: NodeJS.Platform | undefined;
   readonly processTable?: (() => Promise<windowsProcesses.ProcessRow[]>) | undefined;
 }
@@ -316,8 +314,7 @@ export function createTargetWriter(
         return fail(new HerdrError("input_not_ready", "Pi's session could not be confirmed; review the saved message before sending it"));
       }
       try {
-        checkPiTarget(identity.piSession, await piTarget(paneId));
-        await deps.piReportKept(paneId, identity);
+        checkPiPin(identity, await piTarget(paneId));
       } catch (error) {
         return fail(error);
       }

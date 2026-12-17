@@ -1,103 +1,118 @@
 import { capturePiDeliveryAnchorRetrying, type PiDeliveryAnchor } from "../agents/pi/pi-delivery.ts";
-import { piTranscriptPath, piUnwrittenHeaderId } from "../agents/pi/pi.ts";
+import { piTranscriptPath, piUnwrittenHeaderId, type PiTranscriptOptions } from "../agents/pi/pi.ts";
 import { agentSessionKey } from "../../../packages/protocol/live-session.ts";
-import type { PiBranchSelection } from "../../../packages/protocol/pi-ask-bridge.ts";
 import type { AgentInfo } from "../../../packages/protocol/runtime-api.ts";
-import { HerdrError, paneGet } from "../herdr/client.ts";
-import type { HeldPiPin, PendingIdentity } from "../panes/pending-input.ts";
+import { HerdrError } from "../herdr/client.ts";
+import { samePendingIdentity, type PendingIdentity } from "../panes/pending-input.ts";
 
 type Target = NonNullable<PendingIdentity["piSession"]>;
+/** What one confirmed lookup saw: the Pi target, and the terminal herdr's agent record named. */
+type Seen = Target & { readonly terminalId: string };
 
 const piChanged = () => new HerdrError("pending_target_changed", "Pi changed conversations. Review the message before sending it again.");
 
-/** herdr's own Pi report is part of a message's identity once either capture saw it: the pane snapshot's session or agent.get's. */
-export const piReportRequired = (identity: PendingIdentity): boolean =>
-  identity.agent === "pi" && (identity.session != null || identity.piSession?.herdrNamed === true);
+/** herdr's own report as it names a Pi file: the key a pane snapshot pins (`PendingIdentity.session`). */
+const piReportKey = (path: string): string | null => agentSessionKey({ agent: "pi", kind: "path", source: "herdr:pi", value: path });
 
-/**
- * herdr's own Pi report, read once more after the branch lookup as the last check before a write: a report lost while that
- * lookup awaited is not seen by it. herdr cannot compare and write in one call, so a loss during the write's own call is not seen.
- */
-export async function piReportKept(paneId: string, pinned: PendingIdentity): Promise<void> {
-  if (!piReportRequired(pinned)) return;
-  const now = agentSessionKey((await paneGet(paneId)).agent_session);
-  if (now === null || (pinned.session != null && now !== pinned.session)) throw piChanged();
+/** A pin whose snapshot report names another file than the extension's target is no pin. */
+const reportDisagrees = (pinned: PendingIdentity): boolean =>
+  pinned.session != null && pinned.piSession != null && pinned.session !== piReportKey(pinned.piSession.path);
+
+/** One confirmed lookup ending on the extension's branch proof (piTranscriptPath), and what it saw. */
+async function look(paneId: string, options: PiTranscriptOptions = {}) {
+  let agent: AgentInfo | undefined;
+  const found = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true, ...options,
+    onAgent: (seen) => { agent = seen; } }).catch(() => null);
+  if (!found || !agent) return { found: null, seen: undefined };
+  const named = agent.agent_session ? { herdrNamed: true as const } : {};
+  const seen: Seen = "unwritten" in found ? { path: found.unwritten.path, fileIdentity: null, terminalId: agent.terminal_id, ...named }
+    : { path: found.path, fileIdentity: found.identity, selection: found.selection?.generation, terminalId: agent.terminal_id, ...named };
+  return { found, seen };
 }
 
-/** A saved copy sent again keeps the Pi pin its held message was taken under; another report or branch then holds it. */
-export function adoptHeldPiPin(current: PendingIdentity, held: HeldPiPin): void {
-  if (held.session != null && current.session !== held.session) throw piChanged();
+/** Start at frame admission, not in the pane's serialized lane. A cold result stays cold. */
+export async function piTarget(paneId: string, onForegroundPi?: () => void, agent?: AgentInfo | null): Promise<Seen | undefined> {
+  return (await look(paneId, { onForegroundPi, ...(agent === undefined ? {} : { agent }) })).seen;
+}
+
+/**
+ * The extension's live session and branch are the primary proof. herdr-core never reports a Pi session, so there the
+ * extension alone counts. A herdr report pinned by either capture (the pane snapshot's `session`, or a lookup's own
+ * agent.get, `herdrNamed`) is evidence too: it must name the pinned file, and the lookup now must have seen it at its start
+ * and again before its last extension read, in the pinned terminal. Losing it (an exit or replacement herdr saw first) is
+ * no proof that nothing changed. A report that appears later is taken only when it names the extension's file.
+ */
+export function checkPiPin(pinned: PendingIdentity, now: Seen | undefined): void {
+  const pin = pinned.piSession;
+  const reported = pinned.session != null || pin?.herdrNamed === true;
+  if (!pin || !now || reportDisagrees(pinned) || now.path !== pin.path || now.selection !== pin.selection
+    || (pin.fileIdentity !== null && now.fileIdentity !== pin.fileIdentity)
+    || now.terminalId !== pinned.terminalId || (reported && now.herdrNamed !== true)) {
+    throw piChanged();
+  }
+}
+
+/** Pin what a lookup saw, or check it against the pin already held and keep the stronger evidence of the two. */
+export function pinPiTarget(identity: PendingIdentity, seen: Seen): void {
+  if (identity.piSession) {
+    checkPiPin(identity, seen);
+    if (seen.herdrNamed && !identity.piSession.herdrNamed) identity.piSession = { ...identity.piSession, herdrNamed: true };
+    return;
+  }
+  const { terminalId, ...target } = seen;
+  identity.piSession = target;
+  if (terminalId !== identity.terminalId || reportDisagrees(identity)) throw piChanged();
+}
+
+/**
+ * A saved copy sent again goes only where its held message was pinned: the check a steer of the held row makes
+ * (pendingContext), the same agent, terminal, session and process with herdr's report kept, then the held Pi pin, which
+ * the resend's own capture can only strengthen (pinPiTarget).
+ */
+export function adoptHeldPiPin(current: PendingIdentity, held: PendingIdentity): void {
+  if (!samePendingIdentity(held, current) || (held.session != null && current.session == null)) throw piChanged();
   if (held.piSession) current.piSession = held.piSession;
 }
 
-/** A receipt lookup that finds the required herdr report missing marks the target changed, even if the report is back later. */
+/**
+ * A receipt lookup after the paste that cannot confirm the pinned target (no answer, another file, branch, agent,
+ * terminal or report) marks the target changed, so the Enter is withheld even if all is back by the next check.
+ */
 async function receiptLookup(paneId: string, identity: PendingIdentity) {
-  let reported = false;
-  const found = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true,
-    onHerdrSession: () => { reported = true; } }).catch(() => null);
-  if (found === null || reported || !piReportRequired(identity)) return found;
-  identity.piConflict = true;
-  return null;
+  const { found, seen } = await look(paneId);
+  try { checkPiPin(identity, seen); } catch {
+    identity.piConflict = true;
+    return null;
+  }
+  return found;
 }
 
 /** The transcript position a pinned Pi message's receipt starts from, read after its paste; null leaves it unconfirmed. */
 export async function piReceiptAnchor(paneId: string, identity: PendingIdentity): Promise<PiDeliveryAnchor | null> {
   const found = await receiptLookup(paneId, identity);
   if (found === null) return null;
-  const path = "unwritten" in found ? found.unwritten.path : found.path;
-  if (!identity.piSession || path !== identity.piSession.path
-    || ("path" in found && found.selection?.generation !== identity.piSession.selection)) return null;
   if (!("unwritten" in found)) return capturePiSelectedAnchor(paneId, found, identity);
   // Pi 1.3 names a prospective file `<UTC timestamp>_<session UUID>.jsonl`; its header
   // carries only that UUID. Anything outside the exact contract is confirmation-unavailable.
-  const expected = piUnwrittenHeaderId(path);
-  return expected === null ? null : capturePiDeliveryAnchorRetrying(path, true, expected);
-}
-
-/**
- * Start at frame admission, not in the pane's serialized lane. A cold result stays cold.
- * `herdrNamed` records that herdr's own session report was part of the evidence this lookup checked.
- */
-export async function piTarget(paneId: string, onForegroundPi?: () => void, agent?: AgentInfo | null): Promise<Target | undefined> {
-  let herdrNamed = false;
-  const found = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true, onForegroundPi,
-    onHerdrSession: () => { herdrNamed = true; }, ...(agent === undefined ? {} : { agent }) }).catch(() => null);
-  if (!found) return undefined;
-  const named = herdrNamed ? { herdrNamed: true as const } : {};
-  return "unwritten" in found ? { path: found.unwritten.path, fileIdentity: null, ...named }
-    : { path: found.path, fileIdentity: found.identity, selection: found.selection?.generation, ...named };
+  const expected = piUnwrittenHeaderId(found.unwritten.path);
+  return expected === null ? null : capturePiDeliveryAnchorRetrying(found.unwritten.path, true, expected);
 }
 
 /**
  * An append can land during capture backoff or after the offset was taken, so pair the offset
  * only with a leaf that was selected on both sides of it. Another branch (a new generation) is null.
  */
-async function capturePiSelectedAnchor(paneId: string, found: { path: string; identity: string; selection?: PiBranchSelection }, pinned: PendingIdentity): Promise<PiDeliveryAnchor | null> {
+async function capturePiSelectedAnchor(paneId: string, found: Extract<NonNullable<Awaited<ReturnType<typeof piTranscriptPath>>>, { path: string }>, pinned: PendingIdentity): Promise<PiDeliveryAnchor | null> {
   let selection = found.selection;
   for (let attempt = 0; attempt < 3; attempt++) {
     const anchor = await capturePiDeliveryAnchorRetrying(found.path);
     if (!anchor || !selection) return anchor;
     const current = await receiptLookup(paneId, pinned);
-    if (!current || !("path" in current) || current.path !== found.path || current.identity !== found.identity
-      || current.selection?.generation !== selection.generation) return null;
+    if (!current || !("path" in current) || !current.selection) return null;
     if (current.selection.leaf === selection.leaf) return { ...anchor, ...selection };
     selection = current.selection;
   }
   return null;
-}
-
-/**
- * The extension's live session and branch are the primary proof. herdr-core never reports a Pi
- * session, so there the extension alone counts; but a herdr report seen at submit is evidence too,
- * and its loss (an exit or replacement herdr saw first) is not proof that nothing changed. A report
- * that appears later must already name the extension's file (`piTranscriptPath`).
- */
-export function checkPiTarget(expected: Target, now: Target | undefined): void {
-  if (now?.path !== expected.path || now.selection !== expected.selection
-    || (expected.fileIdentity !== null && now.fileIdentity !== expected.fileIdentity)
-    || (expected.herdrNamed === true && now.herdrNamed !== true)) {
-    throw piChanged();
-  }
 }
 
 /** Keep the foreground evidence available while the slower branch check is still running. */

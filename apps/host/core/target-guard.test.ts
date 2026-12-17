@@ -24,6 +24,7 @@ import * as omoMod from "../agents/omo/omo.ts";
 import * as omoControl from "../agents/omo/omo-control.ts";
 import * as omoPaneSocketMod from "../panes/omo-pane-socket.ts";
 import * as piMod from "../agents/pi/pi.ts";
+import { heldToPiLookup, piRecord } from "../agents/pi/pi-lookup.fake.ts";
 import { parsePrompt } from "../dialogs/live.ts";
 import { parsedByPublicPrompt } from "../dialogs/shared.ts";
 import { queuedQuestionCurrent, readKnownPrompt } from "../panes/prompt-read.ts";
@@ -756,12 +757,12 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
 
   it("withholds Pi Enter if Pi switches branches on the same PID during the final foreground lookup", async () => {
     let branchGen = "gen-A";
-    spyOn(piMod, "piTranscriptPath").mockImplementation(async () => ({
+    spyOn(piMod, "piTranscriptPath").mockImplementation(async (_pane, _dir, options) => heldToPiLookup(options, async () => piRecord("p"), {
       path: "/tmp/pi-session.jsonl",
       agentDir: null,
       identity: "dev:1",
-      selection: { generation: branchGen, leaf: branchGen, ancestry: new Set([branchGen]) },
-    }) as Awaited<ReturnType<typeof piMod.piTranscriptPath>>);
+      selection: { generation: branchGen, leaf: branchGen },
+    }));
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
     let pasted = false;
     let switchDuringEnterForeground = false;

@@ -10,6 +10,7 @@ import {
 } from "../../../../packages/protocol/pi-ask-bridge.ts";
 import type { SlashCommand } from "../../../../packages/protocol/protocol.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
+import { agentSessionKey } from "../../../../packages/protocol/live-session.ts";
 import { registerCatalogSource } from "../common/catalog-sources.ts";
 import { agentGet, paneProcessInfo } from "../../herdr/client.ts";
 import { recentProcessTable, runsAgent } from "../common/agent-processes.ts";
@@ -55,12 +56,17 @@ export type PiTranscriptOptions = {
   environOf?: (pid: number) => readonly string[] | null;
   argvOf?: (pid: number) => readonly string[] | null;
   processesAfter?: () => Promise<readonly PiProcess[] | null>;
+  /** herdr's agent record read again before a write check's last extension read (agentGet by default). */
+  agentAfter?: () => Promise<Awaited<ReturnType<typeof agentGet>> | null>;
   /** Pending send: recheck a live extension after the foreground check. */
   confirmExtensionSession?: boolean;
   /** A writer must not switch agents while a foreground Pi bridge is still proving its branch. */
   onForegroundPi?: (() => void) | undefined;
-  /** herdr's own agent_session names a pi file; a confirmed lookup also requires the extension to name the same one. */
-  onHerdrSession?: (() => void) | undefined;
+  /**
+   * The herdr agent record this lookup went by: its session report (a confirmed lookup requires the extension to name the
+   * same file) and its terminal. A write check reads it again before its last extension read.
+   */
+  onAgent?: ((agent: Awaited<ReturnType<typeof agentGet>>) => void) | undefined;
   /** A file-only legacy bridge cannot identify the branch for Chat. */
   requireBranch?: boolean;
   /** The pane's pi processes this lookup went by, for a caller that names one of them alongside its answer. */
@@ -677,7 +683,7 @@ export async function piTranscriptPath(
   const session = agent.agent_session;
   const absent = session === undefined || session === null;
   if (!absent && (session.agent !== "pi" || session.source !== "herdr:pi" || session.kind !== "path" || typeof session.value !== "string")) return null;
-  if (!absent) options.onHerdrSession?.();
+  options.onAgent?.(agent);
 
   const { info, syntheticList } = await initialProcessInfo(paneId, options);
   const home = options.home ?? userHome();
@@ -735,6 +741,11 @@ export async function piTranscriptPath(
   if (authorized !== null) {
     if (authorized.size === 0n) return null;
     if (options.confirmExtensionSession && bridge && live?.selection) {
+      // herdr's record once more, before the extension's last word: a report or terminal that changed while this lookup
+      // awaited is not the one it started from. The branch proof below stays the last read before a write.
+      const again = await (options.agentAfter ?? (() => agentGet(paneId)))().catch(() => null);
+      if (!again || labelledAgent(again.agent) !== "pi" || again.terminal_id !== agent.terminal_id
+        || agentSessionKey(again.agent_session ?? null) !== agentSessionKey(session ?? null)) return null;
       // Authorizing the file also yields. End a write check on the extension, not a filesystem result.
       const last = await bridgeState(bridge.socket, undefined, platform);
       if (last?.pid !== bridge.pid || last.sessionFile !== live.path || last.selection?.generation !== live.selection.generation

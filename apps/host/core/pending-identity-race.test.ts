@@ -9,6 +9,7 @@ import * as claudeSessions from "../agents/claude/claude-sessions.ts";
 import * as client from "../herdr/client.ts";
 import * as opencode from "../panes/opencode-native.ts";
 import * as pi from "../agents/pi/pi.ts";
+import { heldToPiLookup } from "../agents/pi/pi-lookup.fake.ts";
 import * as piDelivery from "../agents/pi/pi-delivery.ts";
 import * as processStart from "../platform/process-start.ts";
 import { connectionData, type Client } from "./connections.ts";
@@ -231,25 +232,24 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
       spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1_000);
       spyOn(client, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: foreground }));
       spyOn(client, "paneRead").mockResolvedValue({ text: "" } as Awaited<ReturnType<typeof client.paneRead>>);
-      spyOn(client, "paneGet").mockImplementation(async () => ({ ...pane }) as HerdrPane);
-      spyOn(client, "paneSendText").mockImplementation(async () => {
+      spyOn(client, "paneSendText").mockImplementation(async (_pane, _text, _socket, guard, confirm) => {
+        if ((confirm && !await confirm()) || (guard && !guard())) throw new client.HerdrError("cancelled", "Input guard refused the paste");
         writes.push("paste");
         if (change === "reported Pi navigates during paste") navigate();
         if (change === "Pi switched during paste #4232" || change === "Pi retry session changes during paste") switchSession();
       });
-      spyOn(client, "paneSendKeys").mockImplementation(async (_pane, keys, _options, allowed) => {
-        if (allowed && !allowed()) throw new client.HerdrError("cancelled", "Input guard refused the key");
+      spyOn(client, "paneSendKeys").mockImplementation(async (_pane, keys, _options, allowed, confirm) => {
+        if ((confirm && !await confirm()) || (allowed && !allowed())) throw new client.HerdrError("cancelled", "Input guard refused the key");
         writes.push(...keys);
       });
       const written = statSync(path, { bigint: true });
       const file = { path, agentDir: null, identity: `${written.dev}:${written.ino}` };
-      let answer: Awaited<ReturnType<typeof pi.piTranscriptPath>> = reported
-        ? { ...file, selection: { generation: "original", leaf: "base" } } : file;
-      // the lookup tells its caller when herdr's own report is part of its evidence, as the real one does
-      const resolved = spyOn(pi, "piTranscriptPath").mockImplementation(async (_pane, _dir, options) => {
-        if (pane.agent_session) options?.onHerdrSession?.();
-        return answer;
-      });
+      const original = { ...file, selection: { generation: "original", leaf: "base" } };
+      let answer: Awaited<ReturnType<typeof pi.piTranscriptPath>> = original;
+      // what the extension proves now, held to what the real lookup refuses (herdr's record is the pane's)
+      const lookup = (options: pi.PiTranscriptOptions | undefined, found: typeof answer) =>
+        heldToPiLookup(options, async () => ({ ...pane }) as HerdrPane, found);
+      const resolved = spyOn(pi, "piTranscriptPath").mockImplementation(async (_pane, _dir, options) => lookup(options, answer));
       function navigate(): void {
         answer = { ...file, selection: { generation: "returned", leaf: "base" } };
       }
@@ -280,7 +280,7 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
         const other = join(root, "second.jsonl");
         writeFileSync(other, JSON.stringify({ type: "session", version: 3, id: "second" }) + "\n");
         const next = statSync(other, { bigint: true });
-        answer = { path: other, agentDir: null, identity: `${next.dev}:${next.ino}` };
+        answer = { path: other, agentDir: null, identity: `${next.dev}:${next.ino}`, selection: { generation: "second", leaf: "second" } };
       }
 
       const retry = change === "Pi retry session still unknown" || change === "Pi retry session changes during paste";
@@ -289,19 +289,19 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
       const first = change === "workspace first message changes Pi session" || change === "workspace first message has no Pi session proof";
       if (unknown) resolved.mockResolvedValueOnce(null);
       if (change === "Pi owner closed during enqueue proof") {
-        resolved.mockImplementationOnce(async () => {
+        resolved.mockImplementationOnce(async (_pane, _dir, options) => {
           delivery.closeConnection(owner);
-          return { path, agentDir: null, identity: `${written.dev}:${written.ino}` };
+          return lookup(options, original);
         });
       }
       // the page detaches from the pane (terminalFrames.detach: holdPending, then the claim goes) while the open
       // connection's submit waits on the Pi session proof, after its last lease check
       if (change === "Pi owner detached during enqueue proof") {
-        resolved.mockImplementationOnce(async () => {
+        resolved.mockImplementationOnce(async (_pane, _dir, options) => {
           delivery.holdPending(owner, "p");
           owner.data.attached.delete("p");
           facts.member = facts.claimed = facts.sameClaim = false;
-          return { path, agentDir: null, identity: `${written.dev}:${written.ino}` };
+          return lookup(options, original);
         });
       }
       if (change === "idle Pi enqueue session unknown") pane.agent_status = "idle";
@@ -323,9 +323,9 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
       if (change === "reported Pi navigates before paste") navigate();
       if (change === "reported Pi loses its live branch") answer = file;
       if (change === "reported Pi loses only its native report") delete pane.agent_session;
-      if (change === "foreground changes during Pi proof") resolved.mockImplementationOnce(async () => {
+      if (change === "foreground changes during Pi proof") resolved.mockImplementationOnce(async (_pane, _dir, options) => {
         foreground = [{ pid: 41002, name: "pi" }];
-        return { path, agentDir: null, identity: `${written.dev}:${written.ino}` };
+        return lookup(options, original);
       });
       pane.agent_status = "idle";
       delivery.pending.status("p", "idle");
