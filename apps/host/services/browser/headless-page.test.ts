@@ -13,7 +13,9 @@ it("refuses at once a browser that cannot be started, rather than waiting on it"
     const existsBefore = new Set(readdirSync(tmpdir()));
     const exits: string[] = [];
     const opened = openHeadlessPage({ onFrame: () => undefined, onExit: () => exits.push("exit") });
-    await expect(opened).rejects.toThrow("the browser could not be started");
+    const failure = await opened.then(() => null, (error: unknown) => error as Error & { cause?: { code?: string } });
+    expect(failure?.message).toBe("the browser could not be started (EACCES)");
+    expect(failure?.cause?.code).toBe("EACCES");
     expect(exits).toEqual([]);
     expect(readdirSync(tmpdir()).some((name) => name.startsWith(`ovis-agent-browser-`) && !existsBefore.has(name))).toBe(false);
   });

@@ -165,12 +165,13 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
   ];
   const child: ChildProcess = spawn(chrome, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   // a process that could not be started reports `error` and may never report `exit`
-  const gone = new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.once("error", () => resolve()); });
+  let failed: (Error & { code?: string }) | undefined;
+  const gone = new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.once("error", (error) => { failed = error; resolve(); }); });
   const [output, input] = [child.stdio[3], child.stdio[4]];
   if (output === null || output === undefined || input === null || input === undefined) {
     await gone;
     rmSync(profile, { recursive: true, force: true });
-    throw new Error("the browser could not be started");
+    throw new Error(`the browser could not be started (${failed?.code ?? "no pipe"})`, { cause: failed });
   }
   let said = "";
   child.stderr?.setEncoding("utf8");

@@ -49,7 +49,8 @@ export function BrowserControlView({ state, onInput, onHandBack }: BrowserContro
       y: clamp((event.clientY - box.top) / box.height * CONTROL_VIEWPORT.height, CONTROL_VIEWPORT.height),
     };
   };
-  // what the field holds is sent and cleared: whichever of input and compositionend comes first sends it, once
+  // what the field holds is sent and cleared, so it goes once: after compositionend the send waits a task, since WebKit
+  // updates the field with an input event after compositionend (as components/TerminalInput.tsx does)
   const sendTyped = (): void => {
     const field = typing.current;
     if (field === null || field.value === "") return;
@@ -87,7 +88,7 @@ export function BrowserControlView({ state, onInput, onHandBack }: BrowserContro
         onPointerDown={onPointerDown} onWheel={onWheel}>
         <textarea ref={typing} className="absolute top-0 left-0 h-px w-px resize-none overflow-hidden border-0 p-0 opacity-0" aria-label={t("The agent's page. Click, scroll or type here to take it over.")}
           autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-          onKeyDown={onKeyDown} onInput={(event) => { if (!(event.nativeEvent as InputEvent).isComposing) sendTyped(); }} onCompositionEnd={sendTyped} />
+          onKeyDown={onKeyDown} onInput={(event) => { if (!(event.nativeEvent as InputEvent).isComposing) sendTyped(); }} onCompositionEnd={() => setTimeout(sendTyped)} />
         {frame === null
           ? <p className="m-0 p-[var(--space-4)] text-sm text-text-dim">{t("Starting the agent's browser…")}</p>
           : <img className="block h-full w-full select-none" src={frame.data} alt="" draggable={false} />}
