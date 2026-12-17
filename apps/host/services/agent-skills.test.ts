@@ -8,15 +8,17 @@ import { AGENT_SKILL_NAMES, installAgentSkills, removeAgentSkills, renderAgentSk
 let root: string;
 let places: AgentSkillPlaces;
 const at = (version: string): AgentSkillPlaces => ({ ...places, version });
-const agentsCopy = (name: string) => join(root, "home", ".agents", "skills", name, "SKILL.md");
-const claudeCopy = (name: string) => join(root, "home", ".claude", "skills", name, "SKILL.md");
+const home = () => join(root, "home");
+const agentsCopy = (name: string) => join(home(), ".agents", "skills", name, "SKILL.md");
+const claudeCopy = (name: string) => join(home(), ".claude", "skills", name, "SKILL.md");
 const stampOf = (text: string): string | null => text.match(/^metadata:\n {2}version: "([^"]+)"$/m)?.[1] ?? null;
 const copies = (status: ReturnType<typeof agentSkillsStatus>) => status.skills.flatMap((skill) => skill.copies.map((copy) => ({ name: skill.name, ...copy })));
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "ovis-agent-skills-"));
-  mkdirSync(join(root, "state"));
-  places = { home: join(root, "home"), env: {}, stateDir: join(root, "state"), version: "0.5.17" };
+  // Claude Code is installed: its config folder is there
+  mkdirSync(join(root, "home", ".claude"), { recursive: true });
+  places = { home: home(), env: {}, version: "0.5.17" };
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -32,24 +34,49 @@ describe("installAgentSkills", () => {
     }
     expect(copies(status).map(({ state, version }) => ({ state, version }))).toEqual(copies(status).map(() => ({ state: "installed", version: "0.5.17" })));
     expect(status.app_version).toBe("0.5.17");
+    expect(status.outdated).toBe(false);
   });
 
   it("follows CLAUDE_CONFIG_DIR for Claude Code's copy", () => {
     const config = join(root, "claude-config");
+    mkdirSync(config);
     installAgentSkills({ ...places, env: { CLAUDE_CONFIG_DIR: config } }, { automatic: true });
     expect(existsSync(join(config, "skills", "ovis-workspace", "SKILL.md"))).toBe(true);
     expect(existsSync(claudeCopy("ovis-workspace"))).toBe(false);
   });
 
+  it("makes no Claude Code folder where Claude Code is not installed", () => {
+    rmSync(join(home(), ".claude"), { recursive: true });
+    const status = installAgentSkills(places, { automatic: true });
+    expect(existsSync(join(home(), ".claude"))).toBe(false);
+    expect(copies(status).map((copy) => copy.place)).toEqual(["agents", "agents"]);
+    expect(existsSync(agentsCopy("ovis-setup"))).toBe(true);
+  });
+
   it("updates its own copy when the app's version changes", () => {
     installAgentSkills(at("0.5.16"), { automatic: true });
     expect(stampOf(readFileSync(agentsCopy("ovis-workspace"), "utf8"))).toBe("0.5.16");
+    expect(agentSkillsStatus(places).outdated).toBe(true);
     const status = installAgentSkills(at("0.5.17"), { automatic: true });
     for (const name of AGENT_SKILL_NAMES) {
       expect(readFileSync(agentsCopy(name), "utf8")).toBe(renderAgentSkill(name, "0.5.17"));
       expect(readFileSync(claudeCopy(name), "utf8")).toBe(renderAgentSkill(name, "0.5.17"));
     }
     expect(copies(status).every((copy) => copy.state === "installed" && copy.version === "0.5.17")).toBe(true);
+  });
+
+  it("never writes an older version over a newer copy another Ovis on this PC wrote, asked or not", () => {
+    installAgentSkills(at("0.5.17"), { automatic: true });
+    for (const automatic of [true, false]) {
+      const older = installAgentSkills(at("0.5.16"), { automatic });
+      expect(readFileSync(agentsCopy("ovis-workspace"), "utf8")).toBe(renderAgentSkill("ovis-workspace", "0.5.17"));
+      expect(older.outdated).toBe(false);
+      expect(copies(older).every((copy) => copy.state === "installed" && copy.version === "0.5.17")).toBe(true);
+    }
+    installAgentSkills(at("0.5.17-beta.3"), { automatic: true });
+    expect(stampOf(readFileSync(claudeCopy("ovis-setup"), "utf8"))).toBe("0.5.17");
+    installAgentSkills(at("0.5.18-beta.1"), { automatic: true });
+    expect(stampOf(readFileSync(claudeCopy("ovis-setup"), "utf8"))).toBe("0.5.18-beta.1");
   });
 
   it("leaves a copy the person edited, and says it is customized", () => {
@@ -67,17 +94,17 @@ describe("installAgentSkills", () => {
   });
 
   it("leaves a copy the person wrote there before Ovis did, or linked there", () => {
-    mkdirSync(join(root, "home", ".agents", "skills", "ovis-setup"), { recursive: true });
+    mkdirSync(join(home(), ".agents", "skills", "ovis-setup"), { recursive: true });
     writeFileSync(agentsCopy("ovis-setup"), "---\nname: ovis-setup\ndescription: mine\n---\n");
     const linkedFrom = join(root, "checkout", "skills", "ovis-workspace");
     mkdirSync(linkedFrom, { recursive: true });
     writeFileSync(join(linkedFrom, "SKILL.md"), "from my checkout\n");
-    mkdirSync(join(root, "home", ".claude", "skills"), { recursive: true });
-    symlinkSync(linkedFrom, join(root, "home", ".claude", "skills", "ovis-workspace"), "dir");
+    mkdirSync(join(home(), ".claude", "skills"), { recursive: true });
+    symlinkSync(linkedFrom, join(home(), ".claude", "skills", "ovis-workspace"), "dir");
 
     const status = installAgentSkills(places, { automatic: true });
     expect(readFileSync(agentsCopy("ovis-setup"), "utf8")).toContain("description: mine");
-    expect(lstatSync(join(root, "home", ".claude", "skills", "ovis-workspace")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(home(), ".claude", "skills", "ovis-workspace")).isSymbolicLink()).toBe(true);
     expect(readFileSync(join(linkedFrom, "SKILL.md"), "utf8")).toBe("from my checkout\n");
     expect(copies(status).filter((copy) => copy.state === "customized").map(({ name, place }) => `${name}@${place}`).sort()).toEqual(["ovis-setup@agents", "ovis-workspace@claude"]);
 
@@ -86,40 +113,84 @@ describe("installAgentSkills", () => {
     expect(readFileSync(agentsCopy("ovis-setup"), "utf8")).toContain("description: mine");
   });
 
-  it("takes over a copy that is exactly the skill this version ships, as the guide's curl wrote it", () => {
-    mkdirSync(join(root, "home", ".agents", "skills", "ovis-setup"), { recursive: true });
-    writeFileSync(agentsCopy("ovis-setup"), renderAgentSkill("ovis-setup", null));
+  it("neither takes over nor removes a copy without Ovis's record, even one that is exactly the text it ships", () => {
+    mkdirSync(join(home(), ".claude", "skills", "ovis-setup"), { recursive: true });
+    const curled = renderAgentSkill("ovis-setup", null);
+    writeFileSync(claudeCopy("ovis-setup"), curled);
+    expect(copies(installAgentSkills(places, { automatic: true })).find((copy) => copy.name === "ovis-setup" && copy.place === "claude")?.state).toBe("customized");
+    expect(readFileSync(claudeCopy("ovis-setup"), "utf8")).toBe(curled);
+    removeAgentSkills(places);
+    expect(readFileSync(claudeCopy("ovis-setup"), "utf8")).toBe(curled);
+  });
+
+  it("finishes a write that stopped between Ovis's record and the skill, rather than taking the copy for the person's", () => {
+    installAgentSkills(at("0.5.16"), { automatic: true });
+    const folder = join(home(), ".agents", "skills", "ovis-workspace");
+    const before = readFileSync(join(folder, "SKILL.md"), "utf8");
+    // 0.5.17 wrote its record, and stopped before the skill itself
+    installAgentSkills(at("0.5.17"), { automatic: true });
+    const record = readFileSync(join(folder, ".ovis-skill.json"), "utf8");
+    writeFileSync(join(folder, "SKILL.md"), before);
+    expect(copies(agentSkillsStatus(places)).find((copy) => copy.name === "ovis-workspace" && copy.place === "agents")?.state).toBe("installed");
+    expect(record).toContain("0.5.17");
+    installAgentSkills(at("0.5.17"), { automatic: true });
+    expect(readFileSync(join(folder, "SKILL.md"), "utf8")).toBe(renderAgentSkill("ovis-workspace", "0.5.17"));
+  });
+
+  it("writes nothing through a skills folder linked to a place outside the home", () => {
+    const outside = join(root, "dotfiles", "agents-skills");
+    mkdirSync(outside, { recursive: true });
+    mkdirSync(join(home(), ".agents"), { recursive: true });
+    symlinkSync(outside, join(home(), ".agents", "skills"), "dir");
     const status = installAgentSkills(places, { automatic: true });
-    expect(readFileSync(agentsCopy("ovis-setup"), "utf8")).toBe(renderAgentSkill("ovis-setup", "0.5.17"));
-    expect(copies(status).find((copy) => copy.name === "ovis-setup" && copy.place === "agents")?.state).toBe("installed");
+    expect(existsSync(join(outside, "ovis-workspace"))).toBe(false);
+    expect(copies(status).filter((copy) => copy.place === "agents").map((copy) => copy.state)).toEqual(["customized", "customized"]);
+    expect(existsSync(claudeCopy("ovis-workspace"))).toBe(true);
   });
 });
 
 describe("removeAgentSkills", () => {
-  it("removes Ovis's copies, and a start after it installs nothing until the person installs again", () => {
+  it("removes Ovis's copies for every Ovis on this PC, and a start of any of them installs nothing until the person installs again", () => {
     installAgentSkills(places, { automatic: true });
-    const mine = join(root, "home", ".agents", "skills", "ovis-workspace", "notes.md");
+    const mine = join(home(), ".agents", "skills", "ovis-workspace", "notes.md");
     writeFileSync(mine, "a file of the person's beside the skill");
     const removed = removeAgentSkills(places);
     for (const name of AGENT_SKILL_NAMES) {
       expect(existsSync(agentsCopy(name))).toBe(false);
       expect(existsSync(claudeCopy(name))).toBe(false);
     }
-    expect(existsSync(join(root, "home", ".claude", "skills", "ovis-setup"))).toBe(false);
+    expect(existsSync(join(home(), ".claude", "skills", "ovis-setup"))).toBe(false);
     expect(readFileSync(mine, "utf8")).toBe("a file of the person's beside the skill");
     expect(removed.removed).toBe(true);
     expect(copies(removed).every((copy) => copy.state === "missing")).toBe(true);
 
-    // the next start, an update's included, keeps it removed
-    installAgentSkills(at("0.5.18"), { automatic: true });
+    // another Ovis of this PC (the desktop app beside the herdr plugin, its own state folder), updated meanwhile
+    const other = at("0.5.18");
+    installAgentSkills(other, { automatic: true });
     expect(existsSync(claudeCopy("ovis-workspace"))).toBe(false);
-    expect(agentSkillsStatus(places).removed).toBe(true);
+    expect(agentSkillsStatus(other).removed).toBe(true);
 
-    // an install the person asks for puts them back, and starts keep them current again
+    // an install the person asks for, in any of them, puts them back, and starts keep them current again
     expect(installAgentSkills(places, { automatic: false }).removed).toBe(false);
     expect(readFileSync(claudeCopy("ovis-workspace"), "utf8")).toBe(renderAgentSkill("ovis-workspace", "0.5.17"));
-    installAgentSkills(at("0.5.18"), { automatic: true });
+    installAgentSkills(other, { automatic: true });
     expect(stampOf(readFileSync(claudeCopy("ovis-workspace"), "utf8"))).toBe("0.5.18");
+  });
+
+  it("takes away the folders its install made, and none that were there before", () => {
+    installAgentSkills(places, { automatic: true });
+    expect(existsSync(join(home(), ".agents", "skills"))).toBe(true);
+    removeAgentSkills(places);
+    expect(existsSync(join(home(), ".agents"))).toBe(false);
+    expect(existsSync(join(home(), ".claude", "skills"))).toBe(false);
+    expect(existsSync(join(home(), ".claude"))).toBe(true);
+  });
+
+  it("takes away Ovis's record where the person deleted the skill beside it", () => {
+    installAgentSkills(places, { automatic: true });
+    rmSync(agentsCopy("ovis-setup"));
+    removeAgentSkills(places);
+    expect(existsSync(join(home(), ".agents", "skills", "ovis-setup"))).toBe(false);
   });
 });
 

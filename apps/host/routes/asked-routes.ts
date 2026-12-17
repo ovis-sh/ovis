@@ -58,8 +58,7 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   if (integrationsResponse) return integrationsResponse;
 
   const agentSkillsResponse = await handleAgentSkillsRequest(request, pathname, () => ({
-    ...options.agentSkillsUser ?? { home: homedir(), env: process.env },
-    stateDir: options.stateDir ?? defaultStateDir(), version: appBuild.version(),
+    ...options.agentSkillsUser ?? { home: homedir(), env: process.env }, version: appBuild.version(),
   }));
   if (agentSkillsResponse) return agentSkillsResponse;
 

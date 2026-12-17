@@ -2,15 +2,18 @@
  * The agent skills this Ovis ships (skills/<name>/SKILL.md, embedded in every build so a copy always matches the
  * running ovis), installed where coding agents read a person's skills: ~/.agents/skills, which Codex, OpenCode, pi,
  * Gemini CLI, omo, omp, Copilot, Grok and Hermes read (apps/host/skills/*.ts), and Claude Code's own skills folder
- * (CLAUDE_CONFIG_DIR, else ~/.claude), which it reads instead. Each copy is stamped with the app's version
- * (metadata.version), and .ovis-skill.json beside it names that version and the copy's sha256. A copy without that
- * record (unless it is exactly a text this version ships), with another hash, or reached through a link is the
- * person's: Ovis never writes or removes it. A start (and so every update) installs or updates the skills unless the
- * person removed them; an install they ask for brings them back.
+ * (CLAUDE_CONFIG_DIR, else ~/.claude), which it reads instead, where Claude Code's folder exists.
+ *
+ * Each copy is stamped with the app's version (metadata.version), and .ovis-skill.json beside it names that version and
+ * the copy's sha256. Only a copy with that record and its hash is Ovis's: any other (edited, linked, written there by
+ * the person, or reached through a link out of the home) is never written or removed. Every Ovis on the PC (the
+ * desktop app, the herdr plugin, `ovis skill`) shares one home, so what is per person lives there too: whether the
+ * person removed the skills, and the folders an install made (~/.config/ovis/agent-skills.json). A start installs or
+ * updates the skills unless they were removed, and an Ovis older than a copy leaves that copy alone.
  */
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, posix, relative, isAbsolute } from "node:path";
 import workspaceSkill from "../../../skills/ovis-workspace/SKILL.md" with { type: "text" };
 import setupSkill from "../../../skills/ovis-setup/SKILL.md" with { type: "text" };
 import type { AgentSkillCopy, AgentSkillPlace, AgentSkillsResponse } from "../../../packages/protocol/agent-skills.ts";
@@ -21,29 +24,54 @@ export type AgentSkillName = typeof AGENT_SKILL_NAMES[number];
 const BUNDLED: Record<AgentSkillName, string> = { "ovis-workspace": workspaceSkill, "ovis-setup": setupSkill };
 
 const MARKER = ".ovis-skill.json";
-const STATE_FILE = "agent-skills.json";
 const REPOSITORY = "https://github.com/ovis-sh/ovis/blob";
 
 export interface AgentSkillPlaces {
   readonly home: string;
   readonly env: Readonly<Record<string, string | undefined>>;
-  /** this Ovis's state folder, which keeps whether the person removed the skills */
-  readonly stateDir: string;
   /** the version of the Ovis that runs, stamped into every copy it writes */
   readonly version: string;
 }
 
-function roots(places: AgentSkillPlaces): readonly { place: AgentSkillPlace; dir: string }[] {
+interface Root { place: AgentSkillPlace; dir: string; base: string }
+
+/** Where the skills go, each with the folder no link may lead it out of; Claude Code's only where its folder exists. */
+function roots({ home, env }: AgentSkillPlaces): readonly Root[] {
+  const claude = env["CLAUDE_CONFIG_DIR"] || join(home, ".claude");
   return [
-    { place: "agents", dir: join(places.home, ".agents", "skills") },
-    { place: "claude", dir: join(places.env["CLAUDE_CONFIG_DIR"] || join(places.home, ".claude"), "skills") },
+    { place: "agents", dir: join(home, ".agents", "skills"), base: home },
+    ...lstatSync(claude, { throwIfNoEntry: false }) === undefined ? [] : [{ place: "claude" as const, dir: join(claude, "skills"), base: env["CLAUDE_CONFIG_DIR"] ? claude : home }],
   ];
+}
+
+const recordFile = ({ home, env }: AgentSkillPlaces): string => join(env["XDG_CONFIG_HOME"] || join(home, ".config"), "ovis", "agent-skills.json");
+
+interface PersonRecord { removed: boolean; created: string[] }
+
+function readRecord(places: AgentSkillPlaces): PersonRecord {
+  const record = readJsonSync<Partial<PersonRecord>>(recordFile(places));
+  return { removed: record?.removed === true, created: Array.isArray(record?.created) ? record.created.filter((dir): dir is string => typeof dir === "string") : [] };
+}
+
+function writeRecord(places: AgentSkillPlaces, record: PersonRecord): void {
+  const file = recordFile(places);
+  mkdirSync(dirname(file), { recursive: true });
+  writeAtomic(file, `${JSON.stringify(record)}\n`);
 }
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 /** A release's tag (v1.2.3), a beta's (beta/v1.2.3-beta.4). */
 const tagOf = (version: string): string => version.includes("-beta.") ? `beta/v${version}` : `v${version}`;
+
+/** Whether `a` is a later Ovis than `b`, a release later than its betas; a version that is neither is later than nothing. */
+export function laterVersion(a: string, b: string): boolean {
+  const parse = (version: string) => /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(version)?.slice(1).map((part) => part === undefined ? Infinity : Number(part));
+  const first = parse(a), second = parse(b);
+  if (first === undefined || second === undefined) return false;
+  for (let index = 0; index < 4; index++) if (first[index] !== second[index]) return first[index]! > second[index]!;
+  return false;
+}
 
 /**
  * The skill as it is installed: its links into the repository point at this version's tag on GitHub, as no checkout sits
@@ -66,88 +94,133 @@ export function renderAgentSkill(name: AgentSkillName, version: string | null): 
   return stamped + linked.slice(end);
 }
 
-interface Marker { version: string; sha256: string }
+/** Ovis's record of a copy: the version and hash it wrote, and the hash of the copy it replaced, for a write that stopped between the two files. */
+interface Marker { version: string; sha256: string; replaces: string | null }
 
 function readMarker(folder: string): Marker | null {
   const marker = readJsonSync<Partial<Marker>>(join(folder, MARKER));
-  return typeof marker?.version === "string" && typeof marker.sha256 === "string" ? { version: marker.version, sha256: marker.sha256 } : null;
+  if (typeof marker?.version !== "string" || typeof marker.sha256 !== "string") return null;
+  return { version: marker.version, sha256: marker.sha256, replaces: typeof marker.replaces === "string" ? marker.replaces : null };
 }
 
-function copyOf(name: AgentSkillName, place: AgentSkillPlace, dir: string, version: string): AgentSkillCopy {
+/** Whether `dir`, as far as it exists, stays inside `base` once its links are followed. */
+function within(dir: string, base: string): boolean {
+  let existing = dir;
+  while (lstatSync(existing, { throwIfNoEntry: false }) === undefined && dirname(existing) !== existing) existing = dirname(existing);
+  try {
+    const path = relative(realpathSync(base), realpathSync(existing));
+    return path === "" || (!path.startsWith("..") && !isAbsolute(path));
+  } catch { return false; }
+}
+
+interface Found { copy: AgentSkillCopy; marker: Marker | null; hash: string | null }
+
+function find(name: AgentSkillName, { place, dir, base }: Root): Found {
   const folder = join(dir, name);
   const path = join(folder, "SKILL.md");
+  const as = (state: "missing" | "customized", marker: Marker | null = null): Found => ({ copy: { place, path, state, version: null }, marker, hash: null });
+  if (!within(dir, base)) return as("customized");
   const folderStat = lstatSync(folder, { throwIfNoEntry: false });
-  if (folderStat === undefined) return { place, path, state: "missing", version: null };
-  if (!folderStat.isDirectory()) return { place, path, state: "customized", version: null };
-  const fileStat = lstatSync(path, { throwIfNoEntry: false });
-  if (fileStat === undefined) return { place, path, state: "missing", version: null };
-  if (!fileStat.isFile()) return { place, path, state: "customized", version: null };
-  const text = readFileSync(path, "utf8");
+  if (folderStat === undefined) return as("missing");
+  if (!folderStat.isDirectory()) return as("customized");
   const marker = readMarker(folder);
-  if (marker !== null && marker.sha256 === sha256(text)) return { place, path, state: "installed", version: marker.version };
-  // what this version writes, whose record a stopped write did not reach, or the text it ships as the guide's curl wrote it
-  if (text === renderAgentSkill(name, version)) return { place, path, state: "installed", version };
-  if (text === renderAgentSkill(name, null)) return { place, path, state: "installed", version: null };
-  return { place, path, state: "customized", version: null };
+  const fileStat = lstatSync(path, { throwIfNoEntry: false });
+  if (fileStat === undefined) return as("missing", marker);
+  if (!fileStat.isFile() || marker === null) return as("customized");
+  const hash = sha256(readFileSync(path, "utf8"));
+  if (hash === marker.sha256) return { copy: { place, path, state: "installed", version: marker.version }, marker, hash };
+  // a write that stopped after the record: the copy it replaced, of a version the record no longer names
+  if (hash === marker.replaces) return { copy: { place, path, state: "installed", version: null }, marker, hash };
+  return as("customized");
 }
 
-const removedByPerson = (stateDir: string): boolean => readJsonSync<{ removed?: unknown }>(join(stateDir, STATE_FILE))?.removed === true;
+const found = (places: AgentSkillPlaces) => AGENT_SKILL_NAMES.map((name) => ({ name, copies: roots(places).map((root) => find(name, root)) }));
+
+/** An Ovis copy a start of this version would write: one of an older version, or of a write that stopped. */
+const updatable = (copy: AgentSkillCopy, version: string): boolean =>
+  copy.state === "installed" && copy.version !== version && (copy.version === null || !laterVersion(copy.version, version));
 
 function writeAtomic(path: string, text: string): void {
   const temporary = `${path}.${process.pid}.tmp`;
   writeFileSync(temporary, text, { mode: 0o644 });
-  renameSync(temporary, path);
+  try { renameSync(temporary, path); }
+  catch (error) { rmSync(temporary, { force: true }); throw error; }
 }
 
 export function agentSkillsStatus(places: AgentSkillPlaces): AgentSkillsResponse {
+  const skills = found(places).map(({ name, copies }) => ({ name, copies: copies.map(({ copy }) => copy) }));
   return {
     app_version: places.version,
-    removed: removedByPerson(places.stateDir),
-    skills: AGENT_SKILL_NAMES.map((name) => ({ name, copies: roots(places).map(({ place, dir }) => copyOf(name, place, dir, places.version)) })),
+    removed: readRecord(places).removed,
+    outdated: skills.some((skill) => skill.copies.some((copy) => updatable(copy, places.version))),
+    skills,
   };
 }
 
 /** Runs `change` on every copy, and throws once for every copy it could not change, after trying them all. */
-function eachCopy(places: AgentSkillPlaces, change: (name: AgentSkillName, copy: AgentSkillCopy) => void): void {
+function eachCopy(places: AgentSkillPlaces, change: (name: AgentSkillName, found: Found) => void): void {
   const failures: string[] = [];
-  for (const name of AGENT_SKILL_NAMES) {
-    for (const { place, dir } of roots(places)) {
-      const copy = copyOf(name, place, dir, places.version);
-      try { change(name, copy); }
-      catch (error) { failures.push(`${copy.path}: ${error instanceof Error ? error.message : String(error)}`); }
+  for (const { name, copies } of found(places)) {
+    for (const one of copies) {
+      try { change(name, one); }
+      catch (error) { failures.push(`${one.copy.path}: ${error instanceof Error ? error.message : String(error)}`); }
     }
   }
   if (failures.length > 0) throw new Error(`Some agent skills could not be changed: ${failures.join("; ")}`);
 }
 
 /**
- * Installs the skills where they are missing and updates Ovis's own copies of another version; a customized copy stays as
- * it is. `automatic` (a start): nothing once the person removed them. Asked for: the removal is undone.
+ * Installs the skills where they are missing and updates Ovis's own copies of an older version; a customized copy, and one
+ * a later Ovis wrote, stay as they are. `automatic` (a start): nothing once the person removed them. Asked for: the removal
+ * is undone.
  */
 export function installAgentSkills(places: AgentSkillPlaces, { automatic }: { automatic: boolean }): AgentSkillsResponse {
-  if (automatic && removedByPerson(places.stateDir)) return agentSkillsStatus(places);
-  if (!automatic) writeAtomic(join(places.stateDir, STATE_FILE), `${JSON.stringify({ removed: false })}\n`);
-  eachCopy(places, (name, copy) => {
-    if (copy.state === "customized") return;
+  const record = readRecord(places);
+  if (automatic && record.removed) return agentSkillsStatus(places);
+  const created = new Set(record.created);
+  eachCopy(places, (name, { copy, marker, hash }) => {
+    if (copy.state === "customized" || (copy.state === "installed" && !updatable(copy, places.version))) return;
     const text = renderAgentSkill(name, places.version);
-    if (copy.state === "installed" && copy.version === places.version && readMarker(dirname(copy.path))?.sha256 === sha256(text)) return;
-    mkdirSync(dirname(copy.path), { recursive: true });
+    const folder = dirname(copy.path);
+    const made = mkdirSync(folder, { recursive: true });
+    if (made !== undefined) created.add(made);
+    // the record first: a stop before the skill leaves the old copy, which the record still names (replaces)
+    writeAtomic(join(folder, MARKER), `${JSON.stringify({ version: places.version, sha256: sha256(text), replaces: hash ?? marker?.sha256 ?? null } satisfies Marker)}\n`);
     writeAtomic(copy.path, text);
-    writeAtomic(join(dirname(copy.path), MARKER), `${JSON.stringify({ version: places.version, sha256: sha256(text) } satisfies Marker)}\n`);
   });
+  if (record.removed || created.size !== record.created.length) writeRecord(places, { removed: false, created: [...created] });
   return agentSkillsStatus(places);
 }
 
-/** Removes Ovis's own copies (a customized one stays, as do the person's files beside one), and keeps them removed. */
+/** Takes away `folder` and the empty folders above it up to `top`, where nothing else is in them. */
+function prune(folder: string, top: string): void {
+  for (let dir = folder; ; dir = dirname(dir)) {
+    try { rmdirSync(dir); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOENT") return;
+      throw error;
+    }
+    if (dir === top || dirname(dir) === dir) return;
+  }
+}
+
+/**
+ * Removes Ovis's own copies and the folders its installs made (a customized copy stays, as do the person's files beside
+ * one), and keeps them removed for every Ovis on this PC.
+ */
 export function removeAgentSkills(places: AgentSkillPlaces): AgentSkillsResponse {
-  writeAtomic(join(places.stateDir, STATE_FILE), `${JSON.stringify({ removed: true })}\n`);
-  eachCopy(places, (_name, copy) => {
-    if (copy.state !== "installed") return;
+  const record = readRecord(places);
+  eachCopy(places, (_name, { copy, marker }) => {
+    if (copy.state !== "installed" && marker === null) return;
     const folder = dirname(copy.path);
-    rmSync(copy.path, { force: true });
+    if (copy.state === "installed") rmSync(copy.path, { force: true });
     rmSync(join(folder, MARKER), { force: true });
-    try { rmdirSync(folder); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOTEMPTY" && (error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    const top = record.created.filter((made) => { const path = relative(made, folder); return !path.startsWith("..") && !isAbsolute(path); })
+      .sort((a, b) => a.length - b.length)[0];
+    prune(folder, top ?? folder);
   });
+  const left = record.created.filter((made) => lstatSync(made, { throwIfNoEntry: false }) !== undefined);
+  writeRecord(places, { removed: true, created: left });
   return agentSkillsStatus(places);
 }

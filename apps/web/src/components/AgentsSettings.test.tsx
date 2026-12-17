@@ -11,7 +11,7 @@ import { AgentsSettings } from "./AgentsSettings.tsx";
 import { ModelsPage } from "./SettingsAgentTopics.tsx";
 
 const SKILLS: AgentSkillsResponse = {
-  app_version: "0.5.17", removed: false,
+  app_version: "0.5.17", removed: false, outdated: true,
   skills: [
     { name: "ovis-workspace", copies: [
       { place: "agents", path: "/home/u/.agents/skills/ovis-workspace/SKILL.md", state: "installed", version: "0.5.16" },
@@ -96,7 +96,7 @@ test("shows each agent skill's version beside this Ovis's, leaves a customized c
   return withAgentsPage({ installed: true, onSkills: (action) => {
     sent.push(action);
     return action === "remove"
-      ? { ...SKILLS, removed: true, skills: SKILLS.skills.map((skill) => ({ ...skill, copies: skill.copies.map((copy) => copy.state === "installed" ? { ...copy, state: "missing" as const, version: null } : copy) })) }
+      ? { ...SKILLS, removed: true, outdated: false, skills: SKILLS.skills.map((skill) => ({ ...skill, copies: skill.copies.map((copy) => copy.state === "installed" ? { ...copy, state: "missing" as const, version: null } : copy) })) }
       : SKILLS;
   } }, async (page) => {
     await act(async () => {});
@@ -111,6 +111,16 @@ test("shows each agent skill's version beside this Ovis's, leaves a customized c
     expect(buttons().map((button) => button.textContent)).toEqual(["Install"]);
   });
 });
+
+test("offers no update over agent skills a later Ovis on this PC wrote", () => withAgentsPage({ installed: true, skills: {
+  ...SKILLS, app_version: "0.5.16", outdated: false,
+  skills: SKILLS.skills.map((skill) => ({ ...skill, copies: skill.copies.map((copy) => copy.state === "installed" ? { ...copy, version: "0.5.17" } : copy) })),
+} }, async (page) => {
+  await act(async () => {});
+  const group = page.one('[data-section="agent-skills"]');
+  expect(group.textContent).toContain("Installed 0.5.17 · this Ovis 0.5.16");
+  expect([...group.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Remove"]);
+}));
 
 test.each(["missing-keyring-tool", "no-account"] as const)("shows API-key mode instead of Antigravity OAuth controls (%s)", (antigravity) =>
   withAgentsPage({ installed: false, antigravity }, async (page) => {

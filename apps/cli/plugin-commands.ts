@@ -12,7 +12,7 @@ import type { RemoteAccess } from "../../packages/protocol/protocol.ts";
 import { activePluginScript } from "./plugin-runtime.ts";
 import { discardTyped } from "../../scripts/libc.ts";
 import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../host/routes/static.ts";
-import { APP_STATE_DIR, env, GIVEN_STATE_DIR, GIVEN_STATE_DIR_VARIABLE, machineProfile, origin, pluginFile, port, ROOT, runningStateDir } from "./plugin-context.ts";
+import { APP_STATE_DIR, env, GIVEN_STATE_DIR, GIVEN_STATE_DIR_VARIABLE, machineProfile, origin, pluginFile, port, ROOT } from "./plugin-context.ts";
 import { health, notRunning, ownerFetch, serverDoor, serverFetch } from "./plugin-server.ts";
 import { link, pair, pairingParts, profileRelayOnly } from "./plugin-pair.ts";
 
@@ -138,7 +138,7 @@ export async function skillCommand(args: readonly string[]): Promise<number> {
     process.stderr.write(`ovis skill: unexpected argument ${words.at(-1)}\nRun ovis skill --help for what it takes.\n`);
     return 2;
   }
-  const places = { home: homedir(), env: process.env, stateDir: runningStateDir(APP_STATE_DIR), version: buildVersion() };
+  const places = { home: homedir(), env: process.env, version: buildVersion() };
   let status: AgentSkillsResponse;
   try {
     status = action === "install" ? installAgentSkills(places, { automatic: false }) : action === "remove" ? removeAgentSkills(places) : agentSkillsStatus(places);

@@ -236,8 +236,7 @@ function AgentSkillsGroup({ watching }: { watching: boolean }) {
   };
   if (status === null && problem === null) return null;
   const copies = status?.skills.flatMap((skill) => skill.copies) ?? [];
-  const stale = copies.some((copy) => copy.state === "missing" || (copy.state === "installed" && copy.version !== status?.app_version));
-  const older = copies.some((copy) => copy.state === "installed" && copy.version !== status?.app_version);
+  const missing = copies.some((copy) => copy.state === "missing");
   const ours = copies.some((copy) => copy.state === "installed");
   return (
     <section className="settings-section" data-section="agent-skills" tabIndex={-1} aria-label={t("Agent skills")}>
@@ -246,7 +245,7 @@ function AgentSkillsGroup({ watching }: { watching: boolean }) {
           description={t("Ovis keeps these skills in ~/.agents/skills and Claude Code's skills folder, current with this version, so an agent in its terminals can use Ovis. A copy you edited or linked stays as it is.")}
           condition={status?.removed ? <span className="settings-condition">{t("Removed: Ovis installs none until you install them again.")}</span> : undefined}>
           {!watching && status !== null ? <span className="flex flex-wrap gap-2">
-            {(stale || status.removed) && <button type="button" className="btn" disabled={busy} onClick={() => change("install")}>{older && !status.removed ? t("Update to {version}", { version: status.app_version }) : t("Install")}</button>}
+            {(missing || status.outdated || status.removed) && <button type="button" className="btn" disabled={busy} onClick={() => change("install")}>{status.outdated && !status.removed ? t("Update to {version}", { version: status.app_version }) : t("Install")}</button>}
             {ours && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => change("remove")}>{t("Remove")}</button>}
           </span> : <span />}
         </SettingsRow>

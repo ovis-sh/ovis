@@ -1085,7 +1085,7 @@ async function startServing(): Promise<void> {
   // the skills an agent in this PC's terminals drives Ovis with, current with this version from every start, an update's
   // included, unless the person removed them; here, not in createServer, so tests never write to the home folder
   if (!profile) {
-    try { installAgentSkills({ home: homedir(), env: process.env, stateDir, version: appBuild.version() }, { automatic: true }); }
+    try { installAgentSkills({ home: homedir(), env: process.env, version: appBuild.version() }, { automatic: true }); }
     catch (error) { console.error(`Agent skills: ${error instanceof Error ? error.message : String(error)}`); }
   }
   const updates = connectUpdater(LAUNCHED_BY_RUST ? launcherUpdates() : undefined);
