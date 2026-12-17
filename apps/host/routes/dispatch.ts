@@ -22,6 +22,7 @@ import { compressResponse } from "./compress.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
 import type { MoveService } from "../services/machines/runtime-move-service.ts";
+import type { StoppedSessions } from "../core/stopped-sessions.ts";
 import type { BrowserControls } from "../services/browser/browser-control.ts";
 import type { BrowserPanels } from "../services/browser/browser-panels.ts";
 import type { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
@@ -63,6 +64,8 @@ type PortalStartup = { ok: true } | { ok: false; error: unknown };
 
 export interface RequestServices {
   readonly runtimeMove: MoveService | null;
+  /** the agents a restart of this PC's runtime stopped; null where the server keeps no record of them */
+  readonly stoppedSessions: StoppedSessions | null;
   readonly relay: RelayService;
   readonly relayReceiptIds: RelayReceiptIds;
   /** this server's route table (handleRequest), which a relay session hands each request it does not refuse itself */

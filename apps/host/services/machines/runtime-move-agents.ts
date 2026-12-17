@@ -62,7 +62,8 @@ export function moveAgentReaders(trackers?: () => MoveTrackers): AgentReaders {
   };
 }
 
-function headerId(path: string, identity?: string): string | null {
+/** The id in the `session` header of a pi-format session file, read without following a link; null for another file. */
+export function headerId(path: string, identity?: string): string | null {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const stat = fstatSync(fd, { bigint: true });

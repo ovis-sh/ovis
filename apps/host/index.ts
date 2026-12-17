@@ -44,6 +44,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
+import { serverPorts, StoppedSessions } from "./core/stopped-sessions.ts";
 import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
@@ -773,7 +774,11 @@ export function createServer(
     browserPanels.observe(event.machines);
     browserControls?.observe();
   }, { internal: true });
+  // what a restart of the runtime stops is recorded from the first roster on, so it can be offered after the next one
+  const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
+  stoppedSessions.start();
   const services: RequestServices = {
+    stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
       stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
       lock: { path: moveLockPath(herdrSocketPath()) },
@@ -915,6 +920,7 @@ export function createServer(
     },
     stop() {
       services.runtimeMove?.stop();
+      stoppedSessions.stop();
       // here, not in stopHost: a failed listen stops the host before the panels exist
       browserPanels?.stop();
       browserControls?.stop();

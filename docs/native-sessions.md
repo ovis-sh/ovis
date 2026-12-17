@@ -87,6 +87,36 @@ pi approvals. Command Code can wait for a reply from a connected Chat client.
 Review these behaviors separately when changing an adapter so terminal users keep
 their approval choices.
 
+## After a restart
+
+A reboot, or herdr's or herdr-core's server going down, ends every agent. herdr and
+herdr-core bring each pane back with a shell in its folder, and resume the agents they
+can themselves (herdr's `resume_agents_on_restore`, herdr-core's OSC 7577 reports). Ovis
+leaves those panes alone.
+
+While the runtime runs, the host records the agents in this PC's panes every 10 seconds:
+kind, folder, and the conversation it confirmed itself from the agent's process (Claude's
+PID record, the rollout Codex holds open, the conversation agy holds locked, the session
+the pi extension confirms). The record is `stopped-sessions-<hash>.json` in the state
+folder, one per runtime socket, so it outlives the server. When the host finds the runtime
+under a new `herdr_lifetime`, the agents of the last record, and those that ended at most
+30 seconds before it, are the restart's.
+
+The app shows one line, "N agent sessions were stopped by the restart", with **Restore
+all**, **Choose…** and **Not now**, and each such pane shows **Restore** over its terminal.
+Nothing starts until the person presses one. A pane is offered only while it is still
+there, in the same folder, with no agent in it.
+
+Before each start the host checks again that the pane's shell is in front, in that
+folder, under the same runtime. Where the runtime cannot say what is in front of the shell
+(Windows), nothing is started and the pane says to start the agent from its terminal. It claims the pane in its record before typing anything,
+so a pane is never started twice. A confirmed conversation reopens with the command
+**Earlier sessions** uses (`claude --resume <id>`, `codex resume <id>`, `pi --session <id>`,
+`agy --conversation <id>`), through the same launch, which refuses a conversation a live
+pane already shows. Any other agent, and one whose conversation Ovis could not confirm,
+starts new, and the list says so. A start refused before anything was typed is offered
+again; one whose answer was lost is not.
+
 ## How a message reaches the agent
 
 1. The [web client](../apps/web/src/lib/host.ts) gives `createHostClient` from
