@@ -99,7 +99,7 @@ export function GhosttyConfigImport({ keepsHistory }: { keepsHistory: boolean })
       <SettingsRow
         icon={FileInput}
         label={t("Ghostty config")}
-        description={t("Takes what Ovis also has a setting for from the Ghostty config on this PC, with its config-file includes and its theme: the terminal font and size, scrollback, and the colors as an imported theme named Ghostty. Leave the path empty to read it where Ghostty looks. Every other key is listed as skipped.")}
+        description={t("Takes what Ovis also has a setting for from the Ghostty config on this PC, with its config-file includes and its theme: the terminal font, scrollback, and the colors as an imported theme named Ghostty. Leave the path empty to read it where Ghostty looks. Every other key is listed as skipped.")}
         keywords={`Ghostty ${t("Import")} config-file theme palette`}
         wide
         condition={status !== null && <span className={status.failed ? "settings-condition" : "settings-hint"} role={status.failed ? "alert" : "status"}>{status.text}</span>}

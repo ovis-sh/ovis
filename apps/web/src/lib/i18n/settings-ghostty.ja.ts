@@ -5,7 +5,7 @@
  */
 export const SETTINGS_GHOSTTY_JA: Record<string, string> = {
   "Ghostty config": "Ghostty 設定",
-  "Takes what Ovis also has a setting for from the Ghostty config on this PC, with its config-file includes and its theme: the terminal font and size, scrollback, and the colors as an imported theme named Ghostty. Leave the path empty to read it where Ghostty looks. Every other key is listed as skipped.": "この PC の Ghostty 設定から、Ovis にもある設定だけを取り込みます。config-file で読み込むファイルとテーマも読みます。ターミナルのフォントとサイズ、スクロールバック、そして色は Ghostty という名前の取り込んだテーマになります。パスを空にすると Ghostty が探す場所から読みます。ほかのキーはスキップした項目として表示します。",
+  "Takes what Ovis also has a setting for from the Ghostty config on this PC, with its config-file includes and its theme: the terminal font, scrollback, and the colors as an imported theme named Ghostty. Leave the path empty to read it where Ghostty looks. Every other key is listed as skipped.": "この PC の Ghostty 設定から、Ovis にもある設定だけを取り込みます。config-file で読み込むファイルとテーマも読みます。ターミナルのフォント、スクロールバック、そして色は Ghostty という名前の取り込んだテーマになります。パスを空にすると Ghostty が探す場所から読みます。ほかのキーはスキップした項目として表示します。",
   "Ghostty config path on this PC": "この PC の Ghostty 設定のパス",
   "Applied": "適用済み",
   "Skipped|ghostty keys": "スキップ",

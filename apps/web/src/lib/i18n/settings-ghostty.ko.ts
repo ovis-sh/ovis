@@ -5,7 +5,7 @@
  */
 export const SETTINGS_GHOSTTY_KO: Record<string, string> = {
   "Ghostty config": "Ghostty 설정",
-  "Takes what Ovis also has a setting for from the Ghostty config on this PC, with its config-file includes and its theme: the terminal font and size, scrollback, and the colors as an imported theme named Ghostty. Leave the path empty to read it where Ghostty looks. Every other key is listed as skipped.": "이 PC의 Ghostty 설정에서 Ovis에도 있는 설정만 가져옵니다. config-file로 불러오는 파일과 테마도 함께 읽습니다. 터미널 글꼴과 크기, 스크롤백, 그리고 색은 Ghostty라는 이름의 가져온 테마가 됩니다. 경로를 비워 두면 Ghostty가 찾는 위치에서 읽습니다. 나머지 키는 건너뛴 항목으로 보여 줍니다.",
+  "Takes what Ovis also has a setting for from the Ghostty config on this PC, with its config-file includes and its theme: the terminal font, scrollback, and the colors as an imported theme named Ghostty. Leave the path empty to read it where Ghostty looks. Every other key is listed as skipped.": "이 PC의 Ghostty 설정에서 Ovis에도 있는 설정만 가져옵니다. config-file로 불러오는 파일과 테마도 함께 읽습니다. 터미널 글꼴, 스크롤백, 그리고 색은 Ghostty라는 이름의 가져온 테마가 됩니다. 경로를 비워 두면 Ghostty가 찾는 위치에서 읽습니다. 나머지 키는 건너뛴 항목으로 보여 줍니다.",
   "Ghostty config path on this PC": "이 PC의 Ghostty 설정 경로",
   "Applied": "적용됨",
   "Skipped|ghostty keys": "건너뜀",

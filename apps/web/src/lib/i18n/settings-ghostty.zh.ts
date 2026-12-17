@@ -5,7 +5,7 @@
  */
 export const SETTINGS_GHOSTTY_ZH: Record<string, string> = {
   "Ghostty config": "Ghostty 配置",
-  "Takes what Ovis also has a setting for from the Ghostty config on this PC, with its config-file includes and its theme: the terminal font and size, scrollback, and the colors as an imported theme named Ghostty. Leave the path empty to read it where Ghostty looks. Every other key is listed as skipped.": "从这台 PC 的 Ghostty 配置中只导入 Ovis 也有的设置，并读取 config-file 引入的文件和主题：终端字体和字号、回滚记录，颜色则成为名为 Ghostty 的导入主题。路径留空时从 Ghostty 查找的位置读取。其他键会列为已跳过。",
+  "Takes what Ovis also has a setting for from the Ghostty config on this PC, with its config-file includes and its theme: the terminal font, scrollback, and the colors as an imported theme named Ghostty. Leave the path empty to read it where Ghostty looks. Every other key is listed as skipped.": "从这台 PC 的 Ghostty 配置中只导入 Ovis 也有的设置，并读取 config-file 引入的文件和主题：终端字体、回滚记录，颜色则成为名为 Ghostty 的导入主题。路径留空时从 Ghostty 查找的位置读取。其他键会列为已跳过。",
   "Ghostty config path on this PC": "这台 PC 上的 Ghostty 配置路径",
   "Applied": "已应用",
   "Skipped|ghostty keys": "已跳过",
