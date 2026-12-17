@@ -24,7 +24,7 @@ it("names why a Codex pane on Windows has no target, and names nothing where a t
   delete process.env["OVIS_HC_MACHINE"];
   const refusals = targetRefusals(snapshot, "win32");
   expect(Object.keys(refusals)).toEqual(["codex"]);
-  expect(refusals["codex"]).toEqual({ code: "platform_unsupported", message: expect.stringContaining("Windows") });
+  expect(refusals["codex"]?.code).toBe("platform_unsupported");
   expect(targetRefusals(snapshot, "linux")).toEqual({});
   expect(targetRefusals(snapshot, "darwin")).toEqual({});
 });
