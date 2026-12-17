@@ -44,4 +44,5 @@ export const BROWSER_JA: Record<string, string> = {
   "Let the agent continue": "エージェントに戻す",
   "The agent's page. Click, scroll or type here to take it over.": "エージェントのページです。ここでクリック、スクロール、入力すると引き継ぎます。",
   "Starting the agent's browser…": "エージェントのブラウザを起動中…",
+  "A browser Ovis started on {pc} for the agent, with an empty profile: not this browser's cookies or sign-ins": "Ovis がエージェントのために {pc} で起動したブラウザ。空のプロファイルを使い、このブラウザの Cookie やログイン情報は使いません",
 };

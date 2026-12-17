@@ -47,7 +47,8 @@ export function BrowserPanelSlot({ covered, panelStart, ...options }: BrowserPan
   };
   const details = (className: string, modal: boolean): ReactNode => <BrowserPanelDetails facts={facts} className={className} modal={modal} />;
   if (remote === null && driven.state?.control) {
-    return <WebPanel key={page} url={page} details={details} docked={docked} covered={covered} onClose={() => close()} panelStart={panelStart} frame={null}
+    const agentDetails = (className: string, modal: boolean): ReactNode => <BrowserPanelDetails facts={{ ...facts, agent: true }} className={className} modal={modal} />;
+    return <WebPanel key={page} url={page} details={agentDetails} docked={docked} covered={covered} onClose={() => close()} panelStart={panelStart} frame={null}
       notice={<BrowserControlView state={driven.state} onInput={driven.input} onHandBack={driven.handBack} />} />;
   }
   if (remote === null) {

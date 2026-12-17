@@ -1,11 +1,13 @@
 /**
  * Scripts an agent's control runs inside the page (browser-control.ts), as source text: the host is typed without the
- * DOM, and these see nothing of the host. Each is one expression for the DevTools Protocol's Runtime.evaluate, with its arguments as
- * JSON, and answers JSON. The live test (browser-control.live.test.ts) runs them in a real Chrome.
+ * DOM, and these see nothing of the host. Each is one expression for the DevTools Protocol's Runtime.evaluate, with
+ * its arguments as JSON, and answers JSON. scripts/browser-control-live.ts runs them in a real Chrome.
  */
+import { MAX_SELECTOR } from "../../../../packages/protocol/browser-control.ts";
 
 const HELPERS = String.raw`
-  const unique = (id) => document.querySelectorAll("#" + CSS.escape(id)).length === 1;
+  // an ID that would make a selector longer than an action takes is passed over for the element's place
+  const unique = (id) => ("#" + CSS.escape(id)).length <= 200 && document.querySelectorAll("#" + CSS.escape(id)).length === 1;
   const selectorOf = (element) => {
     if (element.id !== "" && unique(element.id)) return "#" + CSS.escape(element.id);
     const parts = [];
@@ -39,8 +41,9 @@ export const readPageScript = (selector: string | null, maxText: number, maxElem
     const style = getComputedStyle(element);
     return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
   };
-  const elements = [...root.querySelectorAll(${JSON.stringify(QUERY)})].filter(shown).slice(0, ${maxElements}).map((element) => {
-    const found = { selector: selectorOf(element), tag: element.tagName.toLowerCase(), name: nameOf(element) };
+  const elements = [...root.querySelectorAll(${JSON.stringify(QUERY)})].filter(shown).map((element) => [element, selectorOf(element)])
+    .filter(([, selector]) => selector.length <= ${MAX_SELECTOR}).slice(0, ${maxElements}).map(([element, selector]) => {
+    const found = { selector, tag: element.tagName.toLowerCase(), name: nameOf(element) };
     const role = element.getAttribute("role"), type = element.getAttribute("type");
     if (role !== null) found.role = role;
     if (type !== null) found.type = type;

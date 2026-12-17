@@ -169,7 +169,7 @@ one unless the person gave it to you for that page. A key you hold drives only t
 | `browser_control_not_yours` | Your tab does not hold this panel, or the key is not this page's. Check steps 1 and 2. |
 | `browser_control_ended` | The control ended. Start a new one only if the person still wants the page driven. |
 | `browser_control_unavailable` | This PC has no Chrome, Chromium, Edge or Brave, or the page is another PC's. Tell the person. |
-| `browser_action_failed` | The page did not do it (an element moved or is covered). Read again, then try once. |
+| `browser_action_failed` | The page did not finish it: part of it may have happened (typed text half in, a click that landed). Read again and check what changed before you repeat a write; when you cannot tell, stop and tell the person. |
 | `browser_wrong_pc` | The address is not this PC's own. Ask the person for the page's `localhost` address. |
 
 ## Another PC

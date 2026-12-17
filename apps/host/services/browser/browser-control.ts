@@ -48,6 +48,8 @@ interface Control {
   lastAction: ControlAction | null;
   /** the page's actions in turn: each one starts once the one before it has ended */
   lane: Promise<unknown>;
+  /** counts the person's inputs: an agent action admitted before one of them sends nothing more after it */
+  turn: number;
   ended: boolean;
   release: ReturnType<typeof setTimeout> | undefined;
 }
@@ -66,6 +68,8 @@ export class BrowserControls {
   private readonly watched = new Map<string, Watched>();
   /** one count for every panel, so a panel's `seq` never goes back once its entry was dropped and made again */
   private changes = 0;
+  /** the server is stopping: a start that resumes after it opens no browser */
+  private stopped = false;
   private readonly now: () => number;
   private readonly newKey: () => string;
 
@@ -117,9 +121,11 @@ export class BrowserControls {
    * agent's live control is not taken over; the same agent starting again gets a new key and the old one ends.
    */
   async start(panelId: string, paneId: string): Promise<ControlStarted> {
-    const panel = this.options.panels.get(panelId);
-    if (panel.machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
+    if (this.options.panels.get(panelId).machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
     const agent = await this.pane(paneId);
+    if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
+    // read again after the wait for the roster: the panel, or this tab's hold on it, may be gone by now
+    const panel = this.options.panels.get(panelId);
     if (!panel.owners.some((owner) => owner.tab_id === agent.tab_id)) throw new BrowserPanelRefused("browser_control_not_yours");
     const held = this.controls.get(panelId);
     if (held !== undefined) {
@@ -129,7 +135,7 @@ export class BrowserControls {
     const key = this.newKey();
     const control: Control = {
       panelId, agent, keyHash: hash(key), startedAt: this.now(), page: null, holder: "agent", personUntil: 0, lastAction: null,
-      lane: Promise.resolve(), ended: false, release: undefined,
+      lane: Promise.resolve(), turn: 0, ended: false, release: undefined,
     };
     // kept before the first await: a second agent asking meanwhile finds it held
     this.controls.set(panelId, control);
@@ -159,6 +165,8 @@ export class BrowserControls {
       try { await page.navigate(panel.url); } catch { /* the page says why itself (a dev server not up yet): the control stands */ }
       control.lastAction = { by: "agent", kind: "navigate", target: panel.url, at: this.now() };
     });
+    // its pane, its panel or its browser went while the page loaded: no key for a control that is gone
+    if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
     this.changed(panelId);
     return { control: this.shown(control), key };
   }
@@ -173,12 +181,13 @@ export class BrowserControls {
     };
   }
 
-  /** The person's hold lapses once they have left the page alone long enough. */
+  /** The person's hold lapses once they have left the page alone long enough; whoever waits on the panel hears it. */
   private lapse(control: Control): void {
     if (control.holder !== "person" || this.now() < control.personUntil) return;
     control.holder = "agent";
     clearTimeout(control.release);
     control.release = undefined;
+    this.changed(control.panelId);
   }
 
   /** The control `key` drives; refused when no control is left, or the key is another's. */
@@ -190,11 +199,14 @@ export class BrowserControls {
     return control;
   }
 
-  /** Throws unless the agent may send to the page now. Synchronous: what follows it in the same turn sends at once. */
-  private agentTurn(control: Control): ControlledPage {
+  /**
+   * Throws unless the agent may send to the page now, for an action admitted at `turn`. Synchronous: what follows it
+   * in the same turn sends at once. An action the person interrupted stays stopped, even once their hold has lapsed.
+   */
+  private agentTurn(control: Control, turn: number): ControlledPage {
     if (control.ended || control.page === null) throw new BrowserPanelRefused("browser_control_ended");
     this.lapse(control);
-    if (control.holder === "person") throw new BrowserPanelRefused("browser_control_paused");
+    if (control.holder === "person" || control.turn !== turn) throw new BrowserPanelRefused("browser_control_paused");
     return control.page;
   }
 
@@ -207,10 +219,11 @@ export class BrowserControls {
   async act(panelId: string, key: string, action: AgentAction): Promise<ActionResult> {
     const control = this.keyed(panelId, key);
     const looks = action.kind === "read" || action.kind === "screenshot";
+    const turn = control.turn;
     // the person's page is not changed, but the agent may still look at what they do
-    if (!looks) this.agentTurn(control);
+    if (!looks) this.agentTurn(control, turn);
     const result = await this.turn(control, async () => {
-      try { return await this.perform(control, action); } catch (error) {
+      try { return await this.perform(control, action, turn); } catch (error) {
         if (error instanceof BrowserPanelRefused || error instanceof ActionFailed) throw error;
         if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
         throw new ActionFailed("The page did not do it.");
@@ -224,7 +237,7 @@ export class BrowserControls {
     control.lastAction = { by: "agent", kind, ...extra, at: this.now() };
   }
 
-  private async perform(control: Control, action: AgentAction): Promise<ActionResult> {
+  private async perform(control: Control, action: AgentAction, turn: number): Promise<ActionResult> {
     const page = control.page;
     if (page === null || control.ended) throw new BrowserPanelRefused("browser_control_ended");
     const done = (): ActionResult => ({ kind: "done", url: page.url(), title: page.title() });
@@ -241,36 +254,36 @@ export class BrowserControls {
         return { kind: "screenshot", mime: "image/png", data };
       }
       case "navigate":
-        this.agentTurn(control);
+        this.agentTurn(control, turn);
         await page.navigate(action.url).catch(() => { throw new ActionFailed(`The page at ${action.url} did not load.`); });
         this.did(control, "navigate", { target: action.url });
         return done();
       case "click": {
         if ("selector" in action) {
-          const name = await this.clickElement(control, page, action.selector);
+          const name = await this.clickElement(control, page, action.selector, turn);
           this.did(control, "click", { target: name });
         } else {
-          this.agentTurn(control);
-          await page.click(action.x, action.y);
+          this.agentTurn(control, turn);
+          await page.click(action.x, action.y, () => this.agentTurn(control, turn));
           this.did(control, "click");
         }
         return done();
       }
       case "type": {
-        const name = action.selector === undefined ? undefined : await this.clickElement(control, page, action.selector);
+        const name = action.selector === undefined ? undefined : await this.clickElement(control, page, action.selector, turn);
         for (let at = 0; at < action.text.length; at += TYPE_CHUNK) {
-          this.agentTurn(control);
+          this.agentTurn(control, turn);
           await page.type(action.text.slice(at, at + TYPE_CHUNK));
         }
         if (action.submit === true) {
-          this.agentTurn(control);
+          this.agentTurn(control, turn);
           await page.press("Enter");
         }
         this.did(control, "type", { chars: action.text.length, ...(name === undefined ? {} : { target: name }) });
         return done();
       }
       case "press":
-        this.agentTurn(control);
+        this.agentTurn(control, turn);
         await page.press(action.key);
         this.did(control, "press", { target: action.key });
         return done();
@@ -278,7 +291,7 @@ export class BrowserControls {
         const dx = action.dx ?? 0;
         const steps = Math.min(MAX_SCROLL_STEPS, Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(action.dy)) / SCROLL_STEP)));
         for (let step = 0; step < steps; step++) {
-          this.agentTurn(control);
+          this.agentTurn(control, turn);
           await page.scroll(dx / steps, action.dy / steps);
         }
         this.did(control, "scroll");
@@ -288,11 +301,11 @@ export class BrowserControls {
   }
 
   /** Clicks the element `selector` names, at its centre once it is scrolled into view and nothing covers it; its name. */
-  private async clickElement(control: Control, page: ControlledPage, selector: string): Promise<string> {
+  private async clickElement(control: Control, page: ControlledPage, selector: string, turn: number): Promise<string> {
     const found = await page.evaluate(findElementScript(selector)) as { x: number; y: number; name: string } | { error: string };
     if ("error" in found) throw new ActionFailed(found.error === "covered" ? `Another element covers ${selector}.` : found.error === "hidden" ? `${selector} is not shown.` : `No element matches ${selector}.`);
-    this.agentTurn(control);
-    await page.click(found.x, found.y);
+    this.agentTurn(control, turn);
+    await page.click(found.x, found.y, () => this.agentTurn(control, turn));
     return found.name;
   }
 
@@ -307,22 +320,30 @@ export class BrowserControls {
     const took = control.holder !== "person" || this.now() >= control.personUntil;
     control.holder = "person";
     control.personUntil = this.now() + PERSON_HOLD_MS;
+    control.turn += 1;
     if (took) control.lastAction = { by: "person", kind: "take-over", at: this.now() };
     clearTimeout(control.release);
     // the panel hears when the page goes back to the agent, though nothing else changes then
-    control.release = setTimeout(() => { control.release = undefined; this.changed(panelId); }, PERSON_HOLD_MS + 50);
+    control.release = setTimeout(() => { control.release = undefined; this.lapse(control); }, PERSON_HOLD_MS + 50);
     control.release.unref?.();
     this.changed(panelId);
-    await this.turn(control, async () => {
-      if (control.ended) return;
-      switch (input.kind) {
-        case "click": await page.click(input.x, input.y); break;
-        case "scroll": await page.scroll(input.dx, input.dy); break;
-        case "press": await page.press(input.key); break;
-        case "text": await page.type(input.text); break;
-      }
-    }).catch(() => undefined);
-    this.changed(panelId);
+    try {
+      await this.turn(control, async () => {
+        if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
+        try {
+          switch (input.kind) {
+            case "click": await page.click(input.x, input.y); break;
+            case "scroll": await page.scroll(input.dx, input.dy); break;
+            case "press": await page.press(input.key); break;
+            case "text": await page.type(input.text); break;
+          }
+        } catch {
+          throw control.ended ? new BrowserPanelRefused("browser_control_ended") : new ActionFailed("The page did not take the input.");
+        }
+      });
+    } finally {
+      this.changed(panelId);
+    }
     return this.shown(control);
   }
 
@@ -372,7 +393,9 @@ export class BrowserControls {
     }
     const control = this.controls.get(panelId);
     if (control === undefined && watched.waiters.size === 0 && watched.frame === null) this.watched.delete(panelId);
-    return { seq: watched.seq, control: control === undefined ? null : this.shown(control), frame: control === undefined ? null : watched.frame };
+    // shown first: a hold it finds lapsed is a change of its own, counted in the seq answered
+    const shown = control === undefined ? null : this.shown(control);
+    return { seq: watched.seq, control: shown, frame: control === undefined ? null : watched.frame };
   }
 
   /** Ends each control whose panel, tab hold or agent pane is gone. */
@@ -381,6 +404,7 @@ export class BrowserControls {
   }
 
   stop(): void {
+    this.stopped = true;
     for (const control of [...this.controls.values()]) this.end(control);
     for (const watched of this.watched.values()) for (const wake of [...watched.waiters]) wake();
   }

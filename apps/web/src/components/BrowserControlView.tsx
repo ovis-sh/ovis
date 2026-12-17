@@ -2,10 +2,14 @@
  * The page an agent drives, in the browser panel's place (lib/useBrowserControl.ts): the newest frame of the headless
  * browser on the PC, who holds the page and what was last done to it. Clicking, scrolling or typing on it makes the
  * page the person's at once: the agent's actions are refused until the person hands it back or leaves it alone.
+ *
+ * Typing goes through a hidden text field, so committed IME text and pasted text reach the page as the person wrote
+ * them, once each. The field and the page keep their keys: the panel's own Escape and Tab handling skip them
+ * (`data-remote-keys`).
  */
-import type { KeyboardEvent, PointerEvent, WheelEvent } from "react";
+import { useRef, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
 
-import { CONTROL_VIEWPORT, NAMED_KEYS, ONE_CHARACTER, type ControlAction, type ControlState, type PersonInput } from "../../../../packages/protocol/browser-control.ts";
+import { CONTROL_VIEWPORT, MAX_TYPED_TEXT, NAMED_KEYS, type ControlAction, type ControlState, type PersonInput } from "../../../../packages/protocol/browser-control.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 
 export interface BrowserControlViewProps {
@@ -33,6 +37,7 @@ const KEYS: ReadonlySet<string> = new Set(NAMED_KEYS);
 
 export function BrowserControlView({ state, onInput, onHandBack }: BrowserControlViewProps) {
   const t = useT();
+  const typing = useRef<HTMLTextAreaElement>(null);
   const { control, frame } = state;
   if (control === null) return null;
   const person = control.holder === "person";
@@ -44,19 +49,29 @@ export function BrowserControlView({ state, onInput, onHandBack }: BrowserContro
       y: clamp((event.clientY - box.top) / box.height * CONTROL_VIEWPORT.height, CONTROL_VIEWPORT.height),
     };
   };
+  // what the field holds is sent and cleared: whichever of input and compositionend comes first sends it, once
+  const sendTyped = (): void => {
+    const field = typing.current;
+    if (field === null || field.value === "") return;
+    const text = field.value;
+    field.value = "";
+    for (let from = 0; from < text.length; from += MAX_TYPED_TEXT) onInput({ kind: "text", text: text.slice(from, from + MAX_TYPED_TEXT) });
+  };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return;
-    event.currentTarget.focus();
+    // a pointer with a keyboard types into the page next; a tap on a phone only clicks, and opens no keyboard
+    if (event.pointerType !== "touch") {
+      event.preventDefault();
+      typing.current?.focus({ preventScroll: true });
+    }
     onInput({ kind: "click", ...at(event) });
   };
   const onWheel = (event: WheelEvent<HTMLDivElement>): void => onInput({ kind: "scroll", dx: event.deltaX, dy: event.deltaY });
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-    const key = event.key === " " ? "Space" : event.key;
-    if (KEYS.has(key)) onInput({ kind: "press", key });
-    else if (ONE_CHARACTER.test(event.key)) onInput({ kind: "text", text: event.key });
-    else return;
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || !KEYS.has(event.key)) return;
     event.preventDefault();
+    sendTyped();
+    onInput({ kind: "press", key: event.key });
   };
   return (
     <div className="browser-control flex w-full min-h-0 flex-col self-stretch" data-holder={control.holder}>
@@ -67,10 +82,12 @@ export function BrowserControlView({ state, onInput, onHandBack }: BrowserContro
         {control.last_action !== null && <span className="browser-control-action min-w-0 flex-auto truncate text-text-dim">{said(t, control.last_action)}</span>}
         {person && <button type="button" className="btn flex-none" onClick={onHandBack}>{t("Let the agent continue")}</button>}
       </div>
-      <div className="browser-control-page relative w-full flex-none cursor-default overflow-hidden bg-[var(--pdf-page)] focus:not-focus-visible:outline-none focus-visible:[outline:var(--ring)]"
+      <div className="browser-control-page relative w-full flex-none cursor-default overflow-hidden bg-[var(--pdf-page)] focus-within:[outline:var(--ring)]" data-remote-keys=""
         style={{ aspectRatio: `${CONTROL_VIEWPORT.width} / ${CONTROL_VIEWPORT.height}` }}
-        tabIndex={0} aria-label={t("The agent's page. Click, scroll or type here to take it over.")}
-        onPointerDown={onPointerDown} onWheel={onWheel} onKeyDown={onKeyDown}>
+        onPointerDown={onPointerDown} onWheel={onWheel}>
+        <textarea ref={typing} className="absolute top-0 left-0 h-px w-px resize-none overflow-hidden border-0 p-0 opacity-0" aria-label={t("The agent's page. Click, scroll or type here to take it over.")}
+          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+          onKeyDown={onKeyDown} onInput={(event) => { if (!(event.nativeEvent as InputEvent).isComposing) sendTyped(); }} onCompositionEnd={sendTyped} />
         {frame === null
           ? <p className="m-0 p-[var(--space-4)] text-sm text-text-dim">{t("Starting the agent's browser…")}</p>
           : <img className="block h-full w-full select-none" src={frame.data} alt="" draggable={false} />}

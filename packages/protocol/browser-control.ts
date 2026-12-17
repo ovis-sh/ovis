@@ -36,6 +36,8 @@ export const CONTROL_VIEWPORT = { width: 1280, height: 800 } as const;
 export const MAX_READ_TEXT = 20_000;
 export const MAX_READ_ELEMENTS = 200;
 export const MAX_TYPED_TEXT = 4_096;
+/** the longest selector `click`, `type` and `read` take; a read names no element by a longer one */
+export const MAX_SELECTOR = 1_000;
 
 export type ControlHolder = "agent" | "person";
 
@@ -141,7 +143,7 @@ const isText = (value: unknown, max: number): value is string => typeof value ==
 const isPoint = (x: unknown, y: unknown): boolean =>
   typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x < CONTROL_VIEWPORT.width && y < CONTROL_VIEWPORT.height;
 const isDelta = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 100_000;
-const isSelector = (value: unknown): value is string => isText(value, 1_000);
+const isSelector = (value: unknown): value is string => isText(value, MAX_SELECTOR);
 const record = (value: unknown): Record<string, unknown> | null => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const only = (value: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(value).every((key) => keys.includes(key));
 

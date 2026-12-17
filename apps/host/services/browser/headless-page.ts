@@ -21,7 +21,8 @@ export interface ControlledPage {
   title(): string;
   navigate(url: string): Promise<void>;
   evaluate(script: string): Promise<unknown>;
-  click(x: number, y: number): Promise<void>;
+  /** `beforePress` runs between the move and the press, and stops the click by throwing: the press is never sent */
+  click(x: number, y: number, beforePress?: () => void): Promise<void>;
   type(text: string): Promise<void>;
   press(key: string): Promise<void>;
   scroll(dx: number, dy: number): Promise<void>;
@@ -246,8 +247,9 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
         if (answer["exceptionDetails"] !== undefined) throw new Error("the page's script failed");
         return (answer["result"] as { value?: unknown }).value;
       },
-      async click(x, y) {
+      async click(x, y, beforePress) {
         await mouse("mouseMoved", x, y);
+        beforePress?.();
         await mouse("mousePressed", x, y, { button: "left", clickCount: 1 });
         await mouse("mouseReleased", x, y, { button: "left", clickCount: 1 });
         await look().catch(() => undefined);

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { PERSON_HOLD_MS, type ControlFrame } from "../../../../packages/protocol/browser-control.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
-import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
+import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { BrowserControls } from "./browser-control.ts";
 import { BrowserPanels, type PanelRefusal } from "./browser-panels.ts";
 import type { ControlledPage, OpenPage } from "./headless-page.ts";
@@ -32,7 +32,11 @@ function pages() {
         await step("evaluate", "");
         return script.includes("elementFromPoint") ? { x: 40, y: 60, name: "Go" } : { url, title: "Test page", text: "hello", cut: false, elements: [] };
       },
-      click: async (x: number, y: number) => step("click", `${n} click ${x},${y}`),
+      click: async (x: number, y: number, beforePress?: () => void) => {
+        await step("move", "");
+        beforePress?.();
+        await step("click", `${n} click ${x},${y}`);
+      },
       type: async (text: string) => step("type", `${n} type ${text}`),
       press: async (key: string) => step("press", `${n} press ${key}`),
       scroll: async (dx: number, dy: number) => step("scroll", `${n} scroll ${dx},${dy}`),
@@ -57,12 +61,12 @@ function pages() {
 const pc = (panes: HerdrPane[]): Machine => ({ id: "local", name: "local", kind: "local", enabled: true, state: "connected", error: null, snapshot: roster(panes) });
 const TWO_TABS = [pane("w1:p1", "w1:t1", "term-a"), pane("w1:p2", "w1:t2", "term-b"), pane("w1:p3", "w1:t3", "term-c")];
 
-async function setup(dir: string, open: OpenPage) {
+async function setup(dir: string, open: OpenPage, localSnapshot?: () => Promise<SessionSnapshot>) {
   let machines = [pc(TWO_TABS)];
   let clock = 1_000;
   let keys = 0;
   const panels = new BrowserPanels({ stateDir: dir, machines: () => machines, forward: async () => 0, release: async () => undefined, now: () => clock });
-  const controls = new BrowserControls({ panels, machines: () => machines, openPage: open, now: () => clock, newKey: () => `key-${++keys}-secret` });
+  const controls = new BrowserControls({ panels, machines: () => machines, openPage: open, now: () => clock, newKey: () => `key-${++keys}-secret`, localSnapshot });
   const page = await panels.open({ machineId: "local", paneId: "w1:p1", url: "http://localhost:5173/" });
   await panels.open({ machineId: "local", paneId: "w1:p2", url: "http://localhost:5173/" });
   return {
@@ -323,5 +327,99 @@ describe("watching a control", () => {
     const next = await controls.state(panelId, ended.seq);
     expect(next.seq).toBeGreaterThan(ended.seq);
     expect(next.control).toMatchObject({ holder: "agent" });
+  }));
+});
+
+describe("review round 1", () => {
+  it("the person's input between the agent's move and its press: the press is never sent", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1");
+    const moving = fake.hold("move");
+    const clicking = controls.act(panelId, key, { kind: "click", x: 5, y: 6 }).then(() => null, (error: unknown) => error);
+    await moving.began;
+    const input = controls.input(panelId, { kind: "click", x: 1, y: 2 });
+    moving.release();
+    expect(await clicking).toMatchObject({ code: "browser_control_paused" });
+    await input;
+    expect(fake.sent).toEqual(["1 click 1,2"]);
+  }));
+
+  it("an action the person interrupted stays stopped though their hold lapses before it resumes", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId, tick } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1");
+    const typing = fake.hold("type");
+    const acting = controls.act(panelId, key, { kind: "type", text: "y".repeat(64) }).then(() => null, (error: unknown) => error);
+    await typing.began;
+    const input = controls.input(panelId, { kind: "click", x: 9, y: 9 });
+    tick(PERSON_HOLD_MS + 1);
+    typing.release();
+    expect(await acting).toMatchObject({ code: "browser_control_paused" });
+    await input;
+    expect(fake.sent).toEqual([`1 type ${"y".repeat(32)}`, "1 click 9,9"]);
+    await controls.act(panelId, key, { kind: "press", key: "Tab" });
+    expect(fake.sent.at(-1)).toBe("1 press Tab");
+  }));
+
+  it("a start that waited for the roster is refused once its tab let go of the panel meanwhile", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const rosterRead = Promise.withResolvers<SessionSnapshot>();
+    const { controls, panels, panelId } = await setup(dir, fake.open, () => rosterRead.promise);
+    const starting = controls.start(panelId, "w1:p9").then(() => null, (error: unknown) => error);
+    await panels.close(panelId, "w1:t1");
+    rosterRead.resolve(roster([...TWO_TABS, pane("w1:p9", "w1:t1", "term-new")]));
+    expect(await starting).toMatchObject({ code: "browser_control_not_yours" });
+    expect(fake.opened).toHaveLength(0);
+  }));
+
+  it("a start whose server stopped while it waited for the roster opens no browser", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const rosterRead = Promise.withResolvers<SessionSnapshot>();
+    const { controls, panelId } = await setup(dir, fake.open, () => rosterRead.promise);
+    const starting = controls.start(panelId, "w1:p9").then(() => null, (error: unknown) => error);
+    controls.stop();
+    rosterRead.resolve(roster([...TWO_TABS, pane("w1:p9", "w1:t1", "term-new")]));
+    expect(await starting).toMatchObject({ code: "browser_control_unavailable" });
+    expect(fake.opened).toHaveLength(0);
+  }));
+
+  it("gives no key for a control that ended while its page first loaded", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId, roster } = await setup(dir, fake.open);
+    const loading = fake.hold("navigate");
+    const starting = controls.start(panelId, "w1:p1").then(() => null, (error: unknown) => error);
+    await loading.began;
+    roster(TWO_TABS.filter((candidate) => candidate.pane_id !== "w1:p1"));
+    loading.release();
+    expect(await starting).toMatchObject({ code: "browser_control_ended" });
+    expect(fake.opened[0]!.closed).toBe(true);
+  }));
+
+  it("says the person's input did not reach the page when the control ended before its turn", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1");
+    const typing = fake.hold("type");
+    const acting = controls.act(panelId, key, { kind: "type", text: "z" }).then(() => null, (error: unknown) => error);
+    await typing.began;
+    const input = controls.input(panelId, { kind: "click", x: 3, y: 3 }).then(() => null, (error: unknown) => error);
+    controls.endByAgent(panelId, key);
+    typing.release();
+    await acting;
+    expect(await input).toMatchObject({ code: "browser_control_ended" });
+    expect(fake.sent).toEqual(["1 type z"]);
+  }));
+
+  it("wakes a waiting reader when another read finds the person's hold lapsed", () => withTempDir("ovis-control-", async (dir) => {
+    const { controls, panelId, tick } = await setup(dir, pages().open);
+    await controls.start(panelId, "w1:p1");
+    await controls.input(panelId, { kind: "click", x: 1, y: 1 });
+    const held = await controls.state(panelId);
+    expect(held.control?.holder).toBe("person");
+    const waiting = controls.state(panelId, held.seq);
+    tick(PERSON_HOLD_MS);
+    expect((await controls.state(panelId)).control?.holder).toBe("agent");
+    expect((await waiting).control?.holder).toBe("agent");
   }));
 });

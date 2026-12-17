@@ -14,6 +14,9 @@ type Requests = Pick<typeof host.browser, "controlState" | "input" | "handBack">
 
 const RETRY_MS = 3_000;
 
+interface Wheel { dx: number; dy: number; sending: boolean; live: boolean }
+const newWheel = (): Wheel => ({ dx: 0, dy: 0, sending: false, live: true });
+
 export interface BrowserControlView {
   state: ControlState | null;
   input: (input: PersonInput) => void;
@@ -22,8 +25,9 @@ export interface BrowserControlView {
 
 export function useBrowserControl(panelId: string | null, requests: Requests = host.browser): BrowserControlView {
   const [read, setRead] = useState<{ panelId: string; state: ControlState } | null>(null);
-  const scrolling = useRef<{ dx: number; dy: number; sending: boolean }>({ dx: 0, dy: 0, sending: false });
-
+  // the wheel steps added up while one is on its way, for one panel: a buffer that another panel or a hand-back
+  // replaced sends nothing more
+  const wheel = useRef<Wheel>(newWheel());
   useEffect(() => {
     if (panelId === null) return;
     const stop = new AbortController();
@@ -40,7 +44,8 @@ export function useBrowserControl(panelId: string | null, requests: Requests = h
       });
     };
     next();
-    return () => { stop.abort(); clearTimeout(retry); };
+    wheel.current = newWheel();
+    return () => { stop.abort(); clearTimeout(retry); wheel.current.live = false; };
   }, [panelId, requests]);
 
   const input = useCallback((given: PersonInput): void => {
@@ -49,26 +54,29 @@ export function useBrowserControl(panelId: string | null, requests: Requests = h
       void requests.input(panelId, given).catch(() => undefined);
       return;
     }
-    // a wheel sends many small steps: they are added up while one is on its way
-    const wheel = scrolling.current;
-    wheel.dx += given.dx;
-    wheel.dy += given.dy;
-    if (wheel.sending) return;
+    const buffer = wheel.current;
+    buffer.dx += given.dx;
+    buffer.dy += given.dy;
+    if (buffer.sending) return;
     const send = (): void => {
-      const { dx, dy } = wheel;
-      wheel.dx = 0;
-      wheel.dy = 0;
-      wheel.sending = true;
+      const { dx, dy } = buffer;
+      buffer.dx = 0;
+      buffer.dy = 0;
+      buffer.sending = true;
       void requests.input(panelId, { kind: "scroll", dx, dy }).catch(() => undefined).finally(() => {
-        wheel.sending = false;
-        if (wheel.dx !== 0 || wheel.dy !== 0) send();
+        buffer.sending = false;
+        if (buffer.live && (buffer.dx !== 0 || buffer.dy !== 0)) send();
       });
     };
     send();
   }, [panelId, requests]);
 
   const handBack = useCallback((): void => {
-    if (panelId !== null) void requests.handBack(panelId).catch(() => undefined);
+    if (panelId === null) return;
+    // wheel steps still waiting would take the page straight back
+    wheel.current.live = false;
+    wheel.current = newWheel();
+    void requests.handBack(panelId).catch(() => undefined);
   }, [panelId, requests]);
 
   return { state: read !== null && read.panelId === panelId ? read.state : null, input, handBack };

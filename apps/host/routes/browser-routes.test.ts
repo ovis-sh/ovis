@@ -253,3 +253,17 @@ it("drives a panel's page for the agent of its tab with the key alone, gives it 
     expect(code(await call(`${at}/act`, { method: "POST", body: click, key }))).toBe("404 browser_control_ended");
     expect(code(await call(at))).toBe("404 browser_panel_closed");
   }));
+
+it("has an agent's control routes on the server as it is made, refusing what names no control or no pane", () =>
+  served(async ({ sdk, ask }) => {
+    const panel = await sdk.browser.open("t1", PAGE);
+    const at = `${BROWSER_PANELS_PATH}/${panel.id}/control`;
+    expect(await sdk.browser.controlState(panel.id)).toMatchObject({ control: null, frame: null });
+    expect(await Promise.all([
+      ask(`${at}/act`, { ...post({ action: { kind: "read" } }), headers: { "content-type": "application/json", "x-herdr-machine": "1", [KEY_HEADER]: "k" } }),
+      ask(at, { ...post({ pane_id: "t9" }), headers: { "content-type": "application/json", "x-herdr-machine": "1" } }),
+      ask(`${at}/hand-back`, { method: "POST", headers: { "x-herdr-machine": "1" } }),
+    ])).toEqual([
+      { status: 404, code: "browser_control_ended" }, { status: 404, code: "pane_not_found" }, { status: 404, code: "browser_control_ended" },
+    ]);
+  }));

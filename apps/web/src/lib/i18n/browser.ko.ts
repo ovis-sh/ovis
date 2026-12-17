@@ -44,4 +44,5 @@ export const BROWSER_KO: Record<string, string> = {
   "Let the agent continue": "에이전트에게 돌려주기",
   "The agent's page. Click, scroll or type here to take it over.": "에이전트의 페이지입니다. 여기서 클릭, 스크롤, 입력하면 넘겨받습니다.",
   "Starting the agent's browser…": "에이전트 브라우저 시작 중…",
+  "A browser Ovis started on {pc} for the agent, with an empty profile: not this browser's cookies or sign-ins": "Ovis가 에이전트를 위해 {pc}에서 실행한 브라우저. 빈 프로필을 쓰며 이 브라우저의 쿠키와 로그인 정보는 쓰지 않습니다",
 };

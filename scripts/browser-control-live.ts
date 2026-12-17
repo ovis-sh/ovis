@@ -28,12 +28,12 @@ const PAGE = String.raw`<!doctype html><html><head><title>B2 test page</title><s
   <script>
     window.events = [];
     const shown = document.getElementById("events");
-    const log = (type, extra) => { events.push({ type, trusted: true, ...extra }); shown.textContent = events.map((e) => JSON.stringify(e)).join("\n"); };
+    const log = (type, trusted) => { events.push({ type, trusted }); shown.textContent = events.map((e) => JSON.stringify(e)).join("\n"); };
     let clicks = 0;
-    document.getElementById("go").addEventListener("click", (e) => { clicks++; document.getElementById("clicks").textContent = "clicks: " + clicks; log("go", { trusted: e.isTrusted }); });
-    document.getElementById("person").addEventListener("click", (e) => log("person", { trusted: e.isTrusted }));
-    document.getElementById("form").addEventListener("submit", (e) => { e.preventDefault(); document.getElementById("sent").textContent = "sent: " + document.getElementById("name").value; log("submit"); });
-    addEventListener("wheel", () => log("wheel"), { passive: true });
+    document.getElementById("go").addEventListener("click", (e) => { clicks++; document.getElementById("clicks").textContent = "clicks: " + clicks; log("go", e.isTrusted); });
+    document.getElementById("person").addEventListener("click", (e) => log("person", e.isTrusted));
+    document.getElementById("form").addEventListener("submit", (e) => { e.preventDefault(); document.getElementById("sent").textContent = "sent: " + document.getElementById("name").value; log("submit", e.isTrusted); });
+    addEventListener("wheel", (e) => log("wheel", e.isTrusted), { passive: true });
   </script></body></html>`;
 
 interface Check { name: string; ok: boolean; detail?: string }
@@ -115,7 +115,13 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
   console.error("[b2] check: the person takes over in the panel in the middle of the agent's scroll: no agent input reaches the page after it");
   await check("the person takes over in the panel in the middle of the agent's scroll: no agent input reaches the page after it", async () => {
     let paused = false;
+    let from = 0;
     for (let attempt = 0; attempt < 3 && !paused; attempt++) {
+      // each attempt starts with the agent holding the page, and counts only what reaches the page from then on
+      if ((await sdk.browser.controlState(panel.id)).control?.holder === "person") {
+        await fetch(`${stack.origin}/api/browser-panels/${panel.id}/control/hand-back`, { method: "POST", headers: { "x-herdr-machine": "1" } });
+      }
+      from = (await pageEvents()).length;
       const before = await sdk.browser.controlState(panel.id);
       const scrolling = driver.scroll(attempt % 2 === 0 ? 100_000 : -100_000).then(() => "finished", (error: unknown) => (error as { code?: string }).code ?? "failed");
       // the first frame the scroll draws: the agent is mid-scroll
@@ -125,20 +131,24 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
       assert.ok(box !== null);
       // the page's #person box, at its bottom right
       await page.mouse.click(box.x + box.width * (1_220 / 1_280), box.y + box.height * (770 / 800));
-      paused = await scrolling === "browser_control_paused";
+      const refused = await scrolling === "browser_control_paused";
+      const heard = (await pageEvents()).slice(from);
+      const person = heard.findIndex((event) => event.type === "person");
+      // refused part way: this attempt's own wheel steps reached the page before the person's click
+      paused = refused && person > 0 && heard.slice(0, person).some((event) => event.type === "wheel");
     }
-    assert.ok(paused, "the scroll was refused part way");
+    assert.ok(paused, "a scroll that had begun was refused part way");
     await page.getByText("You have this page. The agent waits.").waitFor();
     assert.equal(await code(driver.click("#go")), "browser_control_paused");
     assert.equal(await code(driver.type("more", { selector: "#name" })), "browser_control_paused");
     assert.equal((await sdk.browser.controlState(panel.id)).control?.holder, "person");
-    const page_events = await pageEvents();
-    assert.ok(page_events.every((event) => event.trusted), "every event the page heard is trusted input");
-    const at = page_events.findIndex((event) => event.type === "person");
-    assert.ok(at >= 0, "the person's click reached the page");
-    const after = page_events.slice(at + 1).filter((event) => event.type === "wheel" || event.type === "go" || event.type === "submit");
-    assert.deepEqual(after, [], "agent input after the person's");
-    return `${page_events.filter((event) => event.type === "wheel").length} agent wheel steps before the take-over, 0 after`;
+    // read after the agent's refused click and type: nothing of the agent's reached the page since the person's click
+    const heard = (await pageEvents()).slice(from);
+    assert.ok(heard.every((event) => event.trusted), "every event the page heard is trusted input");
+    const at = heard.findIndex((event) => event.type === "person");
+    const since = heard.slice(at + 1).filter((event) => event.type === "wheel" || event.type === "go" || event.type === "submit");
+    assert.deepEqual(since, [], "agent input after the person's");
+    return `${heard.slice(0, at).filter((event) => event.type === "wheel").length} agent wheel steps before the take-over, 0 after`;
   });
   console.error("[b2] check: handed back from the panel, the agent drives again");
   await check("handed back from the panel, the agent drives again", async () => {
@@ -215,7 +225,12 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     }
     assert.equal(await code(driver.click("#go")), "browser_control_ended");
     // nothing tells this process when another one's child has been reaped: ask the system, for at most 5 s
-    const children = (): string => Bun.spawnSync(["pgrep", "-P", String(stack.hostPid), "-f", "chrom"]).stdout.toString().trim();
+    // the agent's browser is the host's child started with the DevTools pipe; pgrep says 1 for none and more for a failure
+    const children = (): string => {
+      const found = Bun.spawnSync(["pgrep", "-P", String(stack.hostPid), "-f", "--remote-debugging-pipe"]);
+      if (found.exitCode !== 0 && found.exitCode !== 1) throw new Error(`pgrep failed (${found.exitCode})`);
+      return found.stdout.toString().trim();
+    };
     for (let tries = 0; tries < 50 && children() !== ""; tries++) await Bun.sleep(100);
     assert.equal(children(), "", "browser processes still under the host");
   });
