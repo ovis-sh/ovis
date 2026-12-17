@@ -145,8 +145,9 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     await driver.navigate(`${pageUrl}popups`);
     await driver.click("#blank");
     await driver.click("#wopen");
-    // what is checked is an absence: a popup let run sends its request within milliseconds of the click
-    await Bun.sleep(1_500);
+    // what is checked is an absence: a popup let run sends its request within milliseconds of the click, so the log is
+    // read for 1.5 s, and the first request seen ends the wait
+    for (let reads = 0; reads < 15 && lanHits.length === 0; reads++) await Bun.sleep(100);
     assert.deepEqual(lanHits, [], "requests to the LAN address");
     await driver.navigate(pageUrl);
     return "0 requests to the LAN address after a target=_blank link and a window.open";
