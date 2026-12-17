@@ -305,11 +305,13 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
       if (found.exitCode !== 0 && found.exitCode !== 1) throw new Error(`pgrep failed (${found.exitCode})`);
       return found.stdout.toString().trim();
     };
+    // a browser that closed took its lock and socket off the profile itself; the host takes them off one it had to kill,
+    // a moment after that browser is gone. One a signal ended leaves them for the next start to judge
+    const locks = (): string[] => readdirSync(join(stack.stateDir, AGENT_BROWSER_DIR)).filter((name) => name.startsWith("Singleton"));
     // the browser is asked to close and has up to 5 s to write its profile out (headless-page.ts)
-    for (let tries = 0; tries < 100 && children() !== ""; tries++) await Bun.sleep(100);
+    for (let tries = 0; tries < 100 && (children() !== "" || locks().length > 0); tries++) await Bun.sleep(100);
     assert.equal(children(), "", "browser processes still under the host");
-    // a browser that closed took its lock and socket off the profile; one a signal ended leaves them for the next start to judge
-    assert.deepEqual(readdirSync(join(stack.stateDir, AGENT_BROWSER_DIR)).filter((name) => name.startsWith("Singleton")), [], "the closed browser's lock is still on the agent profile");
+    assert.deepEqual(locks(), [], "the closed browser's lock is still on the agent profile");
   });
 
   return {

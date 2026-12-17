@@ -109,6 +109,9 @@ class Pipe {
   private ended: Error | null = null;
 
   constructor(private readonly output: Writable, input: Readable) {
+    // a write to a browser that is already gone fails. Its end, heard next, is what refuses the calls: the failed write
+    // is no error of the host's own
+    output.on("error", () => undefined);
     input.setEncoding("utf8");
     input.on("data", (chunk: string) => {
       this.buffer += chunk;
