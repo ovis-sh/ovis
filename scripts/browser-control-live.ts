@@ -227,7 +227,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     // nothing tells this process when another one's child has been reaped: ask the system, for at most 5 s
     // the agent's browser is the host's child started with the DevTools pipe; pgrep says 1 for none and more for a failure
     const children = (): string => {
-      const found = Bun.spawnSync(["pgrep", "-P", String(stack.hostPid), "-f", "--remote-debugging-pipe"]);
+      const found = Bun.spawnSync(["pgrep", "-P", String(stack.hostPid), "-f", "remote-debugging-pipe"]);
       if (found.exitCode !== 0 && found.exitCode !== 1) throw new Error(`pgrep failed (${found.exitCode})`);
       return found.stdout.toString().trim();
     };
