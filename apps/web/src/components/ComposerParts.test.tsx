@@ -179,6 +179,50 @@ it("offers Send anyway for a box it could not tell empty", async () => {
   expect(sent[1]).toEqual(["hello", undefined, true]);
 });
 
+it("offers Send it and Take it back for a message pasted with its Enter withheld, keeping it here until it goes", async () => {
+  const sent: unknown[][] = [];
+  const withheld = { note: "Not sent yet: Enter was held back.", withheld: "hello" };
+  const changed = { note: "Nothing was pressed: the box changed.", withheld: "hello" };
+  const answers: unknown[] = [withheld, changed, true, true];
+  await page.render(<Composer {...props({ onSend: (...args) => { sent.push(args); return answers[sent.length - 1] as boolean; } })} />);
+  await page.type(box(), "hello");
+  await key("Enter");
+  expect(page.one(".composer-note-text").textContent).toBe(withheld.note);
+  expect(texts(".composer-note-action")).toEqual(["Send it", "Take it back"]);
+  expect(box().value).toBe("hello");
+  await click(all(".composer-note-action")[0]!);
+  expect(sent[1]).toEqual(["hello", undefined, false, false, false, false, "send"]);
+  expect(page.one(".composer-note-text").textContent).toBe(changed.note);
+  expect(box().value).toBe("hello");
+  await click(all(".composer-note-action")[1]!);
+  expect(sent[2]).toEqual(["hello", undefined, false, false, false, false, "take_back"]);
+  expect(all(".composer-note")).toHaveLength(0);
+  expect(box().value).toBe("hello");
+  await key("Enter");
+  expect(sent[3]).toEqual(["hello", undefined, false]);
+  expect(box().value).toBe("");
+});
+
+it("sends a withheld message with Send it and empties the box, but never one edited here since", async () => {
+  const sent: unknown[][] = [];
+  const withheld = (text: string) => ({ note: "Not sent yet: Enter was held back.", withheld: text });
+  await page.render(<Composer {...props({ onSend: (...args) => { sent.push(args); return args.length < 7 ? withheld(args[0] as string) : true; } })} />);
+  await page.type(box(), "hello");
+  await key("Enter");
+  await click(all(".composer-note-action")[0]!);
+  expect(sent[1]).toEqual(["hello", undefined, false, false, false, false, "send"]);
+  expect(box().value).toBe("");
+  expect(all(".composer-note")).toHaveLength(0);
+  await page.type(box(), "hi");
+  await key("Enter");
+  await page.type(box(), "hi!");
+  await click(all(".composer-note-action")[0]!);
+  expect(sent).toHaveLength(3);
+  expect(page.one(".composer-note-text").textContent).toBe("The message here changed since it was pasted, so nothing was pressed. Check Claude Code's input box in the terminal.");
+  expect(box().value).toBe("hi!");
+  composerDrafts.set(draftKey, "", "replace");
+});
+
 it("sends a quick reply as it reads, and fills the box from the suggestion chip", async () => {
   settings = { ...settings, showQuickReplies: true, quickReplies: ["yes", " ", "no"], suggestionChip: true };
   const sent: unknown[][] = [];

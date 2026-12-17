@@ -7,7 +7,7 @@ import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/clau
 import { HerdrError } from "../herdr/client.ts";
 import * as served from "../runtime/capabilities.ts";
 import { ovisWriter } from "../terminal/input-ledger.ts";
-import { createSubmitText, freeClaudeBox, InputDraftError } from "./composer.ts";
+import { createSubmitText, freeClaudeBox, InputDraftError, WithheldEnterError } from "./composer.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 
@@ -438,6 +438,26 @@ it.skipIf(!linux).each([
   if (ok) await submit()("w:p1", text, text, Date.now());
   else await expect(submit()("w:p1", text, text, Date.now())).rejects.toMatchObject({ code: "submit_partial" });
   expect(typed().map(call => call.method)).toEqual(ok ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
+});
+
+it.skipIf(!linux).each(["send", "take_back"] as const)("%s on a withheld paste acts only while Claude's box holds exactly that paste", async action => {
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = [RULE, "❯ ", RULE].join("\n");
+  onCall = call => { if (call.method === "pane.send_text") screen = [RULE, "❯ hello extra", RULE].join("\n"); };
+  const withheld = await submit()("w:p1", "hello", "hello", Date.now()).catch((error: unknown) => error);
+  expect(withheld).toBeInstanceOf(WithheldEnterError);
+  const again = { withheld: { action, identity: (withheld as WithheldEnterError).identity, pasted: (withheld as WithheldEnterError).pasted } };
+  calls.length = 0;
+  onCall = () => {};
+  await expect(submit()("w:p1", "hello", "hello", Date.now(), false, undefined, again)).rejects.toMatchObject({ code: "input_changed" });
+  expect(typed()).toEqual([]);
+  screen = [RULE, "❯ hello", RULE].join("\n");
+  // Claude empties its box on the second Esc
+  let keys = 0;
+  onCall = call => { if (call.method === "pane.send_keys" && (action === "send" || ++keys === 2)) screen = [RULE, "❯ ", RULE].join("\n"); };
+  await submit()("w:p1", "hello", "hello", Date.now(), false, undefined, again);
+  expect(typed().map(call => call.params["keys"])).toEqual(action === "send" ? [["Enter"]] : [["esc"], ["esc"]]);
 });
 
 it.skipIf(!linux).each(["matching", "wrong-lines", "extra-words"] as const)(

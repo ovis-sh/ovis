@@ -4,7 +4,7 @@ import { withoutTrailingBreaks } from "../../../packages/protocol/launch-rules.t
 import { stripVTControlCharacters } from "node:util";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { displayWidth, secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
-import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
+import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped, WITHHELD_CHANGED_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneProcessInfo, paneRead, paneScrollInfo, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
 import { claudeGeneration, claudeWriteTarget, localClaude, selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
@@ -64,6 +64,19 @@ export class InputDraftError extends HerdrError {
 }
 
 class ClaudeBoxMovedError extends InputDraftError {}
+
+/**
+ * Claude Code's box took the paste but Ovis withheld Enter (FALLBACK_ENTER_WITHHELD_MESSAGE): `pasted` is the text as it
+ * went into the box, and `identity` the Claude it went to, which Send it and Take it back must find again.
+ */
+export class WithheldEnterError extends HerdrError {
+  constructor(readonly identity: PendingIdentity, readonly pasted: string) {
+    super("submit_partial", FALLBACK_ENTER_WITHHELD_MESSAGE);
+  }
+}
+
+/** What a withheld message's Send it or Take it back acts on: the WithheldEnterError it answers. */
+export type WithheldAction = { action: "send" | "take_back"; identity: PendingIdentity; pasted: string };
 
 const RESTORED_CLEAR_GAP_MS = 200;
 
@@ -543,6 +556,7 @@ interface Submission {
   /** True when the caller already verified arrival-time Agy ownership and must not re-learn a new lock (#6651). */
   agyBound?: boolean | undefined;
   submittedClaude?: string | undefined;
+  withheld?: WithheldAction | undefined;
 }
 
 export function createSubmitText({ currentLifetime, options, lastTyped, attachments, terminalAttach, SUBMIT_DEADLINE_MS, TYPED_SETTLE_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS, SUBMIT_DELAY_MS }: {
@@ -598,7 +612,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
     fromTerminal = false, authorize: () => void = () => {}, submission: Submission = {},
   ): Promise<{ readonly over: Promise<boolean>; readonly task?: HarnessTask } | void> {
     const { clearDraft, confirmation, sendAnyway = false, agentOnly = false, sendNow = false,
-      afterWriteFailure, writer = ovisWriter("composer"), expectedTarget } = submission;
+      afterWriteFailure, writer = ovisWriter("composer"), expectedTarget, withheld } = submission;
     let activeWriter: Writer = writer;
     const submittedClaude = "submittedClaude" in submission ? submission.submittedClaude : claudeGeneration(paneId);
     ({ text, payload } = submitFraming(text, payload, fromTerminal));
@@ -650,6 +664,31 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
     const mayType = (check = authorize): boolean => {
       if (!currentCodex()) return false;
       try { check(); writeStarted = true; return true; } catch (error) { refused = error; return false; }
+    };
+    // Send it and Take it back act only on the Claude the message was pasted into, and only while its box holds exactly
+    // what was pasted: the user saw that text named, never what has replaced it since
+    const actOnWithheld = async ({ action, identity: pastedTo, pasted }: WithheldAction, now: PendingIdentity | null,
+      target: ReturnType<typeof claudeWriteTarget> | undefined, working: boolean): Promise<void> => {
+      if (!target || now?.agent !== "claude" || now.terminalId !== pastedTo.terminalId || now.session !== pastedTo.session) {
+        throw new HerdrError("pending_target_changed", "Claude's terminal or conversation changed since the message was pasted; nothing was pressed");
+      }
+      const holds = () => claudeInputReady(paneId, attachments.get(paneId)?.cols, { pasted });
+      const changed = () => new HerdrError("input_changed", WITHHELD_CHANGED_MESSAGE);
+      if (!await holds()) throw changed();
+      inTime();
+      if (action === "take_back") {
+        try {
+          await freeClaudeBox(activeWriter, paneId, working, authorize, arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS), false, pasted, target);
+        } catch (error) {
+          if (error instanceof InputDraftError) throw changed();
+          throw error;
+        }
+        return;
+      }
+      const enter = withFinalConfirm(activeWriter, () => target.confirm(holds).catch(() => false));
+      const sentAt = Date.now();
+      await inputController.sendKeys(enter.writer, paneId, ["Enter"], { confirm: enter.confirm, guard: () => target.current() && mayType() });
+      noteSubmitted(paneId, pasted, undefined, sentAt);
     };
     // hc asks more than once before handing over the paste. Its Enter must still go after the deadline.
     const mayStart = () => mayType(inTime);
@@ -757,6 +796,10 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         inTime();
         const fault = target && pane && await claudeInputFault(pane);
         if (fault) throw fault;
+        if (withheld) {
+          await actOnWithheld(withheld, identity, target, pane?.agent_status === "working");
+          return;
+        }
         if (claude && !sendAnyway) {
           if (clearDraft === undefined) {
             try {
@@ -1064,7 +1107,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           const sentAt = Date.now();
           const enterTarget = withFinalConfirm(activeWriter, () => confirm({ pasted: message, over }));
           try { await inputController.sendKeys(enterTarget.writer, paneId, ["Enter"], { confirm: enterTarget.confirm, guard: allowed }); }
-          catch { throw new HerdrError("submit_partial", FALLBACK_ENTER_WITHHELD_MESSAGE); }
+          catch { throw identity ? new WithheldEnterError(identity, message) : new HerdrError("submit_partial", FALLBACK_ENTER_WITHHELD_MESSAGE); }
           noteSubmitted(paneId, sent, recorded(command), sentAt);
           return;
         }

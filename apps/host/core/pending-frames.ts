@@ -3,7 +3,7 @@
  * once, Send now, Discard and Edit, and a held copy sent again. It reads the delivery's state through the values
  * createPendingDelivery hands it once (PendingFramesContext), the same objects its queue, leases and receipts live in.
  */
-import { InputDraftError, pendingFault, pendingText, submitFraming } from "./composer.ts";
+import { InputDraftError, pendingFault, pendingText, submitFraming, WithheldEnterError, type WithheldAction } from "./composer.ts";
 import { type Client, type SocketLike, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
 import type { HerdrPane, PendingMessage, PendingRemoval } from "../../../packages/protocol/protocol.ts";
@@ -88,6 +88,8 @@ export type PendingFramesContext = {
 };
 
 export function createPendingFrames({ messageWriter, captureTarget, options, clients, attachments, serialize, laneBusy, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, hasGrant, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, omoUnpinnedFault, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE }: PendingFramesContext) {
+  // per connection and pane: the message whose Claude paste had its Enter withheld (WithheldEnterError), as pasted and where
+  const withheldConfirmations = new WeakMap<SocketLike, Map<string, { text: string; identity: PendingIdentity; pasted: string }>>();
   function matchesTarget({ pane, identity }: Pick<PendingContextRead, "pane" | "identity">, target: string | undefined, agentOnly: boolean): boolean {
     const openCode = identity.agent === "opencode";
     if (target === undefined) return !openCode;
@@ -199,6 +201,12 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
       if (message.send_anyway !== undefined && (message.send_anyway !== true || waits || message.clear_draft !== undefined
         || (message.typed !== undefined && message.typed !== false))) {
         result(false, "invalid_delivery", "Send anyway only a chat message sent at once, without clearing a draft");
+        return;
+      }
+      if (message.withheld !== undefined && ((message.withheld !== "send" && message.withheld !== "take_back") || waits
+        || (message.typed !== undefined && message.typed !== false) || message.clear_draft !== undefined || message.send_anyway !== undefined
+        || message.resend_id !== undefined || message.expected_target !== undefined || message.pending_target !== undefined)) {
+        result(false, "invalid_delivery", "Send it or Take it back only a chat message whose Enter was withheld, at once");
         return;
       }
       if (message.resend_id !== undefined && (typeof message.resend_id !== "string" || !message.resend_id || message.resend_id.length > 128
@@ -414,7 +422,8 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
         }
         let sendingAt: string | undefined;
         let behind: PendingMessage | undefined;
-        const queuable = message.typed !== true && message.resend_id === undefined && message.clear_draft === undefined && message.send_anyway !== true;
+        const queuable = message.typed !== true && message.resend_id === undefined && message.clear_draft === undefined && message.send_anyway !== true
+          && message.withheld === undefined;
         const fingerprint = requestFingerprint(message, agentOnly);
         let recorded: Promise<SubmitReply> | undefined;
         // taken as the frame comes, for a message that is queued after all (below): a lease taken in the lane would be a
@@ -426,6 +435,13 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
         const submitted = message.typed === true ? undefined : submittedPi(message.pane_id);
         // a saved copy's held Pi pin takes this send's reads from its arrival, also while it waits for the pane or once refused
         if (message.resend_id !== undefined) submitted?.into(pending.resendPi(message.resend_id));
+        // Send it and Take it back answer the withheld paste of this same message on this pane, and nothing else
+        const withheldAction = (): WithheldAction | undefined => {
+          if (message.withheld === undefined) return undefined;
+          const held = withheldConfirmations.get(client)?.get(message.pane_id);
+          if (!held || held.text !== message.text) throw new HerdrError("pending_target_changed", "No withheld paste of this message is known on this pane; nothing was pressed");
+          return { action: message.withheld, identity: held.identity, pasted: held.pasted };
+        };
         const dispatch = async (heldAgy?: string, heldPi?: PendingIdentity) => {
           const originalPi = message.resend_id === undefined ? undefined : pending.resendPi(message.resend_id) ?? heldPi;
           // a held receipt alone (its sender's record gone) is known only here; this send arrived when its frame came
@@ -528,7 +544,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           const standaloneCodexCommand = !arrival.codexServedAtArrival
             && isStandaloneCodexCommand(current?.pane, current?.pane ? prepareCommandSend(current.pane, framed.text) : undefined);
           const turn = await submitText(message.pane_id, framed.text, framed.payload, arrivedAt, message.typed === true, authorize, {
-            nonPiOnly: true, clearDraft: message.clear_draft, confirmation: draftConfirmations.get(client)?.get(message.pane_id),
+            nonPiOnly: true, clearDraft: message.clear_draft, confirmation: draftConfirmations.get(client)?.get(message.pane_id), withheld: withheldAction(),
             sendAnyway: message.send_anyway === true, agentOnly, sendNow: message.resend_id !== undefined, afterWriteFailure,
             writer: messageWriter("composer", client, message.pane_id, current?.identity, {
               pane: current?.pane, agentOnly,
@@ -616,10 +632,16 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           return;
         }
         if (message.clear_draft !== undefined || message.send_anyway) draftConfirmations.get(client)?.delete(message.pane_id);
+        withheldConfirmations.get(client)?.delete(message.pane_id);
         result(true, undefined, undefined, behind, undefined, undefined, false, sendingAt);
         if (behind) drainPending(message.pane_id);
       } catch (error) {
         if (message.clear_draft !== undefined || message.send_anyway) draftConfirmations.get(client)?.delete(message.pane_id);
+        if (error instanceof WithheldEnterError) {
+          let held = withheldConfirmations.get(client);
+          if (!held) { held = new Map(); withheldConfirmations.set(client, held); }
+          held.set(message.pane_id, { text: message.text, identity: error.identity, pasted: error.pasted });
+        }
         if (error instanceof InputDraftError && error.identity && (error.draft || error.box !== null)) {
           let confirmations = draftConfirmations.get(client);
           if (!confirmations) { confirmations = new Map(); draftConfirmations.set(client, confirmations); }
