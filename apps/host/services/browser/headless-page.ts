@@ -17,6 +17,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readlinkSync, rmdirSync, rmSync } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { CONTROL_VIEWPORT, type ControlFrame } from "../../../../packages/protocol/browser-control.ts";
@@ -195,16 +196,22 @@ interface Running {
   close(): void;
 }
 
+/** The lock Chrome writes on the profile it runs on: the PC's name, as `gethostname` gives it, and its own process number. */
+const lockOf = (pid: number): string => `${hostname()}-${pid}`;
+
 /**
  * Takes away what the browser `pid` left in the profile when it ended without closing (it was killed, or it crashed):
- * the lock that names it, and the socket it kept for the profile, with that socket's folder in the temp folder. A
- * browser that closed took them away itself. Left there, they are the next start's to judge, by the PC's name and
- * that process number: under another name Chrome refuses the profile until someone deletes the lock, and a process of
- * Chrome's own name that has the number by then is waited on for 20 s and killed.
+ * its lock, and the socket it kept for the profile, with that socket's folder in the temp folder. A browser that
+ * closed took them away itself. Left there, they are the next start's to judge, by the PC's name and that process
+ * number: under another name Chrome refuses the profile until someone deletes the lock, and a process of Chrome's own
+ * name that has the number by then is waited on for 20 s and killed.
+ *
+ * Nothing is taken unless the lock reads as that browser's own, in full. Any other lock is another browser's, and so
+ * are the socket and the cookie beside it: a browser on a PC that shares this folder may well have the same number.
  */
 function clearLock(profile: string, pid: number): void {
   const link = (name: string): string | null => { try { return readlinkSync(join(profile, name)); } catch { return null; } };
-  if (link(PROFILE_LOCK)?.endsWith(`-${pid}`) !== true) return;
+  if (link(PROFILE_LOCK) !== lockOf(pid)) return;
   const socket = link(PROFILE_SOCKET);
   const folder = socket !== null && basename(socket) === PROFILE_SOCKET ? dirname(socket) : null;
   try {
