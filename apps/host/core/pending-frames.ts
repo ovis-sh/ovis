@@ -14,7 +14,7 @@ import { capabilities } from "../runtime/capabilities.ts";
 import type { PendingInputs, FirstMessageAsk, PendingIdentity } from "../panes/pending-input.ts";
 import { canQueueText, isQueueAgent } from "../../../packages/protocol/submit.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
-import { adoptHeldPiPin, submittedPi } from "./pi-target.ts";
+import { adoptHeldPiPin, piSnapshotHolds, submittedPi } from "./pi-target.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
 import { opencodeSessionOnScreen } from "../agents/opencode/opencode.ts";
@@ -376,6 +376,9 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
         way?.at(message.pane_id);
         const submitted = message.typed === true ? undefined : submittedPi(message.pane_id);
         const dispatch = async (heldAgy?: string, heldPi?: PendingIdentity) => {
+          // a saved copy's held Pi pin keeps what this send reads as each read completes, also when the send is refused early
+          const originalPi = message.resend_id === undefined ? undefined : pending.resendPi(message.resend_id) ?? heldPi;
+          submitted?.into(originalPi);
           // a message that was queued after all (below) is answered from its record when its frame comes again, asked in
           // the frame's turn as the choice below is: listed once, and never typed again once it was sent or discarded
           if (queuable && pendingRequests.get(client)?.has(message.id)) { recorded = requestBook(client).get(message.id, fingerprint); return; }
@@ -411,6 +414,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           if (waitsForOmp()) return queueForOmp();
           if (message.typed === true && ompStarts.has(message.pane_id)) linesTyped.set(message.pane_id, (linesTyped.get(message.pane_id) ?? 0) + 1);
           const current = message.typed === true ? null : await currentIdentity(message.pane_id);
+          if (current && originalPi) piSnapshotHolds(originalPi, current.identity);
           if (current) {
             const confirmedOther = current.identity.agent !== "agy"
               && (current.recognized || (current.identity.agent === null
@@ -434,7 +438,6 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               || !current || !matchesTarget(current, message.pending_target, agentOnly)) {
               throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
             }
-            const originalPi = pending.resendPi(message.resend_id) ?? heldPi;
             if (originalPi) adoptHeldPiPin(current.identity, originalPi);
           }
           if (agentOnly && (current === null || !agentRuns(current.identity, current.recognized))) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
@@ -616,6 +619,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           // a pane's first message is every attached connection's to send now or discard
           const item = pending.get(client, message.pane_id, message.pending_id)
             ?? (client.data.attached.has(message.pane_id) ? pending.get(FIRST_MESSAGE_OWNER, message.pane_id, message.pending_id) : undefined);
+          submitted?.into(item?.identity);
           if (!item) return replayPendingOutcome(client, message.pane_id, message.pending_id)
             ? { ok: true } : { ok: false, code: "pending_not_found", message: "This pending message does not belong to this connection" };
           if (message.action === "discard") return pending.discard(item, message.withdrawal_only) ? { ok: true }

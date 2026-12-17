@@ -2,6 +2,7 @@ import { capturePiDeliveryAnchorRetrying, type PiDeliveryAnchor } from "../agent
 import { piTranscriptPath, piUnwrittenHeaderId, type PiTranscriptOptions } from "../agents/pi/pi.ts";
 import type { AgentInfo, AgentSessionInfo } from "../../../packages/protocol/runtime-api.ts";
 import { HerdrError } from "../herdr/client.ts";
+import { reportAnsweredAt, reportClock } from "../herdr/report-clock.ts";
 import { samePendingIdentity, type PendingIdentity, type ReportRead } from "../panes/pending-input.ts";
 
 type Pin = NonNullable<PendingIdentity["piSession"]>;
@@ -9,10 +10,6 @@ type Pin = NonNullable<PendingIdentity["piSession"]>;
 type Seen = Pin & { readonly terminalId: string };
 /** One confirmed lookup: what piTranscriptPath found, the pin it makes when it confirmed one, and every read of herdr's record it made. */
 type Look = { readonly found: Awaited<ReturnType<typeof piTranscriptPath>>; readonly seen: Seen | undefined; readonly reads: readonly ReportRead[] };
-
-/** One clock for every read of herdr's report: when this process asked, and when it had the answer. */
-let clock = 0;
-export const piClock = (): number => ++clock;
 
 const piChanged = () => new HerdrError("pending_target_changed", "Pi changed conversations. Review the message before sending it again.");
 
@@ -28,33 +25,51 @@ const namesPin = (report: AgentSessionInfo, pin: Pin): boolean =>
  * file and a read that named nothing was asked after this one was answered (a read merged late, as a send's own lookup is).
  * Reads this process cannot order, one asked before the other was answered, are never judged against each other, so a
  * report that appears is no loss. Every sighting and miss is kept, also from a read that holds, so a later send of the
- * message still requires what this one saw. Returns whether any read holds.
+ * message still requires what this one saw. Each read is judged once, when it first reaches the pin: merged again (by the
+ * same attempt) it gives the same answer and changes nothing, and it is never judged against what later reads stored.
+ * Returns whether any read holds.
  */
 export function reportHolds(pin: Pin, reads: Iterable<ReportRead>): boolean {
+  const verdicts = judged.get(pin) ?? new WeakMap<ReportRead, boolean>();
+  judged.set(pin, verdicts);
   let holds = false;
-  for (const { startedAt, endedAt, report } of reads) {
-    if (report === null) {
-      if (pin.seenAt !== undefined && startedAt > pin.seenAt) holds = true;
-      pin.missedAt = Math.max(pin.missedAt ?? startedAt, startedAt);
-    } else if (namesPin(report, pin)) {
-      if (pin.missedAt !== undefined && pin.missedAt > endedAt) holds = true;
-      pin.seenAt = Math.min(pin.seenAt ?? endedAt, endedAt);
-    } else {
-      holds = true;
-    }
+  for (const read of reads) {
+    let verdict = verdicts.get(read);
+    if (verdict === undefined) verdicts.set(read, verdict = judge(pin, read));
+    holds ||= verdict;
   }
   return holds;
 }
+const judged = new WeakMap<Pin, WeakMap<ReportRead, boolean>>();
+function judge(pin: Pin, { startedAt, endedAt, report }: ReportRead): boolean {
+  if (report === null) {
+    pin.missedAt = Math.max(pin.missedAt ?? startedAt, startedAt);
+    return pin.seenAt !== undefined && startedAt > pin.seenAt;
+  }
+  if (!namesPin(report, pin)) return true;
+  pin.seenAt = Math.min(pin.seenAt ?? endedAt, endedAt);
+  return pin.missedAt !== undefined && pin.missedAt > endedAt;
+}
+
+/**
+ * A pane snapshot as a read of herdr's report, asked at `asked`. A report counts from when herdr's answer carrying it
+ * arrived (report-clock.ts), before the status projection that delivers it; unmarked, from the ask, the earliest it can
+ * have been answered.
+ */
+export function snapshotRead(report: AgentSessionInfo | null, asked: number): ReportRead {
+  const answered = report === null ? undefined : reportAnsweredAt(report);
+  return { startedAt: asked, endedAt: report === null ? reportClock() : answered !== undefined && answered > asked ? answered : asked, report };
+}
 
 /** One confirmed lookup ending on the extension's branch proof (piTranscriptPath). `askedAt`: when its first record was asked for. */
-async function look(paneId: string, options: PiTranscriptOptions = {}, askedAt = piClock()): Promise<Look> {
+async function look(paneId: string, options: PiTranscriptOptions = {}, askedAt = reportClock()): Promise<Look> {
   const reads: ReportRead[] = [];
   let terminalId: string | undefined, roundAt = askedAt;
   const found = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true, ...options,
-    onRound: () => { roundAt = piClock(); },
+    onRound: () => { roundAt = reportClock(); },
     onAgent: (agent) => {
       terminalId ??= agent.terminal_id;
-      reads.push({ startedAt: reads.length === 0 ? askedAt : roundAt, endedAt: piClock(), report: agent.agent_session ?? null });
+      reads.push({ startedAt: reads.length === 0 ? askedAt : roundAt, endedAt: reportClock(), report: agent.agent_session ?? null });
     } }).catch(() => null);
   if (!found || !("path" in found) || found.named === undefined || terminalId === undefined) return { found, seen: undefined, reads };
   const seen: Seen = { path: found.path, named: found.named, fileIdentity: found.identity, selection: found.selection?.generation, terminalId };
@@ -82,7 +97,8 @@ export function checkPiTarget(pinned: PendingIdentity, { seen, reads }: Pick<Loo
 
 /**
  * Pin what a send's own lookup saw, with the pane snapshot it was admitted on (`reportRead`), or check both against the pin
- * already held. False when the lookup confirmed no target; a pin already held keeps what that lookup saw all the same.
+ * already held. False when the lookup confirmed no target; a pin already held keeps what that lookup saw all the same. The
+ * admission snapshot is merged once: a later send of the message judges its own reads, never that old one again.
  */
 export function pinPiTarget(identity: PendingIdentity, { seen, reads }: Look): boolean {
   if (!identity.piSession && seen) {
@@ -91,6 +107,7 @@ export function pinPiTarget(identity: PendingIdentity, { seen, reads }: Look): b
   }
   if (!identity.piSession) return false;
   const all = identity.reportRead === undefined ? reads : [identity.reportRead, ...reads];
+  delete identity.reportRead;
   if (seen) checkPiTarget(identity, { seen, reads: all });
   else if (reportHolds(identity.piSession, all)) throw piChanged();
   return seen !== undefined;
@@ -167,7 +184,7 @@ export function submittedPi(paneId: string, atArrival?: Promise<AgentInfo | null
     if (writer) writer.piConflict = true;
   };
   // the arrival record was asked for in the caller's turn, just before this
-  const askedAt = piClock();
+  const askedAt = reportClock();
   const looked = atArrival ? atArrival.then(agent => {
     openCode = agent?.agent === "opencode";
     if (openCode && writer && writer.agent !== "opencode") writer.piConflict = true;
@@ -180,6 +197,11 @@ export function submittedPi(paneId: string, atArrival?: Promise<AgentInfo | null
   return {
     looked,
     target: looked.then(({ seen }) => seen),
+    /** A message already pinned keeps this lookup's reads as it completes, also when its send is refused before the pin is checked. */
+    into(pinned: PendingIdentity | undefined) {
+      const pin = pinned?.agent === "pi" ? pinned.piSession : undefined;
+      if (pin) void looked.then(({ reads }) => { reportHolds(pin, reads); });
+    },
     watchNonPi(identity: PendingIdentity) {
       if (openCode && identity.agent !== "opencode") throw new HerdrError("pending_target_changed", "OpenCode was in front when the message was submitted.");
       if (foreground) throw new HerdrError("pending_target_changed", "Pi was in front when the message was submitted.");

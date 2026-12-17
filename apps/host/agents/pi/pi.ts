@@ -683,11 +683,12 @@ export async function piTranscriptPath(
   /** a write check's: the file as the extension named it, as Pi wrote it (herdr's own report names exactly this) */
   named?: string } | { unwritten: { id: string; path: string } } | null> {
   const agent = options.agent === undefined ? await agentGet(paneId).catch(() => null) : options.agent;
+  // every record herdr gave is told, also one this lookup then refuses (another label, another report)
+  if (agent) options.onAgent?.(agent);
   if (!agent || labelledAgent(agent.agent) !== "pi") return null;
   const session = agent.agent_session;
   const absent = session === undefined || session === null;
   if (!absent && (session.agent !== "pi" || session.source !== "herdr:pi" || session.kind !== "path" || typeof session.value !== "string")) return null;
-  options.onAgent?.(agent);
 
   const { info, syntheticList } = await initialProcessInfo(paneId, options);
   const home = options.home ?? userHome();

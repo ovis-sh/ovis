@@ -10,6 +10,8 @@ import * as pi from "../agents/pi/pi.ts";
 import * as claude from "../agents/claude/claude-sessions.ts";
 import { forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import * as agy from "../panes/agy-selection.ts";
+import { readOmoSnapshot } from "../agents/gjc/gjc-status.ts";
+import { noteReportsAnswered } from "../herdr/report-clock.ts";
 import * as receipts from "../agents/pi/pi-delivery.ts";
 import { piHandoff } from "./pi-handoff.fake.ts";
 import * as client from "../herdr/client.ts";
@@ -75,7 +77,8 @@ async function fixture(legacy = false, linked = false) {
     pane_id: "p", terminal_id: "p", tab_id: "t", workspace_id: "w", focused: true, revision: 1,
     agent: "pi", cwd: root, agent_status: "working", agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path },
   };
-  const snapshot = async () => ({ panes: [{ ...pane }], agents: [{ ...pane }] }) as unknown as SessionSnapshot;
+  // each answer brings its own report object, as herdr's does
+  const snapshot = async () => ({ panes: [{ ...pane, agent_session: pane.agent_session && { ...pane.agent_session } }], agents: [{ ...pane }] }) as unknown as SessionSnapshot;
   spyOn(client, "sessionSnapshot").mockImplementation(snapshot);
   spyOn(birth, "processStartedAtAsync").mockResolvedValue(1000);
   spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: processes });
@@ -145,7 +148,9 @@ function writer(writes: string[], clientSnapshot: () => Promise<SessionSnapshot>
   const delivery = createPendingDelivery({
     options: { submitDelayMs: 0 }, clients, attachments: new Map(),
     sight: (() => ({ facts: () => facts, write: () => {} })) as unknown as Parameters<typeof createPendingDelivery>[0]["sight"],
-    serialize, lastTyped: new Map(), submitText: submitText ?? (async () => { writes.push("unpinned composer"); }), authorizeSocket: () => {}, clientSnapshot,
+    // the test's snapshot stands for herdr's answer: its reports are marked as they arrive, as readOmoSnapshot marks them
+    serialize, lastTyped: new Map(), submitText: submitText ?? (async () => { writes.push("unpinned composer"); }), authorizeSocket: () => {},
+    clientSnapshot: async () => noteReportsAnswered(await clientSnapshot()),
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   });
   // another page of the same browser: it claims the receipts its resume ID names
@@ -825,7 +830,7 @@ async function deliver(f: Awaited<ReturnType<typeof fixture>>, route: "queue" | 
   }
   await serialize("p", () => {});
   await serialize("p", () => {});
-  return { writes, delivery, owner, frames };
+  return { writes, delivery, owner, frames, serialize };
 }
 const routes2 = ["queue", "immediate"] as const;
 
@@ -922,7 +927,7 @@ unix.each(routes2.flatMap(route => (["paste", "Enter"] as const).flatMap(step =>
 
 /** A message held without herdr's report, then sent by Send now or as a saved copy from a new page of the same browser. */
 async function heldSend(f: Awaited<ReturnType<typeof fixture>>, how: "send now" | "resend", before: () => void = () => {},
-  attach: (step: "paste" | "Enter") => void = () => {}, attempts = 1, between: () => void = () => {}) {
+  attach: (step: "paste" | "Enter") => void = () => {}, attempts = 1, between: () => void = () => {}, agentOnly = false) {
   f.pane.agent_status = "idle";
   const writes: string[] = [];
   const { delivery, owner, frames, serialize, clients, page } = writer(writes, f.snapshot);
@@ -932,7 +937,7 @@ async function heldSend(f: Awaited<ReturnType<typeof fixture>>, how: "send now" 
     attach: async () => { attach(writes.length ? "Enter" : "paste"); },
     write: enter => { writes.push(`${enter ? "Enter" : "paste"}:${f.leaf()}`); f.wrote(writes.at(-1)!); },
   }));
-  const frame = { type: "submit", pane_id: "p", text: "FOLLOWUP", payload: "FOLLOWUP" } as const;
+  const frame = { type: "submit", pane_id: "p", text: "FOLLOWUP", payload: "FOLLOWUP", ...(agentOnly ? { agent_only: true as const } : {}) } as const;
   await delivery.pendingFrames.submit(owner, { ...frame, id: 1, delivery: "hold" });
   const held = delivery.pending.list(owner, "p")[0];
   expect(held?.state).toBe("held");
@@ -1020,7 +1025,8 @@ unix.each(routes2)("Pi %s refuses at admission when the submission lookup's roun
 // T3: a held copy whose only sighting was its snapshot; every read of the later send misses it.
 unix.each(["send now", "resend"] as const)("Pi %s refuses a held copy whose only sighting was its snapshot", async how => {
   const f = await fixture();
-  f.reportless = () => true;
+  // the hold's own lookup and the send's: a later lookup that misses it too is no loss at all
+  f.reportless = call => call <= 2;
   f.besideRound();
   const { writes } = await heldSend(f, how);
   expect(writes).toEqual([]);
@@ -1155,6 +1161,162 @@ unix.each(["holds", "fails"] as const)("a Pi write check tells its records and i
     expect(found).toMatchObject({ named: f.path });
     expect(found && "path" in found ? found.path : null).not.toBe(f.path);
   }
+});
+
+// --- round 8 plumbing: when reads are stamped, whether they reach the pin, and old reads never judged again ---
+
+const refusals = (frames: ServerMessage[]) => frames.filter((frame): frame is Extract<ServerMessage, { type: "submit-result" | "pending-result" }> =>
+  frame.type === "submit-result" || frame.type === "pending-result").map(frame => frame.ok ? "ok" : frame.code);
+
+// P1: herdr answers the delivery snapshot with the report, which is lost while that snapshot's status projection still runs
+// (omo discovery); the submission lookup's round, asked after herdr's answer, misses it. The snapshot counts from herdr's answer.
+unix.each(routes2)("Pi %s holds when the report is lost after herdr answered the snapshot, before its projection resolved", async route => {
+  const f = await fixture();
+  const report = f.pane.agent_session!;
+  f.pane.agent_session = null;
+  const agentAt = f.agentAt, done = Promise.withResolvers<void>();
+  f.agentAt = call => { const record = agentAt(call); if (call === 1) f.pane.agent_session = report; return record; };
+  f.looked = call => { if (call === 1) { f.pane.agent_session = report; done.resolve(); } };
+  let shots = 0;
+  const projected = () => ++shots > 1 ? f.snapshot() : readOmoSnapshot(f.snapshot,
+    { refresh: async () => { f.pane.agent_session = null; await done.promise; }, apply: (shot: SessionSnapshot) => shot } as never);
+  const { writes, frames } = await deliver(f, route, undefined, projected, false);
+  expect(writes).toEqual([]);
+  expect(refusals(frames)).toEqual(["pending_target_changed"]);
+});
+
+// P1 control: a report that appears while herdr answers the snapshot, after the lookup's reads that missed it, is no loss.
+unix.each(routes2)("Pi %s delivers when the report appears by herdr's answer to the snapshot, after a lookup missed it", async route => {
+  const f = await fixture();
+  const report = f.pane.agent_session!;
+  f.pane.agent_session = null;
+  const done = Promise.withResolvers<void>();
+  f.looked = call => { if (call === 1) { f.pane.agent_session = report; done.resolve(); } };
+  let shots = 0;
+  const projected = () => ++shots > 1 ? f.snapshot()
+    : readOmoSnapshot(async () => { await done.promise; return f.snapshot(); }, { refresh: async () => {}, apply: (shot: SessionSnapshot) => shot } as never);
+  const { writes } = await deliver(f, route, undefined, projected, false);
+  expect(writes).toEqual(["paste:A", "Enter:A"]);
+});
+
+// P2: a generation refused before its pin was checked still leaves what its reads saw on the held message's pin.
+unix.each((["send now", "resend"] as const).flatMap(how => (["process birth unreadable", "agent not ready", "label missing", "agent blocked"] as const)
+  .map(why => [how, why] as const)))("Pi %s keeps the report an early-refused generation saw (%s)", async (how, why) => {
+  const f = await fixture();
+  const report = f.pane.agent_session!;
+  f.pane.agent_session = null;
+  let first = 0, refusing = false;
+  const looked = Promise.withResolvers<void>();
+  f.looked = call => { if (call === first) looked.resolve(); };
+  const snapshot = f.snapshot;
+  f.snapshot = async () => {
+    if (!refusing) return snapshot();
+    await looked.promise;
+    if (why === "process birth unreadable") spyOn(birth, "processStartedAtAsync").mockResolvedValue(null);
+    if (why === "agent not ready") spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "node", argv: ["node"] }] });
+    const pane = { ...f.pane, agent_session: why === "label missing" || why === "agent blocked" ? null : report,
+      ...(why === "agent blocked" ? { agent_status: "blocked" as const } : {}) };
+    return { ...await snapshot(), panes: [pane] } as SessionSnapshot;
+  };
+  const agentAt = f.agentAt;
+  f.agentAt = call => call !== first ? agentAt(call) : { ...f.pane, agent_session: report, ...(why === "label missing" ? { agent: null } : {}) };
+  f.lastRead = () => ({ ...f.pane, agent_session: f.lookups() === first && why !== "agent blocked" ? report : null });
+  const { writes } = await heldSend(f, how, () => { refusing = true; first = f.lookups() + 1; }, undefined, 2, () => {
+    refusing = false;
+    spyOn(birth, "processStartedAtAsync").mockResolvedValue(1000);
+    spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: [...f.front] });
+  }, true);
+  expect(writes).toEqual([]);
+});
+
+// P3: every launch snapshot of a first message is judged, the one that binds it too, also while the process birth is unreadable.
+unix.each(([2, 3, 4, 5] as const).flatMap(k => (["names another file", "misses the report", "misses it, birth unreadable"] as const).map(change => [k, change] as const)))(
+  "First Pi message writes nothing after launch snapshot %d %s", async (k, change) => {
+    const f = await fixture();
+    f.pane.agent_status = "idle";
+    const writes: string[] = [];
+    let shots = 0, atChange: number | null = null;
+    const snapshot = async () => {
+      const shot = await f.snapshot();
+      if (++shots === k) {
+        atChange = writes.length;
+        shot.panes[0]!.agent_session = change === "names another file" ? { ...f.pane.agent_session!, value: `${f.path}.other` } : null;
+        if (change === "misses it, birth unreadable") spyOn(birth, "processStartedAtAsync").mockResolvedValue(null);
+      } else if (shots === k + 1) spyOn(birth, "processStartedAtAsync").mockResolvedValue(1000);
+      return shot;
+    };
+    const { delivery, owner, serialize } = writer(writes, snapshot);
+    cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(`${enter ? "Enter" : "paste"}:${f.leaf()}`) }));
+    await delivery.queueFirstMessage("p", "FIRST", "pi", owner.data.connectionId, 41001);
+    delivery.pending.status("p", "idle");
+    delivery.drainPending("p");
+    await serialize("p", () => {});
+    await serialize("p", () => {});
+    expect(writes.length).toBe(atChange ?? 2);
+  },
+);
+
+// P5: a launch snapshot that holds the first message teaches it nothing: a Send now once Pi's own file is back delivers.
+unix("First Pi message keeps no session from a launch snapshot naming another file, and sends once Pi's file is back", async () => {
+  const f = await fixture();
+  f.pane.agent_status = "idle";
+  const report = f.pane.agent_session!;
+  f.pane.agent_session = null;
+  const writes: string[] = [];
+  let shots = 0;
+  const snapshot = async () => {
+    const shot = await f.snapshot();
+    if (++shots === 2) shot.panes[0]!.agent_session = { ...report, value: `${f.path}.other` };
+    return shot;
+  };
+  const { delivery, owner, serialize } = writer(writes, snapshot);
+  cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(`${enter ? "Enter" : "paste"}:${f.leaf()}`) }));
+  const first = await delivery.queueFirstMessage("p", "FIRST", "pi", owner.data.connectionId, 41001);
+  delivery.pending.status("p", "idle");
+  delivery.drainPending("p");
+  await serialize("p", () => {});
+  await serialize("p", () => {});
+  const held = delivery.pending.get(FIRST_MESSAGE_OWNER, "p", first.id)!;
+  expect([held.message.state, held.identity.session ?? null]).toEqual(["held", null]);
+  f.pane.agent_session = report;
+  await delivery.pendingFrames["pending-action"](owner, { type: "pending-action", id: 2, pane_id: "p", pending_id: first.id, action: "steer" });
+  await serialize("p", () => {});
+  expect(writes).toEqual(["paste:A", "Enter:A"]);
+});
+
+// P4: a read is judged once. A message held by a miss after its admission snapshot saw the report sends once the report is back.
+unix.each(["lookups miss", "lookups and snapshots miss"] as const)("Pi queue Send now delivers once the report is back after the drain's %s", async miss => {
+  const f = await fixture();
+  // the admission (lookup 1, its snapshot) sees the report; the drain's reads do not
+  f.reportless = call => call >= 2;
+  let recovered = false;
+  // the drain runs once the pane is idle; the admission read the pane while it worked
+  const snapshot = async () => {
+    const shot = await f.snapshot();
+    const missing = !recovered && miss !== "lookups miss" && f.pane.agent_status === "idle";
+    return missing ? { ...shot, panes: [{ ...f.pane, agent_session: null }] } as SessionSnapshot : shot;
+  };
+  const { writes, delivery, owner, frames, serialize } = await deliver(f, "queue", undefined, snapshot);
+  const held = delivery.pending.list(owner, "p")[0]!;
+  expect([writes, held.state]).toEqual([[], "held"]);
+  recovered = true;
+  f.reportless = () => false;
+  for (const generation of [0, 1, 2]) {
+    if (writes.length) break;
+    await delivery.pendingFrames["pending-action"](owner, { type: "pending-action", id: 2 + generation, pane_id: "p", pending_id: held.id, action: "steer", resend_generation: generation });
+    await serialize("p", () => {});
+  }
+  expect([writes, refusals(frames).at(-1)]).toEqual([["paste:A", "Enter:A"], "ok"]);
+});
+
+// P4: held while reported; the first send's lookups miss it; the next, with the report back, delivers (a resend from a new
+// page, whose admission snapshot is fresh, is the control).
+unix.each(["send now", "resend"] as const)("Pi %s delivers a message held while reported once the report is back after a send's lookups missed it", async how => {
+  const f = await fixture();
+  let first = 0;
+  f.reportless = call => call === first;
+  const { writes } = await heldSend(f, how, () => { first = f.lookups() + 1; }, undefined, 3, () => { first = 0; });
+  expect(writes).toEqual(["paste:A", "Enter:A"]);
 });
 
 // herdr's report of the extension's own file may appear during a lookup; one naming another file holds.

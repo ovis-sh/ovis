@@ -42,7 +42,8 @@ import { agentProcessInFront } from "../panes/agent-process.ts";
 import { agentProcesses } from "../panes/transcript-paths.ts";
 import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
 import { matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
-import { checkPiTarget, piClock, pinPiTarget, piReceiptAnchor, piSnapshotHolds, piTarget, submittedPi } from "./pi-target.ts";
+import { checkPiTarget, pinPiTarget, piReceiptAnchor, piSnapshotHolds, piTarget, snapshotRead, submittedPi } from "./pi-target.ts";
+import { reportClock } from "../herdr/report-clock.ts";
 import { isPiProcess, piTranscriptPath, processArgv } from "../agents/pi/pi.ts";
 import { PendingRequestBook } from "../panes/pending-requests.ts";
 import { captureCodexDelivery, CodexDeliveries, type CodexDeliveryAnchor } from "../agents/codex/codex-delivery.ts";
@@ -641,12 +642,12 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     /** the process, as the last read shows it, is the agent's own program (runsAgentProgram); a holder record alone is no proof */
     recognized: boolean;
     held: { pid: number; started: number | null } | null }> {
-    const asked = piClock();
+    const asked = reportClock();
     const pane = (await clientSnapshot()).panes.find((candidate) => candidate.pane_id === paneId);
     if (!pane) throw new HerdrError("pane_not_found", `pane ${paneId} not found`);
     const base = pendingIdentity(pane);
-    // this snapshot is a read of herdr's report too: asked and answered on pi-target.ts's clock
-    base.reportRead = { startedAt: asked, endedAt: piClock(), report: pane.agent_session ?? null };
+    // this snapshot is a read of herdr's report too, counted from herdr's answer (pi-target.ts)
+    base.reportRead = snapshotRead(pane.agent_session ?? null, asked);
     if (base.agent === "agy") {
       const selection = await agySelection(paneId);
       if (!selection) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
@@ -852,11 +853,11 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const omoMismatch = identity !== undefined && (omoRequiresLivePin(identity.agent)
       ? (!hasVerifiedOmoPin(identity) || !hasVerifiedOmoPin(current) || identity.omoSession !== current.omoSession)
       : (identity.agent === "omo" && identity.omoSession != null && current.omoSession !== identity.omoSession));
-    if (identity && (!samePendingIdentity(identity, current) || lost || lostSession || omoMismatch || (identity.requireProgram && !recognized))) {
+    // a read of herdr's report too, kept before any rule refuses it: a Pi pin judges it, an unpinned Pi message keeps it for the pin a Send now makes
+    const reportLost = identity !== undefined && piSnapshotHolds(identity, current);
+    if (identity && (reportLost || !samePendingIdentity(identity, current) || lost || lostSession || omoMismatch || (identity.requireProgram && !recognized))) {
       throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
     }
-    // a read of herdr's report too: a Pi pin judges it, an unpinned Pi message keeps it for the pin a Send now makes
-    if (identity && piSnapshotHolds(identity, current)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
     if (identity) {
       identity.session ??= current.session;
       if (identity.codexSelection === undefined) identity.codexSelection = current.codexSelection;
@@ -1211,13 +1212,10 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
    * message for it with pending_target_changed.
    */
   function learn(item: PendingItem, identity: PendingIdentity, shellPid: number | null, processes: ProcessInfo | undefined, held: { pid: number } | null = null): boolean {
+    // the launch's snapshot is a read of herdr's report too (pi-target.ts), judged before anything is learned from it
+    if (launchReportLost(item, identity)) return true;
     if (identity.terminalId !== item.identity.terminalId || identity.agent !== item.identity.agent || !samePendingIdentity(item.identity, identity)) return false;
     item.identity.session ??= identity.session;
-    // the launch's snapshot is a read of herdr's report too (pi-target.ts): one the message's Pi pin refuses holds it
-    if (piSnapshotHolds(item.identity, identity)) {
-      holdFor(item, TARGET_CHANGED);
-      return true;
-    }
     if (item.identity.codexSelection === undefined) item.identity.codexSelection = identity.codexSelection;
     item.identity.agySelection ??= identity.agySelection;
     if (identity.processPid !== shellPid) {
@@ -1255,7 +1253,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       if (!current) continue;
       const { identity, shellPid, processes, held } = current;
       if (launchGone(item, identity, shellPid, processes)) holdFor(item, LAUNCH_GONE);
-      else if (identity.processBirth == null && item.identity.processBirth != null && identity.processPid === item.identity.processPid) continue;
+      else if (launchReportLost(item, identity) || birthUnread(item, identity)) continue;
       else if (targetChanged(item, identity)) holdFor(item, TARGET_CHANGED);
       else learn(item, identity, shellPid, processes, held);
     }
@@ -1268,10 +1266,21 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     if (item.identity.agySelection !== undefined && item.identity.agySelection !== identity.agySelection) {
       throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
     }
-    if (identity.terminalId === item.identity.terminalId && identity.agent === null) return "wait";
     if (learn(item, identity, shellPid, processes, held)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+    if (identity.terminalId === item.identity.terminalId && identity.agent === null) return "wait";
+    // another Pi target is no binding: the send would otherwise go on with what an earlier read learned (a cold Claude
+    // first message still differs here until Send now adopts its selection)
+    if (item.identity.agent === "pi" && !birthUnread(item, identity) && targetChanged(item, identity)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
     return "bound";
   }
+  function launchReportLost(item: PendingItem, identity: PendingIdentity): boolean {
+    if (!piSnapshotHolds(item.identity, identity)) return false;
+    holdFor(item, TARGET_CHANGED);
+    return true;
+  }
+  // the process's start could not be read this time: the same process may be there, so this read tells nothing of a change
+  const birthUnread = (item: PendingItem, identity: PendingIdentity): boolean =>
+    identity.processBirth == null && item.identity.processBirth != null && identity.processPid === item.identity.processPid;
   function targetChanged(item: PendingItem, identity: PendingIdentity): boolean {
     return identity.terminalId !== item.identity.terminalId || (identity.agent !== null && !samePendingIdentity(item.identity, identity));
   }

@@ -25,15 +25,16 @@ type Agent = NonNullable<PiTranscriptOptions["agent"]>;
  */
 export async function heldToPiLookup(options: PiTranscriptOptions | undefined, agent: () => Promise<Agent | null>, found: Found | null): Promise<Found | null> {
   const record = options?.agent !== undefined ? options.agent : await agent();
+  if (record) options?.onAgent?.(record);
   if (!record || labelledAgent(record.agent) !== "pi" || found === null) return null;
   const session = record.agent_session;
   if (session && (session.agent !== "pi" || session.source !== "herdr:pi" || session.kind !== "path" || typeof session.value !== "string")) return null;
-  options?.onAgent?.(record);
   if ((options?.requireBranch || options?.confirmExtensionSession) && !("path" in found && found.selection)) return null;
   const selection = "path" in found ? found.selection : undefined;
   if (selection && (!selection.leaf.trim() || selection.leaf.length > 256 || !/^\S{1,128}$/.test(selection.generation))) return null;
   const first = options?.processInfo !== undefined ? options.processInfo?.foreground_processes ?? [] : options?.processes;
-  const firstPis = first?.filter((entry) => isPiProcess(entry.argv ?? []));
+  // a process listed without its argv is told by argvOf, as production does
+  const firstPis = first?.filter((entry) => isPiProcess(entry.argv?.length ? entry.argv : entry.pid === undefined ? [] : options?.argvOf?.(entry.pid) ?? []));
   if (firstPis !== undefined && firstPis.length !== 1) return null;
   const onePi = async (): Promise<boolean> => {
     if (!options?.processesAfter) return true;

@@ -63,6 +63,19 @@ it.each([
   async () => record, { path, agentDir: null, identity: "1:1", selection: { generation: "g", leaf: "A" } })).toBeNull();
 });
 
+// as production does: the first record is told also when nothing is found, and a process in front without its argv is
+// told by argvOf
+it("the Pi lookup fake tells the first record when nothing is found, and counts a Pi only argvOf names", async () => {
+  const { path } = lookup("stable");
+  const record = piRecord("p", { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path } });
+  const told: unknown[] = [];
+  expect(await heldToPiLookup({ agent: record, onAgent: agent => { told.push(agent); } }, async () => record, null)).toBeNull();
+  expect(told).toEqual([record]);
+  expect(await heldToPiLookup({ confirmExtensionSession: true, requireBranch: true, agent: record, agentAfter: async () => record,
+    processInfo: { shell_pid: 0, foreground_processes: [{ pid: 1, argv: ["pi"] }, { pid: 2 }] }, argvOf: () => ["pi"] },
+  async () => record, { path, agentDir: null, identity: "1:1", selection: { generation: "g", leaf: "A" } })).toBeNull();
+});
+
 it("the Pi lookup fake tells its round's record when the round then fails, and names the file as written", async () => {
   const { path } = lookup("stable");
   const record = piRecord("p", { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path } });
