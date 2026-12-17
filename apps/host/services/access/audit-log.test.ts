@@ -87,11 +87,11 @@ describe("the remote action log", () => {
     frames({ type: "secret", id: 3, pane_id: "w1:p2", prompt: "Password", secret: "hunter2" }, false);
     frames({ type: "ping", id: 4 }, false);
     expect(lines(dir).map(({ what, target, outcome }) => ({ what, target, outcome }))).toEqual([
-      { what: "ws input", target: { pane: "w1:p2" }, outcome: "ok" },
-      { what: "ws keys", target: { pane: "w1:p2" }, outcome: "ok" },
-      { what: "ws submit", target: { pane: "w1:p2", command: "/model" }, outcome: "ok" },
+      { what: "ws input", target: { pane: "w1:p2" }, outcome: "handled" },
+      { what: "ws keys", target: { pane: "w1:p2" }, outcome: "handled" },
+      { what: "ws submit", target: { pane: "w1:p2", command: "/model" }, outcome: "handled" },
       { what: "ws submit", target: { pane: "w1:p2" }, outcome: "failed" },
-      { what: "ws secret", target: { pane: "w1:p2" }, outcome: "ok" },
+      { what: "ws secret", target: { pane: "w1:p2" }, outcome: "handled" },
     ]);
     const raw = readFileSync(join(dir, AUDIT_FILE), "utf8");
     for (const secret of ["opus-secret", "diary", "hunter2", "Password"]) expect(raw).not.toContain(secret);
@@ -197,6 +197,47 @@ describe("what the log keeps of a command", () => {
     await creating?.end("/api/tab/create", 502);
     expect(lines(dir).map(({ target }) => target)).toEqual([{ workspace: "w1", command: "claude" }]);
     expect(readFileSync(join(dir, AUDIT_FILE), "utf8")).not.toContain("ghp_");
+  });
+});
+
+describe("a terminal connection's frames", () => {
+  it("calls an action a connection that may not type sent refused, and one handled otherwise", () => {
+    const dir = stateDir();
+    const frames = new AuditLog(dir).frames(phoneActor);
+    frames({ type: "insert", id: 1, pane_id: "w1:p1", text: "rm -rf /" }, false, true);
+    frames({ type: "submit", id: 2, pane_id: "w1:p2", text: "hello", payload: "hello" }, false, true);
+    frames({ type: "take-over", pane_id: "w1:p3" }, false, true);
+    frames({ type: "submit", id: 3, pane_id: "w1:p4", text: "hello", payload: "hello" }, false, false);
+    expect(lines(dir).map(({ what, outcome }) => [what, outcome])).toEqual([["ws insert", "refused"], ["ws submit", "refused"], ["ws take-over", "handled"], ["ws submit", "handled"]]);
+  });
+
+  it("names a slash command only when its name is not all that was sent", () => {
+    const dir = stateDir();
+    const frames = new AuditLog(dir).frames(phoneActor);
+    for (const text of ["/hunter2", "/model opus", "  /compact  "]) frames({ type: "submit", id: 1, pane_id: "w1:p1", text, payload: text }, false);
+    expect(lines(dir).map(({ target }) => target)).toEqual([
+      { pane: "w1:p1", command: "[slash command]" }, { pane: "w1:p1", command: "/model" }, { pane: "w1:p1", command: "[slash command]" },
+    ]);
+    expect(readFileSync(join(dir, AUDIT_FILE), "utf8")).not.toContain("hunter2");
+  });
+
+  it("keeps what it remembers of typing bounded, however many panes a connection names", () => {
+    const dir = stateDir();
+    const frames = new AuditLog(dir, { now: () => 0 }).frames(phoneActor);
+    frames({ type: "input", pane_id: "w1:first", text: "a" }, false);
+    for (let index = 0; index < 5_000; index++) frames({ type: "input", pane_id: `w9:p${index}`, text: "a" }, false, true);
+    // the oldest pane was let go: typing there again within the pause is a new line, not remembered forever
+    frames({ type: "input", pane_id: "w1:first", text: "b" }, false);
+    expect(lines(dir).filter(({ target }) => (target as { pane: string }).pane === "w1:first")).toHaveLength(2);
+  });
+
+  it("names no tool for a connection, whose tool is only the one that opened it", async () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir);
+    const mcp: AuditActor = { who: { via: "local" }, client: "mcp:claude-code", tool: "agents.list" };
+    log.frames(mcp)({ type: "take-over", pane_id: "w1:p1" }, false);
+    await auditedLink({ call: async () => ({ kind: "ok" }) } as unknown as Link, log, mcp).call("thread_send", { thread: "t-1" });
+    expect(lines(dir).map(({ client, tool }) => [client, tool])).toEqual([["mcp:claude-code", undefined], ["mcp:claude-code", undefined]]);
   });
 });
 

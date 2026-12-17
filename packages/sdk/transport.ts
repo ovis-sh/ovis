@@ -186,8 +186,10 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
       : undefined;
   const callerHeaders = (): Record<string, string> => {
     const caller = typeof options.client === "function" ? options.client() : typeof options.client === "string" ? { name: options.client } : options.client;
-    if (caller === undefined) return {};
-    return { "x-ovis-client": caller.name, ...(caller.tool === undefined ? {} : { "x-ovis-tool": caller.tool }) };
+    // the host keeps only plain names, and a header refuses anything outside ASCII: neither may fail the request
+    const plain = (label: string | undefined): label is string => label !== undefined && /^[A-Za-z0-9._:/@+-]{1,64}$/.test(label);
+    if (caller === undefined || !plain(caller.name)) return {};
+    return { "x-ovis-client": caller.name, ...(plain(caller.tool) ? { "x-ovis-tool": caller.tool } : {}) };
   };
 
   const buildHeaders = (target: URL, sameOrigin: boolean, input?: RequestInit["headers"]): Headers => {

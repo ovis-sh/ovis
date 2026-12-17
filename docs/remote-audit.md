@@ -37,7 +37,8 @@ anywhere.
 - `client` and `tool`: the name a program gave itself, such as `mcp:claude-code` (`ovis mcp` with the MCP client's
   name), `ovis-sdk` (`ovis sdk call`) or what an SDK caller set (`createOvisClient({ client })`), and the tool it was
   running. These are labels a program states about itself: they grant nothing, and only a plain name of up to 64
-  characters is kept.
+  characters is kept. A connection's lines (`ws` frames, `fap` ops) name no tool: one connection serves every tool of
+  its client, so the one it was opened under says nothing of a later frame.
 - `what`: the action.
   - `<METHOD> <route>`: an HTTP request, by its route. A path no route knows is kept as it was asked.
   - `ws <frame>`: a terminal connection's frame: `input`, `keys` and `insert` when typing starts, then once more after
@@ -55,8 +56,12 @@ anywhere.
   past a leading `env` (with its options) and any `NAME=value` assignments, quoted ones whole. A command with a quote
   left open keeps none. A word shaped like a secret (a known token prefix such as `ghp_` or `sk-`, an `=`, or a long
   mix of letters and digits that is no path) is kept as `[redacted]`, and so is an approval's option id shaped like one.
-- `outcome`: `ok`, `refused` (a 4xx answer) or `failed` (a 5xx answer, or a frame or link call that failed), with the
-  HTTP `status`.
+  A slash command sent in the chat keeps its name only when more follows it (`/model opus` is `/model`); one sent
+  alone is `[slash command]`, since a word that is all that was sent may be text typed by mistake.
+- `outcome`: `ok`, `refused` (a 4xx answer) or `failed` (a 5xx answer, or a link call that failed), with the HTTP
+  `status`. A frame is `refused` when its connection could only watch as it came, `failed` when its handler failed,
+  and otherwise `handled`: the frame's own result (sent to the connection by id) may still be a refusal, such as a pane
+  not attached.
 
 The log never holds the text typed, pasted or sent to an agent, a secret, a file's or a page's contents, environment
 variables, tokens, or any request field outside the target list above.
@@ -68,7 +73,8 @@ variables, tokens, or any request field outside the target list above.
   is logged, whether or not it names itself, and a program on this PC that names itself (as `ovis sdk` and `ovis mcp`
   do) is logged too.
 - Reads that change nothing, such as screens, lists, conversations and status. Reads of a file's or a change's
-  contents (`/api/fs/file`, `/api/fs/text`, a diff of a file, `git show`) are logged.
+  contents (`/api/fs/file`, `/api/fs/text`, a diff of a file, `git show`) are logged. The media a previewed page shows
+  (`/api/fs/page-media/<id>`, each image or video of a page it renders) is not: the page's own read is.
 - The client's own bookkeeping: telemetry, connection diagnostics, marking something seen, usage synced between your
   PCs, and scrolling a pane's view.
 - A request refused before it reaches its route (no sign-in, a watch device's write, the wrong origin). The per-request

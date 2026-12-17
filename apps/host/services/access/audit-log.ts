@@ -46,7 +46,8 @@ export interface AuditActor {
 export interface AuditEntry extends AuditActor {
   readonly what: string;
   readonly target?: Readonly<Record<string, string>>;
-  readonly outcome: "ok" | "refused" | "failed";
+  /** `handled`: a frame its handler took without an error, which may still have answered with a refusal of its own */
+  readonly outcome: "ok" | "handled" | "refused" | "failed";
   readonly status?: number;
 }
 
@@ -183,6 +184,10 @@ const BROWSER_PANEL = /^\/api\/browser-panels\/([^/]+)/;
 /** The frames of a connection that act on a pane; the typing ones are logged once per pause. */
 const TYPING = new Set(["input", "keys", "insert"]);
 const FRAMES = new Set([...TYPING, "submit", "secret", "take-over", "pending-action"]);
+/** the frames a connection that may only watch (observe mode) is refused at once (core/input.ts) */
+const OBSERVE_REFUSES = new Set([...TYPING, "submit", "secret"]);
+/** the panes a connection's typing is remembered for, the least recently typed let go first */
+const TYPING_PANES = 256;
 
 export interface AuditStatus {
   readonly path: string;
@@ -357,10 +362,15 @@ export class AuditLog {
     };
   }
 
-  /** What a connection of `actor` records of each frame it handled (`failed`: its handler threw). */
+  /**
+   * What a connection of `actor` records of each frame it handled: `failed` when its handler threw, `observing` when the
+   * connection could only watch as it came. A connection names no tool: the one it was opened under is not the one each
+   * frame is sent for.
+   */
   frames(actor: AuditActor): FrameRecorder {
+    const connection = withoutTool(actor);
     const typedAt = new Map<string, number>();
-    return (message, failed) => {
+    return (message, failed, observing = false) => {
       const { type } = message;
       if (typeof type !== "string" || !FRAMES.has(type)) return;
       const target: Record<string, string> = {};
@@ -369,19 +379,26 @@ export class AuditLog {
         const pane = target["pane"] ?? "";
         const last = typedAt.get(pane);
         const now = this.now();
+        typedAt.delete(pane);
         typedAt.set(pane, now);
+        if (typedAt.size > TYPING_PANES) typedAt.delete(typedAt.keys().next().value!);
         if (last !== undefined && now - last < TYPING_GAP_MS) return;
       }
-      if (message.type === "submit" && typeof message.text === "string" && message.text.trimStart().startsWith("/")) {
-        const word = firstWord(message.text);
-        if (word !== undefined) target["command"] = word;
+      if (message.type === "submit" && typeof message.text === "string" && message.text.trim().startsWith("/")) {
+        // the command's name, never a word that is all that was sent: `/hunter2` may be a password typed by mistake
+        const text = message.text.trim();
+        const word = firstWord(text);
+        target["command"] = word === undefined || word === text ? "[slash command]" : word;
       }
-      this.write({ ...actor, what: `ws ${type}`, ...(Object.keys(target).length === 0 ? {} : { target }), outcome: failed ? "failed" : "ok" });
+      const outcome = failed ? "failed" : observing && OBSERVE_REFUSES.has(type) ? "refused" : "handled";
+      this.write({ ...connection, what: `ws ${type}`, ...(Object.keys(target).length === 0 ? {} : { target }), outcome });
     };
   }
 }
 
-type FrameRecorder = (message: ClientMessage, failed: boolean) => void;
+type FrameRecorder = (message: ClientMessage, failed: boolean, observing?: boolean) => void;
+
+const withoutTool = ({ tool: _tool, ...actor }: AuditActor): AuditActor => actor;
 /** The recorder of each terminal connection another party opened, by the data object its upgrade passed. */
 const connectionRecorders = new WeakMap<object, FrameRecorder>();
 
@@ -416,7 +433,9 @@ const configValue = (value: unknown): string => typeof value === "boolean" || va
   : typeof value === "string" && CONFIG_VALUES.has(value) ? value : "[redacted]";
 
 /** `link` as an agent-link socket of `actor` uses it: each op that changes something is logged by its op and thread. */
-export function auditedLink(link: Link, log: AuditLog, actor: AuditActor): Link {
+export function auditedLink(link: Link, log: AuditLog, opener: AuditActor): Link {
+  // one link serves every tool of its client: the tool it was opened under names none of the later calls
+  const actor = withoutTool(opener);
   const record = (op: string, params: Json, outcome: AuditEntry["outcome"]) => {
     const target: Record<string, string> = {};
     if (typeof params === "object" && params !== null && !Array.isArray(params)) {

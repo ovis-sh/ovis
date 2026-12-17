@@ -803,6 +803,8 @@ async function status(args: readonly string[] = []): Promise<number> {
  */
 async function audit(args: readonly string[]): Promise<number> {
   const { auditStatus, auditTail } = await import("../host/services/access/audit-log.ts");
+  // handed to the OS before the command exits, however slowly the pipe it goes to is read
+  const print = (text: string) => new Promise<void>((resolve) => { process.stdout.write(text, () => resolve()); });
   const stateDir = runningStateDir(APP_STATE_DIR);
   const tailAt = args.findIndex((arg) => arg === "--tail" || arg.startsWith("--tail="));
   if (tailAt >= 0) {
@@ -812,16 +814,16 @@ async function audit(args: readonly string[]): Promise<number> {
       process.stderr.write(`ovis audit: --tail takes a number of lines from 1 to 100000, not ${raw}\n`);
       return 2;
     }
-    for (const line of auditTail(stateDir, count)) process.stdout.write(`${line}\n`);
+    await print(auditTail(stateDir, count).map((line) => `${line}\n`).join(""));
     return 0;
   }
   const status = auditStatus(stateDir);
   if (args.includes("--json")) {
-    process.stdout.write(`${JSON.stringify(status)}\n`);
+    await print(`${JSON.stringify(status)}\n`);
     return 0;
   }
   const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
-  process.stdout.write([
+  await print([
     `remote action log: ${status.path}`,
     `size: ${size(status.bytes)} in ${status.files} file${status.files === 1 ? "" : "s"} (kept up to ${size(status.limit_bytes)})`,
     `last write: ${status.last_write_at ?? "none yet"}`,

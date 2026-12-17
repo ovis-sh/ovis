@@ -225,8 +225,9 @@ export function createSocket({ typingLease = () => false, clients, present, stop
         try {
           const frame = typeof message.type === "string" && Object.hasOwn(handlers, message.type)
             ? handlers[message.type as keyof FrameHandlers] as (client: Client, message: ClientMessage) => void | Promise<void> : undefined;
+          const observing = connectionOf(client).mode === "observe";
           await frame?.(client, message);
-          connectionAudit(client.data)?.(message, false);
+          connectionAudit(client.data)?.(message, false, observing);
           if (message.type === "conversation-watch" && !message.detached) {
             const attached = client.data.attached.get(message.pane_id);
             if (attached) attached.visibleCards = message.enabled && message.visible_cards === true;

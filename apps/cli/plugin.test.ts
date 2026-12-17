@@ -3260,4 +3260,14 @@ describe("ovis audit", () => {
     expect(JSON.parse(status.out)).toMatchObject({ path: join(state, "remote-actions.jsonl"), files: 2, last_error: null });
     expect((await run("audit", env, { args: ["--tail", "0"] })).exitCode).toBe(2);
   });
+
+  it("prints a long tail whole to a reader slower than it", async () => {
+    const state = join(scratch, "app-state");
+    mkdirSync(state, { recursive: true });
+    const line = `${JSON.stringify({ what: "POST /api/pane/input", target: { pane: "w1:p1" }, pad: "x".repeat(200) })}\n`;
+    writeFileSync(join(state, "remote-actions.jsonl"), line.repeat(4000), { mode: 0o600 });
+    // the reader starts a second late, so the command's writes outrun the pipe: all it printed must still arrive
+    const counted = await Bun.$`bun apps/cli/plugin.ts audit --tail 4000 | (sleep 1; wc -c)`.cwd(ROOT).env(launchEnv({ OVIS_STATE_DIR: state, PORT: "1" }) as Record<string, string>).text();
+    expect(Number(counted.trim())).toBe(Buffer.byteLength(line) * 4000);
+  });
 });

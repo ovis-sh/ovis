@@ -5,7 +5,7 @@
  * (apps/host/routes/request-log.ts) and the remote action log (apps/host/services/access/audit-log.ts) write through it;
  * each call throws what failed, and each log decides what a failure means.
  */
-import { closeSync, constants, existsSync, fchmodSync, fstatSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 
 export class JsonlFile {
@@ -18,11 +18,19 @@ export class JsonlFile {
     this.fd ??= openPrivate(this.path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT);
   }
 
+  /** Appends `line` whole or not at all: a write the disk took only part of is cut back off before the error is thrown. */
   append(line: Buffer): void {
     this.open();
     if (fstatSync(this.fd!).size + line.length > this.limits.fileBytes) this.rotate();
+    const fd = this.fd!;
+    const start = fstatSync(fd).size;
     let written = 0;
-    while (written < line.length) written += writeSync(this.fd!, line, written);
+    try {
+      while (written < line.length) written += writeSync(fd, line, written);
+    } catch (error) {
+      if (written > 0) try { ftruncateSync(fd, start); } catch { /* the error that stopped the write is the one to tell */ }
+      throw error;
+    }
   }
 
   close(): void {
