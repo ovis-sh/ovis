@@ -21,8 +21,9 @@
  *   as everywhere in Ovis; the key ties every later action to the start.
  * - The page stays on this PC's loopback: `navigate` takes only such an address (`browser_wrong_pc`, B1's rule), and the
  *   browser refuses to load any other page itself, by a link, a redirect or a frame.
- * - The person's side (input, hand-back) is answered only for an Ovis window: a request with its page's Origin, or one
- *   through the relay, and never one that carries the agent's key (`browser_control_person_only`). A device that
+ * - The person's side (input, hand-back) is answered only for a request with an Origin header, as an Ovis window's
+ *   are, or one through the relay, and never one that carries the agent's key (`browser_control_person_only`). The
+ *   SDK and the CLI send no Origin; a program that forges one is not told apart from a window. A device that
  *   drives this PC, through the relay or over the network too, sees the page's frames and may take it over, as it may
  *   type into its terminals; a device that only watches sees who holds the page and what was done, never the page.
  */

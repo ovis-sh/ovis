@@ -116,10 +116,11 @@ class Pipe {
     for (const listener of this.listeners.get(message.method) ?? []) listener(message.params ?? {});
   }
 
-  call(method: string, params: Record<string, unknown> = {}, browser = false): Promise<Record<string, unknown>> {
+  /** On the page's session, the browser's (`browser`), or a session named (`on`). */
+  call(method: string, params: Record<string, unknown> = {}, browser = false, on?: string): Promise<Record<string, unknown>> {
     if (this.ended) return Promise.reject(this.ended);
     const id = ++this.next;
-    const sessionId = browser ? undefined : this.sessionId();
+    const sessionId = on ?? (browser ? undefined : this.sessionId());
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
@@ -218,12 +219,15 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
       void pipe.call(allowed ? "Fetch.continueRequest" : "Fetch.failRequest", allowed ? { requestId } : { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
     });
     await pipe.call("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] });
-    // one page: a tab the page opens (a link to a new window, window.open) is closed as it comes
-    pipe.on("Target.targetCreated", (params) => {
+    // one page: every new target is attached paused, before its first request; a tab the page opens (a link to a new
+    // window, window.open) is closed so, never resumed, and anything else goes on
+    pipe.on("Target.attachedToTarget", (params) => {
       const info = params["targetInfo"] as { targetId: string; type: string };
-      if (info.type === "page" && info.targetId !== targetId) void pipe.call("Target.closeTarget", { targetId: info.targetId }, true).catch(() => undefined);
+      if (info.targetId === targetId) return;
+      if (info.type === "page") void pipe.call("Target.closeTarget", { targetId: info.targetId }, true).catch(() => undefined);
+      else if (params["waitingForDebugger"] === true) void pipe.call("Runtime.runIfWaitingForDebugger", {}, false, params["sessionId"] as string).catch(() => undefined);
     });
-    await pipe.call("Target.setDiscoverTargets", { discover: true }, true);
+    await pipe.call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, true);
     await pipe.call("Page.enable");
     await pipe.call("Emulation.setDeviceMetricsOverride", { ...CONTROL_VIEWPORT, deviceScaleFactor: 1, mobile: false });
     let url = "about:blank";
@@ -254,7 +258,16 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
       title: () => title,
       async navigate(to, signal) {
         const load = loaded(pipe, signal);
-        const answer = await pipe.call("Page.navigate", { url: to }).catch((error: unknown) => { load.stop(); throw error; });
+        // the person took the page: the load is stopped, and its answer (a slow server's headers) is not waited for
+        const stopped = new Promise<never>((_, reject) => {
+          const stop = (): void => { void pipe.call("Page.stopLoading").catch(() => undefined); reject(new Error("the wait for the page was stopped")); };
+          if (signal?.aborted) stop();
+          else signal?.addEventListener("abort", stop, { once: true });
+        });
+        stopped.catch(() => undefined);
+        const asked = pipe.call("Page.navigate", { url: to });
+        asked.catch(() => undefined);
+        const answer = await Promise.race([asked, stopped]).catch((error: unknown) => { load.stop(); throw error; });
         if (typeof answer["errorText"] === "string" && answer["errorText"] !== "") {
           load.stop();
           await look().catch(() => undefined);

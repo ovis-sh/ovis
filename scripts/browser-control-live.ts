@@ -55,12 +55,29 @@ process.env["OVIS_BROWSER_NO_SANDBOX"] ||= "1";
 // on every address of this machine: its LAN address answers with a page of its own, the one the agent must never load
 const lanAddress = Object.values(networkInterfaces()).flat().find((one) => one !== undefined && one.family === "IPv4" && !one.internal)?.address;
 let lanUrl = "";
+/** every request that reached the LAN address: the agent's browser must send none */
+const lanHits: string[] = [];
+/** `/slow` answers once this is released (a dev server still starting), or after 20 s */
+let slowAsked = Promise.withResolvers<void>();
+let slowRelease = Promise.withResolvers<void>();
+const html = (body: string): Response => new Response(`<!doctype html><title>t</title>${body}`, { headers: { "content-type": "text/html" } });
 const site = Bun.serve({
   hostname: "0.0.0.0", port: 0,
-  fetch(request): Response {
+  async fetch(request): Promise<Response> {
     const url = new URL(request.url);
-    if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return new Response("<title>LAN</title>LAN_ONLY_PAGE", { headers: { "content-type": "text/html" } });
+    if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {
+      lanHits.push(`${request.method} ${url.pathname}`);
+      return new Response("<title>LAN</title>LAN_ONLY_PAGE", { headers: { "content-type": "text/html" } });
+    }
     if (url.pathname === "/away") return Response.redirect(lanUrl, 302);
+    if (url.pathname === "/popups") {
+      return html(`<a id="blank" target="_blank" href="${lanUrl}blank">New window</a> <button id="wopen" onclick="window.open('${lanUrl}wopen')">Open</button>`);
+    }
+    if (url.pathname === "/slow") {
+      slowAsked.resolve();
+      await Promise.race([slowRelease.promise, Bun.sleep(20_000)]);
+      return html("slow");
+    }
     return new Response(PAGE.replace("__LAN__", lanUrl), { headers: { "content-type": "text/html" } });
   },
 });
@@ -119,6 +136,18 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     assert.doesNotMatch(after.text, /LAN_ONLY_PAGE/);
     await driver.navigate(pageUrl);
     return `refused ${lan} directly, by redirect and by link`;
+  });
+  console.error("[b2] check: a new window the page opens, by a link or window.open, sends nothing off this PC");
+  await check("a new window the page opens, by a link or window.open, sends nothing off this PC", async () => {
+    lanHits.length = 0;
+    await driver.navigate(`${pageUrl}popups`);
+    await driver.click("#blank");
+    await driver.click("#wopen");
+    // what is checked is an absence: a popup let run sends its request within milliseconds of the click
+    await Bun.sleep(1_500);
+    assert.deepEqual(lanHits, [], "requests to the LAN address");
+    await driver.navigate(pageUrl);
+    return "0 requests to the LAN address after a target=_blank link and a window.open";
   });
   console.error("[b2] check: a pane of a tab that does not hold the panel cannot drive it, and a second agent waits for the first");
   await check("a pane of a tab that does not hold the panel cannot drive it, and a second agent waits for the first", async () => {
@@ -187,6 +216,27 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     const before = await clicks();
     await driver.click("#go");
     assert.equal(await clicks(), before + 1);
+  });
+
+  console.error("[b2] check: the person's input in the panel does not wait for a server that answers late");
+  await check("the person's input in the panel does not wait for a server that answers late", async () => {
+    slowAsked = Promise.withResolvers<void>();
+    slowRelease = Promise.withResolvers<void>();
+    const loading = driver.navigate(`${pageUrl}slow`).then(() => "loaded", (error: unknown) => (error as { code?: string }).code ?? "failed");
+    await slowAsked.promise;
+    const box = await page.locator(".browser-control-page").boundingBox();
+    assert.ok(box !== null);
+    const answered = page.waitForResponse((response) => response.url().endsWith("/control/input"), { timeout: 15_000 }).then(() => "input", () => "no answer in 15 s");
+    await page.mouse.click(box.x + box.width * (1_220 / 1_280), box.y + box.height * (770 / 800));
+    // the order is the proof: the person's input is answered while the late server still holds its page
+    const first = await answered;
+    slowRelease.resolve();
+    assert.equal(first, "input");
+    assert.equal(await loading, "browser_control_paused");
+    await fetch(`${stack.origin}/api/browser-panels/${panel.id}/control/hand-back`, { method: "POST", headers: { "x-herdr-machine": "1", origin: stack.origin } });
+    await page.getByText("An agent is using this page").waitFor();
+    await driver.navigate(pageUrl);
+    return "the input answered while the server still held /slow; the agent's load answered paused";
   });
 
   // key echo in the terminal beside the panel: the agent idle, and the agent driving the page, round by round
