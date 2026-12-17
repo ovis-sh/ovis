@@ -270,7 +270,7 @@ export class AuditLog {
   }
 
   /** What a connection of `actor` records of each frame it handled (`failed`: its handler threw). */
-  frames(actor: AuditActor): (message: ClientMessage, failed: boolean) => void {
+  frames(actor: AuditActor): FrameRecorder {
     const typedAt = new Map<string, number>();
     return (message, failed) => {
       const { type } = message;
@@ -292,6 +292,19 @@ export class AuditLog {
     };
   }
 }
+
+type FrameRecorder = (message: ClientMessage, failed: boolean) => void;
+/** The recorder of each terminal connection another party opened, by the data object its upgrade passed. */
+const connectionRecorders = new WeakMap<object, FrameRecorder>();
+
+/** `data`, a connection's upgrade data, recorded by `log` as `actor`'s; the owner's own (null) records nothing. */
+export function auditConnection<D extends object>(data: D, log: AuditLog, actor: AuditActor | null): D {
+  if (actor !== null) connectionRecorders.set(data, log.frames(actor));
+  return data;
+}
+
+/** What records the frames of the connection whose data this is (core/socket.ts), if another party opened it. */
+export const connectionAudit = (data: object): FrameRecorder | undefined => connectionRecorders.get(data);
 
 /** `link` as an agent-link socket of `actor` uses it: each write op it calls is logged by its op and thread. */
 export function auditedLink(link: Link, log: AuditLog, actor: AuditActor): Link {

@@ -10,7 +10,8 @@ anywhere.
 - **Read it:** `ovis audit` tells where the log is, how big it is, when it was last written and its last write error.
   `ovis audit --tail 50` prints the last 50 lines and `ovis audit --json` prints the status as one object.
   **Settings → PCs & devices → Devices and access → Remote action log** shows the path in this PC's own window.
-  Another device is told to run `ovis audit` on the PC.
+  Another device is told to run `ovis audit` on the PC. A machine profile refuses `GET /api/audit`; `ovis audit` reads
+  its files there too.
 - **A failed write** never changes an answer or stops an action. Its error code and time are kept in
   `remote-actions.error.json` beside the log, which `ovis audit` reports, and the next action tries again.
 
