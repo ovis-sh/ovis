@@ -4,10 +4,11 @@
  */
 import { pcLinks } from "../../../../packages/protocol/pc-links.ts";
 import { resolveHerdrKeys } from "../../../../packages/protocol/herdr-keys.ts";
-import type { DevicePairedEvent, DevicePairedSeenEvent, DevicesRevokedAll, HealthAuth, IntegrationsResponse, OmoActivity, PairedDevice, PairingCode, PluginActionsResponse, PortalStatus, RelayStatus, UsageReport, WorktreeEntry, WorktreeInventory, WorktreeListing, WorktreeOpened, WorktreeRemoved } from "../../../../packages/protocol/protocol.ts";
+import type { DevicePairedEvent, DevicePairedSeenEvent, DevicesRevokedAll, HealthAuth, IntegrationsResponse, OmoActivity, PairedDevice, PairingCode, PluginActionsResponse, PortalStatus, RelayStatus, RelayUsage, UsageReport, WorktreeEntry, WorktreeInventory, WorktreeListing, WorktreeOpened, WorktreeRemoved } from "../../../../packages/protocol/protocol.ts";
 import type { PushSubscriptionStatus, SessionHistoryAgent, SessionHistoryResponse, SessionResumeResponse } from "../../../../packages/protocol/protocol.ts";
 import type { GitResolveResponse, PullRequestsOverviewResponse, WorkspaceCloneResponse } from "../../../../packages/protocol/pull-request.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
+import type { AgentSkillsResponse } from "../../../../packages/protocol/agent-skills.ts";
 import { VOICE_DEFAULTS, type VoiceStatus } from "../../../../packages/protocol/voice.ts";
 import { ALERT_WEBHOOK_PRESETS, type AlertWebhookSave, type AlertWebhookView } from "../../../../packages/protocol/alert-webhook.ts";
 import { DEFAULT_ALERTS } from "../../../../packages/protocol/notify-policy.ts";
@@ -185,6 +186,20 @@ const demoRelayStatus = (): RelayStatus => {
     ...(pass ? { pass } : {}),
   };
 };
+/** Whether the demo PC used the relay before this page opened: its switch changes nothing of what was counted by then. */
+const DEMO_RELAY_USED = demoRelayOnline;
+/** What the demo PC counted of its relay traffic: nothing for one whose relay was never on. */
+function demoRelayUsage(): RelayUsage {
+  const mib = 1024 ** 2;
+  const seconds = 3 * 3600 + 5 * 60;
+  const none = { sent: 0, received: 0 };
+  if (!DEMO_RELAY_USED) return { session: { seconds, ...none }, today: none, last_7_days: none };
+  return {
+    session: { seconds, sent: 18 * mib, received: 640 * 1024 },
+    today: { sent: 212 * mib, received: 5 * mib },
+    last_7_days: { sent: 1331 * mib, received: 38 * mib },
+  };
+}
 function demoRelayOffer(): Response {
   if (!demoRelayOnline) return error("relay_off", "Start the relay before pairing.", 409);
   const pairing = activeDemoPairing() ?? startDemoPairing();
@@ -236,6 +251,7 @@ const STATIC_ROUTES: Record<string, (paneId: string) => Response> = {
   "/api/herdr/update": () => noStore({ supported: false, phase: "idle", server_version: null, binary_version: null, stale: false, output: null, finished_at: null }),
   "/api/portal": () => noStore(demoPortal()),
   "/api/relay": () => noStore(demoRelayStatus()),
+  "/api/relay/usage": () => noStore(demoRelayUsage()),
   // the demo is this PC's own window, with no account join waiting or Tailscale device kept out, nor one asking to get back in (apps/host/services/access/tailnet-nodes.ts)
   "/api/relay/joins": () => noStore({ joins: [] }),
   "/api/devices/tailnet-nodes": () => noStore({ pending: null, nodes: [] }),
@@ -342,6 +358,14 @@ export async function route(url: URL, method: string, init: RequestInit | undefi
     return json({ machines: roster });
   }
   if (path === "/api/seen") return method === "POST" ? noContent() : noStore({ finishes: [] });
+  // the demo's skills are current, and it writes none to the visitor's PC
+  if (path === "/api/agent-skills") {
+    if (method === "POST") return error("demo", "The demo installs nothing. Ovis keeps its skills on your own PC.", 409);
+    return noStore({ app_version: __APP_VERSION__, removed: false, outdated: false, skills: ["ovis-workspace", "ovis-setup"].map((name) => ({ name, copies: [
+      { place: "agents" as const, path: `~/.agents/skills/${name}/SKILL.md`, state: "installed" as const, version: __APP_VERSION__ },
+      { place: "claude" as const, path: `~/.claude/skills/${name}/SKILL.md`, state: "installed" as const, version: __APP_VERSION__ },
+    ] })) } satisfies AgentSkillsResponse);
+  }
   if (path === "/api/preferences") {
     if (method === "GET") return noStore(preferences);
     if (method !== "PUT") return error("method_not_allowed", "Use GET or PUT /api/preferences", 405);
