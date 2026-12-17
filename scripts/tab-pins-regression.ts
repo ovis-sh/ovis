@@ -4,9 +4,11 @@ import { join } from "node:path";
 import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { herdrRpc, sessionSnapshot, tabRename, type TabCreateResult } from "../apps/host/herdr/client.ts";
 import { TAB_MIN_WIDTH, TAB_PINNED_WIDTH } from "../apps/web/src/lib/tabOverflow.ts";
+import { tabPinKey } from "../apps/web/src/lib/tabPins.ts";
 import { sidebarPinKey } from "../packages/protocol/attention.ts";
 import { LOCAL_MACHINE } from "../packages/protocol/machines.ts";
 import type { SharedPreferences } from "../packages/protocol/preferences.ts";
+import type { TabMovedToWorkspace } from "../packages/protocol/protocol.ts";
 import { appContext } from "./app-context.ts";
 import { saveEvidence, waitUntil } from "./browser-page.ts";
 import { withLiveBrowser, type LiveBrowserSession } from "./live-browser-harness.ts";
@@ -15,6 +17,7 @@ import { withLiveBrowser, type LiveBrowserSession } from "./live-browser-harness
 // the others without a reload, and Close other tabs and Close tabs to the right close only what they may, through the
 // tab close route alone. Screenshots go to UI_EVIDENCE_DIR when it is set.
 const WORKSPACE = "ovis-test-tab-pins";
+const OTHER_WORKSPACE = "ovis-test-tab-pins-other";
 
 interface Device { context: BrowserContext; page: Page; errors: string[]; closes: string[]; otherCloses: string[] }
 interface Made { tabId: string; paneId: string }
@@ -230,8 +233,26 @@ async function checkTabPins(session: LiveBrowserSession, opened: Device[]): Prom
   }
   await shot(row.page, "phone-row");
 
+  // another workspace takes a pinned tab under a new id: the pin names that id from then on, for every device
+  await session.createWorkspace({ cwd, label: OTHER_WORKSPACE });
+  const pinsOf = async (tabId: string): Promise<number> => (await sharedPins(origin)).filter((key) => key.startsWith(tabPinKey(LOCAL_MACHINE, tabId, ""))).length;
+  const before = made["gamma"]!.tabId;
+  assert.equal(await pinsOf(before), 1, "the shared preferences hold the pin of the tab about to move");
+  const tabsMenu = await tabMenu(first.page, "gamma");
+  await tabsMenu.getByRole("menuitem", { name: "Move to workspace…", exact: true }).click();
+  const answered = first.page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/tab/move-to-workspace"));
+  await first.page.getByRole("menuitem", { name: OTHER_WORKSPACE, exact: true }).click();
+  const moved = (await (await answered).json()) as TabMovedToWorkspace;
+  assert.notEqual(moved.tab_id, before, "herdr gives the moved tab a new id");
+  await waitUntil(async () => await pinsOf(moved.tab_id) === 1 && await pinsOf(before) === 0, "the shared pin names the tab's new id, and its old id no longer");
+  await both(draws(id("beta", "theta", "kappa"), id("beta")), "draws the row the pinned tab left without it");
+  await second.page.goto(`${origin}/?pane=${encodeURIComponent(moved.pane_id)}`);
+  await second.page.locator(".conn-live").waitFor({ state: "attached" });
+  await waitUntil(async () => same(await pinned(second.page), [moved.tab_id]), "a browser that opens the tab's new workspace draws it pinned there");
+  assert.equal((await drawn(second.page))[0], moved.tab_id, "and first in that workspace's row");
+
   for (const device of opened) assert.deepEqual(device.errors, [], "no page error");
-  console.log("PASS a tab pinned in one browser is drawn first and narrow in the other and on a phone with no reload, pins move only among themselves, and Close other tabs and Close tabs to the right keep pinned tabs and a locked agent's tab, ask once for tabs at work and close through the tab route alone");
+  console.log("PASS a tab pinned in one browser is drawn first and narrow in the other and on a phone with no reload, pins move only among themselves and go with a tab to another workspace, and Close other tabs and Close tabs to the right keep pinned tabs and a locked agent's tab, ask once for tabs at work and close through the tab route alone");
 }
 
 await withLiveBrowser({ tempPrefix: "ovis-tab-pins-", cleanupLabel: "Tab pins regression" }, async (session) => {
