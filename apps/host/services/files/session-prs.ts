@@ -5,8 +5,11 @@
  */
 import type { ConversationTurn } from "../../../../packages/protocol/conversation.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import type { RecognizedConversation } from "../../agents/common/conversation-shared.ts";
 import { snapshotProcessInfo } from "../../herdr/client.ts";
 import { paneConversation } from "../../panes/conversation.ts";
+
+export type SessionConversationReader = (paneId: string) => Promise<RecognizedConversation>;
 
 export interface SessionPullRequestRef {
   repo: string;
@@ -134,11 +137,11 @@ function cachePaneRefs(paneId: string, version: string, refs: SessionPullRequest
   }
 }
 
-async function readPanePrRefs(paneId: string): Promise<SessionPullRequestRef[]> {
+async function readPanePrRefs(paneId: string, readConversation: SessionConversationReader): Promise<SessionPullRequestRef[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const conversation = await Promise.race([
-      paneConversation(paneId),
+      readConversation(paneId),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), PANE_READ_TIMEOUT_MS);
       }),
@@ -162,6 +165,7 @@ async function readPanePrRefs(paneId: string): Promise<SessionPullRequestRef[]> 
  */
 export async function readWorkspaceSessionPrRefs(
   snapshot: SessionSnapshot,
+  readConversation: SessionConversationReader = (paneId) => paneConversation(paneId),
 ): Promise<Map<string, SessionPullRequestRef[]>> {
   const candidates = snapshot.panes.filter(isCandidateAgentPane);
   const byWorkspace = new Map<string, SessionPullRequestRef[]>();
@@ -174,7 +178,7 @@ export async function readWorkspaceSessionPrRefs(
     while (cursor < candidates.length) {
       const idx = cursor++;
       const pane = candidates[idx]!;
-      results[idx] = await readPanePrRefs(pane.pane_id);
+      results[idx] = await readPanePrRefs(pane.pane_id, readConversation);
     }
   };
 

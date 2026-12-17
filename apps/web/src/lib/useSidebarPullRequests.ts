@@ -12,7 +12,7 @@ export interface WorkspacePrSelection {
   branch?: string | undefined;
   checkoutPath: string;
   prs: readonly PullRequestOverviewItem[];
-  initialPrNumber?: number | undefined;
+  initialPr?: { repo: string; number: number } | undefined;
 }
 
 export interface SidebarPullRequestsContextValue {
