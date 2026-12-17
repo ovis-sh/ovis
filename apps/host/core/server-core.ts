@@ -111,6 +111,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       open: (client) => socketHandlers.open(client as Parameters<typeof socketHandlers.open>[0]),
       message: (client, raw) => socketHandlers.message(client as Parameters<typeof socketHandlers.message>[0], raw),
       close: (client, code, reason) => socketHandlers.close(client as Parameters<typeof socketHandlers.close>[0], code, reason),
+      scopeOf: (client, paneId, requestId) => pendingFrames.tasks.keyOf(client, paneId, requestId),
     }, order),
     publish: (frame) => status.broadcastAll(frame),
     now: () => Date.now(),
@@ -121,7 +122,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       return () => clearTimeout(timer);
     },
   });
-  pendingFrames.tasks.watch((receipt) => delegations.receipt(receipt));
+  pendingFrames.tasks.watch((receipt, key) => delegations.receipt(receipt, key));
   const status = createStatusHub({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); },
@@ -142,7 +143,6 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
     delegations: () => delegations.list(),
-    delegatedTo: (paneId) => delegations.runsDelegated(paneId),
     typingLease: leaseAuthority,
     herdrFailure: options.herdrFailure,
     accountEnabled: options.accountOpensAll,

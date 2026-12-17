@@ -251,7 +251,6 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
     const socketHeaders: Record<string, string> = {};
     if (sameOrigin) {
       socketHeaders["Origin"] = origin;
-      if (options.client === undefined) socketHeaders[SDK_CLIENT_HEADER] = "sdk";
       if (authHeader !== undefined) socketHeaders["Authorization"] = authHeader;
       Object.assign(socketHeaders, callerHeaders());
     }

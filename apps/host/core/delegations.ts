@@ -2,10 +2,12 @@
  * The tasks agents in this PC's panes hand to agents in other panes (packages/protocol/delegation.ts). The book owns
  * each task from its creation to its end: it pins the target conversation once, sends the task once through the
  * existing guarded Chat send (`send`, the task id as its command key), follows it by that send's task receipt
- * (task-receipts.ts) and its target's own status, and ends it on its own deadline. It refuses a loop, a reused key, a
- * pane that moved while the task was made, a target that asks its person something, and a cancel that is not the
+ * (task-receipts.ts, matched by the send's own receipt scope) and its target's own status, and ends it on its own deadline.
+ * It knows panes by their terminals, which herdr keeps across moves: a loop and a key are a terminal's, never a pane
+ * ID's. It refuses a loop, a reused key, a target that asks its person something, and a cancel that is not the
  * delegator's. A cancel never touches the target: a task not typed yet is stopped where it is, one already typed is
- * released. Kept in memory only. With no task it runs nothing: its one timer exists only while a task does.
+ * released. It restricts no other input to either pane. Kept in memory only. With no task it runs nothing: its one
+ * timer exists only while a task does.
  */
 import {
   DELEGATION_ENDED, DELEGATION_KEY_KEEP_MS, DELEGATION_REFUSALS,
@@ -34,13 +36,18 @@ export interface Sending {
   /** stop the send where it is: a write not yet made is never made (the send then ends refused) */
   abort(): void;
   readonly done: Promise<SendResult>;
+  /** the scope of the send's own task receipts (task-receipts.ts): a receipt under any other is not this task's */
+  readonly scope: string | undefined;
 }
 
 export interface DelegationPorts {
   /** the pane shows a card that waits for its person (an approval or a question) */
   waiting(paneId: string): boolean;
-  /** sends `text` to `paneId` through the existing guarded Chat send, bound to `binding`, under `id` as its command key */
-  send(order: { readonly id: string; readonly paneId: string; readonly text: string; readonly binding: string }): Sending;
+  /**
+   * Sends `text` to `paneId` through the existing guarded Chat send, bound to `binding`, under `id` as its command key,
+   * with the asker's own grant (`grant`, the route's): a device revoked meanwhile types nothing.
+   */
+  send(order: { readonly id: string; readonly paneId: string; readonly text: string; readonly binding: string; readonly grant: unknown }): Sending;
   publish(frame: DelegationsFrame): void;
   now(): number;
   newId(): string;
@@ -48,18 +55,24 @@ export interface DelegationPorts {
   schedule(at: number, run: () => void): () => void;
 }
 
-/** Who asked, as the key remembers it: the delegating terminal (stable across moves) and the key. */
+/** Who asked: the delegating pane and its terminal (stable across moves), and the asker's grant for the send. */
 export interface DelegationSource {
   readonly pane: string;
   readonly terminal: string;
+  readonly grant?: unknown;
 }
 
 interface Entry {
   delegation: Delegation;
   readonly hash: string;
   readonly slot: string;
-  /** every pane ID the target had while the task ran: its send's receipts name the one it began under */
-  readonly panes: Set<string>;
+  /** the delegating and the target terminal: what a loop is made of */
+  readonly fromTerminal: string;
+  readonly toTerminal: string;
+  /** the scope of the send's own receipts */
+  scope: string | undefined;
+  /** the delegating pane closed while the send was on its way: a refusal now is that stop's */
+  sourceGone?: boolean;
   /** the target's agent status as the roster read it at the start and its status changes told it since */
   status: string;
   /** the task's waiting flag as last told: a change is a change of the task */
@@ -96,16 +109,15 @@ export const DELEGATION_RUN_MS = 2 * 60 * 60_000;
 export const DELEGATION_WAITERS = 64;
 /** Keys remembered at most; past it the oldest ended task's key goes first. */
 export const DELEGATION_KEYS = 4096;
-const MOVES_KEPT = 256;
+/** Requests making or replaying a task at once: one more is refused before the host reads any pane. */
+export const DELEGATION_REQUESTS = 64;
 const SUMMARY_CHARS = 80;
 
 export class DelegationBook {
   private readonly entries = new Map<string, Entry>();
   private readonly keys = new Map<string, KeyRecord>();
   private readonly waits = new Set<() => void>();
-  /** each pane move, end or runtime replacement, numbered: a task made across one of its panes is refused */
-  private readonly moves: { readonly at: number; readonly pane: string | null }[] = [];
-  private structure = 0;
+  private requests = 0;
   private clock = 0;
   private timer: { at: number; cancel: () => void } | undefined;
   private pruning = false;
@@ -142,15 +154,15 @@ export class DelegationBook {
     });
   }
 
-  /** A pane runs a task delegated to it that is not over: its cards are its person's to answer. */
-  runsDelegated(paneId: string): boolean {
-    for (const { delegation } of this.entries.values()) if (delegation.to === paneId && !DELEGATION_ENDED.has(delegation.state)) return true;
-    return false;
-  }
-
-  /** Where the panes stand now: a task made later refuses one of its panes that moved or ended since (delegate). */
-  mark(): number {
-    return this.structure;
+  /**
+   * Admits one request that makes or replays a task, before it reads any pane: the returned function lets it go. Past
+   * DELEGATION_REQUESTS at once, refused.
+   */
+  admit(): () => void {
+    if (this.requests >= DELEGATION_REQUESTS) throw new DelegationRefused("limit", 429);
+    this.requests++;
+    let left = false;
+    return () => { if (!left) { left = true; this.requests--; } };
   }
 
   /**
@@ -169,17 +181,16 @@ export class DelegationBook {
 
   /**
    * Records a task `source` hands to the pinned target and sends it, once. `request` is what the caller asked, for its
-   * key (replay); `seen` is the mark (mark()) taken before the host read the panes. Refused, nothing is recorded and
-   * nothing is sent. Checked and recorded in one step: nothing moves in between.
+   * key (replay). Refused, nothing is recorded and nothing is sent. A loop is told by the panes' terminals, which a move
+   * keeps: a pane ID a move made new is the same pane here.
    */
   delegate(source: DelegationSource, to: string, message: string, key: string, request: unknown,
-    roster: { from: string | null; to: string | null; status?: string }, pin: DelegationPin, seen: number): { delegation: Delegation; sent: Promise<void>; replayed: boolean } {
+    roster: { from: string | null; to: string | null; status?: string }, pin: DelegationPin): { delegation: Delegation; sent: Promise<void>; replayed: boolean } {
     const replayed = this.replay(source, key, request);
     if (replayed) return replayed;
     const from = source.pane;
-    if (from === to) throw new DelegationRefused("self", 409);
-    if (this.moves.some((move) => move.at > seen && (move.pane === null || move.pane === from || move.pane === to))) throw new DelegationRefused("moved", 409);
-    if (this.leadsTo(to, from)) throw new DelegationRefused("loop", 409);
+    if (source.terminal === pin.terminal) throw new DelegationRefused("self", 409);
+    if (this.leadsTo(pin.terminal, source.terminal)) throw new DelegationRefused("loop", 409);
     if (this.ports.waiting(to)) throw new DelegationRefused("waiting", 409);
     if (this.entries.size >= DELEGATION_LIMIT) throw new DelegationRefused("limit", 429);
     const now = this.tick();
@@ -187,12 +198,13 @@ export class DelegationBook {
       id: this.ports.newId(), from, from_agent: roster.from, to, to_agent: roster.to,
       summary: summaryOf(message), state: "sent", created_at: now, updated_at: now,
     };
-    const sending = this.ports.send({ id: delegation.id, paneId: to, text: message, binding: pin.binding });
+    const sending = this.ports.send({ id: delegation.id, paneId: to, text: message, binding: pin.binding, grant: source.grant });
     let entry!: Entry;
     const sent = sending.done.then((result) => this.sendEnded(entry, result), () => this.sendEnded(entry, { unknown: true }));
     const slot = slotOf(source, key);
     const hash = JSON.stringify(request);
-    entry = { delegation, hash, slot, panes: new Set([to]), status: roster.status ?? "unknown", waiting: false, sending, sent };
+    entry = { delegation, hash, slot, fromTerminal: source.terminal, toTerminal: pin.terminal, scope: sending.scope,
+      status: roster.status ?? "unknown", waiting: false, sending, sent };
     this.entries.set(delegation.id, entry);
     this.keys.delete(slot);
     this.keys.set(slot, { id: delegation.id, hash });
@@ -205,38 +217,44 @@ export class DelegationBook {
     if (this.entries.get(entry.delegation.id) !== entry) return;
     const { state } = entry.delegation;
     if ("refused" in result) {
-      // nothing was typed: a cancel's refusal is the cancel's, any other the task's failure, with its reason
-      if (entry.cancelling && (state === "sent" || state === "accepted" || state === "failed")) this.update(entry, { state: "cancelled" }, true);
+      // nothing was typed: a cancel's or a closed delegator's refusal is that stop's, any other the task's failure
+      if ((entry.cancelling || entry.sourceGone) && (state === "sent" || state === "accepted" || state === "failed")) this.update(entry, { state: "cancelled" }, true);
       else if (state === "sent" || state === "accepted" || state === "failed") this.update(entry, { state: "failed", refused: { ...result.refused } }, true);
     } else if ("sent" in result) {
       // typing started: its receipt (task-receipts.ts) moved the task already, or will
       if (state === "sent") this.update(entry, { state: "accepted" });
-    } else if (state === "sent" && !entry.cancelling) this.update(entry, { state: "unknown" });
+    } else if (state === "sent" || state === "accepted") {
+      // the PC cannot tell what was typed (a cancel between the paste and Enter may leave the text in the target's box)
+      this.update(entry, { state: "unknown" });
+    }
     // the task's own deadline starts now that no send holds it
     this.prune();
   }
 
-  /** Whether `from` is, directly or through other open tasks, working for `to`: a task from `from` to `to` would loop. */
+  /** Whether terminal `from` is, directly or through other open tasks, working for terminal `to`: a task back would loop. */
   private leadsTo(to: string, from: string): boolean {
     const seen = new Set<string>();
     const workers = [from];
     while (workers.length > 0) {
-      const pane = workers.pop()!;
-      if (seen.has(pane)) continue;
-      seen.add(pane);
-      for (const { delegation } of this.entries.values()) {
-        if (delegation.to !== pane || DELEGATION_ENDED.has(delegation.state)) continue;
-        if (delegation.from === to) return true;
-        workers.push(delegation.from);
+      const terminal = workers.pop()!;
+      if (seen.has(terminal)) continue;
+      seen.add(terminal);
+      for (const entry of this.entries.values()) {
+        if (entry.toTerminal !== terminal || DELEGATION_ENDED.has(entry.delegation.state)) continue;
+        if (entry.fromTerminal === to) return true;
+        workers.push(entry.fromTerminal);
       }
     }
     return false;
   }
 
-  /** A send's receipt changed (TaskReceipts.watch). Only the book's own sends, by their command key and target, count. */
-  receipt(receipt: TaskReceipt): void {
+  /**
+   * A send's receipt changed (TaskReceipts.watch), under `scope`. Only the book's own sends count: the task's command key
+   * under its own send's scope, never another sender's receipt that reused the key.
+   */
+  receipt(receipt: TaskReceipt, scope: string | undefined): void {
     const own = this.entries.get(receipt.request_id);
-    if (!own || !own.panes.has(receipt.pane_id)) return;
+    if (!own || own.scope === undefined || own.scope !== scope) return;
     // a refusal while the send is still on its way is decided by the send's own end, which knows whether it was a cancel's
     if (receipt.state === "failed" && own.sending) return;
     if (receipt.state === "outcome_unknown" && own.delegation.state !== "working" && own.delegation.turn_id === undefined && own.delegation.state !== "sent") {
@@ -254,14 +272,15 @@ export class DelegationBook {
    */
   observe(message: ServerMessage): void {
     if (message.type === "pane-moved") {
-      this.moved(message.from);
+      // the pane's new ID, as Chat shows it; its terminal, all the book knows it by, is the same: nothing else changes
+      let moved = false;
       for (const entry of this.entries.values()) {
         const { from, to } = entry.delegation;
         if (from !== message.from && to !== message.from) continue;
-        if (to === message.from) entry.panes.add(message.to);
         entry.delegation = { ...entry.delegation, ...(from === message.from ? { from: message.to } : {}), ...(to === message.from ? { to: message.to } : {}) };
-        this.update(entry, {});
+        moved = true;
       }
+      if (moved) this.publishOnly();
       return;
     }
     if (message.type === "pane-exited") return this.paneGone(message.pane_id);
@@ -277,29 +296,30 @@ export class DelegationBook {
     }
   }
 
-  /** A pane closed or exited: the tasks it ran end there, and a send on its way stops. */
+  /**
+   * A pane closed or exited: the tasks it ran end there, and a send on its way stops. A delegator that left before its
+   * task was typed takes it along: that send stops where it is (`cancelled`).
+   */
   paneGone(paneId: string): void {
-    this.moved(paneId);
     for (const entry of this.entries.values()) {
-      if (entry.delegation.to !== paneId || DELEGATION_ENDED.has(entry.delegation.state)) continue;
-      entry.sending?.abort();
-      this.update(entry, { state: "unknown" });
+      if (DELEGATION_ENDED.has(entry.delegation.state)) continue;
+      if (entry.delegation.to === paneId) {
+        entry.sending?.abort();
+        this.update(entry, { state: "unknown" });
+      } else if (entry.delegation.from === paneId && entry.sending) {
+        entry.sourceGone = true;
+        entry.sending.abort();
+      }
     }
   }
 
   /** The runtime was replaced: no pane ID names what it named. Every task not over ends; its send stops where it is. */
   runtimeReplaced(): void {
-    this.moved(null);
     for (const entry of this.entries.values()) {
       if (DELEGATION_ENDED.has(entry.delegation.state)) continue;
       entry.sending?.abort();
       this.update(entry, { state: "unknown" });
     }
-  }
-
-  private moved(pane: string | null): void {
-    this.moves.push({ at: ++this.structure, pane });
-    if (this.moves.length > MOVES_KEPT) this.moves.splice(0, this.moves.length - MOVES_KEPT);
   }
 
   /**

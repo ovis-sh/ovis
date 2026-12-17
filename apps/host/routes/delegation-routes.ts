@@ -1,12 +1,11 @@
 /**
  * The delegation routes (packages/protocol/delegation.ts): an agent in a pane of this PC hands a task to another pane's
  * agent, reads how it goes, and cancels it; a person sees and cancels them from Chat. The host makes each task whole:
- * it pins the target, sends once, and answers once that send ended. And the gate that keeps a delegated task's
- * approvals with its person: while a pane runs one, an SDK call's answer, text or keys there are refused.
- * The dispatcher's gate ran first: a watching device changes nothing here.
+ * it pins the target, sends once, and answers once that send ended. A delegated task restricts no other input to either
+ * pane. The dispatcher's gate ran first: a watching device changes nothing here.
  */
 import {
-  DELEGATE_PATH, DELEGATION_CANCEL_PATH, DELEGATION_REFUSALS, DELEGATION_WAIT_MAX_MS, DELEGATIONS_PATH, fromSdkCaller,
+  DELEGATE_PATH, DELEGATION_CANCEL_PATH, DELEGATION_WAIT_MAX_MS, DELEGATIONS_PATH, fromSdkCaller,
   type DelegateAccepted, type Delegation,
 } from "../../../packages/protocol/delegation.ts";
 import { agentOf, DelegationRefused, pinTarget } from "../core/index.ts";
@@ -17,8 +16,6 @@ import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.t
 const NO_STORE = { "cache-control": "no-store" };
 const refused = (error: DelegationRefused): Response =>
   jsonResponse({ error: { code: `delegation_${error.code}`, message: error.message } }, error.status, NO_STORE);
-/** what a person answers in a pane: a card's option, typed text, keys (an approval dialog takes a digit and Enter) */
-const PERSON_INPUT = new Set(["/api/pane/prompt/answer", "/api/pane/input", "/api/pane/keys"]);
 const MESSAGE_BYTES = 64 * 1024;
 
 async function body(request: Pick<Request, "json">): Promise<Record<string, unknown> | null> {
@@ -27,24 +24,12 @@ async function body(request: Pick<Request, "json">): Promise<Record<string, unkn
 }
 
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
-/** an agent's or a script's SDK call (its transport says so, kept by a PC's proxy), never a person's page or the relay */
+/** an agent's or a script's SDK call (it says so itself, kept by a PC's proxy), never a person's page or the relay */
 const fromSdk = ({ request, ctx }: RouteRequest): boolean => ctx.peer.kind !== "relay" && fromSdkCaller(request.headers);
 
 export async function delegationRoutes(route: RouteRequest): Promise<RouteAnswer> {
   const { request, url, pathname, ctx } = route;
   const { delegations } = ctx.services.core;
-
-  if (PERSON_INPUT.has(pathname)) {
-    // with no task open nothing is read here at all
-    if (request.method !== "POST" || !fromSdk(route) || !delegations.open()) return NO_ROUTE;
-    // read from a copy: the route that answers it reads the body again
-    const paneId = (await body(request.clone()))?.["pane_id"];
-    if (typeof paneId === "string" && delegations.runsDelegated(paneId)) {
-      setRequestRoute(pathname);
-      return jsonResponse({ error: { code: "delegation_approval", message: DELEGATION_REFUSALS.approval } }, 403, NO_STORE);
-    }
-    return NO_ROUTE;
-  }
 
   if (pathname === DELEGATIONS_PATH) {
     setRequestRoute(pathname);
@@ -115,32 +100,47 @@ async function delegate(route: RouteRequest, given: Record<string, unknown>): Pr
   // what the key stands for: the same request under it is answered, never sent again; another is refused
   const asked = ["to", to, target ?? null, message];
   ctx.timeout(request, 90);
+  let leave: (() => void) | undefined;
   try {
-    // taken before the panes are read: a pane that moves or ends from here on refuses the task (delegations.ts)
-    const seen = delegations.mark();
+    // a bounded number of requests read panes at once: one more is refused before it costs any
+    leave = delegations.admit();
     const snapshot = await passiveSnapshot();
     const source = snapshot.panes.find((pane) => pane.pane_id === from);
-    if (!source?.terminal_id || !snapshot.panes.some((pane) => pane.pane_id === to)) {
+    if (!source?.terminal_id) return jsonResponse({ error: { code: "pane_not_found", message: "The delegating pane must be open on this PC." } }, 404, NO_STORE);
+    // the asker's own grant goes with the send: a device revoked before the paste or Enter types nothing
+    const asker = { pane: from, terminal: source.terminal_id, grant: route.permissions.terminalGrant(false) };
+    // a known key first: its task is answered even when its target has moved since
+    const before = delegations.replay(asker, key, asked);
+    if (before) return await answer(delegations, before, request.signal);
+    if (!snapshot.panes.some((pane) => pane.pane_id === to)) {
       return jsonResponse({ error: { code: "pane_not_found", message: "Both panes must be open on this PC." } }, 404, NO_STORE);
     }
-    const asker = { pane: from, terminal: source.terminal_id };
-    const before = delegations.replay(asker, key, asked);
-    if (before) return await answer(delegations, before);
     const pinned = await pinTarget(snapshot, to);
     if (!pinned) throw new DelegationRefused("target_required", 409);
     // a selection the caller made before: a pane that shows another conversation by now is not the one it chose
     if (target !== undefined && target !== pinned.pin.binding) {
       return jsonResponse({ error: { code: "pending_target_changed", message: "That pane shows another conversation now. List the sessions again." } }, 409, NO_STORE);
     }
-    const made = delegations.delegate(asker, to, message, key, asked, { from: agentOf(snapshot, from), to: pinned.agent, status: pinned.status }, pinned.pin, seen);
-    return await answer(delegations, made);
+    const made = delegations.delegate(asker, to, message, key, asked, { from: agentOf(snapshot, from), to: pinned.agent, status: pinned.status }, pinned.pin);
+    return await answer(delegations, made, request.signal);
   } catch (error) {
     return error instanceof DelegationRefused ? refused(error) : errorResponse(error);
+  } finally {
+    leave?.();
   }
 }
 
-async function answer(delegations: RouteRequest["ctx"]["services"]["core"]["delegations"], made: { delegation: Delegation; sent: Promise<void>; replayed: boolean }): Promise<Response> {
-  await made.sent;
+/** The task once its send ended; a caller that stopped waiting is let go at once (the send goes on, its key keeps it). */
+async function answer(delegations: RouteRequest["ctx"]["services"]["core"]["delegations"], made: { delegation: Delegation; sent: Promise<void>; replayed: boolean },
+  signal: AbortSignal): Promise<Response> {
+  const left = Promise.withResolvers<void>();
+  const stop = () => left.resolve();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    if (!signal.aborted) await Promise.race([made.sent, left.promise]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
   return jsonResponse({ delegation: delegations.get(made.delegation.id) ?? made.delegation, ...(made.replayed ? { replayed: true as const } : {}) } satisfies DelegateAccepted,
     made.replayed ? 200 : 201, NO_STORE);
 }

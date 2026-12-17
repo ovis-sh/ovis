@@ -126,7 +126,7 @@ describe("createHttpTransport", () => {
     device.openSocket("/ws?machine_id=pc-1");
     expect(wsArgs?.url).toBe("ws://127.0.0.1:4190/ws?machine_id=pc-1");
     expect(wsArgs?.options).toEqual({
-      headers: { Origin: "http://custom.origin", "x-ovis-client": "sdk", Authorization: "Device dev-xyz" },
+      headers: { Origin: "http://custom.origin", Authorization: "Device dev-xyz" },
     });
   });
 
@@ -187,7 +187,7 @@ describe("createHttpTransport", () => {
     transport.openSocket("/ws/fap");
     transport.openSocket("https://evil.example/ws/fap");
     expect(wsSeen[0]?.options).toEqual({
-      headers: { Origin: "https://ovis.example:8443", "x-ovis-client": "sdk", Authorization: "Bearer SENTINEL_ORIGIN_TOKEN" },
+      headers: { Origin: "https://ovis.example:8443", Authorization: "Bearer SENTINEL_ORIGIN_TOKEN" },
     });
     expect(wsSeen[1]?.options).toEqual({ headers: {} });
 

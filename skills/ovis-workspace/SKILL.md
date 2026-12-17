@@ -226,11 +226,9 @@ The person sees each task as a card in both panes' Chat, with the other pane and
 | `delegation_target_required` | That pane offers no confirmed conversation. Tell the person and offer its Terminal. |
 | `delegation_loop`, `delegation_self` | That pane already works for yours, directly or through others. Do the task yourself, or ask the person. |
 | `delegation_key_reused` | That key was another task's. Use a new key for a new task. |
-| `delegation_moved` | A pane moved or closed while the task was being made: nothing was sent. List the sessions again, then delegate with a new key. |
 | `pending_target_changed` | The pane shows another conversation than the one you listed. List the sessions again, and ask the person. |
 | `delegation_waiting` | The target asks its person something now. Tell the person; delegate after they answer. |
 | `delegation_not_delegator` | Only the pane that delegated a task (`by`), or the person, cancels it. |
-| `delegation_approval` | That pane runs a delegated task: its approvals and questions are the person's. Tell them. |
 
 ## Another PC
 

@@ -1,8 +1,10 @@
 /**
  * A delegated task's one send (delegations.ts), made by the host itself as one more connection of its own socket
  * handlers: the same immediate agent-only Chat submit a page makes, to the pinned target (`expected_target`), under
- * the task id as its command key, on a connection whose receipts are that task's. Every check a page's send passes
- * through applies unchanged (pending-frames.ts); nothing here writes to a pane. Its end says exactly whether typing
+ * the task id as its command key, on a connection whose receipts are that task's alone (a receipt ID no other client
+ * knows) and that carries the asker's own grant: a device revoked, or no longer allowed to drive, before the paste or
+ * Enter types nothing. Every check a page's send passes through applies unchanged (pending-frames.ts); nothing here
+ * writes to a pane. Its end says exactly whether typing
  * started: `refused` only when nothing was or will be typed, `sent` once typing started.
  */
 import { withoutTrailingBreaks } from "../../../packages/protocol/launch-rules.ts";
@@ -10,6 +12,7 @@ import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { inputReady, submitFrame, submitReceipts } from "../../../packages/protocol/submit.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
 import { markHostConnection } from "./connection-kinds.ts";
+import type { SocketGrant } from "../services/access/permission-manager.ts";
 import { connectionData, type Client } from "./connections.ts";
 import type { SendResult, Sending } from "./delegations.ts";
 
@@ -17,13 +20,26 @@ export interface ConnectionHooks {
   open(client: Client): unknown;
   message(client: Client, raw: string): unknown;
   close(client: Client, code: number, reason: string): unknown;
+  /** the key the connection's send of `requestId` to `paneId` has its receipts by (task-receipts.ts keyOf) */
+  scopeOf(client: Client, paneId: string, requestId: string): string | undefined;
+}
+
+/** The asker's grant, as the route read it; a caller with none (this PC's own SDK) asks as this PC does. */
+function grantOf(grant: unknown): SocketGrant {
+  const given = grant as Partial<SocketGrant> | undefined;
+  return {
+    deviceId: typeof given?.deviceId === "string" ? given.deviceId : undefined, readOnly: given?.readOnly === true,
+    ...(given?.open === true ? { open: true } : {}), ...(typeof given?.recheckMs === "number" ? { recheckMs: given.recheckMs } : {}),
+    ...(given?.untilLock ? { untilLock: given.untilLock } : {}),
+  };
 }
 
 /** How long a send may take from its connection to its end, a queued row's wait for its turn included. */
 export const DELEGATION_SEND_MS = 60_000;
 const SUBMIT_ID = 1;
 
-export function sendDelegatedTask(hooks: ConnectionHooks, order: { id: string; paneId: string; text: string; binding: string }, deadlineMs = DELEGATION_SEND_MS): Sending {
+export function sendDelegatedTask(hooks: ConnectionHooks, order: { id: string; paneId: string; text: string; binding: string; grant: unknown },
+  deadlineMs = DELEGATION_SEND_MS): Sending {
   const ended = Promise.withResolvers<SendResult>();
   let phase: "opening" | "attached" | "submitted" | "queued" | "done" = "opening";
   let queuedRow: string | undefined;
@@ -33,7 +49,7 @@ export function sendDelegatedTask(hooks: ConnectionHooks, order: { id: string; p
   let open = true;
   const text = withoutTrailingBreaks(order.text).replace(/\r\n?/g, "\n");
   const client: Client = {
-    data: markHostConnection(connectionData({ deviceId: undefined, readOnly: false, managedReceipts: true, commandBrowser: order.id })),
+    data: markHostConnection(connectionData({ ...grantOf(order.grant), managedReceipts: true, commandBrowser: crypto.randomUUID() })),
     get readyState() { return open ? 1 : 3; },
     send(raw) {
       // the attached terminal's output, which this connection never reads
@@ -111,6 +127,7 @@ export function sendDelegatedTask(hooks: ConnectionHooks, order: { id: string; p
   void Promise.resolve(hooks.open(client)).catch(() => finish({ refused: { code: "socket_open_failed", message: "The host could not open its own connection" } }));
   return {
     done: ended.promise,
+    scope: hooks.scopeOf(client, order.paneId, order.id),
     abort() {
       if (phase === "done" || aborted) return;
       aborted = true;

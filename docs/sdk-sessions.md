@@ -279,35 +279,36 @@ const [now] = await pc.sessions.delegations({ id: task.id, since: task.updated_a
 await pc.sessions.cancelDelegation(task.id, { by: "w1:p1", takeBack: true })
 ```
 
-The same key with the same request, from the same delegating terminal (its pane ID may have changed), answers that
-task and never sends again, also after a lost answer or a conversation switch since. The host remembers a key for
-24 hours after its task ended (at most 4096 keys, the oldest going first); another request under it is refused
-(`delegation_key_reused`).
+The host knows panes by their terminals, which herdr keeps when it moves a pane. The same key with the same request,
+from the same delegating terminal, answers that task and never sends again, also after a lost answer, a
+conversation switch or a move of either pane since. It remembers a key for 24 hours after its task ended (at most
+4096 keys, the oldest going first); another request under it is refused (`delegation_key_reused`). A task back to
+its delegator, directly or through other panes, is refused by terminal too (`delegation_loop`).
 
-The task's `state` follows that send's task receipt: `sent`, `accepted`, `working`, then `done`, `failed`,
-`cancelled` or `unknown`. Codex names its turn, so its task ends as the turn does. Claude Code and Pi name none:
-their task follows the pane's status, and ends `unknown` when that turn is over. Read the target's conversation
-for the result. `waiting` means the target asks its person something. A task left without a change ends
-`unknown` after ten minutes (two hours while it runs); a pane that closes or exits ends its tasks.
+The task's `state` follows that send's own task receipt: `sent`, `accepted`, `working`, then `done`, `failed`,
+`cancelled`, `released` or `unknown`. Codex names its turn, so its task ends as the turn does. Claude Code and Pi
+name none: their task follows the pane's status, and ends `unknown` when that turn is over. Read the target's
+conversation for the result. `waiting` means the target asks its person something. A task left without a change
+ends `unknown` after ten minutes (two hours while it runs); a target pane that closes or exits ends its tasks.
 
 Only Codex, Claude Code and Pi take a task: their plain Chat text can be bound to one conversation. Any other pane
 (OpenCode, agy, a shell), or one with no confirmed conversation, is refused before anything is sent
-(`delegation_target_required`): use its Terminal. The host also refuses a task back to its delegator, directly or
-through other panes (`delegation_loop`), and a task whose panes moved or closed while it was being made
-(`delegation_moved`).
+(`delegation_target_required`): use its Terminal.
+
+The send carries the asker's own access: a device revoked, or no longer allowed to drive, before the paste or Enter
+types nothing. A delegator that closes before its task was typed takes the task along (`cancelled`).
 
 A cancel never touches the target. A task not typed yet is stopped where it is (`cancelled`: nothing was typed).
-A task already typed is `released`: the delegator stops waiting on it and the blocks below lift, while the target
-goes on; its person, or the target agent itself, ends that turn in its terminal.
+A task already typed is `released`: the delegator stops waiting on it, while the target goes on; its person, or the
+target agent itself, ends that turn in its terminal. A cancel that lands between the paste and Enter may leave the
+text in the target's input box: the task then ends `unknown`.
 
-While a pane runs a delegated task, the host refuses an SDK caller's answer, text, keys and Chat submits there,
-over HTTP and over its WebSocket, and through another PC's HTTP proxy: only the person answers in Chat or Terminal.
-The SDK names itself to the host with a header, and `from` and `by` are panes the caller names itself: these
-checks keep honest agents apart, they prove nothing. A script that drops the header is not stopped, and an SDK
-caller's sends that reach this PC over another PC's shared terminal connection are not told apart. Only the
-delegator's pane (`by`) or a person's page may cancel a task (`delegation_not_delegator`). Both panes' Chat show the
-task as a card with Cancel until it is over. Machine-scoped clients (`createNativeClient(..., machineId)`) read,
-delegate and cancel on that PC. The host keeps tasks in memory, and runs nothing while there is none.
+A delegated task restricts no input to either pane: a person, another agent or a script may still type, answer or
+send there. Only the delegator's pane (`by`) or a person's page may cancel a task (`delegation_not_delegator`); the
+SDK names itself to the host with the `x-ovis-client` header, and `from` and `by` are panes the caller names
+itself, so this check keeps honest agents apart and proves nothing. Both panes' Chat show the task as a card with
+Cancel until it is over. Machine-scoped clients (`createNativeClient(..., machineId)`) read, delegate and cancel on
+that PC. The host keeps tasks in memory, and runs nothing while there is none.
 
 ## Connect another tool
 

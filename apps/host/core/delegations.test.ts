@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { DELEGATION_KEY_KEEP_MS, type DelegationsFrame } from "../../../packages/protocol/delegation.ts";
+import { DELEGATION_ENDED, DELEGATION_KEY_KEEP_MS, type DelegationsFrame } from "../../../packages/protocol/delegation.ts";
 import type { TaskReceipt } from "../../../packages/protocol/session-turn.ts";
 import {
-  DELEGATION_IDLE_MS, DELEGATION_KEEP_MS, DELEGATION_LIMIT, DELEGATION_WAITERS, DelegationBook, DelegationRefused,
+  DELEGATION_IDLE_MS, DELEGATION_KEEP_MS, DELEGATION_LIMIT, DELEGATION_REQUESTS, DELEGATION_WAITERS, DelegationBook, DelegationRefused,
   type DelegationPin, type DelegationPorts, type DelegationSource, type SendResult,
 } from "./delegations.ts";
 import { TaskReceipts } from "./task-receipts.ts";
@@ -25,7 +25,8 @@ function harness() {
       const done = Promise.withResolvers<SendResult>();
       const send: FakeSend = { order, aborted: false, end: done.resolve };
       sends.push(send);
-      return { abort: () => { send.aborted = true; }, done: done.promise };
+      // a receipt under this scope is the send's own (TaskReceipts' key); the tests' receipts use the task id
+      return { abort: () => { send.aborted = true; }, done: done.promise, scope: order.id };
     },
     publish: (frame) => { frames.push(frame); },
     now: () => env.now,
@@ -36,10 +37,12 @@ function harness() {
   const pin = (to: string, agent = "codex"): DelegationPin => ({ binding: `binding-${to}`, terminal: `term-${to}`, agent, pid: 42 });
   /** the delegating pane `from`, whose terminal is `term-<from>` unless named */
   const source = (from: string, terminal = `term-${from}`): DelegationSource => ({ pane: from, terminal });
-  const make = (from: string | DelegationSource, to: string, key: string, agent = to.startsWith("claude") ? "claude" : "codex", status = "idle", seen = book.mark()) =>
-    book.delegate(typeof from === "string" ? source(from) : from, to, `task ${key}`, key, ["to", to, null, `task ${key}`], { from: "claude", to: agent, status }, pin(to, agent), seen);
-  const receipt = (id: string, pane: string, state: TaskReceipt["state"], extra: Partial<TaskReceipt> = {}) =>
-    book.receipt({ type: "task-receipt", pane_id: pane, request_id: id, state, ...extra });
+  const make = (from: string | DelegationSource, to: string, key: string, agent = to.startsWith("claude") ? "claude" : "codex", status = "idle", target = pin(to, agent)) =>
+    book.delegate(typeof from === "string" ? source(from) : from, to, `task ${key}`, key, ["to", to, null, `task ${key}`], { from: "claude", to: agent, status }, target);
+  const receipt = (id: string, pane: string, state: TaskReceipt["state"], extra: Partial<TaskReceipt> = {}, scope = id) =>
+    book.receipt({ type: "task-receipt", pane_id: pane, request_id: id, state, ...extra }, scope);
+  /** the pane runs a task delegated to it that is not over */
+  const runs = (pane: string) => book.list().some((task) => task.to === pane && !DELEGATION_ENDED.has(task.state));
   const status = (pane: string, agent_status: "working" | "blocked" | "idle" | "done") => book.observe({ type: "pane-status", pane_id: pane, agent_status });
   const end = async (id: string, result: SendResult) => {
     sends.find((send) => send.order.id === id)!.end(result);
@@ -56,7 +59,7 @@ function harness() {
     env.now += ms;
     for (const timer of [...timers]) if (timer.live && timer.at <= env.now) { timer.live = false; timer.run(); }
   };
-  return { book, sends, frames, timers, env, source, make, receipt, status, end, deliver, advance };
+  return { book, sends, frames, timers, env, source, pin, make, receipt, status, end, deliver, advance, runs };
 }
 
 const refusal = (run: () => unknown): string | undefined => {
@@ -82,7 +85,7 @@ describe("delegation book", () => {
     expect(again.replayed).toBe(true);
     expect(again.delegation.id).toBe(first.delegation.id);
     expect(refusal(() => book.delegate(source("claude-a"), "codex-b", "other", "k1", ["to", "codex-b", null, "other"], { from: null, to: "codex" },
-      { binding: "x", terminal: "t", agent: "codex", pid: null }, book.mark()))).toBe("key_reused");
+      { binding: "x", terminal: "t", agent: "codex", pid: null }))).toBe("key_reused");
     expect(sends.map((send) => [send.order.paneId, send.order.binding])).toEqual([["codex-b", "binding-codex-b"]]);
   });
 
@@ -124,19 +127,23 @@ describe("delegation book", () => {
     expect((book as unknown as { keys: Map<string, unknown> }).keys.size).toBe(0);
   });
 
-  it("refuses a task whose delegating or target pane moved or closed after the host read the panes", () => {
-    const { book, make, sends } = harness();
-    const seen = book.mark();
-    book.observe({ type: "pane-moved", from: "claude-a", to: "claude-a2" });
-    expect(refusal(() => make("claude-a", "codex-b", "k1", "codex", "idle", seen))).toBe("moved");
-    const later = book.mark();
-    book.paneGone("codex-b");
-    expect(refusal(() => make("claude-c", "codex-b", "k2", "codex", "idle", later))).toBe("moved");
-    // another pane's move refuses nothing
-    const fresh = book.mark();
-    book.observe({ type: "pane-moved", from: "x", to: "y" });
-    expect(refusal(() => make("claude-c", "codex-d", "k3", "codex", "idle", fresh))).toBeUndefined();
-    expect(sends.map((send) => send.order.paneId)).toEqual(["codex-d"]);
+  it("refuses a loop by the panes' terminals, also when herdr moved them and the book has not heard of it yet", () => {
+    const { make, sends, source, pin } = harness();
+    make(source("claude-a", "term-a"), "codex-b", "k1", "codex", "idle", pin("codex-b"));
+    // both panes moved: new pane IDs, the same terminals, and no move told to the book yet
+    expect(refusal(() => make(source("codex-b2", "term-codex-b"), "claude-a2", "k2", "claude", "idle", { ...pin("claude-a2", "claude"), terminal: "term-a" }))).toBe("loop");
+    expect(refusal(() => make(source("claude-a3", "term-a"), "codex-b3", "k3", "codex", "idle", { ...pin("codex-b3"), terminal: "term-a" }))).toBe("self");
+    expect(sends).toHaveLength(1);
+  });
+
+  it("admits a bounded number of requests making or replaying a task at once, and lets each go", () => {
+    const { book } = harness();
+    const leaves = Array.from({ length: DELEGATION_REQUESTS }, () => book.admit());
+    expect(refusal(() => book.admit())).toBe("limit");
+    leaves[0]!();
+    leaves[0]!();
+    expect(refusal(() => book.admit())).toBeUndefined();
+    expect(refusal(() => book.admit())).toBe("limit");
   });
 
   it("refuses a target that waits for its person, and marks a running task waiting, waking its readers and cards", async () => {
@@ -166,9 +173,9 @@ describe("delegation book", () => {
   });
 
   it("follows its own send's receipt only, and ends once", async () => {
-    const { book, make, receipt, deliver } = harness();
+    const { book, make, receipt, deliver, runs } = harness();
     const { delegation } = make("claude-a", "codex-b", "k1");
-    receipt(delegation.id, "claude-a", "finished");
+    receipt(delegation.id, "codex-b", "finished", {}, "another sender's scope");
     receipt("00000000-0000-4000-8000-999999999999", "codex-b", "finished");
     expect(book.get(delegation.id)?.state).toBe("sent");
     await deliver(delegation.id, "codex-b", "turn-1");
@@ -176,22 +183,55 @@ describe("delegation book", () => {
     receipt(delegation.id, "codex-b", "finished");
     receipt(delegation.id, "codex-b", "failed");
     expect(book.get(delegation.id)?.state).toBe("done");
-    expect(book.runsDelegated("codex-b")).toBe(false);
+    expect(runs("codex-b")).toBe(false);
   });
 
-  it("matches a task's receipts by its id after herdr moved its target, as they keep the pane they began under", async () => {
-    const { book, make, deliver, receipt } = harness();
+  it("takes only its own send's receipts: another sender's receipt under the task's id changes nothing, a pane move nothing either", async () => {
+    const { book, make, deliver, receipt, runs } = harness();
     const { delegation } = make("claude-a", "codex-b", "k1");
     await deliver(delegation.id, "codex-b", "turn-1");
+    // another device sent a draft under the task's visible id as its command key, and it was refused
+    receipt(delegation.id, "codex-b", "failed", {}, "another device's scope");
+    book.receipt({ type: "task-receipt", pane_id: "codex-b", request_id: delegation.id, state: "finished" }, undefined);
+    expect(book.get(delegation.id)?.state).toBe("working");
     book.observe({ type: "pane-moved", from: "codex-b", to: "codex-b2" });
-    expect(book.runsDelegated("codex-b2")).toBe(true);
+    expect(runs("codex-b2")).toBe(true);
     receipt(delegation.id, "codex-b", "finished");
     expect(book.get(delegation.id)).toMatchObject({ state: "done", to: "codex-b2" });
-    expect(book.runsDelegated("codex-b2")).toBe(false);
+    expect(runs("codex-b2")).toBe(false);
+  });
+
+  it("keeps only a task's current pane IDs, and a move leaves its retention as it was", async () => {
+    const { book, make, deliver, receipt, advance } = harness();
+    const { delegation } = make("claude-a", "codex-b0", "k1");
+    await deliver(delegation.id, "codex-b0", "turn-1");
+    receipt(delegation.id, "codex-b0", "finished");
+    const ended = book.get(delegation.id)!.updated_at;
+    for (let at = 0; at < 3; at++) {
+      advance(DELEGATION_KEEP_MS / 4);
+      book.observe({ type: "pane-moved", from: `codex-b${at}`, to: `codex-b${at + 1}` });
+    }
+    expect(book.get(delegation.id)).toMatchObject({ to: "codex-b3", updated_at: ended });
+    advance(DELEGATION_KEEP_MS / 4 + 1_000);
+    expect(book.list()).toEqual([]);
+  });
+
+  it("cancels a send on its way when its delegator closes before anything was typed, and leaves a typed task running", async () => {
+    const { book, make, sends, deliver } = harness();
+    const early = make("claude-a", "codex-b", "k1").delegation;
+    book.paneGone("claude-a");
+    expect(sends[0]!.aborted).toBe(true);
+    sends[0]!.end({ refused: { code: "read_only", message: "aborted" } });
+    await Promise.resolve(); await Promise.resolve();
+    expect(book.get(early.id)?.state).toBe("cancelled");
+    const typed = make("claude-c", "codex-d", "k2").delegation;
+    await deliver(typed.id, "codex-d", "turn-1");
+    book.paneGone("claude-c");
+    expect(book.get(typed.id)?.state).toBe("working");
   });
 
   it("calls a send refused before anything was typed failed with its reason, even when its receipt came first", async () => {
-    const { book, make, end, receipt } = harness();
+    const { book, make, end, receipt, runs } = harness();
     const refused = make("claude-a", "codex-b", "k1").delegation;
     // a refusal's receipt arrives before the send's own answer (pending-frames.ts)
     receipt(refused.id, "codex-b", "failed");
@@ -200,7 +240,7 @@ describe("delegation book", () => {
     const lost = make("claude-a", "codex-b", "k2").delegation;
     await end(lost.id, { unknown: true });
     expect(book.get(lost.id)?.state).toBe("unknown");
-    expect(book.runsDelegated("codex-b")).toBe(false);
+    expect(runs("codex-b")).toBe(false);
     expect(refusal(() => make("codex-b", "claude-a", "k3"))).toBeUndefined();
   });
 
@@ -216,7 +256,7 @@ describe("delegation book", () => {
   });
 
   it("cancels a task queued behind the target's turn, whose queued receipt came before the cancel", async () => {
-    const { book, make, receipt, sends } = harness();
+    const { book, make, receipt, sends, runs } = harness();
     const { delegation } = make("claude-a", "codex-b", "k1", "codex", "working");
     // a queued row is told accepted at once, before its submit's answer (task-receipts.ts accepted)
     receipt(delegation.id, "codex-b", "accepted", { accepted_at: 1 });
@@ -224,18 +264,18 @@ describe("delegation book", () => {
     // the cancel held the row: nothing was typed
     sends[0]!.end({ refused: { code: "cancelled", message: "held" } });
     expect(await cancel).toMatchObject({ state: "cancelled", taken_back: true });
-    expect(book.runsDelegated("codex-b")).toBe(false);
+    expect(runs("codex-b")).toBe(false);
     expect(refusal(() => make("codex-b", "claude-a", "k2"))).toBeUndefined();
   });
 
   it("releases a task typing started for, touching nothing: the delegator stops waiting and the blocks lift", async () => {
-    const { book, make, deliver, sends, status } = harness();
+    const { book, make, deliver, sends, status, runs } = harness();
     const { delegation } = make("claude-a", "codex-b", "k1");
     await deliver(delegation.id, "codex-b", "turn-1");
     status("codex-b", "working");
     expect(await book.cancel(delegation.id, "claude-a", false)).toMatchObject({ state: "released" });
     expect(sends.every((send) => !send.aborted)).toBe(true);
-    expect(book.runsDelegated("codex-b")).toBe(false);
+    expect(runs("codex-b")).toBe(false);
     expect(refusal(() => make("codex-b", "claude-a", "k2"))).toBeUndefined();
   });
 
@@ -247,6 +287,14 @@ describe("delegation book", () => {
     receipt(delegation.id, "codex-b", "started", { turn_id: "turn-1" });
     sends[0]!.end({ sent: true });
     expect(await cancel).toMatchObject({ state: "released" });
+  });
+
+  it("calls a task its cancel caught between the paste and Enter unknown: its text may wait in the target's box", async () => {
+    const { book, make, sends } = harness();
+    const { delegation } = make("claude-a", "claude-b", "k1");
+    const cancel = book.cancel(delegation.id, "claude-a", false);
+    sends[0]!.end({ unknown: true });
+    expect(await cancel).toMatchObject({ state: "unknown" });
   });
 
   it("answers a second cancel on its way with what the first does", async () => {
@@ -281,9 +329,9 @@ describe("delegation book", () => {
 
   it("gives a lone task whose receipts came during its send a deadline that ends it for real", async () => {
     for (const kind of ["claude", "codex"] as const) {
-      const { book, make, sends, advance, timers } = harness();
+      const { book, make, sends, advance, timers, runs } = harness();
       const receipts = new TaskReceipts(new Set(), () => undefined, () => 0, 600_000, 1024, () => {});
-      receipts.watch((receipt) => book.receipt(receipt));
+      receipts.watch((receipt, key) => book.receipt(receipt, key));
       const { delegation, sent } = make("claude-a", `${kind}-b`, "k1", kind);
       receipts.begin(delegation.id, `${kind}-b`, delegation.id);
       if (kind === "claude") receipts.typed(delegation.id);
@@ -292,7 +340,7 @@ describe("delegation book", () => {
       await sent;
       expect(timers.some((timer) => timer.live)).toBe(true);
       advance(2 * 60 * 60_000 + 5_000);
-      expect(book.runsDelegated(`${kind}-b`)).toBe(false);
+      expect(runs(`${kind}-b`)).toBe(false);
     }
   });
 
@@ -309,7 +357,7 @@ describe("delegation book", () => {
   });
 
   it("ends a task left without a change past its deadline for real: it frees the pane, the way back and its slot", async () => {
-    const { book, make, deliver, advance } = harness();
+    const { book, make, deliver, advance, runs } = harness();
     const ids: string[] = [];
     for (let at = 0; at < DELEGATION_LIMIT; at++) {
       const { delegation } = make(`claude-${at}`, "claude-b", `k${at}`);
@@ -319,7 +367,7 @@ describe("delegation book", () => {
     expect(refusal(() => make("x", "claude-z", "next"))).toBe("limit");
     // each change moves the book's clock at least a millisecond, so its deadlines run a little past the wall's
     advance(DELEGATION_IDLE_MS + 1_000);
-    expect(book.runsDelegated("claude-b")).toBe(false);
+    expect(runs("claude-b")).toBe(false);
     expect(book.get(ids[0]!)?.state).toBe("unknown");
     advance(DELEGATION_KEEP_MS + 1_000);
     expect(book.list()).toEqual([]);

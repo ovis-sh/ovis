@@ -10,8 +10,8 @@
  * the send went unconfirmed). `unknown` is never a guess at success: read the target's conversation.
  * `cancelled` also ends a task cancelled before anything was typed. `released`: cancelled after typing started; the
  * delegator stopped waiting on it, and the target was not touched (its person, or the target agent, ends that turn).
- * `waiting`: the target asks its person something (an approval or a question card) while the task is not over. Only a
- * person answers it: the delegator cannot (DELEGATED_APPROVAL).
+ * `waiting`: the target asks its person something (an approval or a question card) while the task is not over. A
+ * delegated task restricts no input to either pane.
  */
 export type DelegationState = "sent" | "accepted" | "working" | "done" | "failed" | "cancelled" | "released" | "unknown";
 
@@ -57,8 +57,8 @@ export interface DelegateRequest {
   readonly message: string;
   /**
    * The delegator's idempotency key: the same key with the same request, from the same delegating terminal (its pane
-   * may have moved), answers the task it made and sends nothing, for 24 hours after that task ended
-   * (DELEGATION_KEY_KEEP_MS). Another request under the key is refused.
+   * may have moved, and so may the target's), answers the task it made and sends nothing, for 24 hours after that task
+   * ended (DELEGATION_KEY_KEEP_MS). Another request under the key is refused.
    */
   readonly key: string;
 }
@@ -80,10 +80,10 @@ export interface DelegationCancelRequest {
 }
 
 /**
- * The header the SDK's transport, `ovis sdk` and `ovis mcp` send on each request and WebSocket, with the caller's own
- * name (`ovis-sdk`, `mcp:<client>`, or `sdk` when it names none): what an agent's or a script's call asks, never an
- * Ovis window's page. While a pane runs a delegated task, its approvals, text and keys are refused to such a call. The
- * caller says so itself: the refusal is cooperative.
+ * The header the SDK's transport, `ovis sdk` and `ovis mcp` send on each request, with the caller's own name
+ * (`ovis-sdk`, `mcp:<client>`, or `sdk` when it names none): what an agent's or a script's call asks, never an Ovis
+ * window's page. Such a caller cancels only the tasks of the pane it names (`by`); it says so itself, so this check is
+ * cooperative.
  */
 export const SDK_CLIENT_HEADER = "x-ovis-client";
 
@@ -103,12 +103,10 @@ export const DELEGATION_REFUSALS = {
   self: "A pane cannot delegate to itself.",
   loop: "That pane is already working on a task from this one, directly or through others: a delegation back would loop.",
   key_reused: "This key belongs to another task. Use a new key for a new task.",
-  moved: "The delegating or the target pane moved or closed while the task was being made. Nothing was sent; list the sessions again.",
   target_required: "This pane offers no verified target. Use Terminal for it.",
   waiting: "The target is asking its person something. Delegate after they answer it.",
   not_found: "This PC knows no such delegated task (it may have restarted, or the task ended long ago).",
   not_delegator: "Only the pane that delegated this task, or a person, can cancel it.",
-  limit: "Too many delegated tasks on this PC right now (ended ones stay listed for ten minutes). Try again later.",
-  approval: "This pane runs a delegated task: its approvals and questions are its person's to answer, in Chat or Terminal.",
+  limit: "Too many delegated tasks, or requests for them, on this PC right now (ended ones stay listed for ten minutes). Try again later.",
 } as const;
 export type DelegationRefusal = keyof typeof DELEGATION_REFUSALS;
