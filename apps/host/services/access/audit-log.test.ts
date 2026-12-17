@@ -1,0 +1,138 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Link } from "../../../../packages/fap-link/link.ts";
+import type { Access } from "./access.ts";
+import { AUDIT_FILE, AuditLog, auditActor, auditStatus, auditTail, auditedLink, type AuditActor } from "./audit-log.ts";
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+const stateDir = () => { const dir = mkdtempSync(join(tmpdir(), "ovis-audit-")); dirs.push(dir); return dir; };
+const lines = (dir: string) => readFileSync(join(dir, AUDIT_FILE), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+
+const phone = { id: "0123456789abcdef", label: "Phone", role: "drive" as const };
+const relay: Access = { level: "full", via: "relay", role: "drive", device: phone };
+const local: Access = { level: "full", via: "local", role: "drive" };
+const facts = (access: Access, extra: Partial<Parameters<typeof auditActor>[0]> = {}) => ({
+  access, ownWindow: access.level === "full" && access.via === "local", bridge: false, vouchedPeer: false, address: null, node: null, headers: new Headers(), ...extra,
+});
+const phoneActor: AuditActor = { who: { via: "relay", device: phone.id, label: "Phone" } };
+
+describe("who a request is", () => {
+  it("names a remote device, another PC and a program that names itself, and nobody for this PC's own window", () => {
+    expect(auditActor(facts(relay))).toEqual(phoneActor);
+    expect(auditActor(facts(relay, { vouchedPeer: true }))).toEqual({ who: { via: "relay", device: phone.id, label: "Phone", pc: true } });
+    expect(auditActor(facts({ level: "full", via: "tailscale", role: "drive", login: "me@example.com" }, { node: "laptop" })))
+      .toEqual({ who: { via: "tailscale", login: "me@example.com", node: "laptop" } });
+    expect(auditActor(facts({ level: "full", via: "token", role: "drive" }, { address: "192.168.1.7" }))).toEqual({ who: { via: "token", address: "192.168.1.7" } });
+    expect(auditActor(facts(local, { bridge: true }))).toEqual({ who: { via: "bridge" } });
+    // the owner at this PC's own screen is not logged
+    expect(auditActor(facts(local))).toBeNull();
+    expect(auditActor(facts({ level: "none", reason: "token_required" }))).toBeNull();
+    // an MCP or SDK client on this PC names itself, and is logged
+    const mcp = new Headers({ "x-ovis-client": "mcp:claude-code", "x-ovis-tool": "sessions.send" });
+    expect(auditActor(facts(local, { headers: mcp }))).toEqual({ who: { via: "local" }, client: "mcp:claude-code", tool: "sessions.send" });
+    // a label that is not a plain name is dropped, never written
+    expect(auditActor(facts(local, { headers: new Headers({ "x-ovis-client": "mcp:x\",\"who\":{\"via\":\"relay\"}" }) }))).toBeNull();
+  });
+});
+
+describe("the remote action log", () => {
+  it("writes an owner-only line per HTTP action, with its target and never its text", async () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir, { now: () => Date.parse("2026-12-17T12:00:00Z") });
+    const send = new Request("https://pc.invalid/api/pane/input", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pane_id: "w1:p2", text: "export TOKEN=hunter2" }) });
+    const pending = log.beginRequest(phoneActor, send, new URL(send.url));
+    await send.json();
+    await pending?.end("/api/pane/input", 200);
+    const open = new Request("https://pc.invalid/api/tab/create", { method: "POST", body: JSON.stringify({ workspace_id: "w1", cwd: "/home/me/repo",
+      agent: { kind: "claude", name: "claude", args: ["--api-key", "sk-secret"] }, first_message: "my plans", env: { SECRET: "x" } }) });
+    await log.beginRequest(phoneActor, open, new URL(open.url))?.end("/api/tab/create", 500);
+    const file = new Request("https://pc.invalid/api/fs/text?pane_id=w1:p2&path=notes.md");
+    await log.beginRequest(phoneActor, file, new URL(file.url))?.end("/api/fs/text", 200);
+    // reads that change nothing and the client's own bookkeeping are left out
+    for (const [path, method] of [["/api/health", "GET"], ["/api/telemetry", "POST"], ["/api/pane/conversation", "GET"]] as const) {
+      const quiet = new Request(`https://pc.invalid${path}`, { method, ...(method === "POST" ? { body: "{}" } : {}) });
+      expect(log.beginRequest(phoneActor, quiet, new URL(quiet.url))).toBeNull();
+    }
+    expect(log.beginRequest(null, send, new URL(send.url))).toBeNull();
+
+    expect(lines(dir)).toEqual([
+      { at: "2026-12-17T12:00:00.000Z", who: phoneActor.who, what: "POST /api/pane/input", target: { pane: "w1:p2" }, outcome: "ok", status: 200 },
+      { at: "2026-12-17T12:00:00.000Z", who: phoneActor.who, what: "POST /api/tab/create", target: { workspace: "w1", cwd: "/home/me/repo", command: "claude" }, outcome: "failed", status: 500 },
+      { at: "2026-12-17T12:00:00.000Z", who: phoneActor.who, what: "GET /api/fs/text", target: { pane: "w1:p2", path: "notes.md" }, outcome: "ok", status: 200 },
+    ]);
+    const raw = readFileSync(join(dir, AUDIT_FILE), "utf8");
+    for (const secret of ["hunter2", "sk-secret", "my plans", "SECRET"]) expect(raw).not.toContain(secret);
+    if (process.platform !== "win32") expect(statSync(join(dir, AUDIT_FILE)).mode & 0o777).toBe(0o600);
+    log.close();
+  });
+
+  it("writes one line when a connection starts typing into a pane, and a command's first word only", () => {
+    const dir = stateDir();
+    let now = 0;
+    const log = new AuditLog(dir, { now: () => now });
+    const frames = log.frames(phoneActor);
+    for (const text of ["l", "s", "\r"]) frames({ type: "input", pane_id: "w1:p2", text }, false);
+    now = 61_000;
+    frames({ type: "keys", pane_id: "w1:p2", keys: ["Enter"] }, false);
+    frames({ type: "submit", id: 1, pane_id: "w1:p2", text: "/model opus-secret", payload: "/model opus-secret" }, false);
+    frames({ type: "submit", id: 2, pane_id: "w1:p2", text: "please read my diary", payload: "please read my diary" }, true);
+    frames({ type: "secret", id: 3, pane_id: "w1:p2", prompt: "Password", secret: "hunter2" }, false);
+    frames({ type: "ping", id: 4 }, false);
+    expect(lines(dir).map(({ what, target, outcome }) => ({ what, target, outcome }))).toEqual([
+      { what: "ws input", target: { pane: "w1:p2" }, outcome: "ok" },
+      { what: "ws keys", target: { pane: "w1:p2" }, outcome: "ok" },
+      { what: "ws submit", target: { pane: "w1:p2", command: "/model" }, outcome: "ok" },
+      { what: "ws submit", target: { pane: "w1:p2" }, outcome: "failed" },
+      { what: "ws secret", target: { pane: "w1:p2" }, outcome: "ok" },
+    ]);
+    const raw = readFileSync(join(dir, AUDIT_FILE), "utf8");
+    for (const secret of ["opus-secret", "diary", "hunter2", "Password"]) expect(raw).not.toContain(secret);
+  });
+
+  it("records the agent link's writes by op and thread, never the prompt", async () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir);
+    const answers: Record<string, unknown> = { thread_send: { kind: "ok" }, thread_list: { kind: "ok", threads: [] }, thread_create: { kind: "error", error: { code: "device_unavailable", message: "no" } } };
+    const link = { call: async (op: string) => answers[op] } as unknown as Link;
+    const audited = auditedLink(link, log, phoneActor);
+    await audited.call("thread_send", { thread: "t-1", prompt: "my secret plan" });
+    await audited.call("thread_list", {});
+    await audited.call("thread_create", { harness: "codex", prompt: "another secret" });
+    expect(lines(dir).map(({ what, target, outcome }) => ({ what, target, outcome }))).toEqual([
+      { what: "fap thread_send", target: { thread: "t-1" }, outcome: "ok" },
+      { what: "fap thread_create", target: { command: "codex" }, outcome: "failed" },
+    ]);
+    expect(readFileSync(join(dir, AUDIT_FILE), "utf8")).not.toContain("secret");
+  });
+
+  it("keeps its size bounded by rotating, and tails across the rotation", () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir, { fileBytes: 600, files: 3 });
+    const frames = log.frames(phoneActor);
+    for (let index = 0; index < 40; index++) frames({ type: "take-over", pane_id: `w1:p${index}` }, false);
+    const kept = readdirSync(dir).filter((name) => name.startsWith(AUDIT_FILE)).sort();
+    expect(kept).toEqual([AUDIT_FILE, `${AUDIT_FILE}.1`, `${AUDIT_FILE}.2`]);
+    for (const name of kept) expect(statSync(join(dir, name)).size).toBeLessThanOrEqual(600);
+    expect(auditTail(dir, 3).map((line) => (JSON.parse(line) as { target: { pane: string } }).target.pane)).toEqual(["w1:p37", "w1:p38", "w1:p39"]);
+    expect(auditStatus(dir)).toMatchObject({ path: join(dir, AUDIT_FILE), files: 3, last_error: null });
+    log.close();
+  });
+
+  it("tells the last write error, and keeps writing once it can", () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    const dir = stateDir();
+    const log = new AuditLog(dir, { now: () => Date.parse("2026-12-17T12:00:00Z") });
+    writeFileSync(join(dir, AUDIT_FILE), "", { mode: 0o600 });
+    chmodSync(join(dir, AUDIT_FILE), 0o400);
+    log.frames(phoneActor)({ type: "take-over", pane_id: "w1:p1" }, false);
+    expect(auditStatus(dir).last_error).toEqual({ code: "EACCES", at: "2026-12-17T12:00:00.000Z" });
+    chmodSync(join(dir, AUDIT_FILE), 0o600);
+    log.frames(phoneActor)({ type: "take-over", pane_id: "w1:p2" }, false);
+    expect(lines(dir)).toHaveLength(1);
+    log.close();
+  });
+});

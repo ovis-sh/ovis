@@ -1,6 +1,6 @@
 import { subscribeMachineEvents, type MachineEventDocument } from "../services/machines/machine-events.ts";
 import { UNASKED_ROSTER_WIRE, wireMachineEvent, type RosterWire } from "../../../packages/protocol/compact-agents.ts";
-import type { ClientRole, ServerMessage } from "../../../packages/protocol/protocol.ts";
+import type { ClientMessage, ClientRole, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../packages/protocol/terminal-flow.ts";
 import type { SocketGrant } from "../services/access/permission-manager.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
@@ -34,6 +34,8 @@ export interface SocketData extends Partial<SocketGrant> {
   /** A managed machine's own bearer can correlate submissions; it grants no bridge-only API access. */
   managedReceipts?: boolean;
   commandBrowser?: string;
+  /** the remote action log's record of each frame this connection's handlers took (`failed`: one threw); none for the owner's own */
+  audit?: ((message: ClientMessage, failed: boolean) => void) | undefined;
   surface?: TelemetrySurface | undefined;
   ingress?: TelemetryIngress | undefined;
   connectionId: string;
@@ -77,7 +79,7 @@ function stateOf(client: Client): ConnectionState {
 }
 
 /** The data for a connection's upgrade: it starts to interact unless its access is read-only. */
-export function connectionData(fields: { machineEvents?: MachineEventDocument; relay?: SocketOwner; deviceId: string | undefined; provedKey?: string; readOnly: boolean; open?: boolean; bridge?: boolean; managedReceipts?: boolean; commandBrowser?: string; surface?: TelemetrySurface; ingress?: TelemetryIngress; recheckMs?: number; untilLock?: (close: () => void) => () => void }): SocketData {
+export function connectionData(fields: { machineEvents?: MachineEventDocument; relay?: SocketOwner; deviceId: string | undefined; provedKey?: string; readOnly: boolean; open?: boolean; bridge?: boolean; managedReceipts?: boolean; commandBrowser?: string; audit?: ((message: ClientMessage, failed: boolean) => void) | undefined; surface?: TelemetrySurface; ingress?: TelemetryIngress; recheckMs?: number; untilLock?: (close: () => void) => () => void }): SocketData {
   const data: SocketData = { connectionId: crypto.randomUUID(), attached: new Map<string, { keepSize: boolean }>(), conversationInterests: new Set<string>(), conversationWatches: new Set<string>(), promptWatches: new Set<string>(), output: new Map(), ...fields };
   states.set(data, { closing: false, revoked: false, mode: fields.readOnly ? "observe" : "interact", roles: 0, watches: new Map<string, PaneView>(), waiting: new Map() });
   return data;

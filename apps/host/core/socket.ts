@@ -225,6 +225,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
           const frame = typeof message.type === "string" && Object.hasOwn(handlers, message.type)
             ? handlers[message.type as keyof FrameHandlers] as (client: Client, message: ClientMessage) => void | Promise<void> : undefined;
           await frame?.(client, message);
+          client.data.audit?.(message, false);
           if (message.type === "conversation-watch" && !message.detached) {
             const attached = client.data.attached.get(message.pane_id);
             if (attached) attached.visibleCards = message.enabled && message.visible_cards === true;
@@ -232,6 +233,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
           if (message.type === "detach" || (message.type === "role" && message.mode === "observe")
             || ((message.type === "conversation-watch" || message.type === "prompt-watch") && !message.enabled)) chatLeft?.();
         } catch (error) {
+          client.data.audit?.(message, true);
           const code = error instanceof HerdrError ? error.code : "command_failed";
           // an attach that could not start names its pane: the panes of a PC share this connection, and one
           // without a pane would end every terminal on it

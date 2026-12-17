@@ -3247,3 +3247,17 @@ esac
     }
   }, 60_000);
 });
+
+describe("ovis audit", () => {
+  it("tells where the remote action log is, and prints its last lines across a rotation", async () => {
+    const state = join(scratch, "app-state");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "remote-actions.jsonl.1"), '{"what":"one"}\n', { mode: 0o600 });
+    writeFileSync(join(state, "remote-actions.jsonl"), '{"what":"two"}\n{"what":"three"}\n', { mode: 0o600 });
+    const env = { OVIS_STATE_DIR: state, PORT: "1" };
+    expect(await run("audit", env, { args: ["--tail", "3"] })).toEqual({ out: '{"what":"one"}\n{"what":"two"}\n{"what":"three"}\n', err: "", exitCode: 0 });
+    const status = await run("audit", env, { args: ["--json"] });
+    expect(JSON.parse(status.out)).toMatchObject({ path: join(state, "remote-actions.jsonl"), files: 2, last_error: null });
+    expect((await run("audit", env, { args: ["--tail", "0"] })).exitCode).toBe(2);
+  });
+});

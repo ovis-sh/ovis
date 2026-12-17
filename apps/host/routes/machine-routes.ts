@@ -114,6 +114,7 @@ export function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer
       {
         ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
         ...(options.localFiles !== undefined ? { localFiles: options.localFiles } : {}),
+        ...(route.actor === null ? {} : { audit: { log: ctx.services.auditLog, actor: route.actor } }),
       },
     );
   }
@@ -175,6 +176,7 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
     ...permissions.terminalGrant(bridgeAuthorized), bridge: bridgeAuthorized, managedReceipts,
     ...(machineEvents === undefined ? {} : { machineEvents }),
     ...(commandBrowser === undefined ? {} : { commandBrowser }),
+    ...(route.actor === null ? {} : { audit: ctx.services.auditLog.frames(route.actor) }),
     ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}),
     ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }),
   }) });

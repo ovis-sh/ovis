@@ -275,6 +275,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
           {/* strict mode: one row with its switch; what it ends is said when it is turned on */}
           <div className="settings-item" ref={setDevicesMore} />
           {onSignOut && <SignOutRow viaPortal={auth?.via === "portal"} oidc={auth?.portal?.method === "oidc"} onSignOut={onSignOut} label={t("Sign out of this PC")} />}
+          <RemoteActionLogRow />
         </SettingsGroup>
         <SettingsGroup title={t("This device")} section="phone-more">
           <SettingsRow label={t("Keep screen on")} description={<>{t("Keeps this device's screen from turning off while a terminal or chat pane is open and the app is in front.")}{wakeLockProblem !== null && <span className="settings-condition">{wakeLockProblem}</span>}</>}>
@@ -290,6 +291,30 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
 
       {connecting && <ConnectPhoneDialog {...connectProps} onClose={closeConnect} />}
     </>
+  );
+}
+
+/**
+ * The remote action log (docs/remote-audit.md) is always on: this row says so, and where its file is, which the PC tells
+ * its own window alone (GET /api/audit). Another device is told to read it on the PC.
+ */
+function RemoteActionLogRow() {
+  const t = useT();
+  const [path, setPath] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    apiFetch("/api/audit").then(async (response) => {
+      const body = response.ok ? await response.json() as { path?: unknown } : null;
+      if (live) setPath(typeof body?.path === "string" ? body.path : null);
+    }).catch(() => { if (live) setPath(null); });
+    return () => { live = false; };
+  }, []);
+  return (
+    <SettingsRow label={t("Remote action log")} keywords={t("audit security log history")}
+      description={t("What other devices, PCs and MCP or SDK clients do on this PC is written to a file on it that only you can read, and is never sent anywhere. Typed text, messages and file contents are left out, and so is what you do at this PC's own screen.")}
+      condition={path === undefined ? undefined : <span className="settings-condition">{path === null ? t("Run ovis audit on that PC to see it.") : <code className="[overflow-wrap:anywhere]">{path}</code>}</span>}>
+      <span className="text-text-dim">{t("Always on")}</span>
+    </SettingsRow>
   );
 }
 
