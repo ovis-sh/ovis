@@ -2,12 +2,15 @@ import { expect, it } from "bun:test";
 import { join } from "node:path";
 import { HcConnection } from "../../../packages/hc/connection.ts";
 import { FakeHcCore } from "../../../packages/hc/core.fake.ts";
+import { KEY_HEADER } from "../../../packages/protocol/browser-control.ts";
 import { BROWSER_PANELS_PATH } from "../../../packages/protocol/browser-panel.ts";
 import { withEnv, withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 import { createHttpTransport, createNativeClient, type NativeClient } from "../../../packages/sdk/core.ts";
 import { createHostClient, routeMissing } from "../../../packages/sdk/host.ts";
 import { startCoreWire } from "../herdr-core/core-wire.ts";
 import { withTestServer } from "../server-test-helpers.ts";
+import { BrowserControls } from "../services/browser/browser-control.ts";
+import type { ControlledPage } from "../services/browser/headless-page.ts";
 import { sshPc } from "../services/browser/ssh-pc.test-helpers.ts";
 import { handleRequest, type ServerContext } from "./dispatch.ts";
 
@@ -183,3 +186,70 @@ it("has no such routes on a server that manages no PCs", () =>
     expect(routeMissing(await app.browser.list().catch((error: unknown) => error))).toBe(true);
     await expect(sdk.browser.open("t1", PAGE)).rejects.toMatchObject({ kind: "not_found", code: "not_found" });
   }, false));
+
+/** A control's routes, answered by the server's dispatcher over the server's own panels, with pages that only record. */
+it("drives a panel's page for the agent of its tab with the key alone, gives it to the person on their input, and ends it with the panel", () =>
+  served(async ({ origin, token, context, sdk }) => {
+    const sent: string[] = [];
+    const page = (): ControlledPage => ({
+      targetId: "target-1", url: () => PAGE, title: () => "App",
+      navigate: async () => undefined, evaluate: async () => ({ url: PAGE, title: "App", text: "", cut: false, elements: [] }),
+      click: async (x, y) => { sent.push(`click ${x},${y}`); }, type: async (text) => { sent.push(`type ${text}`); },
+      press: async (key) => { sent.push(`press ${key}`); }, scroll: async (dx, dy) => { sent.push(`scroll ${dx},${dy}`); },
+      screenshot: async () => "", close: () => { sent.push("closed"); },
+    });
+    const { browserPanels, core } = context.services;
+    const controls = new BrowserControls({ panels: browserPanels!, machines: () => core.machines!.list(), localSnapshot: core.passiveSnapshot, openPage: async () => page() });
+    const asked: ServerContext = { ...context, services: { ...context.services, browserControls: controls } };
+    const { devices } = context.services;
+    const watcher = devices.pair(devices.startPairing().code, "Viewer", "watch");
+    if (watcher === null) throw new Error("the watching device did not pair");
+    const call = async (path: string, init: { method?: string; body?: unknown; key?: string; as?: string } = {}): Promise<{ status: number; body: Record<string, unknown> }> => {
+      const headers = new Headers({ host: new URL(origin).host, origin, authorization: init.as ?? `Bearer ${token}`, "x-herdr-machine": "1" });
+      if (init.key !== undefined) headers.set(KEY_HEADER, init.key);
+      if (init.body !== undefined) headers.set("content-type", "application/json");
+      const request = new Request(`${origin}${path}`, { method: init.method ?? "GET", headers, ...(init.body === undefined ? {} : { body: typeof init.body === "string" ? init.body : JSON.stringify(init.body) }) });
+      const response = await handleRequest(request, asked);
+      if (response === undefined) throw new Error("the dispatcher answered nothing");
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    };
+    const code = (answer: { status: number; body: Record<string, unknown> }): string => `${answer.status} ${(answer.body["error"] as { code?: string } | undefined)?.code ?? "ok"}`;
+    const panel = await sdk.browser.open("t1", PAGE);
+    const at = `${BROWSER_PANELS_PATH}/${panel.id}/control`;
+
+    expect(code(await call(at, { method: "POST", body: { pane_id: "t1" }, as: `Device ${watcher.token}` }))).toBe("403 read_only");
+    const started = await call(at, { method: "POST", body: { pane_id: "t1" } });
+    expect(started.body["control"]).toMatchObject({ panel_id: panel.id, runs_in: "pc", profile: "agent", holder: "agent", agent: { pane_id: "t1", tab_id: "original" } });
+    const key = started.body["key"] as string;
+    const click = { action: { kind: "click", x: 10, y: 20 } };
+    expect(await Promise.all([
+      call(`${at}/act`, { method: "POST", body: click }),
+      call(`${at}/act`, { method: "POST", body: click, key: "not-the-key" }),
+      call(at, { method: "POST", body: { pane_id: "t1", extra: 1 } }),
+      call(`${at}/act`, { method: "POST", body: { action: { kind: "evaluate", script: "1" } }, key }),
+      call(`${at}/act`, { method: "POST", body: { action: { kind: "click", x: 5_000, y: 1 } }, key }),
+      call(`${at}/input`, { method: "POST", body: { input: { kind: "text", text: "" } } }),
+      call(`${at}?after=soon`),
+      call(at, { method: "PUT" }),
+      call(`${at}/act`, { key }),
+      call(`${at}/elsewhere`, { method: "POST" }),
+    ]).then((answers) => answers.map(code))).toEqual([
+      "403 browser_control_not_yours", "403 browser_control_not_yours", "400 invalid_body", "400 invalid_body", "400 invalid_body", "400 invalid_body",
+      "400 invalid_query", "405 method_not_allowed", "405 method_not_allowed", "404 not_found",
+    ]);
+    expect(sent).toEqual([]);
+
+    expect(code(await call(`${at}/act`, { method: "POST", body: click, key }))).toBe("200 ok");
+    expect(code(await call(`${at}/input`, { method: "POST", body: { input: { kind: "click", x: 1, y: 2 } }, as: `Device ${watcher.token}` }))).toBe("403 read_only");
+    expect((await call(`${at}/input`, { method: "POST", body: { input: { kind: "click", x: 1, y: 2 } } })).body["control"]).toMatchObject({ holder: "person" });
+    expect(code(await call(`${at}/act`, { method: "POST", body: click, key }))).toBe("409 browser_control_paused");
+    expect((await call(`${at}/hand-back`, { method: "POST" })).body["control"]).toMatchObject({ holder: "agent" });
+    expect(code(await call(`${at}/act`, { method: "POST", body: { action: { kind: "type", text: "hi", submit: true } }, key }))).toBe("200 ok");
+    expect(sent).toEqual(["click 10,20", "click 1,2", "type hi", "press Enter"]);
+    expect((await call(at)).body).toMatchObject({ control: { holder: "agent", last_action: { by: "agent", kind: "type", chars: 2 } } });
+
+    expect(code(await call(`${BROWSER_PANELS_PATH}/${panel.id}`, { method: "DELETE" }))).toBe("200 ok");
+    expect(sent.at(-1)).toBe("closed");
+    expect(code(await call(`${at}/act`, { method: "POST", body: click, key }))).toBe("404 browser_control_ended");
+    expect(code(await call(at))).toBe("404 browser_panel_closed");
+  }));

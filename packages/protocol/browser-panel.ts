@@ -80,6 +80,12 @@ export const BROWSER_REFUSALS = {
   browser_relay_unsupported: { status: 501, message: "A page on a PC's localhost cannot be shown through the relay. Open Ovis at the PC's own address." },
   browser_viewer_elsewhere: { status: 501, message: "A page on an SSH PC is forwarded to this PC's own localhost. Open Ovis on this PC to see it." },
   browser_forward_failed: { status: 502, message: "Ovis could not open an SSH port forward to this page." },
+  browser_control_unavailable: { status: 501, message: "An agent can drive a page of this PC only, in a Chrome, Chromium, Edge or Brave installed on it." },
+  browser_control_not_yours: { status: 403, message: "Only an agent in a tab that holds this panel, with the key its control started with, can drive it." },
+  browser_control_held: { status: 409, message: "Another agent drives this page. It is free once that agent ends its control or its pane closes." },
+  browser_control_paused: { status: 409, message: "The person is using this page. Wait until they hand it back, then read the page again." },
+  browser_control_ended: { status: 404, message: "This control has ended: its pane, its tab's hold on the panel or the panel is gone. Start a new one." },
+  browser_action_failed: { status: 422, message: "The page did not do it." },
 } as const satisfies Record<string, { status: number; message: string }>;
 export type BrowserRefusal = keyof typeof BROWSER_REFUSALS;
 

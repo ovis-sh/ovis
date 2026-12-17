@@ -1,0 +1,232 @@
+// An agent drives a test page through the SDK on a stack of this run's own (a herdr-core and an Ovis host, the web
+// app in headless Chromium): the page runs in the host's own headless Chrome, the app's panel shows it, the person
+// takes it over in the panel in the middle of the agent's scroll, and the control ends with the agent's pane.
+// It also times the terminal's key echo with the panel shown, while the agent is idle and while it drives the page,
+// the two taking turns round by round.
+//
+//   bun scripts/check.ts run --build bun scripts/browser-control-live.ts
+//
+// Prints one JSON report; exits 1 when a check fails.
+import assert from "node:assert/strict";
+import { createOvisClient } from "../packages/sdk/index.ts";
+import { withBrowser } from "./browser-page.ts";
+import { chromePath } from "./chrome-path.ts";
+import { repo } from "./bench/machine.ts";
+import { typingEcho, withScene } from "./bench/speed-scene.ts";
+import { summarize } from "./bench/stats.ts";
+
+const RUNS = Number(process.env["B2_RUNS"] ?? 30);
+
+const PAGE = String.raw`<!doctype html><html><head><title>B2 test page</title><style>
+  body { margin: 0; font: 16px sans-serif; } #top { padding: 20px; } #tall { height: 6000px; background: linear-gradient(#eef, #fee); }
+  #person { position: fixed; right: 0; bottom: 0; width: 120px; height: 60px; background: #ddd; }
+</style></head><body>
+  <div id="top"><h1>B2 test page</h1>
+    <button id="go">Go</button> <span id="clicks">clicks: 0</span>
+    <form id="form"><input id="name" aria-label="Name"><button>Send</button></form><p id="sent">sent: none</p><pre id="events"></pre></div>
+  <div id="tall"></div><div id="person">person</div>
+  <script>
+    window.events = [];
+    const shown = document.getElementById("events");
+    const log = (type, extra) => { events.push({ type, trusted: true, ...extra }); shown.textContent = events.map((e) => JSON.stringify(e)).join("\n"); };
+    let clicks = 0;
+    document.getElementById("go").addEventListener("click", (e) => { clicks++; document.getElementById("clicks").textContent = "clicks: " + clicks; log("go", { trusted: e.isTrusted }); });
+    document.getElementById("person").addEventListener("click", (e) => log("person", { trusted: e.isTrusted }));
+    document.getElementById("form").addEventListener("submit", (e) => { e.preventDefault(); document.getElementById("sent").textContent = "sent: " + document.getElementById("name").value; log("submit"); });
+    addEventListener("wheel", () => log("wheel"), { passive: true });
+  </script></body></html>`;
+
+interface Check { name: string; ok: boolean; detail?: string }
+const checks: Check[] = [];
+async function check(name: string, run: () => Promise<string | void>): Promise<void> {
+  try {
+    const detail = await run();
+    checks.push({ name, ok: true, ...(detail ? { detail } : {}) });
+  } catch (error) {
+    checks.push({ name, ok: false, detail: error instanceof Error ? error.message : String(error) });
+  }
+}
+const code = async (run: Promise<unknown>): Promise<string> => run.then(() => "ok", (error: unknown) => (error as { code?: string }).code ?? String(error));
+
+process.env["OVIS_CHROME_PATH"] ||= chromePath();
+// the test boxes are containers, where Chrome's sandbox cannot start (headless-page.ts)
+process.env["OVIS_BROWSER_NO_SANDBOX"] ||= "1";
+const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
+const pageUrl = `http://127.0.0.1:${site.port}/`;
+
+const report = await withBrowser(undefined, (browser) => withScene({ browser, tree: repo, label: "b2-live", renderer: "dom", runs: RUNS }, async (scene) => {
+  if ("reason" in scene) throw new Error(scene.reason);
+  const { stack, page } = scene;
+  const sdk = createOvisClient({ url: stack.origin });
+  const panes = (await stack.snapshot()).panes;
+  const paneA = panes.find((pane) => pane.tab_id === scene.tabA)!.pane_id;
+  const paneB = panes.find((pane) => pane.tab_id === scene.tabB)!.pane_id;
+  const panel = await sdk.browser.open(paneA, pageUrl);
+  const { control, driver } = await sdk.browser.control(panel.id, paneA);
+  // the page's own log of what reached it, read through the control: a read is allowed while the person holds the page
+  const pageEvents = async (): Promise<{ type: string; trusted: boolean }[]> => {
+    const { text } = await driver.read({ selector: "#events" });
+    return text.split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line) as { type: string; trusted: boolean });
+  };
+
+  console.error("[b2] check: the control runs on this PC, in a profile of its own, on one page");
+  await check("the control runs on this PC, in a profile of its own, on one page", async () => {
+    assert.equal(control.runs_in, "pc");
+    assert.equal(control.profile, "agent");
+    assert.ok(control.target_id.length > 0, "a CDP target");
+    assert.equal(control.agent.pane_id, paneA);
+    return `target ${control.target_id}`;
+  });
+  console.error("[b2] check: read, click, type and screenshot reach the page");
+  await check("read, click, type and screenshot reach the page", async () => {
+    const read = await driver.read();
+    assert.equal(read.title, "B2 test page");
+    const selectors = read.elements.map((element) => `${element.selector} ${element.name}`);
+    assert.ok(selectors.some((line) => line.startsWith("#go Go")), selectors.join(" | "));
+    assert.ok(selectors.some((line) => line.startsWith("#name Name")), selectors.join(" | "));
+    await driver.click("#go");
+    await driver.type("hello", { selector: "#name", submit: true });
+    const after = await driver.read({ selector: "#top" });
+    assert.match(after.text, /clicks: 1/);
+    assert.match(after.text, /sent: hello/);
+    const shot = await driver.screenshot();
+    assert.equal(Buffer.from(shot.data, "base64").subarray(1, 4).toString(), "PNG");
+  });
+  console.error("[b2] check: a pane of a tab that does not hold the panel cannot drive it, and a second agent waits for the first");
+  await check("a pane of a tab that does not hold the panel cannot drive it, and a second agent waits for the first", async () => {
+    assert.equal(await code(sdk.browser.control(panel.id, paneB)), "browser_control_not_yours");
+    await sdk.browser.open(paneB, pageUrl);
+    assert.equal(await code(sdk.browser.control(panel.id, paneB)), "browser_control_held");
+  });
+
+  // the panel in the app: shown for the tab in front once the window reads the server's panels again
+  await page.reload();
+  await page.locator(".browser-control-page img").waitFor({ timeout: 30_000 });
+  const statusText = await page.locator(".browser-control-status").innerText();
+  console.error("[b2] check: the app's panel shows the agent's page and what it did");
+  await check("the app's panel shows the agent's page and what it did", async () => {
+    assert.match(statusText, /An agent is using this page/);
+    assert.match(statusText, /Typed 5 characters|Clicked|Read the page|screenshot/i);
+    return statusText.replace(/\s+/g, " ");
+  });
+  const evidence = process.env["UI_EVIDENCE_DIR"];
+  if (evidence) await page.screenshot({ path: `${evidence}/b2-panel-agent.png` });
+
+  console.error("[b2] check: the person takes over in the panel in the middle of the agent's scroll: no agent input reaches the page after it");
+  await check("the person takes over in the panel in the middle of the agent's scroll: no agent input reaches the page after it", async () => {
+    let paused = false;
+    for (let attempt = 0; attempt < 3 && !paused; attempt++) {
+      const before = await sdk.browser.controlState(panel.id);
+      const scrolling = driver.scroll(attempt % 2 === 0 ? 100_000 : -100_000).then(() => "finished", (error: unknown) => (error as { code?: string }).code ?? "failed");
+      // the first frame the scroll draws: the agent is mid-scroll
+      const started = await fetch(`${stack.origin}/api/browser-panels/${panel.id}/control?after=${before.seq}`, { headers: { "x-herdr-machine": "1" } }).then((response) => response.json() as Promise<{ seq: number }>);
+      assert.ok(started.seq > before.seq);
+      const box = await page.locator(".browser-control-page").boundingBox();
+      assert.ok(box !== null);
+      // the page's #person box, at its bottom right
+      await page.mouse.click(box.x + box.width * (1_220 / 1_280), box.y + box.height * (770 / 800));
+      paused = await scrolling === "browser_control_paused";
+    }
+    assert.ok(paused, "the scroll was refused part way");
+    await page.getByText("You have this page. The agent waits.").waitFor();
+    assert.equal(await code(driver.click("#go")), "browser_control_paused");
+    assert.equal(await code(driver.type("more", { selector: "#name" })), "browser_control_paused");
+    assert.equal((await sdk.browser.controlState(panel.id)).control?.holder, "person");
+    const page_events = await pageEvents();
+    assert.ok(page_events.every((event) => event.trusted), "every event the page heard is trusted input");
+    const at = page_events.findIndex((event) => event.type === "person");
+    assert.ok(at >= 0, "the person's click reached the page");
+    const after = page_events.slice(at + 1).filter((event) => event.type === "wheel" || event.type === "go" || event.type === "submit");
+    assert.deepEqual(after, [], "agent input after the person's");
+    return `${page_events.filter((event) => event.type === "wheel").length} agent wheel steps before the take-over, 0 after`;
+  });
+  console.error("[b2] check: handed back from the panel, the agent drives again");
+  await check("handed back from the panel, the agent drives again", async () => {
+    await page.getByRole("button", { name: "Let the agent continue" }).click();
+    await page.getByText("An agent is using this page").waitFor();
+    await driver.click("#go");
+    assert.match((await driver.read({ selector: "#top" })).text, /clicks: 2/);
+  });
+
+  // key echo in the terminal beside the panel: the agent idle, and the agent driving the page, round by round
+  let driving = false;
+  // set while the loop is parked: calling it lets the loop go on
+  let wakeUp: (() => void) | null = null;
+  let acted = Promise.withResolvers<void>();
+  let stopped = false;
+  let actions = 0;
+  let inflight: Promise<unknown> = Promise.resolve();
+  let failed: unknown = null;
+  const loop = (async () => {
+    for (let step = 0; !stopped; step++) {
+      if (!driving) { await new Promise<void>((resolve) => { wakeUp = resolve; }); continue; }
+      inflight = step % 3 === 2 ? driver.click("#go") : driver.scroll(step % 2 === 0 ? 900 : -900);
+      try { await inflight; } catch (error) {
+        // a refused action ends the measurement rather than leaving a round waiting for one that never comes
+        failed = error;
+        return;
+      }
+      actions += 1;
+      acted.resolve();
+    }
+  })();
+  const wake = (): void => { const go = wakeUp; wakeUp = null; go?.(); };
+  // driving: once the agent has done one action; idle: once its last action has ended
+  const mode = async (on: boolean): Promise<void> => {
+    if (on) {
+      acted = Promise.withResolvers<void>();
+      driving = true;
+      wake();
+      await Promise.race([acted.promise, loop.then(() => { throw failed ?? new Error("the driving loop stopped"); })]);
+    } else {
+      driving = false;
+      await inflight;
+    }
+  };
+  const sampler = await typingEcho(scene);
+  const idle: number[] = [];
+  const busy: number[] = [];
+  console.error(`[b2] echo: ${sampler.rounds} rounds, idle and driving in turns`);
+  for (let round = 0; round < sampler.rounds; round++) {
+    if (round % 5 === 0) console.error(`[b2] echo round ${round}, agent actions so far ${actions}`);
+    // idle, driving, driving, idle, ...: neither side always follows the other
+    for (const on of round % 2 === 0 ? [false, true] : [true, false]) {
+      await mode(on);
+      const { typing_echo } = await sampler.sample(round * 2 + (on ? 1 : 0));
+      if (round >= sampler.warmup) (on ? busy : idle).push(typing_echo!);
+    }
+  }
+  await mode(false);
+  if (failed !== null) throw failed;
+  stopped = true;
+  wake();
+  await loop;
+  await sampler.finish();
+
+  console.error("[b2] check: the control ends with the agent's pane, and no browser is left");
+  await check("the control ends with the agent's pane, and no browser is left", async () => {
+    const seen = await sdk.browser.controlState(panel.id);
+    await sdk.terminals.get(paneA).close();
+    let state = seen;
+    // each read waits for the next change (at most 25 s); the pane's close is one, its control's end the next
+    for (let reads = 0; state.control !== null && reads < 6; reads++) {
+      state = await fetch(`${stack.origin}/api/browser-panels/${panel.id}/control?after=${state.seq}`, { headers: { "x-herdr-machine": "1" } })
+        .then((response) => response.ok ? response.json() as Promise<typeof seen> : { seq: state.seq, control: null, frame: null });
+    }
+    assert.equal(await code(driver.click("#go")), "browser_control_ended");
+    // nothing tells this process when another one's child has been reaped: ask the system, for at most 5 s
+    const children = (): string => Bun.spawnSync(["pgrep", "-P", String(stack.hostPid), "-f", "chrom"]).stdout.toString().trim();
+    for (let tries = 0; tries < 50 && children() !== ""; tries++) await Bun.sleep(100);
+    assert.equal(children(), "", "browser processes still under the host");
+  });
+
+  return {
+    checks,
+    typing_echo_ms: { idle: summarize(idle), agent_driving: summarize(busy) },
+    agent_actions_during_driving_rounds: actions,
+    runs: RUNS,
+  };
+}));
+await site.stop(true);
+console.log(JSON.stringify(report, null, 2));
+process.exit(report.checks.every((one) => one.ok) ? 0 : 1);

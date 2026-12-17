@@ -68,6 +68,12 @@ function refusal(t: Translate, failure: PanelFailure, pc: string): string {
     case "unoffered": return t("Update Ovis to open pages of other PCs.");
     case "browser_wrong_pc":
     case "browser_profile_not_shared":
+    case "browser_control_unavailable":
+    case "browser_control_not_yours":
+    case "browser_control_held":
+    case "browser_control_paused":
+    case "browser_control_ended":
+    case "browser_action_failed":
     case "unanswered": return t("The page could not be opened.");
   }
 }
