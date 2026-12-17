@@ -10,7 +10,8 @@
  * control is refused unless the person running Ovis set OVIS_BROWSER_NO_SANDBOX=1.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -40,26 +41,51 @@ export interface PageEvents {
   readonly onExit: () => void;
 }
 
-export type OpenPage = (events: PageEvents) => Promise<ControlledPage>;
+/** Only for a script that checks what the browser sends: a proxy that counts what reaches it, and a net log to read. */
+export interface PageTestSeam {
+  readonly proxy?: string | undefined;
+  readonly netLog?: string | undefined;
+}
+
+export type OpenPage = (events: PageEvents, test?: PageTestSeam) => Promise<ControlledPage>;
 
 const LOAD_WAIT_MS = 30_000;
-/** A port of this PC's loopback nothing listens on: the proxy every request off this PC is sent to, and fails at. */
-const CLOSED_PROXY = "http://127.0.0.1:1";
 /** This PC's own addresses, the ones a panel's page may have (browserPanelUrl): only these go direct. */
-const LOOPBACK_BYPASS = ["localhost", "*.localhost", "127.0.0.0/8", "[::1]", "0.0.0.0"];
+const LOOPBACK_BYPASS = ["localhost", "*.localhost", "127.0.0.0/8", "[::1]", "0.0.0.0", "[::]"];
+/** The names and literals of those that are looked up or used as they are; every other name maps to "not found". */
+const LOOPBACK_NAMES = ["localhost", "*.localhost", "127.*", "[::1]", "0.0.0.0", "[::]"];
 
 /**
  * The page reaches this PC and nothing else, whichever page or window of it asks, by an address, a link, a redirect, a
  * frame, an image or a script. Set on the browser as it starts, so no window it opens is ever out of reach of it:
- * - every request is sent to `proxy`, a closed port (OVIS_BROWSER_PROXY names another one only for a test that counts
- *   what reaches it), except those to this PC's own addresses, listed here rather than left to Chrome's own default;
- * - WebRTC sends no UDP outside the proxy.
+ * - every request is sent to `proxy`, a port that refuses it, except those to this PC's own addresses, listed here
+ *   rather than left to Chrome's own default;
+ * - no name but this PC's own is looked up, so a name a page asks for never leaves as a DNS query either.
+ * WebRTC is held to the proxy by the profile's own preferences (webrtcPreferences): Chrome reads that policy there.
  */
 function offThisPc(proxy: string): string[] {
   return [
     `--proxy-server=${proxy}`, `--proxy-bypass-list=${LOOPBACK_BYPASS.join(";")}`,
-    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    `--host-resolver-rules=MAP * ~NOTFOUND, ${LOOPBACK_NAMES.map((name) => `EXCLUDE ${name}`).join(", ")}`,
   ];
+}
+
+/** WebRTC sends no UDP but through the proxy, which refuses it: no STUN or TURN packet leaves this PC. */
+function webrtcPreferences(profile: string): void {
+  mkdirSync(join(profile, "Default"));
+  writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({
+    webrtc: { ip_handling_policy: "disable_non_proxied_udp", multiple_routes_enabled: false, nonproxied_udp_enabled: false },
+  }));
+}
+
+/**
+ * A port of this PC's loopback that Ovis holds for the control and refuses every connection on: the proxy every request
+ * off this PC is sent to. Held, so no other program can take its place while the browser lives.
+ */
+async function refusingProxy(): Promise<{ url: string; close(): void }> {
+  const server = createServer((socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve()); });
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => { server.close(); } };
 }
 /**
  * The least time between two frames of the page. Chrome sends no frame before the last one is acknowledged, so a page
@@ -179,17 +205,20 @@ function loaded(pipe: Pipe, signal?: AbortSignal): { promise: Promise<void>; sto
   return { promise, stop };
 }
 
-export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
+export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }, test) => {
   const chrome = findChrome();
   if (chrome === null) throw new Error("no Chrome, Chromium, Edge or Brave found (set OVIS_CHROME_PATH)");
+  const held = test?.proxy === undefined ? await refusingProxy() : null;
   const profile = mkdtempSync(join(tmpdir(), "ovis-agent-browser-"));
+  webrtcPreferences(profile);
   const args = [
     "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
     "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--mute-audio",
     // the agent's page stays a page in front, whatever windows it opens: none of its input or drawing is held back
     "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling",
     `--window-size=${CONTROL_VIEWPORT.width},${CONTROL_VIEWPORT.height}`,
-    ...offThisPc(process.env["OVIS_BROWSER_PROXY"] || CLOSED_PROXY),
+    ...offThisPc(test?.proxy ?? held!.url),
+    ...(test?.netLog === undefined ? [] : [`--log-net-log=${test.netLog}`, "--net-log-capture-mode=Default"]),
     ...(process.env["OVIS_BROWSER_NO_SANDBOX"] === "1" ? ["--no-sandbox"] : []),
     "about:blank",
   ];
@@ -200,6 +229,7 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
   const [output, input] = [child.stdio[3], child.stdio[4]];
   if (output === null || output === undefined || input === null || input === undefined) {
     await gone;
+    held?.close();
     rmSync(profile, { recursive: true, force: true });
     throw new Error(`the browser could not be started (${failed?.code ?? "no pipe"})`, { cause: failed });
   }
@@ -213,6 +243,7 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
   let running = false;
   void gone.then(() => {
     pipe.end(new Error("the browser ended"));
+    held?.close();
     rmSync(profile, { recursive: true, force: true });
     if (!closing && running) onExit();
   });

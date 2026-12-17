@@ -8,7 +8,6 @@
 //
 // Prints one JSON report; exits 1 when a check fails.
 import assert from "node:assert/strict";
-import { createServer, type AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import { createOvisClient } from "../packages/sdk/index.ts";
 import { withBrowser } from "./browser-page.ts";
@@ -58,41 +57,6 @@ process.env["OVIS_BROWSER_NO_SANDBOX"] ||= "1";
 // on every address of this machine: its LAN address answers with a page of its own, the one the agent must never load
 const lanAddress = Object.values(networkInterfaces()).flat().find((one) => one !== undefined && one.family === "IPv4" && !one.internal)?.address;
 let lanUrl = "";
-/**
- * Each way a page can send a request elsewhere, by the element the agent clicks (#act): a request to `to` must reach
- * the proxy the browser was given (the recorder below), never the LAN address itself.
- */
-const FORMS: Record<string, (to: string) => string> = {
-  "blank-link": (to) => `<a id="act" href="${to}" target="_blank">x</a>`,
-  "noopener-link": (to) => `<a id="act" href="${to}" target="_blank" rel="noopener noreferrer">x</a>`,
-  "window-open": (to) => `<button id="act" onclick="window.open('${to}')">x</button>`,
-  "named-window": (to) => `<button id="act" onclick="window.open('${to}', 'agentwin', 'width=300')">x</button>`,
-  "opener-assign": (to) => `<button id="act" onclick="const w = window.open(''); w.location.assign('${to}')">x</button>`,
-  "meta-refresh": (to) => `<button id="act" onclick="const w = window.open(''); w.document.write('<meta http-equiv=refresh content=&quot;0;url=${to}&quot;>'); w.document.close()">x</button>`,
-  "image": (to) => `<button id="act" onclick="const i = new Image(); i.src = '${to}'; document.body.append(i)">x</button>`,
-  "form-blank": (to) => `<form method="post" action="${to}" target="_blank"><button id="act">x</button></form>`,
-  "iframe-target": (to) => `<iframe name="f" src="about:blank" width="10" height="10"></iframe><a id="act" href="${to}" target="f">x</a>`,
-};
-/**
- * A proxy that takes a connection, notes which address it was asked for and closes it, as the closed port the agent's
- * browser is given (headless-page.ts) refuses it: each request that would leave the PC shows here, so a form's attempt
- * is a signal of its own and the LAN address seeing none of them is the check.
- */
-const proxied: string[] = [];
-const proxyHeard = new Map<string, () => void>();
-const recorder = createServer((socket) => {
-  socket.once("data", (chunk) => {
-    const target = /^[A-Z]+ (\S+)/.exec(chunk.toString("latin1"))?.[1] ?? "";
-    proxied.push(target);
-    for (const [form, heard] of proxyHeard) if (target.includes(`/f/${form}`)) heard();
-    socket.destroy();
-  });
-  socket.on("error", () => undefined);
-});
-await new Promise<void>((resolve) => recorder.listen(0, "127.0.0.1", resolve));
-process.env["OVIS_BROWSER_PROXY"] = `http://127.0.0.1:${(recorder.address() as AddressInfo).port}`;
-/** a request that reached the LAN address under /f/<form>: the leak the check looks for */
-const lanHeard = new Map<string, () => void>();
 /** every request that reached the LAN address: the agent's browser must send none */
 const lanHits: string[] = [];
 /** `/slow` answers once this is released (a dev server still starting), or after 20 s */
@@ -105,12 +69,9 @@ const site = Bun.serve({
     const url = new URL(request.url);
     if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {
       lanHits.push(`${request.method} ${url.pathname}`);
-      for (const [form, heard] of lanHeard) if (url.pathname === `/f/${form}`) heard();
       return new Response("<title>LAN</title>LAN_ONLY_PAGE", { headers: { "content-type": "text/html" } });
     }
     if (url.pathname === "/away") return Response.redirect(lanUrl, 302);
-    const form = /^\/forms\/([a-z-]+)$/.exec(url.pathname)?.[1];
-    if (form !== undefined && FORMS[form] !== undefined) return html(`<div id="go" style="display:block;width:1200px;height:700px">${FORMS[form]!(`${lanUrl}f/${form}`)}</div>`);
     if (url.pathname === "/slow") {
       slowAsked.resolve();
       await Promise.race([slowRelease.promise, Bun.sleep(20_000)]);
@@ -175,29 +136,6 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     await driver.navigate(pageUrl);
     return `refused ${lan} directly, by redirect and by link`;
   });
-  for (const form of Object.keys(FORMS)) {
-    const name = `a request the page sends elsewhere by ${form} never leaves this PC`;
-    console.error(`[b2] check: ${name}`);
-    await check(name, async () => {
-      // the first of the two signals: the request reached the proxy (refused there), or the LAN address itself
-      const reached = Promise.withResolvers<string>();
-      proxyHeard.set(form, () => reached.resolve("proxy"));
-      lanHeard.set(form, () => reached.resolve("lan"));
-      try {
-        await driver.navigate(`${pageUrl}forms/${form}`);
-        await driver.click("#act");
-        const where = await Promise.race([reached.promise, Bun.sleep(10_000).then(() => "nowhere in 10 s")]);
-        const leaked = lanHits.filter((hit) => hit.endsWith(`/f/${form}`));
-        assert.deepEqual(leaked, [], "requests that reached the LAN address");
-        assert.equal(where, "proxy", "where the request went");
-        return "refused at the proxy; 0 requests at the LAN address";
-      } finally {
-        proxyHeard.delete(form);
-        lanHeard.delete(form);
-      }
-    });
-  }
-  await driver.navigate(pageUrl);
   console.error("[b2] check: a pane of a tab that does not hold the panel cannot drive it, and a second agent waits for the first");
   await check("a pane of a tab that does not hold the panel cannot drive it, and a second agent waits for the first", async () => {
     assert.equal(await code(sdk.browser.control(panel.id, paneB)), "browser_control_not_yours");
@@ -382,6 +320,5 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
   };
 }));
 await site.stop(true);
-recorder.close();
 console.log(JSON.stringify(report, null, 2));
 process.exit(report.checks.every((one) => one.ok) ? 0 : 1);
