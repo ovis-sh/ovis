@@ -20,13 +20,17 @@ export function codexSelectionCurrent(pane: Pick<HerdrPane, "agent_session" | "p
   return current !== null && !!session.value && !codexDisagrees(pane, current.threadId);
 }
 
-/** Undefined is unbound. Null is a bound launch whose selection cannot be proven. */
+/**
+ * Undefined is unbound: a Codex Ovis did not start on its own server, whatever herdr reports of it. Null is a bound launch
+ * whose selection cannot be proven.
+ */
 export function codexMessageSelection(pane: HerdrPane): string | null | undefined {
   const session = pane.agent_session;
   if (session?.source === OVIS_CODEX_SOURCE) return session.selection ?? null;
-  if (session?.agent === "codex" && !session.value) return null;
   const selected = servedSelection(pane.pane_id);
-  if (!selected) return session?.agent === "codex" || servesCommands(pane.pane_id) ? null : undefined;
+  if (!selected && !servesCommands(pane.pane_id)) return undefined;
+  if (session?.agent === "codex" && !session.value) return null;
+  if (!selected) return null;
   return codexDisagrees(pane, selected.threadId) ? null : selected.selection;
 }
 
@@ -52,7 +56,7 @@ async function shownThread(pane: HerdrPane, forUse?: "message"): Promise<string 
   const threadId = servedStatus(pane.pane_id, forUse)?.threadId;
   if (threadId === undefined || codexDisagrees(pane, threadId)) {
     if (forUse === "message" && (!codexSelectionCurrent(pane)
-      || (pane.agent_session?.agent === "codex" && !threadId && !servedSelection(pane.pane_id)))) throw targetChanged();
+      || (pane.agent_session?.agent === "codex" && !threadId && !servedSelection(pane.pane_id) && servesCommands(pane.pane_id)))) throw targetChanged();
     return null;
   }
   const now = await paneGet(pane.pane_id);

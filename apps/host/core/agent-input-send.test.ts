@@ -142,6 +142,17 @@ it("rejects stale targets and never degrades a selected send to a pane-only prom
   expect(calls.filter(call => call.method === "agent.prompt")).toHaveLength(1);
 });
 
+it("sends to a Codex that herdr reports and Ovis never started on its own server", async () => {
+  // Ovis's own server is opt-in (OVIS_CODEX_APP_SERVER): a Codex started from the shell has none, before or after
+  // herdr learns its session from the first message
+  pane = { agent: "codex", argv: ["codex"] };
+  screens.visible = recorded("codex-0.167.0/composer-ultra-empty-100.ansi");
+  await submit();
+  pane.session = { agent: "codex", source: "herdr:codex", kind: "id", value: "thread" };
+  await submit();
+  expect(calls.filter((call) => call.method === "agent.prompt")).toHaveLength(2);
+});
+
 it("keeps the selected Codex thread through admission and never pastes if the data route declines", async () => {
   const session = { agent: "codex", source: "herdr:codex", kind: "id", value: "selected" };
   pane = { agent: "codex", argv: ["codex"], session };
