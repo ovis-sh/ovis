@@ -31,6 +31,8 @@ await mock.module("../agents/pi/pi.ts", () => ({
   piTranscriptPath: async (paneId: string, ...args: any[]) => {
     if (unavailablePiTranscripts.has(paneId)) return null;
     const path = fakePiTranscripts.get(paneId);
+    // the real lookup tells its caller when herdr's own report is part of its evidence: so does this one
+    if (path && (await herdrClient.agentGet(paneId).catch(() => null))?.agent_session) (args[1] as piModule.PiTranscriptOptions | undefined)?.onHerdrSession?.();
     return path ? existsSync(path) ? { path } : { unwritten: { id: basename(path, ".jsonl"), path } }
       : realPiTranscriptPath(paneId, ...args as Parameters<typeof realPiTranscriptPath> extends [string, ...infer Rest] ? Rest : never);
   },

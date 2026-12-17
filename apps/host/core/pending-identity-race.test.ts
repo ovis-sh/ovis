@@ -231,6 +231,7 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
       spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1_000);
       spyOn(client, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: foreground }));
       spyOn(client, "paneRead").mockResolvedValue({ text: "" } as Awaited<ReturnType<typeof client.paneRead>>);
+      spyOn(client, "paneGet").mockImplementation(async () => ({ ...pane }) as HerdrPane);
       spyOn(client, "paneSendText").mockImplementation(async () => {
         writes.push("paste");
         if (change === "reported Pi navigates during paste") navigate();
@@ -242,10 +243,15 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
       });
       const written = statSync(path, { bigint: true });
       const file = { path, agentDir: null, identity: `${written.dev}:${written.ino}` };
-      const resolved = spyOn(pi, "piTranscriptPath").mockResolvedValue(reported
-        ? { ...file, selection: { generation: "original", leaf: "base" } } : file);
+      let answer: Awaited<ReturnType<typeof pi.piTranscriptPath>> = reported
+        ? { ...file, selection: { generation: "original", leaf: "base" } } : file;
+      // the lookup tells its caller when herdr's own report is part of its evidence, as the real one does
+      const resolved = spyOn(pi, "piTranscriptPath").mockImplementation(async (_pane, _dir, options) => {
+        if (pane.agent_session) options?.onHerdrSession?.();
+        return answer;
+      });
       function navigate(): void {
-        resolved.mockResolvedValue({ ...file, selection: { generation: "returned", leaf: "base" } });
+        answer = { ...file, selection: { generation: "returned", leaf: "base" } };
       }
       const capture = piDelivery.capturePiDeliveryAnchorRetrying;
       let waits = 0;
@@ -274,7 +280,7 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
         const other = join(root, "second.jsonl");
         writeFileSync(other, JSON.stringify({ type: "session", version: 3, id: "second" }) + "\n");
         const next = statSync(other, { bigint: true });
-        resolved.mockResolvedValue({ path: other, agentDir: null, identity: `${next.dev}:${next.ino}` });
+        answer = { path: other, agentDir: null, identity: `${next.dev}:${next.ino}` };
       }
 
       const retry = change === "Pi retry session still unknown" || change === "Pi retry session changes during paste";
@@ -315,7 +321,7 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
         switchSession();
       }
       if (change === "reported Pi navigates before paste") navigate();
-      if (change === "reported Pi loses its live branch") resolved.mockResolvedValue(file);
+      if (change === "reported Pi loses its live branch") answer = file;
       if (change === "reported Pi loses only its native report") delete pane.agent_session;
       if (change === "foreground changes during Pi proof") resolved.mockImplementationOnce(async () => {
         foreground = [{ pid: 41002, name: "pi" }];
@@ -342,7 +348,7 @@ it.each(["blocked", "working", "queue held", "foreground changed", "foreground d
           expect(writes).toEqual(["paste", "Enter"]);
         }
         if (retry) {
-          if (change === "Pi retry session still unknown") resolved.mockResolvedValue(null);
+          if (change === "Pi retry session still unknown") answer = null;
           await delivery.pendingFrames["pending-action"](owner, { type: "pending-action", id: 2, pane_id: "p", pending_id: observed!.id, action: "steer" });
           const switched = change === "Pi retry session changes during paste";
           expect(writes).toEqual(switched ? ["paste"] : []);

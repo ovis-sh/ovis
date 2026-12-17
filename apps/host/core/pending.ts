@@ -36,14 +36,14 @@ import { heldCandidate } from "../panes/command-sends.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { claudeAskPending } from "../dialogs/claude.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
-import { PendingInputs, samePendingIdentity, sameProcessBirth, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
+import { PendingInputs, samePendingIdentity, sameProcessBirth, type FirstMessageAsk, type HeldPiPin, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
 import { processStartedAtAsync } from "../platform/process-start.ts";
 import { agentProcessInFront } from "../panes/agent-process.ts";
 import { agentProcesses } from "../panes/transcript-paths.ts";
 import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
-import { capturePiDeliveryAnchorRetrying, matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
-import { capturePiSelectedAnchor, checkPiTarget, piTarget, submittedPi } from "./pi-target.ts";
-import { isPiProcess, piTranscriptPath, piUnwrittenHeaderId, processArgv } from "../agents/pi/pi.ts";
+import { matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
+import { checkPiTarget, piReceiptAnchor, piReportKept, piTarget, submittedPi } from "./pi-target.ts";
+import { isPiProcess, piTranscriptPath, processArgv } from "../agents/pi/pi.ts";
 import { PendingRequestBook } from "../panes/pending-requests.ts";
 import { captureCodexDelivery, CodexDeliveries, type CodexDeliveryAnchor } from "../agents/codex/codex-delivery.ts";
 import { rememberCodexConsumed } from "../agents/codex/codex-consumed.ts";
@@ -297,7 +297,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
    * proof a page counts on its own clock, and one set back must not stretch it.
    */
   const completed: Array<{ paneId: string; key: string; id: string; outcome: "sent" | "discarded" | "consumed" | "held" | "uncertain" | "sending"; at: number; /** a resend's text, when one sent it */ hash?: string;
-    agySelection?: string | undefined;
+    agySelection?: string | undefined; pi?: HeldPiPin | undefined;
     /** a `sending` claim whose pane ended while its send was on its way: its held receipt is not put back */ gone?: true }> = [];
   const elapsed = (): number => performance.now();
   /**
@@ -369,19 +369,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       send(owner, { type: "pending-messages", pane_id: paneId, messages: piMessages(paneId, owner), ...(ownRemoved?.length ? { removed: ownRemoved } : {}) });
     }
   };
-  const preparePiReceipt = async (paneId: string, identity: PendingIdentity): Promise<PiDeliveryAnchor | null | undefined> => {
-    if (identity.agent !== "pi") return undefined;
-    const found = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true }).catch(() => null);
-    if (found === null) return null;
-    const path = "unwritten" in found ? found.unwritten.path : found.path;
-    if (!identity.piSession || path !== identity.piSession.path
-      || ("path" in found && found.selection?.generation !== identity.piSession.selection)) return null;
-    if (!("unwritten" in found)) return capturePiSelectedAnchor(paneId, found);
-    // Pi 1.3 names a prospective file `<UTC timestamp>_<session UUID>.jsonl`; its header
-    // carries only that UUID. Anything outside the exact contract is confirmation-unavailable.
-    const expected = piUnwrittenHeaderId(path);
-    return expected === null ? null : capturePiDeliveryAnchorRetrying(path, true, expected);
-  };
+  const preparePiReceipt = async (paneId: string, identity: PendingIdentity): Promise<PiDeliveryAnchor | null | undefined> =>
+    identity.agent === "pi" ? piReceiptAnchor(paneId, identity) : undefined;
   async function pinPiSession(submitted: ReturnType<typeof submittedPi> | undefined, identity: PendingIdentity, confirmed: boolean, processes?: ProcessInfo): Promise<typeof PI_SESSION_UNKNOWN | undefined> {
     if (!submitted) return identity.agent === "pi" ? PI_SESSION_UNKNOWN : undefined;
     if (identity.agent !== "pi") {
@@ -833,6 +822,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     await sameStart(pinned);
     // /tree can leave and return to the same leaf during either read without changing the PID.
     if (pi) checkPiTarget(pi, await piTarget(paneId));
+    if (pinned) await piReportKept(paneId, pinned);
     return screen;
   }
   async function pendingContext(owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted = false, agentOnly = false, acceptWaitingCard = false, submittedOmoDisplayed?: string | null): Promise<PendingContextRead> {
@@ -920,6 +910,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       omoSessionOf: (id) => omo.sessionOf(id),
       verifyLiveOmoOwner,
       stillInFront,
+      piReportKept,
     }, targetOptions);
 
   const dispatchPendingText = createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo: verifyLiveOmoOwner, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped });
@@ -1447,7 +1438,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       if (ended !== undefined && Date.parse(message.created_at) <= ended) continue;
       if (existing >= 0) completed.splice(existing, 1);
       const at = elapsed();
-      completed.push({ paneId, key: kept, id: message.id, outcome: "held", at, agySelection: pending.resendAgySelection(message.id) });
+      completed.push({ paneId, key: kept, id: message.id, outcome: "held", at, agySelection: pending.resendAgySelection(message.id), pi: pending.resendPi(message.id) });
       pushResumed(owner, paneId, kept, heldPart([{ id: message.id, at }]));
     }
     for (const item of removed ?? []) {

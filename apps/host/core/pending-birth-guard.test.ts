@@ -27,7 +27,12 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
   herdrStatus?: string }) {
   const id = crypto.randomUUID();
   const path = `/fixture/2026-10-24T01-34-00-000Z_${id}.jsonl`;
-  spyOn(pi, "piTranscriptPath").mockResolvedValue(mode === "pi" ? { unwritten: { id, path } } : null);
+  // herdr reports the Pi session the lookup names (onHerdrSession), as the pane below shows it
+  spyOn(pi, "piTranscriptPath").mockImplementation(async (_pane, _dir, options) => {
+    if (mode !== "pi") return null;
+    options?.onHerdrSession?.();
+    return { unwritten: { id, path } };
+  });
   if (mode === "claude") { spyOn(claude, "claudeForegroundSession").mockResolvedValue("session-a"); spyOn(composer, "freeClaudeBox").mockResolvedValue(undefined as never); }
   if (mode === "skill" && !boxCheck) spyOn(composer, "freeAgentInput").mockResolvedValue(undefined);
   if (mode === "skill") { spyOn(prompt, "prepareCommandSend").mockReturnValue({} as never); spyOn(prompt, "bindCommandProcess").mockImplementation(() => {}); spyOn(opencode, "startOpenCodeWatch").mockReturnValue(null); }
@@ -71,6 +76,7 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
     pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent, agent_status: "working", cwd: "/tmp", focused: false, revision: 0,
     ...(mode === "pi" ? { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path } } : {}),
   } as HerdrPane;
+  spyOn(client, "paneGet").mockImplementation(async () => ({ ...pane }));
   const frames: ServerMessage[] = [];
   told = frames;
   const owner = { data: connectionData({ deviceId: undefined, readOnly: false }), getBufferedAmount: () => 0, send: (value: string) => { frames.push(JSON.parse(value) as ServerMessage); return 1; } } as unknown as Client;

@@ -76,14 +76,19 @@ async function fixture(legacy = false) {
   spyOn(client, "sessionSnapshot").mockImplementation(snapshot);
   spyOn(birth, "processStartedAtAsync").mockResolvedValue(1000);
   spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: processes });
+  spyOn(client, "paneGet").mockImplementation(async () => ({ ...pane }));
   const resolve = pi.piTranscriptPath;
+  let lookups = 0;
   const f = { a, b, path, bus, select, pane, snapshot, leaf: () => branch.at(-1)?.id, missing: () => { missing = true; },
-    add: (entry: { id: string }) => branch.push(entry), after: async () => {}, checked: false };
+    add: (entry: { id: string }) => branch.push(entry), after: async () => {}, checked: false,
+    // herdr's agent.get for the numbered lookup omits its session report while every other read keeps it
+    reportless: (_lookup: number) => false, lookups: () => lookups };
   const lookupStarted = Promise.withResolvers<void>();
   const lookup = spyOn(pi, "piTranscriptPath").mockImplementation(async (id, dir, opts) => {
     lookupStarted.resolve();
+    const call = ++lookups;
     const found = await resolve(id, dir, {
-      ...opts, agent: pane, processes, environOf: () => [`PI_CODING_AGENT_DIR=${root}`],
+      ...opts, agent: f.reportless(call) ? { ...pane, agent_session: null } : pane, processes, environOf: () => [`PI_CODING_AGENT_DIR=${root}`],
       processesAfter: async () => { await f.after(); return processes; },
     });
     if (opts?.confirmExtensionSession && pane.agent_status === "idle") f.checked = true;
@@ -110,13 +115,21 @@ function writer(writes: string[], clientSnapshot: () => Promise<SessionSnapshot>
     tail = run;
     return run;
   };
+  const clients = new Set([owner]);
   const delivery = createPendingDelivery({
-    options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
+    options: { submitDelayMs: 0 }, clients, attachments: new Map(),
     sight: (() => ({ facts: () => facts, write: () => {} })) as unknown as Parameters<typeof createPendingDelivery>[0]["sight"],
     serialize, lastTyped: new Map(), submitText: submitText ?? (async () => { writes.push("unpinned composer"); }), authorizeSocket: () => {}, clientSnapshot,
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   });
-  return { delivery, owner, frames, serialize, block: (gate: Promise<void>) => { tail = gate; } };
+  // another page of the same browser: it claims the receipts its resume ID names
+  const page = (receiptResumeId: string) => {
+    const next = { ...owner, data: connectionData({ deviceId: undefined, readOnly: false }) } as unknown as Client;
+    next.data.attached.set("p", { keepSize: false, receiptResumeId });
+    clients.add(next);
+    return next;
+  };
+  return { delivery, owner, frames, serialize, clients, page, block: (gate: Promise<void>) => { tail = gate; } };
 }
 
 unix("queues inside Pi with Alt+Enter on a pinned working branch", async () => {
@@ -681,35 +694,87 @@ unix.each(["paste", "Enter", "ABA", "active receipt", "abandoned receipt", "earl
   },
 );
 
-// herdr-core never reports a Pi session (hc), so the extension alone counts there. A report herdr gave at submit is evidence too.
-unix.each(((["queue", "immediate"] as const).flatMap(route => (["stable", "hc", "paste", "Enter"] as const).map(lost => [route, lost] as const))))(
-  "Pi %s holds when herdr drops its session report during attach (%s)", async (route, lost) => {
+// herdr-core never reports a Pi session (hc), so the extension alone counts there. A report herdr gave at submit is evidence too:
+// lost at attach, during the last lookup before a write (late), or seen at submit only in the snapshot, it holds the write; one
+// missing from a receipt lookup after the paste (and back before the next check) withholds Enter.
+const losses = ["stable", "hc", "appears", "paste", "Enter", "paste late", "Enter late", "snapshot only", "receipt", "receipt anchor"] as const;
+unix.each((((["queue", "immediate"] as const).flatMap(route => losses.map(lost => [route, lost] as const)))))(
+  "Pi %s holds when herdr drops its session report (%s)", async (route, lost) => {
     const f = await fixture();
-    if (lost === "hc") f.pane.agent_session = null;
+    const report = f.pane.agent_session ?? null;
+    // no report at submit (hc, or herdr's Pi integration not yet heard from); one that appears later names the same file
+    if (lost === "hc" || lost === "appears") f.pane.agent_session = null;
+    // the submission's own agent.get named no session; the snapshot the message is pinned from does
+    if (lost === "snapshot only") f.reportless = call => call === 1;
     const writes: string[] = [];
     const { delivery, owner, frames, serialize } = writer(writes, f.snapshot);
+    const step = (): "paste" | "Enter" => writes.length ? "Enter" : "paste";
+    let attaches = 0, afters = 0, late = false;
+    f.after = async () => { if (late && ++afters === 3) f.pane.agent_session = null; };
     cleanup.push(piHandoff(f.path, {
-      async attach() { if (lost === (writes.length ? "Enter" : "paste")) f.pane.agent_session = null; },
-      write: enter => writes.push(`${enter ? "Enter" : "paste"}:${f.leaf()}`),
+      async attach() {
+        attaches++;
+        if (lost === "appears") f.pane.agent_session = report;
+        if (lost === step() || (lost === "snapshot only" && step() === "paste")) f.pane.agent_session = null;
+        if (lost === `${step()} late`) late = true;
+      },
+      write: enter => {
+        writes.push(`${enter ? "Enter" : "paste"}:${f.leaf()}`);
+        if (enter || !lost.startsWith("receipt")) return;
+        const after = f.lookups() + (lost === "receipt" ? 1 : 2);
+        f.reportless = call => call === after;
+      },
     }));
     if (route === "immediate") f.pane.agent_status = "idle";
     await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "FOLLOWUP", payload: "FOLLOWUP", delivery: route });
     if (route === "queue") {
+      expect(delivery.pending.list(owner, "p")[0]?.state).toBe("queued");
       f.pane.agent_status = "idle";
       delivery.pending.status("p", "idle");
       delivery.drainPending("p");
     }
     await serialize("p", () => {});
     await serialize("p", () => {});
-    expect(writes).toEqual(lost === "paste" ? [] : lost === "Enter" ? ["paste:A"] : ["paste:A", "Enter:A"]);
-    if (route === "immediate" && lost === "paste") {
+    const atPaste = lost === "paste" || lost === "paste late" || lost === "snapshot only";
+    const atEnter = lost === "Enter" || lost === "Enter late" || lost.startsWith("receipt");
+    expect(writes).toEqual(atPaste ? [] : atEnter ? ["paste:A"] : ["paste:A", "Enter:A"]);
+    // a receipt lookup that missed the report refuses Enter before its attach
+    expect(attaches).toBe(atPaste || lost.startsWith("receipt") ? 1 : 2);
+    if (route === "immediate" && atPaste) {
       expect(frames.find(frame => frame.type === "submit-result")).toMatchObject({ ok: false, code: "pending_target_changed" });
     }
-    if (route === "queue" && (lost === "paste" || lost === "Enter")) {
-      expect(delivery.pending.list(owner, "p")[0]?.state).toBe(lost === "paste" ? "held" : "uncertain");
+    if (route === "queue" && atPaste) {
+      expect(delivery.pending.list(owner, "p")[0]).toMatchObject({ state: "held", error: { code: "pending_target_changed" } });
     }
+    if (route === "queue" && atEnter) expect(delivery.pending.list(owner, "p")[0]?.state).toBe("uncertain");
   },
 );
+
+// A saved copy sent again from a new page of the same browser keeps the pin the held message was taken under.
+unix.each(["same", "report lost", "branch B"] as const)("Pi resends a held copy only to its pinned session (%s)", async change => {
+  const f = await fixture();
+  f.pane.agent_status = "idle";
+  const writes: string[] = [];
+  const { delivery, owner, frames, serialize, clients, page } = writer(writes, f.snapshot);
+  const resume = crypto.randomUUID();
+  owner.data.attached.set("p", { keepSize: false, receiptResumeId: resume });
+  cleanup.push(piHandoff(f.path, { attach: async () => {}, write: enter => writes.push(`${enter ? "Enter" : "paste"}:${f.leaf()}`) }));
+  const frame = { type: "submit", pane_id: "p", text: "FOLLOWUP", payload: "FOLLOWUP" } as const;
+  await delivery.pendingFrames.submit(owner, { ...frame, id: 1, delivery: "hold" });
+  const held = delivery.pending.list(owner, "p")[0];
+  expect(held?.state).toBe("held");
+  clients.delete(owner);
+  delivery.closeConnection(owner);
+  if (change === "report lost") f.pane.agent_session = null;
+  if (change === "branch B") await f.select(f.b);
+  const next = page(resume);
+  delivery.attached(next, "p");
+  await delivery.pendingFrames.submit(next, { ...frame, id: 2, delivery: "immediate", resend_id: held!.id, resend_generation: 0 });
+  await serialize("p", () => {});
+  expect(writes).toEqual(change === "same" ? ["paste:A", "Enter:A"] : []);
+  expect(frames.find(reply => reply.type === "submit-result" && reply.id === 2))
+    .toMatchObject(change === "same" ? { ok: true } : { ok: false, code: "pending_target_changed" });
+});
 
 unix("Chat does not bind a file-tail questionnaire when a legacy Pi bridge names only the file", async () => {
   const f = await fixture(true);

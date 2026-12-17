@@ -23,7 +23,7 @@ export interface PendingIdentity {
   omoSessionHeld?: boolean | undefined;
   /** the session Claude's PID record names: it changes with /clear and /resume in the same process, hook or not */
   claudeSession?: string | null | undefined;
-  /** Pi discovery identified a different writer while the submitted message was waiting. */
+  /** Pi discovery identified a different writer, or a receipt lookup missed herdr's own Pi report, while the message was on its way. */
   piConflict?: boolean;
   /** A send admitted before Pi discovery finished requires this program at every handoff. */
   requireProgram?: true;
@@ -33,6 +33,8 @@ export interface PendingIdentity {
    */
   piSession?: { readonly path: string; readonly fileIdentity: string | null; readonly selection?: string | undefined; readonly herdrNamed?: true };
 }
+
+export type HeldPiPin = { readonly session: string | null; readonly piSession: PendingIdentity["piSession"] };
 
 /** Whether two reads of a process's start name the same process. macOS allows a second: its birth was once read from
  * `ps`'s whole elapsed seconds, now from the kernel exactly. */
@@ -309,6 +311,11 @@ export class PendingInputs<Owner, Lease> {
   unverifiedLaunch(id: string): Fault | undefined { return this.records.get(id)?.identity.unverifiedLaunch; }
   resendTarget(id: string): string | undefined { return this.records.get(id)?.identity.pendingTarget; }
   resendAgySelection(id: string): string | undefined { return this.records.get(id)?.identity.agySelection; }
+  /** The Pi session a held copy was pinned to: herdr's report and the branch target, for a resend of that copy. */
+  resendPi(id: string): HeldPiPin | undefined {
+    const identity = this.records.get(id)?.identity;
+    return identity?.agent === "pi" ? { session: identity.session, piSession: identity.piSession } : undefined;
+  }
 
   holds(paneId: string): boolean { return [...this.records.values()].some((item) => item.paneId === paneId); }
 

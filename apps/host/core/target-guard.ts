@@ -188,6 +188,8 @@ export interface TargetWriterDeps {
   readonly omoSessionOf: (paneId: string) => { sessionId: string } | null | undefined;
   readonly verifyLiveOmoOwner: (paneId: string, pinned: PendingIdentity, pane?: HerdrPane) => Promise<boolean>;
   readonly stillInFront: (paneId: string, current: number | null | undefined, pinned?: PendingIdentity | null, agentOnly?: boolean, pane?: HerdrPane) => Promise<void>;
+  /** herdr's own Pi report, once part of the identity, read again after the Pi branch check (pi-target.ts piReportKept). */
+  readonly piReportKept: (paneId: string, pinned: PendingIdentity) => Promise<void>;
   readonly platform?: NodeJS.Platform | undefined;
   readonly processTable?: (() => Promise<windowsProcesses.ProcessRow[]>) | undefined;
 }
@@ -315,6 +317,7 @@ export function createTargetWriter(
       }
       try {
         checkPiTarget(identity.piSession, await piTarget(paneId));
+        await deps.piReportKept(paneId, identity);
       } catch (error) {
         return fail(error);
       }
