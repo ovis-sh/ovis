@@ -4,13 +4,10 @@ import { HcConnection } from "../../../packages/hc/connection.ts";
 import { FakeHcCore } from "../../../packages/hc/core.fake.ts";
 import { withEnv, withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 import { startCoreWire } from "../herdr-core/core-wire.ts";
-import * as herdr from "../herdr/client.ts";
 import { withTestServer } from "../server-test-helpers.ts";
 import { inputController } from "../terminal/input-ledger.ts";
-import { AgentController } from "./agent-controller.ts";
 import type { Client } from "./connections.ts";
 import { sendDelegatedTask, type ConnectionHooks } from "./delegation-send.ts";
-import { SessionManager } from "./session-manager.ts";
 
 afterEach(() => mock.restore());
 
@@ -120,25 +117,32 @@ describe("a delegated task through the real host", () => {
     })));
 });
 
-describe("a delegated task's interrupt", () => {
-  it("writes nothing when the pane runs another program by its turn in the lane, or the runtime was replaced", async () => {
-    let runtime = "first";
-    const writes: string[] = [];
-    spyOn(herdr, "paneSendKeys").mockImplementation(async (pane, keys, _socket, guard, confirm) => {
-      if ((!confirm || await confirm()) && (!guard || guard())) writes.push(`${pane}/${keys.join("+")}`);
-    });
-    spyOn(inputController, "sendKeys").mockImplementation(async (_writer, pane, keys, options) => {
-      if (!options?.guard || options.guard()) writes.push(`${pane}/${keys.join("+")}`);
-    });
-    const sessions = new SessionManager(() => runtime);
-    const controller = new AgentController({}, sessions);
-    await expect(controller.interrupt("B", { confirm: async () => false, guard: () => true })).rejects.toMatchObject({ code: "cancelled" });
-    const before = sessions.captureLifetime();
-    runtime = "replacement";
-    sessions.lifetime.observe();
-    await expect(controller.interrupt("B", { confirm: async () => true, guard: before })).rejects.toBeDefined();
-    expect(writes).toEqual([]);
-    await controller.interrupt("B", { confirm: async () => true, guard: () => true });
-    expect(writes).toEqual(["B/ctrl+c"]);
-  });
+describe("a delegated task's interrupt through the real host", () => {
+  it("writes no key once the pane runs another terminal than the one the task was pinned to, checked in the pane's lane", () =>
+    withTempDir("delegation-interrupt-", (dir) => withEnv({ HERDR_SOCKET: join(dir, "herdr.sock"), HOME: dir }, async () => {
+      const fake = new FakeHcCore();
+      fake.spawn({ cwd: dir, labels: { "herdr.space": "w", "herdr.tab": "t" } });
+      fake.spawn({ cwd: dir, labels: { "herdr.space": "w", "herdr.tab": "t" } });
+      fake.reportStatus("t2", { app: "codex", state: "working" });
+      const hc = new HcConnection(() => fake.transport());
+      const wire = startCoreWire(hc, join(dir, "herdr.sock"));
+      const keys = spyOn(inputController, "sendKeys");
+      try {
+        await withTestServer({ token: crypto.randomUUID(), machines: false, tailscaleOwner: null, registerBridge: false }, async (server) => {
+          await server.statusReady;
+          const { delegations: book, broadcastAll } = server.context.services.core;
+          const made = book.delegate("t1", "t2", "review", "k1", ["to", "t2", "review"], { from: null, to: "codex", status: "working" },
+            { binding: "pinned", terminal: "a terminal this pane no longer runs", agent: "codex", pid: null });
+          book.receipt({ type: "task-receipt", pane_id: "t2", request_id: made.delegation.id, state: "accepted", accepted_at: 1 });
+          book.receipt({ type: "task-receipt", pane_id: "t2", request_id: made.delegation.id, state: "started", turn_id: "turn-1" });
+          broadcastAll({ type: "pane-status", pane_id: "t2", agent_status: "working" });
+          await expect(book.cancel(made.delegation.id, "t1", false)).rejects.toMatchObject({ code: "not_running" });
+          expect(keys).not.toHaveBeenCalled();
+          expect(book.get(made.delegation.id)?.cancel_requested).toBeUndefined();
+        });
+      } finally {
+        await wire.stop();
+        hc.close();
+      }
+    })));
 });

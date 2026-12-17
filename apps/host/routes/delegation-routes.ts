@@ -151,14 +151,12 @@ async function delegate(route: RouteRequest, given: Record<string, unknown>): Pr
       if (!snapshot.panes.some((pane) => pane.pane_id === from)) {
         return jsonResponse({ error: { code: "pane_not_found", message: "The delegating pane must be open on this PC." } }, 404, NO_STORE);
       }
-      let launchedPid: number | null = null;
-      const created = await agents.open({ workspaceId: openSpec["workspace_id"] as string, ...(typeof openSpec["label"] === "string" ? { label: openSpec["label"] } : {}) },
-        { kind }, undefined, (pid) => { launchedPid = pid; });
+      const created = await agents.open({ workspaceId: openSpec["workspace_id"] as string, ...(typeof openSpec["label"] === "string" ? { label: openSpec["label"] } : {}) }, { kind });
       broadcastAll({ type: "session-changed" });
       if (!created.agent_started) {
         return jsonResponse({ error: { code: created.error?.code ?? "agent_start_failed", message: created.error?.message ?? `${kind} did not start.` }, pane_id: created.pane_id }, 409, NO_STORE);
       }
-      const pinned = await launched(route, created.pane_id, kind, () => launchedPid, wait);
+      const pinned = await launched(route, created.pane_id, kind, wait);
       if (!pinned) {
         return jsonResponse({ error: { code: "delegation_launch_failed", message: DELEGATION_REFUSALS.launch_failed }, pane_id: created.pane_id }, 409, NO_STORE);
       }
@@ -174,10 +172,10 @@ async function delegate(route: RouteRequest, given: Record<string, unknown>): Pr
 
 /**
  * The agent `open` launched, once the host confirms its conversation and it rests at its prompt: the same kind, in the
- * terminal the launch made, with the launched process in front. Anything else in that pane is not what was asked for.
+ * terminal the launch made, with that kind's process in front. Anything else in that pane is not what was asked for.
  * Each frame about the pane asks again; none past `wait` ms.
  */
-async function launched(route: RouteRequest, paneId: string, kind: string, pid: () => number | null, wait: number): Promise<PinnedTarget | null> {
+async function launched(route: RouteRequest, paneId: string, kind: string, wait: number): Promise<PinnedTarget | null> {
   const { delegations, passiveSnapshot } = route.ctx.services.core;
   const until = AbortSignal.any([route.request.signal, AbortSignal.timeout(wait)]);
   let terminal: string | undefined;
@@ -190,8 +188,7 @@ async function launched(route: RouteRequest, paneId: string, kind: string, pid: 
     if (pane.terminal_id !== terminal) return null;
     if (agentOf(snapshot, paneId) === kind && (pane.agent_status === "idle" || pane.agent_status === "done")) {
       const pinned = await pinTarget(snapshot, paneId);
-      const launchedPid = pid();
-      if (pinned && pinned.agent === kind && (launchedPid === null || pinned.pin.pid === launchedPid)) return pinned;
+      if (pinned && pinned.agent === kind && pinned.pin.terminal === terminal && pinned.pin.pid !== null) return pinned;
     }
     await changed;
   }

@@ -59,8 +59,6 @@ export interface PaneInput {
   personTyped?: (paneId: string) => void;
   /** what must still hold at admission and right before the write (a delegated task's cancel: its turn still runs) */
   guard?: () => boolean;
-  /** read in the pane's lane once it is this write's turn, before the write: false refuses it (the pane runs another program) */
-  confirm?: () => Promise<boolean>;
 }
 
 interface FirstMessage {
@@ -137,7 +135,7 @@ export class AgentController {
   }
 
   /** Track the requesting page before making the pane. The launch may take a minute and the page can leave meanwhile. */
-  async open(target: NewPane, agent?: AgentLaunch, first?: FirstMessage, launchedPid?: (pid: number) => void): Promise<WorkspaceCreated> {
+  async open(target: NewPane, agent?: AgentLaunch, first?: FirstMessage): Promise<WorkspaceCreated> {
     const asked = agent && first ? first.ask(first.requester) : null;
     try {
       const current = this.sessions.captureLifetime();
@@ -148,7 +146,7 @@ export class AgentController {
       const paneId = created.pane_id;
       asked?.at(paneId);
       let pid: number | null = null;
-      const launched = await this.launch(paneId, agent, value => { pid = value; launchedPid?.(value); }, undefined, current, target.env);
+      const launched = await this.launch(paneId, agent, value => { pid = value; }, undefined, current, target.env);
       checkRuntime();
       if (!first || !asked) return { ...created, ...launched };
       if (!launched.agent_started) return { ...created, ...launched, first_message: null };
@@ -244,8 +242,6 @@ export class AgentController {
       let text = "text" in action ? action.text : "";
       // The lease holder may open a dialog or change the foreground job while we wait for admission.
       return admitted<void, "rewind_dialog_open">(paneId, writer, async () => {
-        if (!current()) throw new HerdrError("connect_failed", "herdr changed before the input was admitted");
-        if (input.confirm && !await input.confirm()) throw new HerdrError("cancelled", "The pane no longer runs what this input was for");
         if (!current()) throw new HerdrError("connect_failed", "herdr changed before the input was admitted");
         if ("keys" in action) return undefined;
         const { agent } = await paneContext(paneId).catch(() => ({ agent: null }));

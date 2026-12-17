@@ -118,11 +118,18 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     // not counted as a person's typing: the book's own interrupt supersedes nothing. A check that no longer holds in the
     // lane or at the write refused it there: nothing was written
     interrupt: async (paneId, { confirm, still }) => {
+      let occupied = true;
+      // in the pane's own lane, when it is this key's turn: the pane must still run the agent the task was pinned to
+      const confirmed = <T>(pane: string, task: () => Promise<T>) => serialize(pane, async () => {
+        occupied = await confirm().catch(() => false);
+        if (!occupied) throw new HerdrError("cancelled", "The pane no longer runs the agent the task was given to");
+        return task();
+      });
       try {
-        await agents.interrupt(paneId, { serialize, settleAfterTyping, guard: still, confirm });
+        await agents.interrupt(paneId, { serialize: confirmed, settleAfterTyping, guard: still });
         return true;
       } catch (error) {
-        if (!still() || (error instanceof HerdrError && error.code === "cancelled")) return false;
+        if (!occupied || !still()) return false;
         throw error;
       }
     },

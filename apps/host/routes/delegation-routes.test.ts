@@ -17,6 +17,9 @@ type Pane = { pane_id: string; workspace_id: string; tab_id: string; terminal_id
 function host() {
   const state = { thread: "first", launches: 0, launchAs: "codex", launchStatus: "idle" };
   const sends: { id: string; paneId: string; binding: string; end: (result: SendResult) => void }[] = [];
+  let arrived = Promise.withResolvers<void>();
+  /** settles once the book handed its port a send */
+  const sendArrived = () => arrived.promise;
   const codexPane = (pane_id: string, terminal = `term-${pane_id}`): Pane => ({ pane_id, workspace_id: "w", tab_id: "t", terminal_id: terminal, agent: "codex", agent_status: "idle",
     agent_session: { agent: "codex", kind: "id", value: state.thread, selection: state.thread, source: "ovis:codex" } });
   const panes = new Map<string, Pane>([
@@ -34,17 +37,18 @@ function host() {
     send: (order) => {
       const done = Promise.withResolvers<SendResult>();
       sends.push({ id: order.id, paneId: order.paneId, binding: order.binding, end: done.resolve });
+      arrived.resolve();
+      arrived = Promise.withResolvers<void>();
       return { abort: () => done.resolve({ refused: { code: "read_only", message: "aborted" } }), done: done.promise };
     },
     interrupt: async () => false, occupant: async () => true, lifetime: () => () => true,
     publish: () => {}, now: () => Date.now(), newId: () => crypto.randomUUID(), schedule: () => () => {},
   });
   const agents = {
-    open: async (_target: unknown, agent: { kind: string }, _first: unknown, launched?: (pid: number) => void) => {
+    open: async (_target: unknown, agent: { kind: string }) => {
       state.launches++;
       const id = `N${state.launches}`;
       panes.set(id, { ...codexPane(id), agent: null, agent_status: "unknown", agent_session: null });
-      launched?.(41001);
       // the launched agent comes up a moment later, as the one asked for or as `launchAs` (another program took the pane)
       queueMicrotask(() => {
         panes.set(id, state.launchAs === "codex" ? { ...codexPane(id), agent_status: state.launchStatus }
@@ -66,17 +70,16 @@ function host() {
     return { status: response.status, code: (json["error"] as { code?: string } | undefined)?.code, json };
   };
   const binding = (paneId: string) => sessionBinding(snapshot().panes.find((pane) => pane.pane_id === paneId) as never, "runtime")!;
-  return { state, sends, book, ask, binding, panes };
+  return { state, sends, book, ask, binding, panes, sendArrived };
 }
-
-const settle = () => new Promise((done) => setTimeout(done, 0));
 
 describe("delegation routes", () => {
   it("pins the target on the host, sends once, and answers a retry under the key with that task even after the conversation changed", async () => {
-    const { ask, sends, state, binding } = host();
+    const { ask, sends, state, binding, sendArrived } = host();
     const pinned = binding("B");
+    const sending = sendArrived();
     const first = ask(DELEGATE_PATH, { from: "A", to: "B", message: "review", key: "k1" });
-    await settle();
+    await sending;
     expect(sends.map((send) => [send.paneId, send.binding])).toEqual([["B", pinned]]);
     // the first answer is lost; the conversation switches; the delegator asks again under the same key
     state.thread = "second";
@@ -103,9 +106,10 @@ describe("delegation routes", () => {
   });
 
   it("opens an agent, waits for that launch's own conversation, and gives a retry of the key that task without launching again", async () => {
-    const { ask, sends, state } = host();
+    const { ask, sends, state, sendArrived } = host();
+    const sending = sendArrived();
     const opened = ask(DELEGATE_PATH, { from: "A", open: { agent: "codex", workspace_id: "w" }, message: "review", key: "k1", wait_ms: 2_000 });
-    while (sends.length === 0) await settle();
+    await sending;
     expect(sends[0]!.paneId).toBe("N1");
     // asked again while the first is on its way: it is answered with that task once its send ended, launching nothing
     const during = ask(DELEGATE_PATH, { from: "A", open: { agent: "codex", workspace_id: "w" }, message: "review", key: "k1" });
