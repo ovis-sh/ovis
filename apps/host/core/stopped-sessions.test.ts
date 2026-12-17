@@ -57,7 +57,7 @@ function runtime(claims = sharedClaims()) {
     await service().sweep();
     state.now += STOPPED_SETTLE_MS;
   };
-  return { state, file, service, restart };
+  return { state, ports, file, service, restart };
 }
 
 /** A runtime with Claude, Gemini and a plain shell, restarted. */
@@ -147,6 +147,33 @@ describe("agents a runtime restart stopped", () => {
     run.state.answer = async () => ({ agent_started: false, error: { code: "agent_start_failed", message: "codex did not start within 10 seconds" } });
     expect((await restore.restore("life-2", ["p3"])).results[0]?.outcome).toBe("unconfirmed");
     expect((await restore.list()).sessions.map((entry) => entry.pane_id)).toEqual(["p1"]);
+  });
+
+  it("offers again the only offered agent whose start was refused before anything was typed", async () => {
+    const run = runtime();
+    run.state.panes = [pane("p1", "claude")];
+    await run.service().sweep();
+    await run.restart("life-2", [pane("p1", null)]);
+    run.state.answer = async () => ({ agent_started: false, error: { code: "agent_pane_busy", message: "The pane's shell is not up yet." } });
+    expect((await run.service().restore("life-2", ["p1"])).results).toEqual([{ pane_id: "p1", outcome: "refused", error: { code: "agent_pane_busy", message: "The pane's shell is not up yet." } }]);
+    expect((await run.service().list()).sessions.map((entry) => entry.pane_id)).toEqual(["p1"]);
+  });
+
+  it("starts nothing for a restore still under way when the server stops, nor for one asked after", async () => {
+    const run = await restarted();
+    const service = run.service();
+    const reached = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<PaneNow | null>();
+    run.state.shells.set("p1", null);
+    const asked = run.ports.pane;
+    run.ports.pane = async (paneId) => { if (paneId !== "p1") return asked(paneId); reached.resolve(); return held.promise; };
+    const restoring = service.restore("life-2", ["p1"]);
+    await reached.promise;
+    service.stop();
+    held.resolve({ agent: null, cwd: "/work/p1", shellInFront: true });
+    expect((await restoring).results[0]?.outcome).toBe("refused");
+    expect((await service.restore("life-2", ["p2"])).results[0]?.outcome).toBe("refused");
+    expect(run.state.launches).toEqual([]);
   });
 
   it("starts an agent once when two restores of it arrive together", async () => {
