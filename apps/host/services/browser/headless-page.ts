@@ -53,13 +53,11 @@ const LOOPBACK_BYPASS = ["localhost", "*.localhost", "127.0.0.0/8", "[::1]", "0.
  * frame, an image or a script. Set on the browser as it starts, so no window it opens is ever out of reach of it:
  * - every request is sent to `proxy`, a closed port (OVIS_BROWSER_PROXY names another one only for a test that counts
  *   what reaches it), except those to this PC's own addresses, listed here rather than left to Chrome's own default;
- * - no name but `localhost` is looked up, so a name never leaves this PC as a DNS query either;
  * - WebRTC sends no UDP outside the proxy.
  */
 function offThisPc(proxy: string): string[] {
   return [
     `--proxy-server=${proxy}`, `--proxy-bypass-list=${LOOPBACK_BYPASS.join(";")}`,
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost",
     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
   ];
 }
