@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -44,18 +45,18 @@ describe("readGhosttyConfig", () => {
     ]);
   });
 
-  it("reads every file where Ghostty looks, config.ghostty before config, XDG_CONFIG_HOME first", () => {
+  it("reads every file where Ghostty looks, config before config.ghostty, XDG_CONFIG_HOME first", () => {
     const xdg = join(home, "xdg");
-    expect(ghosttyConfigFiles({ ...places, env: { XDG_CONFIG_HOME: xdg } })).toEqual([join(xdg, "ghostty", "config.ghostty"), join(xdg, "ghostty", "config")]);
+    expect(ghosttyConfigFiles({ ...places, env: { XDG_CONFIG_HOME: xdg } })).toEqual([join(xdg, "ghostty", "config"), join(xdg, "ghostty", "config.ghostty")]);
     expect(ghosttyConfigFiles({ ...places, platform: "darwin" }).slice(2)).toEqual([
-      join(home, "Library", "Application Support", "com.mitchellh.ghostty", "config.ghostty"),
       join(home, "Library", "Application Support", "com.mitchellh.ghostty", "config"),
+      join(home, "Library", "Application Support", "com.mitchellh.ghostty", "config.ghostty"),
     ]);
     put(join(home, ".config", "ghostty", "config.ghostty"), "font-size = 12\nfont-family = A\n");
     put(join(home, ".config", "ghostty", "config"), "font-size = 13\n");
     const read = readGhosttyConfig(null, places);
     if (!("files" in read)) throw new Error(JSON.stringify(read));
-    expect([read.fontSize, read.fontFamily]).toEqual(["13", ["A"]]);
+    expect([read.fontSize, read.fontFamily]).toEqual(["12", ["A"]]);
   });
 
   it("looks a theme name up in the user's themes folder, then an installed one, and reads only its colors", () => {
@@ -90,6 +91,52 @@ describe("readGhosttyConfig", () => {
     expect(readGhosttyConfig("~/dotfiles/ghostty", places)).toMatchObject({ fontSize: "15", fontFamily: ["Fira Code"] });
     expect(readGhosttyConfig(join(home, "links", "ghostty"), places)).toMatchObject({ fontSize: "15", fontFamily: ["Beside The Link"] });
     expect(readGhosttyConfig("dotfiles/ghostty", places)).toEqual({ refused: "the path has to be absolute or start with ~/" });
+  });
+
+  it("loads the default config before config.ghostty, so config.ghostty wins, as Ghostty's loadDefaultFiles does", () => {
+    put(join(home, ".config", "ghostty", "config"), "font-size = 10\n");
+    put(join(home, ".config", "ghostty", "config.ghostty"), "font-size = 20\n");
+    expect(readGhosttyConfig(null, places)).toMatchObject({ fontSize: "20" });
+  });
+
+  it("loads includes as one queue after the files that listed them: A and B, then the C that A listed", () => {
+    const main = put(join(home, "main"), "config-file = A\nconfig-file = B\n");
+    put(join(home, "A"), "config-file = C\n");
+    put(join(home, "B"), "font-size = 11\n");
+    put(join(home, "C"), "font-size = 12\n");
+    expect(readGhosttyConfig(main, places)).toMatchObject({ files: [main, join(home, "A"), join(home, "B"), join(home, "C")], fontSize: "12" });
+  });
+
+  it("clears the whole include queue on an empty config-file, and takes a quoted ? as optional, as Ghostty does", () => {
+    const main = put(join(home, "main"), "config-file = A\nconfig-file = B\nconfig-file = \"?nowhere\"\n");
+    put(join(home, "A"), "font-size = 9\nconfig-file =\n");
+    put(join(home, "B"), "font-size = 11\n");
+    expect(readGhosttyConfig(main, places)).toMatchObject({ files: [main, join(home, "A")], fontSize: "9", unread: [] });
+  });
+
+  it("expands ~/ in a theme path", () => {
+    put(join(home, "mytheme"), "background = #123456\n");
+    const config = put(join(home, "t"), "theme = ~/mytheme\n");
+    expect(readGhosttyConfig(config, places)).toMatchObject({ themes: [{ name: "~/mytheme", colors: { background: "#123456" } }], unread: [] });
+  });
+
+  it("names only keys shaped as Ghostty's, at most 50, counting the rest and every other line, never sending their text", () => {
+    const keys = Array.from({ length: 60 }, (_, at) => `made-up-key-${at}`);
+    const config = put(join(home, "many"), `-----BEGIN OPENSSH PRIVATE KEY-----\nOPENAI_API_KEY=sk-live\n{"token":"x"}\n${keys.map((key) => `${key} = 1`).join("\n")}\n`);
+    const read = readGhosttyConfig(config, places);
+    if (!("files" in read)) throw new Error(JSON.stringify(read));
+    expect(read.others).toEqual(keys.slice(0, 50));
+    expect([read.moreOthers, read.unparsed]).toEqual([10, 3]);
+    expect(JSON.stringify(read)).not.toMatch(/BEGIN|OPENAI|sk-live|token/);
+  });
+
+  it("reads no file the file policy refuses, nor a FIFO, and says nothing more of a typed path than that it is no readable config", () => {
+    const state = join(home, "state");
+    const config = put(join(state, "ghostty"), "font-size = 13\n");
+    const fifo = join(home, "fifo");
+    execFileSync("mkfifo", [fifo]);
+    const env = put(join(home, ".env"), "font-size = 13\n");
+    for (const path of [config, fifo, env, join(home, "none"), home]) expect(readGhosttyConfig(path, places, { stateDir: state })).toEqual({ unreadable: [] });
   });
 
   it("names the files it looked for when there is no config", () => {

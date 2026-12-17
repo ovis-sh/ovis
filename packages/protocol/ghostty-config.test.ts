@@ -46,6 +46,10 @@ describe("foldGhostty", () => {
     expect(fold("palette = 1=#cc6666\npalette =\npalette = 2=#b5bd68\n").values.colors.palette).toEqual({ "2": "#b5bd68" });
   });
 
+  it("reads a palette index with Zig's _ separators, as Ghostty's base-0 integer parse does", () => {
+    expect(fold("palette = 1_0=#abcdef\npalette = 0X0F=#123456\n").values.colors.palette).toEqual({ "10": "#abcdef", "15": "#123456" });
+  });
+
   it("names the other keys once each, keeping none of their values", () => {
     const { values } = fold("keybind = a=b\ncursor-style = bar\nkeybind = c=d\nwindow-padding-x = 4\n");
     expect(values.others).toEqual(["keybind", "cursor-style", "window-padding-x"]);
