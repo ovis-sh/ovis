@@ -22,7 +22,9 @@ function lookup(change: string) {
   const record = piRecord("p", { agent_session: appears ? null : report });
   if (change === "the file is gone") unlinkSync(path);
   const options: PiTranscriptOptions = {
-    confirmExtensionSession: true, requireBranch: true, agent: record, processes: [{ pid: 1, argv: ["pi"] }],
+    confirmExtensionSession: true, requireBranch: true, agent: record,
+    processes: change === "no Pi in front at first" ? [{ pid: 3, argv: ["bash"] }]
+      : change === "two Pis in front at first" ? [{ pid: 1, argv: ["pi"] }, { pid: 2, argv: ["pi"] }] : [{ pid: 1, argv: ["pi"] }],
     agentAfter: async () => {
       if (change === "the file is replaced meanwhile") { copyFileSync(path, `${path}.copy`); renameSync(`${path}.copy`, path); }
       if (change === "the file is deleted meanwhile") unlinkSync(path);
@@ -41,7 +43,8 @@ function lookup(change: string) {
 }
 
 it.each(["no record after", "terminal after", "report after", "Pi left the front", "another Pi in front", "two Pis in front", "empty leaf",
-  "report names another file", "the file is gone", "the file is replaced meanwhile", "the file is deleted meanwhile", "another agent's report appears"])(
+  "report names another file", "the file is gone", "the file is replaced meanwhile", "the file is deleted meanwhile", "another agent's report appears",
+  "no Pi in front at first", "two Pis in front at first"])(
   "the Pi lookup fake refuses a confirmed lookup when %s", async change => {
     expect(await lookup(change).found).toBeNull();
   },

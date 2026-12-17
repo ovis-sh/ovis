@@ -12,7 +12,7 @@ type Agent = NonNullable<PiTranscriptOptions["agent"]>;
  * `options.agent` when given, else `agent`) must name Pi; a report on it must be herdr's own Pi path report, told to
  * `onAgent` as the real lookup tells it, and for a confirmed lookup name the found file as Pi wrote it; a lookup that needs
  * the branch (requireBranch, confirmExtensionSession) needs the extension's selection, which an unwritten session never has.
- * Pi must still be the one Pi in front (`processesAfter`, the same PID as in `options.processes` when that names one), and
+ * Pi must be the pane's one Pi in front at first (`options.processes`, when given) and still be (`processesAfter`), and
  * a branch the extension could not have named fails it. A written session's file must exist and hold something. A
  * confirmed lookup ends on one round, as the real one does: herdr's record again (`agentAfter`, else `agent`) and the Pi in
  * front, read at once, then the file again. Another terminal, a lost or other report, another Pi in front, or a file
@@ -33,6 +33,7 @@ export async function heldToPiLookup(options: PiTranscriptOptions | undefined, a
   const selection = "path" in found ? found.selection : undefined;
   if (selection && (!selection.leaf.trim() || selection.leaf.length > 256 || !/^\S{1,128}$/.test(selection.generation))) return null;
   const firstPis = options?.processes?.filter((entry) => isPiProcess(entry.argv ?? []));
+  if (firstPis !== undefined && firstPis.length !== 1) return null;
   const onePi = async (): Promise<boolean> => {
     if (!options?.processesAfter) return true;
     const pis = (await options.processesAfter())?.filter((entry) => isPiProcess(entry.argv ?? [])) ?? [];

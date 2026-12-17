@@ -12,7 +12,13 @@ type Target = NonNullable<PendingIdentity["piSession"]>;
  * them. The target's path is the file the lookup authorized, symlinks resolved; a report names the path as Pi wrote it, and
  * the lookup has proven the two the same file.
  */
-type Seen = Target & { readonly terminalId: string; readonly report: string | null; readonly reportAfter: string | null };
+type Seen = Target & { readonly terminalId: string; readonly report: string | null; readonly reportAfter: string | null;
+  /** when the lookup started (its first read came after) and when its first read ended (its last round came after) */
+  readonly startedAt: number; readonly firstAt: number };
+
+/** One clock for every read of herdr's report, so a report's first sighting is ordered against each later read. */
+let clock = 0;
+const tick = (): number => ++clock;
 
 const piChanged = () => new HerdrError("pending_target_changed", "Pi changed conversations. Review the message before sending it again.");
 
@@ -22,14 +28,16 @@ const reportDisagrees = (pinned: PendingIdentity, seen: Pick<Seen, "report" | "r
 
 /** One confirmed lookup ending on the extension's branch proof (piTranscriptPath), and what it saw. */
 async function look(paneId: string, options: PiTranscriptOptions = {}) {
-  let first: AgentInfo | undefined, last: AgentInfo | undefined;
+  let first: AgentInfo | undefined, last: AgentInfo | undefined, firstAt = 0;
+  const startedAt = tick();
   const found = await piTranscriptPath(paneId, undefined, { confirmExtensionSession: true, requireBranch: true, ...options,
-    onAgent: (seen) => { first ??= seen; last = seen; } }).catch(() => null);
+    onAgent: (seen) => { if (!first) { first = seen; firstAt = tick(); } last = seen; } }).catch(() => null);
   if (!found || !first || !last) return { found: null, seen: undefined };
   const report = agentSessionKey(first.agent_session ?? null), reportAfter = agentSessionKey(last.agent_session ?? null);
-  // a report either read saw is evidence the pin keeps (pinPiTarget)
-  const herd = { terminalId: first.terminal_id, report, reportAfter,
-    ...(report === null && reportAfter === null ? {} : { herdrNamed: true as const }) };
+  // a report this lookup saw, at its first read or else at its last round, is a sighting the pin keeps
+  const sighted = report !== null ? firstAt : reportAfter !== null ? tick() : undefined;
+  const herd = { terminalId: first.terminal_id, report, reportAfter, startedAt, firstAt,
+    ...(sighted === undefined ? {} : { reportSince: sighted }) };
   const seen: Seen = "unwritten" in found ? { path: found.unwritten.path, fileIdentity: null, ...herd }
     : { path: found.path, fileIdentity: found.identity, selection: found.selection?.generation, ...herd };
   return { found, seen };
@@ -42,29 +50,30 @@ export async function piTarget(paneId: string, onForegroundPi?: () => void, agen
 
 /**
  * The extension's live session and branch are the primary proof. herdr-core never reports a Pi session, so there the
- * extension alone counts. A herdr report pinned by either capture (the pane snapshot's `session`, or a lookup's own
- * agent.get, `herdrNamed`) is evidence too: it must name the pinned file, and the lookup now must have seen it at its first
- * read and in its last round, in the pinned terminal. Losing it (an exit or replacement herdr saw first) is no proof that
- * nothing changed. A report that appears later is taken only when it names the extension's file.
+ * extension alone counts. herdr's own report of the pinned file is evidence too, from its first sighting at any read of
+ * this delivery (`reportSince`: a lookup's, or the pane snapshot's `session`, stamped when first checked): every read that
+ * started after that sighting must see it, and reads before it are not judged by it. Losing it (an exit or replacement
+ * herdr saw first) is no proof that nothing changed. A report naming another file always holds. A sighting this lookup
+ * makes is kept on the pin.
  */
 export function checkPiTarget(pinned: PendingIdentity, now: Seen | undefined): void {
   const pin = pinned.piSession;
-  const reported = pinned.session != null || pin?.herdrNamed === true;
   if (!pin || !now || reportDisagrees(pinned, now) || now.path !== pin.path || now.selection !== pin.selection
-    || (pin.fileIdentity !== null && now.fileIdentity !== pin.fileIdentity)
-    || now.terminalId !== pinned.terminalId || (reported && (now.report === null || now.reportAfter === null))) {
+    || (pin.fileIdentity !== null && now.fileIdentity !== pin.fileIdentity) || now.terminalId !== pinned.terminalId) {
     throw piChanged();
   }
+  const since = pin.reportSince ?? (pinned.session != null ? tick() : undefined);
+  if (since !== undefined && ((now.startedAt > since && now.report === null) || (now.firstAt > since && now.reportAfter === null))) {
+    throw piChanged();
+  }
+  const reportSince = since === undefined ? now.reportSince : now.reportSince === undefined ? since : Math.min(since, now.reportSince);
+  if (reportSince !== pin.reportSince) pinned.piSession = { ...pin, ...(reportSince === undefined ? {} : { reportSince }) };
 }
 
-/** Pin what a lookup saw, or check it against the pin already held and keep the stronger evidence of the two. */
+/** Pin what a lookup saw, or check it against the pin already held (checkPiTarget keeps the earlier sighting). */
 export function pinPiTarget(identity: PendingIdentity, seen: Seen): void {
-  if (identity.piSession) {
-    checkPiTarget(identity, seen);
-    if (seen.herdrNamed && !identity.piSession.herdrNamed) identity.piSession = { ...identity.piSession, herdrNamed: true };
-    return;
-  }
-  const { terminalId, report, reportAfter, ...target } = seen;
+  if (identity.piSession) return checkPiTarget(identity, seen);
+  const { terminalId, report, reportAfter, startedAt, firstAt, ...target } = seen;
   identity.piSession = target;
   if (terminalId !== identity.terminalId || reportDisagrees(identity, { report, reportAfter })) throw piChanged();
 }
