@@ -32,7 +32,7 @@ import { agySteeringPending, interruptCodexSteering } from "../agents/codex/code
 import { connectionData } from "./connections.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery } from "./pending.ts";
-import { captureSubmittedTarget, isKnownShellForeground, verifyAgyArrival, windowsShellIdle } from "./target-guard.ts";
+import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, verifyAgyArrival, windowsShellIdle } from "./target-guard.ts";
 
 afterEach(() => {
   mock.restore();
@@ -1500,5 +1500,29 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+// The synchronous gate a Pi write passes right before each paste and Enter (after the last asynchronous check, with nothing
+// awaited in between) reads the message's shared pin too: a loss another send recorded after this send arrived stops it.
+describe("the Pi write gate and the shared pin's loss", () => {
+  const gate = (since: number | undefined, lostAt: number) => {
+    const identity = { agent: "pi", terminalId: "p", session: null, ...(since === undefined ? {} : { piSince: since }),
+      piSession: { path: "/s.jsonl", named: "/s.jsonl", fileIdentity: "1:1", lostAt } };
+    const writer = createTargetWriter("pending", undefined, "p", identity, {
+      omoRequiresLivePin: () => false, omoSessionOf: () => null, verifyLiveOmoOwner: async () => true, stillInFront: async () => {},
+    });
+    const guard = writer.kind === "ovis" ? writer.targetGuard : undefined;
+    if (!guard?.stillCurrent) throw new Error("no write gate");
+    return { stillCurrent: guard.stillCurrent, refusal: guard.refusal };
+  };
+  it.each([
+    ["a send (Send now, or a resend) that arrived before the loss", 10, 20, false],
+    ["a queued write with no arrival of its own", undefined, 20, false],
+    ["a send that arrived after the loss", 30, 20, true],
+  ] as const)("%s: the gate lets it write only if it arrived after the loss", (_case, since, lostAt, passes) => {
+    const guard = gate(since, lostAt);
+    expect(guard.stillCurrent()).toBe(passes);
+    if (!passes) expect(guard.refusal?.()).toMatchObject({ code: "pending_target_changed" });
   });
 });

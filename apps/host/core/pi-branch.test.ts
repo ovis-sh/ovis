@@ -1521,6 +1521,67 @@ unix.each(([2, 3] as const).flatMap(k => (["another terminal", "another agent", 
   },
 );
 
+// --- final: a loss on the shared pin holds the sends under way, never one arriving after it ---
+
+// Another send of the held message reads the report lost while a write is under way (as its attach opens); a send arriving
+// after that loss, with the report there, delivers. (The synchronous gate itself: target-guard.test.ts.)
+async function lossDuringWrite(how: (typeof sendHows)[number]) {
+  const step = "paste";
+  const f = await fixture();
+  f.pane.agent_status = "idle";
+  const writes: string[] = [];
+  const { delivery, owner, serialize, clients, page } = writer(writes, f.snapshot);
+  const resume = crypto.randomUUID();
+  owner.data.attached.set("p", { keepSize: false, receiptResumeId: resume });
+  let lossCall = 0, armed = false, other: Promise<unknown> | undefined;
+  const told = Promise.withResolvers<void>(), lossDone = Promise.withResolvers<void>();
+  const agentAt = f.agentAt, lastRead = f.lastRead;
+  f.agentAt = call => call === lossCall ? { ...f.pane, agent_session: null } : agentAt(call);
+  f.lastRead = call => call === lossCall ? { ...f.pane, agent_session: null } : lastRead(call);
+  f.told = call => { if (call === lossCall) told.resolve(); };
+  f.looked = call => { if (call === lossCall) lossDone.resolve(); };
+  const frame = { type: "submit", pane_id: "p", text: "FOLLOWUP", payload: "FOLLOWUP" } as const;
+  await delivery.pendingFrames.submit(owner, { ...frame, id: 1, delivery: "hold" });
+  const held = delivery.pending.list(owner, "p")[0]!;
+  expect(held.state).toBe("held");
+  let next = owner;
+  if (how === "resend") {
+    clients.delete(owner);
+    delivery.closeConnection(owner);
+    next = page(resume);
+    delivery.attached(next, "p");
+  }
+  const send = (generation: number) => how === "resend"
+    ? delivery.pendingFrames.submit(next, { ...frame, id: 2 + generation, delivery: "immediate", resend_id: held.id, resend_generation: generation })
+    : delivery.pendingFrames["pending-action"](owner, { type: "pending-action", id: 2 + generation, pane_id: "p", pending_id: held.id, action: "steer", resend_generation: generation });
+  cleanup.push(piHandoff(f.path, {
+    opening: async () => {
+      if (!armed || (writes.length ? "Enter" : "paste") !== step) return;
+      armed = false;
+      // the other send's lookup, registered with the held pin as it arrives, reads no report
+      lossCall = f.lookups() + 1;
+      other = send(1);
+      await told.promise;
+    },
+    attach: async () => {},
+    write: enter => writes.push(`${enter ? "Enter" : "paste"}:${f.leaf()}`),
+  }));
+  armed = true;
+  await send(0);
+  await other;
+  await serialize("p", () => {});
+  const held2 = writes.length;
+  // the loss is over (the other send's lookup, both its reads, finished) before the next send arrives
+  await lossDone.promise;
+  await send(2);
+  await serialize("p", () => {});
+  return { held: held2, writes };
+}
+unix.each(sendHows)("Pi %s: a send arriving after another send recorded a loss delivers", async how => {
+  const { held, writes } = await lossDuringWrite(how);
+  expect([held, writes]).toEqual([0, ["paste:A", "Enter:A"]]);
+});
+
 // herdr's report of the extension's own file may appear during a lookup; one naming another file holds.
 unix.each(routes2.flatMap(route => (["same file", "another file"] as const).map(named => [route, named] as const)))(
   "Pi %s takes herdr's report appearing during the last lookup only for the same file (%s)", async (route, named) => {

@@ -45,7 +45,7 @@ export function reportHolds(pin: Pin, reads: Iterable<ReportRead>): boolean {
   return holds;
 }
 /** A loss was found, by a read of any send of the message, after the send using `identity` arrived (or it has no arrival). */
-const lost = (identity: PendingIdentity): boolean => {
+export const piPinLost = (identity: PendingIdentity): boolean => {
   const at = identity.piSession?.lostAt;
   return at !== undefined && at > (identity.piSince ?? -Infinity);
 };
@@ -107,7 +107,7 @@ export async function piTarget(paneId: string, pinned: PendingIdentity): Promise
  */
 export function checkPiTarget(pinned: PendingIdentity, { seen, reads }: Pick<Look, "seen" | "reads">): void {
   const pin = pinned.piSession;
-  if (!pin || reportHolds(pin, reads) || lost(pinned) || !seen || seen.path !== pin.path || seen.selection !== pin.selection
+  if (!pin || reportHolds(pin, reads) || piPinLost(pinned) || !seen || seen.path !== pin.path || seen.selection !== pin.selection
     || (pin.fileIdentity !== null && seen.fileIdentity !== pin.fileIdentity) || seen.terminalId !== pinned.terminalId) {
     throw piChanged();
   }
@@ -127,7 +127,7 @@ export function pinPiTarget(identity: PendingIdentity, { seen, reads }: Look): b
   const all = identity.reportRead === undefined ? reads : [identity.reportRead, ...reads];
   delete identity.reportRead;
   if (seen) checkPiTarget(identity, { seen, reads: all });
-  else if (reportHolds(identity.piSession, all) || lost(identity)) throw piChanged();
+  else if (reportHolds(identity.piSession, all) || piPinLost(identity)) throw piChanged();
   return seen !== undefined;
 }
 
@@ -137,7 +137,7 @@ export function pinPiTarget(identity: PendingIdentity, { seen, reads }: Look): b
  */
 export function piSnapshotHolds(identity: PendingIdentity, snapshot: PendingIdentity): boolean {
   if (identity.agent !== "pi") return false;
-  if (identity.piSession) return (snapshot.reportRead !== undefined && reportHolds(identity.piSession, [snapshot.reportRead])) || lost(identity);
+  if (identity.piSession) return (snapshot.reportRead !== undefined && reportHolds(identity.piSession, [snapshot.reportRead])) || piPinLost(identity);
   if (snapshot.reportRead !== undefined) identity.reportRead = snapshot.reportRead;
   return false;
 }

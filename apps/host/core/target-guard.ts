@@ -20,7 +20,7 @@ import type { PendingIdentity } from "../panes/pending-input.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { ovisWriter, type OvisSource, type Writer, type WriteTargetGuard } from "../terminal/input-ledger.ts";
-import { checkPiTarget, piTarget, submittedPi } from "./pi-target.ts";
+import { checkPiTarget, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
 
 export const TARGET_CHANGED_FAULT = {
   code: "pending_target_changed",
@@ -245,7 +245,8 @@ export function createTargetWriter(
   const targetChanged = () => new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message);
 
   const stillCurrent = (): boolean => {
-    if (identity.piConflict) return fail(targetChanged());
+    // a loss any send of the message recorded on the shared Pi pin after this one arrived (pi-target.ts), read without awaiting
+    if (identity.piConflict || piPinLost(identity)) return fail(targetChanged());
     const pane = livePane();
     if (identity.codexSelection !== undefined || identity.agent === "codex") {
       const token = identity.codexSelection;
