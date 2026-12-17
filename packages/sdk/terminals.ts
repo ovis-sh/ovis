@@ -106,22 +106,12 @@ export async function submitAgentMessageNow(
   return submitOverWebSocket(transport, machineId, paneId, text, { delivery: "immediate", agentOnly: true, expectedTarget: target?.binding }, options?.signal);
 }
 
-/**
- * A delegated task's send (sessions.delegate): the same immediate agent-only send to a verified target, under the
- * task's id as its command key, on a socket that names the task, so the host follows it by its task receipt. Sent again
- * under the same id, the host answers what became of the first instead of typing it twice.
- */
-export function submitDelegatedTask(transport: OvisTransport, paneId: string, message: string, binding: string, id: string, signal?: AbortSignal): Promise<TerminalSendResult> {
-  const text = withoutTrailingBreaks(message).replace(/\r\n?/g, "\n");
-  return submitOverWebSocket(transport, undefined, paneId, text, { delivery: "immediate", agentOnly: true, expectedTarget: binding, commandKey: id }, signal);
-}
-
 function submitOverWebSocket(
   transport: OvisTransport,
   machineId: string | undefined,
   paneId: string,
   text: string,
-  mode: { delivery: "immediate"; agentOnly: true; expectedTarget?: string | undefined; commandKey?: string | undefined } | { delivery: "queue" | "hold" },
+  mode: { delivery: "immediate"; agentOnly: true; expectedTarget?: string | undefined } | { delivery: "queue" | "hold" },
   signal?: AbortSignal,
 ): Promise<TerminalSendResult> {
   return new Promise<TerminalSendResult>((resolve, reject) => {
@@ -132,9 +122,7 @@ function submitOverWebSocket(
 
     let channel: OvisChannel;
     try {
-      const path = wsEventsPath(machineId);
-      const key = "commandKey" in mode ? mode.commandKey : undefined;
-      channel = new OvisChannel(transport, key === undefined ? path : `${path}${path.includes("?") ? "&" : "?"}receipt_resume_id=${encodeURIComponent(key)}`);
+      channel = new OvisChannel(transport, wsEventsPath(machineId));
     } catch (error) {
       reject(toOvisError(error, "unreachable", "socket_open_failed"));
       return;

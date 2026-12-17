@@ -1,134 +1,190 @@
-import { expect, it } from "bun:test";
-import { join } from "node:path";
-import { HcConnection } from "../../../packages/hc/connection.ts";
-import { FakeHcCore } from "../../../packages/hc/core.fake.ts";
-import { DELEGATE_PATH, DELEGATION_CANCEL_PATH, DELEGATIONS_PATH, SDK_CLIENT_HEADER } from "../../../packages/protocol/delegation.ts";
-import { withEnv, withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
-import { createHttpTransport, createNativeClient, type NativeClient } from "../../../packages/sdk/core.ts";
-import { startCoreWire } from "../herdr-core/core-wire.ts";
-import { withTestServer } from "../server-test-helpers.ts";
-import type { DelegationBook } from "../core/index.ts";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { DELEGATE_PATH, DELEGATION_CANCEL_PATH, SDK_CLIENT_HEADER } from "../../../packages/protocol/delegation.ts";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
+import { createHttpTransport, createNativeClient, type OvisTransport } from "../../../packages/sdk/core.ts";
+import { DelegationBook, type SendResult } from "../core/delegations.ts";
+import * as herdr from "../herdr/client.ts";
+import { forwardMachineRequest } from "../services/machines/machine-proxy.ts";
+import { forwardKind, machineRoute } from "../services/machines/machine-routing.ts";
+import { delegationRoutes } from "./delegation-routes.ts";
+import { NO_ROUTE } from "./route-request.ts";
 
-interface Served {
-  readonly origin: string;
-  readonly book: DelegationBook;
-  readonly sdk: NativeClient;
-  /** a request with the server's token, as an agent's SDK sends it (its client header), or as a page sends it (`page`) */
-  readonly ask: (path: string, body: unknown, page?: boolean) => Promise<{ status: number; code: string | undefined; json: Record<string, unknown> | null }>;
-}
+afterEach(() => mock.restore());
 
-/** A server over a herdr-core with panes t1 (a shell), t2 (Codex) and t3 (Claude Code) in one workspace. */
-function served(run: (served: Served) => Promise<void>) {
-  return withTempDir("delegations-", (dir) => withEnv({ HERDR_SOCKET: join(dir, "herdr.sock"), HOME: dir }, async () => {
-    const core = new FakeHcCore();
-    for (let pane = 0; pane < 3; pane++) core.spawn({ cwd: dir, labels: { "herdr.space": "w", "herdr.tab": "tab" } });
-    core.reportStatus("t2", { app: "codex", state: "idle" });
-    core.reportStatus("t3", { app: "claude", state: "idle" });
-    const hc = new HcConnection(() => core.transport());
-    const wire = startCoreWire(hc, join(dir, "herdr.sock"));
-    const token = crypto.randomUUID();
-    try {
-      await withTestServer({ token, machines: false, tailscaleOwner: null, registerBridge: false }, async (server) => {
-        await server.statusReady;
-        const origin = `http://127.0.0.1:${server.port}`;
-        await run({
-          origin, book: server.context.services.core.delegations,
-          sdk: createNativeClient({ transport: createHttpTransport({ url: origin, token }) }),
-          ask: async (path, body, page = false) => {
-            const headers: Record<string, string> = { authorization: `Bearer ${token}`, "content-type": "application/json" };
-            if (page) headers["origin"] = origin;
-            else headers[SDK_CLIENT_HEADER] = "sdk";
-            const response = await fetch(`${origin}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
-            const json = await response.json().catch(() => null) as Record<string, unknown> | null;
-            return { status: response.status, code: (json?.["error"] as { code?: string } | undefined)?.code, json };
-          },
-        });
+type Pane = { pane_id: string; workspace_id: string; tab_id: string; terminal_id: string; agent: string | null; agent_status: string; agent_session: unknown };
+
+/** A host's routes over a stub core: a roster it reads, a book whose sends are recorded, and an agent launcher. */
+function host() {
+  const state = { thread: "first", launches: 0, launchAs: "codex", launchStatus: "idle" };
+  const sends: { id: string; paneId: string; binding: string; end: (result: SendResult) => void }[] = [];
+  const codexPane = (pane_id: string, terminal = `term-${pane_id}`): Pane => ({ pane_id, workspace_id: "w", tab_id: "t", terminal_id: terminal, agent: "codex", agent_status: "idle",
+    agent_session: { agent: "codex", kind: "id", value: state.thread, selection: state.thread, source: "ovis:codex" } });
+  const panes = new Map<string, Pane>([
+    ["A", { ...codexPane("A"), agent: "claude", agent_session: null }],
+    ["B", codexPane("B")],
+    ["G", { pane_id: "G", workspace_id: "w", tab_id: "t", terminal_id: "term-G", agent: "agy", agent_status: "idle", agent_session: { agent: "agy", kind: "id", source: "herdr:agy", value: "s1" } }],
+    ["S", { pane_id: "S", workspace_id: "w", tab_id: "t", terminal_id: "term-S", agent: null, agent_status: "idle", agent_session: null }],
+  ]);
+  const snapshot = () => ({ herdr_lifetime: "runtime", workspaces: [{ workspace_id: "w" }], tabs: [{ tab_id: "t", workspace_id: "w" }], agents: [],
+    panes: [...panes.values()].map((pane) => pane.agent === "codex" ? { ...pane, agent_session: { ...(pane.agent_session as object), value: state.thread, selection: state.thread } } : pane) });
+  spyOn(herdr, "paneProcessInfo").mockImplementation(async (id) => ({ pane_id: id, shell_pid: 41000,
+    foreground_processes: [{ pid: 41001, name: panes.get(id)?.agent ?? "bash", argv: [panes.get(id)?.agent ?? "bash"] }] }) as never);
+  const book = new DelegationBook({
+    waiting: () => false, typed: () => 0,
+    send: (order) => {
+      const done = Promise.withResolvers<SendResult>();
+      sends.push({ id: order.id, paneId: order.paneId, binding: order.binding, end: done.resolve });
+      return { abort: () => done.resolve({ refused: { code: "read_only", message: "aborted" } }), done: done.promise };
+    },
+    interrupt: async () => false, occupant: async () => true, lifetime: () => () => true,
+    publish: () => {}, now: () => Date.now(), newId: () => crypto.randomUUID(), schedule: () => () => {},
+  });
+  const agents = {
+    open: async (_target: unknown, agent: { kind: string }, _first: unknown, launched?: (pid: number) => void) => {
+      state.launches++;
+      const id = `N${state.launches}`;
+      panes.set(id, { ...codexPane(id), agent: null, agent_status: "unknown", agent_session: null });
+      launched?.(41001);
+      // the launched agent comes up a moment later, as the one asked for or as `launchAs` (another program took the pane)
+      queueMicrotask(() => {
+        panes.set(id, state.launchAs === "codex" ? { ...codexPane(id), agent_status: state.launchStatus }
+          : { ...codexPane(id), agent: state.launchAs, agent_session: null, agent_status: state.launchStatus });
+        book.observe({ type: "pane-status", pane_id: id, agent_status: state.launchStatus as "idle" });
       });
-    } finally {
-      await wire.stop();
-      hc.close();
-    }
-  }));
+      return { workspace_id: "w", pane_id: id, agent_started: agent.kind.length > 0 };
+    },
+  };
+  const core = { delegations: book, passiveSnapshot: async () => snapshot(), agents, broadcastAll: () => {} };
+  const ask = async (path: string, body?: unknown, who: "sdk" | "page" = "sdk") => {
+    const url = new URL(`http://host${path}`);
+    const headers: Record<string, string> = { "content-type": "application/json", ...(who === "sdk" ? { [SDK_CLIENT_HEADER]: "sdk" } : { origin: "http://host" }) };
+    const request = new Request(url, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
+    const answer = await delegationRoutes({ url, pathname: url.pathname, request, ctx: { services: { core }, peer: { kind: "direct" }, timeout() {} } } as never);
+    if (answer === NO_ROUTE) return { status: 0, code: "no_route", json: null as Record<string, unknown> | null };
+    const response = answer as Response;
+    const json = await response.json() as Record<string, unknown>;
+    return { status: response.status, code: (json["error"] as { code?: string } | undefined)?.code, json };
+  };
+  const binding = (paneId: string) => sessionBinding(snapshot().panes.find((pane) => pane.pane_id === paneId) as never, "runtime")!;
+  return { state, sends, book, ask, binding, panes };
 }
 
-const agents = { from: "claude", to: "codex" };
+const settle = () => new Promise((done) => setTimeout(done, 0));
 
-it("leaves a delegated task's approvals with its person: an agent's answer, text or keys there are refused", () =>
-  served(async ({ ask, book }) => {
-    const { delegation } = book.create("t3", "t2", "implement it", "k1", agents);
+describe("delegation routes", () => {
+  it("pins the target on the host, sends once, and answers a retry under the key with that task even after the conversation changed", async () => {
+    const { ask, sends, state, binding } = host();
+    const pinned = binding("B");
+    const first = ask(DELEGATE_PATH, { from: "A", to: "B", message: "review", key: "k1" });
+    await settle();
+    expect(sends.map((send) => [send.paneId, send.binding])).toEqual([["B", pinned]]);
+    // the first answer is lost; the conversation switches; the delegator asks again under the same key
+    state.thread = "second";
+    const retry = ask(DELEGATE_PATH, { from: "A", to: "B", message: "review", key: "k1" });
+    sends[0]!.end({ sent: true });
+    const [made, again] = await Promise.all([first, retry]);
+    expect(made.status).toBe(201);
+    expect(again).toMatchObject({ status: 200, json: { replayed: true } });
+    expect((again.json!["delegation"] as { id: string }).id).toBe((made.json!["delegation"] as { id: string }).id);
+    expect(sends).toHaveLength(1);
+    expect(sends[0]!.binding).toBe(pinned);
+  });
+
+  it("refuses a caller's stale selection and a pane with no bound send (agy, a shell) before anything is recorded or sent", async () => {
+    const { ask, sends, book, binding, state } = host();
+    const chosen = binding("B");
+    state.thread = "second";
+    expect(await ask(DELEGATE_PATH, { from: "A", to: "B", target: chosen, message: "review", key: "k1" })).toMatchObject({ status: 409, code: "pending_target_changed" });
+    expect(await ask(DELEGATE_PATH, { from: "A", to: "G", message: "review", key: "k2" })).toMatchObject({ status: 409, code: "delegation_target_required" });
+    expect(await ask(DELEGATE_PATH, { from: "A", to: "S", message: "review", key: "k3" })).toMatchObject({ status: 409, code: "delegation_target_required" });
+    expect(await ask(DELEGATE_PATH, { from: "A", to: "Z", message: "review", key: "k4" })).toMatchObject({ status: 404, code: "pane_not_found" });
+    expect(sends).toEqual([]);
+    expect(book.list()).toEqual([]);
+  });
+
+  it("opens an agent, waits for that launch's own conversation, and gives a retry of the key that task without launching again", async () => {
+    const { ask, sends, state } = host();
+    const opened = ask(DELEGATE_PATH, { from: "A", open: { agent: "codex", workspace_id: "w" }, message: "review", key: "k1", wait_ms: 2_000 });
+    while (sends.length === 0) await settle();
+    expect(sends[0]!.paneId).toBe("N1");
+    // asked again while the first is on its way: it is answered with that task once its send ended, launching nothing
+    const during = ask(DELEGATE_PATH, { from: "A", open: { agent: "codex", workspace_id: "w" }, message: "review", key: "k1" });
+    sends[0]!.end({ sent: true });
+    expect((await opened).status).toBe(201);
+    expect(await during).toMatchObject({ status: 200, json: { replayed: true } });
+    expect(await ask(DELEGATE_PATH, { from: "A", open: { agent: "codex", workspace_id: "w" }, message: "review", key: "k1" })).toMatchObject({ status: 200, json: { replayed: true } });
+    expect(state.launches).toBe(1);
+    expect(sends).toHaveLength(1);
+  });
+
+  it("never gives the task to another program that took the opened pane, nor to a launch that never came up in time", async () => {
+    const { ask, sends, state } = host();
+    state.launchAs = "claude";
+    expect(await ask(DELEGATE_PATH, { from: "A", open: { agent: "codex", workspace_id: "w" }, message: "review", key: "k1", wait_ms: 200 }))
+      .toMatchObject({ status: 409, code: "delegation_launch_failed", json: { pane_id: "N1" } });
+    state.launchAs = "codex";
+    state.launchStatus = "working";
+    expect(await ask(DELEGATE_PATH, { from: "A", open: { agent: "codex", workspace_id: "w" }, message: "review", key: "k2", wait_ms: 200 }))
+      .toMatchObject({ status: 409, code: "delegation_launch_failed" });
+    expect(sends).toEqual([]);
+  });
+
+  it("leaves a delegated task's approvals with its person: an SDK call's answer, text or keys there are refused, a page's are not", async () => {
+    const { ask, book } = host();
+    expect(await ask("/api/pane/keys", { pane_id: "B", keys: ["enter"] })).toMatchObject({ code: "no_route" });
+    book.delegate("A", "B", "review", "k1", ["to", "B", "review"], { from: "claude", to: "codex" }, { binding: "x", terminal: "term-B", agent: "codex", pid: null });
     for (const [path, body] of [
-      ["/api/pane/prompt/answer", { pane_id: "t2", prompt_id: "card-1", option_index: 0 }],
-      ["/api/pane/input", { pane_id: "t2", text: "1\r" }],
-      ["/api/pane/keys", { pane_id: "t2", keys: ["enter"] }],
+      ["/api/pane/prompt/answer", { pane_id: "B", prompt_id: "card-1", option_index: 0 }],
+      ["/api/pane/input", { pane_id: "B", text: "1\r" }],
+      ["/api/pane/keys", { pane_id: "B", keys: ["enter"] }],
     ] as const) {
       expect(await ask(path, body)).toMatchObject({ status: 403, code: "delegation_approval" });
-      // the person's page is let through to the route itself, which answers as it always does
-      expect((await ask(path, body, true)).code).not.toBe("delegation_approval");
+      expect(await ask(path, body, "page")).toMatchObject({ code: "no_route" });
     }
-    // another pane, and the same pane once the task ended, are the routes' own again
-    expect((await ask("/api/pane/keys", { pane_id: "t1", keys: ["enter"] })).code).not.toBe("delegation_approval");
-    book.receipt({ type: "task-receipt", pane_id: "t2", request_id: delegation.id, state: "accepted", accepted_at: 1 });
-    book.receipt({ type: "task-receipt", pane_id: "t2", request_id: delegation.id, state: "finished" });
-    expect((await ask("/api/pane/keys", { pane_id: "t2", keys: ["enter"] })).code).not.toBe("delegation_approval");
-  }));
+    expect(await ask("/api/pane/keys", { pane_id: "A", keys: ["enter"] })).toMatchObject({ code: "no_route" });
+  });
 
-it("refuses a task for a pane with no verified conversation before anything is recorded or sent", () =>
-  served(async ({ ask, book }) => {
-    expect(await ask(DELEGATE_PATH, { from: "t3", to: "t1", target: "x", message: "do it", key: "k1" }))
-      .toMatchObject({ status: 409, code: "delegation_target_required" });
-    expect(await ask(DELEGATE_PATH, { from: "t3", to: "t2", message: "do it", key: "k1" }))
-      .toMatchObject({ status: 409, code: "delegation_target_required" });
-    expect(await ask(DELEGATE_PATH, { from: "t3", to: "t9", target: "x", message: "do it", key: "k1" }))
-      .toMatchObject({ status: 404, code: "pane_not_found" });
-    expect(book.list()).toEqual([]);
-  }));
-
-it("records a task once per key, names both agents, and refuses the way back", () =>
-  served(async ({ ask, book }) => {
-    const first = await ask(DELEGATE_PATH, { from: "t3", to: "t2", target: "binding", message: "implement it", key: "k1" });
-    expect(first.status).toBe(201);
-    expect(first.json?.["delegation"]).toMatchObject({ from: "t3", from_agent: "claude", to: "t2", to_agent: "codex", summary: "implement it", state: "sent" });
-    const again = await ask(DELEGATE_PATH, { from: "t3", to: "t2", target: "binding", message: "implement it", key: "k1" });
-    expect(again).toMatchObject({ status: 200, json: { delegation: first.json?.["delegation"], replayed: true } });
-    expect(await ask(DELEGATE_PATH, { from: "t3", to: "t2", target: "binding", message: "other", key: "k1" }))
-      .toMatchObject({ status: 409, code: "delegation_key_reused" });
-    expect(await ask(DELEGATE_PATH, { from: "t2", to: "t3", target: "binding", message: "review it", key: "k2" }))
-      .toMatchObject({ status: 409, code: "delegation_loop" });
-    expect(book.list()).toHaveLength(1);
-  }));
-
-it("lets the delegator or a person cancel a task, and no other pane", () =>
-  served(async ({ ask, book, sdk }) => {
-    const { delegation } = book.create("t3", "t2", "implement it", "k1", agents);
+  it("lets the delegator or a person cancel a task, and no other pane", async () => {
+    const { ask, book } = host();
+    const { delegation } = book.delegate("A", "B", "review", "k1", ["to", "B", "review"], { from: "claude", to: "codex" }, { binding: "x", terminal: "term-B", agent: "codex", pid: null });
     expect(await ask(DELEGATION_CANCEL_PATH, { id: delegation.id })).toMatchObject({ status: 403, code: "delegation_not_delegator" });
-    expect(await ask(DELEGATION_CANCEL_PATH, { id: delegation.id, by: "t1" })).toMatchObject({ status: 403, code: "delegation_not_delegator" });
+    expect(await ask(DELEGATION_CANCEL_PATH, { id: delegation.id, by: "S" })).toMatchObject({ status: 403, code: "delegation_not_delegator" });
     expect(book.get(delegation.id)?.state).toBe("sent");
-    // a page names no pane: a person may cancel any task
-    expect(await ask(DELEGATION_CANCEL_PATH, { id: delegation.id }, true)).toMatchObject({ status: 200, json: { delegation: { state: "cancelled" } } });
-    const second = book.create("t3", "t2", "another", "k2", agents).delegation;
-    expect(await sdk.sessions.cancelDelegation(second.id, { by: "t3", takeBack: true })).toMatchObject({ state: "cancelled", taken_back: true });
-    await expect(sdk.sessions.cancelDelegation(second.id, { by: "t1" })).rejects.toMatchObject({ code: "delegation_not_delegator" });
-  }));
+    // a page names no pane: a person may cancel any task; the send on its way stops there
+    expect(await ask(DELEGATION_CANCEL_PATH, { id: delegation.id }, "page")).toMatchObject({ status: 200, json: { delegation: { state: "cancelled" } } });
+  });
+});
 
-it("answers a read that waits only once a task changed, and lists the tasks of one pane", () =>
-  served(async ({ book, sdk }) => {
-    const { delegation } = book.create("t3", "t2", "implement it", "k1", agents);
-    const waited = sdk.sessions.delegations({ id: delegation.id, since: delegation.updated_at, waitMs: 30_000 });
-    let settled = false;
-    void waited.then(() => { settled = true; });
-    // the read is in: the host lists tasks without the change, then waits for it
-    expect((await sdk.sessions.delegations({ paneId: "t2" })).map((each) => each.id)).toEqual([delegation.id]);
-    expect(settled).toBe(false);
-    book.receipt({ type: "task-receipt", pane_id: "t2", request_id: delegation.id, state: "accepted", accepted_at: 1 });
-    expect((await waited)[0]).toMatchObject({ id: delegation.id, state: "accepted" });
-    expect(await sdk.sessions.delegations({ paneId: "t1" })).toEqual([]);
-    expect(await sdk.sessions.delegations()).toHaveLength(1);
-  }));
+describe("delegations on another PC", () => {
+  it("sends a machine-scoped client's reads, tasks and cancels to that PC, which the router forwards", async () => {
+    const paths: string[] = [];
+    const transport: OvisTransport = {
+      async fetch(path) { paths.push(path); return Response.json(path.includes("cancel") || path.includes("create") ? { delegation: { id: "d" } } : { delegations: [] }); },
+      openSocket() { throw new Error("no socket"); },
+    };
+    const worker = createNativeClient({ transport }, "worker");
+    await worker.sessions.delegations({ paneId: "B" });
+    await worker.sessions.delegate({ from: "A", to: "B", message: "review", key: "k1" });
+    await worker.sessions.cancelDelegation("d", { by: "A" });
+    expect(paths).toEqual(["/api/machines/worker/delegations?pane_id=B", "/api/machines/worker/delegations/create", "/api/machines/worker/delegations/cancel"]);
+    for (const path of ["delegations/create", "delegations/cancel"]) {
+      expect(forwardKind(machineRoute(`/api/machines/worker/${path}`), "POST", { ownWindowDrives: () => false }, false, false)).not.toBeNull();
+    }
+    expect(forwardKind(machineRoute("/api/machines/worker/delegations"), "GET", { ownWindowDrives: () => false }, false, false)).not.toBeNull();
+  });
 
-it("says before any send that a pane with no target takes no task, and names its Terminal", () =>
-  served(async ({ sdk, book }) => {
-    await expect(sdk.sessions.delegate({ from: "t3", to: "t1", message: "do it", key: "k1" }))
-      .rejects.toMatchObject({ kind: "unsupported", code: "delegation_target_required", details: { pane_id: "t1", terminal: "t1" } });
-    expect(book.list()).toEqual([]);
-    expect(DELEGATIONS_PATH).toBe("/api/delegations");
-  }));
+  it("keeps an SDK caller an SDK caller through another PC's proxy, so the approval gate holds there too", async () => {
+    const forwarded: (string | null)[] = [];
+    const machine = { endpoint: () => ({ url: "https://worker.invalid", token: "fake" }), trackTerminal: () => () => {} };
+    spyOn(globalThis, "fetch").mockImplementation((async (_url: RequestInfo | URL, init?: RequestInit) => {
+      forwarded.push(new Headers(init?.headers).get(SDK_CLIENT_HEADER));
+      return Response.json({});
+    }) as typeof fetch);
+    const transport = createHttpTransport({ url: "https://worker.invalid", fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      return forwardMachineRequest(machine as never, { request, url: new URL(request.url), path: "pane/keys", kind: "api", id: "worker", readOnly: false, owner: true, herdrSidebar: undefined });
+    }) as typeof fetch });
+    await transport.fetch("/api/machines/worker/pane/keys", { method: "POST", body: JSON.stringify({ pane_id: "B", keys: ["enter"] }) });
+    expect(forwarded).toEqual(["sdk"]);
+  });
+});

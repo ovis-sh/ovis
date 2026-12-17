@@ -212,6 +212,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     inputSchema: {
       type: "object",
       properties: {
+        ...MACHINE_ID_PROP,
         from: { type: "string", minLength: 1, description: "Your own pane id: the delegator." },
         message: { type: "string", minLength: 1, description: "The task, as the target agent should read it." },
         key: { type: "string", minLength: 1, maxLength: 128, description: "A key of your own for this task (a UUID). Retry with the same key." },
@@ -241,6 +242,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     inputSchema: {
       type: "object",
       properties: {
+        ...MACHINE_ID_PROP,
         paneId: { type: "string", minLength: 1 },
         id: { type: "string", minLength: 1 },
         since: { type: "number", description: "The updated_at you last saw." },
@@ -257,6 +259,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     inputSchema: {
       type: "object",
       properties: {
+        ...MACHINE_ID_PROP,
         id: { type: "string", minLength: 1 },
         by: { type: "string", minLength: 1, description: "Your own pane id: the delegator." },
         takeBack: { type: "boolean" },

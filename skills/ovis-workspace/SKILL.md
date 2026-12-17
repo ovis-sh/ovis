@@ -1,6 +1,6 @@
 ---
 name: ovis-workspace
-description: Finds the Ovis pane and PC the agent itself runs in, lists that PC's workspaces, tabs and panes, opens a new tab with a shell or an agent in it, splits a pane, and opens and drives any web page (read, click, type, scroll, screenshot) in a browser panel the person sees, beside its pane, in a split or in a new tab, and hands a task to another agent's pane (status, result, cancel, take back), all through the ovis command line (ovis sdk call). Use when the person asks what is open in their Ovis workspace, asks for a new tab or a split to work in, asks to start another agent beside this one, asks the agent to open, use or test a web page (a localhost dev server or any site) in the browser, or asks it to have another agent (Codex, Claude Code, Pi, agy) do a task.
+description: Finds the Ovis pane and PC the agent itself runs in, lists that PC's workspaces, tabs and panes, opens a new tab with a shell or an agent in it, splits a pane, and opens and drives any web page (read, click, type, scroll, screenshot) in a browser panel the person sees, beside its pane, in a split or in a new tab, and hands a task to another agent's pane (status, result, cancel, take back), all through the ovis command line (ovis sdk call). Use when the person asks what is open in their Ovis workspace, asks for a new tab or a split to work in, asks to start another agent beside this one, asks the agent to open, use or test a web page (a localhost dev server or any site) in the browser, or asks it to have another agent (Codex, Claude Code, Pi) do a task.
 ---
 
 # ovis-workspace
@@ -193,10 +193,11 @@ Only when the person asks you to have another agent do something. Do steps 1 and
    ovis sdk call sessions.delegate --input '{"from":"PANE_ID","to":"TARGET_PANE","target":TARGET,"message":"TASK","key":"KEY"}'
    ```
 
-   `TARGET` is the row's `target` object as listed. The answer is the task: keep its `id`. When the answer is not
-   clear (`timeout`, `outcome_unknown`), call again with the same key and message: one key never sends twice.
-   For a new agent instead, give `"open":{"agent":"codex","workspaceId":"WORKSPACE_ID"}` in place of `to` and
-   `target`: Ovis starts it in a new tab of your workspace (yours: step 7 closes it) and waits for its conversation.
+   `TARGET` is the row's `target` object as listed. Ovis sends the task once and answers when it went: keep the
+   answer's `id`. When the answer is not clear (`timeout`, `outcome_unknown`), call again with the same key and
+   message: it answers the same task and never sends it twice. For a new agent instead, give
+   `"open":{"agent":"codex","workspaceId":"WORKSPACE_ID"}` in place of `to` and `target`: Ovis starts it in a new tab
+   of your workspace (yours: step 7 closes it) and gives it the task once its conversation is confirmed.
 3. **Follow it**, without quick repeated reads:
 
    ```sh
@@ -225,6 +226,9 @@ The person sees each task as a card in both panes' Chat, with the other pane and
 | `delegation_target_required` | That pane offers no confirmed conversation. Tell the person and offer its Terminal. |
 | `delegation_loop`, `delegation_self` | That pane already works for yours, directly or through others. Do the task yourself, or ask the person. |
 | `delegation_key_reused` | That key was another task's. Use a new key for a new task. |
+| `delegation_in_progress` | That key's task is being made now. Read it with `sessions.delegations`; never ask again. |
+| `pending_target_changed` | The pane shows another conversation than the one you listed. List the sessions again, and ask the person. |
+| `delegation_launch_failed` | The opened agent gave no confirmed conversation in time: nothing was sent. Tell the person; the tab is yours to close. |
 | `delegation_waiting` | The target asks its person something now. Tell the person; delegate after they answer. |
 | `delegation_not_delegator` | Only the pane that delegated a task (`by`), or the person, cancels it. |
 | `delegation_not_running` | The target does not show the task's turn running yet (or it waits behind another): an interrupt now could stop something else. Read the task again with `waitMs`, then retry once. |
