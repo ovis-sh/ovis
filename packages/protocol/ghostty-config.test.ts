@@ -56,6 +56,13 @@ describe("foldGhostty", () => {
     expect(JSON.stringify(values)).not.toContain("window-padding-x = 4");
   });
 
+  it("takes a key that names an Object property for any other key, setting nothing it inherits", () => {
+    const { values } = fold("constructor = EXAMPLE\ntostring = x\n__proto__ = y\n");
+    expect(values.others).toEqual(["constructor", "tostring"]);
+    expect(Object.keys(values).sort()).toEqual(["colors", "fontFamily", "others", "unparsed"]);
+    expect(JSON.stringify(values)).not.toContain("EXAMPLE");
+  });
+
   it("counts a line whose key is no Ghostty key, and keeps none of its text", () => {
     const { values } = fold("-----BEGIN OPENSSH PRIVATE KEY-----\nOPENAI_API_KEY=sk-live\n{\"token\": \"x\"}\nroot:x:0:0:root:/root:/bin/bash\nFont-Size = 30\nfont-size = 12\n");
     expect([values.unparsed, values.others, values.fontSize]).toEqual([5, [], "12"]);

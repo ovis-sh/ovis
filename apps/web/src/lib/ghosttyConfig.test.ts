@@ -56,6 +56,20 @@ describe("ghosttyImport", () => {
     expect(ghosttyImport(read({ colors: { palette: { "4": "#0000ff" } } }), true).theme?.dark).toMatchObject({ base00: "#282c34", base05: "#ffffff", base0D: "#0000ff" });
   });
 
+  it("makes no theme of palette colors that have no place, nor of a theme's colors Ovis cannot read, and reports only what it took", () => {
+    const onlySkipped = ghosttyImport(read({ colors: { palette: { "0": "#000000", "12": "#0000ff" } } }), true);
+    expect(onlySkipped.theme).toBeNull();
+    expect(onlySkipped.applied).toEqual([]);
+    const bad = ghosttyImport(read({ theme: "Odd", themes: [{ name: "Odd", colors: { background: "black", foreground: "#eeeeee", palette: { "1": "bad", "2": "#00ff00" } } }] }), true);
+    expect(bad.applied.map(({ key, value }) => [key, value])).toEqual([["palette", "2"], ["theme", "Odd"]]);
+    expect(bad.skipped).toEqual([{ key: "background", reason: "not-color", detail: "black" }, { key: "palette", reason: "not-color", detail: "1=bad" }]);
+    expect(bad.theme?.dark).toMatchObject({ base00: "#282c34", base05: "#eeeeee", base0B: "#00ff00" });
+  });
+
+  it("takes a key named like an Object property for an unused key", () => {
+    expect(ghosttyImport(read({ others: ["constructor", "cursor-style"] }), true)).toMatchObject({ unused: ["constructor"], skipped: [{ key: "cursor-style", reason: "cursor" }] });
+  });
+
   it("lists includes and themes that were not read as skipped", () => {
     const result = ghosttyImport(read({ theme: "/abs/theme", unread: [{ kind: "config-file", path: "/home/me/nowhere", reason: "unreadable" }, { kind: "theme", path: "/abs/theme", reason: "unreadable" }] }), true);
     expect(result.skipped).toEqual([

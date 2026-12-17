@@ -114,6 +114,15 @@ describe("readGhosttyConfig", () => {
     expect(readGhosttyConfig(main, places)).toMatchObject({ files: [main, join(home, "A")], fontSize: "9", unread: [] });
   });
 
+  it("keeps both sides of a light and dark pair that name one theme file", () => {
+    put(join(home, ".config", "ghostty", "themes", "Mine"), "background = #101010\nforeground = #eeeeee\n");
+    const config = put(join(home, "pair"), "theme = dark:Mine,light:Mine\n");
+    const read = readGhosttyConfig(config, places);
+    if (!("files" in read)) throw new Error(JSON.stringify(read));
+    expect(read.themes.map(({ name, side, colors }) => [name, side, colors.background])).toEqual([["Mine", "dark", "#101010"], ["Mine", "light", "#101010"]]);
+    expect(read.unread).toEqual([]);
+  });
+
   it("expands ~/ in a theme path", () => {
     put(join(home, "mytheme"), "background = #123456\n");
     const config = put(join(home, "t"), "theme = ~/mytheme\n");
