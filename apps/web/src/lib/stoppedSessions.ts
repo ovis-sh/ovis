@@ -1,13 +1,14 @@
 /**
  * The agents a restart of a PC's runtime stopped (GET /api/sessions/stopped, apps/host/core/stopped-sessions.ts), read
  * again whenever a PC's roster names another runtime (`herdr_lifetime`), and the person's Restore or Not now. Only a PC
- * this device drives is asked: a watching device could not act on the answer. A PC that predates the route, or does
- * not answer, offers nothing. What is shown is filtered by the roster now: a pane that is gone or has an agent again
+ * this device drives is asked: a watching device could not act on the answer. A PC that predates the route offers
+ * nothing; one whose read failed offers nothing until it is asked again on its next connection. What is shown is filtered by the roster now: a pane that is gone or has an agent again
  * is not offered, whatever the last answer said; the PC checks again before it starts anything.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { StoppedSession, StoppedSessionsOutcome, StoppedSessionsRequest } from "../../../../packages/protocol/stopped-sessions.ts";
+import { routeMissing } from "@ovis/sdk/host";
 import { host } from "./host.ts";
 
 export interface StoppedOnPc {
@@ -77,7 +78,11 @@ export function useStoppedSessions(machines: readonly Machine[], drives: (machin
           live.current.set(machineId, { lifetime, reading });
         }
       },
-      () => settle({ restart: null, sessions: [] }),
+      (error: unknown) => {
+        // a PC from before the route offers nothing for this runtime; any other failure is asked again on its next connection
+        if (routeMissing(error)) settle({ restart: null, sessions: [] });
+        else if (!reading.signal.aborted) live.current.delete(machineId);
+      },
     );
   }, []);
 

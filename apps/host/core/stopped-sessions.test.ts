@@ -164,9 +164,7 @@ describe("agents a runtime restart stopped", () => {
     const service = run.service();
     const reached = Promise.withResolvers<void>();
     const held = Promise.withResolvers<PaneNow | null>();
-    run.state.shells.set("p1", null);
-    const asked = run.ports.pane;
-    run.ports.pane = async (paneId) => { if (paneId !== "p1") return asked(paneId); reached.resolve(); return held.promise; };
+    run.ports.pane = async () => { reached.resolve(); return held.promise; };
     const restoring = service.restore("life-2", ["p1"]);
     await reached.promise;
     service.stop();

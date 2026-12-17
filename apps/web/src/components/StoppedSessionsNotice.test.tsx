@@ -3,7 +3,7 @@ import { act } from "react";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { StoppedSessionsOutcome, StoppedSessionsRequest, StoppedSessionsResponse } from "../../../../packages/protocol/stopped-sessions.ts";
-import { ApiError } from "../../../../packages/sdk/host.ts";
+import { ApiError } from "@ovis/sdk/host";
 import { host } from "../lib/host.ts";
 import { MachineContext } from "../lib/machineContext.tsx";
 import { openPage, type Page } from "../lib/page.fixture.ts";

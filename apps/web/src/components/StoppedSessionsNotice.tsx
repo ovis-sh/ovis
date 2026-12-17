@@ -53,7 +53,7 @@ export function StoppedSessionsNotice({ api, pcName }: { api: StoppedSessionsApi
     setBusy(true);
     try {
       const outcomes = await acts();
-      setSaid(outcomes.map((outcome) => leftOver(outcome, t)).find((line) => line !== null) ?? null);
+      setSaid(leftOver({ results: outcomes.flatMap((outcome) => outcome.results) }, t));
     } catch (error) {
       setSaid(error instanceof Error ? error.message : String(error));
     } finally {
@@ -111,6 +111,7 @@ export function StoppedPaneBanner({ paneId }: { paneId: string }) {
   return (
     <div className="terminal-banner" role="status" data-testid="stopped-pane">
       <span>{session === null ? said : `${t("{agent} ran here until the restart ({time}). Restore starts it new.", { agent: agentDisplayName(session.agent), time: lastSeen(session, locale, t) })}`}</span>
+      {session !== null && said !== null && <span className="text-status-blocked" role="alert">{said}</span>}
       {session !== null && <EarlierSessions api={api} machineId={machineId} session={session} className="btn terminal-banner-action" />}
       {session !== null && <button type="button" className="btn terminal-banner-action" disabled={busy} onClick={() => void restore()}>{busy ? t("Restoring…") : t("Restore")}</button>}
       {session === null && <button type="button" className="btn terminal-banner-action" onClick={() => setSaid(null)}>{t("Dismiss")}</button>}

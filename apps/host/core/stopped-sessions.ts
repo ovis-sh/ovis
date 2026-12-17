@@ -236,6 +236,8 @@ const sameRecord = (a: Ledger, b: Ledger): boolean => JSON.stringify({ ...a, see
 export class StoppedSessions {
   private queue: Promise<unknown> = Promise.resolve();
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** set by stop(): a restore under way or asked after starts nothing */
+  private stopped = false;
 
   constructor(private readonly ports: StoppedSessionPorts) {}
 
@@ -247,6 +249,7 @@ export class StoppedSessions {
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
   }
@@ -340,8 +343,10 @@ export class StoppedSessions {
   /** Starts each pane named that is still offered, once, fresh in its own pane and folder, under the runtime `restartId` names. */
   async restore(restartId: string, paneIds: readonly string[]): Promise<StoppedSessionsOutcome> {
     return this.serial(async () => {
+      if (this.stopped) return { results: paneIds.map((pane_id) => stopping(pane_id)) };
       const { roster, restart, path, settling } = await this.settledLook();
-      const current = this.ports.current(restartId);
+      const runtime = this.ports.current(restartId);
+      const current = runtime === null ? null : () => !this.stopped && runtime();
       let ledger = path === null ? null : readLedger(path);
       if (roster === null || path === null || current === null || roster.lifetime !== restartId || ledger === null || ledger === "foreign" || settling > 0) {
         return { results: paneIds.map((pane_id) => changed(pane_id)) };
@@ -353,7 +358,7 @@ export class StoppedSessions {
         if (offer === undefined) { results.push(notOffered(paneId)); continue; }
         const now = await this.ports.pane(paneId).catch(() => null);
         const busy = refusal(offer, now);
-        if (busy !== null || !current()) { results.push({ pane_id: paneId, outcome: "refused", error: busy ?? changed(paneId).error! }); continue; }
+        if (busy !== null || !current()) { results.push({ pane_id: paneId, outcome: "refused", error: busy ?? (this.stopped ? stopping(paneId) : changed(paneId)).error! }); continue; }
         // claimed before the start, among this runtime's servers and in this one's file: none is started twice
         const ours = this.ports.claims.claim(offer.origin, paneId);
         ledger = withStopped(ledger, ledger.restart!.stopped.filter((candidate) => candidate !== offer));
@@ -364,7 +369,8 @@ export class StoppedSessions {
         // only a start refused before anything was typed is offered again; any other may have typed its line already
         if (!START_REFUSED.has(started.error.code)) { results.push({ pane_id: paneId, outcome: "unconfirmed", error: started.error }); continue; }
         results.push({ pane_id: paneId, outcome: "refused", error: started.error });
-        ledger = withStopped(ledger, [...ledger.restart!.stopped, { ...offer, origin: `${offer.origin}+${this.ports.now()}` }]);
+        // the claim above dropped the restart's record with its last offer: it comes back with this one
+        ledger = withStopped({ ...ledger, restart: ledger.restart ?? { ...restart, stopped: [] } }, [...(ledger.restart?.stopped ?? []), { ...offer, origin: `${offer.origin}+${this.ports.now()}` }]);
         writeLedger(path, ledger);
       }
       return { results };
@@ -389,5 +395,7 @@ function refusal(offer: Offer, now: PaneNow | null): { code: string; message: st
 
 const changed = (pane_id: string): StoppedSessionResult =>
   ({ pane_id, outcome: "refused", error: { code: "restart_changed", message: "The runtime changed since this list: read it again." } });
+const stopping = (pane_id: string): StoppedSessionResult =>
+  ({ pane_id, outcome: "refused", error: { code: "server_stopping", message: "This Ovis server is stopping: nothing was started." } });
 const notOffered = (pane_id: string): StoppedSessionResult =>
   ({ pane_id, outcome: "refused", error: { code: "not_offered", message: "This pane is not offered any more." } });
