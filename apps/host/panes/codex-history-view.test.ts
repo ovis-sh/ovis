@@ -393,7 +393,16 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       const before = await display();
       expect(before?.turns).toHaveLength(2);
       await daemon("listen");
-      expect((await display())?.history_id).toBe(before!.history_id);
+      const listFiles = fs.readdirSync;
+      const withClosedFd = spyOn(fs, "readdirSync").mockImplementation(new Proxy(listFiles, {
+        apply(target, receiver, args) {
+          const names = Reflect.apply(target, receiver, args);
+          return args[0] === `/proc/${child.pid}/fd` ? ["9999", ...names] : names;
+        },
+      }));
+      try {
+        expect((await display())?.history_id).toBe(before!.history_id);
+      } finally { withClosedFd.mockRestore(); }
       db.exec("BEGIN; SELECT * FROM threads");
       expect((await display())?.history_id).toBe(before!.history_id);
       expect((await readCodexHistoryView("t1", main, {}, home))?.turns).toHaveLength(2);
