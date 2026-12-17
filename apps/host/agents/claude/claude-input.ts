@@ -252,38 +252,48 @@ export function claudeFoldedPasteMatches(live: string, pasted: string): boolean 
   return extraLines === 0 && normalized.length >= FOLDED_SINGLE_LINE_MIN;
 }
 
+/** How far Claude Code's text reaches across its box: two columns short of the rule (2.1.351 never draws past them). */
+const CLAUDE_RIGHT_MARGIN = 2;
+
 /**
- * Whether `live` holds `over + pasted` after Claude echoes a Send anyway paste, allowing terminal
- * display wraps (with optional 2-space continuation indent) while still rejecting edits or extra
- * spaces/newlines on short rows.
+ * Whether Claude Code's box rows spell `text`: the one place that knows what Claude's layout and herdr's read of it
+ * change. A row soft-wraps where the text reaches Claude's right margin, inside a word or at a space the wrap then
+ * takes, and the next row is indented two columns. At the end, whitespace may be missing: herdr's read drops the
+ * spaces and tabs that end a row, Claude drops whitespace that ends a message itself, and the row after a full one,
+ * where Claude moves its cursor, reads empty. Anything else, such as a row cut short before the margin or an empty
+ * row after a short one, is an edit. `widths` are the rows' drawn widths, prompt included; with `anyWrap` any row may continue the one before (a
+ * copy Claude put back, laid out at another width). Walked over the set of places the text can be at, never a regex:
+ * one built from the rows backtracks exponentially over a box of blank rows.
  */
-export function claudeSendAnywayMatches(live: string, over: string, pasted: string): boolean {
-  const box = claudeInputBox(live);
-  if (box === null || box === "clipped") return false;
-  const rawRows = box.raw.map(boxRowText);
-  if (rawRows.join("\n") === over + pasted) return true;
-  const text = (over + pasted).replace(/\u00a0/g, " ");
-  const rows = rawRows.map((row) => row.replace(/\u00a0/g, " "));
+function rowsSpell(rows: readonly string[], widths: readonly number[], boxWidth: number, text: string, anyWrap: boolean): boolean {
+  const edge = boxWidth - CLAUDE_RIGHT_MARGIN;
+  const last = rows.length > 1 && rows.at(-1)!.trim() === "" && widths.at(-2)! >= edge - 1 ? rows.length - 1 : rows.length;
   let at = new Set([0]);
-  rows.forEach((rawRow, index) => {
+  for (let index = 0; index < last && at.size > 0; index++) {
     const next = new Set<number>();
-    const candidates = index > 0 && rawRow.startsWith("  ") ? [rawRow, rawRow.slice(2)] : [rawRow];
-    const prevWidth = index > 0 ? displayWidth(box.plain[index - 1]!) : 0;
-    for (const row of candidates) {
+    const shown = rows[index]!;
+    const prevWidth = index > 0 ? widths[index - 1]! : 0;
+    for (const row of index > 0 && shown.startsWith("  ") ? [shown.slice(2), shown] : [shown]) {
       const firstWord = row.match(/^\S+/)?.[0] ?? "";
-      const wordWrap = index > 0 && row.length > 0 && (prevWidth >= box.width - 1 || (firstWord.length > 0 && prevWidth + 1 + displayWidth(firstWord) > box.width));
-      const charWrap = index > 0 && row.length > 0 && prevWidth >= box.width - 1;
+      const charWrap = index > 0 && row.length > 0 && (anyWrap || prevWidth >= edge);
+      const wordWrap = charWrap || (index > 0 && firstWord.length > 0 && prevWidth + 1 + displayWidth(firstWord) > edge);
       for (const from of at) {
-        const starts = index === 0 ? [from]
-          : text[from] === "\n" ? [from + 1]
-            : text[from] === " " ? (wordWrap ? [from, from + 1] : [])
-              : charWrap ? [from] : [];
+        const starts = index === 0 ? [from] : text[from] === "\n" ? [from + 1]
+          : text[from] === " " ? (wordWrap ? [from, from + 1] : []) : charWrap ? [from] : [];
         for (const start of starts) if (text.startsWith(row, start)) next.add(start + row.length);
       }
     }
     at = next;
-  });
-  return at.has(text.length);
+  }
+  return [...at].some((from) => text.slice(from).trim() === "");
+}
+
+/** Whether `live` holds `over + pasted` after Claude echoes a Send anyway paste, as rowsSpell reads a box. */
+export function claudeSendAnywayMatches(live: string, over: string, pasted: string): boolean {
+  const box = claudeInputBox(live);
+  if (box === null || box === "clipped") return false;
+  const rows = box.raw.map((raw) => boxRowText(raw).replace(/\u00a0/g, " "));
+  return rowsSpell(rows, box.plain.map(displayWidth), box.width, (over + pasted).replace(/\u00a0/g, " "), false);
 }
 
 /**
@@ -341,28 +351,10 @@ export function claudeRestoredDraft(live: string, colors: string | null, sent: s
   if (foldedPlaceholder(box.plain.join("\n"))) return null;
   const rows = box.raw.map((raw, index) => {
     const row = boxRowText(raw);
-    const text = index === 0 ? withoutIdePill(row.slice(1)).replace(/^[ \u00a0]/, "") : row.replace(/^  /, "");
-    return text.replace(/\u00a0/g, " ");
+    return (index === 0 ? withoutIdePill(row.slice(1)).replace(/^[ \u00a0]/, "") : row).replace(/\u00a0/g, " ");
   });
-  // walked row by row over the set of places the sent text can be at, never a regex: one built from
-  // the rows backtracks exponentially over a box of blank rows
-  const text = sent.replace(/\u00a0/g, " ");
-  let at = new Set([0]);
-  rows.forEach((row, index) => {
-    const next = new Set<number>();
-    // A short row followed by another row can be an edit. At a write only a wrap forced by the right edge permits a soft wrap.
-    const prevWidth = index > 0 ? displayWidth(box.plain[index - 1]!) : 0;
-    const firstWord = row.match(/^\S+/)?.[0] ?? "";
-    const charWrap = index > 0 && row.length > 0 && (!forWrite || prevWidth >= box.width - 1);
-    const wordWrap = charWrap || (index > 0 && row.length > 0 && firstWord.length > 0 && prevWidth + 1 + displayWidth(firstWord) > box.width);
-    for (const from of at) {
-      const starts = index === 0 ? [from] : text[from] === "\n" ? [from + 1]
-        : text[from] === " " ? (wordWrap ? [from, from + 1] : []) : charWrap ? [from] : [];
-      for (const start of starts) if (text.startsWith(row, start)) next.add(start + row.length);
-    }
-    at = next;
-  });
-  return at.has(text.length) ? sent : null;
+  // At a write only a wrap Claude's margin forced is one; a copy Claude put back may have been laid out at another width.
+  return rowsSpell(rows, box.plain.map(displayWidth), box.width, sent.replace(/\u00a0/g, " "), !forWrite) ? sent : null;
 }
 
 /**

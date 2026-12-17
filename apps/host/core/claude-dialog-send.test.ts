@@ -422,6 +422,24 @@ it.skipIf(!linux).each(["trimmed", "space", "extra", "double-space"] as const)(
   },
 );
 
+it.skipIf(!linux).each([
+  ["hello ", "hello", true],
+  ["hello ", "hello ", true],
+  ["hello  ", "hello", true],
+  ["hello\t", "hello", true],
+  ["hello ", "hello there", false],
+] as const)("commits a message that ends in whitespace hc's read drops at the row's end (%j shown as %j)", async (text, shown, ok) => {
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = [RULE, "❯ ", RULE].join("\n");
+  onCall = call => {
+    if (call.method === "pane.send_text") screen = [RULE, "❯ " + shown, RULE].join("\n");
+  };
+  if (ok) await submit()("w:p1", text, text, Date.now());
+  else await expect(submit()("w:p1", text, text, Date.now())).rejects.toMatchObject({ code: "submit_partial" });
+  expect(typed().map(call => call.method)).toEqual(ok ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
+});
+
 it.skipIf(!linux).each(["matching", "wrong-lines", "extra-words"] as const)(
   "handles fresh multiline pastes Claude folds into a placeholder (%s)", async mode => {
     const text = "first\nsecond\nthird";
