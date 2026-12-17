@@ -31,13 +31,15 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * A browser as the launcher meets one, on the pipe Chrome speaks on (commands on its descriptor 3, answers on 4). As
  * Chrome on Linux was measured to do, it keeps a lock in its profile, which names the PC and its own process, and a
  * socket in a folder of the temp folder while it runs, takes both away when it is asked to close or its pipe ends, and
- * leaves both behind when a signal ends it; a lock an earlier one left gives way to its own. It writes what it found
- * of an earlier browser as it started, each call it heard and a SIGTERM to `heard.log` beside the profile.
- * OVIS_FAKE_BROWSER: `no-sandbox` and `leaves` end it as it starts; `hangs` keeps it running when it is asked to close
- * or sent a SIGTERM; a call's name ends it at that call, as a crash would.
+ * leaves both behind when a signal ends it. A lock an earlier one left gives way to its own, unless it names another
+ * PC or a process that runs on this one: the browser then ends as it starts, with Chrome's code for a profile that
+ * another browser has (21). It writes what it found of an earlier browser as it started, each call it heard and a
+ * SIGTERM to `heard.log` beside the profile. OVIS_FAKE_BROWSER: `no-sandbox` and `leaves` end it as it starts, whatever
+ * lock is there; `hangs` keeps it running when it is asked to close or sent a SIGTERM; a call's name ends it at that
+ * call, as a crash would.
  */
 const FAKE_BROWSER = String.raw`
-const { appendFileSync, createReadStream, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync, writeSync } = require("node:fs");
+const { appendFileSync, createReadStream, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync, writeSync } = require("node:fs");
 const { hostname } = require("node:os");
 const { dirname, join } = require("node:path");
 const profile = process.argv.find((arg) => arg.startsWith("--user-data-dir=")).slice("--user-data-dir=".length);
@@ -47,6 +49,10 @@ const links = ["SingletonLock", "SingletonSocket", "SingletonCookie"];
 note("found " + JSON.stringify({ profile: readdirSync(profile).filter((name) => links.includes(name)), temp: readdirSync(process.env.TMPDIR) }));
 if (how === "no-sandbox") { process.stderr.write("[1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox!\n"); process.exit(1); }
 if (how === "leaves") process.exit(0);
+const runs = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+let held = null;
+try { held = readlinkSync(join(profile, "SingletonLock")); } catch {}
+if (held !== null && (held.slice(0, held.lastIndexOf("-")) !== hostname() || runs(Number(held.slice(held.lastIndexOf("-") + 1))))) process.exit(21);
 for (const name of links) rmSync(join(profile, name), { force: true });
 const folder = mkdtempSync(join(process.env.TMPDIR, "org.chromium.Chromium."));
 writeFileSync(join(folder, "SingletonSocket"), "");
@@ -136,7 +142,7 @@ it.skipIf(process.platform === "win32")("closes the browser over its pipe, with 
 }));
 
 it.skipIf(process.platform === "win32")("takes away the lock and the socket folder a browser that ended on its own left behind, before it says that the page is gone", () => withFakeBrowser("Page.captureScreenshot", async ({ browser, left }) => {
-  const exited = Promise.withResolvers<{ profile: string[]; temp: string[] }>();
+  const exited = Promise.withResolvers<Leftovers>();
   const page = await browser.openPage({ onFrame: () => undefined, onExit: () => exited.resolve(left()) });
   expect(left().profile).toEqual(LINKS);
   await page.screenshot().catch(() => undefined);
@@ -176,4 +182,22 @@ it.skipIf(process.platform === "win32")("kills a browser that does not close whe
 it.skipIf(process.platform === "win32")("names the setting that runs the browser without a sandbox where Chrome said it has none", () => withFakeBrowser("no-sandbox", async ({ browser }) => {
   const failure = await browser.openPage(EVENTS).then(() => null, (error: unknown) => error as Error);
   expect(failure?.message).toContain("OVIS_BROWSER_NO_SANDBOX=1");
+}));
+
+for (const [whose, theirs] of [
+  ["a browser on another PC", "another-pc-4242"],
+  ["a process that runs on this PC", `${hostname()}-${process.pid}`],
+] as const) it.skipIf(process.platform === "win32")(`names the lock of ${whose} where Chrome left the profile to it, and leaves that lock there`, () => withFakeBrowser("", async ({ browser, lock, hold }) => {
+  hold(theirs);
+  const failure = await browser.openPage(EVENTS).then(() => null, (error: unknown) => error as Error);
+  expect(failure?.message).toContain(theirs);
+  expect(lock()).toBe(theirs);
+}));
+
+it.skipIf(process.platform === "win32")("does not blame a lock that lies on the profile for a start that failed for another reason", () => withFakeBrowser("leaves", async ({ browser, lock, hold }) => {
+  hold("another-pc-4242");
+  const failure = await browser.openPage(EVENTS).then(() => null, (error: unknown) => error as Error);
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure?.message).not.toContain("another-pc-4242");
+  expect(lock()).toBe("another-pc-4242");
 }));

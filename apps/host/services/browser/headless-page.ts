@@ -71,6 +71,11 @@ const LAST_WORDS_MS = 500;
 const PROFILE_LOCK = "SingletonLock";
 const PROFILE_SOCKET = "SingletonSocket";
 const PROFILE_COOKIE = "SingletonCookie";
+/**
+ * The code Chrome ends with when it leaves the profile to the browser that has it (its RESULT_CODE_PROFILE_IN_USE):
+ * measured for a browser that runs on this PC, and for a lock that names another PC.
+ */
+const PROFILE_IN_USE = 21;
 
 /** Where Chrome, Chromium, Edge or Brave is on this PC: OVIS_CHROME_PATH when set, else the usual places. */
 export function findChrome(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -196,6 +201,11 @@ interface Running {
   close(): void;
 }
 
+/** Where a link in the profile points, or null where there is none by that name. */
+function linkIn(profile: string, name: string): string | null {
+  try { return readlinkSync(join(profile, name)); } catch { return null; }
+}
+
 /** The lock Chrome writes on the profile it runs on: the PC's name, as `gethostname` gives it, and its own process number. */
 const lockOf = (pid: number): string => `${hostname()}-${pid}`;
 
@@ -210,9 +220,8 @@ const lockOf = (pid: number): string => `${hostname()}-${pid}`;
  * are the socket and the cookie beside it: a browser on a PC that shares this folder may well have the same number.
  */
 function clearLock(profile: string, pid: number): void {
-  const link = (name: string): string | null => { try { return readlinkSync(join(profile, name)); } catch { return null; } };
-  if (link(PROFILE_LOCK) !== lockOf(pid)) return;
-  const socket = link(PROFILE_SOCKET);
+  if (linkIn(profile, PROFILE_LOCK) !== lockOf(pid)) return;
+  const socket = linkIn(profile, PROFILE_SOCKET);
   const folder = socket !== null && basename(socket) === PROFILE_SOCKET ? dirname(socket) : null;
   try {
     for (const name of [PROFILE_SOCKET, PROFILE_COOKIE, PROFILE_LOCK]) rmSync(join(profile, name), { force: true });
@@ -244,7 +253,8 @@ async function startBrowser(profile: string): Promise<Running> {
   const child: ChildProcess = spawn(chrome, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   // a process that could not be started reports `error` and may never report `exit`
   let failed: (Error & { code?: string }) | undefined;
-  const gone = new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.once("error", (error) => { failed = error; resolve(); }); });
+  let code: number | null | undefined;
+  const gone = new Promise<void>((resolve) => { child.once("exit", (exitCode) => { code = exitCode; resolve(); }); child.once("error", (error) => { failed = error; resolve(); }); });
   const [output, input] = [child.stdio[3], child.stdio[4]];
   if (output === null || output === undefined || input === null || input === undefined) {
     await gone;
@@ -284,9 +294,12 @@ async function startBrowser(profile: string): Promise<Running> {
         const timer = setTimeout(resolve, LAST_WORDS_MS);
         void saidAll.then(() => { clearTimeout(timer); resolve(); });
       });
-      throw new Error(/No usable sandbox/.test(said)
-        ? "Chrome has no usable sandbox here; set OVIS_BROWSER_NO_SANDBOX=1 to run the agent's browser without one"
-        : "the browser ended as it started");
+      if (/No usable sandbox/.test(said)) throw new Error("Chrome has no usable sandbox here; set OVIS_BROWSER_NO_SANDBOX=1 to run the agent's browser without one");
+      // By that code Chrome left the profile to the browser that has it. Its own lock, had it written one, went as it
+      // ended (clearLock): the lock on the profile is that browser's. Without the code a lock there says nothing: one
+      // a browser of this PC left behind gives way to the next start, and is still there if that start failed first
+      const theirs = code === PROFILE_IN_USE ? linkIn(profile, PROFILE_LOCK) : null;
+      throw new Error(theirs === null ? "the browser ended as it started" : `another browser has the agent profile (its lock ${join(profile, PROFILE_LOCK)} reads ${theirs})`);
     }
     await pipe.call("Target.setDiscoverTargets", { discover: true });
   } catch (error) {
