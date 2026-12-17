@@ -179,6 +179,14 @@ describe("what the log keeps of a command", () => {
     for (const command of ["claude", "codex", "/model", "opencode", "gemini-cli"]) expect(firstWord(`${command} x`)).toBe(command);
   });
 
+  it("reads a quoted assignment whole, and skips what env's own options take", () => {
+    expect(firstWord("PASSWORD='my secret phrase' psql -h db")).toBe("psql");
+    expect(firstWord('API_KEY="hunter two" claude')).toBe("claude");
+    expect(firstWord("env -u HOME -C /tmp A='x y' codex exec")).toBe("codex");
+    expect(firstWord("env --unset=HOME codex")).toBe("codex");
+    expect(firstWord("TOKEN='never closed claude")).toBeUndefined();
+  });
+
   it("names an agent launched with a secret in front of it, without the secret", async () => {
     const dir = stateDir();
     const log = new AuditLog(dir);
@@ -189,6 +197,22 @@ describe("what the log keeps of a command", () => {
     await creating?.end("/api/tab/create", 502);
     expect(lines(dir).map(({ target }) => target)).toEqual([{ workspace: "w1", command: "claude" }]);
     expect(readFileSync(join(dir, AUDIT_FILE), "utf8")).not.toContain("ghp_");
+  });
+});
+
+describe("an approval", () => {
+  it("names the option chosen, never the text typed with it", async () => {
+    const dir = stateDir();
+    const log = new AuditLog(dir);
+    for (const answer of [{ option_index: 1, custom_text: "my secret note" }, { option_indices: [0, 2] }, { custom_text: "typed answer" }]) {
+      const request = new Request("https://pc.invalid/api/pane/prompt/answer", { method: "POST", body: JSON.stringify({ pane_id: "w1:p2", prompt_id: "q1", ...answer }) });
+      const pending = log.beginRequest(phoneActor, request, new URL(request.url));
+      await request.json();
+      await pending?.end("/api/pane/prompt/answer", 200);
+    }
+    expect(lines(dir).map(({ target }) => target)).toEqual([{ pane: "w1:p2", option: "1" }, { pane: "w1:p2", option: "0,2" }, { pane: "w1:p2" }]);
+    const raw = readFileSync(join(dir, AUDIT_FILE), "utf8");
+    for (const secret of ["my secret note", "typed answer"]) expect(raw).not.toContain(secret);
   });
 });
 
@@ -252,13 +276,26 @@ describe("the agent link", () => {
     await audited.call("thread_config_set", { thread: "t-1", config_id: "auto_approve", value: true });
     await audited.call("thread_config_set", { thread: "t-1", config_id: "sandbox_mode", value: "danger-full-access" });
     await audited.call("thread_config_set", { thread: "t-1", config_id: "note", value: "a long free text that is not a plain name" });
+    for (const [config, value] of [["api_key", "ghp_abcdef1234567890abcdef1234567890abcd"], ["aws_secret", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"], ["password", "hunter2"]] as const) {
+      await audited.call("thread_config_set", { thread: "t-1", config_id: config, value });
+    }
+    await audited.call("thread_config_set", { thread: "t-1", config_id: "ghp_abcdef1234567890abcdef1234567890abcd", value: null });
+    await audited.call("request_answer", { thread: "t-1", option_id: "allow_always", comment: "my secret reason" });
+    await audited.call("request_answer", { thread: "t-1", option_id: "ghp_abcdef1234567890abcdef1234567890abcd" });
     await expect(audited.call("thread_send", { thread: "t-1", prompt: "secret plan" })).rejects.toThrow("pipe closed");
     expect(lines(dir).map(({ what, target, outcome }) => ({ what, target, outcome }))).toEqual([
       { what: "fap thread_config_set", target: { thread: "t-1", config: "auto_approve", value: "true" }, outcome: "ok" },
       { what: "fap thread_config_set", target: { thread: "t-1", config: "sandbox_mode", value: "danger-full-access" }, outcome: "ok" },
-      { what: "fap thread_config_set", target: { thread: "t-1", config: "note" }, outcome: "ok" },
+      { what: "fap thread_config_set", target: { thread: "t-1", config: "note", value: "[redacted]" }, outcome: "ok" },
+      { what: "fap thread_config_set", target: { thread: "t-1", config: "api_key", value: "[redacted]" }, outcome: "ok" },
+      { what: "fap thread_config_set", target: { thread: "t-1", config: "aws_secret", value: "[redacted]" }, outcome: "ok" },
+      { what: "fap thread_config_set", target: { thread: "t-1", config: "password", value: "[redacted]" }, outcome: "ok" },
+      { what: "fap thread_config_set", target: { thread: "t-1", config: "[redacted]", value: "null" }, outcome: "ok" },
+      { what: "fap request_answer", target: { thread: "t-1", option: "allow_always" }, outcome: "ok" },
+      { what: "fap request_answer", target: { thread: "t-1", option: "[redacted]" }, outcome: "ok" },
       { what: "fap thread_send", target: { thread: "t-1" }, outcome: "failed" },
     ]);
-    expect(readFileSync(join(dir, AUDIT_FILE), "utf8")).not.toContain("secret plan");
+    const raw = readFileSync(join(dir, AUDIT_FILE), "utf8");
+    for (const secret of ["secret plan", "ghp_", "wJalrXUtnFEMI", "hunter2", "secret reason"]) expect(raw).not.toContain(secret);
   });
 });

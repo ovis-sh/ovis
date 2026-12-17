@@ -90,6 +90,33 @@ export function auditActor(facts: {
 const printable = (text: string): string => Array.from(text).filter((char) => { const code = char.codePointAt(0)!; return code >= 0x20 && code !== 0x7f; }).join("");
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** env's options that take the next word (`-u NAME`, `-C DIR`) */
+const ENV_TAKES_ONE = new Set(["-u", "--unset", "-C", "--chdir"]);
+
+/**
+ * `command`'s words as a shell splits them: a quoted run stays in its word with its quotes, so a quoted assignment
+ * (`PASSWORD='my secret phrase'`) is one word to skip, never words of its own. Null for a quote left open.
+ */
+function shellWords(command: string): string[] | null {
+  const words: string[] = [];
+  let word: string | null = null;
+  let quote: string | null = null;
+  for (const char of command) {
+    if (quote !== null) {
+      word += char;
+      if (char === quote) quote = null;
+    } else if (/\s/.test(char)) {
+      if (word !== null) words.push(word);
+      word = null;
+    } else {
+      if (char === "'" || char === '"') quote = char;
+      word = (word ?? "") + char;
+    }
+  }
+  if (quote !== null) return null;
+  if (word !== null) words.push(word);
+  return words;
+}
 const TOKEN_PREFIX = /^(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abprs]-|AKIA|ASIA|eyJ)/;
 /**
  * A word that may be a secret: a known token's prefix, an assignment, or a long run of letters mixed with digits that is
@@ -103,9 +130,14 @@ const tokenShaped = (word: string): boolean => TOKEN_PREFIX.test(word) || word.i
  * NAME=value assignments (which may hold a token); a word that looks like a secret is "[redacted]".
  */
 export function firstWord(command: string): string | undefined {
-  const words = command.trim().split(/\s+/);
-  let index = words[0] === "env" ? 1 : 0;
-  while (index < words.length && (ASSIGNMENT.test(words[index]!) || (index > 0 && words[0] === "env" && words[index]!.startsWith("-")))) index += 1;
+  const words = shellWords(command);
+  if (words === null) return undefined;
+  let index = 0;
+  if (words[0] === "env") {
+    index = 1;
+    while (index < words.length && (words[index]!.startsWith("-") || ASSIGNMENT.test(words[index]!))) index += ENV_TAKES_ONE.has(words[index]!) ? 2 : 1;
+  }
+  while (index < words.length && ASSIGNMENT.test(words[index]!)) index += 1;
   const word = words[index] ?? "";
   if (word === "") return undefined;
   if (tokenShaped(word)) return "[redacted]";
@@ -127,6 +159,13 @@ function targetOf(fields: Record<string, unknown>, into: Record<string, string>)
       into[key] = printable(value).slice(0, key === "path" || key === "cwd" ? 1024 : 256);
     }
   }
+  // the option an approval chose, by its index or id: never the text typed with it (custom_text, comment)
+  const index = fields["option_index"];
+  const indices = fields["option_indices"];
+  const id = fields["option_id"];
+  if (typeof index === "number" && Number.isSafeInteger(index)) into["option"] = String(index);
+  else if (Array.isArray(indices) && indices.length > 0 && indices.length <= 32 && indices.every((value) => typeof value === "number" && Number.isSafeInteger(value))) into["option"] = indices.join(",");
+  else if (typeof id === "string" && id !== "") into["option"] = NAME.test(id) && !tokenShaped(id) ? id : "[redacted]";
   const agent = fields["agent"];
   const command = typeof fields["command"] === "string" ? fields["command"]
     : typeof agent === "object" && agent !== null && typeof (agent as { kind?: unknown }).kind === "string" ? (agent as { kind: string }).kind : undefined;
@@ -362,6 +401,20 @@ export const connectionAudit = (data: object): FrameRecorder | undefined => conn
  */
 const FAP_READS: ReadonlySet<string> = new Set(["thread_list", "thread_read", "thread_config_get", "sessions", "harnesses", "models", "fleet", "devices"]);
 
+/**
+ * The values a thread's config option is logged with: the options harnesses offer for sandbox, approval and permission
+ * modes and reasoning effort, and on/off words. Any other value may be free text a caller sent (a key, a password), and
+ * is "[redacted]".
+ */
+const CONFIG_VALUES: ReadonlySet<string> = new Set([
+  "read-only", "workspace-write", "danger-full-access", "untrusted", "on-failure", "on-request", "never",
+  "default", "acceptEdits", "plan", "bypassPermissions", "dontAsk", "auto",
+  "none", "minimal", "low", "medium", "high", "xhigh", "max",
+  "on", "off", "enabled", "disabled", "allow", "deny", "ask",
+]);
+const configValue = (value: unknown): string => typeof value === "boolean" || value === null ? String(value)
+  : typeof value === "string" && CONFIG_VALUES.has(value) ? value : "[redacted]";
+
 /** `link` as an agent-link socket of `actor` uses it: each op that changes something is logged by its op and thread. */
 export function auditedLink(link: Link, log: AuditLog, actor: AuditActor): Link {
   const record = (op: string, params: Json, outcome: AuditEntry["outcome"]) => {
@@ -371,10 +424,12 @@ export function auditedLink(link: Link, log: AuditLog, actor: AuditActor): Link 
       targetOf(fields, target);
       const harness = typeof fields["harness"] === "string" ? firstWord(fields["harness"]) : undefined;
       if (harness !== undefined) target["command"] = harness;
-      // a config change names its setting, and a value that is a flag or a plain name (`danger-full-access`)
-      if (typeof fields["config_id"] === "string") target["config"] = printable(fields["config_id"]).slice(0, 64);
-      const value = fields["value"];
-      if (typeof value === "boolean" || (typeof value === "string" && NAME.test(value))) target["value"] = String(value);
+      // a config change names its setting, and its value only where it is a flag or one of the known options
+      const config = fields["config_id"];
+      if (typeof config === "string" && config !== "") {
+        target["config"] = tokenShaped(config) ? "[redacted]" : printable(config).slice(0, 64);
+        if (Object.hasOwn(fields, "value")) target["value"] = configValue(fields["value"]);
+      }
     }
     log.write({ ...actor, what: `fap ${op}`, ...(Object.keys(target).length === 0 ? {} : { target }), outcome });
   };

@@ -43,16 +43,18 @@ anywhere.
   - `ws <frame>`: a terminal connection's frame: `input`, `keys` and `insert` when typing starts, then once more after
     each pause of a minute, plus `submit`, `secret`, `take-over` and `pending-action`.
   - `fap <op>`: an agent link op that changes something, such as `thread_create`, `thread_send`,
-    `request_answer` or `thread_config_set` (which names its `config` and a `value` that is a flag or a plain name,
-    such as `auto_approve` `true` or `sandbox_mode` `danger-full-access`). Only the reads (`thread_list`,
+    `request_answer` or `thread_config_set`, which names its `config` and a `value`: a flag, or one of the known
+    options for sandbox, approval and permission modes and reasoning effort (such as `auto_approve` `true` or
+    `sandbox_mode` `danger-full-access`). Any other value is `[redacted]`, since it may be free text. Only the reads (`thread_list`,
     `thread_read`, `thread_config_get`, `sessions`, `harnesses`, `models`, `fleet`, `devices`) are left out, so an
     op added later is logged. A call that fails is logged as `failed`.
   - `GET /ws` and `GET /ws/fap`: a connection opened.
 - `target`: the ids and paths the action named (`pane`, `to_pane`, `tab`, `workspace`, `path`, `cwd`, `pc`, `browser`,
-  `thread`, `plugin`, `action`). `command` keeps only the program of a command or an agent's kind (`claude`,
-  `/model`): its name without its folder, past a leading `env` and any `NAME=value` assignments. A word shaped like
-  a secret (a known token prefix such as `ghp_` or `sk-`, an `=`, or a long mix of letters and digits that is no path)
-  is kept as `[redacted]`.
+  `thread`, `plugin`, `action`, and `option`: the option an approval chose, by index or id, never text typed with it).
+  `command` keeps only the program of a command or an agent's kind (`claude`, `/model`): its name without its folder,
+  past a leading `env` (with its options) and any `NAME=value` assignments, quoted ones whole. A command with a quote
+  left open keeps none. A word shaped like a secret (a known token prefix such as `ghp_` or `sk-`, an `=`, or a long
+  mix of letters and digits that is no path) is kept as `[redacted]`, and so is an approval's option id shaped like one.
 - `outcome`: `ok`, `refused` (a 4xx answer) or `failed` (a 5xx answer, or a frame or link call that failed), with the
   HTTP `status`.
 
