@@ -186,6 +186,8 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
   const args = [
     "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
     "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--mute-audio",
+    // the agent's page stays a page in front, whatever windows it opens: none of its input or drawing is held back
+    "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling",
     `--window-size=${CONTROL_VIEWPORT.width},${CONTROL_VIEWPORT.height}`,
     ...offThisPc(process.env["OVIS_BROWSER_PROXY"] || CLOSED_PROXY),
     ...(process.env["OVIS_BROWSER_NO_SANDBOX"] === "1" ? ["--no-sandbox"] : []),
@@ -230,7 +232,14 @@ export const openHeadlessPage: OpenPage = async ({ onFrame, onExit }) => {
     const target = (started["targetInfos"] as { targetId: string; type: string }[]).find((info) => info.type === "page");
     const targetId = target?.targetId ?? (await pipe.call("Target.createTarget", { url: "about:blank" }, true))["targetId"] as string;
     sessionId = (await pipe.call("Target.attachToTarget", { targetId, flatten: true }, true))["sessionId"] as string;
+    // a window the page opens comes in front of it; the agent's page is brought back, as the one it drives
+    pipe.on("Target.targetCreated", (params) => {
+      const info = params["targetInfo"] as { targetId: string; type: string };
+      if (info.type === "page" && info.targetId !== targetId) void pipe.call("Page.bringToFront").catch(() => undefined);
+    });
+    await pipe.call("Target.setDiscoverTargets", { discover: true }, true);
     await pipe.call("Page.enable");
+    await pipe.call("Emulation.setFocusEmulationEnabled", { enabled: true });
     await pipe.call("Emulation.setDeviceMetricsOverride", { ...CONTROL_VIEWPORT, deviceScaleFactor: 1, mobile: false });
     let url = "about:blank";
     let title = "";
