@@ -39,6 +39,16 @@ async function lifetimeOtherThan(not: string | undefined): Promise<string> {
   throw new Error(`the server never read a herdr other than ${not}`);
 }
 
+/** The offer once the server let herdr's own resume settle: before, it answers only when to ask again. */
+async function offer(): Promise<StoppedSessionsResponse> {
+  for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
+    const read = (await api<StoppedSessionsResponse>("/api/sessions/stopped")).body;
+    if (read.ready_in_ms === undefined) return read;
+    await Bun.sleep(Math.min(read.ready_in_ms, 250));
+  }
+  throw new Error("the offer never settled");
+}
+
 /** Until the shell herdr started in the pane after its restart is in front: before it, a restore is refused as busy. */
 async function shellUp(pane: string, socket: string): Promise<void> {
   for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
@@ -64,7 +74,7 @@ it("offers the agent a herdr restart stopped, starts it again in its pane on Res
   await herdr.stop();
   herdr = await privateTestHerdr(dir);
   const after = await lifetimeOtherThan(before);
-  const listed = await api<StoppedSessionsResponse>("/api/sessions/stopped");
+  const listed = { body: await offer() };
   expect(listed.body).toEqual({ restart: after, sessions: [{ pane_id: pane, agent: "muse", cwd: folder, resumes: false }] });
 
   const stale = await api<StoppedSessionsOutcome>("/api/sessions/stopped", { method: "POST", body: JSON.stringify({ restart: before, action: "restore", pane_ids: [pane] }) });
@@ -72,5 +82,5 @@ it("offers the agent a herdr restart stopped, starts it again in its pane on Res
   await shellUp(pane, herdr.socket);
   const restored = await api<StoppedSessionsOutcome>("/api/sessions/stopped", { method: "POST", body: JSON.stringify({ restart: after, action: "restore", pane_ids: [pane] }) });
   expect(restored.body.results).toEqual([{ pane_id: pane, outcome: "started" }]);
-  expect((await api<StoppedSessionsResponse>("/api/sessions/stopped")).body.sessions).toEqual([]);
+  expect((await offer()).sessions).toEqual([]);
 }, TEST_MS);

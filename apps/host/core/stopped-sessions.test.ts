@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
-import { STOPPED_GRACE_MS, StoppedSessions, stoppedSessionsFile, type PaneNow, type StoppedSessionPorts } from "./stopped-sessions.ts";
+import { STOPPED_GRACE_MS, STOPPED_SETTLE_MS, StoppedSessions, stoppedSessionsFile, type PaneNow, type Shown, type StoppedSessionPorts } from "./stopped-sessions.ts";
 
 const CLAUDE = "6e5d4c3b-2a19-4807-b6a5-948372615f0e";
 const CODEX = "019a0b1c-2d3e-7f40-8a5b-6c7d8e9f0a1b";
@@ -14,7 +14,6 @@ const pane = (pane_id: string, agent: string | null, cwd = `/work/${pane_id}`, e
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-type Shown = { id: string; watch?: string };
 
 /** Answers kept between two servers of one runtime: what one restored or set aside, the other offers no more. */
 const sharedClaims = () => {
@@ -36,11 +35,8 @@ function runtime(conversations: Record<string, string | Shown> = {}, claims = sh
     shells: new Map<string, PaneNow | null>(),
     launches: [] as { paneId: string; agent: { kind: string; args?: string[] } }[],
     answer: (): Promise<{ agent_started: true } | { agent_started: false; error: { code: string; message: string } }> => Promise.resolve({ agent_started: true }),
-    /** each watch armed, by folder: calling one is the agent rewriting its record there */
-    watches: new Map<string, () => void>(),
-    waited: [] as number[],
-    /** what the runtime does while an offer waits for its own resume to settle */
-    settling: () => {},
+    /** each watch armed, by folder: calling one with a file's name is the agent rewriting that record there */
+    watches: new Map<string, (name: string | null) => void>(),
   };
   const file = stoppedSessionsFile(dir, "/run/herdr.sock");
   const ports: StoppedSessionPorts = {
@@ -55,7 +51,6 @@ function runtime(conversations: Record<string, string | Shown> = {}, claims = sh
       return () => { if (state.watches.get(folder) === changed) state.watches.delete(folder); };
     },
     claims,
-    wait: async (ms) => { state.waited.push(ms); state.now += ms; state.settling(); },
     pane: async (paneId) => {
       if (state.shells.has(paneId)) return state.shells.get(paneId)!;
       const shown = state.panes.find((candidate) => candidate.pane_id === paneId);
@@ -68,7 +63,15 @@ function runtime(conversations: Record<string, string | Shown> = {}, claims = sh
     current: (lifetime) => lifetime === state.lifetime ? () => lifetime === state.lifetime : null,
     now: () => state.now,
   };
-  return { state, ports, file, service: () => new StoppedSessions(ports) };
+  const service = () => new StoppedSessions(ports);
+  /** the runtime comes back under `lifetime` with `panes`, a server finds it, and its own resume had time to settle */
+  const restart = async (lifetime: string, panes: HerdrPane[]) => {
+    state.lifetime = lifetime;
+    state.panes = panes;
+    await service().sweep();
+    state.now += STOPPED_SETTLE_MS;
+  };
+  return { state, ports, file, service, restart };
 }
 
 /** A runtime with Claude (its conversation confirmed), Gemini (none to confirm) and a plain shell, restarted. */
@@ -76,9 +79,8 @@ async function restarted() {
   const run = runtime({ p1: { id: CLAUDE, watch: "/claude/sessions" } });
   run.state.panes = [pane("p1", "claude"), pane("p2", "gemini"), pane("p3", null)];
   await run.service().sweep();
-  run.state.lifetime = "life-2";
   run.state.now += 5_000;
-  run.state.panes = [pane("p1", null), pane("p2", null), pane("p3", null)];
+  await run.restart("life-2", [pane("p1", null), pane("p2", null), pane("p3", null)]);
   return run;
 }
 
@@ -103,8 +105,7 @@ describe("agents a runtime restart stopped", () => {
     const run = runtime();
     run.state.panes = ["p1", "p2", "p3", "p4"].map((id) => pane(id, "codex"));
     await run.service().sweep();
-    run.state.lifetime = "life-2";
-    run.state.panes = [pane("p1", "codex"), pane("p3", null, "/elsewhere"), pane("p4", null, "/work/p4", { restore_error: "no such folder" })];
+    await run.restart("life-2", [pane("p1", "codex"), pane("p3", null, "/elsewhere"), pane("p4", null, "/work/p4", { restore_error: "no such folder" })]);
     expect((await run.service().list()).sessions).toEqual([]);
   });
 
@@ -119,7 +120,7 @@ describe("agents a runtime restart stopped", () => {
     run.state.now += STOPPED_GRACE_MS + 1;
     run.state.panes = [pane("early", null), pane("late", null)];
     await service.sweep();
-    run.state.lifetime = "life-2";
+    await run.restart("life-2", run.state.panes);
     expect((await service.list()).sessions.map((entry) => entry.pane_id)).toEqual(["late"]);
   });
 
@@ -214,8 +215,7 @@ describe("agents a runtime restart stopped", () => {
     const run = runtime({ p1: CODEX });
     run.state.panes = [pane("p1", "codex", "/work/p1", { agent_session: { agent: "codex", kind: "id", source: "herdr:codex", value: CODEX } })];
     await run.service().sweep();
-    run.state.lifetime = "life-2";
-    run.state.panes = [pane("p1", null)];
+    await run.restart("life-2", [pane("p1", null)]);
     await run.service().restore("life-2", ["p1"]);
     expect(run.state.launches).toEqual([{ paneId: "p1", agent: { kind: "codex", args: ["resume", CODEX] } }]);
   });
@@ -232,9 +232,8 @@ describe("a conversation that changed before the restart", () => {
     await run.service().sweep();
     // its /clear or /resume rewrites the PID record; the runtime stops before a look reads it
     conversations["p1"] = { id: NEW, watch: "/claude/sessions" };
-    run.state.watches.get("/claude/sessions")!();
-    run.state.lifetime = "life-2";
-    run.state.panes = [pane("p1", null)];
+    run.state.watches.get("/claude/sessions")!("41.json");
+    await run.restart("life-2", [pane("p1", null)]);
     const after = run.service();
     expect((await after.list()).sessions).toEqual([{ pane_id: "p1", agent: "claude", cwd: "/work/p1", resumes: false }]);
     expect((await after.restore("life-2", ["p1"])).results).toEqual([{ pane_id: "p1", outcome: "started" }]);
@@ -248,12 +247,20 @@ describe("a conversation that changed before the restart", () => {
     const service = run.service();
     await service.sweep();
     conversations["p1"] = { id: NEW, watch: "/claude/sessions" };
-    run.state.watches.get("/claude/sessions")!();
+    run.state.watches.get("/claude/sessions")!("41.json");
     await service.settled();
-    run.state.lifetime = "life-2";
-    run.state.panes = [pane("p1", null)];
+    await run.restart("life-2", [pane("p1", null)]);
     await run.service().restore("life-2", ["p1"]);
     expect(run.state.launches).toEqual([{ paneId: "p1", agent: { kind: "claude", args: ["--resume", NEW] } }]);
+  });
+
+  it("leaves sure the agents of the same folder whose own record was not the one rewritten", async () => {
+    const run = runtime({ p1: { id: OLD, watch: "/claude/sessions", record: "41.json" }, p2: { id: CLAUDE, watch: "/claude/sessions", record: "42.json" } });
+    run.state.panes = [pane("p1", "claude", "/work"), pane("p2", "claude", "/work")];
+    await run.service().sweep();
+    run.state.watches.get("/claude/sessions")!("41.json");
+    await run.restart("life-2", [pane("p1", null, "/work"), pane("p2", null, "/work")]);
+    expect((await run.service().list()).sessions.map((entry) => [entry.pane_id, entry.resumes])).toEqual([["p1", false], ["p2", true]]);
   });
 
   it("starts fresh where herdr's last report for the pane names another conversation than the one recorded", async () => {
@@ -261,8 +268,7 @@ describe("a conversation that changed before the restart", () => {
     const reported = (agent: string, value: string) => ({ agent_session: { agent, kind: "id", source: `herdr:${agent}`, value } });
     run.state.panes = [pane("p1", "claude", "/work/p1", reported("claude", OLD)), pane("p2", "codex", "/work/p2", reported("codex", CODEX))];
     await run.service().sweep();
-    run.state.lifetime = "life-2";
-    run.state.panes = [pane("p1", null, "/work/p1", reported("claude", NEW)), pane("p2", null, "/work/p2", reported("codex", NEW))];
+    await run.restart("life-2", [pane("p1", null, "/work/p1", reported("claude", NEW)), pane("p2", null, "/work/p2", reported("codex", NEW))]);
     expect((await run.service().list()).sessions.map((entry) => [entry.pane_id, entry.resumes])).toEqual([["p1", false], ["p2", false]]);
   });
 
@@ -270,17 +276,16 @@ describe("a conversation that changed before the restart", () => {
     const run = runtime({ p1: CODEX });
     run.state.panes = [pane("p1", "codex")];
     await run.service().sweep();
-    run.state.lifetime = "life-2";
-    run.state.panes = [pane("p1", null)];
+    await run.restart("life-2", [pane("p1", null)]);
     expect((await run.service().list()).sessions).toEqual([{ pane_id: "p1", agent: "codex", cwd: "/work/p1", resumes: false }]);
   });
 });
 
 describe("offers across restarts and servers", () => {
   it("keeps the agents still offered when the runtime restarts again before anyone answered", async () => {
-    const { state, service } = await restarted();
+    const { state, service, restart } = await restarted();
     await service().list();
-    state.lifetime = "life-3";
+    await restart("life-3", state.panes);
     expect((await service().list()).sessions.map((entry) => [entry.pane_id, entry.resumes])).toEqual([["p1", true], ["p2", false]]);
   });
 
@@ -293,10 +298,18 @@ describe("offers across restarts and servers", () => {
   });
 
   it("offers nothing until the runtime's own resume had time to fill its panes, then leaves out the ones it filled", async () => {
-    const { state, service } = await restarted();
-    state.settling = () => { state.panes = [pane("p1", "claude"), pane("p2", null), pane("p3", null)]; };
-    expect((await service().list()).sessions.map((entry) => entry.pane_id)).toEqual(["p2"]);
-    expect(state.waited.length).toBeGreaterThan(0);
+    const run = runtime({ p1: { id: CLAUDE, watch: "/claude/sessions" } });
+    run.state.panes = [pane("p1", "claude"), pane("p2", "gemini")];
+    await run.service().sweep();
+    run.state.lifetime = "life-2";
+    run.state.panes = [pane("p1", null), pane("p2", null)];
+    const service = run.service();
+    expect(await service.list()).toEqual({ restart: null, sessions: [], ready_in_ms: STOPPED_SETTLE_MS });
+    expect((await service.restore("life-2", ["p2"])).results[0]?.error?.code).toBe("restart_changed");
+    run.state.now += STOPPED_SETTLE_MS;
+    run.state.panes = [pane("p1", "claude"), pane("p2", null)];
+    expect((await service.list()).sessions.map((entry) => entry.pane_id)).toEqual(["p2"]);
+    expect(run.state.launches).toEqual([]);
   });
 
   it("lets one of two servers on the same runtime answer each pane, and the other offers it no more", async () => {
@@ -306,8 +319,7 @@ describe("offers across restarts and servers", () => {
     for (const run of [one, two]) {
       run.state.panes = [pane("p1", "claude"), pane("p2", "gemini")];
       await run.service().sweep();
-      run.state.lifetime = "life-2";
-      run.state.panes = [pane("p1", null), pane("p2", null)];
+      await run.restart("life-2", [pane("p1", null), pane("p2", null)]);
     }
     expect((await one.service().restore("life-2", ["p1"])).results[0]?.outcome).toBe("resumed");
     await two.service().dismiss("life-2", ["p2"]);

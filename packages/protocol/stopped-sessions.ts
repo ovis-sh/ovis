@@ -25,6 +25,11 @@ export interface StoppedSessionsResponse {
   /** the restart these sessions were stopped by, named back on a restore or dismiss; null when none was seen */
   restart: string | null;
   sessions: StoppedSession[];
+  /**
+   * A restart was found a moment ago: nothing is offered while herdr or herdr-core may still resume agents in their own
+   * panes. Ask again after this long.
+   */
+  ready_in_ms?: number;
 }
 
 /** Restore the panes named (each only while it is still offered), or set them aside without starting anything. */

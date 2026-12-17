@@ -66,7 +66,15 @@ export function useStoppedSessions(machines: readonly Machine[], drives: (machin
       setFound((before) => ({ ...before, [machineId]: { lifetime, ...answer } }));
     };
     host.workspaces.fetchStoppedSessions(machineId, reading.signal).then(
-      (answer) => settle({ restart: answer.restart, sessions: answer.sessions }),
+      (answer) => {
+        settle({ restart: answer.restart, sessions: answer.sessions });
+        // the PC found the restart a moment ago and waits for its runtime's own resume: asked again once that is over
+        if (!reading.signal.aborted && typeof answer.ready_in_ms === "number" && answer.ready_in_ms > 0) {
+          const again = window.setTimeout(() => read(machineId, lifetime), Math.min(answer.ready_in_ms, 60_000));
+          reading.signal.addEventListener("abort", () => window.clearTimeout(again), { once: true });
+          live.current.set(machineId, { lifetime, reading });
+        }
+      },
       () => settle({ restart: null, sessions: [] }),
     );
   }, []);

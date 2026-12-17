@@ -109,6 +109,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     backgroundWait?: { grace: number; limit: number };
     statusNow?: () => number;
     desktopActivity?: boolean;
+    /** told whenever a pane's agent, status or reported session may have changed (stopped-sessions.ts looks again) */
+    rosterChanged?: () => void;
     openCodeState?: OpenCodePromptState;
     opencodeDb?: string;
     openCodeStateDir?: string;
@@ -756,7 +758,10 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   }) : null;
 
   function broadcastAll(message: ServerMessage): void {
-    if (message.type === "pane-status" || message.type === "pane-exited" || message.type === "session-changed") desktopActivity?.changed();
+    if (message.type === "pane-status" || message.type === "pane-exited" || message.type === "session-changed") {
+      desktopActivity?.changed();
+      options.rosterChanged?.();
+    }
     machines?.localMessage(message);
     broadcastMessage(clients, message);
   }
