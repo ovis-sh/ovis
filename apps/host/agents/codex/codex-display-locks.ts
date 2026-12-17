@@ -1,7 +1,6 @@
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { processStartIdentity } from "../../platform/process-start.ts";
-import { descriptorTargets, socketInodes } from "../../platform/unix-peer.ts";
 import { controlSocketTarget } from "./codex-daemon.ts";
 import { linuxLockKey } from "./codex-held-threads.ts";
 
@@ -71,7 +70,18 @@ export async function daemonListener(home: string, writer: number): Promise<stri
     listener = stream[1];
   }
   if (!listener) return null;
-  const targets = descriptorTargets(writer);
-  if (!targets || !socketInodes(targets).has(listener) || processStartIdentity(writer) !== birth) return null;
-  return `${birth}:${listener}`;
+  const directory = `/proc/${writer}/fd`;
+  const descriptors = readdirSync(directory);
+  if (descriptors.length > 512) return null;
+  const target = `socket:[${listener}]`;
+  for (const fd of descriptors) {
+    try {
+      if (readlinkSync(`${directory}/${fd}`) !== target) continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      return null;
+    }
+    return processStartIdentity(writer) === birth ? `${birth}:${listener}` : null;
+  }
+  return null;
 }
