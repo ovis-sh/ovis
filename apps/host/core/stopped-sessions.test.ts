@@ -14,8 +14,19 @@ const pane = (pane_id: string, agent: string | null, cwd = `/work/${pane_id}`, e
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-/** A runtime the test restarts by naming another lifetime, and the panes it shows meanwhile. */
-function runtime(conversations: Record<string, string> = {}) {
+type Shown = { id: string; watch?: string };
+
+/** Answers kept between two servers of one runtime: what one restored or set aside, the other offers no more. */
+const sharedClaims = () => {
+  const taken = new Set<string>();
+  return { claim: (origin: string, paneId: string) => !taken.has(`${origin}\u0000${paneId}`) && !!taken.add(`${origin}\u0000${paneId}`), answered: (origin: string, paneId: string) => taken.has(`${origin}\u0000${paneId}`) };
+};
+
+/**
+ * A runtime the test restarts by naming another lifetime, and the panes it shows meanwhile. A conversation given as text
+ * is read with no watch on the agent's own record; `{ id, watch }` with one on that folder.
+ */
+function runtime(conversations: Record<string, string | Shown> = {}, claims = sharedClaims()) {
   const dir = mkdtempSync(join(tmpdir(), "ovis-stopped-"));
   dirs.push(dir);
   const state = {
@@ -25,12 +36,26 @@ function runtime(conversations: Record<string, string> = {}) {
     shells: new Map<string, PaneNow | null>(),
     launches: [] as { paneId: string; agent: { kind: string; args?: string[] } }[],
     answer: (): Promise<{ agent_started: true } | { agent_started: false; error: { code: string; message: string } }> => Promise.resolve({ agent_started: true }),
+    /** each watch armed, by folder: calling one is the agent rewriting its record there */
+    watches: new Map<string, () => void>(),
+    waited: [] as number[],
+    /** what the runtime does while an offer waits for its own resume to settle */
+    settling: () => {},
   };
   const file = stoppedSessionsFile(dir, "/run/herdr.sock");
   const ports: StoppedSessionPorts = {
     file: () => file,
     roster: async () => ({ lifetime: state.lifetime, panes: state.panes }),
-    conversation: async (shown) => conversations[shown.pane_id] ?? null,
+    conversation: async (shown) => {
+      const found = conversations[shown.pane_id];
+      return found === undefined ? null : typeof found === "string" ? { id: found } : found;
+    },
+    watch: (folder, changed) => {
+      state.watches.set(folder, changed);
+      return () => { if (state.watches.get(folder) === changed) state.watches.delete(folder); };
+    },
+    claims,
+    wait: async (ms) => { state.waited.push(ms); state.now += ms; state.settling(); },
     pane: async (paneId) => {
       if (state.shells.has(paneId)) return state.shells.get(paneId)!;
       const shown = state.panes.find((candidate) => candidate.pane_id === paneId);
@@ -48,7 +73,7 @@ function runtime(conversations: Record<string, string> = {}) {
 
 /** A runtime with Claude (its conversation confirmed), Gemini (none to confirm) and a plain shell, restarted. */
 async function restarted() {
-  const run = runtime({ p1: CLAUDE });
+  const run = runtime({ p1: { id: CLAUDE, watch: "/claude/sessions" } });
   run.state.panes = [pane("p1", "claude"), pane("p2", "gemini"), pane("p3", null)];
   await run.service().sweep();
   run.state.lifetime = "life-2";
@@ -185,13 +210,109 @@ describe("agents a runtime restart stopped", () => {
     expect(readFileSync(run.file, "utf8")).toBe(newer);
   });
 
-  it("records a Codex pane by its confirmed thread, resumed with codex resume", async () => {
+  it("records a Codex pane by its confirmed thread, resumed with codex resume where herdr's report names the same thread", async () => {
     const run = runtime({ p1: CODEX });
-    run.state.panes = [pane("p1", "codex")];
+    run.state.panes = [pane("p1", "codex", "/work/p1", { agent_session: { agent: "codex", kind: "id", source: "herdr:codex", value: CODEX } })];
     await run.service().sweep();
     run.state.lifetime = "life-2";
     run.state.panes = [pane("p1", null)];
     await run.service().restore("life-2", ["p1"]);
     expect(run.state.launches).toEqual([{ paneId: "p1", agent: { kind: "codex", args: ["resume", CODEX] } }]);
+  });
+});
+
+describe("a conversation that changed before the restart", () => {
+  const OLD = "bbbbbbbb-0000-4000-8000-000000000002";
+  const NEW = "ffffffff-0000-4000-8000-00000000000f";
+
+  it("starts the agent fresh, and says so, when it rewrote its own record after the last look and the runtime stopped before the next", async () => {
+    const conversations: Record<string, Shown> = { p1: { id: OLD, watch: "/claude/sessions" } };
+    const run = runtime(conversations);
+    run.state.panes = [pane("p1", "claude")];
+    await run.service().sweep();
+    // its /clear or /resume rewrites the PID record; the runtime stops before a look reads it
+    conversations["p1"] = { id: NEW, watch: "/claude/sessions" };
+    run.state.watches.get("/claude/sessions")!();
+    run.state.lifetime = "life-2";
+    run.state.panes = [pane("p1", null)];
+    const after = run.service();
+    expect((await after.list()).sessions).toEqual([{ pane_id: "p1", agent: "claude", cwd: "/work/p1", resumes: false }]);
+    expect((await after.restore("life-2", ["p1"])).results).toEqual([{ pane_id: "p1", outcome: "started" }]);
+    expect(run.state.launches).toEqual([{ paneId: "p1", agent: { kind: "claude" } }]);
+  });
+
+  it("records the new conversation as soon as the agent's record or herdr's report says it changed, not at the next timed look", async () => {
+    const conversations: Record<string, Shown> = { p1: { id: OLD, watch: "/claude/sessions" } };
+    const run = runtime(conversations);
+    run.state.panes = [pane("p1", "claude")];
+    const service = run.service();
+    await service.sweep();
+    conversations["p1"] = { id: NEW, watch: "/claude/sessions" };
+    run.state.watches.get("/claude/sessions")!();
+    await service.settled();
+    run.state.lifetime = "life-2";
+    run.state.panes = [pane("p1", null)];
+    await run.service().restore("life-2", ["p1"]);
+    expect(run.state.launches).toEqual([{ paneId: "p1", agent: { kind: "claude", args: ["--resume", NEW] } }]);
+  });
+
+  it("starts fresh where herdr's last report for the pane names another conversation than the one recorded", async () => {
+    const run = runtime({ p1: { id: OLD, watch: "/claude/sessions" }, p2: CODEX });
+    const reported = (agent: string, value: string) => ({ agent_session: { agent, kind: "id", source: `herdr:${agent}`, value } });
+    run.state.panes = [pane("p1", "claude", "/work/p1", reported("claude", OLD)), pane("p2", "codex", "/work/p2", reported("codex", CODEX))];
+    await run.service().sweep();
+    run.state.lifetime = "life-2";
+    run.state.panes = [pane("p1", null, "/work/p1", reported("claude", NEW)), pane("p2", null, "/work/p2", reported("codex", NEW))];
+    expect((await run.service().list()).sessions.map((entry) => [entry.pane_id, entry.resumes])).toEqual([["p1", false], ["p2", false]]);
+  });
+
+  it("never says it resumes a conversation nothing but its last timed look named", async () => {
+    const run = runtime({ p1: CODEX });
+    run.state.panes = [pane("p1", "codex")];
+    await run.service().sweep();
+    run.state.lifetime = "life-2";
+    run.state.panes = [pane("p1", null)];
+    expect((await run.service().list()).sessions).toEqual([{ pane_id: "p1", agent: "codex", cwd: "/work/p1", resumes: false }]);
+  });
+});
+
+describe("offers across restarts and servers", () => {
+  it("keeps the agents still offered when the runtime restarts again before anyone answered", async () => {
+    const { state, service } = await restarted();
+    await service().list();
+    state.lifetime = "life-3";
+    expect((await service().list()).sessions.map((entry) => [entry.pane_id, entry.resumes])).toEqual([["p1", true], ["p2", false]]);
+  });
+
+  it("never offers again a start herdr-core may have typed before it answered agent_start_failed", async () => {
+    const { state, service } = await restarted();
+    const restore = service();
+    state.answer = async () => ({ agent_started: false, error: { code: "agent_start_failed", message: "claude did not start within 10 seconds" } });
+    expect((await restore.restore("life-2", ["p1"])).results[0]?.outcome).toBe("unconfirmed");
+    expect((await restore.list()).sessions.map((entry) => entry.pane_id)).toEqual(["p2"]);
+  });
+
+  it("offers nothing until the runtime's own resume had time to fill its panes, then leaves out the ones it filled", async () => {
+    const { state, service } = await restarted();
+    state.settling = () => { state.panes = [pane("p1", "claude"), pane("p2", null), pane("p3", null)]; };
+    expect((await service().list()).sessions.map((entry) => entry.pane_id)).toEqual(["p2"]);
+    expect(state.waited.length).toBeGreaterThan(0);
+  });
+
+  it("lets one of two servers on the same runtime answer each pane, and the other offers it no more", async () => {
+    const claims = sharedClaims();
+    const one = runtime({ p1: { id: CLAUDE, watch: "/claude/sessions" } }, claims);
+    const two = runtime({ p1: { id: CLAUDE, watch: "/claude/sessions" } }, claims);
+    for (const run of [one, two]) {
+      run.state.panes = [pane("p1", "claude"), pane("p2", "gemini")];
+      await run.service().sweep();
+      run.state.lifetime = "life-2";
+      run.state.panes = [pane("p1", null), pane("p2", null)];
+    }
+    expect((await one.service().restore("life-2", ["p1"])).results[0]?.outcome).toBe("resumed");
+    await two.service().dismiss("life-2", ["p2"]);
+    expect((await two.service().restore("life-2", ["p1"])).results[0]?.error?.code).toBe("not_offered");
+    expect([(await one.service().list()).sessions, (await two.service().list()).sessions]).toEqual([[], []]);
+    expect([one.state.launches.length, two.state.launches.length]).toEqual([1, 0]);
   });
 });
