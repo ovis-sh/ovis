@@ -18,19 +18,29 @@ export interface GhosttyLine {
 /** Ghostty's own limit for a line; a longer one is not read. */
 const MAX_LINE = 4096;
 
+/** `text` without the characters of `edge` at either end, in one pass each way (a regex end anchor can take quadratic time). */
+function trim(text: string, edge: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && edge.includes(text[start]!)) start++;
+  while (end > start && edge.includes(text[end - 1]!)) end--;
+  return text.slice(start, end);
+}
+
 export function parseGhosttyConfig(text: string): GhosttyLine[] {
   const lines: GhosttyLine[] = [];
   for (const raw of text.replace(/^\ufeff/, "").split("\n")) {
-    const line = raw.replace(/^[ \t\r]+|[ \t\r]+$/g, "");
-    if (line === "" || line.startsWith("#") || line.length > MAX_LINE) continue;
+    if (raw.length > MAX_LINE) continue;
+    const line = trim(raw, " \t\r");
+    if (line === "" || line.startsWith("#")) continue;
     const at = line.indexOf("=");
     if (at === -1) {
       lines.push({ key: line, value: null });
       continue;
     }
-    const value = line.slice(at + 1).replace(/^[ \t]+|[ \t]+$/g, "");
+    const value = trim(line.slice(at + 1), " \t");
     const quoted = value.length >= 2 && value.startsWith('"') && value.endsWith('"');
-    lines.push({ key: line.slice(0, at).replace(/[ \t]+$/, ""), value: quoted ? value.slice(1, -1) : value });
+    lines.push({ key: trim(line.slice(0, at), " \t"), value: quoted ? value.slice(1, -1) : value });
   }
   return lines;
 }
@@ -83,8 +93,8 @@ export const emptyGhostty = (): GhosttyValues => ({ fontFamily: [], colors: { pa
 
 type Scalar = "fontSize" | "scrollbackLimit" | "theme";
 type Color = "background" | "foreground" | "selectionBackground";
-const SCALARS: Record<string, Scalar> = { "font-size": "fontSize", "scrollback-limit": "scrollbackLimit", "scrollback-limit-bytes": "scrollbackLimit", theme: "theme" };
-const COLORS: Record<string, Color> = { background: "background", foreground: "foreground", "selection-background": "selectionBackground" };
+const SCALARS = new Map<string, Scalar>([["font-size", "fontSize"], ["scrollback-limit", "scrollbackLimit"], ["scrollback-limit-bytes", "scrollbackLimit"], ["theme", "theme"]]);
+const COLORS = new Map<string, Color>([["background", "background"], ["foreground", "foreground"], ["selection-background", "selectionBackground"]]);
 
 /** `N=COLOR`, N in Ghostty's integer syntax, 0 to 255; null for anything else. */
 function paletteEntry(value: string): [index: string, color: string] | null {
@@ -106,8 +116,8 @@ export function foldGhostty(into: GhosttyValues, lines: readonly GhosttyLine[], 
       into.unparsed += 1;
       continue;
     }
-    const scalar = SCALARS[key];
-    const color = COLORS[key];
+    const scalar = SCALARS.get(key);
+    const color = COLORS.get(key);
     if (value === null) { if (!into.others.includes(key)) into.others.push(key); }
     else if (key === "font-family") into.fontFamily = value === "" ? [] : [...into.fontFamily, value];
     else if (scalar !== undefined) {

@@ -37,6 +37,8 @@ const KNOWN_SKIPS: Readonly<Record<string, GhosttySkip>> = {
   "font-family-bold": "font-style", "font-family-italic": "font-style", "font-family-bold-italic": "font-style",
 };
 
+const COLOR_KEYS = [["background", "background"], ["foreground", "foreground"], ["selection-background", "selectionBackground"]] as const;
+
 export type GhosttySetting = "terminal-font" | "terminal-size" | "scrollback" | "colors";
 
 export interface GhosttyApplied { readonly key: string; readonly setting: GhosttySetting; readonly value: string }
@@ -109,37 +111,41 @@ export function ghosttyImport(read: GhosttyConfigRead, keepsHistory: boolean): G
     }
   }
 
-  // the config's own colors win over its theme's, as in Ghostty; one written in a way Ovis cannot read is left out
-  const own: GhosttyColors = { palette: {} };
-  for (const [key, field] of [["background", "background"], ["foreground", "foreground"], ["selection-background", "selectionBackground"]] as const) {
-    const written = read.colors[field];
-    if (written === undefined) continue;
-    const hex = hexColor(written);
-    if (hex === null) skipped.push({ key, reason: "not-color", detail: written });
-    else {
-      own[field] = hex;
-      applied.push({ key, setting: "colors", value: hex });
+  // what is not written as a color is left out, the config's and its theme's alike, and said so
+  const readable = (colors: GhosttyColors): GhosttyColors => {
+    const kept: GhosttyColors = { palette: {} };
+    for (const [key, field] of COLOR_KEYS) {
+      const written = colors[field];
+      if (written === undefined) continue;
+      const hex = hexColor(written);
+      if (hex === null) skipped.push({ key, reason: "not-color", detail: written });
+      else kept[field] = hex;
     }
-  }
-  for (const [index, written] of Object.entries(read.colors.palette)) {
-    const hex = hexColor(written);
-    if (hex === null) skipped.push({ key: "palette", reason: "not-color", detail: `${index}=${written}` });
-    else own.palette[index] = hex;
-  }
-  const blocks = read.themes.length > 0 ? read.themes : [];
+    for (const [index, written] of Object.entries(colors.palette)) {
+      const hex = hexColor(written);
+      if (hex === null) skipped.push({ key: "palette", reason: "not-color", detail: `${index}=${written}` });
+      else kept.palette[index] = hex;
+    }
+    return kept;
+  };
+  // the config's own colors win over its theme's, as in Ghostty
+  const own = readable(read.colors);
+  for (const [key, field] of COLOR_KEYS) if (own[field] !== undefined) applied.push({ key, setting: "colors", value: own[field] });
+  const blocks = read.themes.map((block) => ({ ...block, colors: readable(block.colors) }));
+  const seeded = (index: string): boolean => Object.hasOwn(PALETTE_SEEDS, index);
   const palettes = [own.palette, ...blocks.map((block) => block.colors.palette)];
-  const used = palettes.flatMap((palette) => Object.keys(palette).filter((index) => index in PALETTE_SEEDS)).map(Number);
-  const unusedPalette = palettes.flatMap((palette) => Object.keys(palette).filter((index) => !(index in PALETTE_SEEDS))).map(Number);
+  const used = palettes.flatMap((palette) => Object.keys(palette).filter(seeded)).map(Number);
+  const unusedPalette = palettes.flatMap((palette) => Object.keys(palette).filter((index) => !seeded(index))).map(Number);
   if (used.length > 0) applied.push({ key: "palette", setting: "colors", value: runs(used) });
   if (unusedPalette.length > 0) skipped.push({ key: "palette", reason: "palette-ansi", detail: runs(unusedPalette) });
   for (const block of blocks) applied.push({ key: "theme", setting: "colors", value: block.name });
 
-  const hasOwn = own.background !== undefined || own.foreground !== undefined || own.selectionBackground !== undefined || Object.keys(own.palette).length > 0;
+  const hasOwn = COLOR_KEYS.some(([, field]) => own[field] !== undefined) || Object.keys(own.palette).some(seeded);
   let theme: CustomTheme | null = null;
   if (blocks.length > 0 || hasOwn) {
     const seedsOf = (theirs: GhosttyColors | undefined): Partial<Record<Base16Key, string>> => {
-      const pick = (field: "background" | "foreground" | "selectionBackground"): string | undefined => own[field] ?? hexColor(theirs?.[field]) ?? undefined;
-      const palette = { ...Object.fromEntries(Object.entries(theirs?.palette ?? {}).flatMap(([index, written]) => { const hex = hexColor(written); return hex === null ? [] : [[index, hex]]; })), ...own.palette };
+      const pick = (field: "background" | "foreground" | "selectionBackground"): string | undefined => own[field] ?? theirs?.[field];
+      const palette = { ...theirs?.palette, ...own.palette };
       const selection = pick("selectionBackground");
       return {
         base00: pick("background") ?? GHOSTTY_BACKGROUND, base05: pick("foreground") ?? GHOSTTY_FOREGROUND,
@@ -156,7 +162,7 @@ export function ghosttyImport(read: GhosttyConfigRead, keepsHistory: boolean): G
 
   const unused: string[] = [];
   for (const key of read.others) {
-    const reason = KNOWN_SKIPS[key];
+    const reason = Object.hasOwn(KNOWN_SKIPS, key) ? KNOWN_SKIPS[key] : undefined;
     if (reason === undefined) unused.push(key);
     else skipped.push({ key, reason });
   }

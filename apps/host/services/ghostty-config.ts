@@ -76,20 +76,20 @@ export function readGhosttyConfig(asked: string | null, places: GhosttyPlaces = 
   const unread: GhosttyUnread[] = [];
   const seen = new Set<string>();
   const queue: GhosttyInclude[] = [];
-  const take = (path: string, kind: GhosttyUnread["kind"], optional: boolean): string | null => {
-    if (seen.size >= MAX_FILES) { unread.push({ kind, path, reason: "too-many" }); return null; }
+  const take = (path: string, optional: boolean): string | null => {
+    if (seen.size >= MAX_FILES) { unread.push({ kind: "config-file", path, reason: "too-many" }); return null; }
     const opened = openConfig(path, policy);
     if (opened === "absent" || opened === "refused") {
-      if (!(opened === "absent" && optional)) unread.push({ kind, path, reason: "unreadable" });
+      if (!(opened === "absent" && optional)) unread.push({ kind: "config-file", path, reason: "unreadable" });
       return null;
     }
-    if (seen.has(opened.real)) { unread.push({ kind, path, reason: "repeated" }); return null; }
+    if (seen.has(opened.real)) { unread.push({ kind: "config-file", path, reason: "repeated" }); return null; }
     seen.add(opened.real);
     files.push(path);
     return opened.text;
   };
   const load = (path: string, optional: boolean): void => {
-    const text = take(path, "config-file", optional);
+    const text = take(path, optional);
     if (text !== null) foldGhostty(values, parseGhosttyConfig(text), { queue, resolve: (include) => resolve(dirname(path), expandHome(include, places.home)) });
   };
 
@@ -108,12 +108,15 @@ export function readGhosttyConfig(asked: string | null, places: GhosttyPlaces = 
   for (const [name, side] of names === null ? [] : "name" in names ? [[names.name, undefined] as const] : [[names.dark, "dark"] as const, [names.light, "light"] as const]) {
     const written = expandHome(name, places.home);
     const candidates = isAbsolute(written) ? [written] : /[/\\]/.test(written) ? [] : themeDirs(places).map((dir) => join(dir, written));
+    // a theme includes nothing, so it is not met twice the way an include is: a pair may name one file for both sides
     const path = candidates.find((candidate) => existsSync(candidate));
-    const text = path === undefined ? null : take(path, "theme", false);
-    if (text === null) {
-      if (path === undefined) unread.push({ kind: "theme", path: name, reason: "unreadable" });
+    const opened = path === undefined ? "absent" : openConfig(path, policy);
+    if (opened === "absent" || opened === "refused") {
+      unread.push({ kind: "theme", path: name, reason: "unreadable" });
       continue;
     }
+    if (!files.includes(path!)) files.push(path!);
+    const text = opened.text;
     const theme = emptyGhostty();
     foldGhostty(theme, parseGhosttyConfig(text), null);
     themes.push({ name, ...side ? { side } : {}, colors: theme.colors });

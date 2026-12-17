@@ -128,7 +128,7 @@ absolute or starting with `~/`, reads that file instead. Its `config-file` inclu
 Ghostty reads them: after the files, as one list in the order they were met (an include of an
 include comes after the ones already listed), each relative to the file that named it, a `?` one
 only if it is there, and an empty `config-file =` clearing the list. A theme it names is looked up
-in `themes/` beside the config, then where Ghostty is installed; `~/` in a theme path is the home
+in `themes/` in Ghostty's config folder, then where Ghostty is installed; `~/` in a theme path is the home
 folder.
 
 | Ghostty key | What it sets in Ovis |

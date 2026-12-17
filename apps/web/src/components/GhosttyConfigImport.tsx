@@ -80,7 +80,8 @@ export function GhosttyConfigImport({ keepsHistory }: { keepsHistory: boolean })
         full = result.theme !== null && customThemes === null;
         return { ...result.patch, ...customThemes === null ? {} : { customThemes } };
       });
-      setReport({ ...result, full });
+      // colors of a theme that found no place were not applied
+      setReport({ ...result, applied: full ? result.applied.filter(({ setting }) => setting !== "colors") : result.applied, full });
       setStatus({ text: t("Read {files}.", { files: read.files.join(", ") }), failed: false });
     } catch {
       if (mounted.current) setStatus({ text: t("The Ghostty config could not be read."), failed: true });
