@@ -1,5 +1,5 @@
 /** The agents a restart stopped (apps/host/core/stopped-sessions.ts): listed to anyone who reads the roster, restored or set aside only by a device that drives. */
-import type { StoppedSessions } from "../core/stopped-sessions.ts";
+import type { StoppedSessions } from "../core/index.ts";
 import { badRequest, jsonResponse, readJsonObject } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { RESUME_BUDGET_S } from "./session-history-routes.ts";

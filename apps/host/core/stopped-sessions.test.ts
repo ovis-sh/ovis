@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
@@ -159,6 +159,21 @@ describe("agents a runtime restart stopped", () => {
     await restore.dismiss("life-2", ["p2"]);
     expect((await restore.list()).sessions.map((entry) => entry.pane_id)).toEqual(["p1"]);
     expect(state.launches).toEqual([]);
+  });
+
+  it("writes nothing to the state folder while no agent ran, and nothing again while the agents stay as recorded", async () => {
+    const run = runtime();
+    run.state.panes = [pane("p1", null)];
+    await run.service().sweep();
+    expect(existsSync(run.file)).toBe(false);
+    run.state.panes = [pane("p1", "codex")];
+    const service = run.service();
+    await service.sweep();
+    const written = statSync(run.file).mtimeMs;
+    const text = readFileSync(run.file, "utf8");
+    run.state.now += 60_000;
+    await service.sweep();
+    expect([readFileSync(run.file, "utf8"), statSync(run.file).mtimeMs]).toEqual([text, written]);
   });
 
   it("never writes over a file a newer Ovis wrote, and offers nothing from it", async () => {

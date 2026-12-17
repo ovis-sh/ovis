@@ -257,7 +257,9 @@ export class StoppedSessions {
       const ended = entry.ended_at ?? now;
       if (now - ended <= STOPPED_GRACE_MS) agents.push({ ...entry, ended_at: ended });
     }
-    this.save(path, { v: VERSION, lifetime: roster.lifetime, seen_at: now, agents, ...(restart === undefined || restart.stopped.length === 0 ? {} : { restart }) });
+    const next: Ledger = { v: VERSION, lifetime: roster.lifetime, seen_at: now, agents, ...(restart === undefined || restart.stopped.length === 0 ? {} : { restart }) };
+    // written only when what it says changes: an agent that ended is written then, and again once it leaves the grace
+    if (before === null ? agents.length > 0 || next.restart !== undefined : !sameRecord(before, next)) this.save(path, next);
     return roster;
   }
 
@@ -319,6 +321,9 @@ export class StoppedSessions {
     });
   }
 }
+
+/** The same lifetime, agents and restart, whenever each was last seen. */
+const sameRecord = (a: Ledger, b: Ledger): boolean => JSON.stringify({ ...a, seen_at: 0 }) === JSON.stringify({ ...b, seen_at: 0 });
 
 function withStopped(ledger: Ledger, stopped: Seen[]): Ledger {
   const { restart, ...rest } = ledger;

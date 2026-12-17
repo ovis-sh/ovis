@@ -1,5 +1,5 @@
 import { machineFailure, machineLayoutReason } from "../services/machines/machine-profile.ts";
-import type { createCore, SocketData } from "../core/index.ts";
+import type { createCore, SocketData, StoppedSessions } from "../core/index.ts";
 import { isSecureRequest } from "../services/access/auth.ts";
 import type { TailnetNodes } from "../services/access/tailnet-nodes.ts";
 import type { AgentInstaller } from "../panes/agent-catalog-install.ts";
@@ -22,7 +22,6 @@ import { compressResponse } from "./compress.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
 import type { MoveService } from "../services/machines/runtime-move-service.ts";
-import type { StoppedSessions } from "../core/stopped-sessions.ts";
 import type { BrowserControls } from "../services/browser/browser-control.ts";
 import type { BrowserPanels } from "../services/browser/browser-panels.ts";
 import type { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
