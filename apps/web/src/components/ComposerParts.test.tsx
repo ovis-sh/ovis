@@ -9,6 +9,7 @@ import * as usageModule from "../lib/usage.ts";
 import * as voiceModule from "./VoiceInput.tsx";
 import * as facesModule from "../lib/fontFaces.ts";
 import { composerDrafts } from "../lib/composerDraft.ts";
+import { replyComments, replyCommentsKey } from "../lib/replyComments.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
 import type { SlashCommand } from "../../../../packages/protocol/protocol.ts";
 
@@ -220,6 +221,29 @@ it("sends a withheld message with Send it and empties the box, and acts on the m
   expect(sent[3]).toEqual(["hi", undefined, false, false, false, false, "send"]);
   expect(box().value).toBe("/btw new question");
   composerDrafts.set(draftKey, "", "replace");
+});
+
+it("leaves a withheld message with comments in the composer for the user to check in Terminal", async () => {
+  const comments = replyCommentsKey(pane);
+  const sent: string[] = [];
+  await page.render(<Composer {...props({ onSend: text => { sent.push(text); return { note: "Withheld", withheld: text }; } })} />);
+  await act(async () => { replyComments.add(comments, "quote", "my comment"); });
+  await click(page.one(".composer-send"));
+  expect(sent).toEqual(["> quote\nmy comment"]);
+  expect(page.one(".composer-note-text").textContent).toContain("Check the terminal");
+  expect(texts(".composer-note-action")).toEqual([]);
+  expect(replyComments.read(comments)).toHaveLength(1);
+  expect(box().value).toBe("");
+});
+
+it("sending a withheld quick reply leaves a matching draft alone", async () => {
+  settings = { ...settings, showQuickReplies: true, quickReplies: ["yes"] };
+  await page.render(<Composer {...props({ onSend: (text, ...args) => args.length < 6 ? { note: "Withheld", withheld: text } : true })} />);
+  await page.type(box(), "yes");
+  await click(page.one(".composer-quick-reply"));
+  await click(all(".composer-note-action")[0]!);
+  expect(box().value).toBe("yes");
+  expect(all(".composer-note")).toHaveLength(0);
 });
 
 it("acts on a withheld quick reply, putting it back here only over an empty box", async () => {
