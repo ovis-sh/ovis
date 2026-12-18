@@ -31,12 +31,14 @@ const OPEN_FIELDS = new Set(["machine_id", "pane_id", "url", "profile", "placeme
  * an Ovis window's (its page's Origin, which admission checked), one through the relay, or one a paired device signs
  * with its own credential and names no SDK caller, as another Ovis that added this PC by its address passes on its
  * window's input (apps/host/services/machines/pc-browser-panels.ts). A program that forges one is not told apart.
+ * `device: false`: the Ovis that passes the input on asks the window or the relay of its own callers, never a device
+ * credential alone.
  */
-export function personCaller({ request, ctx, pairedDevice }: Pick<RouteRequest, "request" | "ctx" | "pairedDevice">): boolean {
+export function personCaller({ request, ctx, pairedDevice }: Pick<RouteRequest, "request" | "ctx" | "pairedDevice">, { device = true } = {}): boolean {
   const { headers } = request;
   if (headers.has(KEY_HEADER)) return false;
   if (ctx.peer.kind === "relay" || headers.has("origin")) return true;
-  return pairedDevice !== null && deviceAuthorizationValue(request) !== undefined && !fromSdkCaller(headers);
+  return device && pairedDevice !== null && deviceAuthorizationValue(request) !== undefined && !fromSdkCaller(headers);
 }
 
 /**

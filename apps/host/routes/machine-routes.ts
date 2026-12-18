@@ -99,7 +99,7 @@ export function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer
         target, preferences, herdrSidebar, seen, browserPanels: ctx.services.browserPanels ?? undefined, pairings, relayBudget: ctx.relayBodyBudget,
         readOnly: permissions.readOnly, owner: permissions.owner, ownWindow: windowCredential,
         onRevoke: permissions.streamLifetime(devices), accountOpensAll: devices.opensAll(), source: devices, ovisPort: ctx.port,
-        person: personCaller(route),
+        person: personCaller(route, { device: false }),
       });
       response.headers.set("cache-control", "no-store");
       if (issuedKey !== null && response.ok) response.headers.append("set-cookie", streamCookie(issuedKey, isSecureRequest(request)));

@@ -291,10 +291,11 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
     });
   }, [panels, layout, page, address, servedBy, docked, hidden, drawn, watching, machineId, frontTab, openedFrom, tries, version, placed, asked]);
 
-  // a page placed beside a pane the roster did not show yet is placed once it does
+  // a page placed beside a pane the roster did not show yet is placed once it does; so is a paired PC's own panel,
+  // which stands nowhere else
   useEffect(() => {
     if (placed || !docked || frontTab === null) return;
-    for (const kept of panels.forTab(machineId, frontTab)) if (besidePane(kept, frontTab)) act.current.place?.(kept, frontTab);
+    for (const kept of panels.forTab(machineId, frontTab)) if (besidePane(kept, frontTab) || panels.keptByPc(kept.machine_id)) act.current.place?.(kept, frontTab);
   }, [panels, version, machines, placed, docked, machineId, frontTab]);
 
   const reachable = machines.find((machine) => machine.id === servedBy)?.state === "connected";

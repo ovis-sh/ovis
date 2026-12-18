@@ -64,16 +64,21 @@ export function hubEvent(hub: string, found: (event: MachineEvent) => boolean): 
  * stream tells it as that PC's message, the hub reads that PC's own list, frames, the person's input and closes it,
  * and keeps none of it itself (`hubPanels`).
  */
-export async function expectPcPanelsThroughHub({ hub, pc, token, machineId, hubPanels }: { hub: string; pc: string; token?: string; machineId: string; hubPanels: BrowserPanels }): Promise<void> {
+export async function expectPcPanelsThroughHub({ hub, pc, token, machineId, hubPanels, hubDevice }: {
+  hub: string; pc: string; token?: string; machineId: string; hubPanels: BrowserPanels;
+  /** a device paired with the hub that drives it, whose credential alone the hub takes for no person */
+  hubDevice?: string;
+}): Promise<void> {
   const told = hubEvent(hub, (event) => event.type === "machine-message" && event.machine_id === machineId && event.message.type === "browser-panels");
   await told.opened;
   const agent = createNativeClient({ transport: createHttpTransport({ url: pc, ...(token === undefined ? {} : { token }) }) });
   const { panel: opened } = await agent.browser.open("t1", "https://example.com/");
   await told.event;
 
-  const ask = async (method: string, path: string, init: { origin?: boolean; body?: unknown } = {}) => {
+  const ask = async (method: string, path: string, init: { origin?: boolean; body?: unknown; device?: string } = {}) => {
     const response = await fetch(`${hub}/api/machines/${encodeURIComponent(machineId)}/${path}`, {
-      method, headers: { ...(init.origin === false ? {} : { origin: hub }), "x-herdr-machine": "1", "content-type": "application/json" },
+      method, headers: { ...(init.origin === false ? {} : { origin: hub }), ...(init.device === undefined ? {} : { authorization: `Device ${init.device}` }),
+        "x-herdr-machine": "1", "content-type": "application/json" },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     });
     const body = await response.json() as Record<string, unknown>;
@@ -90,6 +95,10 @@ export async function expectPcPanelsThroughHub({ hub, pc, token, machineId, hubP
   expect(await ask("POST", `browser-panels/${opened.id}/control/input`, { body: { input: { kind: "click", x: 1, y: 1 } } })).toMatchObject({ status: 404, code: "browser_control_ended" });
   // a caller of the hub that may not be the person is refused there, before that PC is asked
   expect(await ask("POST", `browser-panels/${opened.id}/control/hand-back`, { origin: false })).toMatchObject({ status: 403, code: "browser_control_person_only" });
+  // so is a script with a device credential of the hub's alone: only that PC takes such a credential, the hub's own
+  if (hubDevice !== undefined) {
+    expect(await ask("POST", `browser-panels/${opened.id}/control/hand-back`, { origin: false, device: hubDevice })).toMatchObject({ status: 403, code: "browser_control_person_only" });
+  }
   // closing it in the hub's window lets go of it on that PC
   const tabId = opened.owners[0]!.tab_id;
   expect(await ask("DELETE", `browser-panels/${opened.id}?tab_id=${encodeURIComponent(tabId)}`)).toMatchObject({ status: 200, body: { panel: null } });

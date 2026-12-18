@@ -24,9 +24,14 @@ export interface BrowserPanelSlotProps extends Omit<BrowserPanelOptions, "machin
   machines: readonly Machine[];
   covered: boolean;
   panelStart?: ReactNode;
+  /**
+   * The page is in view, not behind another tab of its pane's panel (components/DocPanel.tsx keeps it mounted there):
+   * a paired PC's frames cross the relay only while it is. True where left out.
+   */
+  inView?: boolean;
 }
 
-export function BrowserPanelSlot({ covered, panelStart, ...options }: BrowserPanelSlotProps) {
+export function BrowserPanelSlot({ covered, panelStart, inView = true, ...options }: BrowserPanelSlotProps) {
   const t = useT();
   const { page, hidden, docked, machines, close } = options;
   // the page whose frame has loaded, forgotten with the frame: the same page opened again loads again
@@ -34,9 +39,10 @@ export function BrowserPanelSlot({ covered, panelStart, ...options }: BrowserPan
   if (loaded !== null && (loaded !== page || hidden)) setLoaded(null);
   const panel = useBrowserPanel({ ...options, drawn: loaded === page });
   // a page of this PC the server keeps may be driven by an agent of its tab: while it is, its page takes the frame's
-  // place. So may a paired PC's own panel, whose control is asked of that PC (lib/browserPanels.ts)
+  // place. So may a paired PC's own panel, whose control is asked of that PC (lib/browserPanels.ts) while it is in view
   const keeper = panel?.keeper ?? null;
-  const driven = useBrowserControl(page !== null && panel !== null && panel.remote === null && !hidden ? panel.held?.panelId ?? null : null,
+  const read = page !== null && panel !== null && panel.remote === null && !hidden && (keeper === null || inView);
+  const driven = useBrowserControl(read ? panel.held?.panelId ?? null : null,
     keeper === null ? undefined : browserPanels.pcRequestsOf(keeper) ?? undefined);
   if (page === null || panel === null || hidden) return null;
   const { servedBy, held, remote, reload } = panel;

@@ -129,7 +129,10 @@ describe("a paired PC's own panels, between two real servers", () => {
           expect(added.status).toBe(201);
           const { machine } = await added.json() as { machine: Machine };
           await hubEvent(hub, (event) => event.type === "machines" && event.machines.some((row) => row.id === machine.id && row.state === "connected" && row.snapshot !== null)).event;
-          await expectPcPanelsThroughHub({ hub, pc, token, machineId: machine.id, hubPanels: hubServer.context.services.browserPanels! });
+          const { devices } = hubServer.context.services;
+          const script = devices.pair(devices.startPairing().code, "Script", "drive");
+          if (script === null) throw new Error("the script's device did not pair");
+          await expectPcPanelsThroughHub({ hub, pc, token, machineId: machine.id, hubPanels: hubServer.context.services.browserPanels!, hubDevice: script.token });
         }));
     }), 60_000);
 });
