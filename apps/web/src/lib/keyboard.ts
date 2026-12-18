@@ -155,6 +155,8 @@ export function keyboardDismissible(): boolean {
   return coarse && typeof document !== "undefined" && keyboardTypingField(document.activeElement);
 }
 
+const FOCUS_FIELD_SELECTOR = "input, textarea, select, label, [contenteditable='true']";
+
 export function dismissKeyboardOn(node: HTMLElement, { atTopOnly = false }: { atTopOnly?: boolean } = {}): () => void {
   let start: { x: number; y: number } | null = null;
   let lastTouchAt = 0;
@@ -162,6 +164,12 @@ export function dismissKeyboardOn(node: HTMLElement, { atTopOnly = false }: { at
     const touch = event.touches[0];
     if (event.touches.length === 1) lastTouchAt = Date.now();
     if (atTopOnly && scrolledDown(event.target, node)) { start = null; return; }
+    // On Android native IME overlay, scrolling the transcript keeps the keyboard open so scroll
+    // momentum never collides with native close preparation; tap or Back still dismisses cleanly.
+    if (nativeKeyboardDismiss !== null && document.documentElement.hasAttribute("data-ime-overlay")) {
+      start = null;
+      return;
+    }
     // a drag that starts on a text selection moves its handles; it is not a request to read
     const selecting = (window.getSelection()?.toString() ?? "").length > 0;
     const onField = (event.target as Element | null)?.closest?.("input, textarea, select, [contenteditable='true']") != null;
@@ -178,15 +186,20 @@ export function dismissKeyboardOn(node: HTMLElement, { atTopOnly = false }: { at
     }
   };
   const onMouseDown = (event: MouseEvent): void => {
-    // On Android WebView native overlay, tapping outside a textarea fires a synthesized mousedown
-    // that blurs it before click runs our native close preparation. Guard with data-ime-overlay
-    // and a recent touchstart so genuine mouse presses on desktop still start text selection.
+    // On Android WebView native overlay, tapping inside the transcript fires a synthesized
+    // mousedown that blurs the composer before click runs. Prevent that focus steal for both
+    // plain transcript taps (so click runs native prepareHide) and non-field buttons/toggles
+    // (so tapping a chat control runs without triggering an unprepared keyboard close).
+    const selection = window.getSelection()?.toString() ?? "";
+    const target = event.target as Element | null;
+    const onField = target !== null && typeof target.closest === "function" && target.closest(FOCUS_FIELD_SELECTOR) !== null;
     if (
       nativeKeyboardDismiss !== null
       && document.documentElement.hasAttribute("data-ime-overlay")
       && Date.now() - lastTouchAt < 800
       && keyboardUp()
-      && tapDismisses(event.target, window.getSelection()?.toString() ?? "")
+      && selection.length === 0
+      && !onField
     ) {
       event.preventDefault();
     }

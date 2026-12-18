@@ -152,14 +152,33 @@ describe("dismissKeyboardOn", () => {
       let prevented = false;
       listeners.get("mousedown")!({ target: { closest: () => null }, preventDefault: () => { prevented = true; } });
       expect(prevented).toBe(true);
+      // Non-field buttons also prevent focus steal so tapping chat controls keeps the keyboard steady.
       let buttonPrevented = false;
       listeners.get("mousedown")!({ target: { closest: (s: string) => (s.includes("button") ? {} : null) }, preventDefault: () => { buttonPrevented = true; } });
-      expect(buttonPrevented).toBe(false);
+      expect(buttonPrevented).toBe(true);
+      // Real input fields still receive focus on tap.
+      let fieldPrevented = false;
+      listeners.get("mousedown")!({ target: { closest: (s: string) => (s.includes("input") ? {} : null) }, preventDefault: () => { fieldPrevented = true; } });
+      expect(fieldPrevented).toBe(false);
       listeners.get("click")!({ target: { closest: () => null } });
       expect(nativeDismissed).toBe(1);
       expect(blurred).toBe(0);
     } finally {
       stop();
+      doc.documentElement.hasAttribute = prevHasAttr;
+    }
+  });
+
+  test("a drag down does not dismiss the keyboard on the Android native overlay", () => {
+    let nativeDismissed = 0;
+    setNativeKeyboardDismiss(() => { nativeDismissed++; return true; });
+    const doc = (globalThis as Record<string, unknown>)["document"] as { documentElement: { hasAttribute: (name: string) => boolean } };
+    const prevHasAttr = doc.documentElement.hasAttribute;
+    doc.documentElement.hasAttribute = (name: string) => name === "data-keyboard" || name === "data-ime-overlay";
+    try {
+      expect(drag({ closest: () => null })).toBe(0);
+      expect(nativeDismissed).toBe(0);
+    } finally {
       doc.documentElement.hasAttribute = prevHasAttr;
     }
   });
