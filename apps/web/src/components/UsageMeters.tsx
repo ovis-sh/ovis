@@ -175,7 +175,7 @@ export function UsageWindowRows({ usage, now, count, compact = false }: { usage:
   );
 }
 
-function Provider({ usage, now, count, onLocalLogin, onFollow, watching }: { usage: ShownUsage; now: number; count: UsageCount; onLocalLogin: ((paneId: string) => void) | undefined; onFollow: (request: Extract<UsageLoginRequest, { provider: "claude" | "codex" }>) => void; watching: boolean }) {
+function Provider({ usage, now, count, onLocalLogin, onFollow, watching, remoteOriginName }: { usage: ShownUsage; now: number; count: UsageCount; onLocalLogin: ((paneId: string) => void) | undefined; onFollow: (request: Extract<UsageLoginRequest, { provider: "claude" | "codex" }>) => void; watching: boolean; remoteOriginName?: string | undefined }) {
   const t = useT();
   const statusline = useStatuslineSwitch(false);
   const name = PROVIDER_NAME[usage.id];
@@ -183,7 +183,7 @@ function Provider({ usage, now, count, onLocalLogin, onFollow, watching }: { usa
   const problem = problemText(t, usage, offered);
   const recorded = recordedNote(usage, now);
   const sourceLabel = usage.mergedSources === "local+hub"
-    ? `${t("This PC")} · ${t("Hub")}`
+    ? `${remoteOriginName ?? t("This PC")} · ${t("Hub")}`
     : isHubAccount(usage) ? t("Hub") : null;
   return (
     <section className={`usage-provider${usage.recorded?.stale ? " is-stale" : ""} flex flex-col gap-2 pt-2 border-t border-border`} aria-label={usageName(usage)}>
@@ -340,7 +340,7 @@ export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a si
                   <span className="font-mono font-normal tabular-nums">{group.accounts.length}</span>
                 </div>
               )}
-              {group.accounts.map((usage) => <Provider key={usage.key} usage={usage} now={now} count={count} watching={watching || remoteSource} onLocalLogin={remoteSource ? undefined : onLocalLogin && ((paneId) => { setOpen(false); onLocalLogin(paneId); })}
+              {group.accounts.map((usage) => <Provider key={usage.key} usage={usage} now={now} count={count} watching={watching || remoteSource} remoteOriginName={sourceStatus?.kind === "remote" ? sourceStatus.name : undefined} onLocalLogin={remoteSource ? undefined : onLocalLogin && ((paneId) => { setOpen(false); onLocalLogin(paneId); })}
                 onFollow={(request) => { setOpen(false); setFollowing(request); }} />)}
             </Fragment>
           ))}

@@ -708,7 +708,7 @@ const sameShownReport = (a: UsageReport, b: UsageReport): boolean => {
 
 interface HeldSourceReport {
   readonly data: HeldReport;
-  readonly remote: boolean;
+  readonly status: UsageSourceStatus;
 }
 
 export function useUsage(enabled: boolean, source = "") {
@@ -719,7 +719,7 @@ export function useUsage(enabled: boolean, source = "") {
   const sourceName = sourceMachine?.name ?? sourceId;
   const sourceOffline = sourceMachine !== undefined && sourceMachine.state !== "connected";
   const [held, setHeld] = useState<HeldSourceReport | null>(null);
-  const [rawSourceStatus, setRawSourceStatus] = useState<UsageSourceStatus>(() => ({ kind: "local" }));
+  const [emptyStatus, setEmptyStatus] = useState<UsageSourceStatus>(() => ({ kind: "local" }));
   const [loading, setLoading] = useState(false);
   const [storageVersion, setStorageVersion] = useState(0);
   const [silence, setSilence] = useState<{ readonly since: number; readonly at: DeviceTime; readonly from: DeviceTime }>(() => { const opened = deviceTime(); return { since: 0, at: opened, from: opened }; });
@@ -740,8 +740,9 @@ export function useUsage(enabled: boolean, source = "") {
             const next = await fetchSharedUsage(sourceId, refresh);
             if (current === generation.current) {
               const heardAt = deviceTime();
-              setHeld((previous) => ({ data: heldReport(previous?.remote ? previous.data : null, next, heardAt), remote: true }));
-              setRawSourceStatus({ kind: "remote", machineId: sourceId, name: sourceName });
+              const status: UsageSourceStatus = { kind: "remote", machineId: sourceId, name: sourceName };
+              setHeld((previous) => ({ data: heldReport(previous?.status.kind === "remote" && previous.status.machineId === sourceId ? previous.data : null, next, heardAt), status }));
+              setEmptyStatus(status);
               setSilence({ since: 0, at: heardAt, from: heardAt });
             }
             return;
@@ -749,22 +750,30 @@ export function useUsage(enabled: boolean, source = "") {
             fallbackReason = usageSourceFallbackReason(error);
           }
         }
-        if (current === generation.current) {
-          setRawSourceStatus({ kind: "fallback", machineId: sourceId, name: sourceName, reason: fallbackReason });
-        }
-        const localNext = await fetchUsage(refresh);
-        if (current === generation.current) {
-          const heardAt = deviceTime();
-          setHeld((previous) => ({ data: heldReport(previous && !previous.remote ? previous.data : null, localNext, heardAt), remote: false }));
-          setSilence({ since: 0, at: heardAt, from: heardAt });
+        const fallbackStatus: UsageSourceStatus = { kind: "fallback", machineId: sourceId, name: sourceName, reason: fallbackReason };
+        try {
+          const localNext = await fetchUsage(refresh);
+          if (current === generation.current) {
+            const heardAt = deviceTime();
+            setHeld((previous) => ({ data: heldReport(previous && previous.status.kind !== "remote" ? previous.data : null, localNext, heardAt), status: fallbackStatus }));
+            setEmptyStatus(fallbackStatus);
+            setSilence({ since: 0, at: heardAt, from: heardAt });
+          }
+        } catch {
+          if (current === generation.current) {
+            // Never label a previously held remote report as local fallback when the local read also fails.
+            setHeld((previous) => previous && previous.status.kind !== "remote" ? { ...previous, status: fallbackStatus } : null);
+            setEmptyStatus(fallbackStatus);
+          }
         }
         return;
       }
       const next = await fetchUsage(refresh);
       if (current === generation.current) {
         const heardAt = deviceTime();
-        setHeld((previous) => ({ data: heldReport(previous && !previous.remote ? previous.data : null, next, heardAt), remote: false }));
-        setRawSourceStatus({ kind: "local" });
+        const status: UsageSourceStatus = { kind: "local" };
+        setHeld((previous) => ({ data: heldReport(previous && previous.status.kind !== "remote" ? previous.data : null, next, heardAt), status }));
+        setEmptyStatus(status);
         setSilence({ since: 0, at: heardAt, from: heardAt });
       }
     } catch {}
@@ -772,7 +781,7 @@ export function useUsage(enabled: boolean, source = "") {
   }, [sourceId, sourceName, sourceOffline]);
 
   useEffect(() => {
-    if (!enabled) { generation.current++; setHeld(null); setRawSourceStatus({ kind: "local" }); setLoading(false); lastReport.current = null; return; }
+    if (!enabled) { generation.current++; setHeld(null); setEmptyStatus({ kind: "local" }); setLoading(false); lastReport.current = null; return; }
     if (!visible) return;
     void load(false);
     const timer = setInterval(() => void load(false), POLL_MS);
@@ -796,16 +805,17 @@ export function useUsage(enabled: boolean, source = "") {
   }, [enabled]);
 
   const refresh = useCallback(() => { if (enabled) void load(true); }, [enabled, load]);
-  useEffect(() => { if (held !== null && !held.remote && pc !== null) rememberReadings(held.data, pc); }, [held, pc]);
+  useEffect(() => { if (held !== null && held.status.kind !== "remote" && pc !== null) rememberReadings(held.data, pc); }, [held, pc]);
   const sourceStatus = useMemo<UsageSourceStatus>(() => {
-    if (sourceId === "" || rawSourceStatus.kind === "local" || rawSourceStatus.machineId !== sourceId) return { kind: "local" };
-    return rawSourceStatus.name === sourceName ? rawSourceStatus : { ...rawSourceStatus, name: sourceName };
-  }, [rawSourceStatus, sourceId, sourceName]);
+    const active = held?.status ?? emptyStatus;
+    if (active.kind === "local") return active;
+    const liveName = machines.find((machine) => machine.id === active.machineId)?.name ?? active.name;
+    return active.name === liveName ? active : { ...active, name: liveName };
+  }, [held, emptyStatus, machines]);
   const report = useMemo(() => {
     if (held === null) { lastReport.current = null; return null; }
-    const next = held.remote
-      ? agedReport(held.data, silence.since)
-      : agedReport({ ...held.data, report: sharedReport(held.data.report, held.data, pc) }, silence.since);
+    const normalized = sharedReport(held.data.report, held.data, held.status.kind === "remote" ? null : pc);
+    const next = agedReport({ ...held.data, report: normalized }, silence.since);
     if (lastReport.current !== null && sameShownReport(lastReport.current, next)) return lastReport.current;
     lastReport.current = next;
     return next;

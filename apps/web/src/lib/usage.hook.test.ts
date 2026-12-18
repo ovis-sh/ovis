@@ -295,6 +295,7 @@ describe("useUsage remote source PC", () => {
       "claude:acct-1": { pc: "other-pc", name: "Other", at: now + 60_000, usage: { id: "claude", plan: "max", windows: [{ kind: "session", scope: null, used_percent: 99, resets_at: null, starts_at: null }] } },
     }));
     let remoteMode: "ok" | "disabled" | "unsupported" | "offline" = "ok";
+    let localFails = false;
     const asked: string[] = [];
     let resolved: (() => void) | null = null;
     const nextFetch = () => new Promise<void>((resolve) => { resolved = resolve; });
@@ -313,16 +314,18 @@ describe("useUsage remote source PC", () => {
           return Response.json({ error: { code: "machine_offline", message: "This PC is disconnected" } }, { status: 503 });
         }
         queueMicrotask(() => resolved?.());
+        // Source clock is 1 hour ahead: sharedReport(pc=null) should still normalize checkedAtOnDevice & readOn
         return Response.json({
-          server_time: new Date(now).toISOString(),
+          server_time: new Date(now + 60 * MINUTE).toISOString(),
           providers: [
-            { id: "antigravity", key: "antigravity@remote", account: null, plan: null, problem: null, checked_at: new Date(now - 60_000).toISOString(), windows: [{ kind: "week", scope: null, used_percent: 61, resets_at: null, starts_at: null }] },
-            { id: "claude", key: "claude:acct-1", account: "remote@example.com", plan: "max", problem: null, checked_at: new Date(now - 60_000).toISOString(), windows: [{ kind: "session", scope: null, used_percent: 33, resets_at: null, starts_at: null }] },
+            { id: "antigravity", key: "antigravity@remote", account: null, plan: null, problem: null, checked_at: new Date(now + 59 * MINUTE).toISOString(), windows: [{ kind: "week", scope: null, used_percent: 61, resets_at: null, starts_at: null }] },
+            { id: "claude", key: "claude:acct-1", account: "remote@example.com", plan: "max", problem: null, read_on: "Workstation", checked_at: new Date(now + 58 * MINUTE).toISOString(), windows: [{ kind: "session", scope: null, used_percent: 33, resets_at: null, starts_at: null }] },
           ],
         } satisfies UsageReport);
       }
       if (url.pathname === "/api/usage") {
         queueMicrotask(() => resolved?.());
+        if (localFails) return Response.json({ error: { code: "internal", message: "local down" } }, { status: 500 });
         return Response.json({
           server_time: new Date(now).toISOString(),
           providers: [
@@ -339,8 +342,21 @@ describe("useUsage remote source PC", () => {
     await act(async () => { await done; });
     expect(hook?.sourceStatus).toEqual({ kind: "remote", machineId: "home-server", name: "Home Server" });
     expect(hook?.report?.providers.map((p) => [p.id, p.windows[0]?.used_percent])).toEqual([["antigravity", 61], ["claude", 33]]);
+    // Remote report keeps peer readOn provenance and device-clock normalization without merging localStorage
+    const remoteClaude = hook?.report?.providers[1] as ShownUsage | undefined;
+    expect(remoteClaude?.readOn?.pc).toBe("Workstation");
+    expect(Math.abs((remoteClaude?.checkedAtOnDevice ?? 0) - (now - 2 * MINUTE))).toBeLessThan(2000);
     // localStorage must NOT have been overwritten with remote's 33% reading
     expect(JSON.parse(page.window.localStorage.getItem("ovis.usage.readings")!)["claude:acct-1"].usage.windows[0].used_percent).toBe(99);
+
+    // If remote fails AND local fallback also fails while holding a remote report, clear the report rather than mislabeling remote rows as local
+    remoteMode = "offline";
+    localFails = true;
+    done = nextFetch();
+    await act(async () => { hook?.refresh(); await done; });
+    expect(hook?.sourceStatus).toEqual({ kind: "fallback", machineId: "home-server", name: "Home Server", reason: "offline" });
+    expect(hook?.report).toBeNull();
+    localFails = false;
 
     // Target PC has Plan limits turned off -> falls back to local with reason "disabled"
     remoteMode = "disabled";

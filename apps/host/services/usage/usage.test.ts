@@ -2663,5 +2663,33 @@ describe("accounts across reads (review fixes)", () => {
     expect(body.providers[0]).not.toHaveProperty("statusline_offer");
     expect(body.removed).toBeUndefined();
     expect(body.missing_commands).toBeUndefined();
+
+    // Consent disabled while peerSync.merge is in flight -> 403 usage_disabled
+    let enabled = true;
+    const disabledMidMerge = await handleSharedUsageRequest(new Request("http://x/api/usage/shared"), new URL("http://x/api/usage/shared?providers=claude,antigravity"), service, {
+      isEnabled: () => enabled,
+      excludedKeys: () => new Set(),
+      peerSync: { merge: async (report) => { enabled = false; return report; } },
+    });
+    expect(disabledMidMerge.status).toBe(403);
+
+    // Account hidden while peerSync.merge is in flight -> filtered out with fresh exclusions
+    let hidden: ReadonlySet<string> | null = new Set();
+    const hiddenMidMerge = await handleSharedUsageRequest(new Request("http://x/api/usage/shared"), new URL("http://x/api/usage/shared?providers=claude,antigravity"), service, {
+      isEnabled: () => true,
+      excludedKeys: () => hidden,
+      peerSync: { merge: async (report) => { hidden = new Set(["claude:acct-visible", "claude:acct-hidden"]); return report; } },
+    });
+    expect(hiddenMidMerge.status).toBe(200);
+    expect(((await hiddenMidMerge.json()) as UsageReport).providers.map((p) => p.key)).toEqual(["antigravity@abcdef012345"]);
+
+    // Removal list becomes unreliable while peerSync.merge is in flight -> 503 usage_unavailable
+    let reliableExclusions: ReadonlySet<string> | null = new Set();
+    const corruptMidMerge = await handleSharedUsageRequest(new Request("http://x/api/usage/shared"), new URL("http://x/api/usage/shared?providers=claude,antigravity"), service, {
+      isEnabled: () => true,
+      excludedKeys: () => reliableExclusions,
+      peerSync: { merge: async (report) => { reliableExclusions = null; return report; } },
+    });
+    expect(corruptMidMerge.status).toBe(503);
   });
 });

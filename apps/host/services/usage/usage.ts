@@ -804,10 +804,17 @@ export async function handleSharedUsageRequest(
       excludedKeys: options.excludedKeys,
     })
     : fetched.report;
+  if (!options.isEnabled()) {
+    return jsonResponse({ error: { code: "usage_disabled", message: "Plan limits are turned off on this PC." } }, 403, { "cache-control": "no-store" });
+  }
+  const excludedFinal = options.excludedKeys();
+  if (excludedFinal === null) {
+    return jsonResponse({ error: { code: "usage_unavailable", message: "Plan limits could not be read reliably on this PC." } }, 503, { "cache-control": "no-store" });
+  }
   const order = options.order?.() ?? [];
   const rank = new Map(order.map((key, index) => [key, index]));
   const providers = merged.providers
-    .filter((account) => known.has(account.id) && !excludedAfter.has(account.key))
+    .filter((account) => known.has(account.id) && !excludedFinal.has(account.key))
     .map(({ statusline_offer: _offer, ...account }): ProviderUsage => account)
     .sort((a, b) => {
       const left = rank.get(a.key);
