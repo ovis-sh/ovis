@@ -2909,7 +2909,7 @@ describe("Claude's suggested next prompt", () => {
 
   test("Claude's tip and suggestion in a grey foreground (Claude Code 2.1.350) are no draft; typed words are", () => {
     // the input row as herdr's ANSI read gave it on 2.1.350: the tip in 38;2;95;95;95, not dim
-    const draft = (ansi: string) => claudeInputDraft(ansi.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, ""), ansi);
+    const draft = (ansi: string) => claudeInputDraft(ansi.replace(ANSI_RE, ""), ansi);
     expect(draft(screen('\u276f\u00a0\u001b[0m\u001b[38;2;95;95;95mTry "fix typecheck errors"\u001b[0m'))).toBe(false);
     expect(draft(screen("\u276f \u001b[38;5;244mrun the tests\u001b[39m"))).toBe(false);
     expect(draft(screen("\u276f \u001b[90mrun the tests\u001b[0m"))).toBe(false);
