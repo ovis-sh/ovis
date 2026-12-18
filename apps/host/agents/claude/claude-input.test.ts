@@ -26,6 +26,19 @@ describe("the pasted text read back from Claude's box", () => {
     expect(restoredForWrite(typed("abcdefghij klmnopqrst uvwx", ""), "abcdefghij klmnopqrst uvwx ")).not.toBeNull();
   });
 
+  test("takes an empty row after a row one column short only when whitespace the read dropped fills it", () => {
+    const short = "abcdefghij klmnopqrst uvw";
+    expect(restoredForWrite(typed(short, ""), `${short} `)).not.toBeNull();
+    expect(restoredForWrite(typed(short, ""), `${short}\t`)).not.toBeNull();
+    expect(restoredForWrite(typed(short, ""), short)).toBeNull();
+  });
+
+  test("takes the continuation indent off once, as layout", () => {
+    expect(restoredForWrite(typed("abc", "  def"), "abc\n  def")).not.toBeNull();
+    expect(restoredForWrite(typed("abc", "def"), "abc\n  def")).toBeNull();
+    expect(restoredForWrite(typed("abc", "def"), "abc\ndef")).not.toBeNull();
+  });
+
   test("takes whitespace that ends the text, which the read drops at the row's end", () => {
     for (const sent of ["run the tests ", "run the tests   ", "run the tests\t", "run the tests\n\n", "please read @README.md ", "ends in a backslash\\ "]) {
       expect(restoredForWrite(typed(sent.trimEnd()), sent)).not.toBeNull();

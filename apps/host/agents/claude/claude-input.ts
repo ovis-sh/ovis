@@ -261,19 +261,25 @@ const CLAUDE_RIGHT_MARGIN = 2;
  * takes, and the next row is indented two columns. At the end, whitespace may be missing: herdr's read drops the
  * spaces and tabs that end a row, Claude drops whitespace that ends a message itself, and the row after a full one,
  * where Claude moves its cursor, reads empty. Anything else, such as a row cut short before the margin or an empty
- * row after a short one, is an edit. `widths` are the rows' drawn widths, prompt included; with `anyWrap` any row may continue the one before (a
- * copy Claude put back, laid out at another width). Walked over the set of places the text can be at, never a regex:
- * one built from the rows backtracks exponentially over a box of blank rows.
+ * row after a short one, is an edit. A row one column short of the margin is full only when the text goes on with
+ * whitespace the read dropped. `widths` are the rows' drawn widths, prompt included; with `anyWrap` any row may continue the one before (a
+ * copy Claude put back, laid out at another width). With `rawRows` a continuation row may also be read with its indent
+ * (Send anyway's `over` holds the box's rows as drawn); otherwise the indent is layout, taken off once, never text.
+ * Walked over the set of places the text can be at, never a regex: one built from the rows backtracks exponentially
+ * over a box of blank rows.
  */
-function rowsSpell(rows: readonly string[], widths: readonly number[], boxWidth: number, text: string, anyWrap: boolean): boolean {
+function rowsSpell(rows: readonly string[], widths: readonly number[], boxWidth: number, text: string, anyWrap: boolean, rawRows = false): boolean {
   const edge = boxWidth - CLAUDE_RIGHT_MARGIN;
-  const last = rows.length > 1 && rows.at(-1)!.trim() === "" && widths.at(-2)! >= edge - 1 ? rows.length - 1 : rows.length;
+  const beforeEmpty = rows.length > 1 && rows.at(-1)!.trim() === "" ? widths.at(-2)! : -1;
+  const last = beforeEmpty >= edge - 1 ? rows.length - 1 : rows.length;
+  const droppedColumn = last < rows.length && beforeEmpty < edge;
   let at = new Set([0]);
   for (let index = 0; index < last && at.size > 0; index++) {
     const next = new Set<number>();
     const shown = rows[index]!;
     const prevWidth = index > 0 ? widths[index - 1]! : 0;
-    for (const row of index > 0 && shown.startsWith("  ") ? [shown.slice(2), shown] : [shown]) {
+    const indented = index > 0 && shown.startsWith("  ");
+    for (const row of indented ? (rawRows ? [shown.slice(2), shown] : [shown.slice(2)]) : [shown]) {
       const firstWord = row.match(/^\S+/)?.[0] ?? "";
       const charWrap = index > 0 && row.length > 0 && (anyWrap || prevWidth >= edge);
       const wordWrap = charWrap || (index > 0 && firstWord.length > 0 && prevWidth + 1 + displayWidth(firstWord) > edge);
@@ -285,7 +291,10 @@ function rowsSpell(rows: readonly string[], widths: readonly number[], boxWidth:
     }
     at = next;
   }
-  return [...at].some((from) => text.slice(from).trim() === "");
+  return [...at].some((from) => {
+    const rest = text.slice(from);
+    return rest.trim() === "" && (!droppedColumn || rest.length > 0);
+  });
 }
 
 /** Whether `live` holds `over + pasted` after Claude echoes a Send anyway paste, as rowsSpell reads a box. */
@@ -293,7 +302,7 @@ export function claudeSendAnywayMatches(live: string, over: string, pasted: stri
   const box = claudeInputBox(live);
   if (box === null || box === "clipped") return false;
   const rows = box.raw.map((raw) => boxRowText(raw).replace(/\u00a0/g, " "));
-  return rowsSpell(rows, box.plain.map(displayWidth), box.width, (over + pasted).replace(/\u00a0/g, " "), false);
+  return rowsSpell(rows, box.plain.map(displayWidth), box.width, (over + pasted).replace(/\u00a0/g, " "), false, true);
 }
 
 /**
