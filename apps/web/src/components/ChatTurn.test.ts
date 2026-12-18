@@ -180,6 +180,15 @@ describe("the folds Settings → Chat starts a turn with", () => {
     expect(html).not.toContain("chat-agent-meta");
   });
 
+  it("keeps the wait visible below a Codex update before the next call appears", () => {
+    for (const previous of [[], [tool("ls")]]) {
+      const html = render([...previous, commentary("I need your approval.")], { live: true, waiting: true }, "assistant", { agent: "codex" });
+      expect(titles(html)).toEqual(previous.length ? ["Worked", "Needs you"] : ["Needs you"]);
+      expect(html.indexOf("Needs you")).toBeGreaterThan(html.indexOf("I need your approval."));
+      expect(html).not.toContain("work-block-wool");
+    }
+  });
+
   it("starts every work block folded with Collapse work on, including running and waiting ones", () => {
     const parts = [tool("ls"), tool("cat a")];
     const running = render(parts, { live: true }, "assistant", { foldWork: true });
