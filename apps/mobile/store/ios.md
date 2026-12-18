@@ -277,6 +277,7 @@ natively that no website can:
 
 - CI picks the build number and raises the patch of `MARKETING_VERSION` past App Store Connect's itself; raise
   the major or minor in the project by hand. Both are project build settings, so the app and its extension keep
-  one version. Archiving locally in Xcode, raise `CURRENT_PROJECT_VERSION` first.
+  one version. Archiving locally in Xcode, which picks neither, raise `CURRENT_PROJECT_VERSION` first, and
+  `MARKETING_VERSION` too once its version is on the App Store or in review (1.0.8 is live: archive 1.0.9).
 - Archive and upload as in section 3, and try the build in TestFlight on a phone.
 - For review: select the build on the version page > Add for Review > Submit.

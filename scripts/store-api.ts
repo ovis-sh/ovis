@@ -76,6 +76,8 @@ export function nextPatch(version: string, taken: string[]): string {
 }
 
 export interface GitHubRelease { tag_name: string; draft: boolean; prerelease: boolean; published_at: string | null }
+/** At most this many pages of 100 releases are read: far more than the repository has. */
+const RELEASE_PAGES = 50;
 
 /** The newest published vX.Y.Z release among `releases`. */
 export const newestRelease = (releases: GitHubRelease[]): GitHubRelease | undefined =>
@@ -85,13 +87,19 @@ export const newestRelease = (releases: GitHubRelease[]): GitHubRelease | undefi
  * Refuses `tag` unless it is still the newest published release of GITHUB_REPOSITORY (an older release's store build
  * would go out as an update over the newer one's), and returns that release. Run by each job that changes a store, as
  * re-running a failed job skips the workflow's verify job. The repository is public, so GH_TOKEN needs no permission.
+ * Reads every page, as other releases (remote-v*, prereleases) can fill the first ones.
  */
 export async function requireNewestRelease(tag: string): Promise<GitHubRelease> {
   const token = process.env["GH_TOKEN"];
-  const releases = await requestJson<GitHubRelease[]>(`https://api.github.com/repos/${requiredEnv("GITHUB_REPOSITORY")}/releases?per_page=100`, {
-    headers: { Accept: "application/vnd.github+json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-  });
-  const newest = newestRelease(releases ?? []);
+  const releases: GitHubRelease[] = [];
+  for (let page = 1; page <= RELEASE_PAGES; page += 1) {
+    const found = await requestJson<GitHubRelease[]>(`https://api.github.com/repos/${requiredEnv("GITHUB_REPOSITORY")}/releases?per_page=100&page=${page}`, {
+      headers: { Accept: "application/vnd.github+json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    }) ?? [];
+    releases.push(...found);
+    if (found.length < 100) break;
+  }
+  const newest = newestRelease(releases);
   if (!newest || newest.tag_name !== tag) throw new Error(`${tag} is not the newest release (${newest?.tag_name ?? "none"}): its store build would replace that one's. Ship the newest release instead`);
   return newest;
 }

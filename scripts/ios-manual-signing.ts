@@ -33,9 +33,10 @@ export function manualSigning(pbxproj: string, signing: Signing): { pbxproj: str
       `DEVELOPMENT_TEAM = ${quoted(signing.teamId)};`,
       `PROVISIONING_PROFILE_SPECIFIER = ${quoted(profile)};`,
     ].map((line) => `\t\t\t\t${line}\n`).join("");
-    const signed = block.replace(SIGNING_KEYS, "").replace("\t\t\tbuildSettings = {\n", `\t\t\tbuildSettings = {\n${settings}`);
+    // callbacks insert the text as it is: a string replacement would read "$&" or "$1" in a profile name as a pattern
+    const signed = block.replace(SIGNING_KEYS, "").replace("\t\t\tbuildSettings = {\n", (start) => `${start}${settings}`);
     if (signed === block.replace(SIGNING_KEYS, "")) throw new Error(`The Release configuration ${id} of ${bundleId} has no buildSettings`);
-    text = text.replace(block, signed);
+    text = text.replace(block, () => signed);
     configs[bundleId] = id;
   }
   return { pbxproj: text, configs };

@@ -77,9 +77,11 @@ describe("store-api.ts", () => {
 
     const [fetch, repository, token] = [globalThis.fetch, process.env["GITHUB_REPOSITORY"], process.env["GH_TOKEN"]];
     const asked: { url: string; auth: string | null }[] = [];
+    // a first page full of other releases (remote-v*, prereleases) hides no tag: every page is read
+    const pages = [Array.from({ length: 100 }, (_, at) => release(`remote-v${200 - at}`)), list];
     globalThis.fetch = (async (url: string, init?: RequestInit) => {
       asked.push({ url, auth: new Headers(init?.headers).get("Authorization") });
-      return new Response(JSON.stringify(list));
+      return new Response(JSON.stringify(pages[Number(new URL(url).searchParams.get("page")) - 1] ?? []));
     }) as typeof globalThis.fetch;
     process.env["GITHUB_REPOSITORY"] = "ovis-sh/ovis";
     process.env["GH_TOKEN"] = "job-token";
@@ -87,7 +89,7 @@ describe("store-api.ts", () => {
       expect((await requireNewestRelease("v0.5.19")).tag_name).toBe("v0.5.19");
       // a failed job of v0.5.18 re-run after v0.5.19 came out
       await expect(requireNewestRelease("v0.5.18")).rejects.toThrow("v0.5.18 is not the newest release (v0.5.19): its store build would replace that one's");
-      expect(asked[0]).toEqual({ url: "https://api.github.com/repos/ovis-sh/ovis/releases?per_page=100", auth: "Bearer job-token" });
+      expect(asked.slice(0, 2)).toEqual([1, 2].map((page) => ({ url: `https://api.github.com/repos/ovis-sh/ovis/releases?per_page=100&page=${page}`, auth: "Bearer job-token" })));
     } finally {
       globalThis.fetch = fetch;
       for (const [name, value] of [["GITHUB_REPOSITORY", repository], ["GH_TOKEN", token]] as const) {
@@ -111,6 +113,13 @@ describe("ios-manual-signing.ts", () => {
     expect(pbxproj).toContain('\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "Ovis \\"Push\\" Store";\n');
     expect(pbxproj).toContain('\t\t\t\tCODE_SIGN_IDENTITY = "Apple Distribution";\n\t\t\t\tDEVELOPMENT_TEAM = 5987KT43TJ;\n');
     expect(manualSigning(pbxproj, signing).pbxproj).toBe(pbxproj);
+  });
+
+  test("writes a profile name as it is, whatever replacement patterns it holds", () => {
+    const { pbxproj } = manualSigning(project, { teamId: "5987KT43TJ", profiles: { [APP_BUNDLE_ID]: "Ovis $& Store $1", [NOTIFICATIONS_BUNDLE_ID]: "Push $$ $'" } });
+    expect(pbxproj).toContain("\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = \"Ovis $& Store $1\";\n");
+    expect(pbxproj).toContain("\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = \"Push $$ $'\";\n");
+    expect(pbxproj.length - project.length).toBeLessThan(1000);
   });
 
   test("refuses a project without exactly one Release configuration for a bundle", () => {

@@ -97,7 +97,7 @@ jobs:
             }
           ' "$meta" "$RELEASE_TAG"
           # an older release's store build would go out as an update over the newer one's: only the newest one ships
-          newest=$(gh release list --repo "$GH_REPO" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' | bun -e '
+          newest=$(gh release list --repo "$GH_REPO" --exclude-drafts --exclude-pre-releases --limit 5000 --json tagName --jq '.[].tagName' | bun -e '
             const key = (tag: string) => tag.slice(1).split(".").map(Number);
             const tags = (await Bun.stdin.text()).split("\n").filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
             console.log(tags.sort((a, b) => key(a)[0]! - key(b)[0]! || key(a)[1]! - key(b)[1]! || key(a)[2]! - key(b)[2]!).at(-1) ?? "");
