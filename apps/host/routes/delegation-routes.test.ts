@@ -19,7 +19,7 @@ type Pane = { pane_id: string; workspace_id: string; tab_id: string; terminal_id
 
 /** A host's routes over a stub core: a roster it reads, and a book whose sends are recorded. */
 function host() {
-  const state = { thread: "first" };
+  const state = { thread: "first", drives: true, throughPc: false };
   const sends: { id: string; paneId: string; binding: string; grant: unknown; end: (result: SendResult) => void }[] = [];
   let arrived = Promise.withResolvers<void>();
   /** settles once the book handed its port a send */
@@ -49,12 +49,16 @@ function host() {
     publish: () => {}, now: () => Date.now(), newId: () => crypto.randomUUID(), schedule: () => () => {},
   });
   const core = { delegations: book, passiveSnapshot: async () => snapshot() };
+  const devices = { canDrive: () => state.drives, gated: false };
+  /** `body`: JSON, or a stream the test ends itself (a body still on its way) */
   const ask = async (path: string, body?: unknown, who: "sdk" | "page" = "sdk", signal?: AbortSignal) => {
     const url = new URL(`http://host${path}`);
     const headers: Record<string, string> = { "content-type": "application/json", ...(who === "page" ? { origin: "http://host" } : { [SDK_CLIENT_HEADER]: who }) };
-    const request = new Request(url, body === undefined ? { headers, ...(signal ? { signal } : {}) } : { method: "POST", headers, body: JSON.stringify(body), ...(signal ? { signal } : {}) });
-    const answer = await delegationRoutes({ url, pathname: url.pathname, request, permissions: { terminalGrant: () => ({ deviceId: "phone", readOnly: false }) },
-      ctx: { services: { core }, peer: { kind: "direct" }, timeout() {} } } as never);
+    const payload = body instanceof ReadableStream ? body : JSON.stringify(body);
+    const request = new Request(url, body === undefined ? { headers, ...(signal ? { signal } : {}) } : { method: "POST", headers, body: payload, ...(signal ? { signal } : {}) });
+    const answer = await delegationRoutes({ url, pathname: url.pathname, request, bridgeAuthorized: state.throughPc,
+      permissions: { terminalGrant: () => ({ deviceId: "phone", readOnly: false }) },
+      ctx: { services: { core, devices }, peer: { kind: "direct" }, timeout() {} } } as never);
     if (answer === NO_ROUTE) return { status: 0, code: "no_route", json: null as Record<string, unknown> | null };
     const response = answer as Response;
     const json = await response.json() as Record<string, unknown>;
@@ -165,6 +169,69 @@ describe("delegation routes", () => {
     expect(book.list()).toEqual([]);
   });
 
+  it("makes nothing for a caller whose access ended while its target was verified", async () => {
+    const { ask, sends, book, core, state } = host();
+    const read = core.passiveSnapshot;
+    core.passiveSnapshot = async () => { const snapshot = await read(); state.drives = false; return snapshot; };
+    expect(await ask(DELEGATE_PATH, { from: "A", to: "B", message: "review", key: "k1" })).toMatchObject({ status: 403, code: "delegation_access" });
+    expect(sends).toEqual([]);
+    expect(book.list()).toEqual([]);
+  });
+
+  it("cancels nothing for a caller whose access ended while its request body was on its way", async () => {
+    const { ask, book, state } = host();
+    const { delegation } = book.delegate({ pane: "A", terminal: "term-A" }, "B", "review", "k1", null, { from: "claude", to: "codex" }, { binding: "x", terminal: "term-B", agent: "codex", pid: null });
+    const body = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+    const stream = new ReadableStream<Uint8Array>({ start: (controller) => body.resolve(controller) });
+    const pending = ask(DELEGATION_CANCEL_PATH, stream, "sdk");
+    const controller = await body.promise;
+    // the device is revoked after the request was admitted, before its body arrived
+    state.drives = false;
+    controller.enqueue(new TextEncoder().encode(JSON.stringify({ id: delegation.id, by: "A" })));
+    controller.close();
+    expect(await pending).toMatchObject({ status: 403, code: "delegation_access" });
+    expect(book.get(delegation.id)?.state).toBe("sent");
+  });
+
+  it("refuses a task whose delegating pane closed while its target was verified, and records a moved one by its new ID", async () => {
+    const { ask, sends, panes, core, sendArrived } = host();
+    const read = core.passiveSnapshot;
+    let reads = 0;
+    core.passiveSnapshot = async () => { const snapshot = await read(); if (++reads === 1) panes.delete("A"); return snapshot; };
+    expect(await ask(DELEGATE_PATH, { from: "A", to: "B", message: "review", key: "k1" })).toMatchObject({ status: 409, code: "delegation_closed" });
+    expect(sends).toEqual([]);
+    panes.set("A", { pane_id: "A", workspace_id: "w", tab_id: "t", terminal_id: "term-A", agent: "claude", agent_status: "idle", agent_session: null });
+    reads = 0;
+    core.passiveSnapshot = async () => {
+      const snapshot = await read();
+      if (++reads === 1) { panes.set("A2", { ...panes.get("A")!, pane_id: "A2" }); panes.delete("A"); }
+      return snapshot;
+    };
+    const sending = sendArrived();
+    const made = ask(DELEGATE_PATH, { from: "A", to: "B", message: "review", key: "k2" });
+    await sending;
+    sends[0]!.end({ sent: true });
+    expect(await made).toMatchObject({ status: 201, json: { delegation: { from: "A2" } } });
+  });
+
+  it("holds cancels to the request cap, and answers a cancel whose caller left at once", async () => {
+    const { ask, book, sends, sendArrived } = host();
+    const sending = sendArrived();
+    const first = ask(DELEGATE_PATH, { from: "A", to: "B", message: "review", key: "k1" });
+    await sending;
+    const id = book.list()[0]!.id;
+    const leaves = Array.from({ length: DELEGATION_REQUESTS - 1 }, () => book.admit());
+    expect(await ask(DELEGATION_CANCEL_PATH, { id, by: "A" })).toMatchObject({ status: 429, code: "delegation_limit" });
+    for (const leave of leaves) leave();
+    const gone = new AbortController();
+    const cancel = ask(DELEGATION_CANCEL_PATH, { id, by: "A" }, "sdk", gone.signal);
+    gone.abort();
+    // answered while the send it stops is still deciding
+    await cancel.catch(() => undefined);
+    sends[0]!.end({ refused: { code: "read_only", message: "aborted" } });
+    expect((await first).json).toMatchObject({ delegation: { state: "cancelled" } });
+  });
+
   it("lets the delegator or a person cancel a task, and no other pane", async () => {
     const { ask, book } = host();
     const { delegation } = book.delegate({ pane: "A", terminal: "term-A" }, "B", "review", "k1", null, { from: "claude", to: "codex" }, { binding: "x", terminal: "term-B", agent: "codex", pid: null });
@@ -177,21 +244,32 @@ describe("delegation routes", () => {
 });
 
 describe("delegations on another PC", () => {
-  it("sends a machine-scoped client's reads, tasks and cancels to that PC, which the router forwards", async () => {
+  it("reads another PC's tasks through it, and refuses to make or cancel one there before sending anything", async () => {
     const paths: string[] = [];
     const transport: OvisTransport = {
-      async fetch(path) { paths.push(path); return Response.json(path.includes("cancel") || path.includes("create") ? { delegation: { id: "d" } } : { delegations: [] }); },
+      async fetch(path) { paths.push(path); return Response.json({ delegations: [] }); },
       openSocket() { throw new Error("no socket"); },
     };
     const worker = createNativeClient({ transport }, "worker");
     await worker.sessions.delegations({ paneId: "B" });
-    await worker.sessions.delegate({ from: "A", to: "B", message: "review", key: "k1" });
-    await worker.sessions.cancelDelegation("d", { by: "A" });
-    expect(paths).toEqual(["/api/machines/worker/delegations?pane_id=B", "/api/machines/worker/delegations/create", "/api/machines/worker/delegations/cancel"]);
-    for (const path of ["delegations/create", "delegations/cancel"]) {
-      expect(forwardKind(machineRoute(`/api/machines/worker/${path}`), "POST", { ownWindowDrives: () => false }, false, false)).not.toBeNull();
-    }
+    await expect(worker.sessions.delegate({ from: "A", to: "B", message: "review", key: "k1" })).rejects.toMatchObject({ code: "delegation_remote_unsupported" });
+    await expect(worker.sessions.cancelDelegation("d", { by: "A" })).rejects.toMatchObject({ code: "delegation_remote_unsupported" });
+    expect(paths).toEqual(["/api/machines/worker/delegations?pane_id=B"]);
     expect(forwardKind(machineRoute("/api/machines/worker/delegations"), "GET", { ownWindowDrives: () => false }, false, false)).not.toBeNull();
+    for (const path of ["delegations/create", "delegations/cancel"]) {
+      expect(forwardKind(machineRoute(`/api/machines/worker/${path}`), "POST", { ownWindowDrives: () => false }, false, false)).toBeNull();
+    }
+  });
+
+  it("refuses to make or cancel a task another PC passed on with this PC's credential, and still answers its reads", async () => {
+    const { ask, book, state, sends } = host();
+    const { delegation } = book.delegate({ pane: "A", terminal: "term-A" }, "B", "review", "k0", null, { from: "claude", to: "codex" }, { binding: "x", terminal: "term-B", agent: "codex", pid: null });
+    state.throughPc = true;
+    expect(await ask(DELEGATE_PATH, { from: "A", to: "B", message: "review", key: "k1" })).toMatchObject({ status: 409, code: "delegation_remote_unsupported" });
+    expect(await ask(DELEGATION_CANCEL_PATH, { id: delegation.id, by: "A" })).toMatchObject({ status: 409, code: "delegation_remote_unsupported" });
+    expect(await ask(DELEGATIONS_PATH)).toMatchObject({ status: 200 });
+    expect(sends).toHaveLength(1);
+    expect(book.get(delegation.id)?.state).toBe("sent");
   });
 
   it("keeps an SDK caller's name through another PC's proxy, so the receiving PC tells it from a person's page", async () => {
@@ -214,7 +292,7 @@ const quietCollector = () => spyOn(collector, "startStatusCollector").mockImplem
   ({ ready: Promise.resolve(), structureReady: Promise.resolve(), focusReady: Promise.resolve(), refresh() {}, trackPane() {}, stop() {} }) as never);
 
 describe("delegations through the real host", () => {
-  it("serves the delegation routes to the bridge of the PC that forwards them", () => {
+  it("serves a forwarding PC's bridge the delegation reads, and refuses it making or cancelling a task", () => {
     quietCollector();
     return withTempDir("delegation-bridge-", (dir) => withEnv({ HOME: dir, HERDR_SOCKET: `${dir}/missing.sock` }, async () => {
       const bridgeToken = crypto.randomUUID();
@@ -227,8 +305,8 @@ describe("delegations through the real host", () => {
             ...(post ? { method: "POST", body: "{}" } : {}) });
           statuses.push((await handleRequest(request, ctx as never))?.status);
         }
-        // answered by the routes (an empty body is a bad request), never refused as unauthorized
-        expect(statuses).toEqual([200, 400, 400]);
+        // the reads are served; making or cancelling a task through another PC is refused, plainly
+        expect(statuses).toEqual([200, 409, 409]);
       });
     }));
   });

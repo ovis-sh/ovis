@@ -26,6 +26,29 @@ async function body(request: Pick<Request, "json">): Promise<Record<string, unkn
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 /** an agent's or a script's SDK call (it says so itself, kept by a PC's proxy), never a person's page or the relay */
 const fromSdk = ({ request, ctx }: RouteRequest): boolean => ctx.peer.kind !== "relay" && fromSdkCaller(request.headers);
+/** a request another PC passed on with this PC's credential: its asker's device does not come along */
+const throughAnotherPc = ({ bridgeAuthorized, ctx }: RouteRequest): boolean => bridgeAuthorized || ctx.peer.kind === "channel";
+
+/** Whether the caller may still drive this PC now: its device not revoked nor made watch only, the LAN gate not closed. */
+function stillDrives({ permissions, ctx }: RouteRequest): boolean {
+  const grant = permissions.terminalGrant(false);
+  if (grant.readOnly) return false;
+  if (grant.deviceId !== undefined && !ctx.services.devices.canDrive(grant.deviceId)) return false;
+  return !(grant.open === true && ctx.services.devices.gated);
+}
+
+/** `work`, or what is there once the caller stopped waiting (the work goes on). */
+async function unlessLeft<T>(work: Promise<T>, signal: AbortSignal, now: () => T): Promise<T> {
+  if (signal.aborted) return now();
+  const left = Promise.withResolvers<T>();
+  const stop = () => left.resolve(now());
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await Promise.race([work, left.promise]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
 
 export async function delegationRoutes(route: RouteRequest): Promise<RouteAnswer> {
   const { request, url, pathname, ctx } = route;
@@ -60,6 +83,11 @@ export async function delegationRoutes(route: RouteRequest): Promise<RouteAnswer
     return jsonResponse({ delegations: shown }, 200, NO_STORE);
   }
 
+  if ((pathname === DELEGATE_PATH || pathname === DELEGATION_CANCEL_PATH) && throughAnotherPc(route)) {
+    setRequestRoute(pathname);
+    return refused(new DelegationRefused("remote_unsupported", 409));
+  }
+
   if (pathname === DELEGATE_PATH) {
     setRequestRoute(pathname);
     if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
@@ -78,11 +106,20 @@ export async function delegationRoutes(route: RouteRequest): Promise<RouteAnswer
     const person = !fromSdk(route);
     if (!person && !text(by)) return refused(new DelegationRefused("not_delegator", 403));
     // `by` is what the caller says it is, as the SDK header is: the check keeps honest agents apart, it proves nothing
+    let leave: (() => void) | undefined;
     try {
-      const delegation = await delegations.cancel(given["id"], person ? undefined : by as string, given["take_back"] === true);
+      leave = delegations.admit();
+      // the caller's access as it is now, past the body's read: one revoked meanwhile changes nothing
+      if (!stillDrives(route)) throw new DelegationRefused("access", 403);
+      const id = given["id"];
+      const delegation = await unlessLeft<Delegation | undefined>(delegations.cancel(id, person ? undefined : by as string, given["take_back"] === true),
+        request.signal, () => delegations.get(id));
+      if (!delegation) throw new DelegationRefused("not_found", 404);
       return jsonResponse({ delegation }, 200, NO_STORE);
     } catch (error) {
       return error instanceof DelegationRefused ? refused(error) : errorResponse(error);
+    } finally {
+      leave?.();
     }
   }
   return NO_ROUTE;
@@ -121,7 +158,15 @@ async function delegate(route: RouteRequest, given: Record<string, unknown>): Pr
     if (target !== undefined && target !== pinned.pin.binding) {
       return jsonResponse({ error: { code: "pending_target_changed", message: "That pane shows another conversation now. List the sessions again." } }, 409, NO_STORE);
     }
-    const made = delegations.delegate(asker, to, message, key, asked, { from: agentOf(snapshot, from), to: pinned.agent, status: pinned.status }, pinned.pin);
+    // the panes as they are now, past the target's verification: a delegator that closed meanwhile takes nothing along,
+    // and one herdr moved is recorded by its new ID. From here to the record nothing else runs
+    const roster = await passiveSnapshot();
+    const delegator = roster.panes.find((pane) => pane.terminal_id === source.terminal_id);
+    if (!delegator) throw new DelegationRefused("closed", 409);
+    const targetPane = roster.panes.find((pane) => pane.terminal_id === pinned.pin.terminal);
+    if (!stillDrives(route)) throw new DelegationRefused("access", 403);
+    const made = delegations.delegate({ ...asker, pane: delegator.pane_id }, targetPane?.pane_id ?? to, message, key, asked,
+      { from: agentOf(roster, delegator.pane_id), to: pinned.agent, status: pinned.status }, pinned.pin);
     return await answer(delegations, made, request.signal);
   } catch (error) {
     return error instanceof DelegationRefused ? refused(error) : errorResponse(error);

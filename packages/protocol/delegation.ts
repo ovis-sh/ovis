@@ -46,7 +46,7 @@ export interface DelegationsFrame {
 }
 
 /**
- * POST /api/delegations/create, on the host of both panes. `to` is an open pane with a verified conversation;
+ * POST /api/delegations/create, on the host of both panes, never through another PC (`remote_unsupported`). `to` is an open pane with a verified conversation;
  * `target`, when given, is the binding of its row in sessions.list: a pane that shows another conversation by now is
  * refused. The answer comes once the host's send ended.
  */
@@ -103,6 +103,9 @@ export const DELEGATION_REFUSALS = {
   self: "A pane cannot delegate to itself.",
   loop: "That pane is already working on a task from this one, directly or through others: a delegation back would loop.",
   key_reused: "This key belongs to another task. Use a new key for a new task.",
+  closed: "The delegating pane closed while the task was being made. Nothing was sent.",
+  remote_unsupported: "Delegate and cancel on the PC both panes run on: a task is not made or cancelled through another PC yet.",
+  access: "This caller can no longer drive this PC (revoked, or watch only now). Nothing was changed.",
   target_required: "This pane offers no verified target. Use Terminal for it.",
   waiting: "The target is asking its person something. Delegate after they answer it.",
   not_found: "This PC knows no such delegated task (it may have restarted, or the task ended long ago).",
