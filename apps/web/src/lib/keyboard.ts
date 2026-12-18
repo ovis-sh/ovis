@@ -73,6 +73,29 @@ export function keyboardVisible(params: {
 }
 
 /**
+ * Shell height to publish while the soft keyboard is visible.
+ * Normally matches `visualViewport.height`, which shrinks above the keyboard on iOS Safari and
+ * tracks `window.innerHeight` under `resizes-content`. On older Android Capacitor APKs (WebView >= 139
+ * without native IME inset stripping, where `nativeIme === null`), DecorView padding already shrinks
+ * `window.innerHeight` above the keyboard while Chromium shrinks `visualViewport.height` a second time
+ * by the IME height; using `layout` avoids double-shrinking and wobbling during the IME animation.
+ */
+export function keyboardAppHeight(params: {
+  nativeIme: number | null;
+  viewport: { width: number; height: number };
+  clientWidth: number;
+  layout: number;
+  reference: number;
+}): number {
+  const unzoomed = Math.abs(params.viewport.width - params.clientWidth) < 2;
+  const layoutShrank = params.reference - params.layout > params.reference * 0.2;
+  if (params.nativeIme === null && unzoomed && layoutShrank && params.viewport.height < params.layout - 2) {
+    return params.layout;
+  }
+  return params.viewport.height;
+}
+
+/**
  * Whether the soft keyboard holds the terminal's grid: the keyboard takes the bottom of the screen,
  * not the pane, so a fit to what is left above it would size the shared pty to that strip and
  * reflow every other viewer of the pane twice per keyboard (#1045).
@@ -93,7 +116,15 @@ export function keyboardTypingField(element: Element | null): boolean {
     || (element instanceof HTMLElement && element.isContentEditable);
 }
 
+let nativeKeyboardDismiss: (() => boolean) | null = null;
+
+/** Registers a native shell dismiss handler (returns true if it took ownership of hiding the IME). */
+export function setNativeKeyboardDismiss(handler: (() => boolean) | null): void {
+  nativeKeyboardDismiss = handler;
+}
+
 function dismissKeyboard(): void {
+  if (nativeKeyboardDismiss?.()) return;
   const active = document.activeElement;
   if (active instanceof HTMLElement) active.blur();
 }
@@ -117,6 +148,13 @@ export function scrolledDown(target: unknown, node: { scrollTop: number }): bool
   return node.scrollTop > 0;
 }
 
+export function keyboardDismissible(): boolean {
+  if (keyboardUp()) return true;
+  const coarse = typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia("(pointer: coarse)").matches;
+  return coarse && typeof document !== "undefined" && keyboardTypingField(document.activeElement);
+}
+
 export function dismissKeyboardOn(node: HTMLElement, { atTopOnly = false }: { atTopOnly?: boolean } = {}): () => void {
   let start: { x: number; y: number } | null = null;
   const onTouchStart = (event: TouchEvent): void => {
@@ -125,7 +163,7 @@ export function dismissKeyboardOn(node: HTMLElement, { atTopOnly = false }: { at
     // a drag that starts on a text selection moves its handles; it is not a request to read
     const selecting = (window.getSelection()?.toString() ?? "").length > 0;
     const onField = (event.target as Element | null)?.closest?.("input, textarea, select, [contenteditable='true']") != null;
-    start = event.touches.length === 1 && touch && keyboardUp() && !selecting && !onField ? { x: touch.clientX, y: touch.clientY } : null;
+    start = event.touches.length === 1 && touch && keyboardDismissible() && !selecting && !onField ? { x: touch.clientX, y: touch.clientY } : null;
   };
   const onTouchMove = (event: TouchEvent): void => {
     const touch = event.touches[0];
@@ -137,15 +175,25 @@ export function dismissKeyboardOn(node: HTMLElement, { atTopOnly = false }: { at
       dismissKeyboard();
     }
   };
+  const onMouseDown = (event: MouseEvent): void => {
+    // On Android WebView, tapping outside a textarea blurs it on mousedown before click fires,
+    // which would start hiding the IME before our native close preparation runs. Preventing the
+    // mousedown default keeps focus until click runs dismissKeyboard() (scrolls never fire mousedown).
+    if (nativeKeyboardDismiss !== null && keyboardUp() && tapDismisses(event.target, window.getSelection()?.toString() ?? "")) {
+      event.preventDefault();
+    }
+  };
   const onClick = (event: MouseEvent): void => {
-    if (keyboardUp() && tapDismisses(event.target, window.getSelection()?.toString() ?? "")) dismissKeyboard();
+    if (keyboardDismissible() && tapDismisses(event.target, window.getSelection()?.toString() ?? "")) dismissKeyboard();
   };
   node.addEventListener("touchstart", onTouchStart, { passive: true });
   node.addEventListener("touchmove", onTouchMove, { passive: true });
+  node.addEventListener("mousedown", onMouseDown);
   node.addEventListener("click", onClick);
   return () => {
     node.removeEventListener("touchstart", onTouchStart);
     node.removeEventListener("touchmove", onTouchMove);
+    node.removeEventListener("mousedown", onMouseDown);
     node.removeEventListener("click", onClick);
   };
 }

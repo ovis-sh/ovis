@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { DISMISS_DRAG_PX, dismissKeyboardOn, dragDismisses, keyboardHoldsGrid, scrolledDown, tapDismisses } from "./keyboard.ts";
+import { DISMISS_DRAG_PX, dismissKeyboardOn, dragDismisses, keyboardHoldsGrid, scrolledDown, setNativeKeyboardDismiss, tapDismisses } from "./keyboard.ts";
 
 describe("dragDismisses", () => {
   test("a drag down the transcript puts the keyboard away", () => {
@@ -41,6 +41,7 @@ describe("dismissKeyboardOn", () => {
     (globalThis as Record<string, unknown>)["document"] = { documentElement: { hasAttribute: () => true }, activeElement: new Element() };
   });
   afterEach(() => {
+    setNativeKeyboardDismiss(null);
     for (const name of names) (globalThis as Record<string, unknown>)[name] = saved[name];
   });
 
@@ -78,6 +79,86 @@ describe("dismissKeyboardOn", () => {
 
   test("a drag down the card's scrolled reference text keeps the keyboard", () => {
     expect(drag({ closest: () => null, scrollTop: 12, parentElement: null }, undefined, { scrollTop: 0 })).toBe(0);
+  });
+
+  test("a tap on coarse touch dismisses a focused textarea even before data-keyboard flips", () => {
+    class TextArea extends ((globalThis as Record<string, unknown>)["HTMLElement"] as new () => { blur(): void }) {
+      classList = { contains: () => false };
+    }
+    const prevTextarea = (globalThis as Record<string, unknown>)["HTMLTextAreaElement"];
+    (globalThis as Record<string, unknown>)["HTMLTextAreaElement"] = TextArea;
+    try {
+      (globalThis as Record<string, unknown>)["window"] = {
+        getSelection: () => ({ toString: () => "" }),
+        matchMedia: () => ({ matches: true }),
+      };
+      (globalThis as Record<string, unknown>)["document"] = {
+        documentElement: { hasAttribute: () => false },
+        activeElement: new TextArea(),
+      };
+      const listeners = new Map<string, Handler>();
+      const node = { addEventListener: (type: string, handler: Handler) => listeners.set(type, handler), removeEventListener: () => {} };
+      const stop = dismissKeyboardOn(node as unknown as HTMLElement);
+      listeners.get("click")!({ target: { closest: () => null } });
+      stop();
+      expect(blurred).toBe(1);
+    } finally {
+      (globalThis as Record<string, unknown>)["HTMLTextAreaElement"] = prevTextarea;
+    }
+  });
+
+  test("a tap on fine pointer without data-keyboard leaves a focused textarea alone", () => {
+    class TextArea extends ((globalThis as Record<string, unknown>)["HTMLElement"] as new () => { blur(): void }) {
+      classList = { contains: () => false };
+    }
+    const prevTextarea = (globalThis as Record<string, unknown>)["HTMLTextAreaElement"];
+    (globalThis as Record<string, unknown>)["HTMLTextAreaElement"] = TextArea;
+    try {
+      (globalThis as Record<string, unknown>)["window"] = {
+        getSelection: () => ({ toString: () => "" }),
+        matchMedia: () => ({ matches: false }),
+      };
+      (globalThis as Record<string, unknown>)["document"] = {
+        documentElement: { hasAttribute: () => false },
+        activeElement: new TextArea(),
+      };
+      const listeners = new Map<string, Handler>();
+      const node = { addEventListener: (type: string, handler: Handler) => listeners.set(type, handler), removeEventListener: () => {} };
+      const stop = dismissKeyboardOn(node as unknown as HTMLElement);
+      listeners.get("click")!({ target: { closest: () => null } });
+      stop();
+      expect(blurred).toBe(0);
+    } finally {
+      (globalThis as Record<string, unknown>)["HTMLTextAreaElement"] = prevTextarea;
+    }
+  });
+
+  test("mousedown prevents early blur when native keyboard dismiss is registered", () => {
+    let nativeDismissed = 0;
+    setNativeKeyboardDismiss(() => { nativeDismissed++; return true; });
+    const listeners = new Map<string, Handler>();
+    const node = { addEventListener: (type: string, handler: Handler) => listeners.set(type, handler), removeEventListener: () => {} };
+    const stop = dismissKeyboardOn(node as unknown as HTMLElement);
+    let prevented = false;
+    listeners.get("mousedown")!({ target: { closest: () => null }, preventDefault: () => { prevented = true; } });
+    expect(prevented).toBe(true);
+    let buttonPrevented = false;
+    listeners.get("mousedown")!({ target: { closest: (s: string) => (s.includes("button") ? {} : null) }, preventDefault: () => { buttonPrevented = true; } });
+    expect(buttonPrevented).toBe(false);
+    listeners.get("click")!({ target: { closest: () => null } });
+    stop();
+    expect(nativeDismissed).toBe(1);
+    expect(blurred).toBe(0);
+  });
+
+  test("mousedown does not prevent default without a native dismiss handler", () => {
+    const listeners = new Map<string, Handler>();
+    const node = { addEventListener: (type: string, handler: Handler) => listeners.set(type, handler), removeEventListener: () => {} };
+    const stop = dismissKeyboardOn(node as unknown as HTMLElement);
+    let prevented = false;
+    listeners.get("mousedown")!({ target: { closest: () => null }, preventDefault: () => { prevented = true; } });
+    stop();
+    expect(prevented).toBe(false);
   });
 });
 

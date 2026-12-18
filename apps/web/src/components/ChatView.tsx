@@ -529,7 +529,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     const heightAtScroll = scrollEventHeight.current ?? node.scrollHeight;
     scrollEventHeight.current = null;
     const shrank = geometry?.node === node
-      && (geometry.height - heightAtScroll > READER_ALLOWANCE_PX || node.clientHeight < geometry.viewport);
+      && (geometry.height - heightAtScroll > READER_ALLOWANCE_PX || node.clientHeight !== geometry.viewport);
     if (scrollingUp && scrollbarPress.current !== null) scrollbarPress.current.movedUp = true;
     const directionalInput = scrollingDown ? scrollDownInputAt : scrollUpInputAt;
     if (scrollingUp || scrollingDown) {

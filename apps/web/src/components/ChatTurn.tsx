@@ -52,6 +52,7 @@ import { outcomeChip, outcomeCommand, outcomeLabel, outcomeNote, outcomePath, ou
 import type { CommandOutcome, ConversationPart, ConversationTurn, OmoTaskResult } from "../../../../packages/protocol/protocol.ts";
 import { TurnTime } from "./TurnTime.tsx";
 import { currentLocale, useT } from "../lib/i18n.ts";
+import { keyboardDismissible } from "../lib/keyboard.ts";
 import { ImageGallery, ToolPathRootContext, turnWork, useUserImages, WorkBlockView } from "./ChatWork.tsx";
 
 export const userText = (turn: ConversationTurn): string => turn.parts.filter((part): part is Extract<ConversationPart, { kind: "text" }> => part.kind === "text").map((part) => part.text).join("\n\n");
@@ -68,6 +69,9 @@ function useMetaTap() {
   const onPointerDown = (): void => { dismissed.current = window.getSelection()?.isCollapsed === false; };
   const onClick = (event: MouseEvent<HTMLElement>): void => {
     if (window.matchMedia?.("(pointer: coarse)").matches !== true) return;
+    // A tap while the soft keyboard is up dismisses the keyboard (dismissKeyboardOn); do not also
+    // toggle the row's metadata bar and shift its height mid-close.
+    if (keyboardDismissible()) return;
     // a dialog drawn through a portal (a diagram's lightbox) passes its clicks up the React tree
     const turn = event.currentTarget;
     if (!turn.contains(event.target as Node)) return;

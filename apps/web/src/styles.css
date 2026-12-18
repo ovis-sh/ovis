@@ -1730,6 +1730,13 @@ body {
   overscroll-behavior-y: contain;
 }
 
+/* Prevent focus-induced document scrolling while the full-viewport shell is mounted,
+   keeping plain pages like the token gate scrollable. */
+html:has(.app),
+body:has(.app) {
+  overflow: hidden;
+}
+
 html {
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
@@ -1901,6 +1908,10 @@ button {
 .app {
   --sidebar-shown-w: min(var(--sidebar-user-w, var(--sidebar-w)), 50vw);
   --file-panel-shown-w: min(max(320px, min(var(--file-panel-user-w, min(42vw, 560px)), 60vw)), calc(100vw - var(--sidebar-shown-w) - 320px));
+  position: fixed;
+  top: var(--app-offset-top, 0px);
+  right: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -1911,6 +1922,13 @@ button {
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+@media (min-width: 769px) {
+  :root[data-ime-overlay][data-keyboard] .app-body > :is(.sidebar, .sidebar-rail) {
+    height: calc(100dvh - var(--header-h) - env(safe-area-inset-top, 0px));
+    align-self: flex-start;
+  }
 }
 
 .pane-column {
@@ -2483,6 +2501,10 @@ button {
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
   }
+
+  :root[data-ime-sliding] .app.has-glass-header > .app-header {
+    opacity: 0;
+  }
 }
 
 /* A finger, not a mouse. The app's own controls are not text: a long press on a row, a tab or a
@@ -2629,6 +2651,10 @@ time {
 button, a, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"] {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+}
+
+.chat-view {
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* lib/foldRail.ts: on the open foldable iPhone the header moves into the safe-area band the system status

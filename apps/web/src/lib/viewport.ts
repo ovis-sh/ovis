@@ -1,5 +1,6 @@
 import { shouldSyncViewportOnResume } from "./viewportResume.ts";
-import { keyboardTypingField, keyboardViewportReference, keyboardVisible, notifyKeyboardChange } from "./keyboard.ts";
+import { keyboardAppHeight, keyboardTypingField, keyboardViewportReference, keyboardVisible, notifyKeyboardChange, setNativeKeyboardDismiss } from "./keyboard.ts";
+import { layoutScroll } from "./layoutScroll.ts";
 import { keyboardControl } from "./keyboardControl.ts";
 import { iosDeviceCornerRadius } from "./deviceCorner.ts";
 import { safeAreaInsets } from "./safeArea.ts";
@@ -82,8 +83,36 @@ let shrinkTimer: number | undefined;
 let shrinkFocused = false;
 let applied: { width: number; height: number; large: number } | undefined;
 const typingFocused = (): boolean => touch.matches && typing(document.activeElement);
+const setRootProperty = (name: string, value: string | null): void => {
+  const current = root.style.getPropertyValue(name);
+  if (value === null) {
+    if (current !== "") root.style.removeProperty(name);
+  } else if (current !== value) {
+    root.style.setProperty(name, value);
+  }
+};
 const pinPage = (): void => {
-  if (document.querySelector(".app") !== null) window.scrollTo(0, 0);
+  if (document.querySelector(".app") === null) {
+    setRootProperty("--app-offset-top", null);
+    return;
+  }
+  if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+  // While the keyboard animates on iOS or an adjustPan Android WebView, the browser can shift
+  // visualViewport.offsetTop even after window.scrollTo(0, 0). Mirroring any residual unzoomed
+  // offset keeps the fixed shell glued to the visual viewport instead of bouncing the header.
+  const unzoomed = !!viewport && Math.abs(viewport.width - root.clientWidth) < 2;
+  const offsetTop = unzoomed && typeof viewport.offsetTop === "number" && Number.isFinite(viewport.offsetTop) && viewport.offsetTop > 0
+    ? Math.round(viewport.offsetTop)
+    : 0;
+  setRootProperty("--app-offset-top", offsetTop > 0 ? `${offsetTop}px` : null);
+};
+const syncScroll = (): void => {
+  const height = viewport?.height ?? window.innerHeight;
+  if (applied === undefined || Math.abs(height - applied.height) >= 0.5 || window.innerWidth !== applied.width) {
+    syncKeyboard();
+    return;
+  }
+  pinPage();
 };
 const syncKeyboard = (): void => {
   const height = viewport?.height ?? window.innerHeight;
@@ -107,11 +136,167 @@ const syncKeyboard = (): void => {
     applyKeyboard(held);
   }, SHRINK_SETTLE_MS);
 };
+interface NativeImeBridge {
+  postMessage(message: string): void;
+}
+type NativeImeWindow = Window & {
+  __ovisNativeIme?: unknown;
+  __ovisNativeImeOverlay?: unknown;
+  __ovisNativeImeSettle?: (imeDp: number, exactDp: number, padDeltaDp: number, gen?: number) => void;
+  __ovisNativeImePrepareClose?: (exactDp: number, padDeltaDp: number, gen?: number) => void;
+  OvisIme?: NativeImeBridge;
+};
 const nativeImeInset = (): number | null => {
-  const value = (window as Window & { __ovisNativeIme?: unknown }).__ovisNativeIme;
+  const value = (window as NativeImeWindow).__ovisNativeIme;
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 };
+const nativeImeOverlay = (): boolean =>
+  (window as NativeImeWindow).__ovisNativeImeOverlay === true;
+
+const activeChatScroller = (): HTMLElement | null => {
+  for (const el of document.querySelectorAll<HTMLElement>(".chat-view")) {
+    if (el.closest("[hidden], .pane-frame.is-hidden") === null && el.clientHeight > 0) return el;
+  }
+  return null;
+};
+
+const parseCssColorArgb = (value: string): number => {
+  const srgb = /^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/.exec(value);
+  if (srgb) {
+    const r = Math.round(Math.min(1, Number(srgb[1])) * 255);
+    const g = Math.round(Math.min(1, Number(srgb[2])) * 255);
+    const b = Math.round(Math.min(1, Number(srgb[3])) * 255);
+    const a = Math.round(Math.min(1, srgb[4] === undefined ? 1 : Number(srgb[4])) * 255);
+    return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+  }
+  const rgb = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?/.exec(value);
+  if (!rgb) return 0;
+  const r = Math.round(Number(rgb[1]));
+  const g = Math.round(Number(rgb[2]));
+  const b = Math.round(Number(rgb[3]));
+  const a = Math.round(Math.min(1, rgb[4] === undefined ? 1 : Number(rgb[4])) * 255);
+  return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+};
+
+let lastHeaderReport = "";
+let lastClosedPadDeltaPx = 0;
+let lastSettledExactDp = 0;
+const reportNativeImeMetrics = (): void => {
+  const bridge = (window as NativeImeWindow).OvisIme;
+  if (!bridge) return;
+  const dpr = window.devicePixelRatio || 1;
+  const header = document.querySelector<HTMLElement>(".app-header");
+  const headerPx = header ? Math.max(0, Math.ceil(header.getBoundingClientRect().bottom * dpr)) : 0;
+  const composer = document.querySelector<HTMLElement>(".composer");
+  let padDeltaPx = lastClosedPadDeltaPx;
+  if (composer && !root.hasAttribute("data-keyboard")) {
+    const space2 = parseFloat(getComputedStyle(root).getPropertyValue("--space-2")) || 8;
+    const closedPad = parseFloat(getComputedStyle(composer).paddingBottom) || 16;
+    padDeltaPx = Math.max(0, Math.round((closedPad - space2) * dpr));
+    lastClosedPadDeltaPx = padDeltaPx;
+  }
+  let glass = 0;
+  let barBgArgb = 0;
+  let pageBgArgb = 0;
+  let pill0 = "0,0,0,0";
+  let pill1 = "0,0,0,0";
+  if (header) {
+    const headerStyle = getComputedStyle(header);
+    barBgArgb = parseCssColorArgb(headerStyle.backgroundColor);
+    const bodyBg = getComputedStyle(document.body).backgroundColor;
+    pageBgArgb = parseCssColorArgb(bodyBg);
+    const hasGlass = header.closest(".app.has-glass-header") !== null
+      && headerStyle.backdropFilter !== "" && headerStyle.backdropFilter !== "none"
+      && ((barBgArgb >>> 24) < 250);
+    if (hasGlass) {
+      glass = 1;
+      const toRect = (el: HTMLElement | null, clip: HTMLElement | null, insetY: number): string => {
+        if (!el) return "0,0,0,0";
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return "0,0,0,0";
+        const bounds = clip?.getBoundingClientRect();
+        const left = bounds ? Math.max(r.left, bounds.left) : r.left;
+        const right = bounds ? Math.min(r.right, bounds.right) : r.right;
+        if (right <= left) return "0,0,0,0";
+        return `${Math.round(left * dpr)},${Math.round((r.top + insetY) * dpr)},${Math.round(right * dpr)},${Math.round((r.bottom - insetY) * dpr)}`;
+      };
+      const activeTab = header.querySelector<HTMLElement>(".tab-strip-item.is-active");
+      const tabInsetY = activeTab ? (parseFloat(getComputedStyle(activeTab, "::before").top) || 6) : 0;
+      pill0 = toRect(activeTab, activeTab?.closest<HTMLElement>(".tab-strip") ?? null, tabInsetY);
+      pill1 = toRect(header.querySelector<HTMLElement>(".view-switch"), null, 0);
+    }
+  }
+  const dockedSidebar = window.innerWidth >= 769
+    ? (document.querySelector<HTMLElement>(".app-body > .sidebar-rail")
+      ?? document.querySelector<HTMLElement>(".app-body > .sidebar"))
+    : null;
+  const sidebarRect = dockedSidebar?.getBoundingClientRect();
+  const sidebarPx = sidebarRect && sidebarRect.width > 0 ? Math.max(0, Math.ceil(sidebarRect.right * dpr)) : 0;
+  if (headerPx === 0 && padDeltaPx === 0) return;
+  const msg = `metrics:${headerPx}:${padDeltaPx}:${glass}:${barBgArgb}:${pageBgArgb}:${pill0}:${pill1}:${sidebarPx}`;
+  if (msg !== lastHeaderReport) {
+    lastHeaderReport = msg;
+    bridge.postMessage(msg);
+  }
+};
+
+// Atomic layout settle/expand hooks called by Android ImeOverlayAnimator around RenderThread slides.
+const applyNativeImeLayout = (imeDp: number, exactDp: number, padDeltaDp: number, open: boolean, gen?: number): void => {
+  const win = window as NativeImeWindow;
+  const exact = Number.isFinite(exactDp) && exactDp > 0 ? exactDp : 0;
+  const padDelta = Number.isFinite(padDeltaDp) && padDeltaDp > 0 ? padDeltaDp : 0;
+  win.__ovisNativeImeOverlay = true;
+  root.setAttribute("data-ime-overlay", "");
+  win.__ovisNativeIme = open ? Math.max(0, Math.round(imeDp)) : 0;
+  const visible = open && exact > 0;
+  const wasOpen = root.hasAttribute("data-keyboard");
+  const changed = wasOpen !== visible;
+  const chat = activeChatScroller();
+  const scrollBefore = chat?.scrollTop ?? 0;
+  const previousExact = lastSettledExactDp;
+  lastSettledExactDp = visible ? exact : 0;
+  if (changed) root.toggleAttribute("data-keyboard", visible);
+  if (open) root.removeAttribute("data-ime-sliding");
+  else if (exact > 0) root.setAttribute("data-ime-sliding", "");
+  else root.removeAttribute("data-ime-sliding");
+  keyboardControl.measure(visible);
+  setRootProperty("--app-height", visible ? `calc(100dvh - ${exact.toFixed(2)}px)` : null);
+  if (chat) {
+    if (visible && !wasOpen) {
+      const shift = Math.max(0, exact - padDelta);
+      if (shift > 0) layoutScroll(chat, () => { chat.scrollTop = scrollBefore + shift; });
+    } else if (visible && wasOpen && previousExact > 0) {
+      const delta = exact - previousExact;
+      if (Math.abs(delta) > 0.5) layoutScroll(chat, () => { chat.scrollTop = Math.max(0, scrollBefore + delta); });
+    } else if (!open) {
+      const shift = Math.max(0, exact - padDelta);
+      if (shift > 0) layoutScroll(chat, () => { chat.scrollTop = Math.max(0, scrollBefore - shift); });
+    }
+  }
+  pinPage();
+  reportNativeImeMetrics();
+  if (changed) notifyKeyboardChange();
+  // Wait two frames so ResizeObserver, scroll handlers, and virtualized chat rows (LegendList)
+  // finish mounting and adjusting scrollTop before native lifts its GPU freeze pin.
+  if (typeof gen === "number" && win.OvisIme) {
+    const bridge = win.OvisIme;
+    requestAnimationFrame(() => requestAnimationFrame(() => bridge.postMessage(`ready:${gen}`)));
+  }
+};
+
+(window as NativeImeWindow).__ovisNativeImeSettle = (imeDp, exactDp, padDeltaDp, gen) =>
+  applyNativeImeLayout(imeDp, exactDp, padDeltaDp, exactDp > 0, gen);
+(window as NativeImeWindow).__ovisNativeImePrepareClose = (exactDp, padDeltaDp, gen) =>
+  applyNativeImeLayout(0, exactDp, padDeltaDp, false, gen);
+setNativeKeyboardDismiss(() => {
+  const win = window as NativeImeWindow;
+  if (!win.OvisIme || !win.__ovisNativeImeOverlay || !root.hasAttribute("data-keyboard")) return false;
+  reportNativeImeMetrics();
+  win.OvisIme.postMessage("prepareHide");
+  return true;
+});
 const applyKeyboard = (held: boolean): void => {
+  reportNativeImeMetrics();
   const width = window.innerWidth;
   const height = viewport?.height ?? window.innerHeight;
   const large = largeViewport.getBoundingClientRect().height;
@@ -131,16 +316,32 @@ const applyKeyboard = (held: boolean): void => {
   });
   if (!visible) unobstructedHeights.set(width, { large, height: Math.max(reference, height) });
   const changed = root.hasAttribute("data-keyboard") !== visible;
-  root.toggleAttribute("data-keyboard", visible);
+  if (changed) root.toggleAttribute("data-keyboard", visible);
   keyboardControl.measure(visible);
-  if (visible && viewport) root.style.setProperty("--app-height", `${Math.round(height)}px`);
-  else {
+  if (visible && nativeImeOverlay() && nativeIme !== null && nativeIme > 0) {
+    setRootProperty("--app-height", `calc(100dvh - ${Math.round(nativeIme)}px)`);
+  } else if (visible && viewport) {
+    const appHeight = keyboardAppHeight({
+      nativeIme,
+      viewport: { width: viewport.width, height },
+      clientWidth: root.clientWidth,
+      layout: window.innerHeight,
+      reference,
+    });
+    // When the browser or native shell already resized the layout viewport itself (Android
+    // resizes-content or DecorView padding), 100dvh tracks every keyboard animation frame with
+    // zero JS round-trip lag; pinning a stale pixel height here would trail one frame behind.
+    const layoutMatchesVisual = root.clientHeight > 0
+      && Math.abs(root.clientHeight - appHeight) <= 2
+      && Math.abs(window.innerHeight - appHeight) <= 2;
+    setRootProperty("--app-height", layoutMatchesVisual ? null : `${Math.round(appHeight)}px`);
+  } else {
     const inset = topInset.getBoundingClientRect().height;
-    const missing = window.screen.height - largeViewport.getBoundingClientRect().height;
+    const missing = window.screen.height - large;
     const standalone = window.matchMedia("(display-mode: standalone)").matches;
     if (standalone && inset > 0
       && Math.abs(missing - inset) < 2 && window.screen.height > window.innerWidth)
-      root.style.setProperty("--app-height", `${Math.round(window.screen.height)}px`);
+      setRootProperty("--app-height", `${Math.round(window.screen.height)}px`);
     // An iPad home-screen app in landscape draws the shell 100dvh tall while the visual viewport stops
     // above the status bar. The page can then scroll by that band, and iOS does so to reveal a field that
     // gets the focus: the whole shell slid up and back on every tap into the composer. With no keyboard and
@@ -152,9 +353,9 @@ const applyKeyboard = (held: boolean): void => {
     // with the visual viewport as wide as the layout, a pinch zoom narrows it: the width test keeps this
     // on at a page zoom and off while pinched.
     else if (standalone && Math.min(window.screen.width, window.screen.height) >= 744 && viewport
-      && Math.abs(viewport.width - document.documentElement.clientWidth) < 2 && large - height > 0 && large - height < reference * 0.2)
-      root.style.setProperty("--app-height", `${Math.round(height)}px`);
-    else root.style.removeProperty("--app-height");
+      && Math.abs(viewport.width - root.clientWidth) < 2 && large - height > 0 && large - height < reference * 0.2)
+      setRootProperty("--app-height", `${Math.round(height)}px`);
+    else setRootProperty("--app-height", null);
   }
   pinPage();
   if (changed) notifyKeyboardChange();
@@ -276,7 +477,7 @@ if (iphone) {
   syncDeviceCorner();
 }
 viewport?.addEventListener("resize", syncKeyboard);
-viewport?.addEventListener("scroll", syncKeyboard);
+viewport?.addEventListener("scroll", syncScroll);
 window.addEventListener("resize", syncKeyboard);
 window.addEventListener("orientationchange", syncKeyboard);
 window.addEventListener("ovis-native-ime", syncKeyboard);
@@ -293,4 +494,9 @@ window.addEventListener("pageshow", () => {
 document.addEventListener("focusout", () => window.setTimeout(syncKeyboard, 0));
 // Switching xterm direct typing leaves its helper focused; observe the mode change.
 new MutationObserver(syncKeyboard).observe(root, { attributes: true, subtree: true, attributeFilter: ["data-direct-typing"] });
+const initialImeBridge = (window as NativeImeWindow).OvisIme;
+if (initialImeBridge) {
+  initialImeBridge.postMessage("optin");
+  requestAnimationFrame(reportNativeImeMetrics);
+}
 syncKeyboard();

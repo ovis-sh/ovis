@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { keyboardHoldsGrid, keyboardViewportReference, keyboardVisible } from "./keyboard.ts";
+import { keyboardAppHeight, keyboardHoldsGrid, keyboardViewportReference, keyboardVisible } from "./keyboard.ts";
 
 describe("keyboard viewport reference", () => {
   test("Android layout and lvh shrink retains the unobstructed grid (regression: fails on main)", () => {
@@ -76,5 +76,56 @@ describe("keyboard viewport reference", () => {
   test("a window resize without a visual inset accepts the smaller height (regression: fails on main)", () => {
     const reference = keyboardViewportReference(500, 500, 500, { large: 800, height: 800 }, false);
     expect(reference).toBe(500);
+  });
+});
+
+describe("keyboardAppHeight", () => {
+  test("clamps double-counted Android WebView IME shrink back to the already-shrunk layout height", () => {
+    // Unpatched Android Capacitor APK on WebView >= 139: DecorView padding already shrank innerHeight
+    // from 623 to 343, and unconsumed IME insets shrank visualViewport.height a second time to 63.
+    expect(keyboardAppHeight({
+      nativeIme: null,
+      viewport: { width: 425, height: 63 },
+      clientWidth: 425,
+      layout: 343,
+      reference: 623,
+    })).toBe(343);
+  });
+
+  test("keeps visualViewport.height on iOS Safari where innerHeight stays at full height", () => {
+    expect(keyboardAppHeight({
+      nativeIme: null,
+      viewport: { width: 393, height: 472 },
+      clientWidth: 393,
+      layout: 852,
+      reference: 852,
+    })).toBe(472);
+  });
+
+  test("keeps visualViewport.height under normal Android resizes-content and native IME", () => {
+    expect(keyboardAppHeight({
+      nativeIme: null,
+      viewport: { width: 412, height: 477 },
+      clientWidth: 412,
+      layout: 477,
+      reference: 790,
+    })).toBe(477);
+    expect(keyboardAppHeight({
+      nativeIme: 288,
+      viewport: { width: 412, height: 577.9 },
+      clientWidth: 412,
+      layout: 578,
+      reference: 914,
+    })).toBe(577.9);
+  });
+
+  test("does not override visualViewport.height while pinch-zoomed", () => {
+    expect(keyboardAppHeight({
+      nativeIme: null,
+      viewport: { width: 212, height: 180 },
+      clientWidth: 425,
+      layout: 343,
+      reference: 623,
+    })).toBe(180);
   });
 });
