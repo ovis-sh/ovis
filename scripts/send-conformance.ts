@@ -240,13 +240,13 @@ async function runCase(page: Page, agent: AgentPane, width: Width, item: SendCas
     const held = file === undefined ? null : (() => { try { return readFileSync(file, "utf8"); } catch { return null; } })();
     if (held !== item.text) problems.push(`the composer holds ${JSON.stringify(text.slice(0, 120))}, whose file ${held === null ? "could not be read" : `holds ${held.length} characters, not the ${item.text.length} typed`}`);
   }
+  // Both control and prepare can restart the agent in a different pane.
+  const paneShown = agent.pane;
   if (!controls.has(text)) controls.set(text, await agent.control(text, stub));
   // an agent that does not submit the text pasted into its own terminal (a trailing backslash continues the line) is
   // held to the text itself
   const expected = controls.get(text) ?? text;
-  const paneShown = agent.pane;
   await prepare(agent, item, stub);
-  // a reset that had to start the agent again put it in a new pane: the page must send to that one
   if (agent.pane !== paneShown) {
     await showPane(page, agent.pane);
     await composer.box.fill(item.text);
