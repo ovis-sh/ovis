@@ -8,7 +8,10 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RecordingCanvas;
+import android.graphics.RectF;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
@@ -59,12 +62,29 @@ final class HeaderGlassView extends View {
 
     private final WebView webView;
     private Bitmap headerBitmap;
+    private int headerHeightPx;
     private boolean glassEnabled;
     private boolean liveGlassActive;
     private int barBgArgb;
     private int pageBgArgb;
     private final float[] pill0 = new float[4];
     private final float[] pill1 = new float[4];
+
+    // Optional rounded chat-pane card top mask for wide/unfolded screens (keeps top card border
+    // fixed while the chat glides smoothly underneath the rounded corners).
+    private boolean hasCardTop;
+    private float cardLeft;
+    private float cardTop;
+    private float cardRight;
+    private float cardRadius;
+    private float cardStroke;
+    private float cardMaskLeft;
+    private float cardMaskRight;
+    private final Paint cardCanvasPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint cardBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path cardInnerPath = new Path();
+    private final Path cardStrokePath = new Path();
+    private final RectF cardRect = new RectF();
 
     // API 33+ GPU live-glass objects (lazily initialized)
     private RenderNode backdropNode;
@@ -79,6 +99,55 @@ final class HeaderGlassView extends View {
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        cardCanvasPaint.setStyle(Paint.Style.FILL);
+        cardBorderPaint.setStyle(Paint.Style.STROKE);
+    }
+
+    void setCardTop(
+        boolean enabled,
+        float left,
+        float top,
+        float right,
+        float radius,
+        float stroke,
+        float maskLeft,
+        float maskRight,
+        int canvasArgb,
+        int borderArgb
+    ) {
+        this.hasCardTop = enabled && right > left && stroke > 0f;
+        this.cardLeft = left;
+        this.cardTop = top;
+        this.cardRight = right;
+        this.cardRadius = Math.max(0f, radius);
+        this.cardStroke = Math.max(1f, stroke);
+        this.cardMaskLeft = maskLeft;
+        this.cardMaskRight = maskRight;
+        cardCanvasPaint.setColor(canvasArgb);
+        cardBorderPaint.setColor(borderArgb);
+        cardBorderPaint.setStrokeWidth(this.cardStroke);
+        if (getVisibility() == VISIBLE) {
+            updateLayoutHeight();
+            invalidate();
+        }
+    }
+
+    private int targetViewHeight() {
+        int h = headerHeightPx;
+        if (hasCardTop && !glassEnabled) {
+            int cardBottom = (int) Math.ceil(cardTop + Math.max(cardRadius, cardStroke));
+            if (cardBottom > h) h = cardBottom;
+        }
+        return h;
+    }
+
+    private void updateLayoutHeight() {
+        ViewGroup.LayoutParams lp = getLayoutParams();
+        int targetH = targetViewHeight();
+        if (lp != null && lp.height != targetH) {
+            lp.height = targetH;
+            setLayoutParams(lp);
+        }
     }
 
     void setGlassStyle(boolean enabled, int barBgArgb, int pageBgArgb, float[] p0, float[] p1) {
@@ -90,18 +159,18 @@ final class HeaderGlassView extends View {
         if (p0 != null && p0.length == 4) System.arraycopy(p0, 0, this.pill0, 0, 4);
         if (p1 != null && p1.length == 4) System.arraycopy(p1, 0, this.pill1, 0, 4);
         this.shaderDirty = true;
-        if (getVisibility() == VISIBLE) invalidate();
+        if (getVisibility() == VISIBLE) {
+            updateLayoutHeight();
+            invalidate();
+        }
     }
 
     void showBitmap(Bitmap bitmap, int heightPx, boolean liveNow) {
         this.headerBitmap = bitmap;
+        this.headerHeightPx = heightPx;
         this.liveGlassActive = liveNow && glassEnabled;
         this.shaderDirty = true;
-        ViewGroup.LayoutParams lp = getLayoutParams();
-        if (lp != null && lp.height != heightPx) {
-            lp.height = heightPx;
-            setLayoutParams(lp);
-        }
+        updateLayoutHeight();
         setVisibility(VISIBLE);
         invalidate();
     }
@@ -121,6 +190,8 @@ final class HeaderGlassView extends View {
     void clearBitmap() {
         hide();
         headerBitmap = null;
+        headerHeightPx = 0;
+        hasCardTop = false;
         shaderDirty = true;
     }
 
@@ -203,5 +274,28 @@ final class HeaderGlassView extends View {
             }
         }
         canvas.drawBitmap(headerBitmap, 0f, 0f, null);
+        if (hasCardTop && !glassEnabled && cardRight > cardLeft && getHeight() > headerHeightPx) {
+            int viewH = getHeight();
+            float extendBottom = viewH + cardRadius * 2f + 16f;
+            canvas.save();
+            canvas.clipRect(cardMaskLeft, headerHeightPx, cardMaskRight, viewH);
+
+            float innerR = Math.max(0f, cardRadius - cardStroke);
+            cardRect.set(cardLeft + cardStroke, cardTop + cardStroke, cardRight - cardStroke, extendBottom);
+            cardInnerPath.reset();
+            cardInnerPath.addRoundRect(cardRect, innerR, innerR, Path.Direction.CW);
+            canvas.save();
+            canvas.clipOutPath(cardInnerPath);
+            canvas.drawRect(cardMaskLeft, headerHeightPx, cardMaskRight, viewH, cardCanvasPaint);
+            canvas.restore();
+
+            float half = cardStroke * 0.5f;
+            float strokeR = Math.max(0f, cardRadius - half);
+            cardRect.set(cardLeft + half, cardTop + half, cardRight - half, extendBottom);
+            cardStrokePath.reset();
+            cardStrokePath.addRoundRect(cardRect, strokeR, strokeR, Path.Direction.CW);
+            canvas.drawPath(cardStrokePath, cardBorderPaint);
+            canvas.restore();
+        }
     }
 }

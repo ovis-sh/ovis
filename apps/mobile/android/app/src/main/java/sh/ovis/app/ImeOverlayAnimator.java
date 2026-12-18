@@ -251,7 +251,40 @@ final class ImeOverlayAnimator {
                     }
                 }
             }
+            if (parts.length >= 10) {
+                parseCardTop(parts[9]);
+            }
         } catch (NumberFormatException ignored) {}
+    }
+
+    private void parseCardTop(String csv) {
+        if ("0".equals(csv) || csv.isEmpty()) {
+            headerPin.setCardTop(false, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            return;
+        }
+        String[] nums = csv.split(",");
+        if (nums.length != 9) {
+            headerPin.setCardTop(false, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            return;
+        }
+        try {
+            float left = Float.parseFloat(nums[0]);
+            float top = Float.parseFloat(nums[1]);
+            float right = Float.parseFloat(nums[2]);
+            float radius = Float.parseFloat(nums[3]);
+            float stroke = Float.parseFloat(nums[4]);
+            float maskL = Float.parseFloat(nums[5]);
+            float maskR = Float.parseFloat(nums[6]);
+            int canvasBg = (int) Long.parseLong(nums[7]);
+            int borderArgb = (int) Long.parseLong(nums[8]);
+            if (right > left && stroke > 0 && stroke < 20 && radius >= 0 && radius < 200) {
+                headerPin.setCardTop(true, left, top, right, radius, stroke, maskL, maskR, canvasBg, borderArgb);
+            } else {
+                headerPin.setCardTop(false, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            }
+        } catch (NumberFormatException ignored) {
+            headerPin.setCardTop(false, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
     }
 
     private static float[] parseRect(String csv) {

@@ -257,8 +257,41 @@ const reportNativeImeMetrics = (): void => {
     : null;
   const sidebarRect = dockedSidebar?.getBoundingClientRect();
   const sidebarPx = sidebarRect && sidebarRect.width > 0 ? Math.max(0, Math.ceil(sidebarRect.right * dpr)) : 0;
+  let cardTop = "0";
+  if (glass === 0 && header) {
+    const pane = activeChatScroller()?.closest<HTMLElement>(".pane-frame");
+    if (pane) {
+      const ps = getComputedStyle(pane);
+      const stroke = parseFloat(ps.borderTopWidth) || 0;
+      const radius = parseFloat(ps.borderTopLeftRadius) || 0;
+      const r = pane.getBoundingClientRect();
+      const headerBottom = header.getBoundingClientRect().bottom;
+      if (stroke > 0 && r.width > 0 && r.top >= headerBottom - 1) {
+        const canvas = pane.closest<HTMLElement>(".pane-canvas");
+        const cr = canvas?.getBoundingClientRect();
+        const gutter = Math.max(0, r.top - headerBottom);
+        const maskL = Math.floor(Math.max(cr?.left ?? 0, r.left - gutter - 1) * dpr);
+        const maskR = Math.ceil(Math.min(cr?.right ?? window.innerWidth, r.right + gutter + 1) * dpr);
+        const canvasBg = parseCssColorArgb(getComputedStyle(canvas ?? document.body).backgroundColor);
+        const borderArgb = parseCssColorArgb(ps.borderTopColor);
+        if (canvasBg !== 0 && borderArgb !== 0) {
+          cardTop = [
+            Math.round(r.left * dpr),
+            Math.round(r.top * dpr),
+            Math.round(r.right * dpr),
+            Math.round(radius * dpr),
+            Math.max(1, Math.round(stroke * dpr)),
+            maskL,
+            maskR,
+            canvasBg,
+            borderArgb,
+          ].join(",");
+        }
+      }
+    }
+  }
   if (headerPx === 0 && padDeltaPx === 0) return;
-  const msg = `metrics:${headerPx}:${padDeltaPx}:${glass}:${barBgArgb}:${pageBgArgb}:${pill0}:${pill1}:${sidebarPx}`;
+  const msg = `metrics:${headerPx}:${padDeltaPx}:${glass}:${barBgArgb}:${pageBgArgb}:${pill0}:${pill1}:${sidebarPx}:${cardTop}`;
   if (msg !== lastHeaderReport) {
     lastHeaderReport = msg;
     bridge.postMessage(msg);
