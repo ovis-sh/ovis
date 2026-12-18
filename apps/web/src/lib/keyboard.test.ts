@@ -38,7 +38,7 @@ describe("dismissKeyboardOn", () => {
     class Element { blur(): void { blurred++; } }
     (globalThis as Record<string, unknown>)["HTMLElement"] = Element;
     (globalThis as Record<string, unknown>)["window"] = { getSelection: () => ({ toString: () => selection }) };
-    (globalThis as Record<string, unknown>)["document"] = { documentElement: { hasAttribute: () => true }, activeElement: new Element() };
+    (globalThis as Record<string, unknown>)["document"] = { documentElement: { hasAttribute: (name: string) => name === "data-keyboard" }, activeElement: new Element() };
   });
   afterEach(() => {
     setNativeKeyboardDismiss(null);
@@ -133,28 +133,43 @@ describe("dismissKeyboardOn", () => {
     }
   });
 
-  test("mousedown prevents early blur when native keyboard dismiss is registered", () => {
+  test("mousedown prevents early blur for touch taps on the native overlay", () => {
     let nativeDismissed = 0;
     setNativeKeyboardDismiss(() => { nativeDismissed++; return true; });
+    const doc = (globalThis as Record<string, unknown>)["document"] as { documentElement: { hasAttribute: (name: string) => boolean } };
+    const prevHasAttr = doc.documentElement.hasAttribute;
+    doc.documentElement.hasAttribute = (name: string) => name === "data-keyboard" || name === "data-ime-overlay";
     const listeners = new Map<string, Handler>();
     const node = { addEventListener: (type: string, handler: Handler) => listeners.set(type, handler), removeEventListener: () => {} };
     const stop = dismissKeyboardOn(node as unknown as HTMLElement);
-    let prevented = false;
-    listeners.get("mousedown")!({ target: { closest: () => null }, preventDefault: () => { prevented = true; } });
-    expect(prevented).toBe(true);
-    let buttonPrevented = false;
-    listeners.get("mousedown")!({ target: { closest: (s: string) => (s.includes("button") ? {} : null) }, preventDefault: () => { buttonPrevented = true; } });
-    expect(buttonPrevented).toBe(false);
-    listeners.get("click")!({ target: { closest: () => null } });
-    stop();
-    expect(nativeDismissed).toBe(1);
-    expect(blurred).toBe(0);
+    try {
+      // Genuine mouse press without a prior touchstart must NOT cancel text selection.
+      let desktopPrevented = false;
+      listeners.get("mousedown")!({ target: { closest: () => null }, preventDefault: () => { desktopPrevented = true; } });
+      expect(desktopPrevented).toBe(false);
+      // Touch-synthesized mousedown on the native overlay DOES prevent early blur.
+      listeners.get("touchstart")!({ touches: [{ clientX: 40, clientY: 100 }], target: { closest: () => null } });
+      let prevented = false;
+      listeners.get("mousedown")!({ target: { closest: () => null }, preventDefault: () => { prevented = true; } });
+      expect(prevented).toBe(true);
+      let buttonPrevented = false;
+      listeners.get("mousedown")!({ target: { closest: (s: string) => (s.includes("button") ? {} : null) }, preventDefault: () => { buttonPrevented = true; } });
+      expect(buttonPrevented).toBe(false);
+      listeners.get("click")!({ target: { closest: () => null } });
+      expect(nativeDismissed).toBe(1);
+      expect(blurred).toBe(0);
+    } finally {
+      stop();
+      doc.documentElement.hasAttribute = prevHasAttr;
+    }
   });
 
-  test("mousedown does not prevent default without a native dismiss handler", () => {
+  test("mousedown does not prevent default without native overlay attribute", () => {
+    setNativeKeyboardDismiss(() => true);
     const listeners = new Map<string, Handler>();
     const node = { addEventListener: (type: string, handler: Handler) => listeners.set(type, handler), removeEventListener: () => {} };
     const stop = dismissKeyboardOn(node as unknown as HTMLElement);
+    listeners.get("touchstart")!({ touches: [{ clientX: 40, clientY: 100 }], target: { closest: () => null } });
     let prevented = false;
     listeners.get("mousedown")!({ target: { closest: () => null }, preventDefault: () => { prevented = true; } });
     stop();

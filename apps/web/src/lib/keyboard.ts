@@ -157,8 +157,10 @@ export function keyboardDismissible(): boolean {
 
 export function dismissKeyboardOn(node: HTMLElement, { atTopOnly = false }: { atTopOnly?: boolean } = {}): () => void {
   let start: { x: number; y: number } | null = null;
+  let lastTouchAt = 0;
   const onTouchStart = (event: TouchEvent): void => {
     const touch = event.touches[0];
+    if (event.touches.length === 1) lastTouchAt = Date.now();
     if (atTopOnly && scrolledDown(event.target, node)) { start = null; return; }
     // a drag that starts on a text selection moves its handles; it is not a request to read
     const selecting = (window.getSelection()?.toString() ?? "").length > 0;
@@ -176,10 +178,16 @@ export function dismissKeyboardOn(node: HTMLElement, { atTopOnly = false }: { at
     }
   };
   const onMouseDown = (event: MouseEvent): void => {
-    // On Android WebView, tapping outside a textarea blurs it on mousedown before click fires,
-    // which would start hiding the IME before our native close preparation runs. Preventing the
-    // mousedown default keeps focus until click runs dismissKeyboard() (scrolls never fire mousedown).
-    if (nativeKeyboardDismiss !== null && keyboardUp() && tapDismisses(event.target, window.getSelection()?.toString() ?? "")) {
+    // On Android WebView native overlay, tapping outside a textarea fires a synthesized mousedown
+    // that blurs it before click runs our native close preparation. Guard with data-ime-overlay
+    // and a recent touchstart so genuine mouse presses on desktop still start text selection.
+    if (
+      nativeKeyboardDismiss !== null
+      && document.documentElement.hasAttribute("data-ime-overlay")
+      && Date.now() - lastTouchAt < 800
+      && keyboardUp()
+      && tapDismisses(event.target, window.getSelection()?.toString() ?? "")
+    ) {
       event.preventDefault();
     }
   };

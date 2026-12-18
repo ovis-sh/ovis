@@ -82,12 +82,15 @@ final class HeaderGlassView extends View {
     }
 
     void setGlassStyle(boolean enabled, int barBgArgb, int pageBgArgb, float[] p0, float[] p1) {
-        this.glassEnabled = enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && Color.alpha(barBgArgb) < 250;
+        boolean nextEnabled = enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && Color.alpha(barBgArgb) < 250;
+        this.glassEnabled = nextEnabled;
+        if (!nextEnabled) this.liveGlassActive = false;
         this.barBgArgb = barBgArgb;
         this.pageBgArgb = pageBgArgb;
         if (p0 != null && p0.length == 4) System.arraycopy(p0, 0, this.pill0, 0, 4);
         if (p1 != null && p1.length == 4) System.arraycopy(p1, 0, this.pill1, 0, 4);
         this.shaderDirty = true;
+        if (getVisibility() == VISIBLE) invalidate();
     }
 
     void showBitmap(Bitmap bitmap, int heightPx, boolean liveNow) {
@@ -113,6 +116,12 @@ final class HeaderGlassView extends View {
     void hide() {
         liveGlassActive = false;
         setVisibility(GONE);
+    }
+
+    void clearBitmap() {
+        hide();
+        headerBitmap = null;
+        shaderDirty = true;
     }
 
     void destroy() {
@@ -178,7 +187,7 @@ final class HeaderGlassView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         if (headerBitmap == null || headerBitmap.isRecycled()) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && liveGlassActive && canvas.isHardwareAccelerated() && ensureLiveGlassReady()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && liveGlassActive && glassEnabled && canvas.isHardwareAccelerated() && ensureLiveGlassReady()) {
             int w = getWidth();
             int h = getHeight();
             if (w > 0 && h > 0) {

@@ -24,6 +24,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /**
@@ -37,6 +38,7 @@ final class ImeOverlayAnimator {
     private static final long LAYOUT_READY_FALLBACK_MS = 120;
     private static final long VISUAL_COMMIT_FALLBACK_MS = 250;
     private static final long PREPARED_HIDE_TIMEOUT_MS = 300;
+    private static final long PREPARED_START_TIMEOUT_MS = 250;
 
     private final Window window;
     private final View decor;
@@ -44,7 +46,8 @@ final class ImeOverlayAnimator {
     private final ViewGroup page;
     private final IntConsumer onImeDpPublished;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Set<WindowInsetsAnimationCompat> activeAnimations = new HashSet<>();
+    private final Set<WindowInsetsAnimationCompat> preparedAnimations = new HashSet<>();
+    private final Set<WindowInsetsAnimationCompat> startedAnimations = new HashSet<>();
 
     private ImageView sidebarPin;
     private ImageView freezePin;
@@ -54,6 +57,7 @@ final class ImeOverlayAnimator {
     private Bitmap headerBitmap;
 
     private int settledImePx;
+    private int webAppliedImePx;
     private int openBaseImePx;
     private int closeStartImePx;
     private int lastCloseImePx;
@@ -61,11 +65,15 @@ final class ImeOverlayAnimator {
     private int composerPadDeltaPx;
     private int sidebarWidthPx;
     private boolean pageOptedIn;
-    private boolean layoutShrunk;
+    private boolean chatSlideEligible;
+    private boolean slidOpen;
+    private boolean slidingThisAnimation;
     private boolean slidingOpen;
+    private boolean hidePending;
     private boolean preparedForClose;
     private boolean closeVisualReady;
     private long generation;
+    private long sidebarVersion;
     private long headerCaptureGen = -1;
     private long sidebarCaptureGen = -1;
     private long pendingReadyGen = -1;
@@ -96,8 +104,20 @@ final class ImeOverlayAnimator {
                     } else if (data.startsWith("metrics:")) {
                         optIn();
                         parseMetrics(data);
+                    } else if ("chatSlide:1".equals(data)) {
+                        chatSlideEligible = true;
+                        if (webAppliedImePx > 0 && startedAnimations.isEmpty() && !preparedForClose) {
+                            slidOpen = true;
+                        }
+                    } else if ("chatSlide:0".equals(data)) {
+                        chatSlideEligible = false;
+                        if (startedAnimations.isEmpty() && !preparedForClose) {
+                            slidOpen = false;
+                        }
                     } else if ("prepareHide".equals(data)) {
                         if (pageOptedIn) prepareHide();
+                    } else if ("cancelHide".equals(data)) {
+                        cancelPendingHide();
                     } else if (data.startsWith("ready:")) {
                         try {
                             onLayoutReady(Long.parseLong(data.substring(6)));
@@ -124,19 +144,36 @@ final class ImeOverlayAnimator {
 
     void onPageStarted() {
         generation++;
+        sidebarVersion++;
         pendingReadyGen = -1;
         pendingReadyAction = null;
-        activeAnimations.clear();
+        preparedAnimations.clear();
+        startedAnimations.clear();
         openBaseImePx = 0;
+        chatSlideEligible = false;
+        slidOpen = false;
+        slidingThisAnimation = false;
+        hidePending = false;
         preparedForClose = false;
         closeVisualReady = false;
-        layoutShrunk = false;
+        webAppliedImePx = 0;
         settledImePx = 0;
         headerHeightPx = 0;
         composerPadDeltaPx = 0;
         sidebarWidthPx = 0;
+        headerCaptureGen = -1;
+        sidebarCaptureGen = -1;
         webView.setTranslationY(0f);
         hidePins();
+        if (headerPin != null) headerPin.clearBitmap();
+        if (sidebarPin != null) sidebarPin.setImageDrawable(null);
+        if (freezePin != null) freezePin.setImageDrawable(null);
+        recycleBitmap(sidebarBitmap);
+        sidebarBitmap = null;
+        recycleBitmap(headerBitmap);
+        headerBitmap = null;
+        recycleBitmap(freezeBitmap);
+        freezeBitmap = null;
         if (pageOptedIn) {
             pageOptedIn = false;
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -144,13 +181,14 @@ final class ImeOverlayAnimator {
     }
 
     boolean shouldPublishInsets() {
-        return !pageOptedIn || (activeAnimations.isEmpty() && !preparedForClose);
+        return !pageOptedIn || (startedAnimations.isEmpty() && preparedAnimations.isEmpty() && !preparedForClose && !hidePending);
     }
 
     void onInsetsApplied(int rawImePx) {
         if (!shouldPublishInsets()) return;
         settledImePx = rawImePx;
-        layoutShrunk = rawImePx > 0;
+        webAppliedImePx = rawImePx;
+        if (rawImePx <= 0) slidOpen = false;
     }
 
     void destroy() {
@@ -203,9 +241,14 @@ final class ImeOverlayAnimator {
             }
             if (parts.length >= 9) {
                 int sidebar = Integer.parseInt(parts[8]);
-                if (sidebar >= 0 && sidebar < 2000) {
+                if (sidebar >= 0 && sidebar < 2000 && sidebar != sidebarWidthPx) {
+                    sidebarVersion++;
                     sidebarWidthPx = sidebar;
-                    if (sidebar == 0) hideSidebarPin();
+                    sidebarCaptureGen = -1;
+                    hideSidebarPin();
+                    if (sidebar > 0 && slidingThisAnimation && !startedAnimations.isEmpty()) {
+                        captureSidebarPin(generation);
+                    }
                 }
             }
         } catch (NumberFormatException ignored) {}
@@ -293,9 +336,10 @@ final class ImeOverlayAnimator {
 
     private void captureSidebarPin(long gen) {
         if (sidebarWidthPx <= 0 || sidebarPin.getVisibility() == View.VISIBLE || sidebarCaptureGen == gen) return;
-        int w = Math.min(webView.getWidth(), sidebarWidthPx);
-        int h = webView.getHeight();
+        final int w = Math.min(webView.getWidth(), sidebarWidthPx);
+        final int h = webView.getHeight();
         if (w <= 0 || h <= 0) return;
+        final long ver = sidebarVersion;
         sidebarCaptureGen = gen;
         Bitmap target = ensureBitmap(sidebarBitmap, w, h);
         sidebarBitmap = target;
@@ -310,7 +354,7 @@ final class ImeOverlayAnimator {
                 src,
                 target,
                 result -> {
-                    if (gen != generation) return;
+                    if (gen != generation || ver != sidebarVersion || sidebarWidthPx <= 0 || w != Math.min(webView.getWidth(), sidebarWidthPx)) return;
                     if (result == PixelCopy.SUCCESS) {
                         ViewGroup.LayoutParams lp = sidebarPin.getLayoutParams();
                         if (lp.width != w || lp.height != h) {
@@ -327,12 +371,12 @@ final class ImeOverlayAnimator {
         } catch (RuntimeException ignored) {}
     }
 
-    private void capturePin(boolean isHeader, int heightPx, long gen, Runnable onReady) {
+    private void capturePin(boolean isHeader, int heightPx, long gen, Consumer<Boolean> onReady) {
         if (isHeader) headerCaptureGen = gen;
         int w = webView.getWidth();
         int h = Math.min(webView.getHeight(), heightPx);
         if (w <= 0 || h <= 0) {
-            if (onReady != null) onReady.run();
+            if (onReady != null) onReady.accept(false);
             return;
         }
         Bitmap target = ensureBitmap(isHeader ? headerBitmap : freezeBitmap, w, h);
@@ -351,16 +395,17 @@ final class ImeOverlayAnimator {
                 target,
                 result -> {
                     if (gen != generation) return;
-                    if (result == PixelCopy.SUCCESS) {
+                    boolean ok = result == PixelCopy.SUCCESS;
+                    if (ok) {
                         if (isHeader) headerPin.showBitmap(target, h, false);
                         else showFreezeBitmap(target, h);
                     }
-                    if (onReady != null) onReady.run();
+                    if (onReady != null) onReady.accept(ok);
                 },
                 mainHandler
             );
         } catch (RuntimeException ignored) {
-            if (gen == generation && onReady != null) onReady.run();
+            if (gen == generation && onReady != null) onReady.accept(false);
         }
     }
 
@@ -409,31 +454,91 @@ final class ImeOverlayAnimator {
         webView.postDelayed(() -> onLayoutReady(gen), LAYOUT_READY_FALLBACK_MS);
     }
 
-    private void blurActiveElement() {
-        webView.evaluateJavascript("document.activeElement instanceof HTMLElement&&document.activeElement.blur();", null);
+    private void blurDismissTarget() {
+        webView.evaluateJavascript(
+            "(()=>{const t=window.__ovisPendingHideEl;window.__ovisPendingHideEl=null;"
+                + "if(t instanceof HTMLElement&&document.activeElement===t)t.blur();})();",
+            null
+        );
+    }
+
+    private void publishDirectIme(int imePx) {
+        int imeDp = PageInsets.imeDp(imePx, density());
+        onImeDpPublished.accept(imeDp);
+        webView.evaluateJavascript(
+            "document.documentElement.removeAttribute('data-ime-sliding');"
+                + "window.__ovisNativeImeOverlay=true;document.documentElement.setAttribute('data-ime-overlay','');"
+                + "window.__ovisNativeIme=" + imeDp
+                + ";window.dispatchEvent(new CustomEvent('ovis-native-ime',{detail:" + imeDp + "}));",
+            null
+        );
     }
 
     private void resetClosed() {
         webView.setTranslationY(0f);
         hidePins();
         openBaseImePx = 0;
+        slidOpen = false;
+        slidingThisAnimation = false;
+        hidePending = false;
         preparedForClose = false;
         closeVisualReady = false;
-        layoutShrunk = false;
+        webAppliedImePx = 0;
         settledImePx = 0;
         onImeDpPublished.accept(0);
-        webView.evaluateJavascript("document.documentElement.removeAttribute('data-ime-sliding');", null);
+        webView.evaluateJavascript(
+            "window.__ovisPendingHideEl=null;document.documentElement.removeAttribute('data-ime-sliding');",
+            null
+        );
+    }
+
+    private void cancelPendingHide() {
+        if (!hidePending && !preparedForClose) return;
+        hidePending = false;
+        preparedForClose = false;
+        closeVisualReady = false;
+        generation++;
+        pendingReadyGen = -1;
+        pendingReadyAction = null;
+        webView.setTranslationY(0f);
+        hidePins();
+        WindowInsetsCompat root = ViewCompat.getRootWindowInsets(decor);
+        int currentPx = root != null && root.isVisible(WindowInsetsCompat.Type.ime())
+            ? root.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            : 0;
+        settledImePx = currentPx;
+        webAppliedImePx = currentPx;
+        publishDirectIme(currentPx);
+    }
+
+    private void expirePreparedAnimation(WindowInsetsAnimationCompat animation) {
+        if (!preparedAnimations.remove(animation)) return;
+        if (!startedAnimations.isEmpty() || !preparedAnimations.isEmpty()) return;
+        if (!preparedForClose && !hidePending) {
+            hidePins();
+            WindowInsetsCompat root = ViewCompat.getRootWindowInsets(decor);
+            int currentPx = root != null && root.isVisible(WindowInsetsCompat.Type.ime())
+                ? root.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                : 0;
+            if (currentPx != settledImePx || currentPx != webAppliedImePx) {
+                settledImePx = currentPx;
+                webAppliedImePx = currentPx;
+                if (currentPx <= 0) slidOpen = false;
+                publishDirectIme(currentPx);
+            }
+        }
     }
 
     private void prepareHide() {
-        if (!layoutShrunk || settledImePx <= 0 || !activeAnimations.isEmpty()) {
-            blurActiveElement();
+        if (webAppliedImePx <= 0 || !slidOpen || !startedAnimations.isEmpty() || !preparedAnimations.isEmpty()) {
+            blurDismissTarget();
             return;
         }
-        final int openPx = settledImePx;
+        final int openPx = webAppliedImePx;
         final int padPx = composerPadDeltaPx;
         final float d = density();
         final long gen = ++generation;
+        hidePending = true;
         preparedForClose = false;
         closeVisualReady = false;
         captureSidebarPin(gen);
@@ -441,27 +546,28 @@ final class ImeOverlayAnimator {
             false,
             visibleHeightAbove(openPx),
             gen,
-            () -> {
-                if (gen != generation || !activeAnimations.isEmpty()) return;
-                deriveHeaderFromFreeze(false);
-                layoutShrunk = false;
+            captured -> {
+                if (gen != generation || !hidePending || !startedAnimations.isEmpty() || !preparedAnimations.isEmpty()) return;
+                if (captured) deriveHeaderFromFreeze(false);
                 runAfterLayoutSettled(
                     gen,
                     "window.__ovisNativeImePrepareClose&&window.__ovisNativeImePrepareClose("
                         + formatDp(openPx, d) + "," + formatDp(padPx, d) + "," + gen + ");",
                     () -> {
-                        if (gen != generation || preparedForClose) return;
+                        if (gen != generation || preparedForClose || !hidePending) return;
+                        hidePending = false;
+                        webAppliedImePx = 0;
                         webView.setTranslationY(-shiftFor(openPx, openPx));
-                        headerPin.setLiveGlassActive(true);
+                        if (captured) headerPin.setLiveGlassActive(true);
                         hideFreezePin();
                         preparedForClose = true;
                         closeVisualReady = true;
                         onImeDpPublished.accept(0);
                         WindowCompat.getInsetsController(window, decor).hide(WindowInsetsCompat.Type.ime());
-                        blurActiveElement();
+                        blurDismissTarget();
                         webView.postDelayed(
                             () -> {
-                                if (gen == generation && activeAnimations.isEmpty() && preparedForClose) {
+                                if (gen == generation && startedAnimations.isEmpty() && preparedAnimations.isEmpty() && preparedForClose) {
                                     resetClosed();
                                 }
                             },
@@ -480,7 +586,9 @@ final class ImeOverlayAnimator {
                 @Override
                 public void onPrepare(WindowInsetsAnimationCompat animation) {
                     if (!pageOptedIn || (animation.getTypeMask() & WindowInsetsCompat.Type.ime()) == 0) return;
-                    activeAnimations.add(animation);
+                    preparedAnimations.add(animation);
+                    webView.postDelayed(() -> expirePreparedAnimation(animation), PREPARED_START_TIMEOUT_MS);
+                    if (!chatSlideEligible && !slidOpen && !preparedForClose) return;
                     long gen = ++generation;
                     if (headerPin.getVisibility() != View.VISIBLE) {
                         capturePin(true, resolvedHeaderPx(), gen, null);
@@ -494,15 +602,33 @@ final class ImeOverlayAnimator {
                     WindowInsetsAnimationCompat.BoundsCompat bounds
                 ) {
                     if (!pageOptedIn || (animation.getTypeMask() & WindowInsetsCompat.Type.ime()) == 0) return bounds;
+                    preparedAnimations.remove(animation);
+                    startedAnimations.add(animation);
+                    hidePending = false;
                     WindowInsetsCompat root = ViewCompat.getRootWindowInsets(decor);
                     int targetPx = root != null && root.isVisible(WindowInsetsCompat.Type.ime())
                         ? root.getInsets(WindowInsetsCompat.Type.ime()).bottom
                         : 0;
                     if (targetPx > 0) {
+                        if (!chatSlideEligible && !slidOpen) {
+                            slidingThisAnimation = false;
+                            slidingOpen = false;
+                            preparedForClose = false;
+                            closeVisualReady = false;
+                            openBaseImePx = 0;
+                            hidePins();
+                            webView.setTranslationY(0f);
+                            settledImePx = targetPx;
+                            webAppliedImePx = targetPx;
+                            publishDirectIme(targetPx);
+                            return bounds;
+                        }
+                        slidingThisAnimation = true;
+                        slidOpen = true;
                         slidingOpen = true;
                         preparedForClose = false;
                         closeVisualReady = false;
-                        openBaseImePx = layoutShrunk ? settledImePx : 0;
+                        openBaseImePx = webAppliedImePx;
                         settledImePx = targetPx;
                         hideFreezePin();
                         final long openGen = generation;
@@ -517,7 +643,7 @@ final class ImeOverlayAnimator {
                                 awaitVisualCommit(
                                     openGen,
                                     () -> {
-                                        if (openGen == generation && slidingOpen && !activeAnimations.isEmpty()) {
+                                        if (openGen == generation && slidingOpen && !startedAnimations.isEmpty()) {
                                             headerPin.setLiveGlassActive(true);
                                         }
                                     }
@@ -525,15 +651,27 @@ final class ImeOverlayAnimator {
                             }
                         );
                     } else {
+                        if (!preparedForClose && !slidOpen) {
+                            slidingThisAnimation = false;
+                            slidingOpen = false;
+                            openBaseImePx = 0;
+                            closeVisualReady = false;
+                            hidePins();
+                            webView.setTranslationY(0f);
+                            settledImePx = 0;
+                            webAppliedImePx = 0;
+                            publishDirectIme(0);
+                            return bounds;
+                        }
+                        slidingThisAnimation = true;
                         slidingOpen = false;
                         openBaseImePx = 0;
-                        closeStartImePx = Math.max(1, settledImePx);
+                        closeStartImePx = Math.max(1, webAppliedImePx > 0 ? webAppliedImePx : settledImePx);
                         lastCloseImePx = closeStartImePx;
-                        if (preparedForClose || !layoutShrunk) {
+                        if (preparedForClose || webAppliedImePx <= 0) {
                             closeVisualReady = true;
                         } else {
                             closeVisualReady = false;
-                            layoutShrunk = false;
                             final float d = density();
                             final long gen = ++generation;
                             final int openPx = closeStartImePx;
@@ -543,17 +681,18 @@ final class ImeOverlayAnimator {
                                 false,
                                 visibleHeightAbove(openPx),
                                 gen,
-                                () -> {
-                                    if (gen != generation || activeAnimations.isEmpty()) return;
-                                    deriveHeaderFromFreeze(false);
+                                captured -> {
+                                    if (gen != generation || startedAnimations.isEmpty()) return;
+                                    if (captured) deriveHeaderFromFreeze(false);
                                     runAfterLayoutSettled(
                                         gen,
                                         "window.__ovisNativeImePrepareClose&&window.__ovisNativeImePrepareClose("
                                             + formatDp(openPx, d) + "," + formatDp(padPx, d) + "," + gen + ");",
                                         () -> {
-                                            if (gen == generation && !activeAnimations.isEmpty()) {
+                                            if (gen == generation && !startedAnimations.isEmpty()) {
+                                                webAppliedImePx = 0;
                                                 webView.setTranslationY(-shiftFor(lastCloseImePx, closeStartImePx));
-                                                headerPin.setLiveGlassActive(true);
+                                                if (captured) headerPin.setLiveGlassActive(true);
                                                 closeVisualReady = true;
                                                 hideFreezePin();
                                             }
@@ -580,19 +719,21 @@ final class ImeOverlayAnimator {
                     }
                     if (!pageOptedIn || !animatingIme) return insets;
                     Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
-                    if (slidingOpen) {
-                        float shift = openBaseImePx > 0
-                            ? (ime.bottom - openBaseImePx)
-                            : shiftFor(ime.bottom, settledImePx);
-                        webView.setTranslationY(-shift);
-                        if (headerPin.getVisibility() == View.VISIBLE) headerPin.invalidate();
-                    } else {
-                        lastCloseImePx = ime.bottom;
-                        if (closeVisualReady) {
-                            webView.setTranslationY(-shiftFor(ime.bottom, closeStartImePx));
+                    if (slidingThisAnimation) {
+                        if (slidingOpen) {
+                            float shift = openBaseImePx > 0
+                                ? (ime.bottom - openBaseImePx)
+                                : shiftFor(ime.bottom, settledImePx);
+                            webView.setTranslationY(-shift);
                             if (headerPin.getVisibility() == View.VISIBLE) headerPin.invalidate();
-                        } else if (freezePin.getVisibility() == View.VISIBLE) {
-                            freezePin.setTranslationY(Math.max(0, closeStartImePx - ime.bottom));
+                        } else {
+                            lastCloseImePx = ime.bottom;
+                            if (closeVisualReady) {
+                                webView.setTranslationY(-shiftFor(ime.bottom, closeStartImePx));
+                                if (headerPin.getVisibility() == View.VISIBLE) headerPin.invalidate();
+                            } else if (freezePin.getVisibility() == View.VISIBLE) {
+                                freezePin.setTranslationY(Math.max(0, closeStartImePx - ime.bottom));
+                            }
                         }
                     }
                     if (ime.bottom > 0 || insets.isVisible(WindowInsetsCompat.Type.ime())) {
@@ -606,7 +747,8 @@ final class ImeOverlayAnimator {
 
                 @Override
                 public void onEnd(WindowInsetsAnimationCompat animation) {
-                    if (!activeAnimations.remove(animation) || !activeAnimations.isEmpty()) return;
+                    preparedAnimations.remove(animation);
+                    if (!startedAnimations.remove(animation) || !startedAnimations.isEmpty()) return;
                     if (!pageOptedIn) return;
                     openBaseImePx = 0;
                     float d = density();
@@ -616,18 +758,25 @@ final class ImeOverlayAnimator {
                         : 0;
                     preparedForClose = false;
                     closeVisualReady = false;
+                    if (!slidingThisAnimation) {
+                        settledImePx = finalPx;
+                        webAppliedImePx = finalPx;
+                        if (finalPx <= 0) slidOpen = false;
+                        publishDirectIme(finalPx);
+                        return;
+                    }
+                    slidingThisAnimation = false;
                     final long gen = ++generation;
                     if (finalPx > 0) {
                         settledImePx = finalPx;
-                        layoutShrunk = true;
                         int imeDp = PageInsets.imeDp(finalPx, d);
                         onImeDpPublished.accept(imeDp);
                         capturePin(
                             false,
                             visibleHeightAbove(finalPx),
                             gen,
-                            () -> {
-                                if (gen != generation || !activeAnimations.isEmpty()) return;
+                            captured -> {
+                                if (gen != generation || !startedAnimations.isEmpty() || !preparedAnimations.isEmpty()) return;
                                 runAfterLayoutSettled(
                                     gen,
                                     "window.__ovisNativeImeOverlay=true;window.__ovisNativeIme=" + imeDp
@@ -635,7 +784,8 @@ final class ImeOverlayAnimator {
                                         + imeDp + "," + formatDp(finalPx, d) + "," + formatDp(composerPadDeltaPx, d) + "," + gen
                                         + ");}else{window.dispatchEvent(new CustomEvent('ovis-native-ime',{detail:" + imeDp + "}));}",
                                     () -> {
-                                        if (gen != generation || !activeAnimations.isEmpty()) return;
+                                        if (gen != generation || !startedAnimations.isEmpty() || !preparedAnimations.isEmpty()) return;
+                                        webAppliedImePx = finalPx;
                                         webView.setTranslationY(0f);
                                         hidePins();
                                     }
@@ -646,22 +796,21 @@ final class ImeOverlayAnimator {
                         webView.setTranslationY(0f);
                         hideFreezePin();
                         if (headerPin.getVisibility() == View.VISIBLE) headerPin.invalidate();
-                        preparedForClose = false;
-                        closeVisualReady = false;
-                        layoutShrunk = false;
+                        slidOpen = false;
+                        webAppliedImePx = 0;
                         settledImePx = 0;
                         onImeDpPublished.accept(0);
                         webView.evaluateJavascript(
-                            "document.documentElement.removeAttribute('data-ime-sliding');"
+                            "window.__ovisPendingHideEl=null;document.documentElement.removeAttribute('data-ime-sliding');"
                                 + "window.__ovisNativeImeOverlay=true;window.__ovisNativeIme=0"
                                 + ";if(window.__ovisNativeImeSettle){window.__ovisNativeImeSettle(0,0,0);}"
                                 + "else{window.dispatchEvent(new CustomEvent('ovis-native-ime',{detail:0}));}",
                             ignored -> {
-                                if (gen != generation || !activeAnimations.isEmpty()) return;
+                                if (gen != generation || !startedAnimations.isEmpty() || !preparedAnimations.isEmpty()) return;
                                 awaitVisualCommit(
                                     gen,
                                     () -> {
-                                        if (gen == generation && activeAnimations.isEmpty()) {
+                                        if (gen == generation && startedAnimations.isEmpty() && preparedAnimations.isEmpty()) {
                                             hidePins();
                                         }
                                     }

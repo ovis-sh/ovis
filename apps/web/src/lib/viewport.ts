@@ -142,6 +142,7 @@ interface NativeImeBridge {
 type NativeImeWindow = Window & {
   __ovisNativeIme?: unknown;
   __ovisNativeImeOverlay?: unknown;
+  __ovisPendingHideEl?: Element | null;
   __ovisNativeImeSettle?: (imeDp: number, exactDp: number, padDeltaDp: number, gen?: number) => void;
   __ovisNativeImePrepareClose?: (exactDp: number, padDeltaDp: number, gen?: number) => void;
   OvisIme?: NativeImeBridge;
@@ -153,11 +154,35 @@ const nativeImeInset = (): number | null => {
 const nativeImeOverlay = (): boolean =>
   (window as NativeImeWindow).__ovisNativeImeOverlay === true;
 
+const isChatComposerFocused = (el: Element | null = document.activeElement): boolean =>
+  el instanceof HTMLElement && el.closest(".composer") !== null && el.closest(".modal-scrim") === null;
+
+let lastFocusedChat: HTMLElement | null = null;
+const visibleChatScroller = (el: HTMLElement | null): HTMLElement | null =>
+  el !== null && el.isConnected && el.closest("[hidden], .pane-frame.is-hidden") === null && el.clientHeight > 0 ? el : null;
+
+const chatScrollerFor = (el: Element | null): HTMLElement | null => {
+  const pane = el instanceof HTMLElement ? el.closest<HTMLElement>(".pane-frame, .pane-column") : null;
+  return pane ? visibleChatScroller(pane.querySelector<HTMLElement>(".chat-view")) : null;
+};
+
 const activeChatScroller = (): HTMLElement | null => {
+  const fromFocus = chatScrollerFor(document.activeElement);
+  if (fromFocus !== null) { lastFocusedChat = fromFocus; return fromFocus; }
+  const remembered = visibleChatScroller(lastFocusedChat);
+  if (remembered !== null) return remembered;
   for (const el of document.querySelectorAll<HTMLElement>(".chat-view")) {
-    if (el.closest("[hidden], .pane-frame.is-hidden") === null && el.clientHeight > 0) return el;
+    if (visibleChatScroller(el) !== null) return el;
   }
   return null;
+};
+
+let lastChatSlideReport: boolean | null = null;
+const reportChatSlideEligible = (eligible: boolean): void => {
+  const bridge = (window as NativeImeWindow).OvisIme;
+  if (!bridge || eligible === lastChatSlideReport) return;
+  lastChatSlideReport = eligible;
+  bridge.postMessage(eligible ? "chatSlide:1" : "chatSlide:0");
 };
 
 const parseCssColorArgb = (value: string): number => {
@@ -290,7 +315,8 @@ const applyNativeImeLayout = (imeDp: number, exactDp: number, padDeltaDp: number
   applyNativeImeLayout(0, exactDp, padDeltaDp, false, gen);
 setNativeKeyboardDismiss(() => {
   const win = window as NativeImeWindow;
-  if (!win.OvisIme || !win.__ovisNativeImeOverlay || !root.hasAttribute("data-keyboard")) return false;
+  if (!win.OvisIme || !win.__ovisNativeImeOverlay || !root.hasAttribute("data-keyboard") || !isChatComposerFocused()) return false;
+  win.__ovisPendingHideEl = document.activeElement;
   reportNativeImeMetrics();
   win.OvisIme.postMessage("prepareHide");
   return true;
@@ -483,7 +509,27 @@ window.addEventListener("orientationchange", syncKeyboard);
 window.addEventListener("ovis-native-ime", syncKeyboard);
 touch.addEventListener("change", syncKeyboard);
 keyboard?.addEventListener("geometrychange", syncKeyboard);
-document.addEventListener("focusin", syncKeyboard);
+document.addEventListener("touchstart", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (target === null) return;
+  if (target.closest(".composer") !== null && target.closest(".modal-scrim") === null && target.closest("button, a, [role='button']") === null) {
+    reportChatSlideEligible(true);
+  } else if (target.closest("input, textarea, [contenteditable='true']") !== null) {
+    reportChatSlideEligible(false);
+  }
+}, { capture: true, passive: true });
+document.addEventListener("focusin", (event) => {
+  const target = event.target instanceof Element ? event.target : document.activeElement;
+  const win = window as NativeImeWindow;
+  if (win.__ovisPendingHideEl && target !== win.__ovisPendingHideEl) {
+    win.__ovisPendingHideEl = null;
+    win.OvisIme?.postMessage("cancelHide");
+  }
+  const chat = chatScrollerFor(target);
+  if (chat !== null) lastFocusedChat = chat;
+  reportChatSlideEligible(isChatComposerFocused(target));
+  syncKeyboard();
+});
 document.addEventListener("visibilitychange", () => {
   if (shouldSyncViewportOnResume("visibilitychange", document.visibilityState)) syncKeyboard();
 });
