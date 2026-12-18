@@ -18,3 +18,10 @@
   beside the agent's pane with its frames and control row, and passes your takeover on to that PC.
   Closing it there lets its tab go of it on that PC, which closes the page once no tab holds it.
   Its frames cross only while a window shows the panel.
+- An agent that drives a page can also connect Playwright to it (`chromium.connectOverCDP`), or
+  another tool that speaks the Chrome DevTools Protocol: `browser.control` answers a `cdp`
+  address on this PC's loopback, which takes the control's key in a header and which no other
+  device reaches, the relay included. The tool sees that one page alone, beside the panel's own
+  view of it: it reads no cookie, sends no file and opens no other page, and while you hold the
+  page its clicks, keys, navigations and scripts are refused. The connection closes with the
+  control.
