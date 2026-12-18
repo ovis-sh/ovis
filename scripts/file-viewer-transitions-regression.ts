@@ -327,9 +327,11 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
       const answered = async <T>(what: string, answer: Promise<T>): Promise<T> => {
         let timer: Timer | undefined;
         const unanswered = new Promise<never>((_, fail) => {
-          timer = setTimeout(() => void recording.evaluate((element: HTMLAudioElement) => ({ networkState: element.networkState, readyState: element.readyState,
+          // the page's state is read with a bound of its own: a page that answers nothing still lets the failure through
+          timer = setTimeout(() => void Promise.race([recording.evaluate((element: HTMLAudioElement) => ({ networkState: element.networkState, readyState: element.readyState,
             error: element.error?.code ?? null, paused: element.paused, currentTime: element.currentTime, src: element.currentSrc }))
-            .then((state) => JSON.stringify(state), (reason: unknown) => `unreadable (${String(reason)})`)
+            .then((state) => JSON.stringify(state), (reason: unknown) => `unreadable (${String(reason)})`),
+          Bun.sleep(5_000).then(() => "unread: the page did not answer within 5 s")])
             .then((state) => fail(new Error(`${what}: no answer in 20 s; the recording: ${state}; page media descriptors open: ${live.size}`))), 20_000);
         });
         try { return await Promise.race([answer, unanswered]); } finally { clearTimeout(timer); }
