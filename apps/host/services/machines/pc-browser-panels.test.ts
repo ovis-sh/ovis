@@ -2,10 +2,14 @@ import { describe, expect, it } from "bun:test";
 import { KEY_HEADER } from "../../../../packages/protocol/browser-control.ts";
 import { pcPanels, type BrowserPanel } from "../../../../packages/protocol/browser-panel.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
+import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
+import type { CompletionTracker } from "../../panes/completion.ts";
+import { bounded } from "../../relay/test-helpers.ts";
 import { handleMachineRequest } from "../../routes/machine-api.ts";
 import { withTestServer } from "../../server-test-helpers.ts";
+import type { PushService } from "../notify/push-payload.ts";
 import { MACHINE_PROXY_PATH } from "./machine-routing.ts";
-import type { MachineManager } from "./machines.ts";
+import { MachineManager } from "./machines.ts";
 import { pcPanelRefusal, pcPanelRequest } from "./pc-browser-panels.ts";
 import { expectPcPanelsThroughHub, hubEvent, withFakeRoster } from "./pc-browser-panels.test-helpers.ts";
 
@@ -111,6 +115,28 @@ describe("a paired PC's own panels, as this server passes them on", () => {
     ]);
     expect(asked).toEqual([]);
   });
+});
+
+describe("a paired PC's status socket", () => {
+  it("has the hub's windows read that PC's panels again once the socket is replaced: a change told meanwhile is not lost", () =>
+    withTempDir("pc-panels-observer-", async (dir) => {
+      using pc = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request, bun) => bun.upgrade(request) ? undefined : new Response(null, { status: 400 }), websocket: { message() {} } });
+      const manager = new MachineManager(dir, {} as PushService, {} as CompletionTracker, async () => { throw new Error("local fixture offline"); });
+      try {
+        type Runtime = { machine: Machine; endpoint?: { url: string; token: string }; generation: number };
+        const internals = manager as unknown as { machines: Map<string, Runtime>; runtime(machine: Machine): Runtime; openObserver(runtime: Runtime, generation: number, replaced?: boolean): void };
+        const runtime = internals.runtime({ id: "desk", kind: "relay", name: "Desk", enabled: true, state: "connected", error: null, snapshot: null, relay: { server_id: "0".repeat(32), relay: "wss://relay.invalid" } });
+        runtime.endpoint = { url: `http://127.0.0.1:${pc.port}`, token: "pc-credential" };
+        internals.machines.set("desk", runtime);
+        const told = Promise.withResolvers<void>();
+        const stop = manager.subscribe((event) => {
+          if (event.type === "machine-message" && event.machine_id === "desk" && event.message.type === "browser-panels") told.resolve();
+        }, { internal: true });
+        internals.openObserver(runtime, runtime.generation, true);
+        await bounded(told.promise, 5_000);
+        stop();
+      } finally { await manager.stop(); }
+    }));
 });
 
 describe("a paired PC's own panels, between two real servers", () => {

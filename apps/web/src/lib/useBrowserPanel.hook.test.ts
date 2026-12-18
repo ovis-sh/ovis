@@ -215,6 +215,43 @@ it("shows a placed page a paired PC's own Ovis keeps as that PC's alone: the ser
   expect(backend.calls.filter((call) => !call.startsWith("desk "))).toEqual([]);
 });
 
+/** a page an agent on the paired PC `desk` opened on that PC's own localhost, as that PC's own Ovis names it */
+const deskLocal: BrowserPanel = { ...deskSite, url: "http://localhost:5500/", runs_in: "viewer", profile: "viewer" };
+
+it("keeps a paired PC's panel that PC's own when the same link is opened in its pane again: the server is asked nothing", async () => {
+  const layout = layoutInMemory();
+  const backend = server([], { desk: [deskLocal] });
+  backend.store.trackPcs(["desk"]);
+  layout.add("desk", beside("t1:p1"), { kind: "web", url: deskLocal.url, panelId: "bp_desk" });
+  layout.open("desk", beside("t1:p1"), { kind: "web", url: deskLocal.url }, false);
+  const mounted = await mount(backend, { layout, placed: true, page: pcPage("desk", deskLocal.url), machines: paired(), machineId: "desk" });
+  expect(mounted.panel).toMatchObject({ servedBy: "desk", keeper: "desk", remote: null, held: { panelId: "bp_desk", tabId: "t1" } });
+  expect(backend.calls.filter((call) => !call.startsWith("desk "))).toEqual([]);
+  expect(layout.asked("desk", "t1:p1", deskLocal.url)).toBe(false);
+});
+
+it("asks the server nothing of a placed page of a paired PC before this window has taken up that PC's own list", async () => {
+  const backend = server([], { desk: [deskLocal] });
+  const mounted = await mount(backend, { placed: true, panelId: "bp_desk", page: pcPage("desk", deskLocal.url), machines: paired(), machineId: "desk" });
+  expect(mounted.panel?.keeper).toBe("desk");
+  expect(backend.calls.filter((call) => !call.startsWith("desk "))).toEqual([]);
+});
+
+it("takes a page of a removed SSH PC out of the layout once the server's list shows its panel gone", async () => {
+  const layout = layoutInMemory();
+  const backend = server([{ ...own("bp_ssh", "t1"), machine_id: "desk" }]);
+  layout.add("desk", beside("t1:p1"), { kind: "web", url: "http://localhost:5173/", panelId: "bp_ssh" });
+  const mounted = await mount(backend, { layout, place: () => true });
+  expect(pages(layout, "t1:p1", "desk")).toHaveLength(1);
+  backend.kept.splice(0);
+  await mounted.set({ machines: [{ id: "local", state: "connected", snapshot: panes("t1:p1", "t2:p2") }] });
+  for (let read = 0; read < 2; read++) {
+    await act(async () => { backend.change(); });
+    await mounted.settle();
+  }
+  expect(pages(layout, "t1:p1", "desk")).toEqual([]);
+});
+
 it("draws a page of this PC first and tells the server once it has loaded; another PC's page is asked for at once", async () => {
   const backend = server();
   const mounted = await mount(backend, { page: "http://127.0.0.1:5173/app", drawn: false });

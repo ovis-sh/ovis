@@ -68,6 +68,8 @@ class Kept<R extends Pick<Requests, "list" | "close">> {
    */
   readonly ended = new Set<string>();
   reading: Promise<void> | null = null;
+  /** this window reads the list, whether or not a read was answered yet: a change told is read again */
+  requested = false;
   /** the closes still on their way: a list the server reads before one of them takes effect still holds what was let go */
   readonly leaving = new Set<Promise<void>>();
 
@@ -95,6 +97,15 @@ export class BrowserPanelStore {
   private readonly own: Kept<Requests>;
   /** the paired PCs whose own Ovis keeps their panels, by machine ID (`trackPcs`) */
   private readonly pcs = new Map<string, Kept<PcRequests>>();
+  /**
+   * The paired PCs the roster named no longer: a late word about one of their panels (another window's close, a page
+   * the layout let go of) names no panel of the server's, whatever its ID, and is let be until the roster names that
+   * PC again.
+   */
+  private readonly gone = new Set<string>();
+  private readonly nowhere = new Kept<Pick<Requests, "list" | "close">>({
+    list: () => Promise.reject(new Error("no PC keeps these panels")), close: () => Promise.reject(new Error("no PC keeps these panels")),
+  }, null);
   private showing: ShownPanel | null = null;
   private version = 0;
   private readonly keeping = new Map<string, Promise<ShownPanel | null>>();
@@ -112,9 +123,13 @@ export class BrowserPanelStore {
     for (const listener of [...this.listeners]) listener();
   }
 
-  /** The list that holds `machineId`'s panels: that PC's own where it keeps them itself, else the server's. */
+  /**
+   * The list that holds `machineId`'s panels: that PC's own where it keeps them itself, none for a paired PC the roster
+   * named no longer (`gone`), else the server's.
+   */
   private keeper(machineId: string | undefined): Kept<Pick<Requests, "list" | "close">> {
-    return (machineId === undefined ? undefined : this.pcs.get(machineId)) ?? this.own;
+    if (machineId === undefined) return this.own;
+    return this.pcs.get(machineId) ?? (this.gone.has(machineId) ? this.nowhere : this.own);
   }
 
   /**
@@ -148,18 +163,22 @@ export class BrowserPanelStore {
   }
 
   /**
-   * The paired PCs, by machine ID, whose own Ovis keeps their panels, as the roster names them now. One named for the
-   * first time is read on `refreshPc`; one no longer named takes what was read of it along.
+   * The paired PCs, by machine ID, whose own Ovis keeps their panels, as the roster names them now, and every PC it
+   * names (`listed`). One named for the first time is read on `refreshPc`; one no longer named takes what was read of
+   * it along, and is no PC whose panels the server keeps either until the roster names it again.
    */
-  trackPcs(ids: Iterable<string>): void {
+  trackPcs(ids: Iterable<string>, listed: Iterable<string> = []): void {
     const named = new Set(ids);
+    for (const id of listed) this.gone.delete(id);
     let moved = false;
     for (const id of [...this.pcs.keys()]) {
       if (named.has(id)) continue;
       this.pcs.delete(id);
+      this.gone.add(id);
       moved = true;
     }
     for (const id of named) {
+      this.gone.delete(id);
       if (this.pcs.has(id)) continue;
       this.pcs.set(id, new Kept(this.pcRequests(id), id));
       moved = true;
@@ -183,6 +202,7 @@ export class BrowserPanelStore {
   }
 
   private read(kept: Kept<Pick<Requests, "list" | "close">>): Promise<void> {
+    kept.requested = true;
     kept.reading ??= (async () => {
       try {
         for (;;) {
@@ -190,7 +210,9 @@ export class BrowserPanelStore {
           const edits = kept.edits;
           let panels: unknown;
           try { panels = await kept.requests.list(); } catch (error) {
-            if (routeMissing(error) && this.current(kept)) { kept.offer = false; kept.panels = []; this.changed(); }
+            if (routeMissing(error) && this.current(kept)) { kept.offer = false; kept.panels = []; this.changed(); return; }
+            // a change told while this read was on its way is read again: the read that went unanswered said nothing of it
+            if (edits !== kept.edits && this.current(kept)) continue;
             return;
           }
           if (edits !== kept.edits || kept.leaving.size > 0) continue;
@@ -234,8 +256,17 @@ export class BrowserPanelStore {
     if (kept !== undefined) this.changedIn(kept);
   }
 
+  /**
+   * The server's stream of what its PCs say opened anew: a paired PC's word sent while it was down was lost, so every
+   * paired PC's list this window reads is read again.
+   */
+  changedOnPcs(): void {
+    for (const kept of this.pcs.values()) this.changedIn(kept);
+  }
+
+  /** Read again where this window reads the list, a read that went unanswered included; never where it keeps none. */
   private changedIn(kept: Kept<Pick<Requests, "list" | "close">>): void {
-    if (kept.offer === true || kept.reading !== null) {
+    if (kept.offer === true || (kept.requested && kept.offer !== false)) {
       kept.edits += 1;
       void this.read(kept);
     }
@@ -247,6 +278,7 @@ export class BrowserPanelStore {
    */
   readAgain(machineId?: string): Promise<void> {
     const kept = this.keeper(machineId);
+    if (kept === this.nowhere) return Promise.resolve();
     kept.edits += 1;
     return this.read(kept);
   }
@@ -258,6 +290,7 @@ export class BrowserPanelStore {
    */
   endedElsewhere(panelId: string, tabId: string, machineId?: string): void {
     const kept = this.keeper(machineId);
+    if (kept === this.nowhere) return;
     kept.ended.add(holdKey(panelId, tabId));
     kept.edits += 1;
     if (!kept.keeps(panelId, tabId)) return;
@@ -331,6 +364,7 @@ export class BrowserPanelStore {
    */
   letGo(panelId: string, tabId: string, machineId?: string): void {
     const kept = this.keeper(machineId);
+    if (kept === this.nowhere) return;
     kept.edits += 1;
     kept.panels = lessTab(kept.panels, panelId, tabId);
     this.changed();

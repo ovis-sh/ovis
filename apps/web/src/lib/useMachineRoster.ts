@@ -529,7 +529,8 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
     const stop = keepRosterFeed(machineSessions.get("local").socket, getTransport(), {
       ledger: ledger.current,
       polling: (on) => { pollingOnly = on; },
-      opened: () => { flushPaneStatuses(); onRosterStream("opened", pollingOnly); preferencesResubscribedRef.current(); },
+      // a paired PC's word about its own browser panels sent while the stream was down was lost: each of their lists is read again
+      opened: () => { flushPaneStatuses(); onRosterStream("opened", pollingOnly); preferencesResubscribedRef.current(); browserPanels.changedOnPcs(); },
       // lost (the browser reconnects by itself): a shared-settings save waits for that instead of retrying
       lost: () => { setRemotePairings([]); flushPaneStatuses(); onRosterStream("lost"); preferencesDisconnectedRef.current(); },
       // the browser gave up on it (a proxy's 502 during a restart): a save nobody refused stops waiting for

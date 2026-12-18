@@ -425,6 +425,8 @@ describe("a page another window of this browser closed", () => {
 function withPcs(own: BrowserPanel[], pcs: Record<string, BrowserPanel[]>) {
   const calls: string[] = [];
   const offline = new Set<string>();
+  /** the next list read of each of these PCs is not answered: it fails as a request that got no answer, once `held` lets it */
+  const unanswered = new Map<string, Promise<void>>();
   const close = (from: BrowserPanel[], name: string) => async (id: string, tabId?: string) => {
     calls.push(`${name} close ${id} ${tabId}`);
     const kept = from.find((candidate) => candidate.id === id);
@@ -442,12 +444,18 @@ function withPcs(own: BrowserPanel[], pcs: Record<string, BrowserPanel[]>) {
     list: async () => {
       calls.push(`${machineId} list`);
       if (offline.has(machineId)) throw noRoute();
+      const held = unanswered.get(machineId);
+      if (held !== undefined) {
+        unanswered.delete(machineId);
+        await held;
+        throw new TypeError("Failed to fetch");
+      }
       return structuredClone(pcs[machineId] ?? []);
     },
     close: close(pcs[machineId] ?? [], machineId),
     ...control,
   }));
-  return { store, calls, offline };
+  return { store, calls, offline, unanswered };
 }
 
 describe("a paired PC's own panels", () => {
@@ -508,6 +516,58 @@ describe("a paired PC's own panels", () => {
     store.trackPcs(["door"]);
     expect(store.keptByPc("desk")).toBe(false);
     expect(store.all()).toEqual([]);
+  });
+});
+
+describe("a paired PC's own panels, when a read goes unanswered or the PC goes", () => {
+  it("are read again when that PC says they changed, though their first read went unanswered", async () => {
+    const { store, calls, unanswered } = withPcs([], { desk: [panel("p1", ["t1"])] });
+    store.trackPcs(["desk"]);
+    unanswered.set("desk", Promise.resolve());
+    await store.refreshPc("desk");
+    expect(store.offered("desk")).toBeNull();
+    store.changedOnPc("desk");
+    // asked at once, by the change alone
+    expect(calls).toEqual(["desk list", "desk list"]);
+    await store.refreshPc("desk");
+    expect(front(store, "desk", "t1")?.id).toBe("p1");
+  });
+
+  it("are read again for a change told while a read was on its way and went unanswered", async () => {
+    const { store, calls, unanswered } = withPcs([], { desk: [panel("p1", ["t1"])] });
+    store.trackPcs(["desk"]);
+    const answer = Promise.withResolvers<void>();
+    unanswered.set("desk", answer.promise);
+    const read = store.refreshPc("desk");
+    store.changedOnPc("desk");
+    answer.resolve();
+    await read;
+    expect(calls).toEqual(["desk list", "desk list"]);
+    expect(front(store, "desk", "t1")?.id).toBe("p1");
+  });
+
+  it("are all read again, each PC's that was read, when the server's stream opens anew", async () => {
+    const pcPanels = [panel("p1", ["t1"])];
+    const { store, calls } = withPcs([], { desk: pcPanels, door: [] });
+    store.trackPcs(["desk", "door"]);
+    await store.refreshPc("desk");
+    pcPanels.splice(0);
+    store.changedOnPcs();
+    await store.refreshPc("desk");
+    expect(calls).toEqual(["desk list", "desk list"]);
+    expect(store.forTab("desk", "t1")).toEqual([]);
+  });
+
+  it("change nothing of the server's own once their PC is gone, the same panel ID or not", async () => {
+    const { store, calls } = withPcs([panel("p1", ["t1"])], { desk: [panel("p1", ["t1"])] });
+    store.trackPcs(["desk"]);
+    await store.refresh();
+    await store.refreshPc("desk");
+    store.trackPcs([]);
+    store.endedElsewhere("p1", "t1", "desk");
+    store.letGo("p1", "t1", "desk");
+    expect(store.keeps({ panelId: "p1", tabId: "t1" })).toBe(true);
+    expect(calls).toEqual(["server list", "desk list"]);
   });
 });
 

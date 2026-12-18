@@ -39,11 +39,13 @@ export function BrowserPanelSlot({ covered, panelStart, inView = true, ...option
   if (loaded !== null && (loaded !== page || hidden)) setLoaded(null);
   const panel = useBrowserPanel({ ...options, drawn: loaded === page });
   // a page of this PC the server keeps may be driven by an agent of its tab: while it is, its page takes the frame's
-  // place. So may a paired PC's own panel, whose control is asked of that PC (lib/browserPanels.ts) while it is in view
+  // place. So may a paired PC's own panel, whose control is asked of that PC (lib/browserPanels.ts) while it is in view,
+  // that PC is connected and this window shows, once this window reads that PC's own panels
   const keeper = panel?.keeper ?? null;
-  const read = page !== null && panel !== null && panel.remote === null && !hidden && (keeper === null || inView);
-  const driven = useBrowserControl(read ? panel.held?.panelId ?? null : null,
-    keeper === null ? undefined : browserPanels.pcRequestsOf(keeper) ?? undefined);
+  const pcAsks = keeper === null ? null : browserPanels.pcRequestsOf(keeper);
+  const reachable = keeper === null || (inView && pcAsks !== null && machines.find((machine) => machine.id === keeper)?.state === "connected");
+  const read = page !== null && panel !== null && panel.remote === null && !hidden && reachable;
+  const driven = useBrowserControl(read ? panel.held?.panelId ?? null : null, pcAsks ?? undefined, keeper !== null);
   if (page === null || panel === null || hidden) return null;
   const { servedBy, held, remote, reload } = panel;
   // a paired PC's page is drawn by the agent's browser there alone, a site as a localhost page of that PC
