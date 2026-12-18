@@ -270,6 +270,8 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     const contents = page.getByRole("dialog", { name: "toc.html", exact: true });
     for (const close of ["Close file", "scrim"]) {
       await contentsLink.tap();
+      // a press on the sheet while it still rises can come up beside the button it went down on, which clicks nothing
+      await sheetsSettled(page);
       await contents.getByRole("button", { name: "Run scripts", exact: true }).click();
       await frame.getByText("contents ran", { exact: true }).waitFor();
       // the sheet is still rising when the page shows: a click aimed into the frame meanwhile lands beside the anchor
@@ -409,13 +411,18 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     imagePage.on("pageerror", (error) => imageErrors.push(error.message));
     await imagePage.addInitScript(() => {
       new MutationObserver(() => {
-        for (const image of document.querySelectorAll<HTMLImageElement>('img.markdown-image[alt="Chat broken inline"]')) image.loading = "eager";
+        for (const image of document.querySelectorAll<HTMLImageElement>("img.markdown-image")) image.loading = "eager";
       }).observe(document, { childList: true, subtree: true });
     });
     const brokenImage = imagePage.getByRole("button", { name: "Chat broken inline", exact: true }).and(imagePage.locator(".markdown-file"));
     const brokenFallback = brokenImage.waitFor({ state: "attached", timeout: 10_000 });
     await imagePage.goto(`${origin}/?pane=${encodeURIComponent(pane)}&view=chat`);
     await brokenFallback;
+    // Every picture of the chat drawn before a press on it or beside it: a picture whose size is not yet known holds a
+    // slot of its own shape, and drawn under a press it moves what lies under the pointer between the press's down and
+    // its up, so the click lands on neither
+    await imagePage.waitForFunction(() => document.querySelector(".chat-transcript .image-slot.is-loading") === null
+      && [...document.querySelectorAll<HTMLImageElement>(".chat-transcript img.markdown-image")].every((image) => image.complete));
     await brokenImage.click({ trial: true });
     assert.equal(await imagePage.locator(".markdown-image-open button, .markdown-image-open a").count(), 0);
     assert.equal(await imagePage.getByRole("button", { name: "Chat broken inline", exact: true }).count(), 1);
@@ -423,6 +430,7 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     const brokenFile = imagePage.getByRole("dialog", { name: "broken.png", exact: true });
     await brokenFile.waitFor();
     assert.equal(await imagePage.getByRole("dialog", { name: "Image viewer", exact: true }).count(), 0);
+    await sheetsSettled(imagePage);
     await brokenFile.getByRole("button", { name: "Close file", exact: true }).click();
     await brokenFile.waitFor({ state: "detached" });
     console.log("PASS a failed inline Markdown image has one file action and never opens the image viewer");
@@ -445,6 +453,7 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     assert.equal(await markdownThumb.evaluate((node) => node === document.activeElement), true);
     await imagePage.keyboard.press("Space");
     await markdownGallery.waitFor();
+    await sheetsSettled(imagePage);
     await markdownGallery.getByRole("button", { name: "Close", exact: true }).click();
     await markdownGallery.waitFor({ state: "detached" });
     assert.equal(await markdownThumb.evaluate((node) => node === document.activeElement), true);
