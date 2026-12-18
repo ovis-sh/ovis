@@ -320,7 +320,19 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
       const mediaLink = page.getByRole("button", { name: "page media", exact: true });
       const mediaPage = page.getByRole("dialog", { name: "page-media.html", exact: true });
       const recording = mediaPage.frameLocator(".file-viewer-page").locator("#take");
-      const loads = (query: string | null = null) => recording.evaluate((element: HTMLAudioElement, query) => new Promise<string>((done) => {
+      // Each wait on the recording's events is bounded and says where the recording stood: two CI runs waited out the
+      // lane's bound (which is not run again) for a play and a refused address that never answered.
+      const answered = async <T>(what: string, answer: Promise<T>): Promise<T> => {
+        let timer: Timer | undefined;
+        const unanswered = new Promise<never>((_, fail) => {
+          timer = setTimeout(() => void recording.evaluate((element: HTMLAudioElement) => ({ networkState: element.networkState, readyState: element.readyState,
+            error: element.error?.code ?? null, paused: element.paused, currentTime: element.currentTime, src: element.currentSrc }))
+            .then((state) => JSON.stringify(state), (reason: unknown) => `unreadable (${String(reason)})`)
+            .then((state) => fail(new Error(`${what}: no answer in 20 s; the recording: ${state}; page media descriptors open: ${live.size}`))), 20_000);
+        });
+        try { return await Promise.race([answer, unanswered]); } finally { clearTimeout(timer); }
+      };
+      const loads = (query: string | null = null) => answered(`the recording's ${query ?? "first"} load`, recording.evaluate((element: HTMLAudioElement, query) => new Promise<string>((done) => {
         if (query === null && element.readyState >= 1) return done("loaded");
         if (query === null && element.error !== null) return done("error");
         const settle = (outcome: string) => () => {
@@ -337,7 +349,7 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
           address.search = `?${query}`;
           element.src = address.href;
         }
-      }), query);
+      }), query));
       const openPage = async () => {
         await mediaLink.tap();
         await mediaPage.getByRole("button", { name: "Run scripts", exact: true }).click();
@@ -351,7 +363,7 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
         await mediaPage.waitFor({ state: "hidden" });
       };
       const first = await openPage();
-      const played = await recording.evaluate((element: HTMLAudioElement) => new Promise<number>((done, fail) => {
+      const played = await answered("the recording's play", recording.evaluate((element: HTMLAudioElement) => new Promise<number>((done, fail) => {
         const start = element.currentTime;
         const moved = () => {
           if (element.currentTime <= start) return;
@@ -361,13 +373,13 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
         };
         element.addEventListener("timeupdate", moved);
         element.play().catch(fail);
-      }));
+      })));
       assert.ok(played > 0, "the recording plays");
-      const seeked = await recording.evaluate((element: HTMLAudioElement) => new Promise<number>((done, fail) => {
+      const seeked = await answered("the recording's seek", recording.evaluate((element: HTMLAudioElement) => new Promise<number>((done, fail) => {
         element.addEventListener("seeked", () => done(element.currentTime), { once: true });
         element.addEventListener("error", () => fail(new Error(`media error ${element.error?.code}`)), { once: true });
         element.currentTime = 900;
-      }));
+      })));
       assert.equal(Math.round(seeked), 900, "the recording seeks");
       assert.equal(await loads("again"), "loaded", "its address answers again");
       // lapsed: past its lifetime the address is dropped, and the page's next ask is refused
