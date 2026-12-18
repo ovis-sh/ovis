@@ -522,6 +522,26 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
     || (!expected.withheld && claudeFoldedPasteMatches(screen, expected.pasted));
 }
 
+/** How long a write's confirm keeps reading Claude's box before it withholds the write. */
+export const CLAUDE_CONFIRM_SETTLE_MS = 1_500;
+const CLAUDE_CONFIRM_RETRY_MS = 120;
+
+/**
+ * claudeInputReady, read again while it answers false for up to CLAUDE_CONFIRM_SETTLE_MS: a working Claude redraws
+ * between the reads, and one unlucky read withheld the Enter after a paste, stranding the text in the box. Each answer
+ * is a whole claudeInputReady, so a box that is not this send's text (a user's draft) still answers false on every
+ * read and the write is still withheld; a throw is not retried.
+ */
+export async function claudeInputReadySettled(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false,
+  ready: typeof claudeInputReady = claudeInputReady): Promise<boolean> {
+  const until = Date.now() + CLAUDE_CONFIRM_SETTLE_MS;
+  for (;;) {
+    if (await ready(paneId, cols, expected, requireBox)) return true;
+    if (Date.now() + CLAUDE_CONFIRM_RETRY_MS > until) return false;
+    await Bun.sleep(CLAUDE_CONFIRM_RETRY_MS);
+  }
+}
+
 /** The chat's own last message, which Claude put back folded into one paste placeholder, by Claude's own records (#3563). */
 async function restoredPaste(paneId: string, live: string, sent: string | null): Promise<boolean> {
   const box = claudeInputBoxContent(live);
@@ -1087,7 +1107,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
             requireTarget(live);
             if (live.terminal_id !== selected.terminal_id || live.agent !== "claude") return false;
             const liveFault = await claudeInputFault(live);
-            if (liveFault || !await claudeInputReady(paneId, attachments.get(paneId)?.cols, expected, live.agent_status === "unknown")) {
+            if (liveFault || !await claudeInputReadySettled(paneId, attachments.get(paneId)?.cols, expected, live.agent_status === "unknown")) {
               refused = liveFault ?? new HerdrError("agent_blocked", "Check Claude's input in the terminal.");
               return false;
             }
