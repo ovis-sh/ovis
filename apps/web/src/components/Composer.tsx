@@ -245,6 +245,7 @@ export function Composer({
   const [announcement, setAnnouncement] = useState<{ id: number; text: string } | null>(null);
   const announce = useCallback((text: string) => setAnnouncement((previous) => ({ id: (previous?.id ?? 0) + 1, text })), []);
   const [note, setNote] = useState<ComposerNote | null>(null);
+  const withheldDraft = useRef<{ key: string; replacements: number } | null>(null);
 
   /** the box's selection, or the caret where the box does not hold this text yet */
   const readSelection = useCallback((): { start: number; end: number; direction?: "forward" | "backward" | "none" } => {
@@ -664,6 +665,13 @@ export function Composer({
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
       if (!mounted.current) return;
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
+      if (typeof result === "object" && "withheld" in result) {
+        if (sentComments.length || sentAttachments.length || message !== sent) {
+          setNote(submitNote("submit_partial", result.note));
+          return;
+        }
+        withheldDraft.current = { key: draftKey, replacements };
+      }
       if (typeof result !== "boolean") setNote(result);
       if (acknowledged === null) return;
       const { text: left, edited } = acknowledged;
@@ -722,7 +730,7 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();
@@ -747,6 +755,7 @@ export function Composer({
     const askedOf = openCard.current;
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (!mounted.current) return;
+      if (!sent) withheldDraft.current = null;
       if (result === true) sent?.();
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
@@ -776,11 +785,12 @@ export function Composer({
   // Send it and Take it back act on the message Claude Code's box holds, which the PC checks, never on what this box holds
   // now: it may have been edited, or a quick reply never put the message here
   const sendWithheld = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "send"), undefined, () => {
-    if (textRef.current !== message) return;
+    const source = withheldDraft.current;
+    if (source?.key !== draftKey || source.replacements !== composerDrafts.replacements(draftKey) || textRef.current !== message) return;
     replaceText("");
     setCaret(0);
     caretRef.current = 0;
-  }), [onSend, sendBeside, replaceText]);
+  }), [draftKey, onSend, sendBeside, replaceText]);
   const takeBack = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "take_back"), undefined, () => {
     if (textRef.current === message) return;
     if (textRef.current.trim() !== "") { setNote(t("Taken back from Claude Code's input box: “{message}”", { message })); return; }
