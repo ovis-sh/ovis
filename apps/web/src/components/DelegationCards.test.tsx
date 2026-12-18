@@ -36,12 +36,14 @@ afterEach(async () => {
   page = undefined;
 });
 
-function shown(registry: MachineSessionRegistry, opened: string[], paneId: string): ReactNode {
-  return createElement(SettingsProvider, { children: createElement(MachineContext.Provider, { value: "local" },
-    createElement(MachineSessionsProvider, { machineIds: ["local"], sessions: registry, children:
+function shown(registry: MachineSessionRegistry, opened: string[], paneId: string, { machine = "local", interactive = true } = {}): ReactNode {
+  return createElement(SettingsProvider, { children: createElement(MachineContext.Provider, { value: machine },
+    createElement(MachineSessionsProvider, { machineIds: [machine], sessions: registry, children:
       createElement(PaneOpenContext.Provider, { value: (machineId: string, pane: string) => { opened.push(`${machineId}/${pane}`); } },
-        createElement("div", { "data-pane": paneId }, createElement(DelegationCards, { paneId }))) })) });
+        createElement("div", { "data-pane": paneId }, createElement(DelegationCards, { paneId, interactive }))) })) });
 }
+
+const buttons = (root: Element) => [...root.querySelectorAll("button")].map((button) => button.textContent);
 
 it("shows nothing while the PC tells no task, and a card on both panes of one it tells", async () => {
   const { registry, tell, listening } = fakeSessions();
@@ -84,4 +86,17 @@ it("cancels the task it shows from Chat, and offers no Cancel once it ended or w
   } finally {
     fetchSpy.mockRestore();
   }
+});
+
+it("offers no Cancel in a pane the page only watches, nor for a PC reached through this one, where a cancel is refused", async () => {
+  const { registry, tell } = fakeSessions();
+  page = openPage();
+  await page.render(createElement("div", null,
+    createElement("section", { "data-case": "watching" }, shown(registry, [], "w1:p2", { interactive: false })),
+    createElement("section", { "data-case": "other-pc" }, shown(registry, [], "w1:p2", { machine: "worker" })),
+    createElement("section", { "data-case": "own" }, shown(registry, [], "w1:p2"))));
+  await tell([task()]);
+  expect(buttons(page.one('[data-case="watching"] .chat-delegation'))).not.toContain("Cancel");
+  expect(buttons(page.one('[data-case="other-pc"] .chat-delegation'))).not.toContain("Cancel");
+  expect(buttons(page.one('[data-case="own"] .chat-delegation'))).toContain("Cancel");
 });

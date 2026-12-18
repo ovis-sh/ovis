@@ -2,7 +2,7 @@ import { useCallback, useContext, useMemo, useState, useSyncExternalStore } from
 import { ArrowUpRight, Forward } from "lucide-react";
 
 import { DELEGATION_ENDED, type Delegation } from "../../../../packages/protocol/delegation.ts";
-import { machinePath } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, machinePath } from "../../../../packages/protocol/machines.ts";
 import { postJson } from "../lib/api.ts";
 import { agentDisplayLabel } from "../lib/compose.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
@@ -41,9 +41,10 @@ function stateLabel(task: Delegation, t: Translate): string {
 
 /**
  * A small card per delegated task, on both of its panes: which agent it went to or came from, how it goes, the other
- * pane, and Cancel while it is not over. What the target asks its person stays on the target's own cards.
+ * pane, and Cancel while it is not over, in a pane the page drives, on this PC's own tasks (a PC reached through this
+ * one refuses a cancel). What the target asks its person stays on the target's own cards.
  */
-export function DelegationCards({ paneId }: { paneId: string }) {
+export function DelegationCards({ paneId, interactive }: { paneId: string; interactive: boolean }) {
   const t = useT();
   const tasks = useDelegations(paneId);
   const machineId = useMachineId();
@@ -61,7 +62,7 @@ export function DelegationCards({ paneId }: { paneId: string }) {
       const outgoing = task.from === paneId;
       const other = outgoing ? task.to : task.from;
       const agent = agentDisplayLabel(outgoing ? task.to_agent : task.from_agent);
-      const ended = DELEGATION_ENDED.has(task.state);
+      const cancellable = interactive && machineId === LOCAL_MACHINE && !DELEGATION_ENDED.has(task.state);
       return <div key={task.id} className="chat-delegation flex items-center gap-[var(--space-2)] min-w-0 px-[var(--space-2)] py-[var(--space-1)] rounded-md border border-border text-sm"
         data-state={task.waiting ? "waiting" : task.state}>
         <Forward aria-hidden="true" className={`shrink-0 size-4 ${outgoing ? "" : "-scale-x-100"}`} />
@@ -72,7 +73,7 @@ export function DelegationCards({ paneId }: { paneId: string }) {
         {openPane && <button type="button" className={CHAT_OUTCOME_ACTION_CLS} title={t("Opens the other pane")} onClick={() => openPane(machineId, other)}>
           {t("Open pane")}<ArrowUpRight aria-hidden="true" className="size-3" />
         </button>}
-        {!ended && <button type="button" className={CHAT_OUTCOME_ACTION_CLS} onClick={() => cancel(task)}>{t("Cancel")}</button>}
+        {cancellable && <button type="button" className={CHAT_OUTCOME_ACTION_CLS} onClick={() => cancel(task)}>{t("Cancel")}</button>}
       </div>;
     })}
     {failed && <p className="m-0 text-sm text-danger" role="alert">{failed}</p>}

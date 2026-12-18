@@ -898,7 +898,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [readPending, conversationRefresh]);
   const footer = useMemo(() => <>
       <p className={waitWords === null ? "visually-hidden" : "chat-inline-state"} role="status">{waitWords}</p>
-      <DelegationCards paneId={paneId} />
+      <DelegationCards paneId={paneId} interactive={interactive && !watching} />
       {waitingShown && <SentWaitingList sends={sentWaiting} paneKey={waitKey} agent={agent}
         resting={workStatus === "idle" || workStatus === "done"} onOpenTerminal={openTerminal} />}
       {error !== null && !waiting && (errorStatus === 401
@@ -928,7 +928,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   </>, [paneId, waitWords, sentWaiting, state.source, state.unavailable, waitKey, agent, workStatus, openTerminal, error,
     waiting, errorStatus, retryRead, loaded, stale, showActivity, activity, workBlockLive, activityClass,
     activityReserved, answerOnlyLive, showBackgroundWait, empty, prompt, greeted, blank,
-    ended, agentSessionLastSeen, agentSession, state.openCodeSession, t]);
+    ended, agentSessionLastSeen, agentSession, state.openCodeSession, interactive, watching, t]);
   const transcript = useMemo(() => ChatTimeline === null ? null : <ChatTimeline
     rows={listRows}
     positions={rowPositions}
