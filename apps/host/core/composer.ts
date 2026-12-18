@@ -669,33 +669,6 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       if (!currentCodex()) return false;
       try { check(); writeStarted = true; return true; } catch (error) { refused = error; return false; }
     };
-    // Send it and Take it back act only on the Claude the message was pasted into, and only while its box holds exactly
-    // what was pasted: the user saw that text named, never what has replaced it since
-    const actOnWithheld = async ({ action, identity: pastedTo, pasted }: WithheldAction, now: PendingIdentity | null,
-      target: ReturnType<typeof claudeWriteTarget> | undefined, working: boolean): Promise<void> => {
-      if (!target || now?.agent !== "claude" || now.terminalId !== pastedTo.terminalId || now.session !== pastedTo.session) {
-        throw new HerdrError("pending_target_changed", "Claude's terminal or conversation changed since the message was pasted; nothing was pressed");
-      }
-      const holds = () => claudeInputReady(paneId, attachments.get(paneId)?.cols, { pasted, withheld: true });
-      const changed = () => new HerdrError("input_changed", WITHHELD_CHANGED_MESSAGE);
-      if (!await holds()) throw changed();
-      inTime();
-      if (action === "take_back") {
-        // Esc during a turn stops Claude's turn rather than clearing its box
-        if (working) throw new HerdrError("agent_not_ready", WITHHELD_WORKING_MESSAGE);
-        try {
-          await freeClaudeBox(activeWriter, paneId, false, authorize, arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS), false, pasted, target, true);
-        } catch (error) {
-          if (error instanceof InputDraftError) throw changed();
-          throw error;
-        }
-        return;
-      }
-      const enter = withFinalConfirm(activeWriter, () => target.confirm(holds).catch(() => false));
-      const sentAt = Date.now();
-      await inputController.sendKeys(enter.writer, paneId, ["Enter"], { confirm: enter.confirm, guard: () => target.current() && mayType() });
-      noteSubmitted(paneId, pasted, undefined, sentAt);
-    };
     // hc asks more than once before handing over the paste. Its Enter must still go after the deadline.
     const mayStart = () => mayType(inTime);
     const writerRefusal = () => activeWriter.kind === "ovis" ? activeWriter.targetGuard?.refusal?.() : undefined;
@@ -803,7 +776,29 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         const fault = target && pane && await claudeInputFault(pane);
         if (fault) throw fault;
         if (withheld) {
-          await actOnWithheld(withheld, identity, target, pane?.agent_status === "working");
+          const { action, identity: pastedTo, pasted } = withheld;
+          if (!target || identity?.agent !== "claude" || identity.terminalId !== pastedTo.terminalId || identity.session !== pastedTo.session) {
+            throw new HerdrError("pending_target_changed", "Claude's terminal or conversation changed since the message was pasted; nothing was pressed");
+          }
+          const holds = () => claudeInputReady(paneId, attachments.get(paneId)?.cols, { pasted, withheld: true });
+          const changed = () => new HerdrError("input_changed", WITHHELD_CHANGED_MESSAGE);
+          if (!await holds()) throw changed();
+          inTime();
+          if (action === "take_back") {
+            // Esc during a turn stops Claude's turn rather than clearing its box
+            if (pane?.agent_status === "working") throw new HerdrError("agent_not_ready", WITHHELD_WORKING_MESSAGE);
+            try {
+              await freeClaudeBox(activeWriter, paneId, false, authorize, arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS), false, pasted, target, true);
+            } catch (error) {
+              if (error instanceof InputDraftError) throw changed();
+              throw error;
+            }
+            return;
+          }
+          const enter = withFinalConfirm(activeWriter, () => target.confirm(holds).catch(() => false));
+          const sentAt = Date.now();
+          await inputController.sendKeys(enter.writer, paneId, ["Enter"], { confirm: enter.confirm, guard: () => target.current() && mayType() });
+          noteSubmitted(paneId, pasted, undefined, sentAt);
           return;
         }
         if (claude && !sendAnyway) {
