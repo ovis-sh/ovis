@@ -16,6 +16,7 @@ import * as windowsProcesses from "../platform/windows-processes.ts";
 import { FALLBACK_ENTER_WITHHELD_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import * as codexApprovals from "../approvals/codex.ts";
 import * as codexMod from "../agents/codex/codex.ts";
+import { watchCodexResume } from "../agents/codex/codex-resume-hint.ts";
 import * as codexSend from "../agents/codex/codex-send.ts";
 import * as agyStore from "../agents/agy/agy-store.ts";
 import * as agyPresence from "../agents/agy/agy-presence.ts";
@@ -630,7 +631,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(frames.find((f) => f.type === "pending-result" && f.id === 2)).toMatchObject({ ok: false, code: "agy_send_now_queued" });
   });
 
-  it("allows standalone Codex /resume and /compact but refuses a served command without a selection", async () => {
+  function standaloneCodex() {
     spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
     spyOn(codexApprovals, "servedSelection").mockReturnValue(null);
@@ -640,16 +641,17 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
     spyOn(herdr, "paneRead").mockResolvedValue({ text: "› Ask Codex to do anything\n" } as Awaited<ReturnType<typeof herdr.paneRead>>);
 
-    let paneSource: "herdr:codex" | "ovis:codex" = "herdr:codex";
+    const live = { source: "herdr:codex", thread: "known" as string | null, beforeWrite: () => {} };
     const pane = () => ({
       pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "codex", agent_status: "idle",
-      agent_session: { agent: "codex", kind: "id", source: paneSource, value: "known" },
+      agent_session: live.thread === null ? null : { agent: "codex", kind: "id", source: live.source, value: live.thread },
       focused: false, revision: 0,
     });
     spyOn(herdr, "paneGet").mockImplementation(async () => pane() as Awaited<ReturnType<typeof herdr.paneGet>>);
 
     const writes: string[] = [];
     spyOn(herdr, "agentPrompt").mockImplementation(async (_t, text, _sock, guard, _hand, confirm) => {
+      live.beforeWrite();
       if (confirm && !await confirm()) throw new herdr.HerdrError("cancelled", "withheld");
       if (guard && !guard()) throw new herdr.HerdrError("cancelled", "withheld");
       writes.push(`prompt:${text}`);
@@ -670,23 +672,68 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
     } as unknown as Parameters<typeof createPendingDelivery>[0]);
 
-    // Standalone herdr:codex slash commands must succeed through pendingFrames + transport guard.
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "/resume fixture-session", payload: "/resume fixture-session", delivery: "immediate",
+    const submit = (id: number, text: string) => delivery.pendingFrames.submit(owner as never, {
+      type: "submit", id, pane_id: "p", text, payload: text, delivery: "immediate",
     } as never);
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 2, pane_id: "p", text: "/compact", payload: "/compact", delivery: "immediate",
-    } as never);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: true });
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 2)).toMatchObject({ ok: true });
+    const result = (id: number) => frames.find((f) => f.type === "submit-result" && f.id === id);
+    return { live, submit, result, writes, serialize };
+  }
+
+  it("allows standalone Codex /resume and /compact but refuses a served command without a selection", async () => {
+    const { live, submit, result, writes } = standaloneCodex();
+    await submit(1, "/resume fixture-session");
+    await submit(2, "/compact");
+    expect(result(1)).toMatchObject({ ok: true });
+    expect(result(2)).toMatchObject({ ok: true });
     expect(writes).toEqual(["prompt:/resume fixture-session", "prompt:/compact"]);
 
-    paneSource = "ovis:codex";
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 3, pane_id: "p", text: "/compact", payload: "/compact", delivery: "immediate",
-    } as never);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 3)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    live.source = "ovis:codex";
+    await submit(3, "/compact");
+    expect(result(3)).toMatchObject({ ok: false, code: "pending_target_changed" });
     expect(writes).toEqual(["prompt:/resume fixture-session", "prompt:/compact"]);
+  });
+
+  it.each(["replacement", "loss"])("holds a send on standalone Codex session %s during attach", async change => {
+    const { live, submit, result, writes } = standaloneCodex();
+    live.beforeWrite = () => { live.thread = change === "replacement" ? "other" : null; };
+    await submit(1, "old conversation");
+    expect(writes).toEqual([]);
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    await submit(2, "new conversation");
+    expect(writes).toEqual(["prompt:new conversation"]);
+  });
+
+  it.each(["lane", "attach", "switch back"])("holds a standalone Codex send across a native recovery clear during %s", async when => {
+    const { live, submit, result, writes, serialize } = standaloneCodex();
+    live.thread = null;
+    const watch = watchCodexResume("p", "p");
+    const argv = ["/bin/codex", "resume", "01a278a1-c871-7bd3-a2a7-56de00127cc1"].map(word => Buffer.from(word).toString("base64")).join(",");
+    const publish = (fields: string) => watch.feed(`\x1b]7577;pid=41001:time=1700000000:${fields}:mac=${"0".repeat(64)}\x1b\\`);
+    try {
+      publish(`argv=${argv}`);
+      live.beforeWrite = () => watch.feed("ordinary output");
+      await submit(1, "before");
+      expect(writes).toEqual(["prompt:before"]);
+      if (when === "lane") {
+        const gate = Promise.withResolvers<void>();
+        const blocker = serialize("p", () => gate.promise);
+        const send = submit(2, "in flight");
+        publish("clear=1");
+        gate.resolve();
+        await Promise.all([blocker, send]);
+      } else {
+        live.beforeWrite = () => {
+          publish("clear=1");
+          if (when === "switch back") publish(`argv=${argv}`);
+        };
+        await submit(2, "in flight");
+      }
+      expect(writes).toEqual(["prompt:before"]);
+      expect(result(2)).toMatchObject({ ok: false, code: "pending_target_changed" });
+      live.beforeWrite = () => {};
+      await submit(3, "after");
+      expect(writes).toEqual(["prompt:before", "prompt:after"]);
+    } finally { watch.close(); }
   });
 
   it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("clears Agy ownership when processIdentity throws ENOENT after exit and returns correlated refusal on EACCES", async () => {
