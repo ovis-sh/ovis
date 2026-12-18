@@ -31,6 +31,11 @@ test("a plain block of box drawing is drawn on the grid, its text the agent's ow
   expect(page.container.querySelector(".markdown-code")!.className).toContain("leading-[1.32]");
 });
 
+test("a last empty line stays in the block, as in a highlighted one", async () => {
+  await render("```\n┌─┐\n└─┘\n\n```");
+  expect(page.container.querySelector("pre.markdown-diagram")!.textContent).toBe("┌─┐\n└─┘\n");
+});
+
 test("a bar chart's bars are drawn as bars and still read as the characters written", async () => {
   await render("```text\nbuild ████▌ 42s\nlint  █░░░ 6s\n```");
   const bars = [...page.container.querySelectorAll<HTMLElement>(".diagram-bar")];

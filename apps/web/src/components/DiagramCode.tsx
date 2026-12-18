@@ -2,6 +2,7 @@ import { Fragment, useMemo, type ReactNode } from "react";
 
 import { gridLine, isBarChart, type GridPiece } from "../lib/diagramGrid.ts";
 import { splitFilePaths } from "../lib/filePaths.ts";
+import { normalizeCode } from "../lib/highlight.ts";
 import { FilePathLink, linksFilePaths } from "./FilePathLink.tsx";
 
 // one cell is 1ch of the code font, its row the font's own height (JetBrains Mono: 1.32em), so box lines and blocks meet
@@ -33,7 +34,8 @@ function pieces(text: string, bars: boolean): ReactNode {
  * plain block, each drawn on the grid too.
  */
 export function DiagramCode({ code, open }: { code: string; open: ((path: string) => void) | null }) {
-  const lines = useMemo(() => code.replace(/\n$/, "").split("\n"), [code]);
+  // every line as written, a last empty one too, as a highlighted block keeps it
+  const lines = useMemo(() => normalizeCode(code).split("\n"), [code]);
   const bars = useMemo(() => isBarChart(lines), [lines]);
   const links = open !== null && linksFilePaths(code);
   return (

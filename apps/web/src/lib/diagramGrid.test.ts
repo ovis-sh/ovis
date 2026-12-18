@@ -31,6 +31,7 @@ describe("diagram grid", () => {
     expect(gridLine("a ✔ b", false)).toEqual([{ kind: "text", text: "a " }, { kind: "cells", text: "✔", cols: 1 }, { kind: "text", text: " b" }]);
     expect(gridLine("❤️ ok", false)).toEqual([{ kind: "cells", text: "❤️", cols: 1 }, { kind: "text", text: " ok" }]);
     expect(gridLine("한🚀x", false)).toEqual([{ kind: "cells", text: "한🚀", cols: 4 }, { kind: "text", text: "x" }]);
+    expect(gridLine("│か\u3099│", false)).toEqual([{ kind: "text", text: "│" }, { kind: "cells", text: "か\u3099", cols: 2 }, { kind: "text", text: "│" }]);
     expect(gridLine("✅ 새 파일  끝", false)).toEqual([{ kind: "cells", text: "✅ 새 파일", cols: 10 }, { kind: "text", text: "  " }, { kind: "cells", text: "끝", cols: 2 }]);
   });
 

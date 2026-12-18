@@ -32,7 +32,8 @@ const WIDE: readonly (readonly [number, number])[] = [
 
 /** Combining marks, joiners and variation selectors: no cell of their own. */
 const zeroWidth = (code: number): boolean =>
-  (code >= 0x300 && code <= 0x36f) || (code >= 0x200b && code <= 0x200f) || (code >= 0x20d0 && code <= 0x20ff) || (code >= 0xfe00 && code <= 0xfe0f);
+  (code >= 0x300 && code <= 0x36f) || (code >= 0x200b && code <= 0x200f) || (code >= 0x20d0 && code <= 0x20ff) || code === 0x3099 || code === 0x309a
+  || (code >= 0xfe00 && code <= 0xfe0f);
 
 /** East Asian Wide and Fullwidth, as a terminal counts them: two cells. */
 export function wideChar(code: number): boolean {
@@ -125,7 +126,7 @@ export function gridLine(line: string, bars: boolean): GridPiece[] {
     }
     // a run of the same width stays together: a word keeps its own letter spacing, in the cells it takes
     flush();
-    const wide = wideChar(code);
+    const wide = !zeroWidth(code) && wideChar(code);
     let run = "";
     let count = 0;
     while (index < chars.length) {
