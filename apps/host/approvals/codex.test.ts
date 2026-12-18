@@ -142,9 +142,9 @@ describe("the command a card shows", () => {
       .toEqual({ command: "ls -la", description: "Do you approve running ls -la in the workspace with escalated permissions?\nin /home/user/work", dialog: "command" });
   });
 
-  // the same approval recorded from each later Codex measured, on its own server (read-only sandbox, on-request): 0.172.0's
-  // and 0.173.0's from a turn in its TUI, 0.177.3's from a second client's own turn/start before its TUI started
-  it.each(["0.172.0", "0.173.0", "0.174.0", "0.177.3"])("comes the same way from Codex %s's request, and answers it the same way", (version) => {
+  // Each server used a read-only sandbox. On 0.178.0 a prompt rule for touch triggered the approval
+  // during a second client's turn beside the TUI. Earlier recordings used on-request approvals.
+  it.each(["0.172.0", "0.173.0", "0.174.0", "0.177.3", "0.178.0"])("comes the same way from Codex %s's request, and answers it the same way", (version) => {
     const recorded = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", `codex-app-server-approval-${version}.json`), "utf8")) as typeof RECORDED;
     expect(codexCard(recorded.method, recorded.params)).toEqual({ command: "touch ovis-probe.txt", description: `${String(recorded.params["reason"])}\nin /home/user/work`, dialog: "command" });
     expect(codexAnswer(recorded.method, recorded.params, "allow")).toEqual({ decision: "accept" });
@@ -204,11 +204,13 @@ describe("which launches run on their own server", () => {
     expect(supportsCodexServer("0.175.0")).toBe(true);
     expect(supportsCodexServer("0.176.1")).toBe(true);
     expect(supportsCodexServer("0.177.3")).toBe(true);
+    expect(supportsCodexServer("0.178.0")).toBe(true);
+    expect(supportsCodexServer("0.179.0")).toBe(true);
     expect(supportsCodexServer("0.168.9")).toBe(false);
-    expect(supportsCodexServer("0.178.0")).toBe(false);
+    expect(supportsCodexServer("0.179.1")).toBe(false);
     // read as the server's initialize names it: a suffix neither lets a version through nor keeps one out
-    expect(supportsCodexServer("0.178.0+vendor")).toBe(false);
-    expect(supportsCodexServer("0.179.0-alpha.6")).toBe(false);
+    expect(supportsCodexServer("0.179.1+vendor")).toBe(false);
+    expect(supportsCodexServer("0.180.0-alpha.6")).toBe(false);
     expect(supportsCodexServer("0.177.0-alpha.5")).toBe(true);
     expect(serverArgs(["--sandbox", "read-only", "--ask-for-approval", "on-request", "--model", "gpt-6", "-c", "model_reasoning_effort=high", "--", "hi -c x"]))
       .toEqual({ server: ["-c", "model_reasoning_effort=high"], tui: ["--sandbox", "read-only", "--ask-for-approval", "on-request", "--model", "gpt-6", "-c", "model_reasoning_effort=high", "--", "hi -c x"] });
@@ -225,12 +227,13 @@ describe("which launches run on their own server", () => {
     const warned = spyOn(console, "warn").mockImplementation(() => {});
     cleanups.push(() => { warned.mockRestore(); });
     // versions no other run of this process has launched: the log names each once per process
-    const older = `0.168.${randomInt(1_000, 1_000_000)}`, newer = `0.178.${randomInt(1_000, 1_000_000)}`;
+    const older = `0.168.${randomInt(1_000, 1_000_000)}`, newer = `0.179.${randomInt(1_000, 1_000_000)}`;
     expect(servers.launch("w1:p1", ["--model", "m"], older)).toBeNull();
     expect(servers.launch("w1:p1", ["--model", "m"], newer)).toBeNull();
     expect(servers.launch("w1:p1", ["--model", "m"], `${newer}-alpha.1`)).toBeNull();
     expect(warned.mock.calls.map(([line]) => String(line).match(/Codex (\S+) is outside/)?.[1])).toEqual([older, newer]);
     expect(servers.launch("w1:p1", ["--model", "m"], "0.174.0")).not.toBeNull();
+    expect(servers.launch("w1:p1", ["--model", "m"], "0.179.0")).not.toBeNull();
     expect(servers.launch("w1:p1", ["resume", "x"], "0.171.0")).toBeNull();
     expect(servers.launch("w1:p1", ["--model", "m"], null)).toBeNull();
     const program = servers.launch("w1:p1", ["--model", "m"], "0.171.0")!;
@@ -512,6 +515,32 @@ describe("Ovis on the pane's Codex server", () => {
     expect(card).toMatchObject({ kind: "codex", command: "ls -la", description: "Do you approve running ls -la in the workspace with escalated permissions?\nin /home/user/work" });
     expect(hub.settle("w1:p1", card!.id, "allow")).toBe(true);
     expect(await codex.next((message) => message["id"] === RECORDED.id && "result" in message)).toEqual({ id: RECORDED.id, result: { decision: "accept" } });
+  });
+
+  it("requires a fresh answer for a Codex 0.179.0 retry outside the sandbox, even for the same command item", async () => {
+    const { first, retry, firstScreen, retryScreen } = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "codex-app-server-retry-0.179.0.json"), "utf8")) as
+      { first: typeof RECORDED; retry: typeof RECORDED; firstScreen: string; retryScreen: string };
+    const { hub, codex, held } = launched("0.179.0");
+    await running(codex, String(first.params["threadId"]));
+    const show = async (request: typeof RECORDED, screen: string) => {
+      const waiting = held();
+      codex.send(request);
+      await waiting;
+      const parsed = parsePrompt("codex", screen);
+      expect(parsed?.responder).toBe("codex-approval");
+      expect(parsed?.approvalCommand).toBe("touch ovis-probe.txt");
+      const dialog = { command: parsed!.approvalCommand!, kind: "command" };
+      return { dialog, card: hub.shown("w1:p1", dialog)! };
+    };
+    const initial = await show(first, firstScreen);
+    expect(hub.answer("w1:p1", initial.dialog, initial.card.id, "allow")).toBe(true);
+    expect(await codex.next((message) => message["id"] === first.id && "result" in message)).toEqual({ id: first.id, result: { decision: "accept" } });
+    codex.send({ method: "serverRequest/resolved", params: { threadId: first.params["threadId"], requestId: first.id } });
+    const again = await show(retry, retryScreen);
+    expect(again.card.description).toContain("retry without sandbox?");
+    expect(hub.answer("w1:p1", again.dialog, initial.card.id, "allow")).toBe(false);
+    expect(hub.answer("w1:p1", again.dialog, again.card.id, "deny")).toBe(true);
+    expect(await codex.next((message) => message["id"] === retry.id && "result" in message)).toEqual({ id: retry.id, result: { decision: "cancel" } });
   });
 
   it("answers No as the TUI's No, which stops the turn", async () => {
@@ -1541,7 +1570,7 @@ describe("Ovis on the pane's Codex server", () => {
     }
     const ends = (turn: string, status = "completed", threadId = THREAD) => ({ method: "turn/completed", params: { threadId, turn: { id: turn, status, error: null } } });
 
-    it.each(["0.171.0", "0.177.3"])("starts it as Codex %s took it from a second client, and takes the turn it answers as sent", async (version) => {
+    it.each(["0.171.0", "0.177.3", "0.178.0", "0.179.0"])("starts it as Codex %s took it from a second client, and takes the turn it answers as sent", async (version) => {
       const recorded = turnStartOf(version);
       const codex = await atRest([recorded.request.threadId], version);
       const sent = servedTurn("w1:p1", recorded.request.threadId, recorded.request.input[0]!.text, recorded.request.clientUserMessageId, () => true);
@@ -2583,7 +2612,7 @@ describe("Ovis on the pane's Codex server", () => {
   it("leaves a server of a version not measured to the TUI and the screen", async () => {
     const warned = spyOn(console, "warn").mockImplementation(() => {});
     cleanups.push(() => { warned.mockRestore(); });
-    const version = `0.178.${randomInt(1_000, 1_000_000)}`;
+    const version = `0.179.${randomInt(1_000, 1_000_000)}`;
     const { hub, codex } = launched(version);
     await codex.connected;
     await codex.closed;
