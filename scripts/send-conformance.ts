@@ -150,7 +150,8 @@ class AgentPane {
     await this.reset(stub);
     const before = this.profile.userMessages().length;
     await paneSendText(this.pane, `\u001b[200~${text}\u001b[201~`);
-    await sleep(400);
+    // A folded paste can show a placeholder instead of the original text.
+    await until(async () => Boolean(await this.box()), `${this.kind} shows the control paste`, 5_000);
     await paneSendKeys(this.pane, ["Enter"]);
     await until(async () => this.profile.userMessages().length > before, `${this.kind} control record`, 15_000).catch(() => undefined);
     const recorded = this.profile.userMessages().slice(before);
@@ -192,32 +193,34 @@ function composerOf(page: Page) {
 
 async function prepare(agent: AgentPane, item: SendCase, stub: ModelStub): Promise<void> {
   await agent.reset(stub);
+  const submit = async (text: string) => {
+    await paneSendText(agent.pane, text);
+    await until(async () => (await agent.box()) === text, `${agent.kind} shows the setup message`, 5_000);
+    await paneSendKeys(agent.pane, ["Enter"]);
+  };
   if (item.state === "draft") {
     await paneSendText(agent.pane, DRAFT_TEXT);
     await until(async () => (await agent.box()) === DRAFT_TEXT, "the draft shows in the box", 5_000);
   } else if (item.state === "busy") {
     await stub.setMode("hold");
-    await paneSendText(agent.pane, "start a long turn");
-    await sleep(300);
-    await paneSendKeys(agent.pane, ["Enter"]);
+    await submit("start a long turn");
     await until(async () => (await agent.status()) === "working", `${agent.kind} working`, 15_000);
   } else if (item.state === "approval") {
     await stub.setMode("tool");
-    await paneSendText(agent.pane, "run the probe command");
-    await sleep(300);
-    await paneSendKeys(agent.pane, ["Enter"]);
+    await submit("run the probe command");
     await until(async () => (await agent.status()) === "blocked", `${agent.kind} at its approval dialog`, 20_000)
       .catch(async (error: unknown) => { throw new Error(`${String(error)}; herdr reports ${await agent.status()} over ${JSON.stringify((await agent.plain()).trimEnd().split("\n").slice(-14).join("\n"))}`); });
     await stub.setMode("reply");
   } else if (withheldCase(item.state)) {
-    await paneSendText(agent.pane, " ");
-    await sleep(300);
+    // herdr trims trailing spaces. Check the space before a visible character, then erase just the character.
+    await paneSendText(agent.pane, " x");
+    await until(async () => (await agent.box())?.replaceAll("\u00a0", " ") === " x", "Claude draws the space before x", 5_000);
+    await paneSendText(agent.pane, "\u007f");
+    await until(async () => (await agent.box()) === "", "Claude removes x", 5_000);
   } else if (item.state === "after-reply") {
-    await paneSendText(agent.pane, "say ok");
-    await sleep(300);
-    await paneSendKeys(agent.pane, ["Enter"]);
-    await sleep(500);
-    await until(() => agent.ready(), `${agent.kind} idle after a reply`, 15_000);
+    const before = agent.profile.userMessages().length;
+    await submit("say ok");
+    await until(async () => agent.profile.userMessages().length > before && await agent.ready(), `${agent.kind} idle after a reply`, 15_000);
   }
 }
 
@@ -263,7 +266,8 @@ async function runCase(page: Page, agent: AgentPane, width: Width, item: SendCas
     .catch(() => problems.push("the send did not settle in 30 s"));
   if (withheldCase(item.state)) await withheldSteps(agent, item, composer, problems);
   if (item.state === "busy") {
-    await sleep(1500);
+    await until(async () => hostAnswers.length > 0, "host acknowledges the busy send", 5_000)
+      .catch(() => problems.push("the host did not acknowledge the busy send"));
     stub.release();
     await stub.setMode("reply");
   }
@@ -271,9 +275,11 @@ async function runCase(page: Page, agent: AgentPane, width: Width, item: SendCas
   if (composerAfterSend === "") {
     await until(async () => agent.profile.userMessages().length > before + (item.state === "busy" ? 1 : 0), "the transcript records the send", 20_000).catch(() => undefined);
   }
-  // a second record, or a late one, would show up in this time
-  await sleep(2500);
   await until(async () => (await agent.status()) !== "working", "the agent finishes its turn", 20_000).catch(() => undefined);
+  // A refusal can race a late write. Observe the transcript for a second delivery too.
+  const count = agent.profile.userMessages().length;
+  const deadline = Date.now() + 2500;
+  while (Date.now() < deadline && agent.profile.userMessages().length === count) await sleep(100);
 
   const recordedAll = agent.profile.userMessages().slice(before);
   const recorded = item.state === "busy" ? recordedAll.filter((text) => text !== "start a long turn") : recordedAll;
