@@ -22,7 +22,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
-import { layoutSetSplitRatio, paneRead, paneSendKeys, paneSendText, paneSplit, sessionSnapshot, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
+import { agentPrompt, layoutSetSplitRatio, paneRead, paneSendKeys, paneSendText, paneSplit, sessionSnapshot, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 import { AGENT_KINDS, agentProfile, type AgentKind, type AgentProfile } from "./send-conformance/agents.ts";
 import { DRAFT_TEXT, NARROW_CASE_NAMES, STATE_CASES, textCases, withheldCase, type SendCase } from "./send-conformance/cases.ts";
@@ -193,21 +193,16 @@ function composerOf(page: Page) {
 
 async function prepare(agent: AgentPane, item: SendCase, stub: ModelStub): Promise<void> {
   await agent.reset(stub);
-  const submit = async (text: string) => {
-    await paneSendText(agent.pane, text);
-    await until(async () => (await agent.box()) === text, `${agent.kind} shows the setup message`, 5_000);
-    await paneSendKeys(agent.pane, ["Enter"]);
-  };
   if (item.state === "draft") {
     await paneSendText(agent.pane, DRAFT_TEXT);
     await until(async () => (await agent.box()) === DRAFT_TEXT, "the draft shows in the box", 5_000);
   } else if (item.state === "busy") {
     await stub.setMode("hold");
-    await submit("start a long turn");
+    await agentPrompt(agent.pane, "start a long turn");
     await until(async () => (await agent.status()) === "working", `${agent.kind} working`, 15_000);
   } else if (item.state === "approval") {
     await stub.setMode("tool");
-    await submit("run the probe command");
+    await agentPrompt(agent.pane, "run the probe command");
     await until(async () => (await agent.status()) === "blocked", `${agent.kind} at its approval dialog`, 20_000)
       .catch(async (error: unknown) => { throw new Error(`${String(error)}; herdr reports ${await agent.status()} over ${JSON.stringify((await agent.plain()).trimEnd().split("\n").slice(-14).join("\n"))}`); });
     await stub.setMode("reply");
@@ -219,7 +214,7 @@ async function prepare(agent: AgentPane, item: SendCase, stub: ModelStub): Promi
     await until(async () => (await agent.box()) === "", "Claude removes x", 5_000);
   } else if (item.state === "after-reply") {
     const before = agent.profile.userMessages().length;
-    await submit("say ok");
+    await agentPrompt(agent.pane, "say ok");
     await until(async () => agent.profile.userMessages().length > before && await agent.ready(), `${agent.kind} idle after a reply`, 15_000);
   }
 }
@@ -272,17 +267,18 @@ async function runCase(page: Page, agent: AgentPane, width: Width, item: SendCas
     await stub.setMode("reply");
   }
   const composerAfterSend = await composer.box.inputValue();
+  const recordedSinceSend = () => agent.profile.userMessages().slice(before)
+    .filter((message) => item.state !== "busy" || message !== "start a long turn");
   if (composerAfterSend === "") {
-    await until(async () => agent.profile.userMessages().length > before + (item.state === "busy" ? 1 : 0), "the transcript records the send", 20_000).catch(() => undefined);
+    await until(async () => recordedSinceSend().length > 0, "the transcript records the send", 20_000).catch(() => undefined);
   }
   await until(async () => (await agent.status()) !== "working", "the agent finishes its turn", 20_000).catch(() => undefined);
   // A refusal can race a late write. Observe the transcript for a second delivery too.
-  const count = agent.profile.userMessages().length;
+  const count = recordedSinceSend().length;
   const deadline = Date.now() + 2500;
-  while (Date.now() < deadline && agent.profile.userMessages().length === count) await sleep(100);
+  while (Date.now() < deadline && recordedSinceSend().length === count) await sleep(100);
 
-  const recordedAll = agent.profile.userMessages().slice(before);
-  const recorded = item.state === "busy" ? recordedAll.filter((text) => text !== "start a long turn") : recordedAll;
+  const recorded = recordedSinceSend();
   const composerAfter = await composer.box.inputValue();
   const note = await composer.note();
   const boxAfter = await agent.box();
