@@ -1,4 +1,4 @@
-import "./test-herdr.ts";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 import { paneRead, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import { paneStorageId } from "../packages/protocol/machines.ts";
 import { shownRow } from "./shown-rows.ts";
@@ -35,6 +35,9 @@ import { fulfillFromPages, loadPagesSite, type PagesSite } from "./pages-static.
 import { relayBrowserSocket } from "./relay-browser-bridge.ts";
 import { closeMarked, whileOpen } from "./relay-qa-teardown.ts";
 
+await ensureBuiltClient("relay-new-pc-press-regression");
+await import("./test-herdr.ts");
+
 const APP = "https://app.ovis.sh";
 const ACCOUNT_SERVICE = "https://account.ovis.sh";
 const RELAY = "wss://relay.test";
@@ -67,7 +70,7 @@ async function newPc(account: string, label = "Desk") {
     socket.addEventListener("message", (event) => { if (typeof event.data === "string" && event.data.includes('"sync"')) synced.resolve(); });
     return socket;
   } });
-  const pc = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false,
+  const pc = createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", stateDir: dir, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false,
     relayPcSocket: url => new WebSocket(relayUrl(url)), relay: relayService, accountService: { url: ACCOUNT_SERVICE, fetch: (request) => fake.fetch(request) }, usage: new UsageService(undefined, []),
     tailnetPcs: { readStatus: async () => null }, sshCandidates: { sshDir: join(dir, "no-ssh"), readStatus: async () => null } });
   let stopped = false;
@@ -179,7 +182,7 @@ async function device(browser: Browser, site: PagesSite, size: Size, way: Way): 
     }), { service: ACCOUNT_SERVICE, account, token: fake.issueToken(account) });
     try {
       await page.goto(host.origin, { waitUntil: "domcontentloaded" });
-      await bounded(registration.promise, 12_000);
+      await bounded(registration.promise, 12_000, "browser sign-in key registration");
       await pc.mailbox.readSnapshot();
       const header = page.getByRole("button", { name: "Expand Desk", exact: true });
       await header.waitFor({ timeout: 12_000 });
@@ -216,7 +219,7 @@ async function device(browser: Browser, site: PagesSite, size: Size, way: Way): 
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
       await openSettingsPage(page, "PCs & devices");
       await page.getByRole("button", { name: "Sign out of GitHub", exact: true }).click();
-      await bounded(closed.promise, 5_000);
+      await bounded(closed.promise, 5_000, "peer session close after sign-out");
       await page.locator('.machine-group[aria-label="PC Desk"]').waitFor({ state: "detached", timeout: 5_000 });
       assert.deepEqual(errors, []);
       console.log("PASS browser account tree: expand, type in the peer terminal, reuse the session and close on sign-out");

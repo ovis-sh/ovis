@@ -4,6 +4,7 @@ import { ACCOUNT_SESSION_EVENT, indexedAccountStore, type AccountStore } from ".
 import { SignedOutError } from "../../../../../packages/account/service-wire.ts";
 import { pcServerId, type Machine } from "../../../../../packages/protocol/machines.ts";
 import { thisDeviceLabel } from "../phone.ts";
+import { usePageVisible } from "../visibility.ts";
 import { OtherPcs, otherPcServer, type OtherPcCandidate, type OtherPcsDeps } from "../relay/otherPcs.ts";
 import { pagePcDeps } from "../relay/pagePcDeps.ts";
 import { pcOpenability } from "../relay/pcOpenability.ts";
@@ -97,9 +98,11 @@ export function useBrowserTrees(others: OtherPcs | null, check: AccountCheck, ma
       window.removeEventListener("focus", checkSession);
     };
   }, [others, store, account, signInId, directory]);
+  // usePageAccountCheck refreshes immediately on return. Restart the poll from that read.
+  const visible = usePageVisible();
   useEffect(() => {
-    if (!others || !shown || !account) return;
-    const timer = setInterval(() => { if (!document.hidden) refresh(); }, PC_RECHECK_MS);
+    if (!others || !shown || !visible || !account) return;
+    const timer = setInterval(refresh, PC_RECHECK_MS);
     return () => clearInterval(timer);
-  }, [others, shown, account, refresh]);
+  }, [others, shown, visible, account, refresh]);
 }
