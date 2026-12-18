@@ -849,7 +849,7 @@ export class HerdrSocket {
   inputLedger(): boolean { return this.reaches("input-ledger"); }
 
   /** Whether this PC takes Send it and Take it back on a withheld Claude Enter (`withheld-enter`) */
-  withheldEnter(): boolean { return this.conn.features.has("withheld-enter"); }
+  withheldEnter(): boolean { return this.conn.features.has("submit") && this.conn.features.has("withheld-enter"); }
 
   /**
    * Whether this PC grants a pane's typing lease (packages/protocol/typing-lease.ts) to this page end to end: it and the

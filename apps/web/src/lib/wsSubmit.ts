@@ -30,7 +30,7 @@ export function submit(conn: SocketState, ports: SocketPorts, paneId: string, te
     if (!conn.featuresKnown) return CAPABILITIES_UNKNOWN;
     if (selection && !selection.current()) return { ok: false, code: "pending_target_changed", message: "The selected conversation changed. Nothing was sent." };
     // an older PC ignores `withheld` and would paste the message a second time
-    if (withheld !== undefined && !conn.features.has("withheld-enter")) return { ok: false, code: "withheld_unsupported", message: "Update this PC to send or take back a withheld message. Nothing was pressed." };
+    if (withheld !== undefined && (!conn.features.has("submit") || !conn.features.has("withheld-enter"))) return { ok: false, code: "withheld_unsupported", message: "Update this PC to send or take back a withheld message. Nothing was pressed." };
     if (delivery === "hold" && !ports.canHoldMessages()) {
       if (holdOnly) return { ok: false, code: "pending_hold_unsupported", message: "Update this PC to hold messages. Nothing was sent." };
       delivery = "queue";
