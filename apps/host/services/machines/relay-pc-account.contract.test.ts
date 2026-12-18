@@ -18,6 +18,7 @@ import { readDeviceRegistry } from "../access/device-registry.ts";
 import { createServer } from "../../index.ts";
 import { RelayService } from "../../relay/service.ts";
 import { RelaySession } from "../../relay/session.ts";
+import { pressInto } from "../../account/listed-pc.test-helpers.ts";
 import { rotateRelayIdentity } from "../../relay/identity.ts";
 import type { RelayPcKey } from "./relay-pc.ts";
 import { bounded, deferred } from "../../relay/test-helpers.ts";
@@ -37,7 +38,7 @@ function stateDir(): string {
 
 const ACCOUNT = "acct_1";
 
-async function accountPcs(options: { clock?: () => number; accountOpensAll?: boolean } = {}) {
+async function accountPcs(options: { clock?: () => number; accountOpensAll?: boolean; onePress?: boolean } = {}) {
   const relay = startBunRelay({ port: 0, limiters: {
     perAddress: { async limit() { return { success: true }; } },
     global: { async limit() { return { success: true }; } },
@@ -64,9 +65,8 @@ async function accountPcs(options: { clock?: () => number; accountOpensAll?: boo
   if (accountOpensAll) service.registerDevice(ACCOUNT, memberKey, "Owner's phone");
   const member = { id: randomBytes(8).toString("hex"), label: "Owner's phone", role: "drive", token_hash: randomBytes(32).toString("hex"),
     relay_public_key: memberKey, account: ACCOUNT, created_at: new Date().toISOString(), last_seen_at: null };
-  writeFileSync(join(bState, "devices.json"), JSON.stringify({ gate_closed_at: member.created_at, devices: [member] }), { mode: 0o600 });
+  if (!options.onePress) writeFileSync(join(bState, "devices.json"), JSON.stringify({ gate_closed_at: member.created_at, devices: [member] }), { mode: 0o600 });
   const relayService = new RelayService({ stateDir: bState, relay: `wss://127.0.0.1:${relay.port}`, connect: local });
-  // A previously paired drive member approves through its own authenticated session at B.
   const b = createServer({ port: 0, hostname: "127.0.0.1", stateDir: bState, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false, relay: relayService, accountOpensAll, platform: "linux", pushLoopbackHttp: true,
     accountService: { url: "https://account.test", fetch: service.fetch } });
   let bStopped = false;
@@ -78,7 +78,8 @@ async function accountPcs(options: { clock?: () => number; accountOpensAll?: boo
   await bounded(synced.promise);
   const offered = await fetch(`${bBase}/api/relay/offer`, { method: "POST", headers: { origin: bBase, "x-herdr-update": "1" } });
   const { code: _code, ...offer } = decodeOffer((await offered.json() as { url: string }).url)!;
-  await service.fetch(new Request(`https://account.test/v1/pcs/${offer.server_id}`, { method: "PUT", headers: { authorization: `Bearer ${token}` },
+  if (options.onePress) await pressInto(service, b.context.services);
+  else await service.fetch(new Request(`https://account.test/v1/pcs/${offer.server_id}`, { method: "PUT", headers: { authorization: `Bearer ${token}` },
     body: JSON.stringify({ label: "Desk", public_key: bytesToHex(importPublicKey(offer.server_public_key)), relay: offer.relay }) }));
   if (accountOpensAll) expect(await b.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
   const aState = stateDir();
@@ -311,6 +312,52 @@ it("admits the PC's server there as a device that only watches: reads pass throu
     const refused = await onB("POST", path, body);
     expect([path, refused.status, ((await refused.json()) as { error: { code: string } }).error.code]).toEqual([path, 403, "read_only"]);
   }
+}, 60_000);
+
+it("adds a one-press PC for viewing when its only driver signed in through the account", async () => {
+  const { aBase, b, pc, admit } = await accountPcs({ onePress: true });
+  const { devices } = b.context.services;
+  const [driver] = devices.listAccountJoined(null);
+  expect(driver?.role).toBe("drive");
+  expect(devices.hasAccountApprover()).toBe(false);
+  const checked = await post(aBase, "check", { pcs: [pc] });
+  expect(await checked.json()).toEqual({ pcs: [{ server_id: pc.server_id, state: "ready" }] });
+  const started = await start(aBase, pc);
+  expect((await admit(started.body.key)).status).toBe(200);
+  const next = lines(await post(aBase, "pair", { ticket: started.body.ticket }));
+  expect(await next()).toEqual({ waiting: true });
+  const { machine } = await next();
+  expect(machine).toMatchObject({ kind: "relay", state: "connected", view_only: true });
+  expect((await fetch(`${aBase}/api/machines/${machine!.id}/session`, { headers: machineHeaders(aBase) })).status).toBe(200);
+  expect(devices.list(null)).toMatchObject([{ role: "watch" }]);
+  expect(devices.hasAccountApprover()).toBe(false);
+  expect(devices.canHoldCode(driver!.id)).toBe(false);
+}, 60_000);
+
+it("defers a peer at the account join limit without recording a refusal", async () => {
+  const { aBase, aState, b, pc, admit } = await accountPcs({ onePress: true });
+  for (let i = 0; i < 5; i++) expect(b.context.services.relay.approvals.takeAccountJoin()).toBe(true);
+  const started = await start(aBase, pc);
+  expect((await admit(started.body.key)).status).toBe(200);
+  const next = lines(await post(aBase, "pair", { ticket: started.body.ticket }));
+  expect(await next()).toEqual({ waiting: true });
+  expect((await next()).error?.code).toBe("account_pc_throttled");
+  expect(relayKeys(aState)).toEqual([]);
+  expect(b.context.services.devices.hasKey(started.body.key)).toBe(false);
+}, 60_000);
+
+it("refuses a peer even with a fresh admission after the one-press PC revoked its only driver", async () => {
+  const { aBase, aState, b, pc, admit } = await accountPcs({ onePress: true });
+  const { devices } = b.context.services;
+  const [driver] = devices.listAccountJoined(null);
+  expect(devices.revoke(driver!.id)).toBe(true);
+  expect(devices.account()).toBe(ACCOUNT);
+  const started = await start(aBase, pc);
+  expect((await admit(started.body.key)).status).toBe(200);
+  const answer = await lines(await post(aBase, "pair", { ticket: started.body.ticket }))();
+  expect(answer.error?.code).toBe("account_pc_refused");
+  expect(relayKeys(aState)).toEqual([]);
+  expect(devices.hasKey(started.body.key)).toBe(false);
 }, 60_000);
 
 it("is refused without an admission, with a stale one, or with one for another key, and nothing is added on either PC", async () => {
