@@ -32,6 +32,8 @@ describe("Mermaid's theme from the app's palette", () => {
     expect(theme["primaryTextColor"]).toBe("rgb(10, 20, 30)");
     expect(theme["fontFamily"]).toBe("sans-serif");
     expect(theme["pie1"]).toBe("#3a83f7");
+    const read2 = read({ "--bg-elevated": "#12345", "--surface-card": "rgb(1)", "--bg": "rgba(,,,)", "--text": "rgba(58, 131, 247, 0.16)", "--text-dim": "hsl(210 50% 40% / 0.5)", "--border-strong": "#abcd" });
+    expect(mermaidThemeVariables(read2, true)).toMatchObject({ primaryColor: "#262626", background: "#1f1f1f", clusterBkg: "#181818", textColor: "rgba(58, 131, 247, 0.16)", lineColor: "hsl(210 50% 40% / 0.5)", nodeBorder: "#abcd" });
   });
 
   it("draws a flowchart drawn across top-down, and leaves any other diagram as written", () => {
@@ -40,5 +42,9 @@ describe("Mermaid's theme from the app's palette", () => {
     expect(narrowFlowchart("flowchart TB\n  A --> B")).toBe("flowchart TB\n  A --> B");
     expect(narrowFlowchart("sequenceDiagram\n  A->>B: LR")).toBe("sequenceDiagram\n  A->>B: LR");
     expect(narrowFlowchart("flowchart LRX\n  A")).toBe("flowchart LRX\n  A");
+    const titled = "---\ntitle: |\n  graph LR\n---\nflowchart LR\n  A --> B";
+    expect(narrowFlowchart(titled)).toBe("---\ntitle: |\n  graph LR\n---\nflowchart TD\n  A --> B");
+    expect(narrowFlowchart("%% graph LR in a comment\nsequenceDiagram\n  A->>B: hi\nflowchart LR")).toBe("%% graph LR in a comment\nsequenceDiagram\n  A->>B: hi\nflowchart LR");
+    expect(narrowFlowchart("---\ntitle: open\nflowchart LR")).toBe("---\ntitle: open\nflowchart LR");
   });
 });

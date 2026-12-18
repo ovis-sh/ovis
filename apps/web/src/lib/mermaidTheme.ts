@@ -10,7 +10,9 @@
  */
 export type MermaidThemeVariables = Record<string, string | boolean | Record<string, string>>;
 
-const COLOR = /^(?:#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([0-9.,%\s/]+\))$/i;
+const NUMBER = String.raw`\s*[\d.]+%?\s*`;
+/** `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `rgb()`/`hsl()` (and their `a` forms) of three numbers and an optional alpha. */
+const COLOR = new RegExp(String.raw`^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgb|hsl)a?\(${NUMBER}(?:[,\s]${NUMBER}){2}(?:[,/]${NUMBER})?\))$`, "i");
 const FAMILY = /^[\p{L}\p{N}\s"',_-]+$/u;
 
 const FALLBACK = {
@@ -83,10 +85,27 @@ export function mermaidThemeVariables(read: (property: string) => string, dark: 
 /** Rounded nodes and smaller edge labels, as the app's own cards and captions are drawn. */
 export const MERMAID_THEME_CSS = ".node rect { rx: 8px; ry: 8px; } .edgeLabel { font-size: 12px; }";
 
+const FENCE = /^\s*---\s*$/;
+
 /**
  * A flowchart drawn across (LR or RL) shrinks to the width of a phone until its words cannot be read: there it is
- * drawn top-down, its nodes and edges the same.
+ * drawn top-down, its nodes and edges the same. Only the diagram's own first line changes, after any front matter,
+ * directives and comments; anything else is left as written.
  */
 export function narrowFlowchart(source: string): string {
-  return source.replace(/^(\s*(?:flowchart|graph))[ \t]+(?:LR|RL)(?=[ \t]*(?:;|$))/m, "$1 TD");
+  const lines = source.split("\n");
+  let index = 0;
+  if (FENCE.test(lines[0] ?? "")) {
+    index = lines.findIndex((line, at) => at > 0 && FENCE.test(line)) + 1;
+    if (index === 0) return source;
+  }
+  for (; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (line.trim() === "" || /^\s*%%/.test(line)) continue;
+    const header = line.replace(/^(\s*(?:flowchart|graph))[ \t]+(?:LR|RL)(?=[ \t]*(?:;|$))/, "$1 TD");
+    if (header === line) return source;
+    lines[index] = header;
+    return lines.join("\n");
+  }
+  return source;
 }
