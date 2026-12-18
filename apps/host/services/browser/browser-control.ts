@@ -41,7 +41,7 @@ export interface BrowserControlsOptions {
   openPage: OpenPage;
   now?: (() => number) | undefined;
   newKey?: (() => string) | undefined;
-  /** agents' own DevTools Protocol connections to their pages, on a loopback listener started for the first control */
+  /** agents' own DevTools Protocol connections to their pages, on a loopback listener that runs while a control is left */
   cdp?: boolean | undefined;
 }
 
@@ -87,11 +87,19 @@ export class BrowserControls {
   private readonly now: () => number;
   private readonly newKey: () => string;
   private readonly cdp: AgentCdpServer | null;
+  private readonly unsubscribe: () => void;
 
   constructor(private readonly options: BrowserControlsOptions) {
     this.now = options.now ?? Date.now;
     this.newKey = options.newKey ?? (() => randomBytes(32).toString("base64url"));
     this.cdp = options.cdp === true ? new AgentCdpServer((panelId, key, socket) => this.connectCdp(panelId, key, socket)) : null;
+    // the panels let a panel go on their own too (a tab no roster ever showed, once their wait is over): its control
+    // goes with it. Only the panel is checked here; a pane is checked against a roster as it comes (observe)
+    this.unsubscribe = options.panels.subscribe(() => {
+      for (const control of [...this.controls.values()]) {
+        try { options.panels.get(control.panelId); } catch { this.end(control); }
+      }
+    });
   }
 
   private watch(panelId: string): Watched {
@@ -410,7 +418,8 @@ export class BrowserControls {
         return control.holder === "person" ? "browser_control_paused" : null;
       },
       did: (kind, extra = {}) => {
-        this.did(control, kind, extra);
+        // a reload names no address: the page's own is the one it opened
+        this.did(control, kind, kind === "navigate" && extra.target === undefined ? { ...extra, target: page.url() } : extra);
         this.changed(panelId);
       },
     }, socket);
@@ -430,6 +439,8 @@ export class BrowserControls {
     clearTimeout(control.release);
     if (this.controls.get(control.panelId) === control) this.controls.delete(control.panelId);
     for (const socket of [...control.cdp]) socket.close("browser_control_ended");
+    // no control is left to name its address: the next start listens again
+    if (this.controls.size === 0) this.cdp?.idle();
     control.page?.close();
     const watched = this.watch(control.panelId);
     watched.frame = null;
@@ -465,6 +476,7 @@ export class BrowserControls {
 
   stop(): void {
     this.stopped = true;
+    this.unsubscribe();
     for (const control of [...this.controls.values()]) this.end(control);
     this.cdp?.stop();
     for (const watched of this.watched.values()) for (const wake of [...watched.waiters]) wake();

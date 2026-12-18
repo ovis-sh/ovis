@@ -15,8 +15,11 @@
  *   agent without the cookies its request sent or its response set (scrubbed), and a drag that carries files is
  *   refused;
  * - what reaches past the page: `Browser.*` but `getVersion`, the `Target` domain's own commands, `Fetch` and the
- *   other interceptions (a request held back is held for the person too), cookie writes, `Storage`, `IO`, `Tracing`
- *   (the whole browser's), `Debugger` (a page paused for good), `Security` and CSP bypass.
+ *   other interceptions (a request held back is held for the person too), cookie writes, `Storage`, `IO` but the PDF
+ *   streams this connection's own `Page.printToPDF` was given, `Tracing` (the whole browser's), `Debugger` (a page
+ *   paused for good), `Security` and CSP bypass;
+ * - a view of another size (`Emulation.setDeviceMetricsOverride`): the panel draws the page, and maps the person's
+ *   clicks, at CONTROL_VIEWPORT.
  *
  * The person comes first, as with the actions of browser-control.ts: while they hold the page, a command that acts on
  * it (ACTS: input, a navigation, a script, a DOM write, a scroll, a dialog) is answered with an error that names
@@ -27,7 +30,7 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  NAMED_KEYS, controlUrl, type ControlAction,
+  CONTROL_VIEWPORT, NAMED_KEYS, controlUrl, type ControlAction,
 } from "../../../../packages/protocol/browser-control.ts";
 import { BROWSER_REFUSALS, type BrowserRefusal } from "../../../../packages/protocol/browser-panel.ts";
 import type { CdpEvent, CdpReply, PageWire } from "./headless-page.ts";
@@ -127,6 +130,21 @@ function scrubbed(method: string, params: Record<string, unknown>): Record<strin
   return kept;
 }
 
+const VIEW = `The page keeps its ${CONTROL_VIEWPORT.width}x${CONTROL_VIEWPORT.height} view: the person's panel draws it, and takes their clicks, at that size.`;
+/**
+ * Whether a device metrics override keeps the page's CSS view as the panel draws it: the same size (0 leaves the
+ * window's, which is that size), no page scale and no clip. Its pixel density and `mobile` change no coordinate.
+ */
+const sameView = ({ width, height, scale, viewport }: Record<string, unknown>): boolean =>
+  (width === 0 || width === CONTROL_VIEWPORT.width) && (height === 0 || height === CONTROL_VIEWPORT.height) && (scale === undefined || scale === 1) && viewport === undefined;
+
+/** Whether Chrome did what it was asked: no error, and for a navigation no error text either. */
+const done = (method: string, answer: CdpReply): boolean => {
+  if ("error" in answer) return false;
+  const failed = answer.result["errorText"];
+  return method !== "Page.navigate" || typeof failed !== "string" || failed === "";
+};
+
 /** Whether a drag carries files of this PC, as `Input.dispatchDragEvent` may (a drop of them is an upload). */
 const dragsFiles = (params: Record<string, unknown>): boolean => {
   const files = record(params["data"])?.["files"];
@@ -163,9 +181,14 @@ export class AgentCdp {
   private readonly browsers = new Set<string>();
   /** each session on the page opened through one of those, which hears of it */
   private readonly via = new Map<string, string>();
+  /** the calls sent on to Chrome and not answered yet, each by what drops it */
+  private readonly pending = new Set<() => void>();
+  /** the PDF streams this connection's printToPDF was given, which IO reads */
+  private readonly streams = new Set<string>();
   private readonly unlisten: () => void;
   private discover = false;
-  private autoAttached = false;
+  /** the session the tool's auto-attach brings, or is bringing */
+  private autoAttached: Promise<string> | null = null;
   private closed = false;
 
   constructor(private readonly wire: PageWire, private readonly gate: AgentGate, private readonly socket: CdpSocket) {
@@ -195,36 +218,91 @@ export class AgentCdp {
       fail(new CdpRefused(-32600, "Invalid request"));
       return;
     }
+    // what is told once the answer went (Page.close's end of its session, as Chrome tells it)
+    let after: (() => void) | undefined;
     try {
-      const answered = this.route(method, given, session, (answer) => { if (!this.closed) reply(answer); });
-      answered?.then((result) => reply({ result }), fail);
+      const answered = this.route(method, given, session, (answer) => { if (!this.closed) reply(answer); }, (run) => { after = run; });
+      answered?.then((result) => {
+        reply({ result });
+        after?.();
+      }, fail);
     } catch (error) {
       fail(error);
     }
   }
 
-  /** Sends a page's command on, with `forwarded` hearing Chrome's answer; answers one of the browser's itself. */
-  private route(method: string, params: Record<string, unknown>, session: string | undefined, forwarded: (answer: CdpReply) => void): Promise<Record<string, unknown>> | undefined {
+  /**
+   * Sends a page's command on, with `forwarded` hearing Chrome's answer; answers one of the browser's itself. `later`
+   * is given what is to be told once the answer went.
+   */
+  private route(
+    method: string, params: Record<string, unknown>, session: string | undefined, forwarded: (answer: CdpReply) => void, later: (run: () => void) => void,
+  ): Promise<Record<string, unknown>> | undefined {
     if (session === undefined || this.browsers.has(session)) return this.browser(method, params, session);
     if (!this.sessions.has(session)) throw new CdpRefused(-32001, "Session with given id not found.");
-    // the page is the person's panel: closing it ends the agent's session on it alone
+    // the page is the person's panel: closing it ends the agent's session on it alone, told after the answer, as Chrome
+    // tells it: a tool drops a session's calls, this one's answer included, once it hears that the session ended
     if (method === "Page.close" && this.sessions.get(session) === null) {
-      this.detach(session);
+      const via = this.via.get(session);
+      this.forget(session);
+      this.wire.detach(session);
+      later(() => this.detached(session, via));
       return Promise.resolve({});
+    }
+    // a frame's or worker's session ends through the session it came under, as Playwright ends a service worker's
+    if (method === "Target.detachFromTarget") {
+      const child = params["sessionId"];
+      if (typeof child !== "string" || this.sessions.get(child) !== session) throw new CdpRefused(-32602, "No session with given id");
+      this.forget(child);
+      this.send("Target.detachFromTarget", { sessionId: child }, session, forwarded);
+      return undefined;
+    }
+    // a PDF's stream, read by the handle this connection's own printToPDF was given (Playwright's page.pdf)
+    if (method === "IO.read" || method === "IO.close") {
+      const handle = params["handle"];
+      if (typeof handle !== "string" || !this.streams.has(handle)) throw notFound(method);
+      if (method === "IO.close") this.streams.delete(handle);
+      this.send(method, { ...params, handle }, session, forwarded);
+      return undefined;
     }
     const refused = REFUSED.get(method) ?? (method === "Input.dispatchDragEvent" && dragsFiles(params) ? UPLOADS : undefined);
     if (refused !== undefined) throw new CdpRefused(-32000, refused);
     if (!PAGE_METHODS.has(method)) throw notFound(method);
     if (method === "Page.navigate" && controlUrl(params["url"]) === null) throw controlRefused("browser_not_web");
+    if (method === "Emulation.setDeviceMetricsOverride" && !sameView(params)) throw new CdpRefused(-32000, VIEW);
+    let heard = forwarded;
     if (ACTS.has(method)) {
       const refusal = this.gate.refusal();
       if (refusal !== null && SCRIPTS.has(method)) return Promise.resolve(thrown(refusal));
       if (refusal !== null) throw controlRefused(refusal);
-      this.note(method, params);
+      // the panel says what Chrome did, not what was asked of it
+      heard = (answer) => {
+        if (done(method, answer)) this.note(method, params);
+        forwarded(answer);
+      };
+    }
+    if (method === "Page.printToPDF") {
+      heard = (answer) => {
+        const stream = "result" in answer ? answer.result["stream"] : undefined;
+        if (typeof stream === "string") this.streams.add(stream);
+        forwarded(answer);
+      };
     }
     // a session opened without flatten would carry its answers wrapped in Target.receivedMessageFromTarget, past this list
-    this.wire.forward(method, method === "Target.setAutoAttach" ? { ...params, flatten: true } : params, session, forwarded);
+    this.send(method, method === "Target.setAutoAttach" ? { ...params, flatten: true } : params, session, heard);
     return undefined;
+  }
+
+  /** Sends a call on to Chrome, to be dropped if the connection closes before its answer. */
+  private send(method: string, params: Record<string, unknown>, session: string, answer: (reply: CdpReply) => void): void {
+    let cancel: (() => void) | null = null;
+    let answered = false;
+    cancel = this.wire.forward(method, params, session, (reply) => {
+      answered = true;
+      if (cancel !== null) this.pending.delete(cancel);
+      answer(reply);
+    });
+    if (!answered) this.pending.add(cancel);
   }
 
   /** What the browser itself would answer, for a browser that holds this one page; `via` is the browser session asked. */
@@ -257,12 +335,24 @@ export class AgentCdp {
       case "Target.getBrowserContexts":
         return { browserContextIds: [] };
       // the page is the only one: the attach a tool turns on as it connects brings it, as Chrome brings the pages it has
-      case "Target.setAutoAttach":
-        if (params["autoAttach"] === true && via === undefined && !this.autoAttached) {
-          this.autoAttached = true;
-          await this.attach(undefined);
+      // two asked at once bring one session; one that failed is tried again by the next; turned off, it lets the page go
+      case "Target.setAutoAttach": {
+        if (via !== undefined) return {};
+        if (params["autoAttach"] === true) {
+          const attaching = this.autoAttached ?? this.attach(undefined);
+          this.autoAttached = attaching;
+          await attaching.catch((error: unknown) => {
+            if (this.autoAttached === attaching) this.autoAttached = null;
+            throw error;
+          });
+          return {};
         }
+        const attached = this.autoAttached;
+        this.autoAttached = null;
+        const id = await attached?.catch(() => null);
+        if (typeof id === "string" && this.sessions.get(id) === null) this.detach(id);
         return {};
+      }
       case "Target.attachToTarget":
         this.own(params["targetId"]);
         if (params["flatten"] !== true) throw new CdpRefused(-32602, "Only flatten sessions are supported");
@@ -325,6 +415,11 @@ export class AgentCdp {
     if (this.closed) {
       this.wire.detach(id);
       throw new CdpRefused(-32000, "The connection closed.");
+    }
+    // the browser session it was asked through ended meanwhile: nothing is left to hold it
+    if (via !== undefined && !this.browsers.has(via)) {
+      this.wire.detach(id);
+      throw new CdpRefused(-32001, "Session with given id not found.");
     }
     this.sessions.set(id, null);
     if (via !== undefined) this.via.set(id, via);
@@ -389,9 +484,13 @@ export class AgentCdp {
     if (this.closed) return;
     this.closed = true;
     this.unlisten();
+    // a call Chrome has not answered waits for nothing now
+    for (const cancel of this.pending) cancel();
+    this.pending.clear();
     for (const [id, parent] of this.sessions) if (parent === null) this.wire.detach(id);
     this.sessions.clear();
     this.via.clear();
     this.browsers.clear();
+    this.streams.clear();
   }
 }

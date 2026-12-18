@@ -358,3 +358,111 @@ describe("ending", () => {
     expect((await call("Page.enable", {}, session)).error?.code).toBe(-32001);
   });
 });
+
+describe("review round 1", () => {
+  it("keeps the page's 1280x800 view, which the panel draws and takes the person's input at: another size is refused, the same goes through", async () => {
+    const { fake, call, attach } = connection();
+    const session = await attach();
+    for (const params of [{ width: 800, height: 600, deviceScaleFactor: 1, mobile: false }, { width: 1280, height: 600, deviceScaleFactor: 1, mobile: false }, { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false, scale: 2 }]) {
+      expect((await call("Emulation.setDeviceMetricsOverride", params, session)).error?.message).toContain("1280x800");
+    }
+    expect(fake.forwarded).toEqual([]);
+    await call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false }, session);
+    await call("Emulation.setDeviceMetricsOverride", { width: 0, height: 0, deviceScaleFactor: 0, mobile: false }, session);
+    expect(fake.forwarded.map((one) => one.method)).toEqual(["Emulation.setDeviceMetricsOverride", "Emulation.setDeviceMetricsOverride"]);
+  });
+
+  it("lets a tool end a frame's or worker's session through the page session it came under, as Playwright ends a service worker's", async () => {
+    const { fake, events, call, attach } = connection();
+    const session = await attach();
+    fake.event({ method: "Target.attachedToTarget", params: { sessionId: "worker-1", targetInfo: { targetId: "SW", type: "service_worker" }, waitingForDebugger: true }, sessionId: session });
+    expect((await call("Target.detachFromTarget", { sessionId: "worker-1" }, session)).result).toEqual({ method: "Target.detachFromTarget" });
+    expect(fake.forwarded.at(-1)).toEqual({ method: "Target.detachFromTarget", params: { sessionId: "worker-1" }, sessionId: session });
+    expect((await call("Runtime.enable", {}, "worker-1")).error?.code).toBe(-32001);
+    fake.event({ method: "Target.detachedFromTarget", params: { sessionId: "worker-1" }, sessionId: session });
+    expect(events().at(-1)).toEqual({ method: "Target.detachedFromTarget", params: { sessionId: "worker-1" }, sessionId: session });
+    // only a session under this one: never the page session itself or the server's
+    for (const id of [session, "session-1"]) expect((await call("Target.detachFromTarget", { sessionId: id }, session)).error?.code).toBe(-32602);
+    expect(fake.forwarded.filter((one) => one.method === "Target.detachFromTarget")).toHaveLength(1);
+  });
+
+  it("attaches the page again after an auto-attach that failed, and lets go of it when auto-attach is turned off", async () => {
+    const { fake, events, call } = connection();
+    const auto = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
+    fake.failAttach();
+    expect((await call("Target.setAutoAttach", auto)).error).toBeDefined();
+    expect((await call("Target.setAutoAttach", auto)).result).toEqual({});
+    expect(events().filter((event) => event.method === "Target.attachedToTarget").map((event) => event.params?.["sessionId"])).toEqual(["agent-session-1"]);
+    await call("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true });
+    expect(fake.detached).toEqual(["agent-session-1"]);
+    expect(events().at(-1)).toEqual({ method: "Target.detachedFromTarget", params: { sessionId: "agent-session-1", targetId: "page-1" } });
+    await call("Target.setAutoAttach", auto);
+    expect(fake.attached).toEqual(["agent-session-1", "agent-session-2"]);
+    // two at once open one session
+    const twice = connection();
+    await Promise.all([twice.call("Target.setAutoAttach", auto), twice.call("Target.setAutoAttach", auto)]);
+    expect(twice.fake.attached).toEqual(["agent-session-1"]);
+  });
+
+  it("drops a session on the page whose browser session ended while it was being opened", async () => {
+    const { fake, call } = connection();
+    const browser = (await call("Target.attachToBrowserTarget")).result?.["sessionId"] as string;
+    const release = fake.holdAttach();
+    const opening = call("Target.attachToTarget", { targetId: "page-1", flatten: true }, browser);
+    expect((await call("Target.detachFromTarget", { sessionId: browser })).result).toEqual({});
+    release();
+    expect((await opening).error?.code).toBe(-32001);
+    expect(fake.detached).toEqual(["agent-session-1"]);
+    expect((await call("Page.enable", {}, "agent-session-1")).error?.code).toBe(-32001);
+  });
+
+  it("answers Page.close before it says the session ended, as Chrome does: a tool drops a session's calls once it hears it ended", async () => {
+    const { sent, call, attach } = connection();
+    const session = await attach();
+    const reply = await call("Page.close", {}, session);
+    const detached = sent.findIndex((message) => message.method === "Target.detachedFromTarget");
+    expect(detached).toBeGreaterThan(sent.indexOf(reply));
+    expect((await call("Page.enable", {}, session)).error?.code).toBe(-32001);
+  });
+
+  it("reads a PDF's stream through IO for the handle its own printToPDF got, and no other", async () => {
+    const { fake, call, attach } = connection();
+    const session = await attach();
+    expect((await call("IO.read", { handle: "42" }, session)).error?.code).toBe(-32601);
+    fake.hold("Page.printToPDF");
+    const printing = call("Page.printToPDF", { transferMode: "ReturnAsStream" }, session);
+    fake.answer("Page.printToPDF", { result: { data: "", stream: "7" } });
+    expect((await printing).result).toEqual({ data: "", stream: "7" });
+    expect((await call("IO.read", { handle: "7" }, session)).result).toEqual({ method: "IO.read" });
+    expect((await call("IO.read", { handle: "8" }, session)).error?.code).toBe(-32601);
+    expect((await call("IO.close", { handle: "7" }, session)).result).toEqual({ method: "IO.close" });
+    expect((await call("IO.read", { handle: "7" }, session)).error?.code).toBe(-32601);
+    expect(fake.forwarded.map((one) => one.method)).toEqual(["Page.printToPDF", "IO.read", "IO.close"]);
+  });
+
+  it("cancels its calls still waiting on Chrome when it closes", async () => {
+    const { fake, agent, attach } = connection();
+    const session = await attach();
+    fake.hold("Runtime.awaitPromise");
+    agent.handle(JSON.stringify({ id: 50, method: "Runtime.awaitPromise", params: { promiseObjectId: "1" }, sessionId: session }));
+    agent.close();
+    expect(fake.cancelled).toEqual(["Runtime.awaitPromise"]);
+  });
+
+  it("tells the panel only what Chrome did: input it refused and a navigation that failed are not shown", async () => {
+    const { fake, did, call, attach } = connection();
+    const session = await attach();
+    fake.hold("Input.dispatchMouseEvent");
+    const pressing = call("Input.dispatchMouseEvent", { type: "mousePressed", x: 1, y: 1 }, session);
+    expect(did).toEqual([]);
+    fake.answer("Input.dispatchMouseEvent", { error: { code: -32000, message: "Target closed" } });
+    await pressing;
+    fake.hold("Page.navigate");
+    const opening = call("Page.navigate", { url: "https://nowhere.invalid/" }, session);
+    fake.answer("Page.navigate", { result: { frameId: "F1", errorText: "net::ERR_NAME_NOT_RESOLVED" } });
+    await opening;
+    expect(did).toEqual([]);
+    await call("Page.navigate", { url: "https://example.com/" }, session);
+    expect(did).toEqual([{ kind: "navigate", target: "https://example.com/" }]);
+  });
+});

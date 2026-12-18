@@ -37,8 +37,11 @@ export interface PageWire {
   /** a new flat session on the page; its events come with its ID */
   attach(): Promise<string>;
   detach(sessionId: string): void;
-  /** a call on a session; `answer` hears Chrome's reply in its place among the events, before the next one is heard */
-  forward(method: string, params: Record<string, unknown>, sessionId: string, answer: (reply: CdpReply) => void): void;
+  /**
+   * A call on a session; `answer` hears Chrome's reply in its place among the events, before the next one is heard. The
+   * function returned cancels it: no answer is heard for it after that.
+   */
+  forward(method: string, params: Record<string, unknown>, sessionId: string, answer: (reply: CdpReply) => void): () => void;
   /** hears every event of the browser, those of this server's own session included: the listener keeps its own */
   listen(listener: (event: CdpEvent) => void): () => void;
   /** the browser's `Browser.getVersion` */
@@ -180,11 +183,11 @@ class Pipe {
     for (const listener of [...this.listeners.get(`${message.sessionId ?? ""}\n${message.method}`) ?? []]) listener(params);
   }
 
-  /** Sends a call; `answer` hears its answer, or the error that stands for one, as soon as it comes. */
-  private send(method: string, params: Record<string, unknown>, sessionId: string | undefined, waitMs: number, answer: (message: Message) => void): void {
+  /** Sends a call; `answer` hears its answer, or the error that stands for one, as soon as it comes. Its number, or null. */
+  private send(method: string, params: Record<string, unknown>, sessionId: string | undefined, waitMs: number, answer: (message: Message) => void): number | null {
     if (this.ended) {
       answer({ error: { message: this.ended.message } });
-      return;
+      return null;
     }
     const id = ++this.next;
     const timer = setTimeout(() => {
@@ -193,6 +196,7 @@ class Pipe {
     }, waitMs);
     this.waiting.set(id, { answer, timer });
     this.output.write(`${JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) })}\0`);
+    return id;
   }
 
   /** A call to the browser, or with `sessionId` to that page. */
@@ -205,12 +209,18 @@ class Pipe {
 
   /**
    * An agent's own call (PageWire.forward): Chrome's answer as it gave it, heard before the events that follow it, as
-   * a client of Chrome's own would hear them.
+   * a client of Chrome's own would hear them. The function returned drops the call, its wait with it.
    */
-  forward(method: string, params: Record<string, unknown>, sessionId: string, answer: (reply: CdpReply) => void): void {
-    this.send(method, params, sessionId, AGENT_CALL_WAIT_MS, ({ error, result }) => answer(error
+  forward(method: string, params: Record<string, unknown>, sessionId: string, answer: (reply: CdpReply) => void): () => void {
+    const id = this.send(method, params, sessionId, AGENT_CALL_WAIT_MS, ({ error, result }) => answer(error
       ? { error: { code: error.code ?? -32000, message: error.message, ...(error.data === undefined ? {} : { data: error.data }) } }
       : { result: result ?? {} }));
+    return () => {
+      const call = id === null ? undefined : this.waiting.get(id);
+      if (id === null || call === undefined) return;
+      clearTimeout(call.timer);
+      this.waiting.delete(id);
+    };
   }
 
   /** Every event, whatever its session. */
@@ -419,6 +429,14 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
       const answer = await call("Runtime.evaluate", { expression: "[location.href, document.title]", returnByValue: true });
       [url, title] = (answer["result"] as { value: [string, string] }).value;
     };
+    // the browser tells of each change of the page's address and title (setDiscoverTargets), whoever made it: an agent's
+    // own DevTools Protocol connection, or the page itself
+    offs.push(pipe.on("Target.targetInfoChanged", (params) => {
+      const info = params["targetInfo"] as { targetId: string; url?: unknown; title?: unknown };
+      if (info.targetId !== targetId) return;
+      if (typeof info.url === "string") url = info.url;
+      if (typeof info.title === "string") title = info.title;
+    }));
     offs.push(pipe.on("Page.screencastFrame", (params) => {
       const metadata = params["metadata"] as { deviceWidth: number; deviceHeight: number };
       onFrame({ data: `data:image/jpeg;base64,${params["data"] as string}`, width: metadata.deviceWidth, height: metadata.deviceHeight });

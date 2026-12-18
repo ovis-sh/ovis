@@ -91,7 +91,11 @@ input.on("data", (chunk) => {
     if (method === "Browser.close" && how === "hangs") continue;
     // each session's events come with its ID: a frame for a screencast, a context for Runtime.enable before its answer
     if (method === "Runtime.enable" && sessionId) send({ method: "Runtime.executionContextCreated", params: { context: { id: 1 } }, sessionId });
+    // a call Chrome leaves unanswered, as a promise that never settles leaves Runtime.awaitPromise
+    if (method === "Runtime.awaitPromise") continue;
     send({ id, result: method === "Target.attachToTarget" ? { sessionId: "session-" + ++sessions } : answers[method] ?? {} });
+    // a navigation of any session changes the page's target: its address, and the title of the page it opened
+    if (method === "Page.navigate") send({ method: "Target.targetInfoChanged", params: { targetInfo: { targetId: "page-1", type: "page", url: params.url, title: "Opened " + params.url, attached: true } } });
     if (method === "Page.startScreencast" && sessionId) send({ method: "Page.screencastFrame", params: { data: Buffer.from(sessionId).toString("base64"), sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 800 } }, sessionId });
     if (method === "Browser.close") closed();
   }
@@ -191,6 +195,30 @@ it.skipIf(process.platform === "win32")("gives an agent's own connection a sessi
   expect(calls).toContain("Page.startScreencast @session-2");
   expect(calls).toContain("Target.detachFromTarget session-2");
   expect(calls).not.toContain("Page.stopScreencast @session-1");
+}));
+
+it.skipIf(process.platform === "win32")("follows the page's address and title as Chrome tells of them, after a navigation of an agent's own connection too", () => withFakeBrowser("", async ({ browser, gone }) => {
+  const page = await browser.openPage(EVENTS);
+  const session = await page.wire.attach();
+  const answered = Promise.withResolvers<void>();
+  page.wire.forward("Page.navigate", { url: "https://example.com/next" }, session, () => answered.resolve());
+  await answered.promise;
+  for (let tries = 0; tries < 200 && page.url() !== "https://example.com/next"; tries++) await Bun.sleep(10);
+  expect([page.url(), page.title()]).toEqual(["https://example.com/next", "Opened https://example.com/next"]);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("drops an agent's call it was told to cancel: no answer comes for it, not even the browser's end", () => withFakeBrowser("", async ({ browser, gone }) => {
+  const page = await browser.openPage(EVENTS);
+  const session = await page.wire.attach();
+  const heard: string[] = [];
+  const cancel = page.wire.forward("Runtime.awaitPromise", { promiseObjectId: "1" }, session, () => heard.push("cancelled"));
+  page.wire.forward("Runtime.awaitPromise", { promiseObjectId: "2" }, session, (reply) => heard.push("error" in reply ? reply.error.message : "answered"));
+  cancel();
+  page.close();
+  await gone();
+  expect(heard).toEqual(["the browser ended"]);
 }));
 
 it.skipIf(process.platform === "win32")("takes away the lock and the socket folder a browser that ended on its own left behind, before it says that the page is gone", () => withFakeBrowser("Page.captureScreenshot", async ({ browser, left }) => {

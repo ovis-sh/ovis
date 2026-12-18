@@ -1,8 +1,8 @@
 /**
  * Where agents' own DevTools Protocol connections come in (agent-cdp.ts): a WebSocket listener of this server's own on
- * this PC's loopback, 127.0.0.1 at a port the system picks, started for the first control. It is apart from the
- * server's other listeners, so nothing that reaches those reaches it: not the relay, Tailscale Serve, the LAN
- * listener, nor a hub that forwards another PC's routes. A connection is `ws://127.0.0.1:<port>/cdp/<panel>` with the
+ * this PC's loopback, 127.0.0.1 at a port the system picks, started for the first control and stopped once the last
+ * one ended. It is apart from the server's other listeners, so nothing that reaches those reaches it: not the relay,
+ * Tailscale Serve, the LAN listener, nor a hub that forwards another PC's routes. A connection is `ws://127.0.0.1:<port>/cdp/<panel>` with the
  * control's key in KEY_HEADER (ControlCdp), as Playwright's `connectOverCDP(url, { headers })` and chrome-devtools-mcp's
  * `--wsEndpoint` with `--wsHeaders` send it. It is let in from this PC alone, judged as the agent's routes judge a
  * caller (`browser_control_elsewhere`, browser-routes.ts): a loopback peer, no proxy's headers, this PC as its Host,
@@ -109,6 +109,15 @@ export class AgentCdpServer {
     connection.held = null;
     held.closed();
     return refusal("websocket_required", "Connect with a WebSocket.", 426);
+  }
+
+  /**
+   * Listens no more while no control is left, until the next one asks (url), on a port of its own then. The
+   * connections of the controls that ended were closed with them, and are let finish their close.
+   */
+  idle(): void {
+    void this.server?.stop();
+    this.server = null;
   }
 
   /** Closes every connection, and listens no more. */

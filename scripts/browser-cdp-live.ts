@@ -1,10 +1,10 @@
 // An agent drives a real site (https://example.com/ unless B4_SITE names another) with Playwright's connectOverCDP, at
 // the DevTools Protocol address its control names, on a stack of this run's own: the page runs in the host's agent
-// browser and the app's panel shows it. The agent navigates, reads the title and the first link, and clicks it. The
-// person takes the page over in the panel: the agent's clicks, keys, navigations and scripts fail with
-// browser_control_paused while its reads still answer, and it drives again once the page is handed back. A wrong key
-// is refused, no cookie is read and no other page opens; closing the browser in Playwright leaves the control, and
-// ending the control closes the connection.
+// browser and the app's panel shows it. The agent navigates, reads the title and the first link, and clicks it, and
+// browser.state follows it there. The person takes the page over in the panel: the agent's clicks, keys, navigations
+// and scripts fail with browser_control_paused while its reads still answer, and it drives again once the page is
+// handed back. A wrong key is refused, no cookie is read, no other page opens and the view keeps its size; a PDF of the
+// page prints; closing the browser in Playwright leaves the control, and ending the control closes the connection.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-cdp-live.ts
 //
@@ -107,7 +107,14 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     await shot("b4-agent-drives.png");
     const state = await sdk.browser.controlState(panelId);
     assert.deepEqual([state.control?.holder, state.control?.last_action?.by], ["agent", "agent"]);
-    return `"${title}", first link "${text}" (${href}), clicked to ${site.url()}`;
+    // the control says where the page went, though the agent's own connection took it there
+    let shown = state.control?.url;
+    for (let tries = 0; tries < 50 && shown !== site.url(); tries++) {
+      await Bun.sleep(100);
+      shown = (await sdk.browser.controlState(panelId)).control?.url;
+    }
+    assert.equal(shown, site.url(), "browser.state names the page the agent's connection opened");
+    return `"${title}", first link "${text}" (${href}), clicked to ${site.url()}, which browser.state names`;
   });
 
   await check("the person takes the page over in the panel: the agent's clicks, keys, navigations and scripts fail with browser_control_paused, and its reads still answer", async () => {
@@ -158,6 +165,15 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     assert.match(await failure(session.send("Fetch.enable")), /wasn't found/);
     await session.detach();
     assert.equal(site.context().pages().length, 1);
+    // the panel draws the page, and maps the person's clicks, at 1280x800: no other size
+    assert.match(await failure(site.setViewportSize({ width: 800, height: 600 })), /1280x800/);
+  });
+
+  await check("it prints the page to a PDF, through the stream its own printToPDF was given", async () => {
+    assert.ok(site !== null);
+    const pdf = await site.pdf();
+    assert.equal(pdf.subarray(0, 5).toString("latin1"), "%PDF-");
+    return `${pdf.length} bytes`;
   });
 
   await check("closing the browser in Playwright ends the connection alone: the control stays, and the agent connects again", async () => {
