@@ -33,9 +33,11 @@
  * (Playwright's `connectOverCDP`): the start answers `cdp`, a WebSocket address on this PC's loopback, a listener of
  * the server's own that neither the relay nor any other device reaches. It is let in as the agent's side is, from
  * this PC itself, with the key in KEY_HEADER and no Origin. The connection sees one browser holding one page, the
- * control's, on a session of its own beside the server's (apps/host/services/browser/agent-cdp.ts): it reads no
- * cookie, sends no file, opens no other page, and while the person holds the page a command that acts on it is
- * answered with an error naming `browser_control_paused`. It closes when the control ends.
+ * control's, on a session of its own beside the server's (apps/host/services/browser/agent-cdp.ts): its cookie reads
+ * are refused and network events reach it without cookies (a script it runs in the page sees what `document.cookie`
+ * shows), it sends no file, opens no other page and keeps the page's CONTROL_VIEWPORT, and while the person holds the
+ * page a command that acts on it is answered with an error naming `browser_control_paused`. It closes when the control
+ * ends.
  */
 import { browserPanelUrl } from "./browser-panel.ts";
 

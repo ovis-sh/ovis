@@ -38,8 +38,9 @@ export interface ControlOptions extends BrowserPanelOptions {
 /**
  * Where a tool that speaks the Chrome DevTools Protocol connects to the controlled page, on this PC's loopback:
  * `chromium.connectOverCDP(cdp.url, { headers: cdp.headers })` in Playwright. The connection sees one browser holding
- * this one page; it reads no cookie, sends no file and opens no other page, and while the person uses the page a
- * command that acts on it fails with `browser_control_paused`. It closes when the control ends.
+ * this one page; its cookie reads are refused (a script it runs in the page sees what `document.cookie` shows), it
+ * sends no file, opens no other page and keeps the page's 1280x800 view, and while the person uses the page a command
+ * that acts on it fails with `browser_control_paused`. It closes when the control ends.
  */
 export interface BrowserCdp {
   readonly url: string;

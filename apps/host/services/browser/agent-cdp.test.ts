@@ -465,4 +465,25 @@ describe("review round 1", () => {
     await call("Page.navigate", { url: "https://example.com/" }, session);
     expect(did).toEqual([{ kind: "navigate", target: "https://example.com/" }]);
   });
+
+  it("registers no script for the page while the person holds it, which would run on their own navigation or at once; an empty one, as Playwright marks its world with, still goes", async () => {
+    const { fake, gate, call, attach } = connection();
+    const session = await attach();
+    gate.refusal = "browser_control_paused";
+    for (const params of [{ source: "document.body.remove()" }, { source: "document.body.remove()", runImmediately: true }]) {
+      expect((await call("Page.addScriptToEvaluateOnNewDocument", params, session)).error?.data).toBe("browser_control_paused");
+    }
+    await call("Page.addScriptToEvaluateOnNewDocument", { source: "", worldName: "__playwright_utility_world__" }, session);
+    gate.refusal = null;
+    await call("Page.addScriptToEvaluateOnNewDocument", { source: "window.seen = 1" }, session);
+    expect(fake.forwarded.map((one) => one.params["source"])).toEqual(["", "window.seen = 1"]);
+  });
+
+  it("lets a discovery turned off while an earlier one waited stay off, and announces the page once for one that stands", async () => {
+    const { events, call } = connection();
+    await Promise.all([call("Target.setDiscoverTargets", { discover: true }), call("Target.setDiscoverTargets", { discover: false })]);
+    expect(events().filter((event) => event.method === "Target.targetCreated")).toEqual([]);
+    await call("Target.setDiscoverTargets", { discover: true });
+    expect(events().filter((event) => event.method === "Target.targetCreated")).toHaveLength(1);
+  });
 });

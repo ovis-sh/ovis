@@ -189,7 +189,7 @@ Playwright connects to it with the key in the `x-ovis-browser-key` header (`cdp.
 an environment variable, never written in the script or passed as its argument:
 
 ```js
-// drive.mjs, with playwright (or playwright-core) installed
+// drive.mjs, with playwright installed (with playwright-core alone, import from "playwright-core")
 import { chromium } from "playwright";
 const browser = await chromium.connectOverCDP(process.env.OVIS_CDP_URL, {
   headers: { "x-ovis-browser-key": process.env.OVIS_BROWSER_KEY },
@@ -203,9 +203,9 @@ await browser.close(); // ends this connection only: the page and your control s
 OVIS_CDP_URL='CDP_URL' OVIS_BROWSER_KEY='KEY' node drive.mjs
 ```
 
-The one page there is the panel's. A new page, cookie reads and file uploads are refused. While the person holds
-the page, a click, a key, a navigation or `page.evaluate` fails with `browser_control_paused`: stop, and do step 4.
-The connection closes when your control ends.
+The one page there is the panel's, at 1280x800. A new page, another size, cookie reads and file uploads are
+refused. While the person holds the page, a click, a key, a navigation or `page.evaluate` fails with
+`browser_control_paused`: stop, and do step 4. The connection closes when your control ends.
 
 ## Hand a task to another agent
 

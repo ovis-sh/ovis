@@ -22,6 +22,7 @@
   another tool that speaks the Chrome DevTools Protocol: `browser.control` answers a `cdp`
   address on this PC's loopback, which takes the control's key in a header and which no other
   device reaches, the relay included. The tool sees that one page alone, beside the panel's own
-  view of it: it reads no cookie, sends no file and opens no other page, and while you hold the
-  page its clicks, keys, navigations and scripts are refused. The connection closes with the
-  control.
+  view of it: its cookie reads are refused and the cookies requests carry are left out of what
+  it hears (a script it runs in the page still sees what the page's own scripts see), it sends
+  no file, opens no other page and keeps the page's size, and while you hold the page its
+  clicks, keys, navigations and scripts are refused. The connection closes with the control.

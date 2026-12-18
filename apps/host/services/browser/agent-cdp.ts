@@ -22,8 +22,8 @@
  *   clicks, at CONTROL_VIEWPORT.
  *
  * The person comes first, as with the actions of browser-control.ts: while they hold the page, a command that acts on
- * it (ACTS: input, a navigation, a script, a DOM write, a scroll, a dialog) is answered with an error that names
- * `browser_control_paused`, checked right before it is sent. A script (`Runtime.evaluate`, `Runtime.callFunctionOn`)
+ * it (ACTS: input, a navigation, a script, a DOM write, a scroll, a dialog), or registers a script for it, is answered
+ * with an error that names `browser_control_paused`, checked right before it is sent. A script (`Runtime.evaluate`, `Runtime.callFunctionOn`)
  * is answered as one that threw that error instead: Playwright words any other failure of a script as a navigation and
  * tries its action again until it times out, where a thrown error stops the action at once with the code in its
  * message. Reads, and the settings a tool makes as it connects, still answer.
@@ -187,6 +187,8 @@ export class AgentCdp {
   private readonly streams = new Set<string>();
   private readonly unlisten: () => void;
   private discover = false;
+  /** counts the discovery calls: the last one stands */
+  private discoverTurn = 0;
   /** the session the tool's auto-attach brings, or is bringing */
   private autoAttached: Promise<string> | null = null;
   private closed = false;
@@ -271,6 +273,12 @@ export class AgentCdp {
     if (method === "Page.navigate" && controlUrl(params["url"]) === null) throw controlRefused("browser_not_web");
     if (method === "Emulation.setDeviceMetricsOverride" && !sameView(params)) throw new CdpRefused(-32000, VIEW);
     let heard = forwarded;
+    // a script registered for the page runs on the person's own next navigation, or at once (runImmediately): it waits
+    // for the page like a script does. An empty one, Playwright's mark of its own world, runs nothing
+    if (method === "Page.addScriptToEvaluateOnNewDocument" && params["source"] !== "") {
+      const refusal = this.gate.refusal();
+      if (refusal !== null) throw controlRefused(refusal);
+    }
     if (ACTS.has(method)) {
       const refusal = this.gate.refusal();
       if (refusal !== null && SCRIPTS.has(method)) return Promise.resolve(thrown(refusal));
@@ -320,10 +328,15 @@ export class AgentCdp {
       case "Browser.close":
         setTimeout(() => this.socket.close("Browser.close"), 0);
         return {};
+      // the last one asked stands: an enable that a later call overtook while it waited for the page announces nothing
       case "Target.setDiscoverTargets": {
         const discover = params["discover"] === true;
-        if (discover && !this.discover) this.emit({ method: "Target.targetCreated", params: { targetInfo: await this.info() }, ...on });
+        const was = this.discover;
+        const turn = ++this.discoverTurn;
         this.discover = discover;
+        if (!discover || was) return {};
+        const targetInfo = await this.info();
+        if (this.discoverTurn === turn) this.emit({ method: "Target.targetCreated", params: { targetInfo }, ...on });
         return {};
       }
       case "Target.getTargets":
