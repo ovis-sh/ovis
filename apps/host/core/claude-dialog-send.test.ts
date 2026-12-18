@@ -460,6 +460,43 @@ it.skipIf(!linux).each(["send", "take_back"] as const)("%s on a withheld paste a
   expect(typed().map(call => call.params["keys"])).toEqual(action === "send" ? [["Enter"]] : [["esc"], ["esc"]]);
 });
 
+async function withheldPaste(text: string, shownAfterPaste: string) {
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = [RULE, "❯ ", RULE].join("\n");
+  onCall = call => { if (call.method === "pane.send_text") screen = [RULE, shownAfterPaste, RULE].join("\n"); };
+  const withheld = await submit()("w:p1", text, text.replace(/\n/g, "\r"), Date.now()).catch((error: unknown) => error);
+  if (!(withheld instanceof WithheldEnterError)) throw new Error("Expected WithheldEnterError");
+  calls.length = 0;
+  onCall = () => {};
+  return (action: "send" | "take_back") => ({ withheld: { action, identity: withheld.identity, pasted: withheld.pasted } });
+}
+
+it.skipIf(!linux).each(["send", "take_back"] as const)("%s refuses an emptied box, where the withheld paste no longer is", async action => {
+  const again = await withheldPaste("hello", "❯ hello extra");
+  screen = [RULE, "❯ ", RULE].join("\n");
+  await expect(submit()("w:p1", "hello", "hello", Date.now(), false, undefined, again(action))).rejects.toMatchObject({ code: "input_changed" });
+  expect(typed()).toEqual([]);
+});
+
+it.skipIf(!linux)("refuses Take it back while Claude works, since Esc would stop its turn, pressing nothing", async () => {
+  const again = await withheldPaste("hello", "❯ hello extra");
+  screen = [RULE, "❯ hello", RULE].join("\n");
+  status = "working";
+  await expect(submit()("w:p1", "hello", "hello", Date.now(), false, undefined, again("take_back"))).rejects.toMatchObject({ code: "agent_not_ready" });
+  expect(typed()).toEqual([]);
+});
+
+it.skipIf(!linux)("takes back a withheld paste Claude folded into a placeholder", async () => {
+  const text = "first\nsecond\nthird";
+  const again = await withheldPaste(text, "❯ [Pasted text #1 +5 lines]");
+  screen = [RULE, "❯ [Pasted text #1 +2 lines]", RULE].join("\n");
+  let keys = 0;
+  onCall = call => { if (call.method === "pane.send_keys" && ++keys === 2) screen = [RULE, "❯ ", RULE].join("\n"); };
+  await submit()("w:p1", text, text.replace(/\n/g, "\r"), Date.now(), false, undefined, again("take_back"));
+  expect(typed().map(call => call.params["keys"])).toEqual([["esc"], ["esc"]]);
+});
+
 it.skipIf(!linux).each(["matching", "wrong-lines", "extra-words"] as const)(
   "handles fresh multiline pastes Claude folds into a placeholder (%s)", async mode => {
     const text = "first\nsecond\nthird";

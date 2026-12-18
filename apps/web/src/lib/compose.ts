@@ -62,12 +62,15 @@ export function pendingActionUncertain(code: string, state: string): boolean {
 /** `withheld`: the message Claude Code's box holds with its Enter withheld, which Send it and Take it back act on */
 export type DraftRefusal = { note: string; draft: string } | { note: string; anyway: true; plain?: boolean } | { note: string; withheld: string };
 
-/** A Claude send pasted with its Enter withheld (FALLBACK_ENTER_WITHHELD_MESSAGE), or found changed (`input_changed`) by Send it or Take it back */
-export function withheldRefusal(text: string, code?: "input_changed"): DraftRefusal {
+/**
+ * A Claude send pasted with its Enter withheld (FALLBACK_ENTER_WITHHELD_MESSAGE), or Send it or Take it back refused:
+ * `changed` when Claude's box no longer holds exactly the message (`input_changed`), `note` for any other reason.
+ */
+export function withheldRefusal(text: string, note?: string, changed = false): DraftRefusal {
   return {
-    note: code === "input_changed"
+    note: changed
       ? t("Nothing was pressed: Claude Code's input box no longer holds exactly this message. Check the terminal.")
-      : t("Not sent yet: the message is in Claude Code's input box, but Enter was held back because a menu could not be ruled out."),
+      : note ?? t("Not sent yet: the message is in Claude Code's input box, but Enter was held back because a menu could not be ruled out."),
     withheld: text,
   };
 }

@@ -91,23 +91,39 @@ it("refuses Send it or Take it back on any path but an immediate send of the mes
 });
 
 it("answers Send it and Take it back only for the message whose Enter was withheld, on its pane, once it went", async () => {
-  const d = delivery({ pid: 41001, name: "codex" }, "idle");
-  const identity = { agent: "claude", terminalId: "p", session: "s1" };
-  await d.submit(1, "immediate", "hello", { payload: "hello", withheld: "send" });
-  expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+  // a Claude behind hc, so the arrival needs no local Claude record; submitText checks the paste's own Claude
+  process.env["OVIS_HC_MACHINE"] = "test";
+  try {
+    const d = delivery({ pid: 41000, name: "2.1.302", argv0: "Claude", argv: ["Claude"] }, "idle", undefined, "claude");
+    const identity = { agent: "claude", terminalId: "p", session: "s1" };
+    await d.submit(1, "immediate", "hello", { payload: "hello", withheld: "send" });
+    expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(d.submitted).toEqual([]);
+    d.hooks.submitText = () => { throw new WithheldEnterError(identity as never, "hello "); };
+    await d.submit(2, "immediate", "hello", { payload: "hello" });
+    expect(d.result("submit-result", 2)).toMatchObject({ ok: false, code: "submit_partial" });
+    delete d.hooks.submitText;
+    await d.submit(3, "immediate", "another", { payload: "another", withheld: "send" });
+    expect(d.result("submit-result", 3)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    await d.submit(4, "immediate", "hello", { payload: "hello", withheld: "take_back" });
+    expect(d.result("submit-result", 4)).toMatchObject({ ok: true });
+    expect(d.submissions.at(-1)?.["withheld"]).toEqual({ action: "take_back", identity, pasted: "hello " });
+    await d.submit(5, "immediate", "hello", { payload: "hello", withheld: "send" });
+    expect(d.result("submit-result", 5)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(d.submitted).toEqual(["hello", "hello"]);
+  } finally {
+    delete process.env["OVIS_HC_MACHINE"];
+  }
+});
+
+it("never lets Pi take Send it or Take it back, which are for the Claude the paste went to", async () => {
+  const d = delivery({ pid: 41001, name: "node", argv: ["node", "/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"] }, "idle", undefined, "pi");
+  for (const [id, action] of [[1, "send"], [2, "take_back"]] as const) {
+    await d.submit(id, "immediate", "hello", { payload: "hello", withheld: action });
+    expect(d.result("submit-result", id)).toMatchObject({ ok: false, code: "pending_target_changed" });
+  }
+  expect(d.writes).toEqual([]);
   expect(d.submitted).toEqual([]);
-  d.hooks.submitText = () => { throw new WithheldEnterError(identity as never, "hello "); };
-  await d.submit(2, "immediate", "hello", { payload: "hello" });
-  expect(d.result("submit-result", 2)).toMatchObject({ ok: false, code: "submit_partial" });
-  d.hooks.submitText = undefined;
-  await d.submit(3, "immediate", "another", { payload: "another", withheld: "send" });
-  expect(d.result("submit-result", 3)).toMatchObject({ ok: false, code: "pending_target_changed" });
-  await d.submit(4, "immediate", "hello", { payload: "hello", withheld: "take_back" });
-  expect(d.result("submit-result", 4)).toMatchObject({ ok: true });
-  expect(d.submissions.at(-1)?.["withheld"]).toEqual({ action: "take_back", identity, pasted: "hello " });
-  await d.submit(5, "immediate", "hello", { payload: "hello", withheld: "send" });
-  expect(d.result("submit-result", 5)).toMatchObject({ ok: false, code: "pending_target_changed" });
-  expect(d.submitted).toEqual(["hello", "hello"]);
 });
 
 // #511: herdr can keep naming an agent that has exited; the pane's own shell in front is no agent for a message

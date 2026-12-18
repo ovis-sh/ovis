@@ -4,7 +4,7 @@ import { withoutTrailingBreaks } from "../../../packages/protocol/launch-rules.t
 import { stripVTControlCharacters } from "node:util";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { displayWidth, secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
-import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped, WITHHELD_CHANGED_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
+import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped, WITHHELD_CHANGED_MESSAGE, WITHHELD_WORKING_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneProcessInfo, paneRead, paneScrollInfo, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
 import { claudeGeneration, claudeWriteTarget, localClaude, selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
@@ -435,7 +435,7 @@ export const CLAUDE_DIALOG_WAIT_MS = 10 * 60_000;
  * send's own (a queued message's pending writer, a composer send's connection).
  */
 export async function freeClaudeBox(writer: Writer, paneId: string, working: boolean, authorize: () => void, deadline: number, automatic = false, sent = lastChatSubmitted(paneId),
-  target = localClaude("claude") ? claudeWriteTarget(paneId, claudeGeneration(paneId)) : undefined): Promise<void> {
+  target = localClaude("claude") ? claudeWriteTarget(paneId, claudeGeneration(paneId)) : undefined, pastedHere = false): Promise<void> {
   let refused: unknown;
   const allowed = (): boolean => { try { authorize(); return target?.current() !== false; } catch (error) { refused = error; return false; } };
   const writerRefusal = () => writer.kind === "ovis" ? writer.targetGuard?.refusal?.() : undefined;
@@ -443,7 +443,8 @@ export async function freeClaudeBox(writer: Writer, paneId: string, working: boo
   const [live, colors] = await claudeBoxReads(paneId);
   if (!claudeInputDraft(live, colors)) return;
   const box = claudeDraftRows(live);
-  const typed = claudeRestoredDraft(live, colors, sent, true) !== null;
+  // `pastedHere`: Take it back on a paste whose Enter was withheld, folded or not, which Claude never recorded as sent
+  const typed = claudeRestoredDraft(live, colors, sent, true) !== null || (pastedHere && sent !== null && claudeFoldedPasteMatches(live, sent));
   if (box === null || working || automatic || (!typed && !await restoredPaste(paneId, live, sent))) {
     throw new InputDraftError(claudeClearableDraft(live, colors), undefined, claudeSendAnywayBox(live), claudeRefusalMessage(live));
   }
@@ -484,7 +485,8 @@ async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined
   return new HerdrError("agent_not_ready", "Wait for Claude to finish starting before sending.");
 }
 
-type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined };
+/** `withheld`: the paste must still be there, as Send it and Take it back require; an empty box is not ready for them */
+type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined; withheld?: true };
 
 /** Whitespace that ends a paste is cut from the row that shows it: hc's text read drops it at the row's end. */
 const rowEndTrimmed = (pasted: string): string | undefined => {
@@ -512,7 +514,7 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
   if (expected?.over) {
     return draft && claudeSendAnywayMatches(screen, expected.over, expected.pasted);
   }
-  if (!draft) return !expected || (claudeInputBoxContent(screen) ?? "❯") === "❯";
+  if (!draft) return !expected || (!("withheld" in expected && expected.withheld) && (claudeInputBoxContent(screen) ?? "❯") === "❯");
   if (!expected) return false;
   return claudeRestoredDraft(screen, colors, expected.pasted, true) !== null
     || claudeFoldedPasteMatches(screen, expected.pasted);
@@ -672,13 +674,15 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       if (!target || now?.agent !== "claude" || now.terminalId !== pastedTo.terminalId || now.session !== pastedTo.session) {
         throw new HerdrError("pending_target_changed", "Claude's terminal or conversation changed since the message was pasted; nothing was pressed");
       }
-      const holds = () => claudeInputReady(paneId, attachments.get(paneId)?.cols, { pasted });
+      const holds = () => claudeInputReady(paneId, attachments.get(paneId)?.cols, { pasted, withheld: true });
       const changed = () => new HerdrError("input_changed", WITHHELD_CHANGED_MESSAGE);
       if (!await holds()) throw changed();
       inTime();
       if (action === "take_back") {
+        // Esc during a turn stops Claude's turn rather than clearing its box
+        if (working) throw new HerdrError("agent_not_ready", WITHHELD_WORKING_MESSAGE);
         try {
-          await freeClaudeBox(activeWriter, paneId, working, authorize, arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS), false, pasted, target);
+          await freeClaudeBox(activeWriter, paneId, false, authorize, arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS), false, pasted, target, true);
         } catch (error) {
           if (error instanceof InputDraftError) throw changed();
           throw error;
