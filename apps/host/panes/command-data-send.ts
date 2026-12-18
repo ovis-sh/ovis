@@ -17,18 +17,9 @@ export function commandDataRoute(command: CommandSend, text: string): CommandDat
   return agentDriver(command.agent).commands?.route(command.invocations[0]!.name, text) ?? null;
 }
 
-/**
- * A pane's catalog with the rows Chat leaves out of its palette for want of a result (`chatPaletteHidden`) offered again
- * where their command goes as data and its answer is the result: `/plan` of a Codex on Ovis's own server.
- */
+/** Offer forms with a native result only on the pane whose connection supplies it. */
 export function withDataRoutes(agent: string | null, paneId: string, commands: SlashCommand[]): SlashCommand[] {
-  const offers = agentDriver(agent).commands?.offers;
-  if (!offers) return commands;
-  return commands.map((command) => {
-    if (!command.chatPaletteHidden || command.source !== "builtin" || !offers(paneId, command.name)) return command;
-    const { chatPaletteHidden: _, ...offered } = command;
-    return offered;
-  });
+  return agentDriver(agent).commands?.liveCatalog?.(paneId, commands) ?? commands;
 }
 
 /**
@@ -37,11 +28,11 @@ export function withDataRoutes(agent: string | null, paneId: string, commands: S
  * request may have run without an answer, or ran and failed, so the command is not typed again.
  * `mayWrite` asks the sender once more right before the request's bytes leave; false sends nothing (null).
  */
-export async function sendCommandAsData(pane: HerdrPane, route: CommandDataRoute, mayWrite: () => boolean, openCodeStateDir?: string): Promise<DataSent | null> {
+export async function sendCommandAsData(pane: HerdrPane, route: CommandDataRoute, mayWrite: () => boolean, openCodeStateDir?: string, confirm?: () => Promise<boolean>): Promise<DataSent | null> {
   const commands = agentDriver(route.agent).commands;
   if (!commands) return null;
   return commands.send({
-    pane, mayWrite,
+    pane, mayWrite, confirm,
     openCode: () => openCodePaneService(pane, undefined, openCodeStateDir),
     omoSocket: () => omoPaneSocket(pane),
   }, route);

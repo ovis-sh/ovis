@@ -1,9 +1,36 @@
 import { expect, it, spyOn } from "bun:test";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { typingLeases } from "../terminal/typing-lease.ts";
 import * as herdr from "../herdr/client.ts";
 import * as launcher from "../panes/agent-launch.ts";
+import { launchedAgents } from "../panes/launched-agents.ts";
 import { AgentController } from "./agent-controller.ts";
 import { SessionManager } from "./session-manager.ts";
+
+it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("only sets up the host's Codex home on launches without a pane-specific home", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ovis-native-codex-"));
+  const host = join(root, "host");
+  const sessions = new SessionManager(() => "runtime");
+  const agents = new AgentController({ codexStatuslineHome: () => host }, sessions);
+  const create = spyOn(sessions, "create").mockResolvedValue({ workspace_id: "w", pane_id: "local-codex" });
+  const start = spyOn(herdr, "agentStart").mockResolvedValue({});
+  const agent = { kind: "codex", name: "local-codex" };
+  try {
+    for (const key of ["HOME", "CODEX_HOME"]) {
+      expect(await agents.open({ env: { [key]: join(root, "other") } }, agent)).toMatchObject({ agent_started: true });
+      expect(readdirSync(root)).toEqual([]);
+    }
+    expect(await agents.open({}, agent)).toMatchObject({ agent_started: true });
+    expect(readFileSync(join(host, "config.toml"), "utf8")).toContain("thread-id");
+  } finally {
+    launchedAgents.forget("local-codex");
+    start.mockRestore();
+    create.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 for (const result of ["ready", "unavailable", "replaced", "queue failed", "replaced while queuing"] as const) {
   it(`binds the first message to its requesting page and the launched process (${result})`, async () => {
@@ -128,5 +155,36 @@ it("verifies an Antigravity side question in its pane lane and keeps the guard u
   } finally {
     prompt.mockRestore();
     transcript.mockRestore();
+  }
+});
+
+it("parallelizes and deduplicates has(kind) calls in available()", async () => {
+  const agents = new AgentController({}, new SessionManager(() => "one"));
+  const manifests = spyOn(herdr, "agentManifests").mockResolvedValue({
+    manifests: [{ agent: "codex" }, { agent: "cmd" }],
+  } as unknown as Awaited<ReturnType<typeof herdr.agentManifests>>);
+  const which = spyOn(Bun, "which").mockReturnValue(null);
+  const counts = new Map<string, number>();
+  let active = 0;
+  let peak = 0;
+  const gates: (() => void)[] = [];
+  try {
+    const pending = agents.available(async (kind) => {
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise<void>((resolve) => { gates.push(resolve); setImmediate(resolve); });
+      active--;
+      return kind === "gjc";
+    });
+    const list = await pending;
+    expect(peak).toBeGreaterThan(1);
+    for (const [, count] of counts) expect(count).toBe(1);
+    expect(list.find((entry) => entry.kind === "gjc")?.installed).toBe(true);
+    expect(list.find((entry) => entry.kind === "cmd")?.installed).toBe(false);
+  } finally {
+    for (const wake of gates) wake();
+    which.mockRestore();
+    manifests.mockRestore();
   }
 });

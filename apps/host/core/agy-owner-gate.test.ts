@@ -8,6 +8,7 @@ import * as selection from "../panes/agy-selection.ts";
 import { handlePromptRequest } from "../panes/prompt.ts";
 import { type Fixture, withOwner } from "./agy-owner-gate.fake.ts";
 import { FIRST_MESSAGE_OWNER } from "./pending.ts";
+import { captureSubmittedTarget, verifyAgyArrival } from "./target-guard.ts";
 
 async function readCard(f: Fixture) {
   f.pane.agent_status = "blocked";
@@ -62,6 +63,19 @@ async function switchOnConnect(f: Fixture, method: string, send: () => Promise<v
 const message = { type: "submit", id: 1, text: "for-A", payload: "for-A" } as const;
 
 describe.if(process.platform === "linux")("agy conversation ownership on one foreground PID", () => {
+  it("a delayed submission cannot release a newer Agy visit", () => withOwner(async f => {
+    const capture = () => captureSubmittedTarget(f.id, false, () => null, false);
+    const old = capture();
+    f.move("B");
+    expect(await selection.agySelection(f.id)).toBeString();
+    const current = capture();
+    expect(current.agyVisit).not.toBe(old.agyVisit);
+    expect(() => verifyAgyArrival(old, { agent: null }, true)).toThrow(HerdrError);
+    expect(capture()).toMatchObject({ agyOwned: true, agyVisit: current.agyVisit });
+    expect(() => verifyAgyArrival(current, { agent: null }, true)).toThrow(HerdrError);
+    expect(capture().agyOwned).toBe(false);
+  }));
+
   it("delivers the answer once when the same owner keeps the question open", () => withOwner(async f => {
     const first = await card(f);
     expect(await card(f)).toBe(first);
@@ -242,6 +256,17 @@ describe.if(process.platform === "linux")("agy conversation ownership on one for
     expect(f.writes).toEqual(["A:pane.send_text:for-A", "A:pane.send_keys:Enter"]);
   }));
 
+  it.each(["same", "changed"])("delivers offline only to the original Agy conversation (%s)", scenario => withOwner(async f => {
+    const page = f.connect();
+    await f.status("working");
+    await f.delivery.pendingFrames.submit(page, { ...message, pane_id: f.id, delivery: "queue", agent_only: true });
+    f.disconnect(page);
+    expect(f.delivery.pending.list(page, f.id)[0]?.state).toBe("queued");
+    if (scenario === "changed") f.move("B");
+    await f.status("idle");
+    expect(f.writes).toEqual(scenario === "same" ? ["A:pane.send_text:for-A", "A:pane.send_keys:Enter"] : []);
+  }));
+
   it.each(["same", "changed"])("resends a held copy only to its original owner on reconnect (%s)", scenario => withOwner(async f => {
     const resume = crypto.randomUUID();
     const page = f.connect(resume);
@@ -249,9 +274,9 @@ describe.if(process.platform === "linux")("agy conversation ownership on one for
     await f.status("working");
     const original = await selection.agySelection(f.id);
     if (original === null) throw new TypeError("Missing owner before queueing");
-    await f.delivery.pendingFrames.submit(page, { ...frame, delivery: "queue" });
+    await f.delivery.pendingFrames.submit(page, { ...frame, delivery: "hold" });
     const queued = f.delivery.pending.list(page, f.id)[0];
-    if (!queued || queued.state !== "queued") throw new TypeError("Expected a queued message");
+    if (!queued || queued.state !== "held") throw new TypeError("Expected a held message");
     f.disconnect(page);
     const held = f.delivery.pending.get(page, f.id, queued.id);
     expect(held?.identity.agySelection).toBe(original);

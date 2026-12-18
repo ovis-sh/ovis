@@ -36,47 +36,31 @@ export const CURSOR_KEY_NAMES: Record<string, string> = { A: "up", B: "down", C:
 type Display = { fg?: string | undefined; bg?: string | undefined; cursor?: string | undefined; cell?: [number, number] };
 
 /** Where terminal output stands: between sequences, or inside an escape, a CSI, or an OSC/DCS/APC/PM/SOS string. */
-type SequenceState = "ground" | "escape" | "csi" | "string" | "string-escape";
+type SequenceState = "ground" | "escape" | "csi" | "string";
 
 /** Where `text` leaves output that stood at `state`: CAN and SUB cancel a sequence, BEL or ST ends a string. */
 function sequenceAfter(state: SequenceState, text: string): SequenceState {
-  const len = text.length;
-  for (let at = 0; at < len; at++) {
-    if (state === "ground") {
-      // In ground state, CAN/SUB keep state at "ground"; only ESC (0x1b) can transition out.
-      const esc = text.indexOf("\x1b", at);
-      if (esc === -1) return "ground";
-      state = "escape";
-      at = esc;
-      continue;
-    }
+  // Every ESC starts afresh, even in a string: ESC \ ends it, and any other ESC begins a new sequence.
+  // After the last ESC, reaching ground is final for this frame.
+  let at = 0;
+  if (text.includes("\x1b")) {
+    state = "escape";
+    at = text.lastIndexOf("\x1b") + 1;
+  } else if (state === "ground") return state;
+  for (; at < text.length; at++) {
     const code = text.charCodeAt(at);
-    if (code === 0x18 || code === 0x1a) {
-      state = "ground";
-      continue;
-    }
+    if (code === 0x18 || code === 0x1a) return "ground";
     switch (state) {
       case "escape":
         if (code === 0x5b) state = "csi";
         else if (code === 0x5d || code === 0x50 || code === 0x5f || code === 0x5e || code === 0x58) state = "string";
-        // an intermediate (0x20-0x2f) or another ESC keeps it an escape
-        else if (code !== 0x1b && (code < 0x20 || code > 0x2f)) state = "ground";
+        else if (code < 0x20 || code > 0x2f) return "ground";
         break;
       case "csi":
-        if (code === 0x1b) state = "escape";
-        else if (code >= 0x40 && code <= 0x7e) state = "ground";
+        if (code >= 0x40 && code <= 0x7e) return "ground";
         break;
       case "string":
-        if (code === 0x07) state = "ground";
-        else if (code === 0x1b) state = "string-escape";
-        break;
-      case "string-escape":
-        // ESC \ is ST; any other byte follows an ESC that ended the string, so it is read as an escape's
-        if (code === 0x5c) state = "ground";
-        else {
-          state = "escape";
-          at--;
-        }
+        if (code === 0x07) return "ground";
         break;
     }
   }
@@ -155,6 +139,8 @@ export interface CoreAttachOptions {
   /** hc's first paint is all in onData now (its PAINT_END came): what follows is the program's live output */
   onPaintEnd: () => void;
   onExit: (code: number | null, terminalFinished?: boolean) => void;
+  /** Post-paint frames that may contain control strings, including split introducers. */
+  liveOutput?: { feed(data: string, atGround: boolean): void; reset(): void; close(): void };
   /** A joiner's private output stream. The original channel still owns all typing and size changes. */
   observer?: { onResize(cols: number, rows: number): void };
 }
@@ -172,6 +158,8 @@ export class CoreAttachSession {
   readonly replayPrefix = CLEAR_JOINER_HISTORY;
   readonly exited: Promise<void>;
   private channel: Channel | null = null;
+  private checking: ReturnType<typeof Promise.withResolvers<boolean>> | null = null;
+  private waiting: ReturnType<typeof Promise.withResolvers<boolean>> | null = null;
   private closed = false;
   private paused = false;
   private owed = 0;
@@ -218,7 +206,11 @@ export class CoreAttachSession {
     this.end = (code, terminalFinished) => {
       if (ended) return;
       ended = true;
+      options.liveOutput?.close();
       this.closed = true;
+      this.checking?.resolve(false);
+      this.waiting?.resolve(false);
+      this.checking = this.waiting = null;
       for (const { admission } of this.typed.splice(0)) admission.leave();
       const tail = decoder.decode();
       if (tail) options.onData(tail);
@@ -242,14 +234,18 @@ export class CoreAttachSession {
         this.settle();
         let text = decoder.decode(payload, { stream: true });
         this.trackCursorMode(text);
-        this.sequence = sequenceAfter(this.sequence, text);
+        const previous = this.sequence;
+        this.sequence = sequenceAfter(previous, text);
         const end = paintTail === null ? null : PAINT_ENDED.exec(paintTail + text);
         const painted = end !== null;
         // A channel frame can contain the end of the paint and live bytes.
         // Do not discard a live clipboard event as part of the joiner's replay.
+        const boundary = end ? end.index + end[0].length - (paintTail?.length ?? 0) : 0;
+        const live = options.liveOutput && !observer && !this.paused && (painted || paintTail === null)
+          && (previous === "string" || previous === "escape" || this.sequence === "string"
+            || this.sequence === "escape" || text.includes("\x1b]")) ? text.slice(boundary) : "";
         let after = "";
         if (observer && end) {
-          const boundary = end.index + end[0].length - (paintTail?.length ?? 0);
           after = text.slice(boundary);
           text = text.slice(0, boundary);
         }
@@ -263,6 +259,7 @@ export class CoreAttachSession {
         if (text) options.onData(text.includes(FOCUS_OFF) ? text.replaceAll(FOCUS_OFF, FOCUS_OFF + FOCUS_ON) : text);
         if (painted) options.onPaintEnd();
         if (after && !this.closed) options.onData(after.includes(FOCUS_OFF) ? after.replaceAll(FOCUS_OFF, FOCUS_OFF + FOCUS_ON) : after);
+        if (live && !this.closed && !this.paused) options.liveOutput?.feed(live, this.sequence === "ground");
         if (this.askWaiting !== null && this.sequence === "ground") {
           const focusOn = this.askWaiting;
           this.askWaiting = null;
@@ -285,6 +282,7 @@ export class CoreAttachSession {
       try {
         if (this.cols !== options.cols || this.rows !== options.rows) channel.resize(this.cols, this.rows);
         for (const { data, automatic, admission } of queued) handOverAs(admission, () => automatic ? channel.writeAutomatic(data) : channel.write(data));
+        void this.checkInput();
         this.settle();
         this.report();
         // the viewer's terminal answers through write(), as it answered `hc attach`
@@ -381,6 +379,27 @@ export class CoreAttachSession {
     return true;
   }
 
+  /** Share one receipt for a burst, and a separate one for input after the check began. Typing never waits for it. */
+  confirmInput(): Promise<boolean> {
+    if (this.closed || this.options.observer) return Promise.resolve(false);
+    if (!this.waiting) {
+      this.waiting = Promise.withResolvers<boolean>();
+      if (this.channel && !this.checking) queueMicrotask(() => { void this.checkInput(); });
+    }
+    return this.waiting.promise;
+  }
+
+  private async checkInput(): Promise<void> {
+    if (!this.channel || !this.waiting || this.checking || this.closed) return;
+    const batch = this.waiting;
+    this.checking = batch;
+    this.waiting = null;
+    const received = await this.channel.confirmInput?.();
+    batch.resolve(received === true && !this.closed);
+    this.checking = null;
+    if (this.waiting) void this.checkInput();
+  }
+
   resize(cols: number, rows: number): void {
     this.cols = cols;
     this.rows = rows;
@@ -425,6 +444,7 @@ export class CoreAttachSession {
   pause(): void {
     this.paused = true;
     this.pausedOnce = true;
+    this.options.liveOutput?.reset();
   }
 
   resume(): void {
@@ -439,6 +459,7 @@ export class CoreAttachSession {
   kill(): void {
     if (this.closed) return;
     this.closed = true;
+    this.options.liveOutput?.close();
     if (this.channel) void this.channel.close().then(() => this.end(null));
   }
 

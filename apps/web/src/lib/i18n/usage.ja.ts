@@ -10,7 +10,6 @@ export const USAGE_JA: Record<string, string> = {
   "Remove this account from Ovis? Its CLI sign-in and credentials stay on this PC, and Restore under Removed from Ovis brings it back.": "このアカウントをOvisから削除しますか？CLIのログインと認証情報はこのPCに残り、「Ovisから削除済み」の「復元」で戻せます。",
   "Remove this account from Ovis? {tool} keeps its record of it, and Restore under Removed from Ovis brings it back.": "このアカウントをOvisから削除しますか？{tool} の記録はそのまま残り、「Ovisから削除済み」の「復元」で戻せます。",
   "Removed from Ovis": "Ovisから削除済み",
-  "Restore": "復元",
   "Restore {name}": "{name} を復元",
   "Could not load sign-in options": "ログイン方法を読み込めませんでした",
   "On the server PC": "サーバーPCでログイン",
@@ -107,4 +106,5 @@ export const USAGE_JA: Record<string, string> = {
   "It may have changed since.": "その後変わった可能性があります。",
   "Open terminal": "ターミナルを開く",
   "Reset since last read": "前回の読み取り後にリセット済み",
+  "This PC's sign-in expired. Showing limits from the hub.": "この PC のログインは期限切れです。ハブから読み取った制限を表示しています。",
 };

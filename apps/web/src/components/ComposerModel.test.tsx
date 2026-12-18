@@ -5,6 +5,7 @@ import type { PaneModelState } from "../../../../packages/protocol/pane-model.ts
 import type { ConversationMetadata } from "../../../../packages/protocol/protocol.ts";
 import * as api from "../lib/api.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
+import { PaneShownContext } from "../lib/paneSubmitContext.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { CHANGE_DEADLINE_MS, ModelSwitch, reportedModelName, rowNames, usePaneModel } from "./ComposerModel.tsx";
 
@@ -113,7 +114,7 @@ describe("the composer's model switch", () => {
   // what is compared is always text or a count: a failed comparison of happy-dom's nodes prints the whole document
   const menu = () => document.querySelector<HTMLElement>(".composer-model-menu");
   const all = (selector: string) => [...(menu()?.querySelectorAll<HTMLElement>(selector) ?? [])];
-  const edges = () => ({ top: menu()?.style.top, bottom: menu()?.style.bottom });
+  const side = () => menu()?.getAttribute("data-side");
   const models = () => all('.composer-model-models [role="menuitemradio"]');
   const efforts = () => all('.composer-model-efforts [role="menuitemradio"]');
   const names = (rows: HTMLElement[]) => rows.map((row) => row.textContent);
@@ -144,6 +145,15 @@ describe("the composer's model switch", () => {
     agent = { ...agent, current: { model: "axwith/gpt-6-luna", effort: "high" } };
     await open();
     expect(checks(models())).toEqual([["axwith/gpt-6-luna", "true"], ["Opus 5.5", "false"], ["Sonnet 5", "false"]]);
+  });
+
+  it("shows a model the conversation reports by the agent's own name for it under the id the agent lists, and any other report as received", async () => {
+    agent = { ...agent, via: "agy", models: [{ id: "gemini-4-neon", label: "Gemini 4 Neon" }, { id: "gemini-4-carbon", label: "Gemini 4 Carbon" }, { id: "twin-a", label: "Twin" }, { id: "twin-b", label: "Twin" }] };
+    for (const [reported, shown] of [["Gemini 4 Carbon", "gemini-4-carbon"], ["gemini-4-neon", "gemini-4-neon"], ["Twin", "Twin"], ["Gemini 9", "Gemini 9"]]) {
+      reports = { model: reported!, reasoning_effort: "high" };
+      await show("idle", "agy");
+      expect(pill().textContent).toBe(`${shown} high`);
+    }
   });
 
   it("draws the words alone, with nothing to press, once the agent leaves nothing to choose", async () => {
@@ -442,11 +452,20 @@ describe("the composer's model switch", () => {
   });
 
   it.each([
-    ["above a pill low on the screen", 800, { bottom: "104px", top: "" }],
-    ["below a pill high on it", 40, { top: "78px", bottom: "" }],
-  ] as const)("hangs from the pill's edge, %s", async (_name, y, edge) => {
+    ["above a pill low on the screen", 800, "top"],
+    ["below a pill high on it", 40, "bottom"],
+  ] as const)("hangs from the pill's edge, %s", async (_name, y, expectedSide) => {
     await open(new page.window.DOMRect(1000, y, 100, 34));
-    expect(edges()).toEqual(edge);
+    expect(side()).toBe(expectedSide);
+  });
+
+  it("closes the portaled popover immediately when PaneShownContext hides its pane", async () => {
+    await page.render(<PaneShownContext.Provider value={true}><SettingsProvider><Pill kind="claude" status="idle" /></SettingsProvider></PaneShownContext.Provider>);
+    await until(() => switches() === 1);
+    await press(pill());
+    await until(() => menu() !== null);
+    await page.render(<PaneShownContext.Provider value={false}><SettingsProvider><Pill kind="claude" status="idle" /></SettingsProvider></PaneShownContext.Provider>);
+    expect(menu()).toBeNull();
   });
 
   it("says so in the panel where the first read failed, and reads again on Try again", async () => {

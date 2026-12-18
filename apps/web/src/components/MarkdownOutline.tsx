@@ -11,18 +11,6 @@ function headingsIn(scroller: HTMLElement): NodeListOf<HTMLElement> {
   return scroller.querySelectorAll<HTMLElement>(".file-viewer-markdown > h3");
 }
 
-export function useWideEnough(element: HTMLElement | null, min: number): boolean {
-  const [wide, setWide] = useState(false);
-  useLayoutEffect(() => {
-    if (element === null) return;
-    setWide(element.clientWidth >= min);
-    const observer = new ResizeObserver(() => setWide(element.clientWidth >= min));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [element, min]);
-  return wide;
-}
-
 export interface MarkdownOutlineProps {
   id: string;
   entries: readonly OutlineEntry[];
@@ -86,7 +74,7 @@ export function MarkdownOutline({ id, entries, scroller, drawer, toggle, onClose
     };
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== "Escape" || event.isComposing) return;
-      const viewer = list.current?.closest("[role=dialog], .file-panel, .file-reader");
+      const viewer = list.current?.closest("[role=dialog], .file-panel, .file-reader, .doc-panel");
       if (!viewer?.contains(document.activeElement)) return;
       if (document.activeElement?.closest("[role=menu]")) return;
       event.stopPropagation();
@@ -110,8 +98,16 @@ export function MarkdownOutline({ id, entries, scroller, drawer, toggle, onClose
     if (drawer) onClose(true);
   };
 
-  return <nav ref={list} id={id} className={drawer ? "markdown-outline is-drawer" : "markdown-outline"} aria-label={t("Outline")} data-sheet-stroke="own">
-    <ol>
+  return <nav
+    ref={list}
+    id={id}
+    className={drawer
+      ? "markdown-outline is-drawer absolute inset-y-0 end-0 z-[1] flex-none w-[min(85%,var(--file-panel-min-w))] overflow-auto overscroll-contain py-[var(--space-3)] px-[var(--space-2)] border-s border-border bg-surface-overlay shadow-menu"
+      : "markdown-outline relative flex-none w-[var(--outline-w)] overflow-auto overscroll-contain py-[var(--space-3)] px-[var(--space-2)] border-s border-border bg-surface-canvas"}
+    aria-label={t("Outline")}
+    data-sheet-stroke="own"
+  >
+    <ol className="m-0 p-0 list-none">
       {entries.map((entry, index) => <li key={entry.at}>
         <button type="button" className={`markdown-outline-item is-depth-${entry.level - shallowest}`} aria-current={index === active ? "location" : undefined} title={entry.text} onClick={() => choose(entry, index)}>{entry.text}</button>
       </li>)}

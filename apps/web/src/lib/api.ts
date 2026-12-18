@@ -4,9 +4,10 @@ import { resumeConnectionTraces } from "./connectionTrace.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
 import type { MovePlanResponse } from "../../../../packages/protocol/runtime-move.ts";
 import { parseSystemReport } from "./systemReport.ts";
+import { parseRelayUsage } from "./relayUsage.ts";
 import { otherPcServer } from "./relay/otherPcs.ts";
 import { LOCAL_MACHINE, machinePath } from "../../../../packages/protocol/machines.ts";
-import type { ConversationResponse, InteractivePrompt, DeviceKind, PaneDirection, PaneReadResult, SlashCommand, SplitPaneDirection } from "../../../../packages/protocol/protocol.ts";
+import type { ConversationResponse, InteractivePrompt, DeviceKind, PaneDirection, PaneReadResult, RelayUsage, SlashCommand, SplitPaneDirection } from "../../../../packages/protocol/protocol.ts";
 import type { TelemetryChange, TelemetryStatus } from "../../../../packages/protocol/telemetry.ts";
 import { MAX_ATTACHMENT_BYTES } from "../../../../packages/protocol/attachments.ts";
 import { uploadableImage } from "./composerImageMime.ts";
@@ -50,7 +51,7 @@ export const {
   fetchSession, searchPaneConversation, fetchPluginActions, runPluginAction, fetchPluginActionStatus,
   fetchPaneScroll, scrollPane, findPane, fetchPaneSelection, closePane, focusPane, fetchPaneModel,
   fetchAgentModels, changePaneModel, renamePane, renameAgent, zoomPane, swapPane, setSplitRatio, resizePane,
-  clearPane, fetchAgentKinds, fetchAgentCatalog, startAgentInstall, fetchIntegrations, fetchAgentCommands,
+  clearPane, fetchAgentKinds, fetchAgentCatalog, startAgentInstall, fetchIntegrations, fetchAgentSkills, changeAgentSkills, fetchAgentCommands,
   fetchPaneOmoActivity, fetchPaneBackgroundAgent, fetchPaneArtifacts, fetchPaneBtw, askSideQuestion,
   closeSideQuestion, fetchPanePlan, fetchPaneFiles, fetchPaneDocuments, answerPanePrompt,
 } = host.panes;
@@ -94,6 +95,13 @@ export async function fetchSystem(machineId = "local", signal?: AbortSignal): Pr
   const report = parseSystemReport(await host.settings.fetchSystem(machineId, signal));
   if (report === null) throw new ApiError(machinePath(machineId, "system"), 502, t("The other PC's answer could not be read"), "remote_response_invalid");
   return report;
+}
+
+/** What the PC `machineId` sent and received through the relay, as that PC counted itself. */
+export async function fetchRelayUsage(machineId = "local", signal?: AbortSignal): Promise<RelayUsage> {
+  const usage = parseRelayUsage(await host.access.fetchRelayUsage(machineId, signal));
+  if (usage === null) throw new ApiError(machinePath(machineId, "relay/usage"), 502, t("The other PC's answer could not be read"), "remote_response_invalid");
+  return usage;
 }
 
 /** PCs whose herdr rejected `recent_unwrapped`: an older herdr, read row by row from then on. */
@@ -285,7 +293,7 @@ async function readPaneConversation(paneId: string, machineId: string, page: Con
   if (plain !== undefined) lastNewestRead.set(plain, read);
   const known = polled ? currentAnswer(url, pane) : undefined;
   const { response, body } = await withChatReadDeadline(async (signal) => {
-    const response = await host.panes.readPage(url, { signal, historyId: page.history_id, etag: page.fresh ? undefined : known?.etag });
+    const response = await host.panes.readPage(url, { signal, historyId: page.history_id, etag: known?.etag });
     const received = performance.now(), receivedWall = Date.now();
     if (response.status === 304 && known) {
       observeWaitingClock(waitingKey(machineId, paneId), response.headers.get("x-server-time"), received, receivedWall, true);
@@ -310,11 +318,11 @@ async function readPaneConversation(paneId: string, machineId: string, page: Con
   if (page.signal?.aborted) throw page.signal.reason ?? new DOMException("The read was cancelled.", "AbortError");
   if (codex !== currentCodexTarget(paneId, machineId)) throw new DOMException("The Codex conversation changed.", "AbortError");
   if (sessionNow(pane) !== session) return polled && !retried ? readPaneConversation(paneId, machineId, { prompts: page.prompts, fresh: true, signal: page.signal }, true) : body;
-  if (polled && !ownsUrl) return body;
+  if (polled && !ownsUrl) return response.status === 304 && page.fresh ? { ...body } : body;
   if (response.status === 304 && known) {
     conversationAnswers.delete(url);
     conversationAnswers.set(url, known);
-    return body;
+    return page.fresh ? { ...known.body } : body;
   }
   const etag = response.headers.get("etag");
   if (!polled || body.recovery === "waiting") return body;

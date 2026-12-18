@@ -72,7 +72,7 @@ describe("verify-turn-gate enforcement", () => {
       .not.toBe(extractCallerGateSlice(DISPATCH, dispatch));
     // the steer's commit moved from its writing callback to the end of its checkPane callback, before thread/loaded/list:
     // the gate calls keep their order, only the callback that owns the commit changes
-    const checkEnd = "            await noMaskedPrompt(paneId, lease.sighting.facts().cols, identity);\n          }, () => {\n";
+    const checkEnd = "            await noMaskedPrompt(paneId, lease.cols(), identity);\n          }, () => {\n";
     const commitInCheck = dispatch.replace("            committing(true, false, steerMark);\n", "")
       .replace(checkEnd, checkEnd.replace("          }, () => {\n", "            committing(true, false, steerMark);\n          }, () => {\n"));
     expect(commitInCheck).toContain("identity);\n            committing(true, false, steerMark);\n          }, () => {\n            authorizePending(");
@@ -80,7 +80,7 @@ describe("verify-turn-gate enforcement", () => {
       .not.toBe(extractCallerGateSlice(DISPATCH, dispatch));
     expect(extractCallerGateSlice(DISPATCH, dispatch.replace("let steerMark = mark;", "let steerMark = 0;")))
       .not.toBe(extractCallerGateSlice(DISPATCH, dispatch));
-    expect(extractCallerGateSlice(FRAMES, frames.replace("!pending.waiting(message.pane_id)", "true")))
+    expect(extractCallerGateSlice(FRAMES, frames.replace("!pending.waiting(message.pane_id, queue)", "true")))
       .not.toBe(extractCallerGateSlice(FRAMES, frames));
     expect(extractCallerGateSlice("apps/host/core/pending.ts", caller.replace("if (!pending.claim(item, true)) return;", "if (false) return;")))
       .not.toBe(extractCallerGateSlice("apps/host/core/pending.ts", caller));

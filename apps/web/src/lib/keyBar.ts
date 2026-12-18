@@ -18,9 +18,9 @@ export interface KeyBarStep {
 export type KeyBarPanel = "arrows" | "replies" | "history";
 export const KEY_BAR_PANELS: readonly KeyBarPanel[] = ["arrows", "replies", "history"];
 
-/** a button of a touch screen's bar that types nothing: the Input line switch, Paste and Attach files (KeyBar.tsx) */
-export type KeyBarControl = "direct" | "paste" | "attach";
-export const KEY_BAR_CONTROLS: readonly KeyBarControl[] = ["direct", "paste", "attach"];
+/** a button of a touch screen's bar that types nothing or sends Enter: the Input line switch, Paste, Attach files and Send (KeyBar.tsx) */
+export type KeyBarControl = "direct" | "paste" | "attach" | "send";
+export const KEY_BAR_CONTROLS: readonly KeyBarControl[] = ["direct", "paste", "attach", "send"];
 
 /** a key of the person's own that types its text, and presses Enter after it when `enter` is on */
 export interface KeyBarTextItem {
@@ -103,27 +103,25 @@ const FULL_KEYS_BEFORE_HISTORY: KeyBarItem[] = [
   { type: "key", key: "Enter" },
   { type: "key", key: "ArrowUp" }, { type: "key", key: "ArrowDown" }, { type: "key", key: "ArrowLeft" }, { type: "key", key: "ArrowRight" },
 ];
-const LEAN_KEYS_BEFORE_HISTORY: KeyBarItem[] = [
-  { type: "modifier", modifier: "ctrl" }, { type: "key", key: "Escape" }, { type: "key", key: "Tab" },
-  { type: "panel", panel: "arrows" }, { type: "panel", panel: "replies" },
-];
+const LEAN_START: KeyBarItem[] = [{ type: "modifier", modifier: "ctrl" }, { type: "key", key: "Escape" }];
+const TAB_KEY: KeyBarItem = { type: "key", key: "Tab" };
+const ARROW_PAD: KeyBarItem = { type: "panel", panel: "arrows" };
+const REPLIES_KEY: KeyBarItem = { type: "panel", panel: "replies" };
+const LEAN_KEYS_BEFORE_HISTORY = [...LEAN_START, TAB_KEY, ARROW_PAD, REPLIES_KEY];
 const HISTORY_KEY: KeyBarItem = { type: "panel", panel: "history" };
 const FULL_KEYS_BEFORE_CONTROLS: KeyBarItem[] = [...FULL_KEYS_BEFORE_HISTORY, HISTORY_KEY];
 const LEAN_KEYS_BEFORE_CONTROLS: KeyBarItem[] = [...LEAN_KEYS_BEFORE_HISTORY, HISTORY_KEY];
-const [DIRECT_KEY, PASTE_KEY, ATTACH_KEY] = KEY_BAR_CONTROLS.map((control): KeyBarItem => ({ type: "control", control }));
+const [DIRECT_KEY, PASTE_KEY, ATTACH_KEY, SEND_KEY] = KEY_BAR_CONTROLS.map((control): KeyBarItem => ({ type: "control", control }));
+const FULL_KEYS_BEFORE_SEND: KeyBarItem[] = [PASTE_KEY!, ATTACH_KEY!, ...FULL_KEYS_BEFORE_CONTROLS];
+const LEAN_KEYS_BEFORE_SEND: KeyBarItem[] = [...LEAN_KEYS_BEFORE_CONTROLS, PASTE_KEY!, ATTACH_KEY!];
 
-/**
- * Basic: Paste and Attach files, then the keys across the screen's width. Neither fixed layout holds the Input line
- * switch: it is a key a person adds in Edit key bar, and Settings → Terminal input mode switches the line otherwise.
- */
-export const KEY_BAR_FULL_ITEMS: KeyBarItem[] = [PASTE_KEY!, ATTACH_KEY!, ...FULL_KEYS_BEFORE_CONTROLS];
+const LEAN_BEFORE_INPUT_LINE: KeyBarItem[] = [...LEAN_KEYS_BEFORE_SEND, SEND_KEY!];
 
-/**
- * Lean: one floating row on a phone. The arrows, Enter, Backspace and ^C are one tap away on the
- * Arrow pad, the saved replies on Quick replies, what was sent before on History; Paste and Attach
- * files follow, and the mic and the keyboard control stay pinned at the right end while the rest scrolls.
- */
-export const KEY_BAR_LEAN_ITEMS: KeyBarItem[] = [...LEAN_KEYS_BEFORE_CONTROLS, PASTE_KEY!, ATTACH_KEY!];
+export const KEY_BAR_FULL_ITEMS: KeyBarItem[] = [...FULL_KEYS_BEFORE_SEND, SEND_KEY!];
+
+export const KEY_BAR_LEAN_ITEMS: KeyBarItem[] = [
+  ...LEAN_START, DIRECT_KEY!, ARROW_PAD, TAB_KEY, REPLIES_KEY, HISTORY_KEY, PASTE_KEY!, ATTACH_KEY!, SEND_KEY!,
+];
 
 /** the layout a device starts on, and the one Restore defaults brings back */
 export const DEFAULT_KEY_BAR_LAYOUT = "lean" satisfies KeyBarLayout;
@@ -141,9 +139,8 @@ export function withHistoryKey(items: readonly KeyBarItem[]): KeyBarItem[] {
 
 /**
  * A bar stored before the Input line switch, Paste and Attach files were keys of it, when the bar drew
- * them itself: Lean's Paste and Attach files at its end and Basic's at its start (their switch, shown
- * only while the input line was on, is no key of theirs), and any other bar's all three at its start,
- * the switch always. Such a bar gets them where they were drawn, and Lean and Basic stay those layouts. Read only from a record not saved since (settings.ts): one the person
+ * them itself: Lean's Paste and Attach files at its end and Basic's at its start, and any other bar's
+ * all three at its start. Read only from a record not saved since (settings.ts): one the person
  * took them out of stays without them. A bar that holds any of the three is this build's, and stays as it is.
  * The bar's own keys are kept, names they were given included, and the three take only the room a full bar has
  * left: none of the person's keys is pushed off for them.
@@ -153,6 +150,21 @@ export function withControls(items: readonly KeyBarItem[]): KeyBarItem[] {
   if (sameItems(items, LEAN_KEYS_BEFORE_CONTROLS)) return [...items, PASTE_KEY!, ATTACH_KEY!];
   if (sameItems(items, FULL_KEYS_BEFORE_CONTROLS)) return [PASTE_KEY!, ATTACH_KEY!, ...items];
   return [...[DIRECT_KEY!, PASTE_KEY!, ATTACH_KEY!].slice(0, Math.max(0, KEY_BAR_ITEMS_MAX - items.length)), ...items];
+}
+
+/**
+ * A bar stored before the Send key existed that is one of the two fixed layouts gets Send at its
+ * end, so it stays that layout. Read only from a record not saved since (settings.ts): a bar the
+ * person took Send off stays without it.
+ */
+export function withSendKey(items: readonly KeyBarItem[]): KeyBarItem[] {
+  if (sameItems(items, FULL_KEYS_BEFORE_SEND) || sameItems(items, LEAN_KEYS_BEFORE_SEND)) return [...items, SEND_KEY!];
+  return [...items];
+}
+
+export function withInputLineKey(items: KeyBarItem[]): KeyBarItem[] {
+  if (!sameItems(items, LEAN_BEFORE_INPUT_LINE) || items.some((item) => item.type === "key" && item.label !== undefined)) return items;
+  return [...KEY_BAR_LEAN_ITEMS];
 }
 
 /** Settings' key bar layouts: two fixed ones, and Custom for whatever the editor holds */
@@ -213,7 +225,7 @@ const CAPS: Readonly<Record<string, string>> = {
 export function keyBarItemLabel(item: KeyBarItem): string {
   if (item.type === "modifier") return ({ ctrl: "Ctrl", alt: "Alt", shift: "Shift" })[item.modifier];
   if (item.type === "panel") return ({ arrows: "✥", replies: "⚡", history: "↺" })[item.panel];
-  if (item.type === "control") return ({ direct: "Input line", paste: "Paste", attach: "Attach" })[item.control];
+  if (item.type === "control") return ({ direct: "Input line", paste: "Paste", attach: "Attach", send: "Send" })[item.control];
   if (item.label !== undefined) return item.label;
   if (item.type === "text") return item.text;
   if (item.type === "steps") return item.steps.map((step) => keyBarItemLabel({ type: "key", ...step })).join(", ");

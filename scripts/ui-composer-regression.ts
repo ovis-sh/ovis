@@ -20,12 +20,10 @@ import type { UiShared, UiSetup, UiDesktopPage } from "./ui-regression.ts";
 export async function startPi(m: UiShared, s: UiSetup): Promise<void> {
   const { until, root } = m;
   const { paneA } = s;
-  // Layout needs an empty shell. Clear the earlier IME input before starting Pi for the real send.
   const profile = join(root, "a");
   const program = join(profile, "pi");
   copyFileSync(process.execPath, program);
   const fixture = join(import.meta.dir, "fixtures", "queue-pi.ts");
-  await herdrRpc("pane.send_text", { pane_id: paneA, text: "\x03" });
   await herdrRpc("pane.send_text", { pane_id: paneA, text: `PI_CODING_AGENT_DIR='${profile}' '${program}' '${fixture}'\n` });
   const session = join(profile, "sessions", "test.jsonl");
   await until(() => existsSync(session), "foreground Pi ready");
@@ -223,6 +221,7 @@ export async function uiComposerQueue(m: UiShared, s: UiSetup, a: UiDesktopPage)
     const pendingScript = join(root, "pending-agent.cjs");
     writeFileSync(pendingScript, `${CLAUDE_RECORDER}
 recordClaudeSession();
+echoClaudePaste(process.argv[3]);
 const fs=require("node:fs");const log=process.argv[2],screen=process.argv[3];process.stdin.setRawMode(true);process.stdin.resume();process.stdout.write("\\x1b[?2004h\\n› Message\\n",()=>fs.writeFileSync(log,""));process.stdin.on("data",c=>{if(c.includes(3))process.exit(0);if(c.includes(13))fs.writeFileSync(screen,"");fs.appendFileSync(log,JSON.stringify(c.toString("utf8"))+"\\n");});let shown="";setInterval(()=>{const next=fs.readFileSync(screen,"utf8");if(next!==shown){shown=next;process.stdout.write("\\x1b[2J\\x1b[H"+next);}},20);`);
     await herdrRpc("pane.send_text", { pane_id: pendingPane, text: `env CLAUDE_CONFIG_DIR='${pendingCwd}' '${pendingProgram}' '${pendingScript}' '${pendingLog}' '${pendingScreen}'\n` });
     await until(() => existsSync(pendingLog), "pending byte recorder started");
@@ -235,15 +234,17 @@ const fs=require("node:fs");const log=process.argv[2],screen=process.argv[3];pro
     await until(async () => await page.locator(".composer-agent-label").innerText() === "Claude", "foreground agent identity reached the composer");
     await pendingReady(pendingPane);
     const pendingRows = page.locator(".pending-messages .pending-message");
-    const queuedTexts = ["first pending browser message", "# second pending message", "# third pending message"];
+    const queuedTexts = ["/review first pending browser message", "# second pending message", "# third pending message"];
     for (const [index, text] of queuedTexts.entries()) {
       await composer.fill(text);
       assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).count(), 0, "typing replaces Stop with Send");
       assert.equal(await page.getByRole("button", { name: "Queue message", exact: true }).count(), 0, "there is no separate Queue control");
-      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      const hold = index === 2;
+      if (hold) await composer.press("Alt+Enter");
+      else await page.getByRole("button", { name: "Send message", exact: true }).click();
       await until(async () => await pendingRows.count() === index + 1 && await composer.inputValue() === "", "server accepted pending input");
       assert.equal(inputs.at(-1)?.pane_id, pendingPane);
-      assert.equal(inputs.at(-1)?.delivery, "queue");
+      assert.equal(inputs.at(-1)?.delivery, hold ? "hold" : "queue");
     }
     assert.deepEqual(await pendingRows.locator(".pending-message-bubble").allTextContents(), queuedTexts);
     assert.equal(pendingBytes(), "", "accepted pending messages have not reached the pty");
@@ -284,34 +285,36 @@ const fs=require("node:fs");const log=process.argv[2],screen=process.argv[3];pro
     // ready only once the new connection says so, not by the closed one's last word
     await until(() => sockets.length > socketsBeforeReconnect, "the page opened its new connection");
     await pendingReady(pendingPane);
-    assert.equal(await page.locator('.pending-message[data-state="uncertain"]').count(), 2, "the lost connection's rows are no longer its own");
+    assert.equal(await page.locator('.pending-message[data-state="uncertain"]').count(), 1, "the automatic row awaits confirmation from the server");
+    assert.equal(await page.locator('.pending-message[data-state="held"]').count(), 1, "Alt+Enter stays held");
     await composer.fill("sent before the snapshot");
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     assert.equal(inputs.length, sentBeforeSnapshot, "the message waits for the frame that says what the bridge supports");
     a.releaseFeatures!();
-    await until(async () => await page.locator('.pending-message[data-state="queued"]').count() === 1, "the message sent before the snapshot is a live pending row");
+    const beforeSnapshot = page.locator('.pending-message[data-state="queued"]').filter({ hasText: "sent before the snapshot" });
+    await beforeSnapshot.waitFor();
     assert.notEqual(a.releaseSnapshot, null, "the snapshot was still held back when the message went");
     a.releaseSnapshot!();
     assert.equal(inputs.at(-1)?.delivery, "queue");
     assert.equal(await page.locator(".composer-note").count(), 0);
-    await page.getByRole("button", { name: "Discard", exact: true }).click();
+    await beforeSnapshot.getByRole("button", { name: "Discard", exact: true }).click();
     await until(async () => await pendingRows.count() === 2, "the live row was discarded on the bridge");
     assert.equal(pendingBytes(), `\u001b[200~${queuedTexts[0]}\u001b[201~\r\u001b`);
     const heldBeforeReload = heldReceipts.length;
     await page.reload(); await page.locator(".conn-live").waitFor();
     await until(async () => await pendingRows.count() === 2, "saved pending copies restored");
     assert.deepEqual(await pendingRows.locator(".pending-message-bubble").allTextContents(), queuedTexts.slice(1));
-    // the bridge holds both untyped and tells this browser so: they come back held, for an explicit Send now only
-    await until(async () => await page.locator('.pending-message[data-state="held"]').count() === 2, "reload brings the proven copies back held");
-    assert.equal(await page.locator('.pending-message[data-state="uncertain"]').count(), 0, "a proven copy is not left uncertain");
-    assert.equal(await page.locator(".pending-message-send").count(), 2, "a proven held copy offers Send now");
-    assert.equal(new Set(heldReceipts.slice(heldBeforeReload)).size, 2, "each copy is held on the bridge's receipt for its own ID, not on a saved state");
+    await until(async () => await pendingRows.first().getAttribute("data-state") === "queued", "reload recovers the automatic message");
+    assert.equal(await pendingRows.last().getAttribute("data-state"), "held");
+    assert.equal(await pendingRows.first().getByRole("button", { name: /^Edit queued message:/ }).count(), 1);
+    assert.equal(new Set(heldReceipts.slice(heldBeforeReload)).size, 1, "only the manual message has a held receipt");
     await reportPending("idle"); await page.locator('.composer-status:not([data-status="working"])').waitFor();
-    await page.waitForTimeout(NO_SEND_WAIT_MS); // fixed wait: readiness may not replay saved pending input
-    assert.equal(pendingBytes(), `\u001b[200~${queuedTexts[0]}\u001b[201~\r\u001b`, "reload and readiness never send a held copy without Send now");
-    for (let left = 2; left > 0; left--) { await pendingRows.first().getByRole("button", { name: "Discard", exact: true }).click(); await until(async () => await pendingRows.count() === left - 1, "discard held copy"); }
-    assert.equal(pendingBytes(), `\u001b[200~${queuedTexts[0]}\u001b[201~\r\u001b`, "discarding a held copy types nothing");
-    console.log("PASS Send queues server-owned input, explicit Send now delivers once, and a reload brings proven copies back held without sending them");
+    await until(async () => await pendingRows.count() === 1 && pendingBytes().endsWith("\r"), "only the automatic row goes when the turn ends");
+    assert.equal(await pendingRows.locator(".pending-message-bubble").innerText(), queuedTexts[2]);
+    await pendingRows.getByRole("button", { name: "Discard", exact: true }).click();
+    await until(async () => await pendingRows.count() === 0, "discard held copy");
+    assert.equal(pendingBytes(), `\u001b[200~${queuedTexts[0]}\u001b[201~\r\u001b\u001b[200~${queuedTexts[1]}\u001b[201~\r`);
+    console.log("PASS Send now delivers once, the next automatic message survives reload, and Alt+Enter stays held");
 
     await page.locator(`.pane-select[title^="${paneA} —"]`).click();
     // A legacy, targetless queue can be recovered on a labelled shell, but never in a Claude conversation.
@@ -446,12 +449,9 @@ const fs=require("node:fs");const log=process.argv[2],screen=process.argv[3];pro
     await composer.fill("draft stays");
     const beforeQuickQueue = pendingBytes();
     await page.getByRole("group", { name: "Quick replies", exact: true }).getByRole("button", { name: "retry", exact: true }).click();
-    await until(async () => await pendingRows.count() === 1, "quick reply accepted as pending");
-    assert.equal(await pendingRows.locator(".pending-message-bubble").textContent(), "retry");
+    await until(() => pendingBytes() === beforeQuickQueue + "\u001b[200~retry\u001b[201~\r", "the quick reply reaches Claude's queue");
+    assert.equal(await pendingRows.count(), 0);
     assert.equal(await composer.inputValue(), "draft stays");
-    assert.equal(pendingBytes(), beforeQuickQueue, "working quick reply is not immediate input");
-    await pendingRows.getByRole("button", { name: "Discard", exact: true }).click();
-    await until(async () => await pendingRows.count() === 0, "quick reply discarded by id");
     await quickRow(false);
     assert.equal(await page.locator(".composer-quick").count(), 0);
     await composer.fill("");
@@ -696,10 +696,17 @@ export async function uiComposerFiles(m: UiShared, s: UiSetup, a: UiDesktopPage)
     const MAX_COMPOSER_CHARS = 20_000; // apps/web/src/lib/compose.ts; importing it would load the app's modules here
     const statusHint = page.locator(".composer-status-hint");
     const sendButton = page.getByRole("button", { name: "Send message", exact: true });
+    // Set near-limit drafts directly without Playwright's beforeinput(insertText), which long-paste interception attaches as a file.
+    const setDraft = (value: string) => composer.evaluate((element: HTMLTextAreaElement, text: string) => {
+      element.focus();
+      Reflect.set(HTMLTextAreaElement.prototype, "value", text, element);
+      element.setSelectionRange(text.length, text.length);
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+    }, value);
     held.clear();
-    await composer.fill("x".repeat(MAX_COMPOSER_CHARS - 201));
+    await setDraft("x".repeat(MAX_COMPOSER_CHARS - 201));
     assert.equal(await statusHint.count(), 0, "no count far from the limit");
-    await composer.fill("x".repeat(MAX_COMPOSER_CHARS - 5));
+    await setDraft("x".repeat(MAX_COMPOSER_CHARS - 5));
     await until(async () => (await statusHint.textContent())?.includes("5 characters left") === true, "the count near the limit");
     await pickFiles("fourteenth.txt");
     await until(() => held.has("fourteenth.txt"), "fourteenth upload in flight");
@@ -723,7 +730,7 @@ export async function uiComposerFiles(m: UiShared, s: UiSetup, a: UiDesktopPage)
     const long = `fifteenth${"y".repeat(60)}.txt`;
     // done with it: Remove takes it and its path out, so the draft below holds no file whose path it erased (#3216)
     await page.getByRole("button", { name: "Remove fourteenth.txt", exact: true }).click();
-    await composer.fill("x".repeat(MAX_COMPOSER_CHARS - mentionLength - "sixteenth.txt".length - 20));
+    await setDraft("x".repeat(MAX_COMPOSER_CHARS - mentionLength - "sixteenth.txt".length - 20));
     await pickFiles(long, "sixteenth.txt");
     await until(() => held.has(long) && held.has("sixteenth.txt"), "fifteenth and sixteenth uploads in flight");
     await finish(long);

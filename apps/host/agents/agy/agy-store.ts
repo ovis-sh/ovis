@@ -5,16 +5,17 @@ import { basename, dirname, join } from "node:path";
 import { heldPaths, LOCK, processIdentity } from "./agy-presence.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneProcessInfo } from "../../herdr/client.ts";
+import { probeProcess } from "../../platform/process-owner.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { descendantProcesses, forgetWindowsProcessTable, type ProcessRow } from "../../platform/windows-processes.ts";
 import { windowsHolders } from "../../platform/windows-restart-manager.ts";
 export { windowsHolders, type RestartManagerApi } from "../../platform/windows-restart-manager.ts";
 import { agyStartScreenUnused } from "../common/start-screen.ts";
 
-export interface AgyStore { root: string; session: string; path: string; pid: number; started: string }
+export interface AgyStore { root: string; session: string; path: string; pid: number; started: string; ledgerIdentity?: string | null | undefined }
 
 /** Only paths held by the selected process are candidates; directory contents aren't evidence. */
-export function agyStoreFromLocks(paths: readonly string[]): Pick<AgyStore, "root" | "session" | "path"> | null {
+export function agyStoreFromLocks(paths: readonly string[]): Pick<AgyStore, "root" | "session" | "path" | "ledgerIdentity"> | null {
   const locks = new Set<string>();
   for (const path of paths) {
     if (basename(dirname(path)) !== "presence" || !LOCK.test(basename(path))) continue;
@@ -33,9 +34,10 @@ export function agyStoreFromLocks(paths: readonly string[]): Pick<AgyStore, "roo
     const path = join(root, "brain", session, ".system_generated", "logs", "transcript_full.jsonl");
     // An unwritten ledger needs the catalog check in transcript-paths. A redirected ledger
     // must not reach either the task poller or a control lookup, even before Chat reads it.
-    const ledger = lstatSync(path, { throwIfNoEntry: false });
-    if (ledger && (!ledger.isFile() || ledger.nlink !== 1 || realpathSync(path) !== path)) return null;
-    return { root, session, path };
+    const ledger = lstatSync(path, { throwIfNoEntry: false, bigint: true });
+    if (ledger && (!ledger.isFile() || ledger.nlink !== 1n || realpathSync(path) !== path)) return null;
+    const ledgerIdentity = ledger ? `${ledger.dev}:${ledger.ino}` : null;
+    return { root, session, path, ledgerIdentity };
   } catch { return null; }
 }
 
@@ -195,8 +197,9 @@ export async function agyPaneProcess(
   paneId: string,
   platform = process.platform,
   table: () => Promise<ProcessRow[]> = recentProcessTable,
+  socket?: string,
 ): Promise<{ pid: number; argv?: string[] | null } | null> {
-  const info = await paneProcessInfo(paneId);
+  const info = await paneProcessInfo(paneId, socket);
   if (info?.pane_id !== paneId) return null;
   const owners = (info?.foreground_processes ?? []).filter((p) => isAgyProcessName(p.name, platform) && Number.isSafeInteger(p.pid) && p.pid > 1);
   if (owners.length > 0) return owners.length === 1 ? owners[0]! : null;
@@ -215,12 +218,48 @@ export function agyVisit(paneId: string): string | undefined {
   return visits.get(paneId)?.id;
 }
 
+/** Keep the visit until the owner exits or the PID belongs to another process. */
+export function agyOwnsPane(paneId: string): boolean {
+  const entry = visits.get(paneId);
+  if (!entry?.store) return false;
+  const { pid, started } = entry.store;
+  try {
+    const live = processIdentity(pid);
+    if (live?.started === started) return true;
+    // A failed macOS sysctl and an exited process both have no start time.
+    if (live === null && probeProcess(pid) !== "absent") throw new Error("Could not verify the Agy process");
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code !== "ENOENT" && code !== "ESRCH") throw error;
+  }
+  releaseAgyPane(paneId, entry.id);
+  return false;
+}
+
+/** A delayed foreground check can release only the visit it observed. */
+export function releaseAgyPane(paneId: string, visit: string | undefined): void {
+  const entry = visits.get(paneId);
+  if (!entry?.store || entry.id !== visit) return;
+  visits.set(paneId, { store: null, id: crypto.randomUUID() });
+}
+
 export async function resolveAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">): Promise<AgyStore | null> {
   const id = pane.pane_id;
   const before = visits.get(id);
   const store = await readAgyStore(pane);
   const current = visits.get(id);
-  if (current && (store ? sameAgyStore(store, current.store) : !current.store)) return store;
+  if (current) {
+    if (store ? sameAgyStore(store, current.store) : !current.store) return store;
+    // Allow an unwritten brand-new session to create its initial transcript file without minting a
+    // spurious visit change, while recording its concrete inode so any subsequent replacement (A -> B -> A)
+    // mints fresh monotonic visit IDs and prevents transcript ABA (#6651).
+    if (store && current.store && current.store.ledgerIdentity === null && store.ledgerIdentity != null
+      && store.pid === current.store.pid && store.started === current.store.started && store.path === current.store.path) {
+      if (before !== current) return null;
+      current.store = store;
+      return store;
+    }
+  }
   // An older lookup cannot replace a newer observation.
   if (before !== current) return null;
   visits.set(id, { store, id: crypto.randomUUID() });
@@ -229,10 +268,11 @@ export async function resolveAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">
 }
 
 /** The store the pane's Agy holds locked now, read without counting as a visit (agyVisit): for a reader outside Chat. */
-export async function readAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">): Promise<AgyStore | null> {
+export async function readAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">, socket?: string): Promise<AgyStore | null> {
   if (pane.agent !== "agy" || (process.platform !== "linux" && process.platform !== "darwin")) return null;
   try {
-    const owner = await agyPaneProcess(pane.pane_id);
+    const readOwner = () => agyPaneProcess(pane.pane_id, undefined, undefined, socket);
+    const owner = await readOwner();
     if (!owner) return null;
     const { pid } = owner;
     const before = processIdentity(pid);
@@ -240,7 +280,7 @@ export async function readAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">): 
     // herdr's first list may predate the process the locks are read from, when the Agy it named exited
     // and its pid was reused. Ask again before reading them: the locks are then the last evidence
     // gathered, and that answer and they both lie between two reads of one birth identity.
-    const current = await agyPaneProcess(pane.pane_id);
+    const current = await readOwner();
     if (current?.pid !== pid) return null;
     const paths = await heldPaths(pid);
     const store = paths ? agyStoreFromLocks(paths) : null;
@@ -285,6 +325,32 @@ export async function agyFreshSession(pane: Pick<HerdrPane, "agent" | "pane_id">
   } catch { return null; }
 }
 
+/**
+ * The Agy in front of the pane and the conversation it shows, for a control bound to both (pane-control.ts): the
+ * session of the one lock its process holds, or null where it provably holds none (it has shown no conversation yet).
+ * Undefined where that cannot be told: no single Agy in front, more than one lock, a lock that cannot be read, a
+ * process replaced during the read, or a platform whose locks are not read this way.
+ */
+export async function agyShown(pane: Pick<HerdrPane, "agent" | "pane_id">): Promise<{ pid: number; started: string; session: string | null } | undefined> {
+  if (pane.agent !== "agy" || (process.platform !== "linux" && process.platform !== "darwin")) return undefined;
+  try {
+    const owner = await agyPaneProcess(pane.pane_id);
+    if (!owner) return undefined;
+    const before = processIdentity(owner.pid);
+    if (!before) return undefined;
+    // As in readAgyStore: the pane must still name this process, asked before its locks are read.
+    const current = await agyPaneProcess(pane.pane_id);
+    if (current?.pid !== owner.pid) return undefined;
+    const paths = await heldPaths(owner.pid);
+    if (paths === null) return undefined;
+    const store = paths.length === 0 ? null : agyStoreFromLocks(paths);
+    if (paths.length > 0 && store === null) return undefined;
+    const after = processIdentity(owner.pid);
+    return before.started === after?.started ? { pid: owner.pid, started: before.started, session: store?.session ?? null } : undefined;
+  } catch { return undefined; }
+}
+
 export function sameAgyStore(a: AgyStore, b: AgyStore | null): boolean {
-  return b !== null && a.pid === b.pid && a.started === b.started && a.path === b.path;
+  return b !== null && a.pid === b.pid && a.started === b.started && a.path === b.path
+    && a.ledgerIdentity === b.ledgerIdentity;
 }

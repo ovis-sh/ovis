@@ -6,7 +6,9 @@ import { inputLedger, type Read } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
 import type { WindowsControl } from "../terminal/windows-control.ts";
 import { CoreAttachSession } from "../herdr-core/attach-session.ts";
-import { coreConnection, HC_MOVED, hcBin } from "../herdr-core/runtime.ts";
+import { watchCodexResume } from "../agents/codex/codex-resume-hint.ts";
+import { onOtherMachine } from "../../../packages/hc/snapshot.ts";
+import { coreConnection, HC_MOVED, hcBin, hcMachine } from "../herdr-core/runtime.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { MirrorSession } from "../terminal/mirror.ts";
 import { ReplayBuffer } from "../terminal/output-window.ts";
@@ -202,6 +204,15 @@ export interface MirrorAttachment extends AttachmentState {
 
 export type PaneAttachment = PtyAttachment | MirrorAttachment;
 
+/** Whether a mirrored attachment currently has at least one open, non-closing mirror recipient. */
+export function hasOpenMirrorViewer(mirror: MirrorAttachment): boolean {
+  const recipients = mirror.fit?.lease?.granted ? mirror.fit.passiveMirrors : mirror.clients;
+  for (const client of recipients) {
+    if (!connectionOf(client).closing && client.readyState === WebSocket.OPEN) return true;
+  }
+  return false;
+}
+
 /**
  * A pane's grid in cells: herdr's layout rect, or on herdr-core the terminal's own grid, where
  * layout rects are shares of a fixed area (packages/hc/layout-doc.ts); null when neither says.
@@ -274,6 +285,9 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
       if (command) attachment.fit = { command, terminal: terminalId, socket, epoch: 0, blocked: new Map(), passiveMirrors: new Set() };
       attachments.set(paneId, attachment);
       const mirror = new MirrorSession({
+        paneId,
+        startPaused: true,
+        hasViewers: () => attachments.get(paneId) === attachment && hasOpenMirrorViewer(attachment),
         cols: spawnCols,
         rows: spawnRows,
         size: async () => {
@@ -746,6 +760,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
       const session: HerdrAttach | CoreAttachSession = history
         ? new CoreAttachSession({
           hc: coreConnection(), terminal: attachedTerminal, cols: options.cols, rows: options.rows, onExit: ended,
+          ...(hcMachine() === null && !onOtherMachine(attachedTerminal) && { liveOutput: watchCodexResume(paneId, attachedTerminal) }),
           onData: (data, source) => {
             if (attachments.get(paneId) !== attachment) return;
             const fromCore = source === undefined;

@@ -118,6 +118,9 @@ async function stageAll(): Promise<void> {
   for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) cpSync(join(repo, file), join(stage, file));
   writeFileSync(join(stage, "versions.json"), JSON.stringify({ hc: HC_VERSION, bun: BUN_VERSION }));
   cpSync(join(repo, "apps", "mobile", "web", "ovis-logo.png"), join(here, "renderer", "ovis-logo.png"));
+  // the connection screen's mark in the system's light theme (connect.html), at twice the 152x54 it is drawn at; its few
+  // colours fit a palette, a third of the full-colour file in app.asar
+  await Bun.write(join(here, "renderer", "ovis-logo-light.png"), await Bun.file(join(repo, "ovis-site", "assets", "logo-light.png")).image().resize(304, 108).png({ palette: true, compressionLevel: 9 }).bytes());
   console.log(`staged herdr-core ${HC_VERSION}, Bun ${BUN_VERSION} and the Ovis server for ${target} in ${stage}`);
 }
 
@@ -139,7 +142,7 @@ async function bundle(): Promise<void> {
  */
 async function windowsIcon(): Promise<void> {
   const sizes = [16, 24, 32, 48, 64, 128, 256];
-  const source = join(here, "assets", "icon-mono-light.png");
+  const source = join(here, "assets", "icon-only.png");
   const images = await Promise.all(sizes.map(async (size) => new Uint8Array(await Bun.file(source).image().resize(size, size).png().bytes())));
   const header = Buffer.alloc(6 + 16 * sizes.length);
   header.writeUInt16LE(0, 0);
@@ -169,7 +172,7 @@ async function windowsIcon(): Promise<void> {
 const LINUX_ICON_SIZES = [16, 24, 32, 48, 64, 128, 256, 512];
 
 async function linuxIcons(): Promise<void> {
-  const source = join(here, "assets", "icon-mono-light.png");
+  const source = join(here, "assets", "icon-only.png");
   const dir = join(here, ".cache", "linux-icons");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });

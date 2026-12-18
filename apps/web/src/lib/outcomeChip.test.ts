@@ -148,6 +148,13 @@ describe("afterMove", () => {
 describe("outcomeRows", () => {
   const earlier = [user("hello", "2026-10-20T09:00:00.000Z"), assistant("hi", "2026-10-20T09:00:05.000Z")];
 
+  test("without outcomes, preserves every turn in order even when timestamps are missing", () => {
+    expect(outcomeRows([user("hello", null), assistant("reply", null)], [])).toEqual([
+      { kind: "turn", index: 0, outcome: null },
+      { kind: "turn", index: 1, outcome: null },
+    ]);
+  });
+
   test("an outcome without a transcript turn yields one provisional row after the turns before its send", () => {
     const sent = outcome({ text: "/btw is this safe?", created_at: "2026-10-20T10:00:00.000Z", state: "terminal-required" });
     const rows = outcomeRows(earlier, [sent]);
@@ -241,6 +248,12 @@ describe("outcomeResultText", () => {
   const at = "2026-10-20T10:00:00.000Z";
   const printed = "Hermes CLI Status\n\nSession ID: fixture\nAgent Running: No";
   const recognized = outcome({ text: "/status", created_at: at, state: "result-observed", evidence: [{ kind: "recognized-result", at }], result_text: printed });
+
+  test("shows a live command's native answer until dismissed", () => {
+    const answer = outcome({ ...recognized, path: "live", evidence: [{ kind: "native", at }] });
+    expect(outcomeResultText(answer, false)).toBe(printed);
+    expect(outcomeResultText(answer, true)).toBeNull();
+  });
 
   test("shows a recognized result's text verbatim, line breaks kept, until it is dismissed here", () => {
     expect(outcomeResultText(recognized, false)).toBe(printed);

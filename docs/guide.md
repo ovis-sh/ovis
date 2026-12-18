@@ -92,7 +92,7 @@ You need herdr 0.9.0+, running, and Bun 1.4+, and for attached terminals the Rus
 
 </details>
 
-**2. Open it** at **http://127.0.0.1:7317**. The installed app belongs to that exact address: `localhost:7317` is another address to the browser. Every workspace of your herdr session is a row in the sidebar, as in herdr's own; its tabs are a strip over the pane area, and the active tab shows all its split panes together. Start an agent with **New workspace**, or add a tab with **New tab** (the strip's `+`, a tab's right-click menu, or the command palette). Right-click a tab, a pane or an agent's row for its actions (rename, move, split, zoom, swap, **Bring pane here…**, close); on a phone, the selected tab's **⋯** has them. Drag a tab to reorder it, and drag the line between two panes to resize them. Each pane keeps its own Chat/Terminal view and unsent draft. Turn on Settings → Appearance → **List switch atop the sidebar** for a switch between **All**, **Workspaces** and **Agents**.
+**2. Open it** at **http://127.0.0.1:7317**. The installed app belongs to that exact address: `localhost:7317` is another address to the browser. Every workspace of your herdr session is a row in the sidebar, as in herdr's own; its tabs are a strip over the pane area, and the active tab shows all its split panes together. Start an agent with **New workspace**, or add a tab with **New tab** (the strip's `+`, a tab's right-click menu, or the command palette). Right-click a tab, a pane or an agent's row for its actions (rename, move, split, zoom, swap, **Bring pane here…**, close); on a phone, the selected tab's **⋯** has them. Drag a tab to reorder it, and drag the line between two panes to resize them. A tab's menu also has **Pin tab**, which keeps the tab first in the strip as its icon and status alone on every device of this server, and **Close other tabs** and **Close tabs to the right**, which ask first, close only the tabs that were there when the menu opened, and leave pinned tabs and tabs holding a locked agent open. Closing a pinned tab asks first too. Each pane keeps its own Chat/Terminal view and unsent draft. Turn on Settings → Appearance → **List switch atop the sidebar** for a switch between **All**, **Workspaces** and **Agents**.
 
 To see two panes side by side, drag a workspace row, an **Agents** row, a tab or a pane's title onto the left or right half of the pane area. Within one tab, drop a pane's title on another pane's title to swap them, or on another pane's body or edge to move it beside, above or below that pane, up to four at once.
 
@@ -135,6 +135,7 @@ ovis logout    # take this PC out of its account: Revoke all (code-paired device
 ovis pair      # a pairing code (--relay: the relay's code, renewed until Ctrl+C)
 ovis approve   # approve or decline the devices that wait to pair, or type the six digits a new phone shows
 ovis status    # whether the app runs, where, its account and its version (--json: one object for a script or an agent)
+ovis audit     # the remote action log: where it is, its size, its last write error (--tail <n>: its last lines)
 ovis --help    # every command; ovis <command> --help for one
 ```
 
@@ -200,8 +201,8 @@ The chat view reads the agent's own session files wherever it knows where they a
 
 | Agent | Chat | Answer prompts from chat |
 | --- | --- | --- |
-| **Claude Code** | Native transcript | ✓ approvals, questions, plan and menu picks, the `/model` list, and the `/effort` levels with Ultracode's switch |
-| **Codex** | Native rollout, with tool results and commentary | ✓ approvals and questions, including queued ones, and the `/model` lists |
+| **Claude Code** | Native transcript with a live preview of replies | ✓ approvals, questions, plan and menu picks, the `/model` list, and the `/effort` levels with Ultracode's switch |
+| **Codex** | Native rollout, with live reply previews, tool results and commentary | ✓ approvals and questions, including queued ones, and the `/model` lists |
 | **omp** | Native session file, in the store the pane's omp writes to (`~/.omp/agent`, a profile's, or its `--session-dir`; on Windows only `~/.omp` and its profiles) | ✓ approvals, questions, and the model picker of `/model` and `/switch` |
 | **omo** | Native session file | ✓ the `/model` list; other menus — use Terminal |
 | **gjc** | Native session file, with the GJC extension installed (below) | — use Terminal |
@@ -220,10 +221,16 @@ The chat view reads the agent's own session files wherever it knows where they a
 | **Prime Agent** | **Linux.** Native session file, once Prime Agent reports the pane to herdr (a pane that only ran `prime-agent attach` stays in Terminal). While its agents view is open, or on macOS and Windows, Chat uses Terminal | — Prime Agent asks nothing; use Terminal for its menus |
 | **Anything else** | The terminal's text | — use Terminal |
 
+While Claude Code writes a reply, Chat can preview the lines visible in its terminal.
+Line breaks and formatting may change when Claude saves the original Markdown.
+For replies longer than 16 KiB, the preview stops growing until the full text is saved.
+If Ovis can't confirm the active session or identify the reply on screen, Chat waits for the saved text.
+
 GJC chat and GJC done alerts need the web UI's GJC extension, and pi needs the web UI's pi
 extension to answer the `ask_user` form of [`@eko24ive/pi-ask`](https://www.npmjs.com/package/@eko24ive/pi-ask)
-from the chat, to suggest the slash commands pi's extensions register, and to switch pi's model and
-thinking level from the composer's model pill. Nothing installs them for you: on each PC that runs
+from the chat, to suggest the slash commands pi's extensions register, to switch pi's model and
+thinking level from the composer's model pill, and to open pi's native Chat view on `herdr-core`
+(including Windows). Nothing installs them for you: on each PC that runs
 the agent, from a checkout, run
 
 ```sh
@@ -236,9 +243,9 @@ take the extension out. Each writes only its own file (pi's is `~/.pi/agent/exte
 `PI_CODING_AGENT_DIR`). A remote PC with only the runtime bundle runs the installer the bundle
 carries with its own server, `cd ~/.local/share/herdr-web-ui/remote-vN && BUN_BE_BUN=1 ./ovis-server scripts/install-gjc-integration.js`
 (or `install-pi-integration.js`; on Windows, in `%LOCALAPPDATA%\herdr-web-ui\remote-vN`, `set BUN_BE_BUN=1`
-then `ovis-server.exe scripts\install-gjc-integration.js`), where `N` is the bundle version. Without
+then `ovis-server.exe scripts\install-gjc-integration.js` or `ovis-server.exe scripts\install-pi-integration.js`), where `N` is the bundle version. Without
 the extension a GJC pane uses Terminal, and its status can stay on working after a turn ends; a pi-ask
-form stays in Terminal, as it does on Windows. [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell)
+form stays in Terminal, and a pi pane on `herdr-core` stays in Terminal. [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell)
 runs pi under a home of its own: on Linux, install the pi extension there with
 `PI_CODING_AGENT_DIR=~/.gentle-shell/agent bun scripts/install-pi-integration.ts`.
 
@@ -287,7 +294,7 @@ left ([#2314](https://github.com/ovis-sh/ovis/issues/2314)): check the Terminal 
 | **Jump across PCs** | The command palette (Mod+Shift+K) searches all connected PCs at once by PC, workspace, branch, tab, pane title or agent kind, finds Settings pages and actions by related words (try `theme`), and browses folders from a path such as `~/`. |
 | **See each PC's load** | The status bar shows the selected PC's CPU, memory and fullest disk; click it for details. Turn it off in **Settings → PCs & devices → More settings → PC load in the status bar**. |
 | **Answer prompts** | Approval, question and plan menus become cards. Tap an option, or type its number in the composer. The server checks that the menu is still current before answering. |
-| **Compose** | `/` commands and `@` file mentions, any file or image up to 32 MB attached by path, and a draft per pane. Send during work schedules a next-turn message; its ↑ Send now sends it at once. `/resume` opens **Earlier sessions…**. [Agent commands in Chat](agent-commands.md) explains where each agent's commands come from. |
+| **Compose** | `/` commands and `@` file mentions, any file or image up to 32 MB attached by path, and a draft per pane. [Send a follow-up](#send-a-follow-up) while the agent works. `/resume` opens **Earlier sessions…**. [Agent commands in Chat](agent-commands.md) explains where each agent's commands come from. |
 | **Follow every agent** | Live Working / Needs you / Done / Ready / Background status for all panes, and alerts when an agent needs input, finishes or its terminal ends. |
 | **Open what agents make** | A file path in an answer opens in a viewer (images, video, audio, PDF, text), or find it with **Browse files**, and download it to your phone. A link with `:line` or `#L12` opens at that line. |
 | **Edit a text file** | Off by default: turn on **Settings → Chat → File viewer → Edit text files** on this device. A UTF-8 text file under the pane's folder, up to 1 MB, then shows **Edit file**; **Save** asks once more, and writes nothing if the file changed on the PC since you opened it. Only a device that drives the PC can edit, never a file outside the pane's folder or in `.git`, and only on Linux and macOS PCs. |
@@ -299,12 +306,35 @@ left ([#2314](https://github.com/ovis-sh/ovis/issues/2314)): check the Terminal 
 | **Watch your plan limits** | Beside the Settings gear, how much of each AI subscription signed in on the PC is left, or used. See [Subscription usage](#subscription-usage). |
 | **Make it yours** | English, Korean, Japanese or Simplified Chinese. Dark, light or system mode, with a dark theme and a light theme picked from Codex (the default), Amber, Charcoal, Catppuccin, Black and herdr's built-in themes, or imported from a [theme file](themes.md) of colors (a Base16 scheme works as it is); density, fonts and sizes, Enter behavior and thinking visibility. |
 
-A message you send shows at once as your own faded bubble until the agent writes it as a turn.
-Every agent has the same chat controls on desktop and phones: Stop while it works with an empty
-draft, Send when you type; with a draft in the box, Escape stops the agent. A message sent during
-work waits above the input card and goes to the agent's next turn; **↑ Send now** sends it at once,
-and X discards it. A lost connection pauses that delivery: check the terminal, then send or discard.
-A message is never pasted over text typed in Claude Code's own input box.
+### Send a follow-up
+
+While an agent works, type a message and press **Send**. By default, Ovis sends ordinary
+follow-ups to the agent's own queue when it can verify the target and the input box.
+The agent decides when to read them. Claude Code can read a follow-up between tool calls
+in the same turn. Once the agent takes a message, manage it in **Terminal**.
+
+Ovis uses the following default terminal shortcuts. If you changed a shortcut in the agent,
+check its queue in **Terminal** before you send the same message again.
+
+| Agent | Queue shortcut |
+| --- | --- |
+| Claude Code, Grok, Antigravity | Enter |
+| Codex, Gemini CLI | Tab |
+| Pi | Alt+Enter |
+| Oh My Pi, GitHub Copilot CLI | Ctrl+Q |
+| OpenCode 2 with a known session | Ctrl+X then Enter |
+| Hermes CLI | Tab or Enter, as indicated by the active prompt |
+
+Ovis keeps commands and other messages that need to wait above the input box.
+For example, a new message waits behind an earlier queued request on the same pane.
+Codex sessions that report a turn directly to Ovis can also wait for that turn to finish.
+Use **Send now** to send a waiting message immediately or **Discard** to remove it.
+If the terminal asks a question or holds a draft, check it before sending again.
+
+Press **Alt+Enter** to hold one message in Ovis. To hold follow-ups by default, turn off
+**Settings → Chat → More settings → Send queued messages automatically**.
+**Ctrl+Enter** asks the agent to take a message immediately and can interrupt the current turn.
+With an empty input box, press **Stop** to stop the agent. With a draft, press **Escape**.
 
 See [Control an agent in an Ovis pane](sdk-sessions.md) for the SDK, CLI and MCP commands.
 
@@ -506,13 +536,24 @@ terminal title, which an agent may take from your task. **Send a test** checks i
 
 On a phone:
 - Agent panes open in the chat.
-- The terminal gets a key bar above the keyboard (Esc, Tab, Ctrl+C, Ctrl, Alt, Shift, Enter, arrows).
-  Ctrl, Alt and Shift stay held until tapped again and combine with each other and with letters and
-  symbols typed directly; the keyboard button switches to an input line you edit before sending.
+- The terminal's default **Lean** key bar puts **Input line** beside Esc. Tap it to edit a draft
+  before sending. Tap it again to type directly without sending or clearing the draft.
+  The keyboard button on the left shows or hides the keyboard. Ctrl, Alt and Shift combine with each
+  other and with letters and symbols typed directly.
   Some programs cannot tell every chord apart (for example Ctrl+I and Tab).
   **Settings → Terminal → Key bar → Edit key bar** opens a separate screen to add, remove and
   reorder every key, register a combination such as Ctrl+W, add editing keys or F1–F12, or restore
   the default row.
+- Hold a word in the terminal to select it. Drag either handle to adjust the selection, then tap
+  **Copy** or **Select text**. The **Paste** button shows its destination. It uses the input line
+  when open and the terminal otherwise. A keyboard paste goes to the focused field, so tap the
+  input line first to edit a draft. If the program has bracketed paste off, each line break can run a
+  command. Check each ↵ in the preview, including one at the end, before tapping **Paste**.
+  Ovis refuses a direct paste in this case if the text also contains tabs, other control characters
+  or text direction controls. Open **Input line** to paste and edit the text before sending it.
+- To read output without typing, open the **Arrow pad** and tap the book icon for **Reading mode**.
+  You can still select text, copy and scroll through available history. A full-screen program that
+  needs wheel events to scroll will stay in place. Tap **Exit reading mode** to type again.
 - Dragging the terminal scrolls the real herdr pane; a quick flick keeps scrolling. **Wheel scroll speed**
   in Settings → Terminal changes the mouse wheel and trackpad only.
 - **Settings → PCs & devices → More settings → This device → Keep screen on** keeps the screen awake while a terminal or chat
@@ -755,7 +796,7 @@ If `devices.json` under `OVIS_STATE_DIR` (default `~/.config/ovis`) is corrupt o
 
 Nothing is typed without you:
 - Input typed while disconnected waits as a draft for you to send or discard.
-- A message sent while the agent works goes to its next turn on its own only while the connection that sent it stays open. After a reload or a lost connection, its saved copy comes back marked not confirmed, to copy or discard after checking the terminal. Other held messages stay with their PC and pane until you choose **Send now** or **Discard**.
+- A follow-up already in the agent's queue stays there when you disconnect. Ovis can also deliver a follow-up in its own queue after checking your access and the original session. If a message comes back marked **Not confirmed**, check the terminal before you send it again. Held messages wait for **Send now** or **Discard**.
 - A typed answer that picks an option of an approval, plan or menu waits for **Confirm**.
 
 Attaches and reconnects wait when another client holds the terminal. **Open here** on the waiting
@@ -886,6 +927,9 @@ The `HERDR_WEB_*` names these settings had before Ovis took its name (`HERDR_WEB
 | `OVIS_OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API root for voice input |
 | `OVIS_AUTO_UPDATE` | `0` | `1` installs new releases without asking |
 | `OVIS_UPDATE_CHANNEL` | unset (`stable`, or `beta` in a beta build of the desktop app) | `beta` also offers the [beta builds](#beta-builds) made from main; `stable` turns them off whatever the state dir's `update-channel` file says |
+| `OVIS_CODEX_APP_SERVER` | unset (off) | Set to `1` on the Ovis host to use a private app server for supported new Codex launches on local herdr-core on Linux and macOS. This lets Chat send turns and answer approvals directly, and finish `$skill`, `/review`, `/rename`, `/goal`, `/status`, `/usage`, `/mcp` and `/skills` without the terminal ([how](agent-commands.md#codex-on-its-own-app-server)). Codex's own remote control (`/rc`) is unavailable in these panes. |
+| `OVIS_CODEX_THREAD_ID` | unset (on) | Set to `0` before the first local Codex launch to skip [automatic thread ID setup](sdk-sessions.md#identify-a-local-codex-conversation). It leaves an ID already on the status line in place. |
+| `OVIS_CODEX_SHELL` | unset (off) | Set to `1` to enable the [Codex integration in new Bash and zsh terminals](sdk-sessions.md#follow-codex-in-an-interactive-shell). This also uses a private server for supported commands. |
 | `OVIS_TELEMETRY` | unset (on) | `0` sends no [anonymous usage counts](#anonymous-usage-counts), whatever the switch in Settings says. `DO_NOT_TRACK=1` does the same |
 | `OVIS_PUSH_SUBJECT` | this repository's URL | VAPID contact URL or `mailto:` address |
 | `OVIS_BUNDLE_MANIFEST` | unset | Remote-PC bundle manifest (path or URL) that overrides local and published bundles |
@@ -998,6 +1042,15 @@ the row saves one only after **Save anyway**, and from then on that key no longe
 Bindings are saved in this browser, and **Reset shortcuts** restores the defaults. Other
 combinations can still be taken by your browser, OS or extensions.
 
+**Previous agent** and **Next agent** have no default key either. They step through the agents in
+the Agents list's order (working and waiting agents, and resting ones when their fold is open)
+across workspaces and PCs, and round at the ends; a folded or offline row, or one whose tab is zoomed
+onto another pane, is passed over. From a
+pane that is no agent (a shell) they go to the first or the last. With no Agents list shown
+(**Workspaces** alone, **Agents** list hidden in Settings, or the list folded) they follow pinned
+agents first and then herdr's order. While you keep stepping, a finished agent that turns idle
+keeps its place in the tour until you pick another row or change the list's sort, grouping or filter.
+
 **Settings → Shortcuts → Use herdr's prefix keys** (off by default) brings herdr's own prefix
 keys to the app: it reads `[keys]` in herdr's `config.toml` on the PC serving the page, and after
 herdr's prefix (`ctrl+b` unless the config sets another), a key herdr binds to a tab, split, zoom,
@@ -1090,9 +1143,30 @@ See [Access and safety](#access-and-safety) for who can connect to the app.
 <details>
 <summary><b>An agent is missing from the chat, or shows only terminal text.</b></summary>
 
-The chat needs the agent's own session file. Check that the agent runs in a herdr pane on this PC (or on an added PC) and has already written its first message. Agents without a native reader always get the terminal-text view, and the Terminal view always works.
+Full chat history needs the agent's own session file. Check that the agent runs in a herdr pane on this PC (or on an added PC) and has already written its first message. Agents without a native reader always get the terminal-text view, and the Terminal view always works.
 
-On Linux or WSL, several Codex panes can share one background server. If Ovis cannot tell which conversation a pane shows, use **Terminal** for that running session. For a new conversation with Codex 0.174, open a shell in a new herdr pane and run `codex --no-daemon`. That Codex process keeps its own transcript open, which lets Ovis identify it after the first message. The flag applies to that launch only and takes it outside the shared background server.
+You can switch to **Chat** without setting up a Codex status line or entering a session ID.
+If Ovis cannot identify the saved conversation, Chat shows the questions and replies it can recognize in the pane's recent terminal output.
+This view can miss older messages, formatting, and tool output. Choose **Open Terminal** to check the active conversation before sending.
+Chat switches back to the saved conversation automatically when Ovis can identify it.
+
+Codex chooses its own background server by default. Several panes can share it. **Earlier sessions** keeps the original `codex resume` command.
+
+On Linux and macOS, Chat can preview a reply from the local Codex server while you watch a conversation.
+Ovis checks that the thread is already loaded and active. It leaves approvals and remote control with Codex.
+If the server can't supply a complete preview, Chat can show the visible reply above the terminal's input box.
+The preview can lose formatting or stop growing at 16 KiB. The saved answer replaces it in Chat.
+If the selected thread becomes unclear, Ovis stops the server preview.
+
+On Linux and macOS, Ovis adds `thread-id` to the built-in status line the first time you launch or resume local Codex through Ovis. This helps Chat find the full history when two conversations look the same or the identifying text has scrolled away. Anyone who can see the terminal can see the ID, including in Codex sessions outside Ovis.
+
+You can remove the ID in `/statusline`. Ovis respects that choice. It also leaves a disabled status line or a custom provider alone. For a shorter marker, you can [choose the Ovis Chat status line](sdk-sessions.md#identify-a-local-codex-conversation).
+
+On Windows, Ovis finds the conversation by the file the pane's own Codex holds open. When panes share Codex's app-server daemon, that one process holds every file, so two panes of one folder need `thread-id` in `/statusline`.
+
+To read a specific conversation without switching the terminal, run `/status` in Codex and copy the ID on the **Session** tab. In Chat, choose **View Codex history by ID** in the fallback message or **Find in chat**. Paste the ID and choose **View messages**. The conversation must still be loaded in the local Codex store that pane uses. The viewer is read-only, supports earlier messages and refreshes on request. It is unavailable on watching devices or with a remote Codex app server.
+
+On local herdr-core, you can [enable a private Codex app server](#configuration) for new launches. Restart the Ovis host after changing the setting. Existing panes keep their original backend. A private server gives Chat direct access to turns and approvals but disables Codex's own `/rc` in that pane.
 </details>
 
 <details>

@@ -12,6 +12,14 @@ import { gh, lastAttemptArtifacts, refreshRequest, refreshTimings } from "./ci-b
 
 const repo = join(import.meta.dir, "..");
 const TABLE = "scripts/ci-test-timings.json";
+const BUILD_AND_RELEASE_GUARDS_WORKER_SECONDS = 150;
+/**
+ * The unit files that type-check the whole checkout themselves (several full `tsc` builds, about 4 GiB each), which
+ * run in a part other than Fast checks' first: that part runs `bun run typecheck` and `bun run lint` (tsgolint, about
+ * 5 GiB) beside its unit files, and both with this file outgrew a 12 GiB runner, whose kernel then killed a type
+ * checker (run 50141694393).
+ */
+const WHOLE_CHECKOUT_TYPE_CHECKS: ReadonlySet<string> = new Set(["scripts/typecheck.test.ts"]);
 // check-fast-<shard>-<run>-<attempt> and integration-logs-<shard>-<run>-<attempt>, and <name>-<run>-<attempt> of the runs before the shards
 export const CHECK_ARTIFACT = /^((?:check-fast|integration-logs)(?:-\d+)?-\d+)-(\d+)$/;
 
@@ -25,7 +33,9 @@ export function suiteTestFiles(files: string[], suite: "unit" | "integration", o
   // The legacy updater suite mixes Git-only cases with real bridge restart/rollback cases.
   const needsHerdr = (file: string) => file.endsWith(".contract.test.ts") || file === "apps/host/services/updates/updater.test.ts" || file.startsWith("apps/host/herdr/") || file.startsWith("apps/host/pty/");
   const selected = files.filter((file) => needsHerdr(file) === (suite === "integration"));
-  return shardScripts(selected, options.timings, options.shard, suite === "integration" ? "INTEGRATION_SHARD" : "UNIT_SHARD");
+  return shardScripts(selected, options.timings, options.shard, suite === "integration"
+    ? { setting: "INTEGRATION_SHARD" }
+    : { setting: "UNIT_SHARD", firstShardSeconds: BUILD_AND_RELEASE_GUARDS_WORKER_SECONDS, notFirst: (file) => WHOLE_CHECKOUT_TYPE_CHECKS.has(file) });
 }
 
 /**

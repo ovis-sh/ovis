@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { parseCodexNotes } from "../dialogs/codex.ts";
 
 import { omoEditorRows } from "../dialogs/omo.ts";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -7,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 
-import { claudeBoxRows, claudeClearableDraft, claudeInputBoxText, claudeInputDraft, claudeInputEmpty, historyEndShowsLive, viewportShowsLive, parseClaudeSuggestion, claudeRestoredDraft } from "../agents/claude/claude-input.ts";
+import { claudeBoxRows, claudeClearableDraft, claudeFoldedPasteMatches, claudeInputBoxText, claudeInputDraft, claudeInputEmpty, claudeSendAnywayMatches, historyEndShowsLive, viewportShowsLive, parseClaudeSuggestion, claudeRestoredDraft } from "../agents/claude/claude-input.ts";
 import { codexQueuedPrompt } from "../agents/codex/codex-queue.ts";
 
 import { openOmoAsks, pendingOmoAsk } from "../agents/omo/omo-questions.ts";
@@ -1379,6 +1380,47 @@ ${status}
 });
 
 describe("Codex's collapsed question queue", () => {
+  test("is read over a composer Codex rules above and below (0.177.4 on Windows, no background colour)", () => {
+    const rule = "─".repeat(110);
+    const collapsed = (hint: string): string => `
+• Working (6s • esc to interrupt)
+
+• Queued follow-up inputs
+  ? 2 questions
+    ${hint} to answer
+
+${rule}
+› Ask Codex to do anything
+${rule}
+  GPT-6.3-Astra low · ~\\ws · GO
+  ← for agents · ? for shortcuts
+`;
+    for (const hint of ["shift+←", "alt+↑"]) expect(codexQuestionsCollapsed(collapsed(hint))).toBe(true);
+    expect(codexQueuedPrompt(collapsed("shift+←"), [{ key: "c:0", title: "First?", options: ["Alpha"] }, { key: "c:1", title: "Second?", options: ["Red"] }]))
+      .toMatchObject({ title: "Question 1 of 2", question: "First?", queued: "collapsed" });
+    // a menu row under the rule still holds the input
+    expect(codexQuestionsCollapsed(collapsed("shift+←").replace("› Ask Codex to do anything", "› 1. Allow once"))).toBe(false);
+  });
+
+  test("a typed note is read between the rules of its field, and half of it is not the answer", () => {
+    const rule = `  ${"─".repeat(106)}`;
+    const notes = (text: string): string => `
+  Question 1/1 (1 unanswered)
+  Plan first?
+
+    1. Alpha (Recommended)  First.
+    2. Beta                 Second.
+  › 3. None of the above    Optionally, add details in notes (tab)
+${rule}
+  › ${text}
+${rule}
+  tab or esc to clear notes | enter to submit answer
+`;
+    expect(parseCodexNotes(notes("메모 답"), "메모 답")).not.toBeNull();
+    expect(parseCodexNotes(notes("메모"), "메모 답")).toBeNull();
+    expect(parseCodexNotes(notes("Add notes"), "메모 답")).toBeNull();
+  });
+
   test("is told apart from an open question, which holds the input", () => {
     const collapsed = `
 • WAITING
@@ -2090,6 +2132,58 @@ ${footer}
     expect(prompt.body).toBe("first line\nsecond line");
   });
 
+  test("keeps a held message whole when the draft contains an inner horizontal divider", () => {
+    const screen = held("❯ next message\n────────\nother");
+    const prompt = parseInteractivePrompt("claude", screen);
+    expect(prompt).not.toBeNull();
+    expect(prompt!.body).toBe("next message\n────────\nother");
+    // an indented inner divider inside the draft is also part of the draft, not the box top
+    const indented = held("❯ next message\n  ────────\n  other");
+    expect(parseInteractivePrompt("claude", indented)?.body).toBe("next message\n────────\nother");
+    // a bash-mode box under an older held prompt still does not reach past its own full-width rule
+    const bashAfterOld = `${held("❯ old held")}\n● reply\n${rule}\n! ls\n${rule}\n  [Haiku 4.5] │ project\n`;
+    expect(parseInteractivePrompt("claude", bashAfterOld)).toBeNull();
+    // wide CJK characters in a labeled top rule measure by terminal cells, not UTF-16 length
+    const wideTop = "── 中文 " + "─".repeat(12);
+    const wideBottom = "─".repeat(20);
+    const wideHeld = [
+      "Removed 1 invisible character · review and press Enter to send",
+      wideTop,
+      "❯ next message",
+      "────────",
+      "other",
+      wideBottom,
+      "  [Haiku 4.5] │ project",
+    ].join("\n");
+    expect(parseInteractivePrompt("claude", wideHeld)?.body).toBe("next message\n────────\nother");
+    const wideEmpty = [wideTop, "❯ ", wideBottom, "  [Haiku 4.5] │ project"].join("\n");
+    expect(claudeInputDraft(wideEmpty, null)).toBe(false);
+    expect(claudeInputEmpty(wideEmpty, null)).toBe(true);
+    expect(claudeBoxRows(wideEmpty)).toBe(4);
+  });
+
+  test("matches wrapped Send anyway drafts and folded multiline paste placeholders", () => {
+    const narrow = "─".repeat(20);
+    const box = (...rows: string[]) => [narrow, ...rows, narrow, "  ? for shortcuts"].join("\n");
+    expect(claudeSendAnywayMatches(box("! echo 1234567890", "  chat"), "! echo 1234567890", " chat")).toBe(true);
+    expect(claudeSendAnywayMatches(box("! echo 1234567890abc", "  def"), "! echo 1234567890", "abcdef")).toBe(true);
+    expect(claudeSendAnywayMatches(box("! echo foo", "  bar"), "! echo foo", " bar")).toBe(false);
+    expect(claudeSendAnywayMatches(box("! echo foo bar "), "! echo foo", " bar")).toBe(false);
+    expect(claudeSendAnywayMatches(box("! something else"), "! echo foo", " bar")).toBe(false);
+
+    const wide = "─".repeat(80);
+    const wideBox = (...rows: string[]) => [wide, ...rows, wide, "  ? for shortcuts"].join("\n");
+    expect(claudeFoldedPasteMatches(wideBox("❯ [Pasted text #1 +2 lines]"), "a\nb\nc")).toBe(true);
+    expect(claudeFoldedPasteMatches(wideBox("❯ [Pasted te", "  xt #1 +2 lines]"), "a\nb\nc")).toBe(true);
+    expect(claudeFoldedPasteMatches(wideBox("❯ [...Truncated text #1 +2 lines...]"), "a\nb\nc")).toBe(true);
+    expect(claudeFoldedPasteMatches(wideBox("❯ [Pasted text #1]"), "x".repeat(800))).toBe(true);
+    expect(claudeFoldedPasteMatches(wideBox("❯ [Pasted text #1 +5 lines]"), "a\nb\nc")).toBe(false);
+    expect(claudeFoldedPasteMatches(wideBox("❯ [Pasted text #2 +2 lines]"), "FOLLOWUP")).toBe(false);
+    expect(claudeFoldedPasteMatches(wideBox("❯ [Pasted text #1]"), "FOLLOWUP")).toBe(false);
+    expect(claudeFoldedPasteMatches(wideBox("❯ [Image #1]"), "a\nb\nc")).toBe(false);
+    expect(claudeFoldedPasteMatches(wideBox("❯ look [Pasted text #1 +2 lines]"), "a\nb\nc")).toBe(false);
+  });
+
   test("knows a held message without the hint, by what the chat just sent", () => {
     // a turn's status line took the hint's row: only the box says it, and only to the one who sent it
     const screen = held("\u276f timingtest").replace(/.*Removed 1 invisible character.*\n/, "  \u273b Cooked for 1s \u00b7 done 5:23 PM\n");
@@ -2772,7 +2866,7 @@ describe("Claude's suggested next prompt", () => {
   });
 
   test("a truecolor foreground is not dim: its 2 is the color mode", () => {
-    expect(parseClaudeSuggestion(screen("❯ \u001b[38;2;153;153;153mnot a suggestion\u001b[0m"))).toBeNull();
+    expect(parseClaudeSuggestion(screen("❯ \u001b[38;2;215;119;87mnot a suggestion\u001b[0m"))).toBeNull();
   });
 
   test("only the input box: not a ❯ line without its rules, nor a box of several lines", () => {
@@ -2811,6 +2905,20 @@ describe("Claude's suggested next prompt", () => {
     // a named session labels its rule
     expect(draft(screen("❯ typed", "──── my-session ─"))).toBe(true);
     expect(draft("❯ loose text\nmore")).toBe(false);
+  });
+
+  test("Claude's tip and suggestion in a grey foreground (Claude Code 2.1.350) are no draft; typed words are", () => {
+    // the input row as herdr's ANSI read gave it on 2.1.350: the tip in 38;2;95;95;95, not dim
+    const draft = (ansi: string) => claudeInputDraft(ansi.replace(ANSI_RE, ""), ansi);
+    expect(draft(screen('\u276f\u00a0\u001b[0m\u001b[38;2;95;95;95mTry "fix typecheck errors"\u001b[0m'))).toBe(false);
+    expect(draft(screen("\u276f \u001b[38;5;244mrun the tests\u001b[39m"))).toBe(false);
+    expect(draft(screen("\u276f \u001b[90mrun the tests\u001b[0m"))).toBe(false);
+    expect(parseClaudeSuggestion(screen("\u276f \u001b[38;2;153;153;153mrun the tests\u001b[0m"))).toBe("run the tests");
+    // typed text: default foreground, a color that is not grey, or grey only up to a reset
+    expect(draft(screen('\u276f Try "fix typecheck errors"'))).toBe(true);
+    expect(draft(screen("\u276f \u001b[38;2;255;255;255mtyped\u001b[0m"))).toBe(true);
+    expect(draft(screen("\u276f \u001b[38;2;95;95;96mtyped\u001b[0m"))).toBe(true);
+    expect(draft(screen("\u276f \u001b[38;2;95;95;95mgrey\u001b[39m typed"))).toBe(true);
   });
 
   test("Claude's tip drawn without colors (NO_COLOR, #926) is no draft; other plain words are", () => {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DeviceStore } from "../access/devices.ts";
 import { createServer } from "../../index.ts";
 import { MACHINE_PROXY_PATH } from "../machines/machine-routing.ts";
-import { PullRequestError, mergePullRequest, pullRequestLog, pullRequestView } from "./pull-request.ts";
+import { PullRequestError, clearPullRequestCache, mergePullRequest, pullRequestLog, pullRequestView, setPullRequestCacheTtl } from "./pull-request.ts";
 import { PULL_REQUEST_LOG_LINES } from "../../../../packages/protocol/pull-request.ts";
 
 /** A process's command line, from /proc or, without it, from ps; "" when neither tells. */
@@ -247,6 +247,134 @@ describe("the /api/workspace/pr routes", () => {
       const response = await fetch(`${base}/api/workspace/pr/merge`, { method: "POST", headers: { ...owner, "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify(body) });
       expect([body, response.status]).toEqual([body, 400]);
       expect(((await response.json()) as { error: { code: string } }).error.code).toBe("invalid_body");
+    }
+  });
+
+  it("validates pr_number and pr_repo query parameters on /api/workspace/pr", async () => {
+    for (const bad of ["0", "-1", "abc", "12.5", "12345678901"]) {
+      const response = await fetch(`${base}/api/workspace/pr?directory=${encodeURIComponent(scratch)}&pr_number=${encodeURIComponent(bad)}`, { headers: owner });
+      expect([bad, response.status]).toEqual([bad, 400]);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("invalid_pr_number");
+    }
+    for (const bad of ["noslash", "-bad/repo", "owner/../repo", "a/b/c/d"]) {
+      const response = await fetch(`${base}/api/workspace/pr?directory=${encodeURIComponent(scratch)}&pr_repo=${encodeURIComponent(bad)}`, { headers: owner });
+      expect([bad, response.status]).toEqual([bad, 400]);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("invalid_pr_repo");
+    }
+    const invalidMergeRepo = await fetch(`${base}/api/workspace/pr/merge`, {
+      method: "POST",
+      headers: { ...owner, "content-type": "application/json", "x-herdr-machine": "1" },
+      body: JSON.stringify({ directory: scratch, number: 12, head_oid: HEAD, base_ref: "main", method: "squash", repo: "-bad/repo" }),
+    });
+    expect(invalidMergeRepo.status).toBe(400);
+    expect(((await invalidMergeRepo.json()) as { error: { code: string } }).error.code).toBe("invalid_body");
+  });
+
+  it("forwards explicit pr_number and pr_repo to gh and keeps cache entries distinct from branch default", async () => {
+    const dir = mkdtempSync(join(scratch, "pr-numbered-"));
+    const fake = fakeGh({
+      "pr view": { stdout: prJson({ number: 42, url: "https://github.com/fork-owner/ovis/pull/42" }) },
+      graphql: { stdout: graphqlJson() },
+      log: { stdout: "line 1\n" },
+      "pr merge": { stdout: "" },
+    });
+    clearPullRequestCache();
+    setPullRequestCacheTtl(20_000, 120_000);
+    try {
+      await pullRequestView(dir, { gh: fake.gh });
+      expect(fake.calls()[0]).toEqual(["pr", "view", "--json", expect.any(String)]);
+
+      const numbered = await pullRequestView(dir, { gh: fake.gh, prNumber: 42, prRepo: "fork-owner/ovis" });
+      expect(numbered.number).toBe(42);
+      expect(fake.calls()[2]).toEqual(["pr", "view", "42", "-R", "fork-owner/ovis", "--json", expect.any(String)]);
+      expect(fake.calls()[3]).toEqual(expect.arrayContaining(["-f", "owner=fork-owner", "-f", "name=ovis", "-F", "number=42"]));
+
+      await pullRequestLog(dir, "99", "github.com", { gh: fake.gh, prRepo: "fork-owner/ovis" });
+      expect(fake.calls()[4]).toEqual(["api", "repos/fork-owner/ovis/actions/jobs/99/logs"]);
+
+      await mergePullRequest(dir, { number: 42, head_oid: HEAD, base_ref: "main", method: "squash", repo: "fork-owner/ovis" }, { gh: fake.gh });
+      expect(fake.calls()[5]).toEqual(["pr", "view", "42", "-R", "fork-owner/ovis", "--json", "baseRefName,headRefOid,url"]);
+      expect(fake.calls()[7]).toEqual(["pr", "merge", "42", "-R", "fork-owner/ovis", "--squash", "--match-head-commit", HEAD]);
+    } finally {
+      clearPullRequestCache();
+      setPullRequestCacheTtl();
+    }
+  });
+});
+
+describe("pull request caching and in-flight coalescing", () => {
+  it("coalesces concurrent reads, serves fresh cache with 0 gh spawns, and invalidates on merge or HEAD change", async () => {
+    const repo = mkdtempSync(join(scratch, "pr-cache-repo-"));
+    const runGit = (...args: string[]) => {
+      const res = Bun.spawnSync(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-C", repo, ...args], { stdout: "pipe", stderr: "pipe" });
+      if (res.exitCode !== 0) throw new Error(res.stderr.toString());
+    };
+    runGit("init", "-q", "-b", "fix/thing");
+    writeFileSync(join(repo, "a.txt"), "one\n");
+    runGit("add", ".");
+    runGit("commit", "-q", "-m", "first");
+
+    const fake = fakeGh({
+      "pr view": { stdout: prJson() },
+      graphql: { stdout: graphqlJson() },
+      "pr merge": { stdout: "" },
+    });
+    clearPullRequestCache();
+    setPullRequestCacheTtl(20_000, 120_000);
+    try {
+      // Three concurrent requests coalesce into a single gh pr view + graphql pair (2 calls total).
+      const [a, b, c] = await Promise.all([
+        pullRequestView(repo, { gh: fake.gh }),
+        pullRequestView(repo, { gh: fake.gh }),
+        pullRequestView(repo, { gh: fake.gh }),
+      ]);
+      expect(a.number).toBe(12);
+      expect(b).toEqual(a);
+      expect(c).toEqual(a);
+      expect(fake.calls()).toHaveLength(2);
+
+      // Subsequent switch back within TTL spawns 0 gh processes.
+      const cached = await pullRequestView(repo, { gh: fake.gh });
+      expect(cached).toEqual(a);
+      expect(fake.calls()).toHaveLength(2);
+
+      // New commit changes HEAD oid -> cache miss -> re-fetches.
+      writeFileSync(join(repo, "a.txt"), "two\n");
+      runGit("commit", "-q", "-a", "-m", "second");
+      await pullRequestView(repo, { gh: fake.gh });
+      expect(fake.calls()).toHaveLength(4);
+
+      // Merging invalidates the cached view for this repo.
+      await mergePullRequest(repo, { number: 12, head_oid: HEAD, base_ref: "main", method: "squash" }, { gh: fake.gh });
+      const callsAfterMerge = fake.calls().length;
+      await pullRequestView(repo, { gh: fake.gh });
+      expect(fake.calls().length).toBe(callsAfterMerge + 2);
+    } finally {
+      clearPullRequestCache();
+      setPullRequestCacheTtl();
+    }
+  });
+
+  it("supports stale-while-revalidate refresh in the background", async () => {
+    const dir = mkdtempSync(join(scratch, "pr-swr-"));
+    const fake = fakeGh({ "pr view": { stdout: prJson() }, graphql: { stdout: graphqlJson() } });
+    clearPullRequestCache();
+    setPullRequestCacheTtl(15, 5_000);
+    try {
+      await pullRequestView(dir, { gh: fake.gh });
+      expect(fake.calls()).toHaveLength(2);
+      const staleAt = Date.now() + 20;
+      const ttlDeadline = Date.now() + 2_000;
+      while (Date.now() < staleAt && Date.now() < ttlDeadline) await Bun.sleep(5);
+      // Stale hit returns immediately while triggering a single background refresh.
+      const stale = await pullRequestView(dir, { gh: fake.gh });
+      expect(stale.number).toBe(12);
+      const deadline = Date.now() + 2_000;
+      while (fake.calls().length < 4 && Date.now() < deadline) await Bun.sleep(10);
+      expect(fake.calls()).toHaveLength(4);
+    } finally {
+      clearPullRequestCache();
+      setPullRequestCacheTtl();
     }
   });
 });

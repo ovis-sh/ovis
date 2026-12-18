@@ -150,7 +150,7 @@ beforeEach(() => {
       const height = row === null ? laidOut.get(this) : rowHeights.get(row);
       if (height !== undefined) return new page.window.DOMRect(0, 0, scroller.clientWidth, height);
       // The list reads where the drawn transcript ends from the boxes of its content's children
-      // (scrollableMaxOffset, patches/@legendapp%2Flist@3.9.2.patch): with no layout here, each ends at the
+      // (scrollableMaxOffset, patches/@legendapp%2Flist@3.9.4.patch): with no layout here, each ends at the
       // simulated end, with no height of its own, so the sizes the list measures stay the ones a test feeds it.
       const content = this.parentElement;
       if (content?.classList.contains("chat-transcript-virtual") && content.parentElement !== null && isScroller(content.parentElement)) {
@@ -270,17 +270,72 @@ test("a mounted Chat withdraws its card watch during Terminal peek and restores 
   expect(changes).toEqual([true, false, true]);
 });
 
-test("Codex offers the live terminal while the conversation is unconfirmed", async () => {
-  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => Response.json(
-    (typeof input === "string" ? input : "url" in input ? input.url : input.href).includes("pane/conversation?")
-      ? { source: "scrollback", turns: [], unavailable: "not_found" } : { commands: [], prompt: null },
-  ), { preconnect: globalThis.fetch.preconnect }));
-  let opened = false;
-  await page.render(<SettingsProvider><ChatView paneId="unconfirmed-codex" refreshKey={0} connected ended={false}
+const requestUrl = (input: RequestInfo | URL) => typeof input === "string" ? input : "url" in input ? input.url : input.href;
+
+test("Codex shows recent messages without a thread ID, then replaces them with its transcript", async () => {
+  drawAllRows();
+  let recorded = false, opened = false;
+  const reads: string[] = [];
+  const preview = Promise.withResolvers<Response>();
+  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+    const url = requestUrl(input);
+    if (url.includes("pane/conversation?")) return Response.json(recorded
+      ? { source: "codex-transcript", history_id: "found", turns: NEWEST_PAGE }
+      : { source: "scrollback", turns: [], unavailable: "not_found" });
+    if (url.includes("pane/read?")) {
+      reads.push(url);
+      return preview.promise;
+    }
+    return Response.json({ commands: [], prompt: null });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  const render = () => page.render(<SettingsProvider><ChatView paneId="unconfirmed-codex" refreshKey={Number(recorded)} connected ended={false}
     agent="codex" agentStatus="idle" onOpenTerminal={() => { opened = true; }} /></SettingsProvider>);
-  expect(page.one(".chat-unavailable-reason").textContent).toContain("which conversation Codex has open");
+  await render();
+  scroller.scrollHeight += 400;
+  await act(async () => preview.resolve(Response.json({ read: {
+    text: "› 이번 변경은?\n\n• [changes](file:///tmp/report)\n\n› Ask Codex to do anything\n  ? for shortcuts",
+  } })));
+  expect(page.one(".chat-turn-user").textContent).toBe("이번 변경은?");
+  expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
+  expect(page.one(".chat-turn-agent").textContent).toBe("[changes](file:///tmp/report)");
+  expect(page.container.querySelector(".chat-turn-agent a, [data-pane-content]")).toBeNull();
+  expect(page.one(".chat-unavailable-reason").textContent).toContain("Check Terminal before sending");
   await act(async () => page.one<HTMLButtonElement>(".chat-unavailable-reason button").click());
   expect(opened).toBe(true);
+  expect(reads).toHaveLength(1);
+  recorded = true;
+  await render();
+  expect(page.container.textContent).toContain("Newest answer");
+  expect(page.container.textContent).not.toContain("이번 변경은?");
+  expect(page.container.querySelector(".chat-terminal-fallback")).toBeNull();
+});
+
+test("Codex discards terminal messages and pending reads when the session changes", async () => {
+  const pending = Promise.withResolvers<Response>();
+  let signal: AbortSignal | null | undefined;
+  let step = 0;
+  const recent = (question: string) => Response.json({ read: { text: `› ${question}\n\n• Answer\n\n› Ask Codex to do anything` } });
+  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    if (url.includes("pane/conversation?")) return Response.json({ source: "scrollback", turns: [], unavailable: "not_found" });
+    if (url.includes("pane/read?")) {
+      if (++step === 1) return recent("First session");
+      if (step === 2) { signal = init?.signal; return pending.promise; }
+      return recent("Current session");
+    }
+    return Response.json({ commands: [], prompt: null });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  const render = (session: string) => page.render(<SettingsProvider><ChatView paneId="codex-session-swap" agentSession={session}
+    refreshKey={0} connected ended={false} agent="codex" agentStatus="idle" /></SettingsProvider>);
+  await render("first");
+  expect(page.one(".chat-turn-user").textContent).toBe("First session");
+  await render("second");
+  expect(page.container.textContent).not.toContain("First session");
+  await render("third");
+  expect(signal?.aborted).toBe(true);
+  await act(async () => pending.resolve(recent("Late session")));
+  expect(page.one(".chat-turn-user").textContent).toBe("Current session");
+  expect(page.container.textContent).not.toContain("Late session");
 });
 
 test("the open terminal preview follows the end when only the background wait line appears, where no composer says the wait", async () => {
@@ -1096,6 +1151,38 @@ test("scrolling away captures reading position synchronously before immediate un
   expect(saved?.offset).toBe(-26);
 });
 
+test("the newest answer can change in place until the transcript adds or corrects another row", async () => {
+  const chat = await mountLaidOutChat("published-answer", 1);
+  const turns = [
+    { role: "user", ts: null, parts: [{ kind: "text", text: "First question" }] },
+    { role: "assistant", ts: null, parts: [{ kind: "text", text: "Reading" }] },
+  ];
+  fetchSpy.mockImplementation(Object.assign(async () => Response.json({ source: "grok-transcript", turns }),
+    { preconnect: globalThis.fetch.preconnect }));
+  try {
+    await chat.render(0);
+    await runFrames();
+    const initial = chat.list().getState().data;
+    expect(page.container.textContent).toContain("Reading");
+    turns[1]!.parts[0]!.text = "Reading the file";
+    await chat.render(1);
+    expect(page.container.textContent).toContain("Reading the file");
+    expect(chat.list().getState().data).toBe(initial);
+    turns[0]!.parts[0]!.text = "Edited question";
+    turns[1]!.parts[0]!.text = "New answer";
+    await chat.render(2);
+    expect(page.container.textContent).toContain("Edited question");
+    expect(page.container.textContent).toContain("New answer");
+    expect(page.container.textContent).not.toContain("Reading the file");
+    turns[1]!.parts[0]!.text = "Completed answer";
+    await chat.render(3);
+    turns.push({ role: "user", ts: null, parts: [{ kind: "text", text: "Next question" }] });
+    await chat.render(4);
+    expect(page.container.textContent).toContain("Completed answer");
+    expect(page.container.textContent).toContain("Next question");
+  } finally { chat.restore(); }
+});
+
 test.each(["extend", "append"] as const)("a streaming delta can %s the live reply without changing the timeline data", async (mode) => {
   let timelineData: readonly ChatTimelineRow[] = [];
   function observeTimeline<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {
@@ -1146,10 +1233,56 @@ test.each(["extend", "append"] as const)("a streaming delta can %s the live repl
   }
 });
 
+function drawRows<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {
+  return <>{props.rows.map((row, index) => <Fragment key={row.key}>{props.renderRow(row, index)}</Fragment>)}</>;
+}
+
+test("after a socket reconnect Chat waits for Codex's missing prefix and ignores a replaced reply", async () => {
+  const loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(drawRows);
+  const paneId = "reconnect-codex";
+  let history = "first";
+  let listener: ((frame: ConversationDeltaFrame) => void) | null = null;
+  const listen = (cb: typeof listener) => { listener = cb; };
+  const stream = (item_id: string, delta: string) => act(async () => {
+    listener?.({ type: "conversation-delta", pane_id: paneId, kind: "text", item_id, delta });
+  });
+  const turns = [{ role: "user", ts: "1", parts: [{ kind: "text", text: "Check" }] }];
+  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) =>
+    (typeof input === "string" ? input : input instanceof URL ? input.href : input.url).includes("pane/conversation?")
+      ? Response.json({ source: "codex-transcript", history_id: history, turns })
+      : Response.json({ commands: [], prompt: null, outcomes: [] }), { preconnect: globalThis.fetch.preconnect }));
+  const render = (connected: boolean, refreshKey = 0) => page.render(<SettingsProvider>
+    <ChatView paneId={paneId} refreshKey={refreshKey} connected={connected} ended={false}
+      agent="codex" agentStatus="working" onConversationDelta={listen} />
+  </SettingsProvider>);
+  try {
+    await render(true);
+    await stream("a", "Old reply");
+    await stream("b", "Current");
+    expect(page.container.textContent).toContain("Current");
+    await render(false);
+    await render(true);
+    await stream("b", " suffix");
+    expect(page.container.textContent).not.toContain("suffix");
+    await stream("a", "discarded");
+    expect(page.container.textContent).not.toContain("discarded");
+    turns.push({ role: "assistant", ts: "2", parts: [{ kind: "text", text: "Current missing suffix" }] });
+    await render(true, 1);
+    await stream("b", "!");
+    expect(page.container.textContent).toContain("Current missing suffix!");
+    expect(page.container.querySelectorAll(".chat-turn-agent")).toHaveLength(1);
+
+    await render(false, 1);
+    history = "other";
+    turns.pop();
+    await render(true, 2);
+    await stream("a", "Other answer");
+    expect(page.container.textContent).toContain("Other answer");
+    expect(page.container.textContent).not.toContain("Current");
+  } finally { loader.mockRestore(); }
+});
+
 test("an answer is marked as arriving only when it lands after the chat was opened", async () => {
-  function drawRows<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {
-    return <>{props.rows.map((row, index) => <Fragment key={row.key}>{props.renderRow(row, index)}</Fragment>)}</>;
-  }
   const loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(drawRows);
   const paneId = "arriving-answer";
   const turns = [

@@ -1,5 +1,5 @@
-import { isCmdProcess, type SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
-import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
+import { isCmdProcess, SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
+import type { HerdrPane, SlashCommand } from "../../../packages/protocol/protocol.ts";
 import type { PaneProcessInfoProcess } from "../../../packages/protocol/runtime-api.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import type { SessionHistoryAgent } from "../../../packages/protocol/session-history.ts";
@@ -28,6 +28,7 @@ import type { ModelControl } from "./common/model-control.ts";
 import { sessionResume } from "./common/resume.ts";
 import { isDshProcess } from "./dsh/dsh.ts";
 import { isGjcProcess } from "./gjc/gjc-runtime.ts";
+import { isGeminiProcess } from "./gemini/store.ts";
 import { isOmoProcess, omoProcessIdentity } from "./omo/omo.ts";
 import { startDshTui } from "./dsh/dsh-launch.ts";
 import { omoCommand, sendOmoCommand } from "./omo/omo-send.ts";
@@ -54,8 +55,8 @@ interface CommandDriver {
   /** The request sent to the agent names the selected conversation. */
   readonly sessionBound?: true;
   route(name: string, text: string): CommandDataRoute | null;
-  readonly offers?: (paneId: string, name: string) => boolean;
-  send(context: OpenCodeCommandContext & { omoSocket(): Promise<string | null> }, route: CommandDataRoute): Promise<DataSent | null>;
+  readonly liveCatalog?: (paneId: string, commands: SlashCommand[]) => SlashCommand[];
+  send(context: OpenCodeCommandContext & { omoSocket(): Promise<string | null>; confirm?: (() => Promise<boolean>) | undefined }, route: CommandDataRoute): Promise<DataSent | null>;
 }
 
 /** An absent operation leaves the pane on its normal terminal path. No driver owns the input lane or PTY. */
@@ -66,7 +67,7 @@ export interface AgentDriver {
   readonly text?: {
     readonly sessionBound?: true;
     accepts(text: string, sent: string): boolean;
-    send(pane: HerdrPane, text: string, mayWrite: () => boolean, clientId?: string): Promise<TextSent | null>;
+    send(pane: HerdrPane, text: string, mayWrite: () => boolean, clientId?: string, confirm?: () => Promise<boolean>): Promise<TextSent | null>;
   };
   readonly rewriteCommand?: (text: string) => string;
   readonly backslashContinuesLine?: true;
@@ -74,6 +75,11 @@ export interface AgentDriver {
   readonly models?: ModelProbe;
   /** Model and reasoning controls bound to the process occupying this pane. */
   readonly model?: (pane: HerdrPane, host: ModelHost) => ModelControl | null | Promise<ModelControl | null>;
+  /**
+   * `model` types the agent's own command into its terminal (pane-models/typed-model.ts), so a host that types no
+   * commands has no such control (type-command.ts canTypeTerminalCommand: a local herdr-core, not on Windows).
+   */
+  readonly typedModel?: true;
   readonly terminalModelReason?: (canType: boolean) => string;
   readonly launch: ShellLaunch | NativeLaunch;
   readonly resume?: ReturnType<typeof sessionResume>;
@@ -83,7 +89,8 @@ export interface AgentDriver {
   readonly page?: (typeof pageReaders)[keyof typeof pageReaders];
 }
 
-type ShellKind = (typeof SHELL_AGENT_KINDS)[number];
+export const HOST_SHELL_KINDS = [...SHELL_AGENT_KINDS, "gemini"] as const;
+type ShellKind = (typeof HOST_SHELL_KINDS)[number];
 type DriverKind = "prime-agent" | CommandAgent | ShellKind | keyof typeof streamReaders | Exclude<keyof typeof pageReaders, "dsh">;
 type Registration = Omit<AgentDriver, "source" | "readVersion" | "launch"> & { launch?: NativeLaunch | ShellLaunch };
 type Registry = {
@@ -101,7 +108,7 @@ const drivers = {
     approval: { ...claudeApprovals, selection: claudeHookSelection, generation: claudeGeneration },
     prompt: dialogs("claude", { suggestion: parseClaudeSuggestion }),
     stream: streamReaders.claude, resume: sessionResume("claude", "-r"),
-    model: (_pane, host) => host.claude(), backslashContinuesLine: true, launch: { projectSettings: true, args: agentStartArgs },
+    model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, launch: { projectSettings: true, args: agentStartArgs },
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Claude Code's models: pick one in its terminal with /model"
       : "Ovis types /model for Claude Code only on herdr-core: pick one in its terminal",
@@ -158,11 +165,18 @@ const drivers = {
   devin: { models: cliProbe("devin"), prompt: ownDialogs("devin"), page: pageReaders.devin, resume: sessionResume("devin") },
   hermes: { prompt: dialogs("hermes", { approval: recordedApproval("hermes") }), page: pageReaders.hermes, resume: sessionResume("hermes") },
   grok: { models: cliProbe("grok"), stream: streamReaders.grok, resume: sessionResume("grok") },
-  agy: { models: cliProbe("agy"), prompt: ownDialogs("agy", recordedApproval("agy")), stream: streamReaders.agy, resume: sessionResume("agy") },
+  agy: {
+    models: cliProbe("agy"), prompt: ownDialogs("agy", recordedApproval("agy")), stream: streamReaders.agy, resume: sessionResume("agy"),
+    model: (_pane, host) => host.agy(), typedModel: true,
+    terminalModelReason: (canType) => canType
+      ? "Ovis could not read Antigravity's models or its status row: pick one in its terminal with /model"
+      : "Ovis types /model for Antigravity only on herdr-core: pick one in its terminal",
+  },
   letta: { models: cliProbe("letta"), prompt: ownDialogs("letta"), stream: streamReaders.letta },
   kiro: { prompt: ownDialogs("kiro", recordedApproval("kiro")), page: pageReaders.kiro },
   "prime-agent": { models: cliProbe("prime-agent"), stream: streamReaders.pi },
   kimi: { stream: streamReaders.kimi },
+  gemini: { launch: { shell: true, windows: true, process: isGeminiProcess }, stream: streamReaders.gemini },
   muse: { stream: streamReaders.muse },
 } satisfies Registry;
 

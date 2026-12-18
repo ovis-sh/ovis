@@ -58,7 +58,12 @@ another.
 The catalog the host builds for an empty home and folder is read with no agent running. A command typed without an
 argument has a known ending when it goes as data on the agent's own channel, when its effect is one the host reads
 back, when it opens a dialog the catalog names, or when Chat opens a dialog of its own in place of sending it (Earlier
-sessions for `/resume`). This scores what the catalog declares. It does not run the commands.
+sessions for `/resume`; the pane's model switch for a command whose row names it as its picker, where the harness has
+that switch on the scored host). Claude Code's and Antigravity's switch types the agent's own command, which an Ovis
+host does only on herdr-core and not on Windows. So such a command counts only where this machine has the herdr-core
+the other dimensions start their host on, and ends in the terminal elsewhere, as it does for a PC on herdr. The
+result's details record which it was (`typesCommands`). This scores what the catalog declares. It does not run the
+commands.
 
 ### Speed
 
@@ -92,6 +97,11 @@ its dimension, and what the others measured is still reported, marked as not cou
 skipped or was rejected for load is named so and never counted as meeting a target.
 
 ## Measuring
+
+To measure the host over HTTP without a browser, run `bun scripts/bench/host.ts` or
+`bun scripts/bench/host.ts ../ovis-main` to compare two checkouts. The script checks the returned panes
+after every request. It reports elapsed time and Linux host CPU time per batch of 1, 8, or 24 session
+reads with 32 tabs open. It then times each new tab as the Git workspace grows to 64 tabs.
 
 Correctness, chat completeness and UI calm are counts: the machine's load does not move them. Speed is time, and a
 shared machine is never quiet, so a time taken alone says as much about the machine as about the tree.

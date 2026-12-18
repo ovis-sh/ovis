@@ -2,6 +2,7 @@ import type { TranscriptMessage } from "../lib/transcript.ts";
 import type { CommandOutcome, ConversationResponse, ConversationTurn } from "../../../../packages/protocol/protocol.ts";
 
 export interface ChatState {
+  openCodeSession?: string | null;
   activity?: ConversationResponse["activity"];
   source: "conversation" | "scrollback";
   conversationSource?: ConversationResponse["source"];
@@ -64,6 +65,7 @@ export function sameChatState(a: ChatState | null, b: ChatState): { state: ChatS
     ? shareUnchangedTurns(a.turns, b.turns)
     : { turns: b.turns, same: sameJson(a.turns, b.turns) };
   const same = sharedTurns.same
+    && a.openCodeSession === b.openCodeSession
     && a.source === b.source
     && a.conversationSource === b.conversationSource
     && a.scrollback === b.scrollback
@@ -88,6 +90,20 @@ export type ChatRow = { key: string; beforeUser: boolean } & (
 export const EMPTY_LIVE_TURN: ConversationTurn = { role: "assistant", ts: null, parts: [] };
 export type TranscriptRow = Extract<ChatRow, { turn: ConversationTurn }>;
 
-export function conversationState(conversation: ConversationResponse): ChatState {
-  return { source: "conversation", conversationSource: conversation.source, turns: conversation.turns, messages: [], truncated: false, activity: conversation.activity };
+export function onlyAssistantTailChanged(previous: readonly ChatRow[], rows: readonly ChatRow[]): boolean {
+  const last = rows.length - 1;
+  const tail = rows[last]?.turn, prior = previous[last]?.turn;
+  if (previous.length !== rows.length || tail?.role !== "assistant" || prior?.role !== "assistant"
+    || tail === EMPTY_LIVE_TURN || prior === EMPTY_LIVE_TURN) return false;
+  for (let index = 0; index <= last; index++) {
+    const before = previous[index]!, row = rows[index]!;
+    if (before.key !== row.key || before.beforeUser !== row.beforeUser || before.outcome !== row.outcome
+      || (index !== last && before.turn !== row.turn)) return false;
+  }
+  return true;
+}
+
+export function conversationState(conversation: ConversationResponse, agentSession: string | null): ChatState {
+  return { ...(conversation.source === "opencode-transcript" ? { openCodeSession: agentSession } : {}),
+    source: "conversation", conversationSource: conversation.source, turns: conversation.turns, messages: [], truncated: false, activity: conversation.activity };
 }

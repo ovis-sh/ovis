@@ -1,6 +1,17 @@
 // The chat lens's conversation as GET /api/pane/conversation answers it, and the side questions asked beside it.
 import type { PaneContext } from "./protocol.ts";
 
+/** Repeated full snapshots let a late Chat join and expire if the foreground session can no longer be proved. */
+export const PREVIEW_REPLAY_MS = 1000;
+
+function awaitingReply(turn: ConversationTurn | undefined): boolean {
+  const tail = turn?.parts.at(-1);
+  return turn?.role === "user" || tail?.kind === "thinking" || tail?.kind === "tool"
+    || (tail?.kind === "text" && tail.phase === "commentary");
+}
+
+export { awaitingReply as awaitingClaudeReply, awaitingReply as awaitingCodexReply };
+
 /** One turn of a structured agent conversation (the chat lens source). */
 export interface ConversationTurn {
   role: "user" | "assistant";
@@ -191,7 +202,7 @@ export interface ConversationResponse {
    * fallback and from older bridges. A 200 and a 304 also carry it as the `x-server-time` header.
    */
   server_time?: string;
-  source: "dsh-transcript" | "kiro-transcript" | "copilot-transcript" | "grok-transcript" | "agy-transcript" | "muse-transcript" | "letta-transcript" | "kimi-transcript" | "claude-transcript" | "omp-transcript" | "omo-transcript" | "gjc-transcript" | "pi-transcript" | "cmd-transcript" | "codex-transcript" | "devin-transcript" | "opencode-transcript" | "hermes-transcript" | "scrollback";
+  source: "dsh-transcript" | "kiro-transcript" | "copilot-transcript" | "grok-transcript" | "agy-transcript" | "muse-transcript" | "letta-transcript" | "kimi-transcript" | "claude-transcript" | "omp-transcript" | "omo-transcript" | "gjc-transcript" | "gemini-transcript" | "pi-transcript" | "cmd-transcript" | "codex-transcript" | "devin-transcript" | "opencode-transcript" | "hermes-transcript" | "scrollback";
   turns: ConversationTurn[];
   metadata?: ConversationMetadata;
   /**

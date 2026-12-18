@@ -645,6 +645,91 @@ it("keeps existing Enter submits and the older bridge's input fallback compatibl
   }
 });
 
+const lookups = (socket: FakeSocket) => socket.sent.filter((frame) => frame.type === "task-lookup");
+/** The socket's task-lookup frame, whenever it goes: the page asks once its caller waits, which a reconnect in the same tick precedes. */
+const lookupOn = (socket: FakeSocket) => new Promise<FakeSocket["sent"][number]>((resolve, reject) => {
+  const sent = lookups(socket)[0];
+  if (sent) { resolve(sent); return; }
+  const timeout = setTimeout(() => reject(new Error("no task-lookup frame")), 1_000);
+  socket.addEventListener("sent", (frame) => {
+    if (frame.type === "task-lookup") { clearTimeout(timeout); resolve(frame); }
+  });
+});
+const receiptHost = (client: HerdrSocket): FakeSocket => {
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  socket.receive(snapshot(["submit", "task-receipts"]));
+  return socket;
+};
+
+it("asks what became of a send whose answer was lost on each of ten reconnects, sends it no second time, and asks no more once its caller is answered", async () => {
+  const client = new HerdrSocket("ws://test/ws");
+  const key = crypto.randomUUID(), asked = { type: "task-lookup", pane_id: "w1:p1", request_id: key };
+  const receipt = { type: "task-receipt", pane_id: "w1:p1", request_id: key };
+  let socket = receiptHost(client);
+  client.attach("w1:p1", 80, 24);
+  const next = socket.nextSubmission();
+  const result = client.submit("w1:p1", "once", "once", false, "immediate", undefined, false, undefined, undefined, false, false, key);
+  await next;
+  expect(lookups(socket)).toEqual([]);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    socket.disconnect();
+    socket = receiptHost(client);
+    expect(await lookupOn(socket)).toEqual(asked);
+    expect(submissions(socket)).toHaveLength(0);
+    expect(lookups(socket)).toEqual([asked]);
+    // the PC still works on the request: no answer yet
+    socket.receive({ ...receipt, state: "sent" });
+  }
+  socket.receive({ ...receipt, state: "started", turn_id: "turn-1", accepted_at: 1, started_at: 2 });
+  expect(await result).toEqual({ ok: true, replayed: true });
+  socket.disconnect();
+  expect(lookups(receiptHost(client))).toEqual([]);
+  client.close();
+});
+
+it.each([
+  ["took it", { state: "accepted", accepted_at: 1 }, { ok: true, replayed: true }],
+  ["took it as a turn that failed", { state: "failed", turn_id: "turn-1", accepted_at: 1, started_at: 2, reported_at: 3 }, { ok: true, replayed: true }],
+  ["queued it and saw it discarded before it went", { state: "cancelled", accepted_at: 1, reported_at: 2 }, { ok: false, code: "disconnected" }],
+  ["refused it", { state: "failed", reported_at: 2 }, { ok: false, code: "disconnected" }],
+  ["does not know it", { state: "outcome_unknown" }, { ok: false, code: "disconnected" }],
+] as const)("answers a send that carried no key of its own from the PC's word after its answer was lost: the PC %s", async (_what, told, answer) => {
+  const client = new HerdrSocket("ws://test/ws");
+  let socket = receiptHost(client);
+  client.attach("w1:p1", 80, 24);
+  const next = socket.nextSubmission();
+  const result = client.submit("w1:p1", "quick reply", "quick reply");
+  const key = (await next as { command_key?: string }).command_key;
+  expect(key).toBeString();
+  socket.disconnect();
+  socket = receiptHost(client);
+  expect(await lookupOn(socket)).toEqual({ type: "task-lookup", pane_id: "w1:p1", request_id: key });
+  expect(submissions(socket)).toHaveLength(0);
+  socket.receive({ type: "task-receipt", pane_id: "w1:p1", request_id: key, ...told });
+  expect(await result).toMatchObject(answer);
+  client.close();
+});
+
+it("asks about no send the PC answered, and about none once the socket is closed for good", async () => {
+  const client = new HerdrSocket("ws://test/ws");
+  let socket = receiptHost(client);
+  client.attach("w1:p1", 80, 24);
+  const next = socket.nextSubmission();
+  const answered = client.submit("w1:p1", "answered", "answered", false, "immediate", undefined, false, undefined, undefined, false, false, crypto.randomUUID());
+  socket.receive({ type: "submit-result", id: (await next).id, pane_id: "w1:p1", ok: true });
+  expect(await answered).toMatchObject({ ok: true });
+  socket.disconnect();
+  socket = receiptHost(client);
+  expect(lookups(socket)).toEqual([]);
+  const later = socket.nextSubmission();
+  const lost = client.submit("w1:p1", "lost", "lost", false, "immediate", undefined, false, undefined, undefined, false, false, crypto.randomUUID());
+  await later;
+  client.close();
+  expect(await lost).toMatchObject({ ok: false, code: "disconnected" });
+});
+
 it("never replays a queued submit after disconnecting, including before its capability snapshot arrives", async () => {
   for (const known of [false, true]) {
     const client = new HerdrSocket("ws://test/ws");
@@ -3928,7 +4013,7 @@ it.each([[], ["submit"], ["submit", "agent-only"]].map((features) => ({ features
   } finally { client.close(); }
 });
 
-it.each(["queue", "hold"] as const)("negotiates the selection guard for a Codex %s separately from immediate delivery", async delivery => {
+it.each(["queue", "hold", { queueAgent: "claude" }] as const)("negotiates the selection guard for %s separately from immediate delivery", async delivery => {
   const client = new HerdrSocket("ws://test/ws");
   try {
     client.connect();
@@ -3945,11 +4030,55 @@ it.each(["queue", "hold"] as const)("negotiates the selection guard for a Codex 
     const frame = next.nextSubmission();
     const sent = send();
     const request = await frame;
-    expect(request).toMatchObject({ type: "submit", delivery, agent_only: true, pending_target: "selected" });
+    expect(request).toMatchObject({ type: "submit", delivery: typeof delivery === "object" ? "queue" : delivery, agent_only: true, pending_target: "selected" });
+    if (typeof delivery === "object") expect(request).toHaveProperty("queue_agent", "claude");
+    else expect(request).not.toHaveProperty("queue_agent");
     expect(request).not.toHaveProperty("expected_target");
     next.receive({ type: "submit-result", id: request.id, pane_id: "w1:p1", ok: false, code: "pending_target_changed" });
     expect(await sent).toMatchObject({ ok: false, code: "pending_target_changed" });
     expect(submissions(next)).toHaveLength(1);
+  } finally { client.close(); }
+});
+
+it.each([true, false])("preserves agent-only mode on a bound OpenCode skill (%p)", async agentOnly => {
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    socket.receive(snapshot(["submit", "agent-only", "pending-input", "pending-target"]));
+    const frame = socket.nextSubmission();
+    const sent = client.submit("w1:p1", "@effect apply it", "@effect apply it", false, "queue", undefined, false, undefined, undefined, agentOnly, false,
+      undefined, undefined, { expectedTarget: "selected", current: () => true, openCode: true });
+    const request = await frame;
+    expect(request).toMatchObject({ delivery: "queue", pending_target: "selected" });
+    if (agentOnly) expect(request).toHaveProperty("agent_only", true);
+    else expect(request).not.toHaveProperty("agent_only");
+    socket.receive({ type: "submit-result", id: request.id, pane_id: "w1:p1", ok: true });
+    expect(await sent).toMatchObject({ ok: true });
+  } finally { client.close(); }
+});
+
+it("uses an agent-only queue frame for native delivery and falls back on older hosts", async () => {
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    socket.receive(snapshot(["submit", "pending-input", "agent-only"]));
+    const send = () => client.submit("w1:p1", "hello", "hello", false, { queueAgent: "pi" });
+    for (const [index, peer] of [socket, null].entries()) {
+      const next = peer ?? reconnectSocket(client, socket);
+      if (index === 1) next.receive(snapshot(["submit", "pending-input"]));
+      const frame = next.nextSubmission();
+      const result = send();
+      const request = await frame;
+      expect(request).toMatchObject({ type: "submit", delivery: "queue" });
+      if (index === 0) expect(request).toMatchObject({ agent_only: true, queue_agent: "pi" });
+      else expect(request).not.toHaveProperty("queue_agent");
+      next.receive({ type: "submit-result", id: request.id, pane_id: "w1:p1", ok: true, typed_now: true });
+      expect(await result).toMatchObject({ ok: true, typedNow: true });
+    }
   } finally { client.close(); }
 });
 
@@ -4120,7 +4249,7 @@ it("forgets machine event capability on disconnect before a replacement subscrib
   socket.receive({ type: "features", features: ["machine-events"], connection: "c" });
   expect(client.machineEventsAvailable).toBe(true);
   client.setMachineEvents(true);
-  expect(socket.sent.filter((frame) => frame.type === "machine-events")).toEqual([{ type: "machine-events", enabled: true, compact_agents: true, actions: MACHINE_ACTIONS }]);
+  expect(socket.sent.filter((frame) => frame.type === "machine-events")).toEqual([{ type: "machine-events", enabled: true, compact_agents: true, actions: MACHINE_ACTIONS, browser_panels: true }]);
   socket.disconnect();
   expect(client.machineEventsAvailable).toBeNull();
   client.close();

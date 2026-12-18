@@ -11,6 +11,7 @@ interface WheelViewport {
   readonly drag: (event: WheelEvent) => boolean;
   readonly adopted: () => boolean;
   readonly mirrored: () => boolean;
+  readonly readHistory?: () => boolean;
   readonly oneRow: (mouse: GhosttyTerminal["mouseTrackingMode"]) => boolean;
   readonly pan?: (event: WheelEvent) => boolean;
   readonly scroll: (lines: number) => void;
@@ -32,10 +33,9 @@ export function canPanTerminalGrid(view: Pick<HTMLElement, "scrollTop" | "scroll
   return delta < 0 ? view.scrollTop > 1 : delta > 0 && view.scrollTop < view.scrollHeight - view.clientHeight - 1;
 }
 
-// Only herdr-core streams the program's own modes. A herdr attach also looks like a
-// fullscreen mouse target, but it takes herdr's wheel step (three rows by default).
-export function oneRowWheel(agent: string | null, terminalHistory: boolean, alternate: boolean, mouse: GhosttyTerminal["mouseTrackingMode"]): boolean {
-  return terminalHistory && alternate && mouse !== "none" && (agent === "codex" || agent === "claude" || labelledAgent(agent) === "pi");
+// These apps scroll one row per report when the wheel reaches them. Herdr's own history takes three.
+export function oneRowWheel(agent: string | null, appScroll: boolean, alternate: boolean, mouse: GhosttyTerminal["mouseTrackingMode"]): boolean {
+  return appScroll && alternate && mouse !== "none" && (agent === "codex" || agent === "claude" || labelledAgent(agent) === "pi");
 }
 
 /** herdr owns history; the input layer owns encoding mouse reports for applications that use them. */
@@ -49,13 +49,14 @@ export function attachTerminalWheel(term: Pick<GhosttyTerminal, "hasSelection" |
     // Observers pan locally; an interactive mirror can scroll herdr through the API.
     const mirrored = viewport.mirrored();
     if (viewport.adopted() && !mirrored) return false;
-    if (mirrored && event.deltaY === 0) return false;
+    const reading = viewport.readHistory?.();
+    if ((mirrored || reading) && event.deltaY === 0) return false;
+    if (reading && (event.ctrlKey || event.shiftKey)) return false;
     if (term.hasSelection()) term.clearSelection();
     // OmO consumes wheel reports without acting while a question captures mouse input, so the
     // wheel moves herdr's history itself, as far as the reports below would: one three-line step
     // per event whatever its delta, repeated at the chosen speed for a real wheel only.
-    // Mirrors have no mouse-reporting attach stream, so use the same history API.
-    if ((mirrored || state.current.omoQuestion) && !event.ctrlKey && !event.shiftKey) {
+    if ((mirrored || reading || state.current.omoQuestion) && !event.ctrlKey && !event.shiftKey) {
       event.preventDefault();
       if (event.deltaY !== 0) viewport.scroll(-Math.sign(event.deltaY) * HERDR_MOUSE_SCROLL_LINES * (real(event) ? state.current.speed : 1));
       return false;

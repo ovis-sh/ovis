@@ -11,6 +11,7 @@ import type { PaneInfo } from "../../../../packages/protocol/runtime-api.ts";
 import type { MoveLeft, MoveReopenResponse, MoveStatus } from "../../../../packages/protocol/runtime-move.ts";
 import { AGENT_COMMANDS, MOVE_LABEL } from "../../herdr-core/core-wire-parts.ts";
 import { HerdrError } from "../../herdr/client.ts";
+import { isShellAgentKind } from "../../agents/shell-agents.ts";
 import { sessionInUse } from "../../panes/session-resume.ts";
 import type { MovedTerminal } from "./runtime-move-previous.ts";
 import { readJournal, touched, writeHeldJournal, type JournalKey, type MoveJournal } from "./runtime-move-journal.ts";
@@ -128,6 +129,8 @@ export async function interruptedView(journal: MoveJournal, listing: CoreListing
 
 /** An ended agent's pane as a start needs it: a plain shell in front, and no herdr pane naming its conversation. */
 async function freeFor(entry: MoveJournal["ended"][number], panes: readonly PaneInfo[], herdr: HerdrAt): Promise<boolean> {
+  // A recovery start must target the recorded socket. Shell launchers can only type into the current runtime.
+  if (isShellAgentKind(entry.agent)) return false;
   if (entry.session !== null && sessionInUse(entry.agent, entry.session, panes)) return false;
   const now = await herdr.source.pane(entry.pane_id);
   return now?.agent === null && now.shellInFront === true;
@@ -149,13 +152,13 @@ export async function interruptedStatus(stateDir: string, port: JournalKey, fact
  * Codes for a start herdr or this server refused before anything was typed: the agent was not started. Any other failure
  * (the connection closed, a timeout) may follow keys herdr took, so that start stays unconfirmed.
  */
-const REFUSED = new Set(["session_in_use", "resume_in_progress", "other_machine", "cancelled", "connect_failed", "agent_pane_busy", "agent_name_taken", "agent_not_found", "agent_pane_unsupported", "pane_not_found", "invalid_params"]);
+export const START_REFUSED: ReadonlySet<string> = new Set(["session_in_use", "resume_in_progress", "other_machine", "cancelled", "connect_failed", "agent_pane_busy", "agent_name_taken", "agent_not_found", "agent_pane_unsupported", "pane_not_found", "invalid_params"]);
 
 /**
  * The person's ask to reopen the agents `shown` of the move `move`, with the journal's lock (takeJournalLock) held by the
  * caller throughout, so no other writer sets it aside or replaces it meanwhile: only those of them still offered now
  * (interruptedView), never one more; each claimed in the journal before its start, so none is started twice, and each
- * write made only over this move's own journal. A start refused (REFUSED) is `failed`; one whose answer was lost stays
+ * write made only over this move's own journal. A start refused (START_REFUSED) is `failed`; one whose answer was lost stays
  * `claimed`, shown as unconfirmed. `changed` when the move is no longer that one or none shown is offered any more, and
  * then nothing is written; `not_owner` when the move came from another herdr socket, or this server does not serve herdr.
  */
@@ -184,7 +187,7 @@ export async function reopenAgents(stateDir: string, port: JournalKey, move: str
       entry.reopen = "started";
       done.reopened++;
     } catch (error) {
-      if (!(error instanceof HerdrError && REFUSED.has(error.code))) { done.unconfirmed++; continue; }
+      if (!(error instanceof HerdrError && START_REFUSED.has(error.code))) { done.unconfirmed++; continue; }
       entry.reopen = `failed: ${error.message}`;
       done.failed++;
     }

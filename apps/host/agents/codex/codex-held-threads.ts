@@ -1,14 +1,60 @@
 /** The threads Codex processes of a store hold loaded, and what each of them ever said. */
-import { readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import nodePath, { join } from "node:path";
+import type { ProcessRow } from "../../platform/windows-processes.ts";
+import { windowsFileUsers } from "../../platform/windows-restart-manager.ts";
+import { recentProcessTable } from "../common/agent-processes.ts";
+import { windowsCodexCommand } from "./codex-resume-argv.ts";
 import { record, string, questionReply, contentText, withoutMemoryCitations } from "./codex-transcript-parser.ts";
 import { normalizeDisplay, CODEX_TOOL_CALL, saidText, entityForm, stringsIn, parseJson, deepStrings, shownMarkup, decoded } from "./codex-screen-match.ts";
 
 /** A lock Codex takes for a thread it loads to write: `<thread>.lock` in `thread-writer-locks`. */
 export const WRITER_LOCK = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.lock$/i;
 export const HELD_THREAD_LIMIT = 32;
-interface HeldThread { loadedAt: number; exec: boolean; pid: number }
+export interface HeldThread { loadedAt: number; exec: boolean; pid: number; windowsStart?: bigint; unverified?: true }
+
+/**
+ * Restart Manager lists the processes using any file in a batch without saying which file each uses.
+ * Count every lock file for marker and name collisions, then query only the selected file.
+ */
+function windowsThreadLocks(folder: string): Map<string, HeldThread> {
+  const held = new Map<string, HeldThread>();
+  for (const name of readdirSync(folder)) {
+    const id = WRITER_LOCK.exec(name)?.[1]?.toLowerCase();
+    if (id === undefined) continue;
+    try {
+      const file = lstatSync(join(folder, name));
+      if (file.isFile()) held.set(id, { loadedAt: file.ctimeMs, exec: false, pid: 0, unverified: true });
+    } catch {}
+  }
+  return held;
+}
+
+/** Restart Manager reports FILETIME in 100 ns ticks since 1601. The process table uses Unix milliseconds. */
+export const windowsHolderBirth = (started: bigint) => Number(started / 10_000n - 11_644_473_600_000n);
+
+/** Return Codex only if it is the sole other process using the file. Restart Manager cannot prove lock ownership. */
+export async function windowsThreadHolder(home: string, id: string, table: () => Promise<ProcessRow[]> = recentProcessTable): Promise<HeldThread | null> {
+  const path = join(home, "thread-writer-locks", `${id}.lock`);
+  try {
+    const file = lstatSync(path);
+    const users = windowsFileUsers([path])?.filter((user) => user.pid !== process.pid);
+    if (!file.isFile() || users?.length !== 1) return null;
+    const { pid, started } = users[0]!;
+    const row = (await table()).find((entry) => entry.pid === pid);
+    if (row?.started !== windowsHolderBirth(started)) return null;
+    const command = windowsCodexCommand(row);
+    return command === null ? null : { loadedAt: file.ctimeMs, exec: command === "exec", pid, windowsStart: started };
+  } catch { return null; }
+}
+
+/** Linux dev_t packs the low and high bits of each device number separately. */
+export function linuxLockKey(file: { dev: bigint; ino: bigint }): string {
+  const major = ((file.dev >> 8n) & 0xfffn) | ((file.dev >> 32n) & ~0xfffn);
+  const minor = (file.dev & 0xffn) | ((file.dev >> 12n) & ~0xffn);
+  return `${major}:${minor}:${file.ino}`;
+}
 
 /**
  * The ids of the threads a Codex process of this store has loaded right now, each with when it was
@@ -20,12 +66,15 @@ interface HeldThread { loadedAt: number; exec: boolean; pid: number }
  * exec` runs hold it (execRun): exec runs its app server in its own process (exec/src/lib.rs).
  * On Linux a lock counts when the kernel's lock table (/proc/locks) has a write flock on the
  * file's inode by a process that has that very file open; on macOS, a file a process has open
- * there (lsof). null where neither can be read (Windows).
+ * there (lsof). Windows can read neither: null, except for an explicit display lookup (`displayPid`),
+ * which gets the lock files unverified (windowsThreadLocks).
  */
-export async function heldThreadIds(home: string): Promise<Map<string, HeldThread> | null> {
-  if (process.platform !== "linux" && process.platform !== "darwin") return null;
+export async function heldThreadIds(home: string, displayPid?: number): Promise<Map<string, HeldThread> | null> {
+  const windows = process.platform === "win32" && displayPid !== undefined;
+  if (process.platform !== "linux" && process.platform !== "darwin" && !windows) return null;
   let folder: string;
   try { folder = realpathSync(join(home, "thread-writer-locks")); } catch { return new Map(); }
+  if (windows) return windowsThreadLocks(folder);
   const held = new Map<string, HeldThread>();
   const hold = (id: string, loadedAt: number, exec: boolean, pid: string) => held.set(id, { loadedAt, exec: exec && (held.get(id)?.exec ?? true), pid: Number(pid) });
   if (process.platform === "darwin") {
@@ -57,8 +106,9 @@ export async function heldThreadIds(home: string): Promise<Map<string, HeldThrea
   for (const name of readdirSync(folder)) {
     if (!WRITER_LOCK.test(name)) continue;
     try {
-      const file = statSync(join(folder, name), { bigint: true });
-      named.set(file.ino.toString(), name);
+      const file = (displayPid === undefined ? statSync : lstatSync)(join(folder, name), { bigint: true });
+      if (displayPid !== undefined && (!file.isFile() || file.nlink !== 1n)) continue;
+      named.set(displayPid === undefined ? file.ino.toString() : linuxLockKey(file), name);
       born.set(name, Number(file.ctimeMs));
     } catch {}
   }
@@ -75,9 +125,18 @@ export async function heldThreadIds(home: string): Promise<Map<string, HeldThrea
     const openBy = new Map<string, Set<string>>();
     for (const line of table.split("\n")) {
       // a held write flock: one a process waits for reads "N: -> FLOCK ..."
-      const lock = /^\d+:\s+FLOCK\s+\S+\s+WRITE\s+(\d+)\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/.exec(line);
-      const name = lock ? named.get(lock[2]!) : undefined;
-      if (lock === null || name === undefined) continue;
+      const lock = /^\d+:\s+FLOCK\s+\S+\s+WRITE\s+(\d+)\s+([0-9a-f]+):([0-9a-f]+):(\d+)\s/.exec(line);
+      if (!lock) continue;
+      const key = displayPid === undefined ? lock[4]! : `${BigInt("0x" + lock[2])}:${BigInt("0x" + lock[3])}:${lock[4]}`;
+      const name = named.get(key);
+      if (name === undefined) continue;
+      const id = name.slice(0, -".lock".length).toLowerCase();
+      // With -c, Codex can hold the lock in the TUI itself and hide its descriptors.
+      // Only an explicit display lookup has already verified this foreground PID and store.
+      if (Number(lock[1]) === displayPid) {
+        hold(id, born.get(name) ?? 0, false, lock[1]!);
+        continue;
+      }
       let names = openBy.get(lock[1]!);
       if (names === undefined) {
         names = new Set();
@@ -92,10 +151,17 @@ export async function heldThreadIds(home: string): Promise<Map<string, HeldThrea
         } catch (error) {
           // gone, and its lock with it; another user's process: what it holds cannot be told, and a
           // thread left out could be the one a pane shows
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
+          const code = (error as NodeJS.ErrnoException).code;
+          if (displayPid !== undefined && code === "EACCES") {
+            // Count hidden peers for marker and name collisions, but never select them.
+            openBy.delete(lock[1]!);
+            held.set(id, { loadedAt: born.get(name) ?? 0, exec: false, pid: Number(lock[1]), unverified: true });
+            continue;
+          }
+          if (code !== "ENOENT") return null;
         }
       }
-      if (names.has(name)) hold(name.slice(0, -".lock".length).toLowerCase(), born.get(name) ?? 0, execRun(readArgv(lock[1]!)), lock[1]!);
+      if (names.has(name)) hold(id, born.get(name) ?? 0, execRun(readArgv(lock[1]!)), lock[1]!);
     }
   }
   return held;

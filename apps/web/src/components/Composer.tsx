@@ -16,6 +16,13 @@ import "./Composer.css";
 
 import type { AgentStatus, ClientRole, ConversationMetadata, PlanSummary, SlashCommand } from "../../../../packages/protocol/protocol.ts";
 import { AttachmentTiles, type ComposerNote } from "./ComposerAttachments.tsx";
+import {
+  COMPOSER_MEASURE_CLS,
+  COMPOSER_SURFACE_BASE_CLS,
+  COMPOSER_SURFACE_DRAGGING_CLS,
+  COMPOSER_SURFACE_IDLE_CLS,
+  COMPOSER_TEXT_CLS,
+} from "./composerClasses.ts";
 import { ComposerLeftControls, ComposerQuickRows, ComposerSendStop } from "./ComposerControls.tsx";
 import { ComposerMenus } from "./ComposerMenu.tsx";
 import { ComposerNoteLine } from "./ComposerNoteLine.tsx";
@@ -48,6 +55,7 @@ import {
   type DraftRefusal,
   draftSendNote,
   editBetween,
+  fieldText,
   MAX_COMPOSER_CHARS,
   namesHiddenCommand,
   type PlacedMention,
@@ -59,7 +67,7 @@ import {
 import { composerFull, formatChars } from "../lib/composerLength.ts";
 import { ImageLabels, type BoxEdit } from "../lib/imageLabels.ts";
 import { paneStatus } from "../lib/status.ts";
-import { reportedModelName, usePaneModel } from "./ComposerModel.tsx";
+import { offersPart, reportedModelName, usePaneModel } from "./ComposerModel.tsx";
 import { activeTrigger, applyCompletion, type ActiveTrigger } from "../lib/mentions.ts";
 import { resolveComposerMenuActiveItemId } from "../lib/composerMenuHighlight.ts";
 import { enterSendsOn, quickReplyButtons, useSettings } from "../lib/settings.ts";
@@ -101,7 +109,7 @@ export interface ComposerProps {
   role?: ClientRole;
   inert?: boolean;
   onOpenHistory?: (() => void) | undefined;
-  onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean) => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
+  onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean, withheld?: "send" | "take_back") => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
   onClaim?: (delta: 1 | -1) => void;
   onAbort: () => void;
   onUploadImage: (file: File) => Promise<string>;
@@ -124,7 +132,6 @@ function draftOffset(text: string, offset: number): number {
   return offset;
 }
 
-const fieldText = (draft: string): string => draft.replace(/\r\n?/g, "\n");
 
 function readSlashUsage(): Record<string, number> {
   try {
@@ -238,6 +245,7 @@ export function Composer({
   const [announcement, setAnnouncement] = useState<{ id: number; text: string } | null>(null);
   const announce = useCallback((text: string) => setAnnouncement((previous) => ({ id: (previous?.id ?? 0) + 1, text })), []);
   const [note, setNote] = useState<ComposerNote | null>(null);
+  const withheldDraft = useRef<{ key: string; replacements: number } | null>(null);
 
   /** the box's selection, or the caret where the box does not hold this text yet */
   const readSelection = useCallback((): { start: number; end: number; direction?: "forward" | "backward" | "none" } => {
@@ -267,6 +275,8 @@ export function Composer({
   /** the restored text the box was filled with: only that fill is ever cleared, never the user's own typing */
   const filledFrom = useRef<string | null>(null);
   const commands = usePaneCommands(paneId, agent);
+  const paneModel = usePaneModel(paneId, agent, metadata, !viewOnly && agent !== null, agentStatus, codexTarget);
+  const { state: modelState, opener: openModelSwitch } = paneModel;
   const [files, setFiles] = useState<string[]>([]);
   /** the file list could not be read: said in the menu, never drawn as "no matches" */
   const [filesFailed, setFilesFailed] = useState(false);
@@ -465,10 +475,15 @@ export function Composer({
   /** `history`: the browser's undo or redo that made the edit */
   const syncTextarea = (element: HTMLTextAreaElement, history?: BoxEdit["history"]): void => {
     const { value, selectionStart, selectionEnd } = element;
-    // a textarea reports CRLF and CR as LF: a draft that holds them (a pasted clipboard) is not edited by that
-    if (viewOnly || value === fieldText(boxed(composerDrafts.read(draftKey).text))) return;
+    if (viewOnly) return;
+    const draftField = fieldText(boxed(composerDrafts.read(draftKey).text));
     // the composer still shows while the masked field is not drawn: what was typed or committed there goes nowhere
-    if (secretUp?.()) { element.value = fieldText(boxed(composerDrafts.read(draftKey).text)); return; }
+    if (secretUp?.()) { if (value !== draftField) element.value = draftField; return; }
+    // a long text a phone keyboard put in at once goes in as a file, as a paste does (useComposerPaste): also one the
+    // box clipped back to the very text its selection held, which leaves the value as it was
+    if (takeKeyboardInsert(element)) return;
+    // a textarea reports CRLF and CR as LF: a draft that holds them (a pasted clipboard) is not edited by that
+    if (value === draftField) return;
     barePick.current = null;
     syncPlaces(textRef.current);
     // The first actual input adopts the field's line endings. Translate the tracked ranges
@@ -494,7 +509,8 @@ export function Composer({
     textRef.current = value;
     setCaret(selectionStart);
     setMenuDismissed(false);
-    setNote((current) => typeof current === "object" && current !== null && "failure" in current ? current : pasteCutNote.current);
+    // a withheld message stays in Claude Code's box whatever is typed here, and so does its way out
+    setNote((current) => typeof current === "object" && current !== null && ("failure" in current || "withheld" in current) ? current : pasteCutNote.current);
   };
 
   // the box clamps at its cap without a word: the cap is said once, as it is reached, through the
@@ -592,6 +608,20 @@ export function Composer({
       return false;
     }
     if (/^\/resume$/iu.test(text.trim()) && onOpenHistory && commands.some((row) => commandListed(row) && (row.trigger ?? "/") === "/" && row.source === "builtin" && row.name === "resume")) { setMenuDismissed(true); onOpenHistory(); return true; }
+    // `/model` or `/effort` alone, where the pane's model switch has that to choose: the switch opens in place of the
+    // agent's own picker in its terminal. Anywhere else the command is sent as typed
+    const part = carried.length > 0 || attachments.length > 0 ? undefined
+      : commands.find((row) => commandListed(row) && (row.trigger ?? "/") === "/" && row.source === "builtin" && text.trim().toLowerCase() === `/${row.name}`)?.picker;
+    if (part !== undefined && offersPart(modelState, part) && openModelSwitch.current !== null) {
+      // a change still out keeps the switch closed: the command stays in the box, never sent beside that change
+      if (!openModelSwitch.current(part)) return false;
+      setMenuDismissed(true);
+      replaceText("");
+      setCaret(0);
+      caretRef.current = 0;
+      setNote(null);
+      return true;
+    }
     // `/btw <question>` asks beside the conversation and never enters it; OMP answers its own /btw in its terminal
     const side = agent !== null && kind !== "omp" ? sideQuestionOf(text) : null;
     if (side !== null) {
@@ -635,6 +665,13 @@ export function Composer({
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
       if (!mounted.current) return;
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
+      if (typeof result === "object" && "withheld" in result) {
+        if (sentComments.length || sentAttachments.length || message !== sent) {
+          setNote(submitNote("submit_partial", result.note));
+          return;
+        }
+        withheldDraft.current = { key: draftKey, replacements };
+      }
       if (typeof result !== "boolean") setNote(result);
       if (acknowledged === null) return;
       const { text: left, edited } = acknowledged;
@@ -693,7 +730,7 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, movePlaces, onClaim, onOpenHistory, onSend, origin, paneId, releasePreview, replaceText, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();
@@ -711,15 +748,18 @@ export function Composer({
   connectedRef.current = connected;
   const { commitWait, sendTapped, sendCommitted } = useCommitWait({ connected, drops, send, sendRef, connectedRef, textRef, textareaRef, composingRef, setNote });
 
-  const sendBeside = useCallback((deliver: () => ReturnType<typeof onSend>, draft?: string) => {
+  /** `sent`: what to do here once the PC confirms the delivery */
+  const sendBeside = useCallback((deliver: () => ReturnType<typeof onSend>, draft?: string, sent?: () => void) => {
     if (!connected || sending) return;
     if (draft === undefined) setNote(null);
     const askedOf = openCard.current;
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (!mounted.current) return;
+      if (!sent) withheldDraft.current = null;
+      if (result === true) sent?.();
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
-      if (typeof result !== "boolean") setNote(typeof result === "string" ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
+      if (typeof result !== "boolean") setNote(typeof result === "string" || "withheld" in result ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
     };
     const unconfirmed = (): void => {
       const note = t("Not confirmed. Check the terminal before sending again.");
@@ -742,6 +782,22 @@ export function Composer({
   }, [connected, draftKey, sending]);
   const sendQuick = useCallback((reply: string) => sendBeside(() => onSend(reply)), [onSend, sendBeside]);
   const sendDraft = useCallback((draft: string) => sendBeside(() => onSend(draft, draft), draft), [onSend, sendBeside]);
+  // Send it and Take it back act on the message Claude Code's box holds, which the PC checks, never on what this box holds
+  // now: it may have been edited, or a quick reply never put the message here
+  const sendWithheld = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "send"), undefined, () => {
+    const source = withheldDraft.current;
+    if (source?.key !== draftKey || source.replacements !== composerDrafts.replacements(draftKey) || textRef.current !== message) return;
+    replaceText("");
+    setCaret(0);
+    caretRef.current = 0;
+  }), [draftKey, onSend, sendBeside, replaceText]);
+  const takeBack = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "take_back"), undefined, () => {
+    if (textRef.current === message) return;
+    if (textRef.current.trim() !== "") { setNote(t("Taken back from Claude Code's input box: “{message}”", { message })); return; }
+    replaceText(message);
+    setCaret(message.length);
+    caretRef.current = message.length;
+  }), [onSend, sendBeside, replaceText]);
   const { pasteReading, pasteAndSend } = usePasteAndSend({
     connected, sending, text, saved, draftKey, draftKeyRef, send, secretUp, textRef, caretRef, setCaret, attachmentsRef, composingRef,
     mounted, drops, connectedRef, setNote,
@@ -823,10 +879,17 @@ export function Composer({
     [acceptSuggestion, agentStatus, carried.length, choices, connected, holdShortcutEnabled, menuDismissed, menuOpen, mobile, offered, onAbort, selectCompletion, selectedIndex, send, sendBeside, setTextAndCaret, enterSends, trigger, waitingAnswer],
   );
 
-  const { pasteAttachmentAsText, onPaste } = useComposerPaste({
+  const { pasteAttachmentAsText, onPaste, onBeforeInput, takeKeyboardInsert } = useComposerPaste({
     textRef, textareaRef, composingRef, compositionStart, places, placed, pastedTexts, pasteCutNote, syncPlaces, removeAttachment,
     uploadImages, placeHere, readSelection, drafted, setTextAndCaret, setNote, attachLongPaste: settings.composerAttachLongPaste, viewOnly, secretUp,
   });
+  // React's onBeforeInput is not the native event: its inputType tells a keyboard's insertion from a paste or a composition
+  useEffect(() => {
+    const box = textareaRef.current;
+    if (!box) return;
+    box.addEventListener("beforeinput", onBeforeInput);
+    return () => box.removeEventListener("beforeinput", onBeforeInput);
+  }, [onBeforeInput]);
 
   const onDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
@@ -851,7 +914,6 @@ export function Composer({
   const dictating = dictation.voice.state === "starting" || dictation.voice.state === "recording";
   useEffect(() => { if (dictating) tally(() => usageCounters.paneUse("composer_voice", machineId)); }, [dictating, machineId]);
   const hint = composerStatusHint({ uploading, connected, text: outgoing, noRoom: roomless !== undefined });
-  const paneModel = usePaneModel(paneId, agent, metadata, !viewOnly && agent !== null, agentStatus, codexTarget);
   const { model: shownModel, effort: shownEffort } = paneModel.shown;
   const listedModel = paneModel.state?.models.find((choice) => choice.id === shownModel);
   const model = !shownModel ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : reportedModelName(shownModel, paneModel.state?.models ?? []);
@@ -887,13 +949,14 @@ export function Composer({
       <ComposerNoteLine note={note} attachments={attachments} connected={connected} sending={sending}
         cannotSend={!connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
         onRetry={retryUpload} onPasteAsText={pasteAttachmentAsText} onSendDraft={sendDraft}
-        onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)} />
+        onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)}
+        onSendWithheld={sendWithheld} onTakeBack={takeBack} />
 
       <SideQuestions paneId={paneId} readOnly={viewOnly} onAddToMessage={addToMessage} />
 
       <div
         ref={surfaceRef}
-        className={`composer-surface${dragging ? " is-dragging" : ""}`}
+        className={`${COMPOSER_SURFACE_BASE_CLS} ${dragging ? COMPOSER_SURFACE_DRAGGING_CLS : COMPOSER_SURFACE_IDLE_CLS}`}
         data-compact={statusCompact ? "" : undefined}
         onDragEnter={(event) => {
           event.preventDefault();
@@ -937,7 +1000,7 @@ export function Composer({
             // in a frame, after the caret of dictation held through the composition has landed
             setTimeout(() => requestAnimationFrame(() => { if (mounted.current) placeWaitingMentions(); }), 0);
           }}
-          className="composer-text"
+          className={COMPOSER_TEXT_CLS}
           rows={1}
           maxLength={MAX_COMPOSER_CHARS}
           value={fieldText(text)}
@@ -970,7 +1033,7 @@ export function Composer({
         />
         <textarea
           ref={measurementRef}
-          className="composer-measure"
+          className={COMPOSER_MEASURE_CLS}
           rows={1}
           value={text}
           placeholder={placeholder}

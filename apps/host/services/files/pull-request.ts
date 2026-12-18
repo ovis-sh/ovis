@@ -5,10 +5,36 @@
  */
 import { PULL_REQUEST_LOG_CHARS, PULL_REQUEST_LOG_LINES, PULL_REQUEST_MAX_COMMENT_CHARS, PULL_REQUEST_MAX_THREADS,
   type PullRequestCheck, type PullRequestCheckLog, type PullRequestCheckState, type PullRequestMergeMethod, type PullRequestThread, type PullRequestView } from "../../../../packages/protocol/pull-request.ts";
+import { fastGitInfo, lruPut } from "./git-fast.ts";
 
 export interface PullRequestOptions {
   gh?: readonly string[];
   deadlineMs?: number;
+  prNumber?: number | undefined;
+  prRepo?: string | undefined;
+}
+
+const PR_REPO_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+
+/** True when `value` is a safe `owner/name` or `host/owner/name` GitHub repository slug. */
+export function isValidPullRequestRepo(value: string): boolean {
+  if (value.length === 0 || value.length > 400 || value.includes("..")) return false;
+  const parts = value.split("/");
+  if (parts.length === 2) {
+    return PR_REPO_SEGMENT.test(parts[0]!) && PR_REPO_SEGMENT.test(parts[1]!);
+  }
+  if (parts.length === 3) {
+    return HOST.test(parts[0]!) && PR_REPO_SEGMENT.test(parts[1]!) && PR_REPO_SEGMENT.test(parts[2]!);
+  }
+  return false;
+}
+
+function repoOwnerAndName(prRepo: string): { owner: string; name: string } | null {
+  if (!isValidPullRequestRepo(prRepo)) return null;
+  const parts = prRepo.split("/");
+  return parts.length === 3
+    ? { owner: parts[1]!, name: parts[2]! }
+    : { owner: parts[0]!, name: parts[1]! };
 }
 
 export class PullRequestError extends Error {
@@ -160,9 +186,63 @@ function parseJson(stdout: string): Record<string, unknown> {
   try { return record(JSON.parse(stdout)); } catch { throw new PullRequestError("gh_failed", "gh answered something this view cannot read", 502); }
 }
 
-/** GET /api/workspace/pr: the pull request of the branch checked out in `cwd`. */
-export async function pullRequestView(cwd: string, options: PullRequestOptions = {}): Promise<PullRequestView> {
-  const viewed = await runGh(cwd, ["pr", "view", "--json", PR_FIELDS], options);
+const PR_CACHE_MAX = 64;
+export const PR_CACHE_FRESH_TTL_MS = 20_000;
+export const PR_CACHE_STALE_TTL_MS = 120_000;
+let prFreshTtlMs = PR_CACHE_FRESH_TTL_MS;
+let prStaleTtlMs = PR_CACHE_STALE_TTL_MS;
+
+interface CachedPullRequest {
+  readonly view: PullRequestView;
+  readonly repoKey: string;
+  readonly cachedAt: number;
+}
+
+const prCache = new Map<string, CachedPullRequest>();
+const prInFlight = new Map<string, { readonly repoKey: string; readonly promise: Promise<PullRequestView> }>();
+const prRepoGeneration = new Map<string, number>();
+
+export function clearPullRequestCache(): void {
+  prCache.clear();
+  prInFlight.clear();
+  prRepoGeneration.clear();
+}
+
+export function setPullRequestCacheTtl(freshMs = PR_CACHE_FRESH_TTL_MS, staleMs = PR_CACHE_STALE_TTL_MS): void {
+  prFreshTtlMs = freshMs;
+  prStaleTtlMs = staleMs;
+}
+
+function pullRequestCacheIdentity(cwd: string, options: PullRequestOptions): { key: string; repoKey: string } {
+  const ghKey = options.gh ? options.gh.join("\0") : "";
+  const prKey = `${options.prNumber === undefined ? "" : String(options.prNumber)}\0${options.prRepo ?? ""}`;
+  const git = fastGitInfo(cwd);
+  if (git !== null) {
+    const repoKey = git.commonDir;
+    return {
+      key: `${ghKey}\0${repoKey}\0${git.repository.branch ?? ""}\0${git.repository.head ?? ""}\0${prKey}`,
+      repoKey,
+    };
+  }
+  return { key: `${ghKey}\0${cwd}\0${prKey}`, repoKey: cwd };
+}
+
+function invalidatePullRequestRepo(repoKey: string): void {
+  prRepoGeneration.set(repoKey, (prRepoGeneration.get(repoKey) ?? 0) + 1);
+  for (const [key, entry] of prCache) {
+    if (entry.repoKey === repoKey) prCache.delete(key);
+  }
+  for (const [key, entry] of prInFlight) {
+    if (entry.repoKey === repoKey) prInFlight.delete(key);
+  }
+}
+
+async function fetchPullRequestView(cwd: string, options: PullRequestOptions): Promise<PullRequestView> {
+  const repoArgs = options.prNumber !== undefined && options.prRepo ? ["-R", options.prRepo] : [];
+  const viewArgs = options.prNumber === undefined
+    ? ["pr", "view", "--json", PR_FIELDS]
+    : ["pr", "view", String(options.prNumber), ...repoArgs, "--json", PR_FIELDS];
+  const viewed = await runGh(cwd, viewArgs, options);
   if (viewed.code !== 0) throw failure(viewed.stderr, "gh could not read this branch's pull request");
   const pr = parseJson(viewed.stdout);
   const url = httpUrl(pr["url"]);
@@ -211,6 +291,49 @@ export async function pullRequestView(cwd: string, options: PullRequestOptions =
   };
 }
 
+function startPullRequestFetch(key: string, repoKey: string, cwd: string, options: PullRequestOptions): Promise<PullRequestView> {
+  const running = prInFlight.get(key);
+  if (running !== undefined) return running.promise;
+  const gen = prRepoGeneration.get(repoKey) ?? 0;
+  const entry = {
+    repoKey,
+    promise: fetchPullRequestView(cwd, options).then((view) => {
+      if ((prRepoGeneration.get(repoKey) ?? 0) === gen && (prFreshTtlMs > 0 || prStaleTtlMs > 0)) {
+        lruPut(prCache, key, { view, repoKey, cachedAt: Date.now() }, PR_CACHE_MAX);
+      }
+      return view;
+    }).finally(() => {
+      if (prInFlight.get(key) === entry) prInFlight.delete(key);
+    }),
+  };
+  prInFlight.set(key, entry);
+  return entry.promise;
+}
+
+/** GET /api/workspace/pr: the pull request of the branch checked out in `cwd`. */
+export async function pullRequestView(cwd: string, options: PullRequestOptions = {}): Promise<PullRequestView> {
+  const { key, repoKey } = pullRequestCacheIdentity(cwd, options);
+  const now = Date.now();
+  const cached = prCache.get(key);
+  if (cached !== undefined) {
+    const age = now - cached.cachedAt;
+    if (age < prFreshTtlMs) {
+      lruPut(prCache, key, cached, PR_CACHE_MAX);
+      return cached.view;
+    }
+    if (age < prStaleTtlMs) {
+      lruPut(prCache, key, cached, PR_CACHE_MAX);
+      // Stale-while-revalidate: answer immediately and refresh once in the background.
+      if (!prInFlight.has(key)) {
+        void startPullRequestFetch(key, repoKey, cwd, options).catch(() => {});
+      }
+      return cached.view;
+    }
+    prCache.delete(key);
+  }
+  return startPullRequestFetch(key, repoKey, cwd, options);
+}
+
 /** GitHub's log line prefix: an ISO time, then a space */
 const TIMESTAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
 /** terminal escapes: links and titles (OSC), colours and moves (CSI), and the two-byte ones (`ESC(B`) */
@@ -222,8 +345,11 @@ const CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 export async function pullRequestLog(cwd: string, jobId: string, host: string, options: PullRequestOptions = {}): Promise<PullRequestCheckLog> {
   if (!JOB_ID.test(jobId)) throw new PullRequestError("invalid_job", "job_id must be an Actions job's number", 400);
   if (!HOST.test(host)) throw new PullRequestError("invalid_host", "host must be the pull request's GitHub host", 400);
+  const explicitRepo = options.prRepo ? repoOwnerAndName(options.prRepo) : null;
+  if (options.prRepo && explicitRepo === null) throw new PullRequestError("invalid_pr_repo", "pr_repo must be owner/name or host/owner/name", 400);
+  const repoPath = explicitRepo ? `${explicitRepo.owner}/${explicitRepo.name}` : "{owner}/{repo}";
   // gh api goes to github.com unless told: an Enterprise repository's path and the github.com token must not
-  const run = await runGh(cwd, ["api", ...(host === "github.com" ? [] : ["--hostname", host]), `repos/{owner}/{repo}/actions/jobs/${jobId}/logs`], options, true);
+  const run = await runGh(cwd, ["api", ...(host === "github.com" ? [] : ["--hostname", host]), `repos/${repoPath}/actions/jobs/${jobId}/logs`], options, true);
   if (run.code !== 0) throw failure(run.stderr, "gh could not read that job's log");
   const lines = run.stdout.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(TIMESTAMP, "").replace(ESCAPES, "").replace(CONTROLS, ""));
   if (run.overflow) lines.shift();
@@ -234,16 +360,17 @@ export async function pullRequestLog(cwd: string, jobId: string, host: string, o
   return { job_id: jobId, text: joined.slice(-PULL_REQUEST_LOG_CHARS), truncated: run.overflow || kept.length < lines.length || joined.length > PULL_REQUEST_LOG_CHARS };
 }
 
-export interface MergeInput { number: number; head_oid: string; base_ref: string; method: PullRequestMergeMethod }
+export interface MergeInput { number: number; head_oid: string; base_ref: string; method: PullRequestMergeMethod; repo?: string | undefined }
 
 /** The body of POST /api/workspace/pr/merge, past its folder fields; null when it is not one. */
 export function mergeInputOf(body: Record<string, unknown>): MergeInput | null {
-  const { number, head_oid: headOid, base_ref: baseRef, method } = body;
+  const { number, head_oid: headOid, base_ref: baseRef, method, repo } = body;
   if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0) return null;
   if (typeof headOid !== "string" || !OID.test(headOid)) return null;
   if (typeof baseRef !== "string" || baseRef === "" || baseRef.length > 255) return null;
   if (method !== "merge" && method !== "squash" && method !== "rebase") return null;
-  return { number, head_oid: headOid, base_ref: baseRef, method };
+  if (repo !== undefined && (typeof repo !== "string" || !isValidPullRequestRepo(repo))) return null;
+  return { number, head_oid: headOid, base_ref: baseRef, method, ...(repo === undefined ? {} : { repo }) };
 }
 
 /**
@@ -253,7 +380,9 @@ export function mergeInputOf(body: Record<string, unknown>): MergeInput | null {
  * workspace has it checked out.
  */
 export async function mergePullRequest(cwd: string, input: MergeInput, options: PullRequestOptions = {}): Promise<void> {
-  const viewed = await runGh(cwd, ["pr", "view", String(input.number), "--json", "baseRefName,headRefOid,url"], options);
+  const repoSlug = input.repo ?? options.prRepo;
+  const repoArgs = repoSlug ? ["-R", repoSlug] : [];
+  const viewed = await runGh(cwd, ["pr", "view", String(input.number), ...repoArgs, "--json", "baseRefName,headRefOid,url"], options);
   if (viewed.code !== 0) throw failure(viewed.stderr, "gh could not read the pull request");
   const now = parseJson(viewed.stdout);
   if (now["baseRefName"] !== input.base_ref || now["headRefOid"] !== input.head_oid) throw new PullRequestError("pull_request_changed", "The pull request changed since it was shown; refresh it before merging", 409);
@@ -263,6 +392,7 @@ export async function mergePullRequest(cwd: string, input: MergeInput, options: 
   const queued = await runGh(cwd, ["api", "graphql", ...(place.host === "github.com" ? [] : ["--hostname", place.host]), "-f", `query=${MERGE_QUEUE_QUERY}`, ...repositoryVariables(place.owner, place.name), "-f", `base=${input.base_ref}`], options);
   if (queued.code !== 0) throw failure(queued.stderr, "gh could not read the base branch's merge rules");
   if (record(record(parseJson(queued.stdout)["data"])["repository"])["mergeQueue"] != null) throw new PullRequestError("merge_queue", "This base branch merges through a merge queue; merge it on GitHub", 409);
-  const run = await runGh(cwd, ["pr", "merge", String(input.number), `--${input.method}`, "--match-head-commit", input.head_oid], options);
+  const run = await runGh(cwd, ["pr", "merge", String(input.number), ...repoArgs, `--${input.method}`, "--match-head-commit", input.head_oid], options);
   if (run.code !== 0) throw new PullRequestError("merge_refused", firstLine(run.stderr) || "GitHub did not merge the pull request", 409);
+  invalidatePullRequestRepo(pullRequestCacheIdentity(cwd, options).repoKey);
 }

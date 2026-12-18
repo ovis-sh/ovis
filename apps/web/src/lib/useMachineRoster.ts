@@ -25,10 +25,13 @@ import type { SelectionMark } from "./selectionMark.ts";
 import { otherTargets, type SplitState } from "./split.ts";
 import { deviceInUse, followsHerdrFocus, movingHerdrFocusOn } from "./followFocus.ts";
 import { pruneWaitingSends } from "./sentWaiting.ts";
+import { docPanels } from "./docPanels.ts";
+import { browserPanels } from "./browserPanels.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
 import { displayPaneTitle } from "../components/SidebarParts.tsx";
 import { useHeaderConnection, type HeaderConnection } from "./headerConnection.ts";
 import { CarrierDownError, getTransport } from "./transport.ts";
+import { optimisticRoster } from "./optimisticRoster.ts";
 import type { usePreferencesSync } from "./preferencesSync.ts";
 import type { useAlertSignals } from "./useAlertSignals.ts";
 
@@ -59,13 +62,18 @@ export function useRosterState(desktopDrive = false) {
   const pagePc = useOtherPcRows(store);
   useSyncExternalStore(store.subscribe, store.structure, store.structure);
   const { roster, others, setMachines } = store;
+  const optimisticVersion = useSyncExternalStore(optimisticRoster.subscribe, optimisticRoster.version, optimisticRoster.version);
   const { own, desktopAccountVisible } = useDesktopRoster(roster, desktopDrive);
   const machines = useMemo<Machine[]>(() => {
     // a PC the page's PC only lets this device watch is listed once, as the tree this device opens itself
-    if (others.length === 0) return withOtherPcs(own, others, pagePc);
-    const trees = new Set(others.map((pc) => pc.server_id));
-    return withOtherPcs(own.filter((pc) => !(pc.view_only === true && trees.has(pc.relay?.server_id ?? pc.server_id ?? ""))), others, pagePc);
-  }, [own, others, pagePc]);
+    const base = others.length === 0
+      ? withOtherPcs(own, others, pagePc)
+      : (() => {
+        const trees = new Set(others.map((pc) => pc.server_id));
+        return withOtherPcs(own.filter((pc) => !(pc.view_only === true && trees.has(pc.relay?.server_id ?? pc.server_id ?? ""))), others, pagePc);
+      })();
+    return optimisticRoster.applyToMachines(base);
+  }, [own, others, pagePc, optimisticVersion]);
   const [machineRosterLoaded, setMachineRosterLoaded] = useState(false);
   return { machineSessions, machines, store, setMachines, machineRosterLoaded, setMachineRosterLoaded, desktopAccountVisible };
 }
@@ -112,7 +120,7 @@ export function useRecentFolderMemory({ machines }: { machines: Machine[] }) {
 export function useMachinesRef({ machines, store }: { machines: Machine[]; store: RosterStore }) {
   const listed = useRef(machines);
   listed.current = machines;
-  const machinesRef = useMemo(() => ({ get current() { return store.machines(listed.current); } }), [store]);
+  const machinesRef = useMemo(() => ({ get current() { return optimisticRoster.applyToMachines(store.machines(listed.current)); } }), [store]);
   return { machinesRef };
 }
 
@@ -203,6 +211,7 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
       // only the rows this read gave: a PC whose newer row is shown says nothing through it
       paneLifetimes.observe(answer.rows, displayPaneTitle);
       pruneWaitingSends(answer.rows);
+      docPanels.observe(answer.rows);
       observePaneSessions(answer.rows, readAfter);
       if (answer.taken.has("local") && stream.current.localConnected && !localConnectedIn(answer.rows)) {
         stream.current.localConnected = false;
@@ -210,6 +219,7 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
       }
       reorderCoordinator.roster(withOtherPcs(next), { kind: "load", started });
       for (const id of answer.taken) recovery.current.delete(id);
+      optimisticRoster.reconcileMachines(answer.rows);
       setMachines((previous) => shownAfter(previous, answer));
       rosterIn();
       stateWatch.read(asked);
@@ -433,6 +443,7 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
       const payload: MachineEvent = event.type === "machines" ? { ...event, machines: pageRoster(event.machines) } : event;
       stateWatch.heard();
       if (payload.type === "preferences") { receivePreferencesRef.current(payload.preferences); return; }
+      if (payload.type === "browser-panels") { browserPanels.changedOnServer(); return; }
       if (payload.type === "herdr-sidebar") { setAgentRowTokens(payload.agents); return; }
       if (payload.type === "seen") { receiveSeen(payload.finishes); return; }
       if (payload.type === "device-paired") { setPairedNotices((list) => withPairedNotice(list, payload)); return; }
@@ -450,9 +461,11 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
         if (kept.size === 0 || rows.length > 0) onRosterStream(listed);
         paneLifetimes.observe(rows, displayPaneTitle);
         pruneWaitingSends(rows);
+        docPanels.observe(rows);
         observePaneSessions(rows);
         onRoster(withOtherPcs(listed));
         reorderCoordinator.roster(withOtherPcs(listed), { kind: "event" });
+        optimisticRoster.reconcileMachines(rows);
         setMachines((previous) => answer === undefined ? (sameData(previous, payload.machines) ? previous : payload.machines) : shownAfter(previous, answer));
         rosterIn();
         setMachineRosterLoaded(true);
@@ -504,7 +517,9 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
       const readAfter = paneSessionEvents();
       paneLifetimes.observe([row], displayPaneTitle);
       pruneWaitingSends([row]);
+      docPanels.observe([row]);
       observePaneSessions([row], readAfter);
+      optimisticRoster.reconcileMachines([row]);
       reorderCoordinator.roster(withOtherPcs(pageRoster(machinesRef.current)), { kind: "event" });
     });
     // the same feed as another PC's row: the socket's events, then the stream, then the roster read in their place

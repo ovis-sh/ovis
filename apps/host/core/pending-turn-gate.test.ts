@@ -17,6 +17,7 @@ import type { StatusCollectorDeps } from "../herdr-host/collector.ts";
 import * as gjc from "../agents/gjc/gjc-status.ts";
 import * as herdr from "../herdr/client.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
+import type { TaskOutcome } from "../../../packages/protocol/session-turn.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { PendingInputs } from "../panes/pending-input.ts";
 import * as processStart from "../platform/process-start.ts";
@@ -119,6 +120,46 @@ it.each([
   expect(d.typed).toEqual([]);
 });
 
+it.each(["›", "»"])("keeps a native Codex follow-up out of an unstyled draft with a shortcuts footer (%s)", async marker => {
+  const d = pane();
+  d.now.screen = `• Working (2s • esc to interrupt)\n${marker} unfinished draft\n  ? for shortcuts`;
+  await d.delivery.pendingFrames.submit(d.page as never, { type: "submit", id: 1, pane_id: "p", text: "later", payload: "later",
+    delivery: "queue", agent_only: true, queue_agent: "codex" });
+  expect(d.typed).toEqual([]);
+  expect(d.rows()).toEqual(["later queued"]);
+  await d.turnSeen();
+  expect(d.typed).toEqual([]);
+  expect(d.rows()).toEqual(["later held"]);
+});
+
+it.each(["working", "idle", "other-thread", "turn-wait"] as const)("uses the current Codex queue binding at commit (%s)", async mode => {
+  const d = pane();
+  d.now.session = selectedThread("first");
+  d.now.screen = "• Working (2s • esc to interrupt)\n›\n  ? for shortcuts";
+  spyOn(codexRuntime, "servedSelection").mockReturnValue({ threadId: "thread", selection: "first" });
+  spyOn(codexSend, "confirmCodexMessage").mockImplementation(async () => mode !== "other-thread" || !d.typed.length);
+  if (mode === "turn-wait") d.delivery.pending.awaitTurn("p");
+  d.on.beforeWrite = step => { if (step === "paste" && mode === "idle") d.now.status = "idle"; };
+  await d.delivery.pendingFrames.submit(d.page as never, { type: "submit", id: 1, pane_id: "p", text: "later", payload: "later",
+    delivery: "queue", agent_only: true, queue_agent: "codex", pending_target: selectedTarget("first") });
+  expect(d.typed).toEqual(mode === "turn-wait" ? [] : mode === "other-thread" ? ["paste:later"] : ["paste:later", mode === "working" ? "Tab" : "Enter"]);
+  expect(d.rows()).toEqual(mode === "turn-wait" ? ["later queued"] : []);
+});
+
+it.each(["standalone", "missing", "unverified", "appeared"] as const)("checks a Codex native queue request without a supplied session target (%s)", async mode => {
+  const d = pane();
+  d.now.screen = "• Working (2s • esc to interrupt)\n›\n  ? for shortcuts";
+  let managed = mode === "missing";
+  if (managed) d.now.session = selectedThread("first");
+  if (mode === "unverified") d.now.session = { agent: "codex", source: "ovis:codex", kind: "id", value: "thread" };
+  spyOn(codexRuntime, "servedSelection").mockImplementation(() => managed ? { threadId: "thread", selection: "first" } : null);
+  if (mode === "appeared") d.on.beforeWrite = step => { if (step === "key") managed = true; };
+  await d.delivery.pendingFrames.submit(d.page as never, { type: "submit", id: 1, pane_id: "p", text: "later", payload: "later",
+    delivery: "queue", agent_only: true, queue_agent: "codex" });
+  expect(d.typed).toEqual(mode === "standalone" ? ["paste:later", "Tab"] : mode === "appeared" ? ["paste:later"] : []);
+  expect(d.frames.find(frame => frame.type === "submit-result")).toMatchObject({ ok: mode === "standalone" });
+});
+
 it("rejects a held Codex message when the live selection has moved ahead of the snapshot", async () => {
   const d = pane();
   d.now.session = selectedThread("first");
@@ -215,6 +256,40 @@ it.each(["unchanged", "resumed", "unknown", "paste", "key", "learned before Ente
   const pasted = when === "key" || learned;
   expect(d.typed).toEqual(when === "unchanged" ? ["paste:follow-up", "Enter"] : pasted ? ["paste:follow-up"] : []);
   expect(d.rows()).toEqual(when === "unchanged" ? [] : [pasted ? "follow-up uncertain" : "follow-up held"]);
+});
+
+it("tells the receipt of a queued message the turn the queue started for it, and how that turn ended", async () => {
+  const d = pane();
+  d.page.data.deviceId = "device";
+  d.page.data.commandBrowser = crypto.randomUUID();
+  d.now.session = selectedThread("first");
+  spyOn(codexRuntime, "servedSelection").mockImplementation(() => ({ threadId: "thread", selection: "first" }));
+  spyOn(codexSend, "confirmCodexMessage").mockImplementation(async () => true);
+  spyOn(herdr, "paneGet").mockResolvedValue({ pane_id: "p", terminal_id: "p", agent: "codex", agent_session: d.now.session } as HerdrPane);
+  spyOn(codexRuntime, "servedStatus").mockReturnValue({ threadId: "thread", model: null, context: null });
+  const ended = Promise.withResolvers<TaskOutcome>();
+  spyOn(codexRuntime, "servedTurn").mockImplementation(async (_pane, _thread, _text, _id, mayWrite) => {
+    if (!mayWrite()) return "unsent";
+    d.typed.push("turn/start");
+    return { turn: "started", over: ended.promise.then(() => true), task: { id: "turn-7", outcome: ended.promise } };
+  });
+  const key = crypto.randomUUID();
+  const receipt = () => {
+    d.delivery.pendingFrames["task-lookup"](d.page as never, { type: "task-lookup", pane_id: "p", request_id: key });
+    return d.frames.findLast(frame => frame.type === "task-receipt");
+  };
+  d.event("working");
+  await d.delivery.pendingFrames.submit(d.page as never, { type: "submit", id: 1, pane_id: "p", text: "follow-up", payload: "follow-up", delivery: "queue", command_key: key });
+  expect(receipt()).toMatchObject({ state: "accepted" });
+  d.now.status = "idle";
+  d.event("idle");
+  await d.settled();
+  expect(d.typed).toEqual(["turn/start"]);
+  expect(d.rows()).toEqual([]);
+  expect(receipt()).toMatchObject({ state: "started", turn_id: "turn-7" });
+  ended.resolve("failed");
+  await ended.promise;
+  expect(receipt()).toMatchObject({ state: "failed", turn_id: "turn-7" });
 });
 
 it("cancels Send now if the Codex selection changes during the server's steer lookup", async () => {
@@ -1173,14 +1248,18 @@ describe("a Codex whose own server tells its turns", () => {
     expect(d.rows()).toEqual(["Y queued"]);
     // and the queue takes nothing up: once Codex's server has read all it was sent, it was asked for X alone
     await d.codex.read();
-    expect(d.asked()).toEqual(["thread/loaded/list", "thread/loaded/list", "turn/start"]);
+    expect(d.asked()).toEqual(["thread/loaded/list", "thread/loaded/list", "thread/loaded/list", "turn/start"]);
     const second = d.takes("u2");
     d.codex.send(started("u1"));
     d.codex.send(status("idle"));
     d.codex.send(completed("u1"));
     expect((await second).input[0]!.text).toBe("Y");
-    // between X's turn and its end the queue took nothing up: it asked Codex's server once for X and once for Y
-    expect(d.asked()).toEqual(["thread/loaded/list", "thread/loaded/list", "turn/start", "thread/loaded/list", "turn/start"]);
+    // between X's turn and its end the queue took nothing up: it asked Codex's server only for X and then for Y
+    expect(d.asked()).toEqual([
+      "thread/loaded/list",
+      "thread/loaded/list", "thread/loaded/list", "turn/start",
+      "thread/loaded/list", "thread/loaded/list", "turn/start",
+    ]);
     await d.rowsBecome([]);
     expect(d.typed).toEqual([]);
   });

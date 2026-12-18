@@ -9,6 +9,7 @@ import type { MachineRelay } from "../services/machines/machine-relay.ts";
 import { badRequest, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { FAP_SOCKET_PATH, handleFapSocket } from "./fap-routes.ts";
+import { auditConnection } from "../services/access/audit-log.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleMachineFileRequest } from "../services/files/machine-files.ts";
@@ -24,22 +25,31 @@ import type { TelemetryIngress } from "../../../packages/protocol/telemetry.ts";
 
 const OTHER_MACHINE_FILES = /^\/api\/(?:fs\/|pane\/(?:files|docs|image)$|workspace\/(?:diff\/|git\/|directories$|pr(?:$|\/)))/;
 
+// the panes' files are on another machine: this disk's would be shown, listed, diffed or written as theirs,
+// so what is read there is read there (herdr-core/machine-files.ts), and the rest is refused
+async function otherMachineFileResponse(
+  request: Request,
+  url: URL,
+  pathname: string,
+  options: RouteRequest["ctx"]["services"]["options"],
+): Promise<Response> {
+  setRequestRoute(pathname);
+  const paneCwd = (paneId: string) => paneContext(paneId).then((context) => context.cwd, () => null);
+  try {
+    const served = options.machineFiles ? await handleMachineFileRequest(request, url, pathname, options.machineFiles(), paneCwd) : null;
+    if (served !== null) return served;
+  } catch (error) { return errorResponse(error); }
+  return jsonResponse({ error: { code: "unsupported", message: "Diffs, git, edits and searches of another machine of herdr-core are not reachable from Ovis yet" } }, 501);
+}
+
 /** Another PC's files, this PC as another server's bridge, its PCs and their links, and the sockets: the terminal's and the agent link's. */
 export function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, url, headers, ctx, target, permissions, access, bridgeAuthorized, ownWindow, windowCredential, profileRoster, engineRefusal, pathname } = route;
   const { options, token, bootId, devices, preferences, herdrSidebar, browserSnapshot, seen } = ctx.services;
   const { sidecar, clientSnapshot, machines } = ctx.services.core;
-  // the panes' files are on another machine: this disk's would be shown, listed, diffed or written as theirs,
-  // so what is read there is read there (herdr-core/machine-files.ts), and the rest is refused
-  if (options.localFiles === false && OTHER_MACHINE_FILES.test(pathname)) return (async () => {
-    setRequestRoute(pathname);
-    const paneCwd = (paneId: string) => paneContext(paneId).then((context) => context.cwd, () => null);
-    try {
-      const served = options.machineFiles ? await handleMachineFileRequest(request, url, pathname, options.machineFiles(), paneCwd) : null;
-      if (served !== null) return served;
-    } catch (error) { return errorResponse(error); }
-    return jsonResponse({ error: { code: "unsupported", message: "Diffs, git, edits and searches of another machine of herdr-core are not reachable from Ovis yet" } }, 501);
-  })();
+  if (options.localFiles === false && OTHER_MACHINE_FILES.test(pathname)) {
+    return otherMachineFileResponse(request, url, pathname, options);
+  }
 
   if (pathname === "/api/bridge") return (async () => {
     setRequestRoute(pathname);
@@ -76,13 +86,16 @@ export function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer
       if (target.localPath === null) return badRequest("invalid_route", "Unknown PC endpoint");
       url.pathname = target.localPath;
       route.pathname = target.localPath;
+      if (options.localFiles === false && OTHER_MACHINE_FILES.test(target.localPath)) {
+        return otherMachineFileResponse(request, url, target.localPath, options);
+      }
       return NO_ROUTE;
     }
     return (async () => {
       ctx.timeout(request, target.timeoutSeconds);
       const { issuedKey, pairings } = eventSubscription(route, pathname === "/api/machines/events");
       const response = await handleMachineRequest(request, machines, {
-        target, preferences, herdrSidebar, seen, pairings, relayBudget: ctx.relayBodyBudget,
+        target, preferences, herdrSidebar, seen, browserPanels: ctx.services.browserPanels ?? undefined, pairings, relayBudget: ctx.relayBodyBudget,
         readOnly: permissions.readOnly, owner: permissions.owner, ownWindow: windowCredential,
         onRevoke: permissions.streamLifetime(devices), accountOpensAll: devices.opensAll(), source: devices, ovisPort: ctx.port,
       });
@@ -102,6 +115,7 @@ export function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer
       {
         ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
         ...(options.localFiles !== undefined ? { localFiles: options.localFiles } : {}),
+        ...(route.actor === null ? {} : { audit: { log: ctx.services.auditLog, actor: route.actor } }),
       },
     );
   }
@@ -155,17 +169,17 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
   const events = useMachineEvents ? eventSubscription(route, true) : undefined;
   if (events?.issuedKey) headers.append("set-cookie", streamCookie(events.issuedKey, isSecureRequest(request)));
   const machineEvents = machines && events ? {
-    manager: machines, preferences, herdrSidebar, seen, pairings: events.pairings,
+    manager: machines, preferences, herdrSidebar, seen, browserPanels: ctx.services.browserPanels ?? undefined, pairings: events.pairings,
     ...machineVisibility(machines, windowCredential),
   } : undefined;
   const managedReceipts = options.bridgeOnly === true && ctx.peer.kind !== "relay" && bearerMatches(request, token);
-  const upgraded = ctx.upgrade(request, { headers, data: connectionData({
+  const upgraded = ctx.upgrade(request, { headers, data: auditConnection(connectionData({
     ...permissions.terminalGrant(bridgeAuthorized), bridge: bridgeAuthorized, managedReceipts,
     ...(machineEvents === undefined ? {} : { machineEvents }),
     ...(commandBrowser === undefined ? {} : { commandBrowser }),
     ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}),
     ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }),
-  }) });
+  }), ctx.services.auditLog, route.actor) });
   if (upgraded) return undefined;
   return new Response("websocket upgrade required", { status: 426 });
 }

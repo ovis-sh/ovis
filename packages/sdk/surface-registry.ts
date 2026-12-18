@@ -1,7 +1,7 @@
 import { SESSION_HISTORY_AGENTS } from "../protocol/session-history.ts";
 import { DEFAULT_MAX_FILE_READ_BYTES } from "./files.ts";
 
-export type SurfaceCategory = "machines" | "sessions" | "agents" | "terminals" | "workspaces" | "files" | "usage";
+export type SurfaceCategory = "machines" | "sessions" | "agents" | "terminals" | "workspaces" | "files" | "usage" | "browser";
 export type SurfaceAccess = "read" | "write";
 
 export interface JsonSchemaObject {
@@ -201,6 +201,63 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
         },
       },
       required: ["paneId", "message"],
+    },
+  },
+  {
+    name: "sessions.delegate",
+    category: "sessions",
+    access: "write",
+    description: "Hand a task to the agent in another open pane of this PC (to + its target from sessions.list). "
+      + "A pane with no target is refused before anything is sent: offer its Terminal. The same key never sends a task twice (kept 24 hours after the task ends).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string", minLength: 1, description: "Your own pane id: the delegator." },
+        message: { type: "string", minLength: 1, description: "The task, as the target agent should read it." },
+        key: { type: "string", minLength: 1, maxLength: 128, description: "A key of your own for this task (a UUID). Retry with the same key." },
+        to: { type: "string", minLength: 1, description: "The target pane id, from sessions.list." },
+        target: {
+          type: "object", description: "The target row's target from sessions.list.",
+          properties: { machineId: { type: "string" }, paneId: { type: "string" }, binding: { type: "string", minLength: 1 } },
+          required: ["machineId", "paneId", "binding"], additionalProperties: false,
+        },
+      },
+      required: ["from", "to", "message", "key"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "sessions.delegations",
+    category: "sessions",
+    access: "read",
+    readOnly: false,
+    description: "List the delegated tasks of this PC, of one pane (paneId) or one task (id). With since and waitMs, wait until one changed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string", minLength: 1 },
+        id: { type: "string", minLength: 1 },
+        since: { type: "number", description: "The updated_at you last saw." },
+        waitMs: { type: "integer", minimum: 0, maximum: 60_000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "sessions.cancel_delegation",
+    category: "sessions",
+    access: "write",
+    description: "Cancel a task you delegated (by: your pane id). Not typed yet: it is stopped (cancelled). Already typed: it is released, you stop waiting and the target is not touched. takeBack: you take the task over again.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1 },
+        by: { type: "string", minLength: 1, description: "Your own pane id: the delegator." },
+        takeBack: { type: "boolean" },
+      },
+      required: ["id", "by"],
+      additionalProperties: false,
     },
   },
   {
@@ -993,6 +1050,222 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
         refresh: { type: "boolean" },
         providers: { type: "array", items: { type: "string" } },
       },
+      additionalProperties: false,
+    },
+  },
+
+  // browser.*
+  {
+    name: "browser.list",
+    category: "browser",
+    access: "read",
+    readOnly: true,
+    description: "List the browser panels the host keeps: web pages, each held by tabs, a PC's localhost pages and sites alike.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.open",
+    category: "browser",
+    access: "write",
+    description: "Open any web page (http or https) as a browser panel standing beside a pane: beside paneId (place beside, the default), beside a new pane split off it (split), in a new tab of its workspace (tab), or beside { paneId } or the focused pane of { tabId }. Returns the panel, its tabId and paneId.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string", minLength: 1 },
+        url: { type: "string", minLength: 1 },
+        place: {
+          anyOf: [
+            { type: "string", enum: ["beside", "split", "tab"] },
+            { type: "object", properties: { paneId: { type: "string", minLength: 1 } }, required: ["paneId"], additionalProperties: false },
+            { type: "object", properties: { tabId: { type: "string", minLength: 1 } }, required: ["tabId"], additionalProperties: false },
+          ],
+        },
+      },
+      required: ["paneId", "url"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.close",
+    category: "browser",
+    access: "write",
+    description: "Let go of a browser panel for one tab, or close it for every tab.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        tabId: { type: "string", minLength: 1 },
+      },
+      required: ["panelId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.control",
+    category: "browser",
+    access: "write",
+    description: "Start driving a browser panel's page as the agent in paneId (a pane of this PC), from this PC, in the agent browser's own profile (sign-ins kept) or, with fresh, an empty one gone with the control. Returns the control and its key.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        paneId: { type: "string", minLength: 1 },
+        fresh: { type: "boolean" },
+      },
+      required: ["panelId", "paneId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.state",
+    category: "browser",
+    access: "read",
+    readOnly: true,
+    description: "Read a browser panel's control: who holds the page (agent or person), its address and title, and the last action. No image: use browser.screenshot.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+      },
+      required: ["panelId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.navigate",
+    category: "browser",
+    access: "write",
+    description: "Open another web page (any http or https address) in the controlled page; any other scheme is refused (browser_not_web).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        url: { type: "string", minLength: 1 },
+      },
+      required: ["panelId", "controlKey", "url"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.read",
+    category: "browser",
+    access: "write",
+    description: "Read the controlled page: its text and the elements that can be clicked or typed into, each with a selector.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        selector: { type: "string", minLength: 1, description: "Read only this part of the page." },
+      },
+      required: ["panelId", "controlKey"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.click",
+    category: "browser",
+    access: "write",
+    description: "Click an element of the controlled page by selector, or a point { x, y } of its 1280x800 view.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        selector: { type: "string", minLength: 1 },
+        x: { type: "number" },
+        y: { type: "number" },
+      },
+      required: ["panelId", "controlKey"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.type",
+    category: "browser",
+    access: "write",
+    description: "Type text into the focused element of the controlled page, or into the element selector names after clicking it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        text: { type: "string", minLength: 1 },
+        selector: { type: "string", minLength: 1 },
+        submit: { type: "boolean", description: "Press Enter after the text." },
+      },
+      required: ["panelId", "controlKey", "text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.press",
+    category: "browser",
+    access: "write",
+    description: "Press a key in the controlled page: Enter, Tab, Escape, an arrow key, ... or one character.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        key: { type: "string", minLength: 1 },
+      },
+      required: ["panelId", "controlKey", "key"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.scroll",
+    category: "browser",
+    access: "write",
+    description: "Scroll the controlled page by dy (down when positive) and dx pixels.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        dy: { type: "number" },
+        dx: { type: "number" },
+      },
+      required: ["panelId", "controlKey", "dy"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.screenshot",
+    category: "browser",
+    access: "write",
+    description: "Take a PNG of the controlled page's view (base64 in data).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+      },
+      required: ["panelId", "controlKey"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.end",
+    category: "browser",
+    access: "write",
+    description: "End the control of the page. The panel stays open.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+      },
+      required: ["panelId", "controlKey"],
       additionalProperties: false,
     },
   },

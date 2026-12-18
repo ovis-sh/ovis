@@ -13,7 +13,7 @@ import type { StatusIndicators } from "./status.ts";
 import type { PredictiveEcho } from "./terminalInput/predict.ts";
 import type { RendererChoice } from "./ghostty/rendererPick.ts";
 import type { WebLinkTarget } from "./webPanel.ts";
-import type { FilePresentation } from "./filePresentation.ts";
+import type { FileOpenTarget } from "./filePresentation.ts";
 import type { CLAUDE_EFFORTS, CODEX_EFFORTS, AgentModels, AgentPermissions, ClaudeLaunchMode, CodexLaunchMode } from "./agentLaunchMode.ts";
 
 export type Density = "compact" | "comfortable";
@@ -30,6 +30,8 @@ export type AgentMarks = "color" | "mono";
 export type UsageCount = "used" | "left";
 /** the limit a plan meter shows: the plan's week, or its short session (5 hours on Claude and Codex) */
 export type UsageGlance = "week" | "session";
+/** How usage accounts are ordered inside each provider group: saved order, most remaining, or most used. */
+export type UsageSort = "manual" | "remaining" | "used";
 export type Palette = ThemeId;
 export type ChatWidth = "narrow" | "default" | "wide" | "full";
 export const CHAT_WIDTHS: readonly ChatWidth[] = ["narrow", "default", "wide", "full"];
@@ -103,6 +105,8 @@ export interface Settings {
   /** hc 0.1.23's restore_screen: a terminal hc brings back after a loss shows the screen it lost (apps/host/herdr-core/restore-screen.ts) */
   restoreLostScreen: boolean;
   lockedAgents: string[];
+  /** the tabs every browser of the server draws pinned, by key (lib/tabPins.ts) */
+  pinnedTabs: string[];
   agentNamedGroups: boolean;
   agentGroupNames: string[];
   agentGroupOf: Record<string, string>;
@@ -209,6 +213,7 @@ export interface Settings {
   showUsage: boolean;
   usageCount: UsageCount;
   usageGlance: UsageGlance;
+  usageSort: UsageSort;
   defaultView: DefaultView;
   usageOrder: string[];
   usageHidden: string[];
@@ -222,7 +227,7 @@ export interface Settings {
   editTextFiles: boolean;
   reopenFileOnReturn: boolean;
   diffStyle: DiffStyle;
-  fileOpen: FilePresentation;
+  fileOpen: FileOpenTarget;
   filesPanel: boolean;
   webLinks: WebLinkTarget;
   reuseExternalLinkTab: boolean;
@@ -282,6 +287,7 @@ export const DEFAULT_SETTINGS: Settings = {
   restoreReplacedServer: false,
   restoreLostScreen: false,
   lockedAgents: [],
+  pinnedTabs: [],
   agentNamedGroups: false,
   agentGroupNames: [],
   agentGroupOf: {},
@@ -345,6 +351,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showUsage: false,
   usageCount: "left",
   usageGlance: "session",
+  usageSort: "manual",
   defaultView: "auto",
   usageOrder: [],
   usageHidden: [],

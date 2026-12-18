@@ -11,8 +11,10 @@ import { currentLocale, useT } from "../lib/i18n.ts";
 import { useLocalDay } from "../lib/localDay.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
 import { focusInOtherModal, nativeModalOver } from "../lib/useFocusTrap.ts";
+import { CodexHistoryButton } from "./ChatFallback.tsx";
 import { AgentMark } from "./AgentMark.tsx";
 import { Button } from "./ui/Button.tsx";
+import { menuItemClasses } from "./ui/menuClasses.ts";
 import { cn } from "./ui/cn.ts";
 import { UiDialog } from "./ui/Dialog.tsx";
 
@@ -34,6 +36,7 @@ interface ConversationSearchProps {
   historyId: string | undefined;
   title?: string | null;
   onClose: () => void;
+  onViewCodex?: (() => void) | undefined;
   onPick: (match: ConversationSearchMatch) => Promise<RevealResult>;
 }
 
@@ -41,7 +44,7 @@ interface ConversationSearchProps {
  * The Codex app's Find in chat searches the same parts on its server; this lists the matches instead
  * of stepping through them, and marks nothing in the chat.
  */
-export function ConversationSearch({ paneId, agent, historyId, title = null, onClose, onPick }: ConversationSearchProps) {
+export function ConversationSearch({ paneId, agent, historyId, title = null, onClose, onPick, onViewCodex }: ConversationSearchProps) {
   const t = useT();
   const today = useLocalDay();
   const { searchPaneConversation } = useMachineApi();
@@ -173,10 +176,10 @@ export function ConversationSearch({ paneId, agent, historyId, title = null, onC
           const stamp = formatChatTimestamp(match.ts, today, currentLocale(), t);
           const opening = picking?.index === index && picking.result === null;
           return (
-            <button key={`${match.turn}|${index}`} id={`conversation-search-${index}`} type="button" role="option" className="menu-item conversation-search-row items-start px-2 py-2" aria-selected={active === index} aria-busy={opening || undefined}
+            <button key={`${match.turn}|${index}`} id={`conversation-search-${index}`} type="button" role="option" className={menuItemClasses("conversation-search-row px-2 py-2", { align: "start", padding: "custom" })} aria-selected={active === index} aria-busy={opening || undefined}
               onMouseMove={() => setActive(index)} onClick={() => pick(index)}>
               <span className="conversation-search-who inline-flex flex-none pt-1">{match.role === "user" ? <User aria-label={t("You")} /> : <AgentMark agent={agent ?? "agent"} size={16} />}</span>
-              <span className="menu-item-main flex flex-col whitespace-normal">
+              <span className="menu-item-main flex flex-col flex-auto min-w-0 overflow-hidden text-ellipsis whitespace-normal">
                 <span className="conversation-search-snippet line-clamp-2 text-text leading-[var(--lh-base)] [overflow-wrap:anywhere] [&_mark]:bg-transparent [&_mark]:text-text-strong [&_mark]:font-semibold">{match.before}<mark>{match.match}</mark>{match.after}</span>
                 {stamp !== null && <span className="palette-row-subtitle flex items-center min-w-0 truncate mt-1 text-text-dim text-meta" title={stamp.full}>{stamp.label}</span>}
               </span>
@@ -186,6 +189,7 @@ export function ConversationSearch({ paneId, agent, historyId, title = null, onC
         })}
         {matches.length === 0 && <p className="palette-empty my-6 mx-3 text-text-dim text-sm text-center">{status}</p>}
       </div>
+      {onViewCodex && query.trim() === "" && <div className="px-3 pb-3 text-center"><CodexHistoryButton onClick={onViewCodex} /></div>}
       {/* with no match the list says it; the line under it tells a pick and the search's progress.
           With nothing to tell and no retry the band takes no room (the input stays at the top), but
           stays mounted: the dialog's one live region is there before the first status, so each one

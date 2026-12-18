@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, jest, mock, setSystemTime, spyOn } from "bun:test";
 import { crossingMs, OUTPUT_HARD_BYTES, OUTPUT_HIGH_BYTES, OUTPUT_JOIN_BYTES_PER_SECOND, OUTPUT_PAUSE_MAX_MS, OUTPUT_STALL_MS, OutputWindow, ReplayBuffer, wireBytes } from "../terminal/output-window.ts";
 import { connectionData, send } from "./connections.ts";
+import { codexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 import { createInputLane } from "./input.ts";
 import type { PaneAttachment } from "./terminal-process.ts";
 import * as terminalProcess from "./terminal-process.ts";
@@ -852,6 +853,51 @@ async function cutCoreScreen(pane: ReturnType<typeof corePane>) {
   return primary;
 }
 
+const nativeId = "01a278a1-c871-7bd3-a2a7-56de00127cc1";
+const nativeReport = `\x1b]7577;pid=456:time=1700000000:argv=${["/bin/codex", "resume", nativeId].map(word => Buffer.from(word).toString("base64")).join(",")}:mac=${"a".repeat(64)}\x1b\\`;
+
+it("observes only live hc reports across a split first paint, leaving the terminal stream intact", async () => {
+  using pane = corePane();
+  await pane.join();
+  const read = () => codexResumeHint("p", "term_0");
+  pane.data(nativeReport + "\x1b[?90");
+  expect(read()).toBeNull();
+  pane.data("01l" + nativeReport.slice(0, 21));
+  expect(read()).toBeNull();
+  pane.data(nativeReport.slice(21));
+  expect(read()).toEqual({ pid: 456, time: 1700000000, threadId: nativeId });
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+  expect(coreOutput(pane.client.frames).map(frame => frame.data).join("")).toContain(nativeReport + "\x1b[?9001l" + nativeReport);
+  const previous = pane.channel();
+  await pane.replace();
+  expect(read()).toBeNull();
+  previous.onData(Buffer.from(nativeReport));
+  expect(read()).toBeNull();
+  pane.data("\x1b[?9001h" + nativeReport);
+  expect(read()?.threadId).toBe(nativeId);
+  pane.registry.terminalFrames.detach(pane.client, { type: "detach", pane_id: "p" });
+  expect(read()).toBeNull();
+});
+
+it("a late viewer's private stream cannot supply or cancel the primary's report", async () => {
+  using pane = corePane();
+  const primary = await cutCoreScreen(pane);
+  await pane.join(pane.viewer());
+  pane.data("\x1b[?9001l" + nativeReport);
+  expect(codexResumeHint("p", "term_0")).toBeNull();
+  primary.onData(Buffer.from(nativeReport));
+  pane.data("\x1b]7577;clear=1\x07");
+  expect(codexResumeHint("p", "term_0")?.threadId).toBe(nativeId);
+});
+
+it("ignores OSC 7577 reports from another hc machine", async () => {
+  using pane = corePane();
+  spyOn(coreRuntime, "hcMachine").mockReturnValue({ id: "other", name: "vps" });
+  await pane.join();
+  pane.data("\x1b[?9001l" + nativeReport);
+  expect(codexResumeHint("p", "term_0")).toBeNull();
+});
+
 it("a late hc viewer sees the whole screen before new output, without replaying a cut tail or resizing the owner", async () => {
   using pane = corePane();
   const primary = await cutCoreScreen(pane);
@@ -1671,4 +1717,93 @@ it("makes the new ID's first attach wait for the old ID's process, also while it
     expect(retiring?.has("B")).toBe(false);
     expect(retiring?.has("C")).toBe(false);
   } finally { registry.conversations.stop(); }
+});
+
+it("does not poll pane.read when a mirrored attach is abandoned before viewers join, and resumes screen delivery after WebSocket reconnect (#5616)", async () => {
+  mock.restore();
+  jest.useFakeTimers();
+  let screen = "mirror-screen-1";
+  let reads = 0;
+  const snapshotGate = Promise.withResolvers<void>();
+  let holdSnapshot = true;
+  spyOn(herdr, "sessionSnapshot").mockImplementation(async () => {
+    if (holdSnapshot) await snapshotGate.promise;
+    return {
+      workspaces: [],
+      tabs: [],
+      panes: [{ pane_id: "m1", workspace_id: "w1", tab_id: "t1", terminal_id: "term-m1", grid: { cols: 80, rows: 24 }, revision: 1 }],
+      agents: [],
+      layouts: [],
+    } as unknown as Awaited<ReturnType<typeof herdr.sessionSnapshot>>;
+  });
+  spyOn(herdr, "paneRead").mockImplementation(async () => {
+    reads++;
+    return { pane_id: "m1", workspace_id: "w1", tab_id: "t1", source: "visible", format: "ansi", text: screen, revision: reads, truncated: false };
+  });
+
+  const makeClient = () => {
+    const frames: ServerMessage[] = [];
+    const client = {
+      data: connectionData({ deviceId: undefined, readOnly: false }),
+      readyState: WebSocket.OPEN,
+      getBufferedAmount: () => 0,
+      send: (raw: string) => { frames.push(JSON.parse(raw)); return raw.length; },
+      close() {},
+    };
+    return { client, frames };
+  };
+
+  const abandoned = makeClient();
+  const first = makeClient();
+  const reconnected = makeClient();
+  const clients = new Set([abandoned.client, first.client, reconnected.client]);
+  const registry = createTerminalRegistry({
+    options: {}, clients, stopped: () => false, terminalAttach: async () => false,
+    holdFor: 0, heldRetry: 0, retryFor: 0, relookupFor: 0,
+    holdPending() {}, holdPendingPane() {}, attached() {}, inputReady() {}, end() {},
+  });
+
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+
+  try {
+    // 1. Client detaches while mirror attachment creation is in flight -> zero pane.read calls.
+    const pendingAttach = registry.terminalFrames.attach(abandoned.client, { type: "attach", pane_id: "m1", cols: 80, rows: 24, flow_control: "ack" });
+    registry.terminalFrames.detach(abandoned.client, { type: "detach", pane_id: "m1" });
+    snapshotGate.resolve();
+    await pendingAttach;
+    jest.advanceTimersByTime(500);
+    await flush();
+    expect(reads).toBe(0);
+
+    // 2. First viewer attaches -> receives initial mirrored screen.
+    holdSnapshot = false;
+    await registry.terminalFrames.attach(first.client, { type: "attach", pane_id: "m1", cols: 80, rows: 24, flow_control: "ack" });
+    await flush();
+    expect(first.frames.some((frame) => frame.type === "pty-data" && frame.data.includes("mirror-screen-1"))).toBe(true);
+
+    // 3. Backpressure pauses mirror polling completely.
+    first.client.data.output.get("m1")!.write(OUTPUT_HIGH_BYTES);
+    registry.reconcileOutput("m1");
+    await flush();
+    const readsWhilePaused = reads;
+    screen = "mirror-screen-2";
+    jest.advanceTimersByTime(1_000);
+    await flush();
+    expect(reads).toBe(readsWhilePaused);
+
+    // 4. First viewer disconnects and a reconnected WebSocket client attaches -> delivery resumes immediately.
+    registry.detachClaimed(first.client);
+    registry.dropClaims(first.client);
+    await registry.terminalFrames.attach(reconnected.client, { type: "attach", pane_id: "m1", cols: 80, rows: 24, flow_control: "ack" });
+    await flush();
+    expect(reconnected.frames.some((frame) => frame.type === "pty-data" && frame.data.includes("mirror-screen-2"))).toBe(true);
+    expect(reads).toBeGreaterThan(readsWhilePaused);
+  } finally {
+    snapshotGate.resolve();
+    registry.closeAttachments();
+    registry.conversations.stop();
+    jest.useRealTimers();
+  }
 });

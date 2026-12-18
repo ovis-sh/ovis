@@ -6,7 +6,8 @@ import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../package
 import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { HerdrError } from "../herdr/client.ts";
 import * as served from "../runtime/capabilities.ts";
-import { createSubmitText } from "./composer.ts";
+import { ovisWriter } from "../terminal/input-ledger.ts";
+import { createSubmitText, freeClaudeBox, InputDraftError, WithheldEnterError } from "./composer.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 
@@ -295,7 +296,7 @@ it.skipIf(!linux)("keeps Chat in the terminal when the foreground cannot be read
   record("waiting", "dialog open");
   await foregroundChoice("w:p1");
   processInfoFails = true;
-  await expect(submit()("w:p1", "hello from chat", "hello from chat", Date.now())).rejects.toMatchObject({ code: "pending_target_changed" });
+  await expect(submit()("w:p1", "hello from chat", "hello from chat", Date.now())).rejects.toMatchObject({ code: "pending_target_changed", check: "claude-selection-changed" });
   expect(typed()).toEqual([]);
 });
 
@@ -358,3 +359,216 @@ it.skipIf(!linux)("requires the live Claude box when hc has no status for a veri
     await sends("/help");
   } finally { serving.mockRestore(); }
 });
+
+it.skipIf(!linux)("refuses an immediate Enter when someone replaces the paste", async () => {
+  screen = [RULE, "❯ ", RULE].join("\n");
+  record("idle");
+  await foregroundChoice("w:p1");
+  onCall = call => {
+    if (call.method === "pane.send_text") screen = [RULE, "❯ someone else's message", RULE].join("\n");
+  };
+  await expect(submit()("w:p1", "hello", "hello", Date.now())).rejects.toMatchObject({ code: "submit_partial" });
+  expect(typed().map(call => call.method)).toEqual(["pane.send_text"]);
+});
+
+it.skipIf(!linux).each(["first", "second", "space", "blank", "stable"])("checks the restored draft at each Escape (%s)", async when => {
+  screen = [RULE, "❯ previous", RULE].join("\n");
+  record("idle");
+  await foregroundChoice("w:p1");
+  let escapes = 0, replaced = false;
+  onCall = call => {
+    if (call.method === "pane.process_info" && (when === "first" || (when !== "stable" && escapes === 1))) {
+      replaced = true;
+      screen = when === "space" || when === "blank" ? [RULE, "❯ previous" + (when === "space" ? " " : "\n"), RULE].join("\n")
+        : [RULE, " Bash command", "   touch later", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel"].join("\n");
+    }
+    if (call.method === "pane.send_keys" && ++escapes === 2) screen = [RULE, "❯ ", RULE].join("\n");
+  };
+  const clear = freeClaudeBox(ovisWriter("composer"), "w:p1", false, () => {}, Date.now() + 10_000, false, "previous");
+  const cleared = await clear.then(() => true, () => false);
+  expect(replaced).toBe(when !== "stable");
+  expect(escapes).toBe(when === "stable" ? 2 : when === "first" ? 0 : 1);
+  expect(cleared).toBe(when === "stable");
+});
+
+it.skipIf(!linux)("commits Claude's echoed paste ending in a backslash after its protective space", async () => {
+  const text = "line" + "\\";
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = [RULE, "❯ ", RULE].join("\n");
+  onCall = call => {
+    if (call.method === "pane.send_text") screen = [RULE, "❯ " + text + " ", RULE].join("\n");
+  };
+  await submit()("w:p1", text, text, Date.now());
+  expect(typed().map(call => call.method)).toEqual(["pane.send_text", "pane.send_keys"]);
+});
+
+it.skipIf(!linux).each(["trimmed", "space", "extra", "double-space"] as const)(
+  "handles trailing @mention protective space after hc row trimming (%s)", async mode => {
+    const text = "check @app.ts";
+    record("idle");
+    await foregroundChoice("w:p1");
+    screen = [RULE, "❯ ", RULE].join("\n");
+    onCall = call => {
+      if (call.method === "pane.send_text") {
+        const suffix = mode === "trimmed" ? "" : mode === "space" ? " " : mode === "extra" ? " extra" : "  ";
+        screen = [RULE, "❯ " + text + suffix, RULE].join("\n");
+      }
+    };
+    const ok = mode === "trimmed" || mode === "space";
+    if (ok) await submit()("w:p1", text, text, Date.now());
+    else await expect(submit()("w:p1", text, text, Date.now())).rejects.toMatchObject({ code: "submit_partial" });
+    expect(typed().map(call => call.method)).toEqual(ok ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
+  },
+);
+
+it.skipIf(!linux).each([
+  ["hello ", "hello", true],
+  ["hello ", "hello ", true],
+  ["hello  ", "hello", true],
+  ["hello\t", "hello", true],
+  ["hello ", "hello there", false],
+] as const)("commits a message that ends in whitespace hc's read drops at the row's end (%j shown as %j)", async (text, shown, ok) => {
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = [RULE, "❯ ", RULE].join("\n");
+  onCall = call => {
+    if (call.method === "pane.send_text") screen = [RULE, "❯ " + shown, RULE].join("\n");
+  };
+  if (ok) await submit()("w:p1", text, text, Date.now());
+  else await expect(submit()("w:p1", text, text, Date.now())).rejects.toMatchObject({ code: "submit_partial" });
+  expect(typed().map(call => call.method)).toEqual(ok ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
+});
+
+it.skipIf(!linux).each(["send", "take_back"] as const)("%s on a withheld paste acts only while Claude's box holds exactly that paste", async action => {
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = [RULE, "❯ ", RULE].join("\n");
+  onCall = call => { if (call.method === "pane.send_text") screen = [RULE, "❯ hello extra", RULE].join("\n"); };
+  const withheld = await submit()("w:p1", "hello", "hello", Date.now()).catch((error: unknown) => error);
+  expect(withheld).toBeInstanceOf(WithheldEnterError);
+  const again = { withheld: { action, identity: (withheld as WithheldEnterError).identity, pasted: (withheld as WithheldEnterError).pasted } };
+  calls.length = 0;
+  onCall = () => {};
+  await expect(submit()("w:p1", "hello", "hello", Date.now(), false, undefined, again)).rejects.toMatchObject({ code: "input_changed" });
+  expect(typed()).toEqual([]);
+  screen = [RULE, "❯ hello", RULE].join("\n");
+  // Claude empties its box on the second Esc
+  let keys = 0;
+  onCall = call => { if (call.method === "pane.send_keys" && (action === "send" || ++keys === 2)) screen = [RULE, "❯ ", RULE].join("\n"); };
+  await submit()("w:p1", "hello", "hello", Date.now(), false, undefined, again);
+  expect(typed().map(call => call.params["keys"])).toEqual(action === "send" ? [["Enter"]] : [["esc"], ["esc"]]);
+});
+
+async function withheldPaste(text: string, shownAfterPaste: string) {
+  record("idle");
+  await foregroundChoice("w:p1");
+  screen = [RULE, "❯ ", RULE].join("\n");
+  onCall = call => { if (call.method === "pane.send_text") screen = [RULE, shownAfterPaste, RULE].join("\n"); };
+  const withheld = await submit()("w:p1", text, text.replace(/\n/g, "\r"), Date.now()).catch((error: unknown) => error);
+  if (!(withheld instanceof WithheldEnterError)) throw new Error("Expected WithheldEnterError");
+  calls.length = 0;
+  onCall = () => {};
+  return (action: "send" | "take_back") => ({ withheld: { action, identity: withheld.identity, pasted: withheld.pasted } });
+}
+
+it.skipIf(!linux).each(["send", "take_back"] as const)("%s refuses an emptied box, where the withheld paste no longer is", async action => {
+  const again = await withheldPaste("hello", "❯ hello extra");
+  screen = [RULE, "❯ ", RULE].join("\n");
+  await expect(submit()("w:p1", "hello", "hello", Date.now(), false, undefined, again(action))).rejects.toMatchObject({ code: "input_changed" });
+  expect(typed()).toEqual([]);
+});
+
+it.skipIf(!linux)("refuses Take it back while Claude works, since Esc would stop its turn, pressing nothing", async () => {
+  const again = await withheldPaste("hello", "❯ hello extra");
+  screen = [RULE, "❯ hello", RULE].join("\n");
+  status = "working";
+  await expect(submit()("w:p1", "hello", "hello", Date.now(), false, undefined, again("take_back"))).rejects.toMatchObject({ code: "agent_not_ready" });
+  expect(typed()).toEqual([]);
+});
+
+it.skipIf(!linux).each(["send", "take_back"] as const)("%s leaves a folded paste to Terminal even when its line count matches", async action => {
+  const text = "first\nsecond\nthird";
+  const again = await withheldPaste(text, "❯ [Pasted text #1 +5 lines]");
+  screen = [RULE, "❯ [Pasted text #2 +2 lines]", RULE].join("\n");
+  await expect(submit()("w:p1", text, text.replace(/\n/g, "\r"), Date.now(), false, undefined, again(action)))
+    .rejects.toMatchObject({ code: "input_changed" });
+  expect(typed()).toEqual([]);
+});
+
+it.skipIf(!linux).each(["matching", "wrong-lines", "extra-words"] as const)(
+  "handles fresh multiline pastes Claude folds into a placeholder (%s)", async mode => {
+    const text = "first\nsecond\nthird";
+    record("idle");
+    await foregroundChoice("w:p1");
+    screen = [RULE, "❯ ", RULE].join("\n");
+    onCall = call => {
+      if (call.method === "pane.send_text") {
+        const shown = mode === "matching" ? "❯ [Pasted text #1 +2 lines]"
+          : mode === "wrong-lines" ? "❯ [Pasted text #1 +5 lines]"
+            : "❯ extra [Pasted text #1 +2 lines]";
+        screen = [RULE, shown, RULE].join("\n");
+      }
+    };
+    const payload = text.replace(/\n/g, "\r");
+    if (mode === "matching") await submit()("w:p1", text, payload, Date.now());
+    else await expect(submit()("w:p1", text, payload, Date.now())).rejects.toMatchObject({ code: "submit_partial" });
+    expect(typed().map(call => call.method)).toEqual(mode === "matching" ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
+  },
+);
+
+it.skipIf(!linux).each(["wrapped", "edited"] as const)(
+  "allows display wrapping on Send anyway while refusing edits (%s)", async mode => {
+    const narrow = "─".repeat(20);
+    record("idle");
+    await foregroundChoice("w:p1");
+    screen = [narrow, "! echo 1234567890", narrow].join("\n");
+    const refused = await submit()("w:p1", " chat", " chat", Date.now()).then(() => null, error => error);
+    if (!(refused instanceof InputDraftError) || !refused.identity) throw new Error("Expected InputDraftError");
+    onCall = call => {
+      if (call.method === "pane.send_text") {
+        screen = mode === "wrapped"
+          ? [narrow, "! echo 1234567890", "  chat", narrow].join("\n")
+          : [narrow, "! echo 1234567890", "  chat ", narrow].join("\n");
+      }
+    };
+    const send = submit()("w:p1", " chat", " chat", Date.now(), false, undefined, {
+      sendAnyway: true,
+      confirmation: { draft: refused.draft, identity: refused.identity, box: refused.box },
+    });
+    if (mode === "wrapped") await send;
+    else await expect(send).rejects.toMatchObject({ code: "submit_partial" });
+    expect(typed().map(call => call.method)).toEqual(mode === "wrapped" ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
+  },
+);
+
+it.skipIf(!linux).each(["spinner-tick", "box-edited"] as const)(
+  "keeps Enter allowed when only Claude's working spinner ticks above the box, while refusing edits inside it (%s) (#7009)", async mode => {
+    const text = "follow up during work";
+    record("idle");
+    await foregroundChoice("w:p1");
+    const spinners = [
+      "✢ Discombobulating… (22s · ↓ 321 tokens)",
+      "✳ Discombobulating… (23s · ↓ 330 tokens)",
+      "✶ Discombobulating… (24s · ↓ 340 tokens)",
+      "✻ Discombobulating… (25s · ↓ 352 tokens)",
+      "✽ Discombobulating… (26s · ↓ 360 tokens)",
+    ];
+    let tick = 0;
+    let pasted = false;
+    const render = (body: string) => [spinners[tick % spinners.length]!, RULE, body, RULE, "  model · auto mode on"].join("\n");
+    screen = render("❯ ");
+    onCall = call => {
+      if (call.method === "pane.send_text") {
+        pasted = true;
+        screen = render("❯ " + text);
+      } else if (call.method === "pane.read" && pasted) {
+        tick++;
+        screen = render(mode === "box-edited" && tick >= 2 ? "❯ " + text + "!" : "❯ " + text);
+      }
+    };
+    if (mode === "spinner-tick") await submit()("w:p1", text, text, Date.now());
+    else await expect(submit()("w:p1", text, text, Date.now())).rejects.toMatchObject({ code: "submit_partial" });
+    expect(typed().map(call => call.method)).toEqual(mode === "spinner-tick" ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
+  },
+);

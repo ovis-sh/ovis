@@ -37,12 +37,13 @@ import { kiroToolOutput } from "../agents/kiro/kiro.ts";
 
 import type { ConversationMetadata } from "../../../packages/protocol/protocol.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
-import { herdrSocketPath, paneProcessInfo, paneRead, paneScrollInfo, sessionSnapshot } from "../herdr/client.ts";
+import { herdrSocketPath, paneProcessInfo, paneRead, paneScrollInfo, sessionSnapshot, snapshotProcessInfo } from "../herdr/client.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import type { PaneScrollInfo } from "../../../packages/protocol/runtime-api.ts";
-import { servedStatus } from "../approvals/codex.ts";
+import { servedConnection, servedStatus } from "../approvals/codex.ts";
 import type { ServedThreadSettings } from "../approvals/codex-status.ts";
 import { codexFreshSession, codexHistorySegments, defaultCodexHome, readRange, rolloutThread } from "../agents/codex/codex.ts";
+import { codexDisplayPage } from "./codex-history-view.ts";
 import { finish } from "../agents/common/codex-images.ts";
 import { opencodeDatabasePath, opencodeFreshSession, opencodeReadKey, opencodeToolOutput } from "../agents/opencode/opencode.ts";
 import { DevinHistoryUnavailable } from "../agents/devin/devin.ts";
@@ -52,6 +53,7 @@ import { AGY_CATALOG_BYTES, agyDatabasePath, agyToolOutput } from "../agents/agy
 import { agyFreshSession, resolveAgyStore, sameAgyStore } from "../agents/agy/agy-store.ts";
 import { museToolOutput } from "../agents/muse/muse.ts";
 import { lettaToolOutputOffThread } from "../agents/letta/letta.ts";
+import { geminiToolOutput } from "../agents/gemini/index.ts";
 import { lettaLocalSettings } from "../agents/letta/letta-store.ts";
 import { kimiToolOutput } from "../agents/kimi/kimi.ts";
 import { windowsTableWatermark } from "../platform/windows-processes.ts";
@@ -70,7 +72,8 @@ import { agyInterruptedAtRest, readsStartScreen, startScreenMetadata } from "../
 import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { codexOutputText } from "../agents/codex/codex-transcript-parser.ts";
-import { writtenSessions, copilotBindings, remember, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
+import { writtenSessions, copilotBindings, remember, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberClaudePreviewTarget, rememberCodexPreviewTarget, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
+import { withKnownClaudePane } from "../agents/claude/transcript-claude.ts";
 import { copilotHistoryIdentity, RevisionUnchecked, authorizedFile, pageFile, readSettled, transcriptStream, readStream, windowStart, readAuthorized } from "./transcript-stream.ts";
 import { copilotTranscriptPath, type ResolvedTranscript, type NativeTranscript, resolveTranscript, paneTranscript } from "./transcript-paths.ts";
 import { IMAGE_SEARCH_WINDOW, linesWithSteps, NOT_A_RECORD, UNREAD, recordShapeSteps, scanStringSteps } from "./transcript-images.ts";
@@ -195,6 +198,18 @@ async function bottomViewport(paneId: string): Promise<string> {
   return after?.offset_from_bottom === 0 && after.max_offset_from_bottom === before.max_offset_from_bottom ? text : "";
 }
 
+/**
+ * The screen an Agy with no conversation found is judged on (agyFreshSession), chosen as its stop is (agyStopScreen): the
+ * bottom viewport, else, on herdr-core where the pane tells no scroll, its live screen. Read through bottomViewport
+ * alone, a herdr-core pane never showed an Agy's unused start screen, and Chat said no conversation was found.
+ */
+async function agyStartScreen(paneId: string): Promise<string> {
+  const viewport = await bottomViewport(paneId);
+  const onCore = capabilities().attach === "hc";
+  const from = agyStopScreen(viewport, onCore, viewport === "" && onCore ? await paneScrollInfo(paneId).catch(() => undefined) : undefined);
+  if (from === "viewport") return viewport;
+  return from === "live" ? paneRead({ paneId, source: "detection", format: "text", timeoutMs: 2_000 }).then((read) => read.text, () => "") : "";
+}
 class PiBranchMoved extends ConversationReadPending {}
 
 /** Read-only, same-user files only. The notes hc typed into the pane read as notices (withHcNotes). */
@@ -246,14 +261,30 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     return notBegun(error.source, `unwritten:${error.sessionId}`);
   };
 
+  const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
+  const known = pane ? snapshotProcessInfo(pane) : undefined;
   try {
-    resolved = await paneTranscript(paneId, codexHome, snapshot, devinDbPath, opencodeDb, hermesHome, grokHome, museData, undefined, page.history_id);
+    resolved = await withKnownClaudePane(pane, () =>
+      paneTranscript(paneId, codexHome, snapshot, devinDbPath, opencodeDb, hermesHome, grokHome, museData, known, page.history_id),
+    );
     launchedAgents.forget(paneId);
   } catch (error) {
     if (error instanceof ConversationNotStarted) { launchedAgents.forget(paneId); return await onNotStarted(error); }
     if (!(error instanceof ConversationUnavailable)) throw error;
-    const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
     if (pane === undefined) { launchedAgents.forget(paneId); throw error; }
+    if (pane.agent === "codex" && error.message === "no_session_path") {
+      const empty = servedConnection(paneId)?.unwrittenSelection();
+      if (empty && pane.agent_session?.selection === empty.selection && pane.agent_session.value === empty.threadId
+        && pane.agent_status !== "working" && pane.agent_status !== "blocked") {
+        if (page.before !== undefined || page.since !== undefined || page.from !== undefined) throw new HistoryChanged();
+        return notBegun("codex-transcript", `unwritten:codex:${empty.threadId}`, { model: null, reasoning_effort: null });
+      }
+      const display = await codexDisplayPage(pane, page, codexHome, socket).catch((cause: unknown) => {
+        if (cause instanceof HistoryChanged || cause instanceof ConversationReadPending) throw cause;
+        return null;
+      });
+      if (display) { launchedAgents.forget(paneId); return display; }
+    }
     if (pane.agent === "copilot") {
       const shown = copilotBindings.get(paneId);
       const reported = pane.agent_session?.value;
@@ -276,7 +307,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
       }
       if (pane.agent === "agy" && error.message === "no_session_path" && page.before === undefined && page.since === undefined && page.from === undefined && pane.agent_status !== "working" && pane.agent_status !== "blocked") {
         // the model comes from the frame proven to be the unused start screen, not a later read
-        const text = await bottomViewport(paneId);
+        const text = await agyStartScreen(paneId);
         const fresh = await agyFreshSession(pane, text);
         if (fresh !== null) return await notBegun("agy-transcript", fresh, startScreenMetadata("agy-transcript", text));
       }
@@ -441,8 +472,14 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     if (!live() || rebound(paneId, transcript)) throw new ConversationUnavailable("no_session_id");
     let fresh: NativeTranscript;
     const kimiFreshAfter = transcript.source === "kimi-transcript" ? windowsTableWatermark() : undefined;
-    try { fresh = await paneTranscript(paneId, codexHome, undefined, devinDbPath, opencodeDb, hermesHome, grokHome, museData, undefined, undefined, true, kimiFreshAfter); }
-    catch (error) {
+    try {
+      const freshSnapshot = await sessionSnapshot();
+      const freshPane = freshSnapshot.panes.find((candidate) => candidate.pane_id === paneId);
+      const freshKnown = freshPane ? snapshotProcessInfo(freshPane) : undefined;
+      fresh = await withKnownClaudePane(freshPane, () =>
+        paneTranscript(paneId, codexHome, freshSnapshot, devinDbPath, opencodeDb, hermesHome, grokHome, museData, freshKnown, undefined, true, kimiFreshAfter),
+      );
+    } catch (error) {
       if (error instanceof ConversationNotStarted) return await onNotStarted(error);
       throw error;
     }
@@ -504,7 +541,10 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   if (identity !== null) { writtenSessions.add(`${resolved.source}\0${identity}`); rememberPaneSession(paneId, `${resolved.source}\0${identity}`); }
   // a Claude Ovis started tells its permission mode with each hook, also between the prompts its transcript records it
   // with: only for the session this transcript is (another one, resumed or cleared to, has its own)
-  if (resolved.source === "claude-transcript" && identity !== null) answer = withToldMode(answer, toldMode(paneId), identity);
+  if (resolved.source === "claude-transcript" && identity !== null) {
+    rememberClaudePreviewTarget(paneId, identity, resolved.path, answer);
+    answer = withToldMode(answer, toldMode(paneId), identity);
+  }
   if (resolved.source === "claude-transcript" && identity !== null && answer.metadata.context) {
     const window = readStatuslineContext(userHome(), identity, answer.metadata.model, resolved.path);
     if (window !== null) return {
@@ -515,6 +555,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   }
   if (resolved.source === "codex-transcript") {
     const served = servedStatus(paneId);
+    if (pane && !served && resolved.codexHome) rememberCodexPreviewTarget(paneId, pane.terminal_id, socket, resolved.codexHome, resolved.path, answer);
     if (served !== null && rolloutThread(resolved.path) === served.threadId.toLowerCase()) {
       answer = withServedCodex(answer, served.settings, served.model);
     }
@@ -580,14 +621,18 @@ export async function toolOutput(paneId: string, ref: string, codexHome?: string
   const snapshot = await sessionSnapshot();
   const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
   if (pane === undefined || typeof pane.cwd !== "string" || pane.cwd.length === 0) return null;
+  const cwd = pane.cwd;
   let resolved: ResolvedTranscript;
-  try { resolved = noteBinding(paneId, await resolveTranscript(pane, pane.cwd, codexHome, snapshot.panes, opencodeDb, hermesHome, grokHome, museData, undefined, undefined, true, windowsTableWatermark())); }
+  const known = snapshotProcessInfo(pane);
+  try { resolved = noteBinding(paneId, await withKnownClaudePane(pane, () => resolveTranscript(pane, cwd, codexHome, snapshot.panes, opencodeDb, hermesHome, grokHome, museData, known, undefined, true, windowsTableWatermark()))); }
   catch (error) { if (error instanceof ConversationUnavailable) return null; throw error; }
   if (resolved.source === "opencode-transcript") {
     const output = opencodeToolOutput(resolved.path, resolved.session, ref);
     return output !== null && output.length > TOOL_OUTPUT_MAX ? `${output.slice(0, TOOL_OUTPUT_MAX)}\n… trimmed` : output;
   }
+  if (!live()) return null;
   rememberPaneRead(paneId, resolved.path);
+  if (resolved.source === "gemini-transcript") return geminiToolOutput(resolved.path, ref, TOOL_OUTPUT_MAX);
   if (resolved.source === "dsh-transcript") return await dshToolOutput(resolved, ref);
   if (resolved.source === "kiro-transcript") return await kiroToolOutput(resolved, ref);
   if (resolved.source === "grok-transcript" && resolved.grokDatabase) return null;

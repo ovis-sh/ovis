@@ -7,6 +7,7 @@ import { mergeCatalogSources } from "../agents/common/catalog-sources.ts";
 import { paneContext, resolveAgent } from "../agents/common/pane-context.ts";
 import { openCodeFlagVersion, openCodeInstalledVersion } from "../agents/opencode/opencode-service.ts";
 import { SHELL_AGENTS, type ShellAgentLocator } from "../agents/shell-agents.ts";
+import { withCheck } from "../herdr/channel.ts";
 import { agentManifests, agentRename, HerdrError, paneProcessInfo, paneRead } from "../herdr/client.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { requestFault } from "../herdr/worded-errors.ts";
@@ -14,6 +15,7 @@ import { paneControl, terminalModelReason, type PaneLane } from "../pane-models/
 import { agentLaunch } from "../panes/agent-launch.ts";
 import { withDataRoutes } from "../panes/command-data-send.ts";
 import { rememberPaneCommands, scanPaneCommands } from "../panes/commands.ts";
+import { readCodexHistoryView } from "../panes/codex-history-view.ts";
 import { paneConversation, type ConversationPage } from "../panes/conversation.ts";
 import { versionSourceOf } from "../panes/pane-agent.ts";
 import type { FirstMessageAsk } from "../panes/pending-input.ts";
@@ -32,6 +34,7 @@ import type { NewPane, SessionManager } from "./session-manager.ts";
 export type AgentLaunch = NonNullable<CreateWorkspaceRequest["agent"]>;
 export interface AgentStores {
   codexHome?: string;
+  codexStatuslineHome?: () => string;
   grokHome?: string;
   museData?: string;
   opencodeDb?: string;
@@ -89,6 +92,15 @@ export class AgentController {
   async available(has: (kind: string) => Promise<boolean>): Promise<AgentKind[]> {
     const kinds = new Set((await agentManifests()).manifests.map((manifest) => manifest.agent));
     const remote = hcMachine() !== null;
+    const probed = new Map<string, Promise<boolean>>();
+    const check = (kind: string): Promise<boolean> => {
+      let pending = probed.get(kind);
+      if (!pending) {
+        pending = has(kind);
+        probed.set(kind, pending);
+      }
+      return pending;
+    };
     const shellStarted = new Set<string>();
     // A different machine of the core has its own PATH. Only its manifests speak for it.
     if (!remote) {
@@ -96,14 +108,16 @@ export class AgentController {
         kinds.add("omp");
         kinds.add("claude");
       }
-      for (const kind of Object.keys(SHELL_AGENTS)) if (await has(kind)) {
+      const shellHits = await Promise.all(Object.keys(SHELL_AGENTS).map(async (kind) => [kind, await check(kind)] as const));
+      for (const [kind, found] of shellHits) if (found) {
         shellStarted.add(kind);
         kinds.add(kind);
       }
     }
-    const agents = await Promise.all([...kinds].map(async kind => ({
+    const pathEnv = process.env["PATH"] ?? "";
+    const agents = await Promise.all([...kinds].map(async (kind) => ({
       kind, label: AGENT_LABELS[kind] ?? kind,
-      ...(!remote && { installed: shellStarted.has(kind) || Bun.which(kind, { PATH: process.env["PATH"] ?? "" }) !== null || await has(kind) }),
+      ...(!remote && { installed: shellStarted.has(kind) || Bun.which(kind, { PATH: pathEnv }) !== null || await check(kind) }),
     })));
     return agents.sort((left, right) => left.label.localeCompare(right.label) || left.kind.localeCompare(right.kind));
   }
@@ -112,8 +126,11 @@ export class AgentController {
     return agentRename(paneId, name);
   }
 
-  launch(paneId: string, agent: AgentLaunch, launched?: (pid: number) => void, resumeLock?: ResumeLock, current = this.sessions.captureLifetime()) {
-    return agentLaunch(paneId, agent, launched, this.shellAgents, { guard: current, ...(resumeLock && { resumeLock }) });
+  launch(paneId: string, agent: AgentLaunch, launched?: (pid: number) => void, resumeLock?: ResumeLock, current = this.sessions.captureLifetime(), env?: NewPane["env"]) {
+    const customHome = env && (Object.hasOwn(env, "HOME") || Object.hasOwn(env, "CODEX_HOME"));
+    return agentLaunch(paneId, agent, launched, this.shellAgents, {
+      guard: current, ...(resumeLock && { resumeLock }), codexStatuslineHome: customHome ? undefined : this.stores.codexStatuslineHome,
+    });
   }
 
   /** Track the requesting page before making the pane. The launch may take a minute and the page can leave meanwhile. */
@@ -128,7 +145,7 @@ export class AgentController {
       const paneId = created.pane_id;
       asked?.at(paneId);
       let pid: number | null = null;
-      const launched = await this.launch(paneId, agent, value => { pid = value; }, undefined, current);
+      const launched = await this.launch(paneId, agent, value => { pid = value; }, undefined, current, target.env);
       checkRuntime();
       if (!first || !asked) return { ...created, ...launched };
       if (!launched.agent_started) return { ...created, ...launched, first_message: null };
@@ -152,6 +169,12 @@ export class AgentController {
 
   history(query: HistoryQuery, options: StoreOptions) {
     return readHistory(query, options);
+  }
+
+  async codexHistoryView(paneId: string, threadId: string, before?: string) {
+    const current = this.sessions.captureLifetime();
+    const answer = await readCodexHistoryView(paneId, threadId, { before }, this.stores.codexHome);
+    return current() ? answer : null;
   }
 
   resume(target: SessionResumeRequest, options: StoreOptions, late: () => boolean) {
@@ -249,7 +272,7 @@ export class AgentController {
       if (!allowed()) throw new HerdrError("cancelled", "The side question is no longer current");
       const now = await this.transcript(paneId).catch(() => null);
       if (now?.source !== "agy-transcript" || !("agy" in now) || now.agy?.session !== session) {
-        throw new HerdrError("pending_target_changed", "The pane no longer runs that Antigravity conversation");
+        throw withCheck(new HerdrError("pending_target_changed", "The pane no longer runs that Antigravity conversation"), "agy-conversation-changed");
       }
       return undefined;
     }, () => inputController.promptAgent(writer, paneId, text, allowed)));

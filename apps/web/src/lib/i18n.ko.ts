@@ -4,6 +4,7 @@ import { SETTINGS_AGENTS_KO } from "./i18n/settings-agents.ko.ts";
 import { SETTINGS_COMPOSER_KO } from "./i18n/settings-composer.ko.ts";
 import { SETTINGS_HELP_KO } from "./i18n/settings-help.ko.ts";
 import { SETTINGS_LAYOUT_KO } from "./i18n/settings-layout.ko.ts";
+import { SETTINGS_GHOSTTY_KO } from "./i18n/settings-ghostty.ko.ts";
 import { TERMINAL_KO } from "./i18n/terminal.ko.ts";
 import { COMPOSER_KO } from "./i18n/composer.ko.ts";
 import { CHAT_KO } from "./i18n/chat.ko.ts";
@@ -21,6 +22,8 @@ import { RELAY_KO } from "./i18n/relay.ko.ts";
 import { DASHBOARD_KO } from "./i18n/dashboard.ko.ts";
 import { RUNTIME_MOVE_KO } from "./i18n/runtime-move.ko.ts";
 import { MOVE_SUGGESTION_KO } from "./i18n/move-suggestion.ko.ts";
+import { STOPPED_SESSIONS_KO } from "./i18n/stopped-sessions.ko.ts";
+import { BROWSER_KO } from "./i18n/browser.ko.ts";
 import { APP_NAMES_KO } from "./i18n/app-names.ts";
 
 /**
@@ -33,6 +36,7 @@ import { APP_NAMES_KO } from "./i18n/app-names.ts";
  * braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Open in a new tab": "새 탭에서 열기",
   "Device {number}": "기기 {number}",
   "Last used {date}": "마지막 사용 {date}",
   "Last use unknown": "마지막 사용 기록 없음",
@@ -55,6 +59,7 @@ const BASE: Record<string, string> = {
   "View only": "보기 전용",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "붙여넣지 않았습니다: 파일 경로에 줄바꿈이 있어 터미널이 Enter로 받아들입니다.",
   "Attach files": "파일 첨부",
+  "Send": "보내기",
   "Sign out": "로그아웃",
 
   "Account": "계정",
@@ -144,6 +149,7 @@ const BASE: Record<string, string> = {
   "{current} of {total}": "{total}개 중 {current}",
   "Recent folders": "최근 폴더",
   "Dismiss": "닫기",
+  "Restore": "복원",
   "OK": "확인",
   "Input line": "입력창",
   "Settings": "설정",
@@ -163,6 +169,8 @@ const BASE: Record<string, string> = {
   "Next tab": "다음 탭",
   "Previous workspace": "이전 워크스페이스",
   "Next workspace": "다음 워크스페이스",
+  "Previous agent": "이전 에이전트",
+  "Next agent": "다음 에이전트",
 
   "Working": "작업 중",
   "Background": "백그라운드",
@@ -187,6 +195,7 @@ const BASE: Record<string, string> = {
   "Live terminal: coming to Windows PCs once herdr can attach there": "실시간 터미널: herdr가 Windows에서 attach를 지원하면 열립니다",
   "soon": "준비 중",
   "Terminal": "터미널",
+  "Open Terminal": "터미널 열기",
   "herdr {version} · protocol {protocol}": "herdr {version} · 프로토콜 {protocol}",
   "herdr-core {version} · protocol {protocol}": "herdr-core {version} · 프로토콜 {protocol}",
   "live": "연결됨",
@@ -389,6 +398,8 @@ const BASE: Record<string, string> = {
   "It changed on the PC while you were acting. Check it and try again.": "작업하는 동안 PC에서 내용이 바뀌었습니다. 확인한 뒤 다시 시도하세요.",
   "The move's details did not come in time. Try again.": "옮기기 정보가 제때 오지 않았습니다. 다시 시도하세요.",
   "The PC took too long to answer. Try again.": "PC가 너무 오래 응답하지 않았습니다. 다시 시도하세요.",
+  "The PC couldn't read it just now. Try again in a moment.": "PC가 지금은 읽지 못했습니다. 잠시 후 다시 시도하세요.",
+  "Try again in a moment.": "잠시 후 다시 시도하세요.",
   "OpenCode did not confirm the answer. Check the question before sending again.": "OpenCode에서 답변을 받았는지 확인되지 않았습니다. 다시 보내기 전에 질문을 확인하세요.",
   "The PC could not do that. Try again; if it keeps failing, restart Ovis on the PC.": "PC에서 그 작업을 할 수 없었습니다. 다시 시도하고, 계속 실패하면 PC에서 Ovis를 다시 시작하세요.",
   "Can't reach the PC. Check your connection, then try again.": "PC에 연결할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.",
@@ -482,6 +493,9 @@ const BASE: Record<string, string> = {
   "Zoom or unzoom pane": "패널 확대 또는 해제",
   "Close pane": "패널 닫기",
   "Close tab": "탭 닫기",
+  "Close other tabs": "다른 탭 닫기",
+  "Close tabs to the right": "오른쪽 탭 닫기",
+  "Pinned": "고정됨",
   "Plan: {done} of {total} done": "계획: {total}개 중 {done}개 완료",
   "Plan": "계획",
   "Something went wrong": "문제가 발생했습니다",
@@ -753,11 +767,17 @@ const BASE: Record<string, string> = {
   "Next notice": "다음 알림",
   "Show all": "모두 보기",
   "Collapse": "접기",
+  "Sort accounts": "계정 정렬",
+  "Saved order": "기본 순서",
+  "Most left": "여유 순",
+  "Most used": "사용량 순",
+  "Draft": "초안",
+  "Pull requests": "풀 리퀘스트",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
-  settings: { ...SETTINGS_KO, ...SETTINGS_ACCESS_KO, ...SETTINGS_COMPOSER_KO, ...SETTINGS_LAYOUT_KO, ...SETTINGS_AGENTS_KO, ...SETTINGS_HELP_KO },
+  settings: { ...SETTINGS_KO, ...SETTINGS_ACCESS_KO, ...SETTINGS_COMPOSER_KO, ...SETTINGS_LAYOUT_KO, ...SETTINGS_GHOSTTY_KO, ...SETTINGS_AGENTS_KO, ...SETTINGS_HELP_KO },
   terminal: TERMINAL_KO,
   composer: COMPOSER_KO,
   chat: CHAT_KO,
@@ -775,6 +795,8 @@ export const KO_PARTS: Record<string, Record<string, string>> = {
   dashboard: DASHBOARD_KO,
   "runtime-move": RUNTIME_MOVE_KO,
   "move-suggestion": MOVE_SUGGESTION_KO,
+  "stopped-sessions": STOPPED_SESSIONS_KO,
+  browser: BROWSER_KO,
 };
 
 export const KO: Record<string, string> = Object.assign({}, ...Object.values(KO_PARTS));

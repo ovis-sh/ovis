@@ -57,6 +57,7 @@ import * as machineApi from "./machine-api.ts";
 import * as joinNotices from "../services/access/join-notices.ts";
 import * as sessionHistory from "./session-history-routes.ts";
 import * as herdrUi from "../herdr-host/herdr-ui.ts";
+import * as ghosttyConfig from "../services/ghostty-config.ts";
 import * as fapRoutes from "./fap-routes.ts";
 import * as pluginRoutes from "./plugin-routes.ts";
 
@@ -138,6 +139,7 @@ beforeAll(() => {
   answering(herdrDiscovery, "discoverHerdrSessions", async () => []);
   answering(tailscale, "remoteAccess", async () => ({ pinned: true }));
   answering(herdrUi, "readHerdrUi", () => ({ pinned: true }));
+  answering(ghosttyConfig, "readGhosttyConfig", () => ({ pinned: true }));
   answering(machineProfile, "machineRoster", async () => ({ machines: [] }));
   answering(tailscale, "openTailscaleApp", () => ({ ok: false, code: "tailscale_app_missing" }));
   failing(tailscale, "serveTailscale");
@@ -282,8 +284,14 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "POST", "/api/runtime/move/stop"],
   ["owner", "POST", "/api/runtime/move/stop-all"],
   ["owner", "GET", "/api/runtime/move"],
+  ["owner", "GET", "/api/browser-panels"],
+  ["owner", "GET", "/api/browser-panels/bp_0123456789abcdef"],
+  ["owner", "PUT", "/api/browser-panels"],
+  ["foreign", "POST", "/api/browser-panels"],
   ["owner", "GET", "/api/herdr-ui"],
   ["owner", "POST", "/api/herdr-ui"],
+  ["owner", "GET", "/api/ghostty-config"],
+  ["owner", "POST", "/api/ghostty-config"],
   ["owner", "GET", "/api/access"],
   ["owner", "GET", "/api/session"],
   ["owner", "GET", "/api/session?passive=1"],
@@ -332,6 +340,9 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["remote-files", "GET", "/api/fs/file"],
   ["remote-files", "GET", "/api/workspace/diff/x"],
   ["remote-files", "GET", "/api/pane/files"],
+  ["remote-files", "GET", "/api/machines/local/workspace/diff/x"],
+  ["remote-files", "GET", "/api/machines/local/pane/files"],
+  ["remote-files", "GET", "/api/machines/local/session"],
   ["remote-files", "GET", "/api/session"],
   ["pending", "GET", "/api/devices/pending"],
   ["pending", "POST", "/api/devices/pending/abc"],
@@ -423,8 +434,14 @@ const EXPECTED: readonly string[] = [
   "owner POST /api/runtime/move/stop => 403 /api/runtime/move/stop timeout(60)",
   "owner POST /api/runtime/move/stop-all => 403 /api/runtime/move/stop-all timeout(60)",
   "owner GET /api/runtime/move => 409 /api/runtime/move timeout(60)",
+  "owner GET /api/browser-panels => 200 /api/browser-panels timeout(60)",
+  "owner GET /api/browser-panels/bp_0123456789abcdef => 404 /api/browser-panels/:id timeout(60)",
+  "owner PUT /api/browser-panels => 405 /api/browser-panels timeout(60)",
+  "foreign POST /api/browser-panels => 403 origin-refusal",
   "owner GET /api/herdr-ui => 200 unmatched timeout(60) readHerdrUi",
   "owner POST /api/herdr-ui => 400 unmatched timeout(60)",
+  "owner GET /api/ghostty-config => 200 unmatched timeout(60) readGhosttyConfig",
+  "owner POST /api/ghostty-config => 400 unmatched timeout(60)",
   "owner GET /api/access => 200 /api/access timeout(60) remoteAccess",
   "owner GET /api/session => 500 /api/session timeout(60) core.clientSnapshot",
   "owner GET /api/session?passive=1 => 500 /api/session timeout(60) core.passiveSnapshot",
@@ -470,6 +487,9 @@ const EXPECTED: readonly string[] = [
   "remote-files GET /api/fs/file => 299 /api/fs/file timeout(60) handleMachineFileRequest",
   "remote-files GET /api/workspace/diff/x => 299 /api/workspace/diff/x timeout(60) handleMachineFileRequest",
   "remote-files GET /api/pane/files => 299 /api/pane/files timeout(60) handleMachineFileRequest",
+  "remote-files GET /api/machines/local/workspace/diff/x => 299 /api/workspace/diff/x timeout(60) handleMachineFileRequest(/api/workspace/diff/x,/api/workspace/diff/x)",
+  "remote-files GET /api/machines/local/pane/files => 299 /api/pane/files timeout(60) handleMachineFileRequest(/api/pane/files,/api/pane/files)",
+  "remote-files GET /api/machines/local/session => 500 /api/session timeout(60) core.clientSnapshot",
   "remote-files GET /api/session => 500 /api/session timeout(60) core.clientSnapshot",
   "pending GET /api/devices/pending => 299 unmatched timeout(60) handlePendingRequest",
   "pending POST /api/devices/pending/abc => 299 unmatched timeout(60) handlePendingRequest",

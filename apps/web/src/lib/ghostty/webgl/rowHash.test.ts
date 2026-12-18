@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { DrawnRun } from "../renderer.ts";
-import { rowHash, sameRuns, sameText, textHash } from "./rows.ts";
+import { sameRuns } from "../textLayer.ts";
+import { rowHash, sameText, textHash } from "./rows.ts";
 
 const run = (cells: { text: string; wide: boolean }[]) => [{ x: 0, fg: null, bg: null, flags: 0, cells }];
 
@@ -51,6 +52,18 @@ test("the mirror's text: rows that read alike are the same text and hash alike, 
   expect(sameText(plain, run([{ text: "a", wide: false }, { text: "c", wide: false }]))).toBe(false);
   expect(sameText(plain, run([{ text: "a", wide: false }]))).toBe(false);
   expect(sameText(null, run([]))).toBe(true);
+});
+
+test("the mirror compares a wide grapheme, a column gap and a Kitty placeholder as displayed", () => {
+  const wide = { text: "👩‍💻", wide: true };
+  const space = { text: " ", wide: false };
+  const placeholder = { text: "\u{10eeee}\u0305", wide: false };
+  const styled = [...run([wide]), { ...run([placeholder])[0]!, x: 3, flags: 1 }];
+  const plain = run([wide, space, space]);
+  expect(textHash(styled)).toBe(textHash(plain));
+  expect(sameText(styled, plain)).toBe(true);
+  expect(sameRuns(styled, plain)).toBe(false);
+  expect(sameText(styled, run([wide, space]))).toBe(false);
 });
 
 test("a hash spreads rows that differ in one cell", () => {

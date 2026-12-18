@@ -11,11 +11,11 @@ import { endPairing, fetchDevices, revokeAllDevices, revokeDevice } from "../lib
 import { apiFetch } from "../lib/host.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
-import { announceQrCodeEnded, DEVICES_CHANGED_EVENT, PAIRING_CODE_EVENT, tellOtherWindowsQrCodeEnded, type RelayState } from "../lib/useRelay.ts";
+import { failureText, announceQrCodeEnded, DEVICES_CHANGED_EVENT, PAIRING_CODE_EVENT, tellOtherWindowsQrCodeEnded, type RelayState } from "../lib/useRelay.ts";
 import type { PairingCode } from "../../../../packages/protocol/protocol.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { QrCode } from "./QrCode.tsx";
-import { failureText, statusText } from "./RelayPanel.tsx";
+import { statusText } from "./RelayPanel.tsx";
 import { TOUCH_QUERY, signInLink, PcAddress, PhoneScan, type SharedCode, RelayRoute, CodeRoute } from "./ConnectPhoneParts.tsx";
 
 export const ACCOUNT_QR_MAX_MS = 30 * 60_000;
@@ -547,7 +547,7 @@ export function AccountQr({ relay, phone, active, signedIn, accountId = null, pr
         <button
           ref={showButton}
           type="button"
-          className="connect-qr-link self-start p-0 bg-transparent border-0 text-accent [font:inherit] text-sm cursor-pointer hover:enabled:underline"
+          className="connect-qr-link self-start p-0 bg-transparent border-0 text-accent text-sm cursor-pointer hover:enabled:underline"
           disabled={view.kind === "starting"}
           aria-busy={view.kind === "starting" || undefined}
           onClick={() => void show()}

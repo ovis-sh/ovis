@@ -4,6 +4,7 @@ import { SETTINGS_AGENTS_ZH } from "./i18n/settings-agents.zh.ts";
 import { SETTINGS_COMPOSER_ZH } from "./i18n/settings-composer.zh.ts";
 import { SETTINGS_HELP_ZH } from "./i18n/settings-help.zh.ts";
 import { SETTINGS_LAYOUT_ZH } from "./i18n/settings-layout.zh.ts";
+import { SETTINGS_GHOSTTY_ZH } from "./i18n/settings-ghostty.zh.ts";
 import { TERMINAL_ZH } from "./i18n/terminal.zh.ts";
 import { COMPOSER_ZH } from "./i18n/composer.zh.ts";
 import { CHAT_ZH } from "./i18n/chat.zh.ts";
@@ -21,6 +22,8 @@ import { RELAY_ZH } from "./i18n/relay.zh.ts";
 import { DASHBOARD_ZH } from "./i18n/dashboard.zh.ts";
 import { RUNTIME_MOVE_ZH } from "./i18n/runtime-move.zh.ts";
 import { MOVE_SUGGESTION_ZH } from "./i18n/move-suggestion.zh.ts";
+import { STOPPED_SESSIONS_ZH } from "./i18n/stopped-sessions.zh.ts";
+import { BROWSER_ZH } from "./i18n/browser.zh.ts";
 import { APP_NAMES_ZH } from "./i18n/app-names.ts";
 
 /**
@@ -37,6 +40,7 @@ import { APP_NAMES_ZH } from "./i18n/app-names.ts";
  * Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Open in a new tab": "在新标签页中打开",
   "Device {number}": "设备 {number}",
   "Last used {date}": "上次使用 {date}",
   "Last use unknown": "无使用记录",
@@ -58,6 +62,7 @@ const BASE: Record<string, string> = {
   "Open PC": "打开 PC",
   "View only": "仅查看",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "未粘贴：文件路径中含有换行，终端会将其当作 Enter。",
+  "Send": "发送",
   "Attach files": "附加文件",
   "Sign out": "退出登录",
 
@@ -148,6 +153,7 @@ const BASE: Record<string, string> = {
   "{current} of {total}": "第 {current} 个，共 {total} 个",
   "Recent folders": "最近的文件夹",
   "Dismiss": "关闭",
+  "Restore": "恢复",
   "OK": "确定",
   "Input line": "输入框",
   "Settings": "设置",
@@ -167,6 +173,8 @@ const BASE: Record<string, string> = {
   "Next tab": "下一个标签页",
   "Previous workspace": "上一个工作区",
   "Next workspace": "下一个工作区",
+  "Previous agent": "上一个 Agent",
+  "Next agent": "下一个 Agent",
 
   "Working": "工作中",
   "Background": "后台",
@@ -191,6 +199,7 @@ const BASE: Record<string, string> = {
   "Live terminal: coming to Windows PCs once herdr can attach there": "实时终端：待 herdr 支持在 Windows 上附加终端后开放",
   "soon": "即将",
   "Terminal": "终端",
+  "Open Terminal": "打开终端",
   "herdr {version} · protocol {protocol}": "herdr {version} · 协议 {protocol}",
   "herdr-core {version} · protocol {protocol}": "herdr-core {version} · 协议 {protocol}",
   "live": "已连接",
@@ -395,6 +404,8 @@ const BASE: Record<string, string> = {
   "It changed on the PC while you were acting. Check it and try again.": "你操作期间电脑上的内容已更改。请检查后重试。",
   "The move's details did not come in time. Try again.": "迁移信息未能及时送达。请重试。",
   "The PC took too long to answer. Try again.": "电脑响应时间过长。请重试。",
+  "The PC couldn't read it just now. Try again in a moment.": "电脑暂时无法读取。请稍后重试。",
+  "Try again in a moment.": "请稍后重试。",
   "OpenCode did not confirm the answer. Check the question before sending again.": "未收到 OpenCode 的回答接收确认。请先检查问题，再决定是否重新发送。",
   "The PC could not do that. Try again; if it keeps failing, restart Ovis on the PC.": "电脑无法完成该操作。请重试；如果一直失败，请在电脑上重启 Ovis。",
   "Can't reach the PC. Check your connection, then try again.": "无法连接到电脑。请检查网络连接后重试。",
@@ -489,6 +500,9 @@ const BASE: Record<string, string> = {
   "Zoom or unzoom pane": "放大或取消放大窗格",
   "Close pane": "关闭面板",
   "Close tab": "关闭标签页",
+  "Close other tabs": "关闭其他标签页",
+  "Close tabs to the right": "关闭右侧标签页",
+  "Pinned": "已固定",
   "Plan: {done} of {total} done": "计划：已完成 {done}/{total}",
   "Plan": "计划",
   "Something went wrong": "出了点问题",
@@ -760,11 +774,17 @@ const BASE: Record<string, string> = {
   "Next notice": "下一条提示",
   "Show all": "全部显示",
   "Collapse": "折叠",
+  "Sort accounts": "账号排序",
+  "Saved order": "默认顺序",
+  "Most left": "剩余最多",
+  "Most used": "用量最高",
+  "Draft": "草稿",
+  "Pull requests": "拉取请求",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
-  settings: { ...SETTINGS_ZH, ...SETTINGS_ACCESS_ZH, ...SETTINGS_COMPOSER_ZH, ...SETTINGS_LAYOUT_ZH, ...SETTINGS_AGENTS_ZH, ...SETTINGS_HELP_ZH },
+  settings: { ...SETTINGS_ZH, ...SETTINGS_ACCESS_ZH, ...SETTINGS_COMPOSER_ZH, ...SETTINGS_LAYOUT_ZH, ...SETTINGS_GHOSTTY_ZH, ...SETTINGS_AGENTS_ZH, ...SETTINGS_HELP_ZH },
   terminal: TERMINAL_ZH,
   composer: COMPOSER_ZH,
   chat: CHAT_ZH,
@@ -782,6 +802,8 @@ export const ZH_PARTS: Record<string, Record<string, string>> = {
   dashboard: DASHBOARD_ZH,
   "runtime-move": RUNTIME_MOVE_ZH,
   "move-suggestion": MOVE_SUGGESTION_ZH,
+  "stopped-sessions": STOPPED_SESSIONS_ZH,
+  browser: BROWSER_ZH,
 };
 
 export const ZH: Record<string, string> = Object.assign({}, ...Object.values(ZH_PARTS));

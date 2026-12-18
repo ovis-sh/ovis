@@ -1,7 +1,9 @@
 import { workspaceRequests } from "./workspace-requests.ts";
 import { machinePath } from "../protocol/machines.ts";
+import type { CodexHistoryView } from "../protocol/session-history.ts";
 import type { WorkspaceMoved, CreateTabRequest, MoveTabRequest, MoveTabToWorkspaceRequest, TabMoved, TabMovedToWorkspace, OpenWorktreeRequest, SessionHistoryAgent, SessionHistoryResponse, SessionResumeRequest, SessionResumeResponse, TabCreated, WorktreeInventory, WorktreeOpened } from "../protocol/protocol.ts";
-import { createTab as requestTab, historyUrl, resumeSession as requestResume, sessionHistory } from "./session-requests.ts";
+import { actOnStoppedSessions, createTab as requestTab, historyUrl, resumeSession as requestResume, sessionHistory, stoppedSessions } from "./session-requests.ts";
+import type { StoppedSessionsOutcome, StoppedSessionsRequest, StoppedSessionsResponse } from "../protocol/stopped-sessions.ts";
 import { ApiError, routeMissing, type HostHttp } from "./host-http.ts";
 
 export function createWorkspacesRequests(http: HostHttp) {
@@ -21,6 +23,18 @@ export function createWorkspacesRequests(http: HostHttp) {
     return sessionHistory(getJson, machineId, { workspaceId, agent, paneId: paneId ?? undefined });
   }
 
+  async function fetchCodexHistoryView(paneId: string, threadId: string, machineId = "local", before?: string, signal?: AbortSignal): Promise<CodexHistoryView> {
+    const id = threadId.toLowerCase();
+    const query = new URLSearchParams({ agent: "codex", pane_id: paneId, view_thread: id });
+    if (before !== undefined) query.set("before", before);
+    const url = historyUrl(machineId);
+    const result = await getJson<CodexHistoryView>(`${url}?${query}`, { method: "GET", cache: "no-store", ...(signal && { signal }) });
+    if (result?.thread_id !== id || result.conversation?.source !== "codex-transcript" || !Array.isArray(result.conversation.turns)) {
+      throw new ApiError(url, 409, "The requested Codex conversation could not be confirmed.", "history_changed");
+    }
+    return result;
+  }
+
   function resumeSession(request: SessionResumeRequest, machineId = "local"): Promise<SessionResumeResponse> {
     return requestResume(postJson, machineId, request);
   }
@@ -38,6 +52,14 @@ export function createWorkspacesRequests(http: HostHttp) {
       if (error instanceof ApiError && error.status < 500) return true;
       throw error;
     }
+  }
+
+  function fetchStoppedSessions(machineId = "local", signal?: AbortSignal): Promise<StoppedSessionsResponse> {
+    return stoppedSessions(getJson, machineId, signal);
+  }
+
+  function restoreStoppedSessions(request: StoppedSessionsRequest, machineId = "local"): Promise<StoppedSessionsOutcome> {
+    return actOnStoppedSessions(postJson, machineId, request);
   }
 
   function createTab(request: CreateTabRequest, machineId = "local"): Promise<TabCreated> {
@@ -79,8 +101,8 @@ export function createWorkspacesRequests(http: HostHttp) {
   }
 
   return {
-    createWorkspace, createWorktree, listWorktrees, readWorktreeInventory, openWorktree, fetchSessionHistory,
-    resumeSession, sessionHistoryOffered, createTab, renameTab, moveTab, moveTabToWorkspace, closeTab,
+    createWorkspace, createWorktree, listWorktrees, readWorktreeInventory, openWorktree, fetchSessionHistory, fetchCodexHistoryView,
+    resumeSession, sessionHistoryOffered, fetchStoppedSessions, restoreStoppedSessions, createTab, renameTab, moveTab, moveTabToWorkspace, closeTab,
     renameWorkspace, moveWorkspace, closeWorkspace, removeWorktree,
   };
 }

@@ -183,6 +183,16 @@ describe("inputRowState on recorded screens", () => {
     });
   }
 
+  test("Grok 1.0.112 shows Ctrl+x:shortcuts on a working and queued prompt but a modal still covers it", () => {
+    for (const [file, expected] of [
+      ["grok-1.0.77/working-119.txt", "ready"], ["grok-1.0.77/queued-1-119.txt", "ready"],
+      ["grok/settings-open-119.ansi", "covered"],
+    ] as const) {
+      const screen = readFileSync(join(FIXTURES, file), "utf8").replace("Ctrl+.:shortcuts", "Ctrl+x:shortcuts");
+      expect(inputRowState("grok", screenFromAnsi(screen))).toBe(expected);
+    }
+  });
+
   test("every recorded screen is listed above", () => {
     const listed = Object.entries(EXPECTED).flatMap(([agent, screens]) => Object.keys(screens).map((name) => `${agent}/${name}.ansi`)).sort();
     const files = readdirSync(FIXTURES).filter((agent) => readsInputRow(agent)).flatMap((agent) =>
@@ -730,7 +740,7 @@ describe("the chat send's read of the same screens (packages/protocol/input-row.
 
   test.each([
     // `/mo` typed: in the terminal's colour or the recorded typed colour (letta, maki, kilo), or drawn as a command (kimi, gemini)
-    ["letta", true], ["maki", true], ["kimi", false], ["gemini", false], ["kilo", true],
+    ["letta", true], ["maki", true], ["kimi", false], ["gemini", false], ["kilo", true], ["opencode", true],
   ])("%s, recorded in the agent lab: typed text is a draft, its empty box and placeholder are not", (agent, slash) => {
     expect(typed(agent, `${agent}/draft-typed-119.ansi`)).toBeTrue();
     expect(typed(agent, `${agent}/draft-empty-119.ansi`)).toBeFalse();
@@ -757,10 +767,10 @@ describe("the chat send's read of the same screens (packages/protocol/input-row.
     expect(typedDraft("omp", screenFromAnsi(readFileSync(join(FIXTURES, "omp/draft-typed-119.ansi"), "utf8").replace("leftover draft", "⇧⇥ to change thinking effort")))).toBeTrue();
   });
 
-  test("Kilo's box in a session, under its first answer, reads as on its home screen", () => {
-    expect(typed("kilo", "kilo/draft-session-typed-119.ansi")).toBeTrue();
-    expect(typed("kilo", "kilo/draft-session-empty-119.ansi")).toBeFalse();
-    expect(typed("kilo", "kilo/draft-session-slash-119.ansi")).toBeTrue();
+  test.each(["kilo", "opencode"])("%s's box in a session, under its first answer, reads as on its home screen", (agent) => {
+    expect(typed(agent, `${agent}/draft-session-typed-119.ansi`)).toBeTrue();
+    expect(typed(agent, `${agent}/draft-session-empty-119.ansi`)).toBeFalse();
+    expect(typed(agent, `${agent}/draft-session-slash-119.ansi`)).toBeTrue();
   });
 
   test("Kilo's empty editor does not include the previous message across blank screen rows", () => {

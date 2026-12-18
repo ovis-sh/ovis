@@ -15,7 +15,8 @@ import type { HerdrLifetime } from "../herdr-host/herdr-lifetime.ts";
 import type { OpencodeSubagentStatus } from "../agents/opencode/opencode-subagents.ts";
 import { readOmoSnapshot } from "../agents/gjc/gjc-status.ts";
 import { lettaTitleStatus } from "../agents/letta/letta-status.ts";
-import { HerdrError, sessionSnapshot } from "../herdr/client.ts";
+import { HerdrError, sessionSnapshot, snapshotProcessInfo } from "../herdr/client.ts";
+import { noteReportsAnswered } from "../herdr/report-clock.ts";
 import { launchedAgents } from "../panes/launched-agents.ts";
 import type { OmoRest, OmoStatus } from "../agents/omo/omo-status.ts";
 import type { ownStatuses } from "../panes/own-status.ts";
@@ -27,25 +28,25 @@ export async function readRawSnapshot(hub: RawSnapshotHub, current = hub.lifetim
   // a stopped hub reads nothing: a read under way that retries after the stop would ask whatever herdr is configured
   // by then, not the one this hub served
   if (hub.stopped) throw new HerdrError("connect_failed", "The status hub stopped");
-  const { options, remoteHc, completions, lastPanes, agentRead, paneClosed, agentExited, agentChangedAt, agentLifetime, agentSession, agentNow, lettaTitled, lettaRests, eventAgent, heard, restedOnTranscript, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, toldClaudePrompts, toldFailures, codexAlertTurn, atRest, codexTurnOver, claudeLate, failedRests, handsChanged, sameLettaApproval, gjcChanged, hearClaude, restingClaude } = hub;
+  const { options, remoteHc, completions, lastPanes, agentRead, paneClosed, agentExited, agentChangedAt, agentLifetime, agentSession, agentNow, lettaTitled, lettaRests, eventAgent, heard, restedOnTranscript, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, toldClaudePrompts, toldFailures, codexAlertTurn, atRest, codexTurnOver, claudeLate, failedRests, handsChanged, sameLettaApproval, gjcChanged, hearClaude, hearAgy, restingClaude } = hub;
   const titleRead = hub.nextTitleRead();
   const codexRead = hub.codex.beginRead();
   const promptCheckpoint = options.openCodeState?.checkpoint();
   const read = hub.opencodeAgents.beginRead();
   const claudeEpoch = claudeObservationEpoch();
-  const snapshot = remoteHc ? await sessionSnapshot() : await readOmoSnapshot(sessionSnapshot, hub.omo, current);
+  const snapshot = remoteHc ? noteReportsAnswered(await sessionSnapshot()) : await readOmoSnapshot(sessionSnapshot, hub.omo, current);
   if (hub.stopped || !current()) return snapshot;
   if (!remoteHc) {
     if (titleRead > hub.titleApplied) forgetAbsentClaudePanes(snapshot.panes, claudeEpoch);
-    if (snapshot.panes.some(pane => pane.agent === "claude")) {
-      snapshot.panes = await Promise.all(snapshot.panes.map(selectedClaudePane));
-      if (hub.stopped || !current()) return snapshot;
-    }
-    await hub.gjc.refresh(snapshot.panes);
-    if (hub.stopped || !current()) return snapshot;
     for (const pane of snapshot.panes) if (hub.letta.runs(pane.pane_id) && (pane.agent !== "letta" || pane.agent_status !== "unknown")) hub.letta.ended(pane.pane_id);
-    await hub.letta.refresh(snapshot.panes);
+    const hasClaude = snapshot.panes.some((pane) => pane.agent === "claude");
+    const [claudePanes] = await Promise.all([
+      hasClaude ? Promise.all(snapshot.panes.map((pane) => selectedClaudePane(pane, snapshotProcessInfo(pane)))) : Promise.resolve(null),
+      hub.gjc.refresh(snapshot.panes),
+      hub.letta.refresh(snapshot.panes),
+    ]);
     if (hub.stopped || !current()) return snapshot;
+    if (claudePanes !== null) snapshot.panes = claudePanes;
     for (const pane of snapshot.panes) {
       if ((agentRead.get(pane.pane_id) ?? 0) > read || (paneClosed.get(pane.pane_id) ?? 0) >= read) continue;
       if (pane.agent !== "codex") {
@@ -138,6 +139,7 @@ export async function readRawSnapshot(hub: RawSnapshotHub, current = hub.lifetim
     toldClaudePrompts.delete(paneId);
     toldFailures.delete(paneId);
     codexAlertTurn.delete(paneId);
+    if (newest) hearAgy(paneId, null, "idle");
   }
   for (const pane of named.panes) {
     if ((agentRead.get(pane.pane_id) ?? 0) > read) continue;
@@ -145,6 +147,7 @@ export async function readRawSnapshot(hub: RawSnapshotHub, current = hub.lifetim
     agentNow.set(pane.pane_id, pane.agent ?? null);
     agentRead.set(pane.pane_id, read);
     hearClaude(pane.pane_id, pane.agent, pane.agent_status, false);
+    if (newest) hearAgy(pane.pane_id, pane.agent, pane.agent_status);
   }
   if (!remoteHc && !hub.stopped) {
     void hub.claudeAgents.refresh(named.panes).catch(() => undefined).then(() => hub.stopped || !current() ? undefined : hub.plans.refresh(named.panes)).catch(() => undefined);
@@ -203,6 +206,8 @@ export type RawSnapshotHub = {
   readonly sameLettaApproval: (paneId: string, saved: { path: string; title: string }) => boolean;
   readonly gjcChanged: (paneId: string, derived: AgentStatus, turn: boolean, rest: OmoRest | undefined, agent?: "gjc" | "letta", background?: number) => void;
   readonly hearClaude: (paneId: string, agent: string | null | undefined, status: AgentStatus, event: boolean) => void;
+  /** an Agy read working starts the looks at its screen (status.ts hearAgy) */
+  readonly hearAgy: (paneId: string, agent: string | null | undefined, status: AgentStatus) => void;
   readonly restingClaude: (paneId: string, agent: string | null | undefined, status: AgentStatus) => AgentStatus;
   /** the newest read has given the card reads their roster */
   readonly knowRoster: () => void;

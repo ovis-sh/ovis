@@ -7,14 +7,20 @@ import { useT } from "../lib/i18n.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { useOwnPcRow } from "./PagePcs.tsx";
 import { pcWordText } from "./relayPcState.tsx";
+import { StoppedPaneBanner } from "./StoppedSessionsNotice.tsx";
 
-function TerminalInputStatus({ waiting, showPcFailure }: { waiting: boolean; showPcFailure: boolean }) {
+function TerminalInputStatus({ waiting, resumeHeld, showPcFailure }: { waiting: boolean; resumeHeld: boolean; showPcFailure: boolean }) {
   const t = useT();
   const row = useOwnPcRow(useMachineId());
   const failed = showPcFailure && (row?.word === "off" || row?.word === "failed") ? row : null;
-  const words = useAnnouncedText(failed ? pcWordText(failed.word, t) : waiting ? t("Waiting for terminal input…") : null);
+  const words = useAnnouncedText(
+    failed ? pcWordText(failed.word, t)
+      : resumeHeld ? t("Holding keys until the terminal is ready…")
+        : waiting ? t("Waiting for terminal input…")
+          : null,
+  );
   return <div className={!failed && words === null ? "visually-hidden" : "terminal-banner"}>
-    <span role="status">{words}</span>
+    <span role="status" aria-live="polite">{words}</span>
     {failed?.retryOpen && <button type="button" className="btn terminal-banner-action" onClick={failed.retryOpen}>{t("Check again")}</button>}
   </div>;
 }
@@ -71,6 +77,7 @@ export interface PaneTerminalBannersProps {
   released: boolean;
   watching: boolean;
   idleView: boolean;
+  resumeHeld?: boolean;
   draft: InputDraft;
   sendDraft: () => void;
   discardDraft: () => void;
@@ -85,10 +92,11 @@ export interface PaneTerminalBannersProps {
 }
 
 /** The terminal lens's status rows over the grid: what holds the pane, the connection, a peek, held input. */
-export function PaneTerminalBanners({ paneId, chatView, presented, shown, noticesDocked, held, observing, viewOnly, canTakeOver, onOpenHere, unsupported, outputError, reattachRef, inputError, setInputError, connected, connectedBefore, connectionShown, inputReady, ended, released, watching, idleView, draft, sendDraft, discardDraft, secretActive, peek, autoPeek, onEndPeek, onOpenTerminal, clipboardNote, selectionRow }: PaneTerminalBannersProps) {
+export function PaneTerminalBanners({ paneId, chatView, presented, shown, noticesDocked, held, observing, viewOnly, canTakeOver, onOpenHere, unsupported, outputError, reattachRef, inputError, setInputError, connected, connectedBefore, connectionShown, inputReady, ended, released, watching, idleView, resumeHeld = false, draft, sendDraft, discardDraft, secretActive, peek, autoPeek, onEndPeek, onOpenTerminal, clipboardNote, selectionRow }: PaneTerminalBannersProps) {
   const t = useT();
   return (
       <div className="terminal-banners">
+        {paneId !== null && !observing && <StoppedPaneBanner paneId={paneId} />}
         {paneId !== null && held && !noticesDocked && (
           <div className="terminal-banner terminal-banner-warning" role="status">
             <span>{t("Another app has this pane open. It connects here as soon as that app lets go.")}</span>
@@ -111,6 +119,7 @@ export function PaneTerminalBanners({ paneId, chatView, presented, shown, notice
         )}
         {!chatView && inputError && <div className="terminal-banner" role="status">{inputError}<button type="button" className="btn terminal-banner-action" onClick={() => setInputError(null)}>{t("Dismiss")}</button></div>}
         <TerminalInputStatus waiting={paneId !== null && !chatView && !observing && connected && !inputReady && !held && !ended && !released}
+          resumeHeld={paneId !== null && !chatView && !observing && connected && !held && !ended && !released && resumeHeld}
           showPcFailure={presented && shown && !inputReady && !held && !released} />
         {paneId !== null && !chatView && released && <div className="terminal-banner" role="status">{t(watching ? idleView ? "View only while you are not typing here · type or click to type" : "View only while you use another window · click to type" : "Paused while you use another window")}</div>}
         {paneId !== null && !chatView && ended && !outputError && (

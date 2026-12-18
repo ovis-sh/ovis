@@ -1,7 +1,6 @@
 /** Native Codex rollouts contain both display events and model context. */
 import { Database } from "bun:sqlite";
 import { closeSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import nodePath, { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { processStartedAt, processStartLowerBound, processStartUpperBound } from "../../platform/process-start.ts";
@@ -18,15 +17,14 @@ export { renderedCodexAnswer };
 import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, displayedFirstExchange, matchingCodexExchanges } from "./codex-first-exchange.ts";
 import { HELD_THREAD_LIMIT, heldThreadIds, tailSaid, scanSaid, HISTORY_BYTES, shownAnswers } from "./codex-held-threads.ts";
 import { rolloutHeader, ROLLOUT_NAME, codexPeersIn, storedCwdCondition, storeRolloutPath, compressedRollout, codexRolloutPath } from "./codex-rollout-paths.ts";
-import { CodexStoreChanged, openCodexStore, storeUnchanged, paneProcessStore, certainProcessCodexHome, interactive } from "./codex-home.ts";
+import { CodexStoreChanged, defaultCodexHome, openCodexStore, storeUnchanged, paneProcessStore, certainProcessCodexHome, interactive } from "./codex-home.ts";
 import { codexProcessesOf, codexAgentInfo, openRollouts, ownServerRollout, servedRollouts, tmuxRollout } from "./codex-processes.ts";
 import { resumedThread } from "./codex-resume-argv.ts";
-export { resumedThread };
+export { defaultCodexHome, resumedThread };
 import { type CodexThreadRow, SHORT_THREAD_LIMIT, safeShortThreads, withoutOtherCodexStores, reportedRollout } from "./codex-thread-owners.ts";
 import { footedAnswerMatches, footedTailTranscript, footedShortTranscript, footedTurnOwner } from "./codex-footed.ts";
 import { titledCandidate } from "./codex-titles.ts";
-
-export const defaultCodexHome = (): string => process.env["CODEX_HOME"] || join(homedir(), ".codex");
+import { codexSidebarVisible } from "./codex-display-screen.ts";
 
 /**
  * A launcher can start Codex with its own CODEX_HOME (a
@@ -525,7 +523,7 @@ interface LoadedThread {
  * misses an earlier rollout it continues, or when more than 32 are loaded: one left out, or what it
  * said, could be the one a pane shows, and another would then win by elimination.
  */
-async function loadedRollouts(home: string): Promise<Map<string, LoadedThread> | null> {
+export async function loadedRollouts(home: string, mode?: "display"): Promise<Map<string, LoadedThread> | null> {
   const ids = await heldThreadIds(home);
   if (ids === null || ids.size > HELD_THREAD_LIMIT) return null;
   const loaded = new Map<string, LoadedThread>();
@@ -540,10 +538,11 @@ async function loadedRollouts(home: string): Promise<Map<string, LoadedThread> |
       `SELECT id, rollout_path, (archived = 0 AND agent_role IS NULL${interactive(db)}) AS offered, (agent_role IS NOT NULL${hasSource ? " OR source LIKE '{\"subagent\":%'" : ""}) AS subagent FROM threads WHERE lower(id) IN (${list.map(() => "?").join(", ")})`,
     ).all(...list);
     opened.settled();
+    if (mode === "display" && rows.length !== ids.size) return null;
     if (new Set(rows.map((row) => row.id.toLowerCase())).size !== ids.size) return null;
     for (const row of rows) {
       const path = storeRolloutPath(row.rollout_path, home);
-      if (path === null) return null;
+      if (path === null || (mode === "display" && rolloutThread(path) !== row.id.toLowerCase())) return null;
       const segments = codexHistorySegments(path, home);
       if (!chainComplete(path, home)) return null;
       const holder = ids.get(row.id.toLowerCase());
@@ -1181,17 +1180,16 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
   const session = agent.agent_session;
   if (agent.processRead === undefined && !agent.nestedTerminal) return null;
 
-  // read now, never the caller's earlier answer (agent.get's own read, when herdr gave one): a screen match below
-  // binds the rollout to these processes, and one read before a Codex left (or before its pid came back) would
-  // bind a conversation to the wrong one
+  // A cached agent.get may describe a previous owner of this PID. Bind screen matches to the current processes.
   const found = await openRollouts(paneId, home, agent.processRead?.info);
   const { codexProcesses, processes, open, held } = found;
   if (codexProcesses.length === 0) return null;
   const attached = processes.startsWith("tmux:");
-  // Windows lists no process's open files: the Restart Manager proves the one rollout of the store the pane's Codex
-  // holds open, as /proc does on Linux. Without it only a long answer on screen tied the pane to its conversation
+  // Match the Restart Manager's file users to the process start times sampled for this pane.
   if (process.platform === "win32" && !attached) {
-    const held = await windowsHeldFile({ sessions: join(home, "sessions"), depth: 4 }, codexProcesses.map(({ pid }) => pid), askedAt, paneId);
+    const starts = new Map<number, number>();
+    for (const { pid, started } of codexProcesses) if (started !== undefined) starts.set(pid, started);
+    const held = await windowsHeldFile({ sessions: join(home, "sessions"), depth: 4 }, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts);
     const path = held === null ? null : codexRolloutPath(held.name, home);
     // and the pane still runs the Codex that holds it: another may have come to the front while the first held on
     if (held !== null && path !== null && (await codexProcessesOf(paneId)).key === processes) {
@@ -1321,6 +1319,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     boundNewer = [];
   }
   const asRead = paths.length ? await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }) : null;
+  if (asRead && codexSidebarVisible(asRead.text)) return null;
   const hidden = store?.lockHolderBirth !== undefined;
   // The process environment identifies a store, not which of its threads is on screen.
   const checkPeers = hidden || folderRollouts.size > 1 || crowded;

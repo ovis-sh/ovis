@@ -15,10 +15,11 @@ import { LOCALE_TAGS, setCurrentLanguage } from "./i18n/current.ts";
 import type { AlertPrefs } from "../../../../packages/protocol/notify-policy.ts";
 import { chatFontStack, sanitizeFontFamily } from "./fontFamily.ts";
 import { fontScale, uiFontStack } from "./typography.ts";
-import { sanitizeKeyBarItems, withControls, withHistoryKey, type KeyBarItem } from "./keyBar.ts";
+import { sanitizeKeyBarItems, withControls, withHistoryKey, withInputLineKey, withSendKey, type KeyBarItem } from "./keyBar.ts";
 import { applyThemeEntry, CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY, DARK_QUERY, DEFAULT_MARKDOWN_STYLE, defaultThemeSetting, MARKDOWN_STYLE_STORAGE_KEY, MARKDOWN_STYLES, readStoredAppearance, resolveTheme, savedMarkdownStyle, SETTINGS_STORAGE_KEY, THEMES_STORAGE_KEY, type MarkdownStyle, type ResolvedTheme, type ThemeSetting } from "./themeBoot.ts";
 import { DEFAULT_SETTINGS, isDictationLanguage, type Density, type DictationLanguage, type Palette, type SidebarLists, type Settings, type VoiceButton } from "./settings-model.ts";
 import { sanitizeFileFontBase, sanitizeKeyBarRevision, sanitizeSettings } from "./settings-sanitize.ts";
+import { sanitizeTabPins } from "./tabPins.ts";
 import { followSettings, RENDERER_KEY, storedChoice } from "./ghostty/rendererPick.ts";
 
 export { DEFAULT_MARKDOWN_STYLE, MARKDOWN_STYLE_STORAGE_KEY, MARKDOWN_STYLES, resolveTheme };
@@ -52,7 +53,7 @@ export function showsWorkspaceTree(settings: Pick<Settings, "sidebarListSwitch" 
  * Settings field in the projection makes a new field require an explicit collection decision. */
 type TelemetrySourceSettings = Omit<Settings,
   "keyBarExtras" | "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys" | "keyBarRevision" | "keyBarCustomStyle" | "shortcutOverrides" | "herdrPrefixKeys" | "terminalFontFamily" | "chatFontFamily" | "uiFontFamily"
-  | "quickReplies" | "agentLocks" | "lockedAgents" | "opencodeParentEnds" | "ompHeldFiles" | "restoreReplacedServer" | "restoreLostScreen" | "agentNamedGroups" | "agentGroupNames" | "agentGroupOf" | "usageOrder" | "usageHidden" | "fileOpen" | "filesPanel" | "webLinks" | "reuseExternalLinkTab" | "claudeLaunchMode" | "codexLaunchMode"
+  | "quickReplies" | "agentLocks" | "lockedAgents" | "pinnedTabs" | "opencodeParentEnds" | "ompHeldFiles" | "restoreReplacedServer" | "restoreLostScreen" | "agentNamedGroups" | "agentGroupNames" | "agentGroupOf" | "usageSort" | "usageOrder" | "usageHidden" | "fileOpen" | "filesPanel" | "webLinks" | "reuseExternalLinkTab" | "claudeLaunchMode" | "codexLaunchMode"
   | "claudeLaunchModel" | "claudeLaunchEffort" | "codexLaunchModel" | "codexLaunchEffort"
   | "piApprovals" | "agentPermissions" | "agentModels"
   | "followHerdrFocus" | "sidebarPeek" | "sidebarBackgroundWorkspaces" | "codexDrag" | "composerArtifacts" | "composerPasteSend" | "composerAttachLongPaste" | "composerBtw" | "terminalMirrorWrap" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "sidebarHideAgentsList" | "sidebarListSwitch" | "sidebarLists" | "foldHelpers" | "pcLoad"
@@ -125,9 +126,9 @@ export function telemetrySettingsSnapshot(settings: Settings): TelemetrySettings
 
 export const SETTING_SCOPE = {
   theme: "shared", palette: "shared", darkTheme: "shared", lightTheme: "shared", markdownStyle: "shared", language: "shared", sidebarRows: "shared", agentOrder: "shared",
-  agentMarks: "shared", agentLocks: "shared", lockedAgents: "shared", opencodeParentEnds: "shared", ompHeldFiles: "shared", restoreReplacedServer: "shared", restoreLostScreen: "shared", agentNamedGroups: "shared", agentGroupNames: "shared", agentGroupOf: "shared", autoSendQueued: "shared", autoTabNames: "shared", showThinking: "shared", quickReplies: "shared",
+  agentMarks: "shared", agentLocks: "shared", lockedAgents: "shared", pinnedTabs: "shared", opencodeParentEnds: "shared", ompHeldFiles: "shared", restoreReplacedServer: "shared", restoreLostScreen: "shared", agentNamedGroups: "shared", agentGroupNames: "shared", agentGroupOf: "shared", autoSendQueued: "shared", autoTabNames: "shared", showThinking: "shared", quickReplies: "shared",
   showQuickReplies: "shared", showUsage: "shared", usageCount: "shared",
-  usageGlance: "shared", usageOrder: "shared", usageHidden: "shared", defaultView: "device", suggestionChip: "device",
+  usageGlance: "shared", usageSort: "shared", usageOrder: "shared", usageHidden: "shared", defaultView: "device", suggestionChip: "device",
   terminalInputMode: "device", keyBarExtras: "device", keyBarItems: "device", keyBarCustomItems: "device", keyBarOwnKeys: "device", keyBarRevision: "device", keyBarCustomStyle: "device", shortcutOverrides: "device", herdrPrefixKeys: "device", density: "device", phoneTabs: "device",
   terminalFontSize: "device",
   terminalWheelSpeed: "device", terminalFontFamily: "device", paneClipboard: "device", releasePaneAway: "device",
@@ -288,6 +289,9 @@ export const KEY_BAR_STORAGE_KEY = "ovis:key-bar";
 export const KEY_BAR_OWN_STORAGE_KEY = "ovis:key-bar-own";
 /** monotonic revision bumped on each save that changes the key bar or My keys, under its own key so an older tab cannot drop it */
 export const KEY_BAR_REVISION_STORAGE_KEY = "ovis:key-bar-revision";
+/** marks that this device has saved a key bar since the Send control existed, under its own key so an older tab cannot re-add a removed Send */
+export const KEY_BAR_SEND_STORAGE_KEY = "ovis:key-bar-send";
+const KEY_BAR_INPUT_LINE_STORAGE_KEY = "ovis:key-bar-input-line";
 export const CHAT_KEY_ROW_STORAGE_KEY = "ovis:chat-key-row";
 export const TERMINAL_DOUBLE_TAP_PASTE_STORAGE_KEY = "ovis:terminal-double-tap-paste";
 export const KEY_BAR_HAPTICS_STORAGE_KEY = "ovis:key-bar-haptics";
@@ -304,6 +308,9 @@ export const SIDEBAR_AGENT_TREE_STORAGE_KEY = "ovis:sidebar-agent-tree";
 export const SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY = "ovis:sidebar-hide-agents-list";
 export const SIDEBAR_LIST_SWITCH_STORAGE_KEY = "ovis:sidebar-list-switch";
 export const SIDEBAR_LISTS_STORAGE_KEY = "ovis:sidebar-lists";
+/** the pinned tabs (lib/tabPins.ts), in a key of their own: a tab opened before them saves ovis:settings whole, and would save them away */
+export const PINNED_TABS_STORAGE_KEY = "ovis:pinned-tabs";
+export const USAGE_SORT_STORAGE_KEY = "ovis:usage-sort";
 /**
  * Settings are saved whole, so `enterSends: true` in ovis:settings was written by any change at all,
  * not chosen; only its `false` was a choice (the old default was true), and it counts while this key holds none.
@@ -338,19 +345,25 @@ function readKeyBar(fallback: Pick<Settings, "keyBarItems" | "keyBarCustomItems"
   const keyBarRevision = sanitizeKeyBarRevision(readStorageJson(KEY_BAR_REVISION_STORAGE_KEY));
   const stored = readStorageJson(KEY_BAR_STORAGE_KEY);
   const withAllControls = (items: KeyBarItem[] | null): KeyBarItem[] | null => items === null ? null : withControls(items);
+  const withSend = (items: KeyBarItem[] | null): KeyBarItem[] | null => items === null ? null : withSendKey(items);
   if (typeof stored !== "object" || stored === null || !Array.isArray((stored as { items?: unknown }).items)) {
-    return { keyBarItems: withControls(withHistoryKey(fallback.keyBarItems)), keyBarCustomItems: withAllControls(fallback.keyBarCustomItems), keyBarOwnKeys, keyBarRevision };
+    return { keyBarItems: withInputLineKey(withSendKey(withControls(withHistoryKey(fallback.keyBarItems)))), keyBarCustomItems: withSend(withAllControls(fallback.keyBarCustomItems)), keyBarOwnKeys, keyBarRevision };
   }
   const { keyBarItems, keyBarCustomItems } = sanitizeSettings({ keyBarItems: (stored as { items: unknown }).items, keyBarCustomItems: (stored as { custom?: unknown }).custom });
   const marked = (stored as { history?: unknown }).history === true;
   const controlled = (stored as { controls?: unknown }).controls === true;
+  const hasSend = (stored as { send?: unknown }).send === true || readStorageJson(KEY_BAR_SEND_STORAGE_KEY) === true;
+  const hasInputLine = (stored as { inputLine?: unknown }).inputLine === true || readStorageJson(KEY_BAR_INPUT_LINE_STORAGE_KEY) === true;
   const mirror = plainKeyBarItems(keyBarItems);
   const olderEdit = barInMain && JSON.stringify(mirror) !== JSON.stringify(plainKeyBarItems(fallback.keyBarItems));
   const items = olderEdit ? fallback.keyBarItems : keyBarItems;
   const withHistory = marked ? items : withHistoryKey(items);
+  const withControlsApplied = controlled && !olderEdit ? withHistory : withControls(withHistory);
+  const customWithControls = controlled ? keyBarCustomItems : withAllControls(keyBarCustomItems);
+  const withSendApplied = hasSend && !olderEdit ? withControlsApplied : withSendKey(withControlsApplied);
   return {
-    keyBarItems: controlled && !olderEdit ? withHistory : withControls(withHistory),
-    keyBarCustomItems: controlled ? keyBarCustomItems : withAllControls(keyBarCustomItems),
+    keyBarItems: hasInputLine && !olderEdit ? withSendApplied : withInputLineKey(withSendApplied),
+    keyBarCustomItems: hasSend ? customWithControls : withSend(customWithControls),
     keyBarOwnKeys,
     keyBarRevision,
   };
@@ -405,6 +418,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["agentGroups", AGENT_GROUPS_STORAGE_KEY],
   ["agentGroupSort", AGENT_GROUP_SORT_STORAGE_KEY],
   ["agentSort", AGENT_SORT_STORAGE_KEY],
+  ["usageSort", USAGE_SORT_STORAGE_KEY],
   ["fileFontSize", FILE_FONT_SIZE_STORAGE_KEY],
   ["composerArtifacts", COMPOSER_ARTIFACTS_STORAGE_KEY],
   ["expandThinking", EXPAND_THINKING_STORAGE_KEY],
@@ -420,6 +434,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["sidebarHideAgentsList", SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY],
   ["sidebarListSwitch", SIDEBAR_LIST_SWITCH_STORAGE_KEY],
   ["sidebarLists", SIDEBAR_LISTS_STORAGE_KEY],
+  ["pinnedTabs", PINNED_TABS_STORAGE_KEY],
   ["terminalImages", TERMINAL_IMAGES_STORAGE_KEY],
   ["terminalScrollbackMb", TERMINAL_SCROLLBACK_STORAGE_KEY],
   ["predictiveEcho", PREDICTIVE_ECHO_STORAGE_KEY],
@@ -460,9 +475,10 @@ export function loadSettings(): Settings {
   const barInMain = typeof main === "object" && main !== null && (Array.isArray((main as Record<string, unknown>)["keyBarItems"]) || Array.isArray((main as Record<string, unknown>)["keyBarExtras"]));
   const merged = stored.themes === null ? settings : sanitizeSettings({ ...settings, ...stored.themes });
   const voiceLanguage = readStorageJson(VOICE_LANGUAGE_STORAGE_KEY);
-  const { agentGroups, agentGroupSort, agentSort, phoneTabs, workingStyle, keyBarCustomStyle, voiceEngine, sidebarLists, terminalScrollbackMb, predictiveEcho } = sanitizeSettings({
+  const { agentGroups, agentGroupSort, agentSort, usageSort, phoneTabs, workingStyle, keyBarCustomStyle, voiceEngine, sidebarLists, terminalScrollbackMb, predictiveEcho } = sanitizeSettings({
     agentGroups: readStorageJson(AGENT_GROUPS_STORAGE_KEY),
     agentSort: readStorageJson(AGENT_SORT_STORAGE_KEY),
+    usageSort: readStorageJson(USAGE_SORT_STORAGE_KEY) ?? merged.usageSort,
     sidebarLists: readStorageJson(SIDEBAR_LISTS_STORAGE_KEY),
     agentGroupSort: readStorageJson(AGENT_GROUP_SORT_STORAGE_KEY),
     phoneTabs: readStorageJson(PHONE_TABS_STORAGE_KEY),
@@ -487,6 +503,7 @@ export function loadSettings(): Settings {
     agentGroups,
     agentGroupSort,
     agentSort,
+    usageSort,
     sidebarLists,
     ...readFileFont(),
     composerArtifacts: readBool(COMPOSER_ARTIFACTS_STORAGE_KEY, DEFAULT_SETTINGS.composerArtifacts),
@@ -502,6 +519,7 @@ export function loadSettings(): Settings {
     sidebarAgentTree: readBool(SIDEBAR_AGENT_TREE_STORAGE_KEY, DEFAULT_SETTINGS.sidebarAgentTree),
     sidebarHideAgentsList: readBool(SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY, DEFAULT_SETTINGS.sidebarHideAgentsList),
     sidebarListSwitch: readBool(SIDEBAR_LIST_SWITCH_STORAGE_KEY, DEFAULT_SETTINGS.sidebarListSwitch),
+    pinnedTabs: sanitizeTabPins(readStorageJson(PINNED_TABS_STORAGE_KEY)),
     terminalImages: readChosen(TERMINAL_IMAGES_STORAGE_KEY) ?? (readChosen(LEGACY_TERMINAL_IMAGES_STORAGE_KEY) === true ? true : null),
     terminalScrollbackMb,
     predictiveEcho,
@@ -560,7 +578,9 @@ function writeSettings(settings: Settings): { saved: boolean; keyBarRevision: nu
     // the earlier key's true would come back under a reset to null
     if (window.localStorage.getItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY) !== null) window.localStorage.removeItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY);
     window.localStorage.setItem(ENTER_SENDS_STORAGE_KEY, JSON.stringify(mirrored.enterSends));
-    window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems, history: true, controls: true }));
+    window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems, history: true, controls: true, send: true, inputLine: true }));
+    window.localStorage.setItem(KEY_BAR_SEND_STORAGE_KEY, "true");
+    window.localStorage.setItem(KEY_BAR_INPUT_LINE_STORAGE_KEY, "true");
     window.localStorage.setItem(KEY_BAR_REVISION_STORAGE_KEY, JSON.stringify(keyBarRevision));
     main["keyBarItems"] = plainKeyBarItems(mirrored.keyBarItems);
     delete main["keyBarCustomItems"];

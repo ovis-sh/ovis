@@ -6,7 +6,7 @@
  * on the row that asked, and a bridge that gives no source (an older one, or a store it cannot
  * choose again) offers no Resume rather than one in another store.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { X } from "lucide-react";
 import { AgentPicker } from "./AgentPicker.tsx";
 import type { AgentKind, HerdrPane, SessionHistoryAgent, SessionHistoryResponse, SessionHistoryRow, TabCreated, WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
@@ -15,11 +15,13 @@ import { useLocale, useT } from "../lib/i18n.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { claudeResumeRequest, inFlightGuard, paneShowingRow, recentlyResumedPane, resumeTabRequest, rowKey, rowStore, sessionHistoryAgent, sessionHistorySourcePane, sessionRowTime, standingResume, type RecentResume } from "../lib/sessionHistory.ts";
 import { readSessionHistory } from "../lib/sessionHistoryRetry.ts";
+import { focusInOtherModal, nativeModalOver } from "../lib/useFocusTrap.ts";
 import { Button } from "./ui/Button.tsx";
 import { cn } from "./ui/cn.ts";
 import { UiDialog, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogTitle } from "./ui/Dialog.tsx";
 
-interface Props {
+export interface SessionHistoryProps {
+  paused?: boolean;
   workspace: WorkspaceInfo;
   machineName?: string | undefined;
   panes: readonly HerdrPane[];
@@ -38,7 +40,7 @@ const said = (reason: unknown): string => reason instanceof ApiError ? reason.de
 
 const NO_RECENT: readonly RecentResume[] = [];
 
-export function SessionHistory({ workspace, machineName, panes, agent: firstAgent, sourcePaneId: firstSourcePaneId = null, askingPaneId = firstSourcePaneId, selectedPaneId = null, recent = NO_RECENT, onClose, onSelectPane, onResumed }: Props) {
+export function SessionHistory({ paused = false, workspace, machineName, panes, agent: firstAgent, sourcePaneId: firstSourcePaneId = null, askingPaneId = firstSourcePaneId, selectedPaneId = null, recent = NO_RECENT, onClose, onSelectPane, onResumed }: SessionHistoryProps) {
   const t = useT();
   const locale = useLocale();
   const id = useId();
@@ -76,8 +78,10 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
     picker.current = node;
     if (node !== null && placed.current === null) placed.current = node;
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (paused) return;
     const frame = window.requestAnimationFrame(() => {
+      if (nativeModalOver(surface.current) || focusInOtherModal(surface.current)) return;
       const again = refocus.current;
       refocus.current = null;
       const row = again === null ? null : list.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(again)}"] button:not(:disabled)`);
@@ -90,7 +94,7 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
       placed.current = target ?? null;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [answer]);
+  }, [answer, paused]);
   useEffect(() => {
     let cancelled = false;
     fetchAgentKinds().then((next) => { if (!cancelled) setKinds(next); }, () => { /* the first agent alone is offered */ });
@@ -178,8 +182,8 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
       onClose={onClose}
       busy={pending !== null}
       surfaceRef={surface}
-      initialFocus={picker}
-      className="session-modal w-[min(100%,var(--dialog-w))] max-[640px]:w-full [&_:is(.input,.select):focus-visible]:outline-[var(--ring)] [&_:is(.input,.select):focus-visible]:outline-offset-[var(--ring-offset)] [@media(pointer:coarse),(max-width:640px)]:[&_:is(.input,.select,.btn,.icon-button)]:min-h-[var(--touch-target)] [@media(pointer:coarse),(max-width:640px)]:[&_:is(.input,.select,.btn,.icon-button)]:h-[var(--touch-target)] [@media(pointer:coarse),(max-width:640px)]:[&_.icon-button]:min-w-[var(--touch-target)]"
+      initialFocus={paused ? false : picker}
+      className="session-modal w-[min(100%,var(--dialog-w))] max-[640px]:w-full [&_:is(.input,.select):focus-visible]:[outline:var(--ring)] [&_:is(.input,.select):focus-visible]:outline-offset-[var(--ring-offset)] [@media(pointer:coarse),(max-width:640px)]:[&_:is(.input,.select,.btn,.icon-button)]:min-h-[var(--touch-target)] [@media(pointer:coarse),(max-width:640px)]:[&_:is(.input,.select,.btn,.icon-button)]:h-[var(--touch-target)] [@media(pointer:coarse),(max-width:640px)]:[&_.icon-button]:min-w-[var(--touch-target)]"
     >
       <UiDialogHeader>
         <UiDialogTitle id={`${id}-title`} title={dialogTitle}>{dialogTitle}</UiDialogTitle>
@@ -220,11 +224,11 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
                     {when && <time className="session-time whitespace-nowrap text-xs text-text-dim" dateTime={row.updatedAt} title={when.title}>{when.label}</time>}
                     {shown || withheld ? (
                       <span className="session-actions flex items-center gap-2 max-[640px]:flex-col max-[640px]:items-end max-[640px]:gap-1">
-                        <span className="pill text-xs">{t("Already open")}</span>
+                        <span className="pill inline-flex items-center h-[var(--chip-h)] px-[var(--space-2)] border [border-width:var(--hairline)] border-border rounded-pill font-mono text-xs [font-variant-numeric:var(--font-numeric)] text-text-dim whitespace-nowrap">{t("Already open")}</span>
                         <Button className="session-action" disabled={pending !== null || relisting || shown === undefined} aria-label={t("Open the pane showing {title}", { title })} onClick={() => { if (shown) onSelectPane(shown.pane_id); }}>{t("Open")}</Button>
                       </span>
                     ) : unbound ? (
-                      <span className="pill text-xs" title={t("This PC can't start this session in the store it was listed from")}>{t("Resume unavailable")}</span>
+                      <span className="pill inline-flex items-center h-[var(--chip-h)] px-[var(--space-2)] border [border-width:var(--hairline)] border-border rounded-pill font-mono text-xs [font-variant-numeric:var(--font-numeric)] text-text-dim whitespace-nowrap" title={t("This PC can't start this session in the store it was listed from")}>{t("Resume unavailable")}</span>
                     ) : resumable && (
                       <Button className="session-action" disabled={pending !== null || relisting} aria-label={t("Resume {title}", { title })} onClick={() => resume(row)}>{t("Resume")}</Button>
                     )}

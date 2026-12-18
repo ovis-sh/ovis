@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import * as codex from "../approvals/codex.ts";
 import * as agy from "../panes/agy-selection.ts";
+import * as commandSends from "../panes/command-sends.ts";
+import type { CommandAnswer } from "../agents/codex/codex-command.ts";
+import type { CodexCommand } from "../agents/common/command-driver.ts";
 import { HerdrError } from "../herdr/client.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { createSubmitText } from "./composer.ts";
@@ -83,13 +86,32 @@ function shownBy(source: unknown): string {
   return source === "visible" ? shown.visible : shown.live ?? stripVTControlCharacters(shown.visible);
 }
 
-const submit = (target?: string, currentLifetime?: () => string, text = "hello") => createSubmitText({
+const submit = (target?: string, currentLifetime?: () => string, text = "hello", afterWriteFailure?: () => void) => createSubmitText({
   ...(currentLifetime && { currentLifetime }),
   options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
   SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
-})("w:p1", text, text, Date.now(), false, undefined, { agentOnly: target !== undefined, expectedTarget: target });
+})("w:p1", text, text, Date.now(), false, undefined, { agentOnly: target !== undefined, expectedTarget: target, afterWriteFailure });
 
 const prompted = (): boolean => calls.some((call) => call.method === "agent.prompt");
+
+it("withholds an immediate prompt when target confirmation outlasts the submit deadline", async () => {
+  pane = { agent: "codex", argv: ["codex"] };
+  screens.visible = "› Ask Codex to do anything\n";
+  const start = Date.now();
+  const clock = spyOn(Date, "now").mockReturnValue(start);
+  const send = createSubmitText({
+    options: {}, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+    SUBMIT_DEADLINE_MS: 1000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
+  });
+  try {
+    const confirm = async () => { clock.mockReturnValue(start + 1001); return true; };
+    const message = "/tmp/picture.png";
+    await expect(send("w:p1", message, message, start, false, undefined, {
+      writer: { kind: "ovis", source: "composer", targetGuard: { confirm } },
+    })).rejects.toMatchObject({ code: "submit_timeout" });
+    expect(prompted()).toBe(false);
+  } finally { clock.mockRestore(); }
+});
 
 it("only sends an immediate agy message while the same conversation is selected", async () => {
   pane = { agent: "agy", argv: ["agy"] };
@@ -118,6 +140,17 @@ it("rejects stale targets and never degrades a selected send to a pane-only prom
   expect(prompted()).toBe(false);
   await submit();
   expect(calls.filter(call => call.method === "agent.prompt")).toHaveLength(1);
+});
+
+it("sends to a Codex that herdr reports and Ovis never started on its own server", async () => {
+  // Ovis's own server is opt-in (OVIS_CODEX_APP_SERVER): a Codex started from the shell has none, before or after
+  // herdr learns its session from the first message
+  pane = { agent: "codex", argv: ["codex"] };
+  screens.visible = recorded("codex-0.167.0/composer-ultra-empty-100.ansi");
+  await submit();
+  pane.session = { agent: "codex", source: "herdr:codex", kind: "id", value: "thread" };
+  await submit();
+  expect(calls.filter((call) => call.method === "agent.prompt")).toHaveLength(2);
 });
 
 it("keeps the selected Codex thread through admission and never pastes if the data route declines", async () => {
@@ -190,6 +223,52 @@ it.each(["hello", "/plan"])("checks the Codex selection when %s leaves for the s
   }
 });
 
+it("ends a Codex command on its own server's answer, has the queue wait for a turn it starts, and types only one the server never took", async () => {
+  const session = { agent: "codex", source: "ovis:codex", kind: "id", value: "thread", selection: "first" };
+  pane = { agent: "codex", argv: ["codex"], session };
+  screens.visible = recorded("codex-0.167.0/composer-ultra-empty-100.ansi");
+  const chosen = { threadId: "thread", selection: "first" };
+  const over = Promise.resolve(true);
+  const answers: CommandAnswer[] = [{ text: "State: idle" }, { over }, "unknown", { refused: "thread not found: thread" }, "changed", "unsent"];
+  const taken: string[] = [];
+  let uncertain = 0;
+  const send = (text: string) => submit(undefined, undefined, text, () => { uncertain++; });
+  const status = spyOn(codex, "servedStatus").mockReturnValue({ threadId: "thread", model: null, context: null });
+  const selected = spyOn(codex, "servedSelection").mockReturnValue(chosen);
+  const connection = spyOn(codex, "servedConnection").mockReturnValue({
+    selection: () => chosen, confirmsSelection: async () => true,
+    command: async (route: CodexCommand, mayWrite: () => boolean): Promise<CommandAnswer> => {
+      if (!mayWrite()) return "unsent";
+      taken.push(route.kind);
+      return answers.shift() ?? "unknown";
+    },
+  } as unknown as codex.Connection);
+  const evidence = spyOn(commandSends, "noteCommandEvidence");
+  try {
+    expect(await send("/status")).toBeUndefined();
+    expect(evidence.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "native", resultText: "State: idle" });
+    // a bare /review has no bare form in the plain catalog: it still goes to the server, never to the TUI's picker
+    expect(await send("/review")).toEqual({ over });
+    await expect(send("/rename mine")).rejects.toMatchObject({ code: "timeout" });
+    expect(uncertain).toBe(1);
+    // Codex refused it: nothing ran, so it is neither typed nor left uncertain, and its reason is said
+    const refused = await send("/review").catch((error: unknown) => error);
+    expect(refused).toMatchObject({ code: "agent_refused" });
+    expect(String((refused as Error).message)).toContain("thread not found: thread");
+    expect(uncertain).toBe(1);
+    await expect(send("/goal clear")).rejects.toMatchObject({ code: "pending_target_changed" });
+    expect(prompted()).toBe(false);
+    await send("/rename mine");
+    expect(prompted()).toBe(true);
+    expect(taken).toEqual(["status", "review", "rename", "review", "goal", "rename"]);
+  } finally {
+    status.mockRestore();
+    selected.mockRestore();
+    connection.mockRestore();
+    evidence.mockRestore();
+  }
+});
+
 it("holds an unpinned send once the pane no longer shows the thread its server named", async () => {
   pane = { agent: "codex", argv: ["codex"] };
   screens.visible = recorded("codex-0.167.0/composer-ultra-empty-100.ansi");
@@ -256,7 +335,8 @@ it.each([
   ["pi", ["pi"], "pi/draft-typed-119.ansi"],
   ["codex", ["codex"], "codex-0.167.0/composer-ultra-draft-100.ansi"],
   ["codex", ["codex"], "codex/mention-closed-120.ansi"],
-  ...["gjc", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-typed-119.ansi`]),
+  ...["gjc", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "opencode", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-typed-119.ansi`]),
+  ["opencode", ["opencode"], "opencode/draft-session-typed-119.ansi"],
   ["omp", ["omp"], "omp/draft-lines-119.ansi"],
   ["omp", ["omp"], "omp/draft-slash-119.ansi"],
 ])("refuses an immediate send to %s over text typed in its input box (%s), typing nothing", async (agent, argv, screen) => {
@@ -271,7 +351,8 @@ it.each([
   // pi's autocomplete pushes its box up past the footer: the box is not made out, so the send goes as before
   ["pi", ["pi"], "pi/draft-slash-119.ansi"],
   ["codex", ["codex"], "codex-0.167.0/composer-ultra-empty-100.ansi"],
-  ...["gjc", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-empty-119.ansi`]),
+  ...["gjc", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "opencode", "omp"].map((agent): [string, string[], string] => [agent, [agent], `${agent}/draft-empty-119.ansi`]),
+  ["opencode", ["opencode"], "opencode/draft-session-empty-119.ansi"],
   // omp 18.8.7's framed editor was recorded only empty: its box reports no typed cells, so it is sent to as before
   ["omp", ["omp"], "omp/settings-idle-119.ansi"],
   ["an-unrecorded-agent", ["an-unrecorded-agent"], "pi/draft-typed-119.ansi"],

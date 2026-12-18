@@ -577,7 +577,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
                       <UiTabsTab
                         key={id}
                         value={id}
-                        className="settings-tab [&.settings-tab]:flex [&.settings-tab]:justify-start [&.settings-tab]:gap-3 [&.settings-tab]:h-auto [&.settings-tab]:min-h-[var(--control-h)] [&.settings-tab]:px-3 [&.settings-tab]:rounded-md [&.settings-tab]:text-text [&.settings-tab]:text-sm [&.settings-tab]:font-medium [&.settings-tab]:text-left [&.settings-tab]:hover:bg-elevated [&.settings-tab]:aria-selected:bg-hover [&.settings-tab]:aria-selected:text-text-strong [&.settings-tab]:aria-selected:font-[var(--fw-selected)] [&.settings-tab]:aria-selected:contrast-more:shadow-[inset_0_0_0_var(--hairline)_var(--text)] [&.settings-tab]:[@media(max-width:640px)]:min-h-[var(--keybar-h)] [&.settings-tab]:[@media(max-width:640px)]:ps-4 [&.settings-tab]:[@media(max-width:640px)]:pe-3 [&.settings-tab]:[@media(max-width:640px)]:rounded-none [&.settings-tab]:[@media(max-width:640px)]:text-md [@media(max-width:640px)]:[&+.settings-tab]:border-t [@media(max-width:640px)]:[&+.settings-tab]:border-border motion-reduce:transition-none [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100 [@media(hover:none)_and_(pointer:coarse)]:active:bg-elevated [&_svg]:flex-none [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] [&_svg]:text-text-dim [@media(max-width:640px)]:[&_svg]:w-[var(--icon-size)] [@media(max-width:640px)]:[&_svg]:h-[var(--icon-size)] aria-selected:[&_svg]:text-accent"
+                        className="settings-tab [&.settings-tab]:flex [&.settings-tab]:justify-start [&.settings-tab]:gap-3 [&.settings-tab]:h-auto [&.settings-tab]:min-h-[var(--control-h)] [&.settings-tab]:px-3 [&.settings-tab]:rounded-md [&.settings-tab]:text-text [&.settings-tab]:text-sm [&.settings-tab]:font-medium [&.settings-tab]:text-left [&.settings-tab]:hover:bg-[var(--side-hover)] [&.settings-tab]:aria-selected:bg-[var(--side-selected)] [&.settings-tab]:aria-selected:text-text-strong [&.settings-tab]:aria-selected:font-[var(--fw-selected)] [&.settings-tab]:aria-selected:contrast-more:shadow-[inset_0_0_0_var(--hairline)_var(--text)] [&.settings-tab]:[@media(max-width:640px)]:min-h-[var(--keybar-h)] [&.settings-tab]:[@media(max-width:640px)]:ps-4 [&.settings-tab]:[@media(max-width:640px)]:pe-3 [&.settings-tab]:[@media(max-width:640px)]:rounded-none [&.settings-tab]:[@media(max-width:640px)]:text-md [@media(max-width:640px)]:[&+.settings-tab]:border-t [@media(max-width:640px)]:[&+.settings-tab]:border-border motion-reduce:transition-none [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100 [@media(hover:none)_and_(pointer:coarse)]:active:bg-[var(--side-hover)] [&_svg]:flex-none [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)] [&_svg]:text-text-dim [@media(max-width:640px)]:[&_svg]:w-[var(--icon-size)] [@media(max-width:640px)]:[&_svg]:h-[var(--icon-size)] aria-selected:[&_svg]:text-accent"
                         data-settings-page={id}
                         aria-selected={!searching && page === id}
                         aria-controls={!searching && page === id ? "settings-panel" : undefined}
@@ -597,7 +597,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
           </nav>
         )}
         {searching ? (
-          <div id="settings-search-results" className="modal-body settings-body settings-search-results col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 [@media(max-width:640px)]:row-start-3 flex flex-col gap-5 pb-6 [&>*]:flex-none" role="region" aria-label={t("Search results")}>
+          <div id="settings-search-results" className="modal-body settings-body settings-search-results col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 [@media(max-width:640px)]:row-start-3 flex min-h-0 flex-1 overflow-y-auto flex-col gap-5 px-5 pt-4 pb-6 [&>*]:flex-none" role="region" aria-label={t("Search results")}>
             {saveError !== null && <SaveFailure error={saveError} paused={savePaused} retrying={saveRetrying} onRetry={onRetrySave} />}
             <p className="settings-search-empty m-0 text-text-dim text-sm" role="status">{t("No settings match.")}</p>
             <SettingsQuery.Provider value={words}>
@@ -621,7 +621,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
             ref={settingsBodyRef}
             id="settings-panel"
             tabIndex={-1}
-            className="modal-body settings-body col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 flex flex-col gap-5 pb-6 [&>*]:flex-none [&[hidden]]:hidden"
+            className="modal-body settings-body col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 flex min-h-0 flex-1 overflow-y-auto flex-col gap-5 px-5 pt-4 pb-6 [&>*]:flex-none [&[hidden]]:hidden"
             aria-label={label(page)}
             hidden={keyBarOpen}
           >
@@ -629,7 +629,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
             {body(page)}
           </UiTabsPanel>
         )}
-        {keyBarOpen && <div className="modal-body settings-key-bar-body col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 flex flex-col p-0 overflow-hidden"><KeyBarSettings /></div>}
+        {keyBarOpen && <div className="modal-body settings-key-bar-body col-start-2 row-start-2 [@media(max-width:640px)]:col-start-1 flex min-h-0 flex-1 flex-col p-0 overflow-hidden"><KeyBarSettings /></div>}
       </UiTabs>
       <SettingsFocusEffect
         page={page}

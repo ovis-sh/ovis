@@ -414,9 +414,10 @@ export async function uiWorkspacesFlow(m: UiShared, s: UiSetup, a: UiDesktopPage
     assert.equal(terminalTab.agent_started, false, "no agent is started");
     await until(async () => (await page.locator(`.pane-select[title^="${terminalTab.pane_id} —"]`).getAttribute("aria-current")) === "true", "the shell tab's pane is selected");
     assert.equal(await page.getByRole("dialog", { name: /^New tab/ }).count(), 0, "the + opens no dialog");
-    assert.equal(await strip.getByRole("tab").count(), 3, "the strip lists the shell tab");
     const terminalTabId = (await sessionSnapshot()).panes.find((pane) => pane.pane_id === terminalTab.pane_id)?.tab_id;
     assert.ok(terminalTabId, "herdr has the shell tab's pane");
+    await until(async () => await strip.getByRole("tab", { selected: true }).getAttribute("data-tab-id") === terminalTabId, "the strip selects herdr's shell tab");
+    assert.equal(await strip.getByRole("tab").count(), 3, "the strip lists the shell tab");
     await strip.getByRole("tab", { name: "Tab 1", exact: true }).click();
     await until(async () => (await page.locator(`.pane-select[title^="${created.pane_id} —"]`).getAttribute("aria-current")) === "true", "the first tab opens its pane again");
     await herdrRpc("tab.close", { tab_id: terminalTabId });
@@ -454,7 +455,7 @@ export async function uiWorkspacesFlow(m: UiShared, s: UiSetup, a: UiDesktopPage
     const tabMenu = page.getByRole("menu", { name: "second", exact: true });
     await tabMenu.waitFor();
     assert.equal(await strip.getByRole("tab", { selected: true }).textContent(), "first", "opening another tab's context menu does not select it");
-    assert.deepEqual(await tabMenu.getByRole("menuitem").allTextContents(), ["Move tab left", "Move to workspace…", "New tab with agent…", "Rename tab", "Close tab"], "the last tab offers only a move to the left, and a one-pane tab a move to another workspace");
+    assert.deepEqual(await tabMenu.getByRole("menuitem").allTextContents(), ["Move tab left", "Move to workspace…", "New tab with agent…", "Rename tab", "Pin tab", "Close tab", "Close other tabs"], "the last tab offers only a move to the left and no close to its right, and a one-pane tab a move to another workspace");
     await tabMenu.getByRole("menuitem", { name: "Rename tab", exact: true }).click();
     await tabName.fill("build");
     await page.keyboard.press("Enter");
@@ -508,7 +509,7 @@ export async function uiWorkspacesFlow(m: UiShared, s: UiSetup, a: UiDesktopPage
     const tabSheet = tabPhonePage.getByRole("menu", { name: "build", exact: true });
     await tabSheet.waitFor();
     const touchTabItems = await tabSheet.getByRole("menuitem").allTextContents();
-    assert.deepEqual(touchTabItems.slice(-6), ["Move tab left", "Move tab right", "Move to workspace…", "New tab with agent…", "Rename tab", "Close tab"], "a tab between siblings offers both adjacent moves on touch");
+    assert.deepEqual(touchTabItems.slice(-9), ["Move tab left", "Move tab right", "Move to workspace…", "New tab with agent…", "Rename tab", "Pin tab", "Close tab", "Close other tabs", "Close tabs to the right"], "a tab between siblings offers both adjacent moves and both bulk closes on touch");
     assert.ok(touchTabItems.includes("Rename pane") && !touchTabItems.includes("Close pane"), "the touch menu carries the open pane's actions, less a Close pane Close tab already does");
     await tabPhonePage.keyboard.press("Escape");
     await tabSheet.waitFor({ state: "detached" });
@@ -561,7 +562,7 @@ export async function uiWorkspacesFlow(m: UiShared, s: UiSetup, a: UiDesktopPage
     await until(async () => await strip.getByRole("tab", { name: "build", exact: true }).evaluate((tab) => tab === document.activeElement), "the arrow moved the focus to the other tab");
     await page.keyboard.press("Delete");
     await until(async () => await strip.getByRole("tab").count() === 1, "the native strip keeps its last tab");
-    assert.equal((await tabsInHerdr()).join(), "first", "herdr closed the tab and kept the other");
+    await until(async () => (await tabsInHerdr()).join() === "first", "herdr closed the tab and kept the other");
     assert.equal(await page.locator(`.pane-select[title^="${created.pane_id} —"]`).getAttribute("aria-current"), "true", "the open pane stays");
     await until(async () => await strip.getByRole("tab", { name: "first", exact: true }).evaluate((tab) => tab === document.activeElement), "the surviving tab receives focus");
     console.log("PASS a tab is renamed by a double-click, F2 and its menu, and closed from its menu and Delete, asking first while its agent works");

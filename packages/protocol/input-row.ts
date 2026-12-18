@@ -359,7 +359,7 @@ export const agyInputRow: InputRowRecognizer = (screen) => {
 
 /**
  * Grok: the bottom-most `│ ❯ │` row empty with every row of the box under it (a draft's later lines, Grok 1.0.77),
- * `Ctrl+.:shortcuts` in the last two rows, and no modal on screen (`Esc close`, `F2/Esc close`, `Esc:cancel`, a
+ * `Ctrl+.:shortcuts` or `Ctrl+x:shortcuts` in the last two rows, and no modal on screen (`Esc close`, `F2/Esc close`, `Esc:cancel`, a
  * `┌─ … ─` title). A modal drawn across the row leaves box characters in it. The Agent Dashboard has its own
  * field (`Enter:create` in its footer) and /history's search reads `│ ?`.
  */
@@ -377,7 +377,7 @@ export const grokInputRow: InputRowRecognizer = (screen) => {
   if (body !== "" || lines.some((line) => line !== "")) return "draft";
   const modal = screen.rows.some((row) => row.text.includes("Esc close") || row.text.includes("F2/Esc close")
     || row.text.includes("Esc:cancel") || /┌─ .* ─/.test(row.text));
-  return modal || !lastTwo.some((row) => row.includes("Ctrl+.:shortcuts")) ? "covered" : "ready";
+  return modal || !lastTwo.some((row) => /Ctrl\+[.x]:shortcuts/u.test(row)) ? "covered" : "ready";
 };
 
 /**
@@ -457,8 +457,9 @@ const kimiInputRow: InputRowRecognizer = (screen, typed) => boxRow(screen, /^\s*
 const geminiInputRow: InputRowRecognizer = (screen, typed) => boxRow(screen, /^\s*> ?/, /^▄+$/, /^▀+$/, typed);
 
 /**
- * Kilo 7.8.27: rows starting with `┃` over a `╹▀…` row, home screen and session alike; the last of them is its
- * agent and model, the ones above it the editor (its command list too, drawn there once `/` is typed).
+ * Kilo 7.8.27 and OpenCode 2.4.3, which Kilo forks: rows starting with `┃` over a `╹▀…` row, home screen and session
+ * alike; the last of them is its agent and model, the ones above it the editor (its command list too, drawn there once
+ * `/` is typed).
  */
 const kiloInputRow: InputRowRecognizer = (screen, typed) => {
   const text = (index: number): string => screen.rows[index]!.text;
@@ -502,10 +503,10 @@ const ompDraftInputRow: InputRowRecognizer = (screen, typed) => {
 
 const DRAFT_RECOGNIZERS: Readonly<Record<string, InputRowRecognizer>> = {
   ...RECOGNIZERS, omp: ompDraftInputRow, muse: museInputRow, qwen: qwenInputRow, cline: clineInputRow, "dsh-tui": dshTuiInputRow,
-  letta: lettaInputRow, maki: makiInputRow, kimi: kimiInputRow, gemini: geminiInputRow, kilo: kiloInputRow,
+  letta: lettaInputRow, maki: makiInputRow, kimi: kimiInputRow, gemini: geminiInputRow, kilo: kiloInputRow, opencode: kiloInputRow,
 };
 
-const REPORTS_TYPED: ReadonlySet<string> = new Set(["codex", "pi", "omo", "gjc", "omp", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo"]);
+const REPORTS_TYPED: ReadonlySet<string> = new Set(["codex", "pi", "omo", "gjc", "omp", "muse", "qwen", "cline", "dsh-tui", "letta", "maki", "kimi", "gemini", "kilo", "opencode"]);
 
 /**
  * The colours an agent draws typed text in where it does not use the terminal's own (as recorded, default
@@ -519,6 +520,7 @@ const TYPED_COLOURS: Readonly<Record<string, readonly string[]>> = {
   maki: ["2;191;189;182"],
   gemini: ["2;255;255;255"],
   kilo: ["2;250;250;249"],
+  opencode: ["2;255;255;255"],
 };
 
 export function readsTypedDraft(agent: string | null | undefined): boolean {

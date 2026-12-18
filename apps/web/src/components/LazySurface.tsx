@@ -1,11 +1,12 @@
-import { Suspense, useCallback, useEffect, useRef, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import { useT } from "../lib/i18n.ts";
 import { clearFilesFolder } from "../lib/paletteFolders.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { RenderBoundary } from "./RenderBoundary.tsx";
 import { UiDialog } from "./ui/Dialog.tsx";
 
-export type LazySurfaceMode = "docked" | "modal" | "page";
+/** `pane`: a tab of a pane's document panel (components/DocPanel.tsx), which fills the tab and is no layer over the app. */
+export type LazySurfaceMode = "docked" | "modal" | "page" | "sheet" | "pane";
 
 /** Escape closes the surface while its chunk loads or after it failed, as the surface itself would once drawn. */
 function useEscapeClose(onClose: (() => void) | undefined): void {
@@ -25,21 +26,16 @@ function useEscapeClose(onClose: (() => void) | undefined): void {
 const NOOP = (): void => {};
 
 /** A modal fallback owns the keyboard as the dialog it stands for will: Tab stays inside until that dialog mounts. */
-function ModalFallback({ onClose, children }: { onClose?: (() => void) | undefined; children: ReactNode }) {
+function ModalFallback({ mode, label, onClose, children }: { mode: "modal" | "sheet"; label: string; onClose?: (() => void) | undefined; children: ReactNode }) {
   const surface = useRef<HTMLDivElement>(null);
-  const setSurface = useCallback((node: HTMLDivElement | null) => {
-    surface.current = node;
-    if (!node || node.contains(document.activeElement)) return;
-    const first = node.querySelector<HTMLElement>("button:not(:disabled)");
-    (first ?? node).focus({ preventScroll: true });
-  }, []);
   return (
     <UiDialog
       open
       onClose={onClose ?? NOOP}
-      manageBack={false}
+      manageBack={mode === "sheet"}
       disablePointerDismissal={!onClose}
-      surfaceRef={setSurface}
+      aria-label={label}
+      surfaceRef={surface}
       initialFocus={() => surface.current?.querySelector<HTMLElement>("button:not(:disabled)") ?? surface.current}
       tabIndex={-1}
     >
@@ -48,49 +44,66 @@ function ModalFallback({ onClose, children }: { onClose?: (() => void) | undefin
   );
 }
 
-function LazyLoadError({ mode, hidden, onClose }: { mode: LazySurfaceMode; hidden?: boolean | undefined; onClose?: (() => void) | undefined }) {
+interface FallbackProps {
+  mode: LazySurfaceMode;
+  label?: string;
+  hidden?: boolean;
+  onClose?: () => void;
+}
+
+function LazyLoadError({ mode, label, hidden, onClose }: FallbackProps) {
   const t = useT();
   // a hidden surface keeps its failure for when it is shown again
-  useEscapeClose(hidden ? undefined : onClose);
+  useEscapeClose(hidden || mode === "pane" ? undefined : onClose);
   if (hidden) return null;
 
+  const message = t("Ovis could not load. Check your connection, then try again.");
   const card = (
-    <div className="error-state" role="alert">
-      <p className="error-message">{t("Ovis could not load. Check your connection, then try again.")}</p>
-      <div className="app-crash-actions">
+    <div className="error-state m-[var(--space-2)] p-[var(--space-3)] border [border-width:var(--hairline)] border-status-blocked rounded-md bg-danger-tint" role="alert">
+      <p className="error-message m-0 mb-[var(--space-3)] text-sm text-danger-text [overflow-wrap:anywhere]">{message}</p>
+      <div className="app-crash-actions flex flex-wrap gap-[var(--space-2)]">
         <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>{t("Reload app")}</button>
         {onClose && <button type="button" className="btn" onClick={onClose}>{t("Close")}</button>}
       </div>
     </div>
   );
 
-  if (mode === "docked") return <aside className="file-panel">{card}</aside>;
-  if (mode === "page") return <main className="file-reader">{card}</main>;
-  return <ModalFallback onClose={onClose}>{card}</ModalFallback>;
+  if (mode === "docked") return <aside className="file-panel relative flex flex-col w-[var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] flex-[0_0_var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] min-w-0 min-h-0 border-l border-border bg-surface-canvas @container/file-panel">{card}</aside>;
+  if (mode === "page") return <main className="file-reader h-full flex flex-col min-w-0">{card}</main>;
+  if (mode === "pane") return <div className="doc-panel-fallback flex-auto min-w-0 min-h-0 overflow-auto">{card}</div>;
+  return <ModalFallback mode={mode} label={label ?? message} onClose={onClose}>{card}</ModalFallback>;
 }
 
-function LazyLoading({ mode, hidden, onClose }: { mode: LazySurfaceMode; hidden?: boolean | undefined; onClose?: (() => void) | undefined }) {
+function LazyLoading({ mode, label, hidden, onClose }: FallbackProps) {
   const t = useT();
   // a dialog asked for and dismissed before its chunk came stays closed: the key is not lost to the wait
-  useEscapeClose(mode === "modal" && !hidden ? onClose : undefined);
+  useEscapeClose((mode === "modal" || mode === "sheet") && !hidden ? onClose : undefined);
   if (hidden) return null;
+  const noteClass = "file-viewer-note mt-[var(--space-3)] mx-0 mb-0 text-text-dim text-sm pointer-coarse:text-dense-row text-center";
   if (mode === "docked") {
     return (
-      <aside className="file-panel" role="status" aria-busy="true">
-        <p className="file-viewer-note">{t("Opening…")}</p>
+      <aside className="file-panel relative flex flex-col w-[var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] flex-[0_0_var(--file-panel-shown-w,min(42vw,var(--dialog-w)))] min-w-0 min-h-0 border-l border-border bg-surface-canvas @container/file-panel" role="status" aria-busy="true">
+        <p className={`${noteClass} px-[var(--space-3)]`}>{t("Opening…")}</p>
       </aside>
     );
   }
   if (mode === "page") {
     return (
-      <main className="file-reader">
-        <p className="file-viewer-note" role="status">{t("Opening…")}</p>
+      <main className="file-reader h-full flex flex-col min-w-0">
+        <p className={noteClass} role="status">{t("Opening…")}</p>
       </main>
     );
   }
+  if (mode === "pane") {
+    return (
+      <div className="doc-panel-fallback flex-auto min-w-0 min-h-0" role="status" aria-busy="true">
+        <p className={`${noteClass} px-[var(--space-3)]`}>{t("Opening…")}</p>
+      </div>
+    );
+  }
   return (
-    <ModalFallback onClose={onClose}>
-      <p className="file-viewer-note" role="status">{t("Opening…")}</p>
+    <ModalFallback mode={mode} label={label ?? t("Opening…")} onClose={onClose}>
+      <p className={noteClass} role="status">{t("Opening…")}</p>
     </ModalFallback>
   );
 }
@@ -100,16 +113,13 @@ function LazyLoading({ mode, hidden, onClose }: { mode: LazySurfaceMode; hidden?
  * download offers Close/Reload without crashing sibling panes, and docked/page surfaces hold
  * accessible loading state and layout geometry while the chunk arrives.
  */
-export function LazySurface({ mode, resetKey = null, hidden = false, onClose, children }: {
-  mode: LazySurfaceMode;
+export function LazySurface({ resetKey = null, children, ...fallback }: FallbackProps & {
   resetKey?: unknown;
-  hidden?: boolean;
-  onClose?: () => void;
   children?: ReactNode;
 }) {
   return (
-    <RenderBoundary resetKey={resetKey} fallback={() => <LazyLoadError mode={mode} hidden={hidden} onClose={onClose} />}>
-      <Suspense fallback={<LazyLoading mode={mode} hidden={hidden} onClose={onClose} />}>
+    <RenderBoundary resetKey={resetKey} fallback={() => <LazyLoadError {...fallback} />}>
+      <Suspense fallback={<LazyLoading {...fallback} />}>
         {children}
       </Suspense>
     </RenderBoundary>

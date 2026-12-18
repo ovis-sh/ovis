@@ -47,8 +47,30 @@ export function agyDatabasePath(path: string): string {
 
 /** `read` on Antigravity's conversation database (sqlite-snapshot.ts), whose every refusal is AgyUnavailable. */
 function readAgyDatabase<T>(dbPath: string, read: (db: Database) => T, cache: SnapshotCache<T> | null, beforeOpen?: () => void, copy?: "always"): T {
-  try { return readSqliteSnapshot(dbPath, read, cache, CATALOG_BYTES, beforeOpen, copy); } catch { throw new AgyUnavailable(); }
+  // While a background command runs, Agy rewrites its step several times a second, and a copy that met a write is
+  // refused. A copy takes far less than the gap between writes, so the next one usually lands in a gap: a copy refused
+  // while the same files were written in place is taken again, a few times (on a file thread, file-tasks.ts, so nothing
+  // waits on it). A refusal of files that did not change (too large, not a database) or were replaced by others
+  // (another inode, one gone or new) stands at once.
+  const stamp = (): { files: string; content: string } => {
+    const stats = [dbPath, `${dbPath}-wal`].map((file) => statSync(file, { throwIfNoEntry: false }));
+    return {
+      files: stats.map((stat) => stat === undefined ? "-" : `${stat.dev}:${stat.ino}`).join("|"),
+      content: stats.map((stat) => stat === undefined ? "-" : `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`).join("|"),
+    };
+  };
+  for (let tries = 1; ; tries++) {
+    let before: { files: string; content: string };
+    try { before = stamp(); } catch { throw new AgyUnavailable(); }
+    try { return readSqliteSnapshot(dbPath, read, cache, CATALOG_BYTES, beforeOpen, copy); }
+    catch {
+      let rewritten = false;
+      try { const after = stamp(); rewritten = after.files === before.files && after.content !== before.content; } catch {}
+      if (!rewritten || tries >= AGY_SNAPSHOT_TRIES) throw new AgyUnavailable();
+    }
+  }
 }
+const AGY_SNAPSHOT_TRIES = 4;
 
 /**
  * A reply stopped by the person (Esc, Ctrl+C or Stop) stays only in the database, with this status and no ledger line
@@ -183,7 +205,38 @@ function stepModel(value: Record<string, unknown>): StepModel | undefined {
 
 const readLedger = promisify(readFd);
 
+/** A ledger that changed while agyScanOnce checked the prefix it had read: the check proves nothing, and is taken again. */
+class LedgerMoved extends Error {}
+const AGY_SCAN_TRIES = 4;
+
+/**
+ * agyScanOnce, taken again when the ledger changed while the prefix it had read was checked: while a turn runs Agy
+ * appends a step several times a second, and the next check usually lands in a gap. Each try reads the file afresh;
+ * one that sees the prefix rewritten starts the index over. Still changing after AGY_SCAN_TRIES: a read pending.
+ */
 async function agyScan(path: string, fd: number): Promise<Index> {
+  for (let tries = 1; ; tries++) {
+    try { return await agyScanOnce(path, fd); }
+    catch (error) {
+      if (!(error instanceof LedgerMoved)) throw error;
+      if (tries >= AGY_SCAN_TRIES) throw new ConversationReadPending();
+    }
+  }
+}
+
+function findStep(steps: readonly Step[], index: number): Step | undefined {
+  let low = 0, high = steps.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const current = steps[mid]!.index;
+    if (current === index) return steps[mid];
+    if (current < index) low = mid + 1;
+    else high = mid - 1;
+  }
+  return undefined;
+}
+
+async function agyScanOnce(path: string, fd: number): Promise<Index> {
   const stat = fstatSync(fd);
   const identity = `${stat.dev}:${stat.ino}`;
   const changed = `${stat.mtimeMs}:${stat.ctimeMs}`;
@@ -201,7 +254,8 @@ async function agyScan(path: string, fd: number): Promise<Index> {
       at += bytesRead;
     }
     const verified = fstatSync(fd);
-    if (verified.size !== stat.size || verified.mtimeMs !== stat.mtimeMs || verified.ctimeMs !== stat.ctimeMs) throw new ConversationReadPending();
+    // any write during the check (an append, or the prefix rewritten, grown or not) leaves its hash unproven
+    if (verified.size !== stat.size || verified.mtimeMs !== stat.mtimeMs || verified.ctimeMs !== stat.ctimeMs) throw new LedgerMoved();
     if (prefix.digest("hex") !== index.prefix.copy().digest("hex")) index = undefined;
   }
   if (!index || index.identity !== identity || stat.size < index.size || (stat.size === index.size && changed !== index.changed)) {
@@ -230,24 +284,33 @@ async function agyScan(path: string, fd: number): Promise<Index> {
       carry = []; carried = 0;
       const value = entry(line);
       const number = value.step_index as number;
-      if (index.steps.length && number <= index.steps.at(-1)!.index) {
-        while (index.steps.length && index.steps.at(-1)!.index >= number) index.steps.pop();
+      const digest = hash(line);
+      const backwards = index.steps.length > 0 && number <= index.steps.at(-1)!.index;
+      // When a scheduled task fires, Agy writes that task's original record again, byte for byte, before the
+      // steps it wakes. A line that repeats a step the ledger still holds changes nothing and replaces nothing.
+      // One that differs, or whose first line a rewind retired, replays the suffix as any backward index does.
+      const held = backwards ? findStep(index.steps, number) : undefined;
+      const repeated = held !== undefined && held.digest === digest && !index.retired.has(held.start);
+      if (!repeated) {
+        if (backwards) {
+          while (index.steps.length && index.steps.at(-1)!.index >= number) index.steps.pop();
+        }
+        // DONE completes an exported step, not the turn. In the native 1.3.3 trace,
+        // a planner response with tools continues work; its tool-free answer ends it.
+        // Reasoning is exported after the planner finishes, so it cannot prove Thinking.
+        // A tool the person denied fails its step with Agy's own words, and Agy 1.5.19 ends the turn there.
+        // A bare `/compact` is answered by its checkpoint alone; with a message, Agy carries on after it.
+        const compact = value.type === "USER_INPUT" && typeof value.content === "string" && agyEnvelope(value.content)?.request.trim() === "/compact" ? true : undefined;
+        const activity = value.status === "ERROR" ? (typeof value.error === "string" && value.error.includes(": user denied permission ") ? "idle" : undefined)
+          : value.status !== "DONE" ? undefined
+          : value.type === "CHECKPOINT" ? (index.steps.at(-1)?.compact ? "idle" : undefined)
+          : value.type === "USER_INPUT" ? "working"
+          : value.type === "PLANNER_RESPONSE"
+            ? (Array.isArray(value.tool_calls) && value.tool_calls.length > 0) || typeof value.content !== "string" || !value.content.trim() ? "working" : "idle"
+            : undefined;
+        index.steps.push({ index: number, start: lineStart, end: lineEnd, type: value.type as string, status: String(value.status ?? ""), digest, activity, model: stepModel(value), compact });
+        if (index.steps.length > MAX_ENTRIES) throw new AgyUnavailable();
       }
-      // DONE completes one exported step, not the turn. In the native 1.3.3 trace,
-      // a planner response with tools continues work; its tool-free answer ends it.
-      // Reasoning is exported after the planner finishes, so it cannot prove Thinking.
-      // A tool the person denied fails its step with Agy's own words, and Agy 1.5.19 ends the turn there.
-      // A bare `/compact` is answered by its checkpoint alone; with a message, Agy carries on after it.
-      const compact = value.type === "USER_INPUT" && typeof value.content === "string" && agyEnvelope(value.content)?.request.trim() === "/compact" ? true : undefined;
-      const activity = value.status === "ERROR" ? (typeof value.error === "string" && value.error.includes(": user denied permission ") ? "idle" : undefined)
-        : value.status !== "DONE" ? undefined
-        : value.type === "CHECKPOINT" ? (index.steps.at(-1)?.compact ? "idle" : undefined)
-        : value.type === "USER_INPUT" ? "working"
-        : value.type === "PLANNER_RESPONSE"
-          ? (Array.isArray(value.tool_calls) && value.tool_calls.length > 0) || typeof value.content !== "string" || !value.content.trim() ? "working" : "idle"
-          : undefined;
-      index.steps.push({ index: number, start: lineStart, end: lineEnd, type: value.type as string, status: String(value.status ?? ""), digest: hash(line), activity, model: stepModel(value), compact });
-      if (index.steps.length > MAX_ENTRIES) throw new AgyUnavailable();
       index.prefix.update(rawLine);
       index.scanned = lineEnd;
       start = newline + 1;

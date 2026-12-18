@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { createServer, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS } from "./index.ts";
 import { herdrRpc } from "./herdr/client.ts";
 import * as herdr from "./herdr/client.ts";
+import { shellRecorder } from "./herdr/pending-input.test-helpers.ts";
 import * as pi from "./agents/pi/pi.ts";
 import { foregroundChoice } from "./agents/claude/claude-selection.ts";
 import * as claudeStore from "./agents/claude/claude-store.ts";
@@ -65,12 +66,70 @@ const chunks = (recorder: Recorder): Chunk[] =>
   readFileSync(recorder.log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Chunk);
 const typed = (recorder: Recorder, from: number) => chunks(recorder).slice(from).map((chunk) => chunk.data).join("");
 
-async function received(recorder: Recorder, from: number, count: number): Promise<Chunk[]> {
-  for (let i = 0; i < 100; i++) {
-    if (typed(recorder, from).split("\r").length > count) return chunks(recorder).slice(from);
-    await Bun.sleep(50);
+/**
+ * `found()`'s first answer other than undefined, read from the recorders' logs every 25 ms for at most `ms`: a count of
+ * reads, as some tests hold Date.now still, and no file watch, which can miss a write that lands right behind another.
+ * A log read mid-line is not an answer yet. Rejects with `missing()`.
+ */
+async function logged<T>(found: () => T | undefined, ms: number, missing: () => string): Promise<T> {
+  const tries = Math.ceil(ms / 25);
+  for (let i = 0; i <= tries; i++) {
+    let value: T | undefined;
+    try { value = found(); } catch { value = undefined; }
+    if (value !== undefined) return value;
+    if (i < tries) await Bun.sleep(25);
   }
-  throw new Error(`no ${count} Enter(s) within 5s: ${JSON.stringify(chunks(recorder).slice(from))}`);
+  let why: string;
+  try { why = missing(); } catch (error) { why = `nothing found within ${ms} ms, and the log did not read: ${String(error)}`; }
+  throw new Error(why);
+}
+
+const received = (recorder: Recorder, from: number, count: number): Promise<Chunk[]> => logged(
+  () => typed(recorder, from).split("\r").length > count ? chunks(recorder).slice(from) : undefined, 5000,
+  () => `no ${count} Enter(s) within 5s: ${JSON.stringify(chunks(recorder).slice(from))}`);
+
+const receivedText = (recorder: Recorder, from: number, expected: string): Promise<true> => logged(
+  () => typed(recorder, from).includes(expected) || undefined, 5000,
+  () => `no ${JSON.stringify(expected)} within 5s: ${JSON.stringify(chunks(recorder).slice(from))}`);
+
+/** The shared server's wait between a paste and its own Enter (ServerOptions.submitWait): the real one unless held. */
+let submitWait = (ms: number): Promise<void> => Bun.sleep(ms);
+
+/**
+ * Holds the shared server's next wait between a paste and its own Enter (ServerOptions.submitWait, core/composer.ts) until
+ * `release()`. A recorder stamps a chunk when it reads it, and the pty can hand it a paste late, bunched up against the
+ * Enter (61 ms apart on CI), so the gap it sees proves nothing; held here, the paste must be in and the Enter not.
+ * `waiting` gives the wait's length, and rejects when the server never waits.
+ */
+function holdSubmitDelay() {
+  const plain = submitWait;
+  const waiting = Promise.withResolvers<number>(), released = Promise.withResolvers<void>();
+  const timer = setTimeout(() => waiting.reject(new Error("the server did not wait between the paste and its Enter within 10s")), 10_000);
+  submitWait = (ms) => {
+    submitWait = plain;
+    clearTimeout(timer);
+    waiting.resolve(ms);
+    return released.promise;
+  };
+  return {
+    waiting: waiting.promise,
+    release: () => released.resolve(),
+    restore: () => { clearTimeout(timer); released.resolve(); submitWait = plain; },
+  };
+}
+
+/**
+ * Nothing reached the pane since `from`, then or later. For three Enter gaps after the refusal answered, nothing may
+ * arrive (a late retry, paste or Enter would land in them). Then a marker written into the pane straight through herdr
+ * lands behind anything the server had written, as one pane's writes keep their order: the pane holds the marker alone.
+ */
+async function typedNothing(recorder: Recorder, from: number): Promise<void> {
+  const late = await logged(() => typed(recorder, from) || undefined, SUBMIT_DELAY_MS * 3, () => "").catch(() => "");
+  expect(late).toBe("");
+  const marker = `nothing-before-${crypto.randomUUID()}`;
+  await herdrRpc("pane.send_text", { pane_id: recorder.pane, text: marker });
+  await receivedText(recorder, from, marker);
+  expect(typed(recorder, from)).toBe(marker);
 }
 
 async function recorder(label: string, program: string, screen = "", env = ""): Promise<Recorder> {
@@ -80,9 +139,8 @@ async function recorder(label: string, program: string, screen = "", env = ""): 
   workspaces.push(created.workspace.workspace_id);
   const log = join(root, `${label}.jsonl`);
   const shown = screen ? ` '${screen.replace(/\n/g, "\r\n")}'` : "";
-  await herdrRpc("pane.send_text", { pane_id: created.root_pane.pane_id, text: `${env ? `${env} ` : ""}exec '${program}' '${join(root, "record.js")}' '${log}'${shown}\n` });
-  for (let i = 0; i < 200 && !existsSync(log); i++) await Bun.sleep(50);
-  expect(existsSync(log)).toBe(true);
+  await herdrRpc("pane.send_text", { pane_id: created.root_pane.pane_id, text: `${env ? `${env} ` : ""}exec '${program}' '${join(root, "record.cjs")}' '${log}'${shown}\n` });
+  await logged(() => existsSync(log) || undefined, 10_000, () => `${label}'s recorder did not start within 10s`);
   return { pane: created.root_pane.pane_id, log };
 }
 
@@ -130,6 +188,12 @@ class Socket {
   close(): void {
     this.ws.close();
   }
+  /** closes, and resolves once the server has answered the close */
+  closed(): Promise<void> {
+    const done = new Promise<void>((resolve) => this.ws.addEventListener("close", () => resolve(), { once: true }));
+    this.ws.close();
+    return done;
+  }
 }
 
 const guarded = <T extends string | string[]>(pane: string, payload: T) =>
@@ -174,9 +238,12 @@ async function attached(socket: Socket, pane: string): Promise<number> {
 }
 const collapsedCodexScreen = "\n• Queued follow-up inputs\n  ? 1 question\n    alt+↑ to answer\n› Ask Codex to do anything\n";
 
+const processInfo = herdr.paneProcessInfo;
+const foreground = spyOn(herdr, "paneProcessInfo").mockImplementation(async (...args) => shellRecorder(await processInfo(...args), root));
+
 beforeAll(async () => {
-  server = createServer({ port: 0, stateDir: join(root, "push") });
-  writeFileSync(join(root, "record.js"), RECORDER);
+  server = createServer({ port: 0, stateDir: join(root, "push"), submitWait: (ms) => submitWait(ms) });
+  writeFileSync(join(root, "record.cjs"), RECORDER);
   // herdr's agent.prompt checks that the pane's foreground process is the agent
   copyFileSync(process.execPath, join(root, "claude"));
   chmodSync(join(root, "claude"), 0o755);
@@ -186,7 +253,9 @@ beforeAll(async () => {
   chmodSync(join(root, "hermes"), 0o755);
   copyFileSync(process.execPath, join(root, "omp"));
   chmodSync(join(root, "omp"), 0o755);
-  shell = await recorder("shell", process.execPath);
+  copyFileSync(process.execPath, join(root, "bash"));
+  chmodSync(join(root, "bash"), 0o755);
+  shell = await recorder("shell", join(root, "bash"));
   const store = `CLAUDE_CONFIG_DIR='${root}'`;
   agent = await recorder("agent", join(root, "claude"), "", store);
   resumeClaude = await sessionRecord(agent.pane);
@@ -211,6 +280,7 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => {
+  foreground.mockRestore();
   server?.stop();
   try { await closeTestWorkspaces(workspaces); }
   finally {
@@ -484,18 +554,22 @@ describe("WebSocket submit", () => {
     }
   });
 
-  it("types the payload into a pane without an agent, then its own Enter SUBMIT_DELAY_MS later, and says so", async () => {
+  it("types the payload into a pane without an agent, then its own Enter after SUBMIT_DELAY_MS, and says so", async () => {
     const socket = await Socket.connect();
+    const delay = holdSubmitDelay();
     try {
       const from = chunks(shell).length;
       socket.send({ type: "submit", id: 1, pane_id: shell.pane, text: "hello", payload: paste("hello") });
+      expect(await delay.waiting).toBe(SUBMIT_DELAY_MS);
+      await receivedText(shell, from, paste("hello"));
+      expect(typed(shell, from)).toBe(paste("hello"));
+      delay.release();
       expect(await socket.result(1)).toMatchObject({ ok: true, pane_id: shell.pane });
       const read = await received(shell, from, 1);
-      const enter = read.findIndex((chunk) => chunk.data.includes("\r"));
-      expect(read.slice(0, enter).map((chunk) => chunk.data).join("")).toBe(paste("hello"));
-      expect(read[enter]!.data).toBe("\r");
-      expect(read[enter]!.at - read[enter - 1]!.at).toBeGreaterThanOrEqual(SUBMIT_DELAY_MS - 20);
+      expect(read.map((chunk) => chunk.data).join("")).toBe(`${paste("hello")}\r`);
+      expect(read.at(-1)!.data).toBe("\r");
     } finally {
+      delay.restore();
       socket.close();
     }
   }, 30_000);
@@ -516,16 +590,20 @@ describe("WebSocket submit", () => {
 
   it("hands Claude the message with the guarded paste and Enter apart", async () => {
     const socket = await Socket.connect();
+    const delay = holdSubmitDelay();
     try {
       const from = chunks(agent).length;
       socket.send({ type: "submit", id: 2, pane_id: agent.pane, text: "line one\nline two", payload: paste("line one\rline two") });
+      expect(await delay.waiting).toBe(SUBMIT_DELAY_MS);
+      await receivedText(agent, from, paste("line one\nline two"));
+      expect(typed(agent, from)).toBe(paste("line one\nline two"));
+      delay.release();
       expect(await socket.result(2)).toMatchObject({ ok: true });
       const read = await received(agent, from, 1);
-      const enter = read.findIndex((chunk) => chunk.data.includes("\r"));
-      expect(read.slice(0, enter).map((chunk) => chunk.data).join("")).toBe(paste("line one\nline two"));
-      expect(read[enter]!.data).toBe("\r");
-      expect(read[enter]!.at - read[enter - 1]!.at).toBeGreaterThanOrEqual(SUBMIT_DELAY_MS);
+      expect(read.map((chunk) => chunk.data).join("")).toBe(`${paste("line one\nline two")}\r`);
+      expect(read.at(-1)!.data).toBe("\r");
     } finally {
+      delay.restore();
       socket.close();
     }
   }, 30_000);
@@ -901,7 +979,8 @@ describe("WebSocket submit", () => {
     const socket = await Socket.connect();
     let shown = claudeInputScreen("! ls");
     const screen = mockClaudeInput(agent.pane, () => shown);
-    const text = spyOn(herdr, "paneSendText").mockResolvedValue(undefined);
+    // The terminal echoes an accepted paste before the Enter check.
+    const text = spyOn(herdr, "paneSendText").mockImplementation(async () => { shown = claudeInputScreen("! rm -rf buildchat"); });
     try {
       socket.send({ type: "submit", id: 102, pane_id: agent.pane, text: "chat", payload: "chat" });
       expect(await socket.result(102)).toMatchObject({ ok: false, code: "input_draft", box: "! ls" });
@@ -969,15 +1048,25 @@ describe("WebSocket submit", () => {
     }
   }, 30_000);
 
-  it("offers send anyway over typed words that only look like the start of a placeholder", async () => {
+  it.each([false, true])("offers send anyway over typed words that only look like the start of a placeholder (replaced: %p)", async replaced => {
     const socket = await Socket.connect();
-    const screen = mockClaudeInput(agent.pane, claudeInputScreen("! echo [Image #1"));
-    const text = spyOn(herdr, "paneSendText").mockResolvedValue(undefined);
+    let shown = claudeInputScreen("! echo [Image #1 ");
+    const screen = mockClaudeInput(agent.pane, () => shown);
+    // After approval only the original box plus this delivery's paste may be submitted.
+    const original = herdr.paneSendText;
+    const from = chunks(agent).length;
+    const text = spyOn(herdr, "paneSendText").mockImplementation(async (...args) => {
+      await original(...args);
+      shown = claudeInputScreen(replaced ? "! something else" : "! echo [Image #1 chat");
+    });
     try {
       socket.send({ type: "submit", id: 130, pane_id: agent.pane, text: "chat", payload: "chat" });
-      expect(await socket.result(130)).toMatchObject({ ok: false, code: "input_draft", box: "! echo [Image #1" });
+      expect(await socket.result(130)).toMatchObject({ ok: false, code: "input_draft", box: "! echo [Image #1 " });
       socket.send({ type: "submit", id: 131, pane_id: agent.pane, text: "chat", payload: "chat", send_anyway: true });
-      expect(await socket.result(131)).toMatchObject({ ok: true });
+      expect(await socket.result(131)).toMatchObject(replaced ? { ok: false, code: "submit_partial" } : { ok: true });
+      if (replaced) await receivedText(agent, from, paste("chat"));
+      else await received(agent, from, 1);
+      expect(typed(agent, from)).toBe(paste("chat") + (replaced ? "" : "\r"));
       expect(text).toHaveBeenCalledTimes(1);
     } finally {
       text.mockRestore();
@@ -1655,8 +1744,7 @@ describe("WebSocket submit", () => {
       const from = chunks(agent).length;
       socket.send({ type: "submit", id: 3, pane_id: agent.pane, text: "yes", payload: "yes" });
       expect(await socket.result(3)).toMatchObject({ ok: false, code: "agent_blocked" });
-      await Bun.sleep(SUBMIT_DELAY_MS * 3);
-      expect(chunks(agent).slice(from)).toEqual([]);
+      await typedNothing(agent, from);
     } finally {
       await herdrRpc("pane.report_agent", { pane_id: agent.pane, source: "manual", agent: "claude", state: "idle" });
       socket.close();
@@ -1666,17 +1754,19 @@ describe("WebSocket submit", () => {
   it("types the terminal's input line into a waiting agent like the keyboard, then its Enter", async () => {
     const socket = await Socket.connect();
     await herdrRpc("pane.report_agent", { pane_id: agent.pane, source: "manual", agent: "claude", state: "blocked" });
+    const delay = holdSubmitDelay();
     try {
       const from = chunks(agent).length;
       socket.send({ type: "submit", id: 12, pane_id: agent.pane, text: "2", payload: "2", typed: true });
+      expect(await delay.waiting).toBe(SUBMIT_DELAY_MS);
+      await receivedText(agent, from, "2");
+      expect(typed(agent, from)).toBe("2");
+      delay.release();
       expect(await socket.result(12)).toMatchObject({ ok: true });
-      const read = await received(agent, from, 1);
+      await received(agent, from, 1);
       expect(typed(agent, from)).toBe("2\r");
-      const enter = read.findIndex((chunk) => chunk.data.includes("\r"));
-      // the pane's recorder stamps each read when it gets it: a text read that comes a moment late
-      // shortens the gap it sees (119 on CI), so this takes the tolerance the shell case has
-      if (enter > 0) expect(read[enter]!.at - read[enter - 1]!.at).toBeGreaterThanOrEqual(SUBMIT_DELAY_MS - 20);
     } finally {
+      delay.restore();
       await herdrRpc("pane.report_agent", { pane_id: agent.pane, source: "manual", agent: "claude", state: "idle" });
       socket.close();
     }
@@ -1730,8 +1820,7 @@ describe("WebSocket submit", () => {
         const from = chunks(recorder).length;
         socket.send({ type: "submit", id, pane_id: recorder.pane, text: "y", payload: "y" });
         expect(await socket.result(id)).toMatchObject({ ok: false, code: "agent_blocked" });
-        await Bun.sleep(SUBMIT_DELAY_MS * 3);
-        expect(chunks(recorder).slice(from)).toEqual([]);
+        await typedNothing(recorder, from);
       }
     } finally {
       socket.close();
@@ -1897,12 +1986,20 @@ describe("WebSocket submit", () => {
 
   it("still sends the Enter after the sender is gone", async () => {
     const socket = await Socket.connect();
-    const from = chunks(shell).length;
-    socket.send({ type: "submit", id: 6, pane_id: shell.pane, text: "gone", payload: "gone" });
-    await Bun.sleep(20);
-    socket.close();
-    await received(shell, from, 1);
-    expect(typed(shell, from)).toBe("gone\r");
+    const delay = holdSubmitDelay();
+    try {
+      const from = chunks(shell).length;
+      socket.send({ type: "submit", id: 6, pane_id: shell.pane, text: "gone", payload: "gone" });
+      // the sender leaves between the paste and its Enter
+      expect(await delay.waiting).toBe(SUBMIT_DELAY_MS);
+      await socket.closed();
+      delay.release();
+      await received(shell, from, 1);
+      expect(typed(shell, from)).toBe("gone\r");
+    } finally {
+      delay.restore();
+      socket.close();
+    }
   }, 30_000);
 
   it("sends nothing typed or keyed by a connection that closed while it waited behind a message", async () => {
@@ -1936,8 +2033,7 @@ describe("WebSocket submit", () => {
       await socket.waitFor((message) => message.type === "role-ack");
       socket.send({ type: "submit", id: 7, pane_id: shell.pane, text: "nope", payload: "nope" });
       expect(await socket.result(7)).toMatchObject({ ok: false, code: "read_only" });
-      await Bun.sleep(SUBMIT_DELAY_MS * 3);
-      expect(chunks(shell).slice(from)).toEqual([]);
+      await typedNothing(shell, from);
     } finally {
       socket.close();
     }

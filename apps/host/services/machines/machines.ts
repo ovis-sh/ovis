@@ -34,7 +34,7 @@ import { MachineActionRequired, setupStepWords } from "./machine-setup.ts";
 import { type PrepareManager, prepareRun } from "./prepare-run.ts";
 import { type OwnUpdateManager, ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
 import { MachineSetups, type SetupOptions, type SetupPorts } from "./machines-setup.ts";
-import { openWebForward } from "./port-forward.ts";
+import { closeWebForward, openWebForward, type ForwardHolder } from "./port-forward.ts";
 import { leftoverStopCommand, reachBridge } from "./bridge-proof.ts";
 import { BridgePins } from "./bridge-pins.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
@@ -63,6 +63,7 @@ export class MachineManager {
   private readonly bridgeWork = new Map<string, Promise<void>>();
   private localBusy = false;
   private localRefreshQueued = false;
+  private localRefreshedAt?: number;
   private localRevision = 0;
   private localTimeouts = 0;
   private heardAgents = new AgentNews();
@@ -230,7 +231,11 @@ export class MachineManager {
     }
     void warmSshAddresses([...this.machines.values()].flatMap((runtime) => runtime.machine.kind === "ssh" && runtime.machine.target ? [runtime.machine.target] : []));
     void this.refreshLocal();
-    this.localTimer = setInterval(() => void this.refreshLocal(), 5000);
+    this.localTimer = setInterval(() => {
+      if (this.localBusy) return;
+      if (this.localRefreshedAt !== undefined && this.now() - this.localRefreshedAt < 2_500) return;
+      void this.refreshLocal();
+    }, 5000);
     this.localTimer.unref();
   }
   watchHerdrProfiles(read: () => Promise<HerdrMachineProfile[]>, intervalMs = 5000): void {
@@ -454,7 +459,9 @@ export class MachineManager {
       const { changed_at: _theirs, ...message } = event.message;
       if (changedAt !== undefined || _theirs !== undefined) event = { ...event, message: changedAt === undefined ? message : { ...message, changed_at: changedAt } };
     }
-    for (const listener of this.listeners.keys()) listener(event ?? { type: "machines", machines: this.list() });
+    if (this.listeners.size === 0) return;
+    const payload = event ?? { type: "machines", machines: this.list() };
+    for (const listener of this.listeners.keys()) listener(payload);
   }
   localMessage(message: ServerMessage): void {
     if (message.type === "pane-status" && this.localFinishes.stale(message.finish_epoch)) return;
@@ -510,6 +517,7 @@ export class MachineManager {
             this.localFinishes.settle(snapshot);
           }
           this.local.state = "connected"; this.local.error = null;
+          this.localRefreshedAt = this.now();
           this.heardAgents.keepOnly(snapshot.panes);
         } catch (e) {
           if (this.stopped) break;
@@ -690,8 +698,12 @@ export class MachineManager {
   private tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> { return reachBridge(ssh, descriptor, this.sshRuntimes.get(ssh), this.pins, () => { this.persist(); this.emit(); }); }
   fallbackPcs(): string[] { return [...this.machines.values()].flatMap(({ machine }) => machine.bridge_fallback ? [machine.id] : []); } // PCs reached without the channel, until remote-v61
   /** A browser's local TCP forward is separate from the bridge and belongs to this SSH connection (port-forward.ts). */
-  forwardWebPort(id: string, remotePort: number, bind: string, ovisPort: number, signal: AbortSignal): Promise<number> {
-    return openWebForward(this.machines.get(id), id, remotePort, bind, ovisPort, signal);
+  forwardWebPort(id: string, remotePort: number, bind: string, ovisPort: number, signal: AbortSignal, holder?: ForwardHolder): Promise<number> {
+    return openWebForward(this.machines.get(id), id, remotePort, bind, ovisPort, signal, holder);
+  }
+  /** Ends a browser panel's forward once nothing shows its port; false where there is none to end (port-forward.ts closeWebForward). */
+  releaseWebPort(id: string, remotePort: number, bind: string): Promise<boolean> {
+    return closeWebForward(this.machines.get(id), remotePort, bind);
   }
   private pause(signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {

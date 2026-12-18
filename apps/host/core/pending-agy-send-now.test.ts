@@ -87,6 +87,16 @@ function pane() {
   return { delivery, page, typed, now, on, settled, event, queue, rows, results, sendNow, queuesOnEnter, afterEnter, selection };
 }
 
+it.each(["", "\nGemini 4 Neon (High) · Auto · ctx 26% · 5h 4%"])("hands a follow-up to Agy's queue with one Enter (custom status %p)", async extra => {
+  const d = pane();
+  d.now.screen = agyScreen([]).replace("Press up to edit queued messages", "esc to cancel     Gemini 4 Neon · high").trimEnd() + extra;
+  d.queuesOnEnter("X");
+  await d.delivery.pendingFrames.submit(d.page as never, { type: "submit", id: 1, pane_id: "p", text: "X", payload: "X",
+    delivery: "queue", queue_agent: "agy", agent_only: true });
+  expect(d.typed).toEqual(["paste:X", "Enter"]);
+  expect(d.rows()).toEqual([]);
+});
+
 describe("Send now on a working agy (#4325)", () => {
   it.each([false, true])("confirms native explicit input accepted on Enter while background work keeps agy working (#6516, stale queued row: %s)", async (staleRow) => {
     const root = mkdtempSync(join(tmpdir(), "agy-send-now-"));
@@ -442,7 +452,42 @@ describe("Send now on a working agy (#4325)", () => {
     expect(d.results.at(-1)).toEqual({ ok: false, code: "submit_changed" });
   });
 
-  it("presses nothing on an agy at rest after the Enter (herdr-core reads its plan review as done)", async () => {
+  it.each(["partial", "unchanged", "accepted"])("requires a receipt if Agy goes idle during capture before Enter (%s)", async (mode) => {
+    const root = mkdtempSync(join(tmpdir(), "agy-idle-capture-"));
+    const path = join(root, "transcript_full.jsonl");
+    try {
+      writeFileSync(path, mode === "partial" ? "{" : "");
+      const d = pane();
+      d.event("working");
+      await d.queue("X");
+      spyOn(agyStore, "resolveAgyStore").mockImplementation(async () => {
+        d.now.status = "idle";
+        return { root, session: "session", path, pid: 41001, started: "1000" };
+      });
+      d.on.keys = (keys) => {
+        if (mode === "accepted" && keys.includes("Enter")) {
+          appendFileSync(path, JSON.stringify({ step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: "X" }) + "\n");
+        }
+      };
+      await d.sendNow("X");
+      expect(d.typed).toEqual(["paste:X", "Enter"]);
+      expect(d.results.at(-1)).toEqual(mode === "accepted" ? { ok: true } : { ok: false, code: "submit_changed" });
+      expect(d.rows()).toEqual(mode === "accepted" ? [] : ["X uncertain"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("sends normally when Agy is already idle before receipt tracking starts", async () => {
+    const d = pane();
+    d.event("working");
+    await d.queue("X");
+    d.now.status = "idle";
+    await d.sendNow("X");
+    expect(d.typed).toEqual(["paste:X", "Enter"]);
+    expect(d.results.at(-1)).toEqual({ ok: true });
+    expect(d.rows()).toEqual([]);
+  });
+
+  it("keeps Send now unconfirmed when Agy goes to done without a receipt", async () => {
     const d = pane();
     d.event("working");
     await d.queue("X");
@@ -450,8 +495,11 @@ describe("Send now on a working agy (#4325)", () => {
     await d.sendNow("X");
     await d.settled();
     expect(d.typed).toEqual(["paste:X", "Enter"]);
-    expect(d.results.at(-1)).toEqual({ ok: true });
-    expect(d.rows()).toEqual([]);
+    expect(d.results.at(-1)).toEqual({ ok: false, code: "submit_changed" });
+    expect(d.rows()).toEqual(["X uncertain"]);
+    d.now.status = "idle"; d.event("idle");
+    await d.settled();
+    expect(d.typed).toEqual(["paste:X", "Enter"]);
   });
 
   it("presses nothing while a draft sits in agy's input box, which alt+m would send at once too", async () => {

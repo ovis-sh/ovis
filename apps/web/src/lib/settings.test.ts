@@ -23,6 +23,7 @@ import { sanitizeSettings as oldSanitizeSettings, saveSettings as oldSaveSetting
 import { themeFor } from "./themeFor.ts";
 import { RENDERER_KEY } from "./ghostty/rendererPick.ts";
 import { readStoredAppearance, storedAppearance } from "./themeBoot.ts";
+import { tabPinKey } from "./tabPins.ts";
 
 describe("saved theme migration", () => {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -173,9 +174,40 @@ describe("saved theme migration", () => {
     expect(loadSettings().keyBarItems).toEqual(KEY_BAR_LEAN_ITEMS);
   });
 
+  const previousLean: KeyBarItem[] = [
+    { type: "modifier", modifier: "ctrl" }, { type: "key", key: "Escape" }, { type: "key", key: "Tab" },
+    { type: "panel", panel: "arrows" }, { type: "panel", panel: "replies" }, { type: "panel", panel: "history" },
+    { type: "control", control: "paste" }, { type: "control", control: "attach" }, { type: "control", control: "send" },
+  ];
+
+  it("puts Input line on a previously saved Lean bar, leaving a custom bar set aside", () => {
+    const custom: KeyBarItem[] = [{ type: "key", key: "F5" }];
+    records.set(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: previousLean, custom, history: true, controls: true, send: true }));
+    const loaded = loadSettings();
+    expect(loaded.keyBarItems).toContainEqual({ type: "control", control: "direct" });
+    expect(loaded.keyBarItems).toEqual(KEY_BAR_LEAN_ITEMS);
+    expect(loaded.keyBarCustomItems).toEqual(custom);
+  });
+
+  it("keeps a custom layout and an explicit removal of Input line, including after an older tab saves", () => {
+    const extra: KeyBarItem[] = [{ type: "key", key: "F5" }, ...previousLean];
+    const named = previousLean.map((item) => item.type === "key" && item.key === "Tab" ? { ...item, label: "Complete" } : item);
+    for (const items of [extra, named]) {
+      records.set(KEY_BAR_STORAGE_KEY, JSON.stringify({ items, custom: null, history: true, controls: true, send: true }));
+      expect(loadSettings().keyBarItems).toEqual(items);
+    }
+    const removed = KEY_BAR_LEAN_ITEMS.filter((item) => !(item.type === "control" && item.control === "direct"));
+    saveSettings(sanitizeSettings({ keyBarItems: removed }));
+    expect(loadSettings().keyBarItems).toEqual(removed);
+    saveSettings(sanitizeSettings({ keyBarItems: previousLean }));
+    expect(loadSettings().keyBarItems).toEqual(previousLean);
+    records.set(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: previousLean, custom: null, history: true, controls: true, send: true }));
+    expect(loadSettings().keyBarItems).toEqual(previousLean);
+  });
+
   it("keeps Basic, Lean and a custom bar stored before the Input line switch, Paste and Attach files were keys showing all three where they were", () => {
-    for (const layout of [KEY_BAR_FULL_ITEMS, KEY_BAR_LEAN_ITEMS]) {
-      records.set("ovis:key-bar", JSON.stringify({ items: withoutControls(layout), custom: null, history: true }));
+    for (const [old, layout] of [[KEY_BAR_FULL_ITEMS, KEY_BAR_FULL_ITEMS], [previousLean, KEY_BAR_LEAN_ITEMS]] as const) {
+      records.set("ovis:key-bar", JSON.stringify({ items: withoutControls(old), custom: null, history: true }));
       expect(loadSettings().keyBarItems).toEqual(layout);
     }
     const custom: KeyBarItem[] = [{ type: "key", key: "F5" }, { type: "panel", panel: "replies" }];
@@ -191,6 +223,17 @@ describe("saved theme migration", () => {
     // that build draws the three itself, and writes the record without them or the mark this build adds
     records.set("ovis:key-bar", JSON.stringify({ items: withoutControls(moved), custom: null, history: true }));
     expect(loadSettings().keyBarItems).toEqual([...CONTROLS, ...withoutControls(moved)]);
+  });
+
+  it("adds Send to fixed layouts stored before Send existed, and keeps a bar saved without Send even after an older tab rewrites ovis:key-bar", () => {
+    const leanWithoutSend = previousLean.slice(0, -1);
+    records.set("ovis:key-bar", JSON.stringify({ items: leanWithoutSend, custom: null, history: true, controls: true }));
+    expect(loadSettings().keyBarItems).toEqual(KEY_BAR_LEAN_ITEMS);
+    saveSettings(sanitizeSettings({ ...loadSettings(), keyBarItems: leanWithoutSend }));
+    expect(loadSettings().keyBarItems).toEqual(leanWithoutSend);
+    // an older tab rewrites ovis:key-bar without the send marker: the separate key preserves the removal
+    records.set("ovis:key-bar", JSON.stringify({ items: leanWithoutSend, custom: null, history: true, controls: true }));
+    expect(loadSettings().keyBarItems).toEqual(leanWithoutSend);
   });
 
   it("gives a fixed layout stored before the History key that key once, and keeps a bar saved without it", () => {
@@ -305,6 +348,19 @@ describe("saved theme migration", () => {
     expect(loadSettings().phoneTabs).toBe("row");
     records.set("ovis:phone-tabs", "not json");
     expect(loadSettings().phoneTabs).toBe("row");
+  });
+
+  it("keeps the pinned tabs in a key of their own, out of an old tab's whole-record save", () => {
+    const key = tabPinKey("local", { tab_id: "w1:t1", terminal_id: "term-1" });
+    expect(loadSettings().pinnedTabs).toEqual([]);
+    saveSettings(sanitizeSettings({ pinnedTabs: [key] }));
+    expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("pinnedTabs");
+    expect(records.get("ovis:pinned-tabs")).toBe(JSON.stringify([key]));
+    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect(loadSettings().pinnedTabs).toEqual([key]);
+    expect(loadSettings().terminalFontSize).toBe(18);
+    records.set("ovis:pinned-tabs", "not json");
+    expect(loadSettings().pinnedTabs).toEqual([]);
   });
 
   it("keeps Chat Markdown style in its own key, out of an old tab's whole-record save", () => {
@@ -1482,6 +1538,11 @@ describe("quick replies row", () => {
     expect(DEFAULT_SETTINGS.usageGlance).toBe("session");
     expect(sanitizeSettings({ usageGlance: "week" }).usageGlance).toBe("week");
     expect(sanitizeSettings({ usageGlance: "nearest" }).usageGlance).toBe("session");
+    expect(DEFAULT_SETTINGS.usageSort).toBe("manual");
+    expect(sanitizeSettings({ usageSort: "remaining" }).usageSort).toBe("remaining");
+    expect(sanitizeSettings({ usageSort: "used" }).usageSort).toBe("used");
+    expect(sanitizeSettings({ usageSort: "alphabetical" }).usageSort).toBe("manual");
+    expect(SETTING_SCOPE.usageSort).toBe("shared");
     expect(sanitizeSettings({ usageOrder: ["codex:a", 3, "codex:a", "", "claude:b"] }).usageOrder).toEqual(["codex:a", "claude:b"]);
     expect(sanitizeSettings({ usageHidden: Array.from({ length: 100 }, (_, index) => `k${index}`) }).usageHidden).toHaveLength(64);
     expect(sanitizeSettings({ usageHidden: "codex:a" }).usageHidden).toEqual([]);
@@ -1839,6 +1900,15 @@ describe("shared settings", () => {
     expect(SETTING_SCOPE.lockedAgents).toBe("shared");
     expect(sanitizeSettings({ lockedAgents: ["local:p1", 3, "", "local:p1", "pc:w1:p2"] }).lockedAgents).toEqual(["local:p1", "pc:w1:p2"]);
     expect(sanitizeSettings({ lockedAgents: "local:p1" }).lockedAgents).toEqual([]);
+  });
+
+  it("pins no tab until one is pinned, shares the pins with every browser, and keeps only well-formed keys", () => {
+    const key = tabPinKey("local", { tab_id: "w1:t1", terminal_id: "term-1" });
+    expect(DEFAULT_SETTINGS.pinnedTabs).toEqual([]);
+    expect(SETTING_SCOPE.pinnedTabs).toBe("shared");
+    expect(sanitizeSettings({ pinnedTabs: [key, 3, "", key, "local:p1"] }).pinnedTabs).toEqual([key]);
+    expect(sanitizeSettings({ pinnedTabs: key }).pinnedTabs).toEqual([]);
+    expect("pinnedTabs" in telemetrySettingsSnapshot({ ...DEFAULT_SETTINGS, pinnedTabs: [key] })).toBe(false);
   });
 
   it("draws no named agent group until one is turned on, shared by every browser (#2431)", () => {

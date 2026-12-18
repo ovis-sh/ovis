@@ -9,6 +9,7 @@ import * as usageModule from "../lib/usage.ts";
 import * as voiceModule from "./VoiceInput.tsx";
 import * as facesModule from "../lib/fontFaces.ts";
 import { composerDrafts } from "../lib/composerDraft.ts";
+import { replyComments, replyCommentsKey } from "../lib/replyComments.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
 import type { SlashCommand } from "../../../../packages/protocol/protocol.ts";
 
@@ -179,6 +180,92 @@ it("offers Send anyway for a box it could not tell empty", async () => {
   expect(sent[1]).toEqual(["hello", undefined, true]);
 });
 
+it("offers Send it and Take it back for a message pasted with its Enter withheld, keeping it here until it goes", async () => {
+  const sent: unknown[][] = [];
+  const withheld = { note: "Not sent yet: Enter was held back.", withheld: "hello" };
+  const changed = { note: "Nothing was pressed: the box changed.", withheld: "hello" };
+  const answers: unknown[] = [withheld, changed, true, true];
+  await page.render(<Composer {...props({ onSend: (...args) => { sent.push(args); return answers[sent.length - 1] as boolean; } })} />);
+  await page.type(box(), "hello");
+  await key("Enter");
+  expect(page.one(".composer-note-text").textContent).toBe(withheld.note);
+  expect(texts(".composer-note-action")).toEqual(["Send it", "Take it back"]);
+  expect(box().value).toBe("hello");
+  await click(all(".composer-note-action")[0]!);
+  expect(sent[1]).toEqual(["hello", undefined, false, false, false, false, "send"]);
+  expect(page.one(".composer-note-text").textContent).toBe(changed.note);
+  expect(box().value).toBe("hello");
+  await click(all(".composer-note-action")[1]!);
+  expect(sent[2]).toEqual(["hello", undefined, false, false, false, false, "take_back"]);
+  expect(all(".composer-note")).toHaveLength(0);
+  expect(box().value).toBe("hello");
+  await key("Enter");
+  expect(sent[3]).toEqual(["hello", undefined, false]);
+  expect(box().value).toBe("");
+});
+
+it("sends a withheld message with Send it and empties the box, and acts on the message pasted, never on an edit or a command here", async () => {
+  const sent: unknown[][] = [];
+  const withheld = (text: string) => ({ note: "Not sent yet: Enter was held back.", withheld: text });
+  await page.render(<Composer {...props({ onSend: (...args) => { sent.push(args); return args.length < 7 ? withheld(args[0] as string) : true; } })} />);
+  await page.type(box(), "hello");
+  await key("Enter");
+  await click(all(".composer-note-action")[0]!);
+  expect(sent[1]).toEqual(["hello", undefined, false, false, false, false, "send"]);
+  expect(box().value).toBe("");
+  expect(all(".composer-note")).toHaveLength(0);
+  await page.type(box(), "hi");
+  await key("Enter");
+  await page.type(box(), "/btw new question");
+  await click(all(".composer-note-action")[0]!);
+  expect(sent[3]).toEqual(["hi", undefined, false, false, false, false, "send"]);
+  expect(box().value).toBe("/btw new question");
+  composerDrafts.set(draftKey, "", "replace");
+});
+
+it("leaves a withheld message with comments in the composer for the user to check in Terminal", async () => {
+  const comments = replyCommentsKey(pane);
+  const sent: string[] = [];
+  await page.render(<Composer {...props({ onSend: text => { sent.push(text); return { note: "Withheld", withheld: text }; } })} />);
+  await act(async () => { replyComments.add(comments, "quote", "my comment"); });
+  await click(page.one(".composer-send"));
+  expect(sent).toEqual(["> quote\nmy comment"]);
+  expect(page.one(".composer-note-text").textContent).toContain("Check the terminal");
+  expect(texts(".composer-note-action")).toEqual([]);
+  expect(replyComments.read(comments)).toHaveLength(1);
+  expect(box().value).toBe("");
+});
+
+it("sending a withheld quick reply leaves a matching draft alone", async () => {
+  settings = { ...settings, showQuickReplies: true, quickReplies: ["yes"] };
+  await page.render(<Composer {...props({ onSend: (text, ...args) => args.length < 6 ? { note: "Withheld", withheld: text } : true })} />);
+  await page.type(box(), "yes");
+  await click(page.one(".composer-quick-reply"));
+  await click(all(".composer-note-action")[0]!);
+  expect(box().value).toBe("yes");
+  expect(all(".composer-note")).toHaveLength(0);
+});
+
+it("acts on a withheld quick reply, putting it back here only over an empty box", async () => {
+  settings = { ...settings, showQuickReplies: true, quickReplies: ["yes"] };
+  const sent: unknown[][] = [];
+  await page.render(<Composer {...props({ onSend: (...args) => { sent.push(args); return args.length < 7 ? { note: "Not sent yet.", withheld: args[0] as string } : true; } })} />);
+  await click(page.one(".composer-quick[role=\"group\"] .composer-quick-reply"));
+  await click(all(".composer-note-action")[1]!);
+  expect(sent[1]).toEqual(["yes", undefined, false, false, false, false, "take_back"]);
+  expect(box().value).toBe("yes");
+  await page.type(box(), "my own words");
+  await click(page.one(".composer-quick[role=\"group\"] .composer-quick-reply"));
+  await click(all(".composer-note-action")[1]!);
+  expect(box().value).toBe("my own words");
+  expect(page.one(".composer-note-text").textContent).toBe("Taken back from Claude Code's input box: “yes”");
+  await click(page.one(".composer-quick[role=\"group\"] .composer-quick-reply"));
+  await click(all(".composer-note-action")[0]!);
+  expect(sent.at(-1)).toEqual(["yes", undefined, false, false, false, false, "send"]);
+  expect(box().value).toBe("my own words");
+  composerDrafts.set(draftKey, "", "replace");
+});
+
 it("sends a quick reply as it reads, and fills the box from the suggestion chip", async () => {
   settings = { ...settings, showQuickReplies: true, quickReplies: ["yes", " ", "no"], suggestionChip: true };
   const sent: unknown[][] = [];
@@ -208,9 +295,18 @@ it("draws the status row: the offline sentence, plan mode, the tasks count, and 
   expect(status().dataset.status).toBe("working");
   expect(page.one(".composer-mode.is-text").textContent).toBe("·Plan mode");
   expect(page.one(".composer-task-count").textContent).toBe("2 background tasks");
-  expect(page.one(".composer-pill").className).toBe("composer-pill is-bare");
+  expect(page.one(".composer-pill").classList.contains("is-bare")).toBe(true);
   expect(all(".composer-stop")).toHaveLength(1);
   await page.type(box(), "more");
   expect(all(".composer-stop")).toHaveLength(0);
   expect(page.one<HTMLButtonElement>(".composer-send").disabled).toBe(false);
+});
+
+it("applies the explicit chat font-family utility to both the message box and its measuring copy", async () => {
+  await page.render(<Composer {...props()} />);
+  for (const selector of ["textarea.composer-text", "textarea.composer-measure"]) {
+    const field = page.one<HTMLTextAreaElement>(selector);
+    expect(field.classList.contains("[font-family:var(--font-chat,var(--font-ui))]")).toBe(true);
+    expect(field.classList.contains("font-[var(--font-chat,var(--font-ui))]")).toBe(false);
+  }
 });

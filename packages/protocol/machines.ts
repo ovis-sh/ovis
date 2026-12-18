@@ -23,7 +23,7 @@ export const isWindowPc = (machineId: string): boolean => machineId.startsWith("
  */
 export const drivenHere = (pc: Pick<Machine, "view_only" | "own_window_drives">): boolean => pc.view_only !== true || pc.own_window_drives === true;
 export const BRIDGE_PROTOCOL = 1;
-export const REMOTE_BUNDLE_VERSION = "60";
+export const REMOTE_BUNDLE_VERSION = "61";
 export interface PaneTarget { machine_id: string; pane_id: string }
 export type MachineState = "connecting" | "connected" | "reconnecting" | "disconnected" | "error";
 export interface SshTarget {
@@ -609,6 +609,8 @@ export interface RemotePairingRequest {
 export type MachineEvent = { type: "machines"; machines: Machine[] } | { type: "machine-message"; machine_id: string; message: ServerMessage }
   /** `preferences`: what every browser of this server shares changed (packages/protocol/preferences.ts) */
   | { type: "preferences"; preferences: SharedPreferences }
+  /** the browser panels this server keeps changed (packages/protocol/browser-panel.ts): a window that shows them reads them again */
+  | { type: "browser-panels" }
   /** the `$name` tokens herdr's `[ui.sidebar.agents]` rows draw on this server's PC, for every PC's agent rows (apps/host/herdr-host/herdr-sidebar.ts) */
   | { type: "herdr-sidebar"; agents: AgentRowTokens | null }
   /** finishes a browser of this server presented (packages/protocol/seen.ts): every record when the stream opens, then each change */

@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useContext, useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, Layers, ListChecks, Workflow, type LucideProps } from "lucide-react";
+import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleMinus, CircleSlash, CircleX, Layers, ListChecks, Workflow, type LucideProps } from "lucide-react";
 
 import "./BackgroundTasks.css";
 
 import { BackgroundAgentDetail } from "./BackgroundAgentDetail.tsx";
 import { cn } from "./ui/cn.ts";
+import { MENU_HEADING_CLS } from "./ui/menuClasses.ts";
 import { UiPopover, UiPopoverContent, UiPopoverTrigger } from "./ui/Popover.tsx";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { clockOffsetMs, endedSummary, formatElapsed, runGoing, spanMs } from "../lib/omoTasks.ts";
@@ -38,7 +39,7 @@ function joinMeta(items: readonly ReactNode[]): ReactNode[] {
 }
 
 const ICONS: Record<OmoTask["status"], ComponentType<LucideProps>> = {
-  running: CircleDot, completed: CircleCheck, failed: CircleX, cancelled: CircleSlash, lost: CircleAlert,
+  running: CircleDot, completed: CircleCheck, failed: CircleX, cancelled: CircleSlash, lost: CircleAlert, ended: CircleMinus,
 };
 const STEP_ICONS: Record<PlanStep["status"], ComponentType<LucideProps>> = { pending: Circle, in_progress: CircleDot, completed: CircleCheck };
 const NODE_ICONS: Record<OmoRunNode["state"], ComponentType<LucideProps>> = {
@@ -56,7 +57,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const machineId = useMachineId();
   const [open, setOpen] = useState(false);
   const paneShown = useContext(PaneShownContext);
-  const [detail, setDetail] = useState<OmoTask | null>(null);
+  const [detail, setDetail] = useState<{ task: OmoTask; key: string } | null>(null);
   const detailUp = useRef(false);
   detailUp.current = detail !== null;
   const closeDetail = useCallback(() => setDetail(null), []);
@@ -139,7 +140,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const running = tasks?.filter((task) => task.status === "running") ?? [];
   const ended = tasks?.filter((task) => task.status !== "running") ?? [];
   const words: Record<OmoTask["status"], string> = {
-    running: t("running"), completed: t("done"), failed: t("failed"), cancelled: t("cancelled"), lost: t("lost"),
+    running: t("running"), completed: t("done"), failed: t("failed"), cancelled: t("cancelled"), lost: t("lost"), ended: t("ended"),
   };
 
   const PULSE_ANIM = "animate-[pulse_var(--dur-pulse)_var(--ease-pulse)_infinite] [animation-play-state:var(--visible-animation-state,running)] motion-reduce:animate-none [[hidden]_&]:[animation-play-state:paused] [.pane-frame.is-hidden_&]:[animation-play-state:paused]";
@@ -151,7 +152,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     (status === "failed" || status === "lost") && "text-status-blocked",
   );
 
-  const row = (task: OmoTask) => {
+  const row = (task: OmoTask, key: string) => {
     const Icon = ICONS[task.status];
     const meta = joinMeta([
       task.status !== "running" && task.status !== "completed" ? words[task.status] : null,
@@ -165,18 +166,28 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
       {meta.length > 0 && <span className="bg-task-meta">{meta}</span>}
     </span>;
     if (task.status === "running") {
-      return <li key={task.id} className={`bg-task is-${task.status} is-openable`}>
-        <button type="button" className="bg-task-open" aria-haspopup="dialog" aria-expanded={detail?.id === task.id} onClick={(event) => { event.currentTarget.focus(); setDetail(task); }}>
+      return <li key={key} className={`bg-task is-${task.status} is-openable`}>
+        <button type="button" className="bg-task-open" aria-haspopup="dialog" aria-expanded={detail?.key === key} onClick={(event) => { event.currentTarget.focus(); setDetail({ task, key }); }}>
           <Icon className={taskIconClass(task.status)} aria-hidden="true" />
           {main}
           <ChevronRight className="bg-task-caret w-[var(--icon-size-sm)] h-[var(--icon-size-sm)] flex-none self-center text-text-dim" aria-hidden="true" />
         </button>
       </li>;
     }
-    return <li key={task.id} className={`bg-task is-${task.status}`}>
+    return <li key={key} className={`bg-task is-${task.status}`}>
       <Icon className={taskIconClass(task.status)} aria-hidden="true" />
       {main}
     </li>;
+  };
+  // OmO can reuse an id (bash_N) and two cell notices can share a millisecond timestamp: disambiguate duplicate keys.
+  const rows = (list: readonly OmoTask[]) => {
+    const seenKeys = new Map<string, number>();
+    return list.map((task) => {
+      const base = `${task.id}\0${task.started_at ?? ""}`;
+      const countForBase = seenKeys.get(base) ?? 0;
+      seenKeys.set(base, countForBase + 1);
+      return row(task, countForBase === 0 ? base : `${base}\0${countForBase}`);
+    });
   };
 
   const nodeWords: Record<OmoRunNode["state"], string> = {
@@ -298,26 +309,26 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
         aria-live="off"
         aria-label={planShown && tasksShown ? t("Plan and background tasks") : planShown ? t("Plan") : t("Background tasks")}
         className={cn(
-          "menu bg-tasks-menu [&.bg-tasks-menu]:shadow-menu static inset-auto p-1 whitespace-normal overflow-y-auto max-h-[max(var(--row-h),min(calc(var(--row-h)*9),var(--available-height,100dvh)))]",
+          "menu bg-tasks-menu flex flex-col [&.bg-tasks-menu]:shadow-menu static inset-auto p-1 whitespace-normal overflow-y-auto max-h-[max(var(--row-h),min(calc(var(--row-h)*9),var(--available-height,100dvh)))]",
           surfaceAnchor !== null ? "w-[var(--anchor-width)]" : "min-w-[var(--menu-w)]",
         )}
       >
         {planShown && <>
-          <div className="menu-heading">{t("Plan")}{plan && <span className="bg-plan-progress ml-2 font-normal tracking-normal normal-case">{t("{done} of {total} done", { done: plan.done, total: plan.total })}</span>}</div>
+          <div className={MENU_HEADING_CLS}>{t("Plan")}{plan && <span className="bg-plan-progress ml-2 font-normal tracking-normal normal-case">{t("{done} of {total} done", { done: plan.done, total: plan.total })}</span>}</div>
           {steps === undefined && !planFailed && <p className="bg-tasks-note">{t("Reading the plan…")}</p>}
           {steps === null && <p className="bg-tasks-note">{t("This session keeps no plan right now")}</p>}
           {planFailed && <p className="bg-tasks-note" role="status">{t("Couldn't read the plan. Trying again…")}</p>}
           {steps && steps.length > 0 && <ol className="bg-task-list">{planWaves(steps).flat().map(stepRow)}</ol>}
         </>}
-        {planShown && tasksShown && <div className="menu-heading bg-tasks-heading mt-1 border-t border-border">{t("Background tasks")}</div>}
+        {planShown && tasksShown && <div className={`${MENU_HEADING_CLS} bg-tasks-heading mt-1 border-t border-border`}>{t("Background tasks")}</div>}
         {tasksShown && <>
         {tasks === null && !failed && <p className="bg-tasks-note">{t("Loading…")}</p>}
         {failed && tasks === null && <p className="bg-tasks-note">{t("Couldn't load the background tasks")}</p>}
         {failed && tasks !== null && <p className="bg-tasks-note" role="status">{t("Couldn't refresh: this is the list as it last read")}</p>}
         {tasks !== null && tasks.length === 0 && runs.length === 0 && <p className="bg-tasks-note">{t("No background tasks to show yet")}</p>}
         {tasks !== null && !failed && count === 0 && running.length === 0 && goingRuns.length === 0 && summary.ended > 0 && <p className="bg-tasks-note">{t("Nothing running right now")}</p>}
-        {goingRuns.length > 0 && <><div className="menu-heading">{t("Workflows")}</div><ul className="bg-task-list">{goingRuns.map(runView)}</ul></>}
-        {running.length > 0 && <><div className="menu-heading">{t("Running")}</div><ul className="bg-task-list">{running.map(row)}</ul></>}
+        {goingRuns.length > 0 && <><div className={MENU_HEADING_CLS}>{t("Workflows")}</div><ul className="bg-task-list">{goingRuns.map(runView)}</ul></>}
+        {running.length > 0 && <><div className={MENU_HEADING_CLS}>{t("Running")}</div><ul className="bg-task-list">{rows(running)}</ul></>}
         {running.length > 0 && moreRunning > 0 && <p className="bg-tasks-note">{t("{n} more running", { n: moreRunning })}</p>}
         {summary.ended > 0 && <>
           <button
@@ -334,11 +345,11 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
             <span>{t("{n} recently ended", { n: summary.ended })}</span>
             {summary.failed > 0 && <span className="bg-ended-failed text-status-blocked before:content-['·'] before:mr-1 before:text-text-dim">{t("{n} failed", { n: summary.failed })}</span>}
           </button>
-          <ul id={endedId} className="bg-task-list" hidden={!showEnded}>{endedRuns.map(runView)}{ended.map(row)}</ul>
+          <ul id={endedId} className="bg-task-list" hidden={!showEnded}>{endedRuns.map(runView)}{rows(ended)}</ul>
         </>}
         </>}
       </UiPopoverContent>
     </UiPopover>
-    {detail !== null && <BackgroundAgentDetail key={`${machineId}\0${paneId}\0${detail.id}`} paneId={paneId} task={detail} onClose={closeDetail} />}
+    {detail !== null && <BackgroundAgentDetail key={`${machineId}\0${paneId}\0${detail.key}`} paneId={paneId} task={detail.task} onClose={closeDetail} />}
   </span>;
 }

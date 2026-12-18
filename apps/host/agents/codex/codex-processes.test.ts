@@ -5,6 +5,12 @@ import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexOpenRollout, codexTranscriptPath } from "./codex.ts";
+import { codexDisplayProcess, codexDisplayRollout } from "./codex-display.ts";
+import { watchCodexResume } from "./codex-resume-hint.ts";
+import { resumeReport } from "../resume-report.ts";
+import * as runtime from "../../runtime/capabilities.ts";
+import * as pages from "../../panes/transcript-pages.ts";
+import { codexDisplayPage, readCodexHistoryView } from "../../panes/codex-history-view.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import * as codexModule from "./codex.ts";
 import * as transcriptPaths from "../../panes/transcript-paths.ts";
@@ -13,6 +19,7 @@ import { processStartedAt } from "../../platform/process-start.ts";
 import * as kiro from "./kiro-terminal.ts";
 import * as tmux from "./tmux-terminal.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
+import * as windows from "../../platform/windows-processes.ts";
 import * as herdr from "../../herdr/client.ts";
 import { paneConversation } from "../../panes/conversation.ts";
 import { handlePromptRequest } from "../../panes/prompt.ts";
@@ -705,13 +712,159 @@ it("resolves Windows codex descendants under shell_pid when foreground_processes
     shell_pid: 1001,
     foreground_processes: [{ pid: 1001, name: "pwsh.exe", argv: ["pwsh.exe", "-NoExit"] }],
   };
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
   const resolved = await codexProcessesOf("codex-pane", shellOnly, "win32", async () => rows);
   expect(resolved.list.map((entry) => entry.pid)).toEqual([1003, 1004]);
-  expect(resolved.key).toBe("1003,1004");
+  expect(resolved.key).toBe("1003:120,1004:130");
 
   let nonWindowsTableCalls = 0;
   expect(await codexProcessesOf("codex-pane", shellOnly, "linux", async () => { nonWindowsTableCalls += 1; return rows; })).toEqual({ list: [], key: "" });
   expect(nonWindowsTableCalls).toBe(0);
+});
+
+it("adds the native Codex an npm launcher runs when herdr names the launcher alone on Windows", async () => {
+  const launcher = { pid: 1003, name: "node.exe", argv: ["C:\\nodejs\\node.exe", "C:\\npm/node_modules/@openai/codex/bin/codex.js"] };
+  const native = { pid: 1004, parent: 1003, path: "C:\\npm\\codex.exe", commandLine: "C:\\npm\\codex.exe resume x", started: 130 };
+  const rows: ProcessRow[] = [
+    { pid: 1003, parent: 1001, path: "C:\\nodejs\\node.exe", commandLine: "node.exe codex.js", started: 120 },
+    native,
+    // a tool of that Codex, and a process from before the launcher took its number, are not its native Codex
+    { pid: 1005, parent: 1004, path: "C:\\npm\\codex.exe", commandLine: "codex.exe exec hi", started: 140 },
+    { pid: 1006, parent: 1003, path: "C:\\npm\\codex.exe", commandLine: "codex.exe", started: 110 },
+  ];
+  const info = { pane_id: "codex-pane", shell_pid: 1001, foreground_processes: [launcher] };
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
+  const resolved = await codexProcessesOf("codex-pane", info, "win32", async () => rows);
+  expect(resolved.list.map((entry) => entry.pid)).toEqual([1003, 1004]);
+  expect(resolved.key).toBe("1003:120,1004:130");
+  // an unreadable table leaves the launcher, which holds nothing; other platforms are not asked
+  expect((await codexProcessesOf("codex-pane", info, "win32", async () => [])).key).toBe("1003");
+  expect((await codexProcessesOf("codex-pane", info, "darwin", async () => rows)).key).toBe("1003");
+});
+
+it.each([
+  ["native child", 1004, false],
+  ["rollout holder", null, false],
+  ["npm launcher", 1003, false],
+  ["shell", 1001, true],
+  ["launcher below the shell", 1003, true],
+] as const)("refuses a peer's rollout after Windows reuses the %s PID in a cached process tree", async (_name, reused, shellOnly) => {
+  const snapshot = labelledSnapshot();
+  const pane = snapshot.panes[0]!;
+  const dated = join(home, "sessions", "2026", "12", "02");
+  mkdirSync(dated, { recursive: true });
+  const held = join(dated, `rollout-2026-12-02T22-32-49-${thread}.jsonl`);
+  writeFileSync(held, JSON.stringify({ type: "session_meta", payload: { id: thread, cwd: root, source: "cli" } }) + "\n");
+  const launcher = { pid: 1003, name: "node.exe", argv: ["node.exe", "codex.js"] };
+  const rows = [
+    { pid: 1001, parent: 500, path: "pwsh.exe", commandLine: "pwsh.exe", started: 100 },
+    { pid: 1003, parent: 1001, path: "node.exe", commandLine: "node.exe codex.js", started: 120 },
+    { pid: 1004, parent: 1003, path: "codex.exe", commandLine: "codex.exe", started: 130 },
+  ];
+  const starts = new Map(rows.map(row => [row.pid, row.started]));
+  let holderStart = 130;
+  const spies = [
+    spyOn(herdr, "agentGet").mockResolvedValue(pane),
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: root, shell_pid: 1001, foreground_processes: shellOnly ? [] : [launcher] }),
+    spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text: "", format: "text", source: "recent", truncated: false }),
+    spyOn(windows, "tryWindowsProcessTable").mockResolvedValue(rows),
+    spyOn(windows, "windowsProcessStarted").mockImplementation(pid => starts.get(pid)),
+    spyOn(restartManager, "windowsFileUsers").mockImplementation(paths => paths.some(file => file.endsWith(held.slice(home.length)) || file.endsWith("state_5.sqlite"))
+      ? [{ pid: 1004, started: BigInt(holderStart + 11_644_473_600_000) * 10_000n }] : []),
+  ];
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "win32" });
+  windows.forgetWindowsProcessTable();
+  try {
+    expect(await paneTranscript(root, home, snapshot)).toMatchObject({ path: held, codexFile: expect.any(String) });
+    expect(await codexDisplayProcess(pane, home)).toMatchObject({ pid: 1004 });
+    if (reused === null || reused === 1004) holderStart = 200;
+    if (reused !== null) starts.set(reused, 200);
+    expect(await resolveHow()).toBeNull();
+    await expect(paneTranscript(root, home, snapshot)).rejects.toMatchObject({ message: "no_session_path" });
+    if (reused !== null) expect(await codexDisplayProcess(pane, home)).toBeNull();
+  } finally {
+    windows.forgetWindowsProcessTable();
+    Object.defineProperty(process, "platform", { value: platform });
+    for (const spy of spies) spy.mockRestore();
+  }
+});
+
+it.each([
+  ["remote launcher, unreadable native arguments", ["--remote", "ws://host"], null],
+  ["remote launcher, local child", ["--remote=ws://host"], "codex.exe"],
+  ["batch launcher", ["--model", "o3", "exec"], "codex.exe"],
+  ["unreadable native arguments", [], null],
+  ["remote child", [], "codex.exe --remote ws://host"],
+  ["batch child", [], "codex.exe --model o3 exec resume " + thread],
+] as const)("rejects a Windows npm launch for local Chat and actions: %s", async (_name, args, commandLine) => {
+  const pane = labelledSnapshot().panes[0]!;
+  const dated = join(home, "sessions", "2026", "12", "02");
+  mkdirSync(dated, { recursive: true });
+  writeFileSync(join(dated, `rollout-2026-12-02T22-32-49-${thread}.jsonl`), fs.readFileSync(path));
+  const launcher = { pid: 1003, name: "node.exe", argv: ["node.exe", "codex.js", ...args] };
+  const rows = [
+    { pid: launcher.pid, parent: 1001, path: "node.exe", commandLine: launcher.argv.join(" "), started: 120 },
+    { pid: 1004, parent: launcher.pid, path: "codex.exe", commandLine, started: 130 },
+  ];
+  using _agent = spyOn(herdr, "agentGet").mockResolvedValue(pane);
+  using _info = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: root, foreground_processes: [launcher] });
+  using _table = spyOn(windows, "tryWindowsProcessTable").mockResolvedValue(rows);
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
+  using _users = spyOn(restartManager, "windowsFileUsers").mockReturnValue([{ pid: 1004, started: 11_644_473_600_130n * 10_000n }]);
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "win32" });
+  windows.forgetWindowsProcessTable();
+  try {
+    expect({ display: await codexDisplayProcess(pane, home), target: await resolveHow() }).toEqual({ display: null, target: null });
+  } finally {
+    windows.forgetWindowsProcessTable();
+    Object.defineProperty(process, "platform", { value: platform });
+  }
+});
+
+it.each(["display", "history"])("withholds a Windows %s page when the writer PID changes owners across a table refresh", async (mode) => {
+  const snapshot = labelledSnapshot();
+  const pane = snapshot.panes[0]!;
+  pane.pane_id = pane.terminal_id = "t1";
+  const held = join(home, "sessions", `rollout-2026-12-02T22-32-49-${thread}.jsonl`);
+  writeFileSync(held, fs.readFileSync(path));
+  const db = new Database(join(home, "state_5.sqlite"));
+  db.query("UPDATE threads SET rollout_path = ?").run(held);
+  db.close();
+  mkdirSync(join(home, "thread-writer-locks"));
+  writeFileSync(join(home, "thread-writer-locks", `${thread}.lock`), "");
+  writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+  const text = ["› Ask Codex to do anything", "", "  " + thread, "  ← for agents · ? for shortcuts"].join("\n");
+  const writer = { pid: 1005, parent: 1, path: "codex.exe", commandLine: "codex.exe app-server", started: 100 };
+  const tui = { pid: 1004, name: "codex.exe", argv: ["codex.exe"] };
+  using _snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue(snapshot);
+  using _info = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: pane.pane_id, foreground_processes: [tui] });
+  using _read = spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text, format: "text", source: "detection", truncated: false });
+  using _table = spyOn(windows, "tryWindowsProcessTable").mockImplementation(async () => [{ ...writer }]);
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => pid === writer.pid ? writer.started : 90);
+  using _users = spyOn(restartManager, "windowsFileUsers").mockImplementation(paths => {
+    const owner = paths.some(file => file.endsWith("state_5.sqlite")) ? { pid: tui.pid, started: 90 } : writer;
+    return [{ pid: owner.pid, started: BigInt(owner.started + 11_644_473_600_000) * 10_000n }];
+  });
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "win32" });
+  windows.forgetWindowsProcessTable();
+  try {
+    const read = () => mode === "display" ? codexDisplayPage(pane, {}, home, herdr.herdrSocketPath()) : readCodexHistoryView(pane.pane_id, thread, {}, home);
+    expect(await read()).not.toBeNull();
+    const original = pages.transcriptPage;
+    using _page = spyOn(pages, "transcriptPage").mockImplementationOnce((...args) => {
+      const page = original(...args);
+      writer.started++;
+      windows.forgetWindowsProcessTable();
+      return page;
+    });
+    expect(await read()).toBeNull();
+  } finally {
+    windows.forgetWindowsProcessTable();
+    Object.defineProperty(process, "platform", { value: platform });
+  }
 });
 
 it("fails closed when the Windows process table cannot be read for codex shell_pid", async () => {
@@ -2634,6 +2787,241 @@ const fixturePane = (id: string, cwd = root) => ({
   agent: "codex" as const, agent_status: "working" as const, cwd, focused: false, revision: 0,
 });
 
+async function displayFixture(peerQuestion = "What is six times seven?") {
+  const original = "What is six times seven?";
+  const otherId = "01a0c7a1-56d9-7e20-9f08-f7a2d973bc02";
+  const db = new Database(join(home, "state_5.sqlite"));
+  db.exec("DELETE FROM threads");
+  for (const id of [thread, otherId]) {
+    const question = id === thread ? original : peerQuestion;
+    const file = join(home, "sessions", `rollout-2026-12-14T00-00-00-${id}.jsonl`);
+    writeFileSync(file, [
+      { type: "session_meta", payload: { id, cwd: root, source: "cli" } },
+      said("user_message", question),
+      { type: "event_msg", payload: { type: "item_completed", turn_id: "a", item: { type: "UserMessage", content: [{ type: "input_text", text: question }] } } },
+      said("agent_message", "42"),
+      { type: "event_msg", payload: { type: "task_complete", turn_id: "a", last_agent_message: "42" } },
+    ].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+    db.query("INSERT INTO threads VALUES (?, ?, ?, 0, NULL, 1, 1, 'cli')").run(id, file, root);
+    if (id === thread) path = fs.realpathSync(file);
+  }
+  db.close();
+  const { pid } = await runningCodex(true, { ...process.env, CODEX_HOME: home });
+  foreground = [{ pid, argv: [join(root, "codex"), "resume", thread] }];
+  screen = `>_ OpenAI Codex (v0.177.4)\n\n› ${original}\n\n• 42\n\n  Worked for <1s • 07:36\n\n› Ask Codex to do anything\n\n  gpt-5.4 default · /tmp/work`;
+  const pane = { ...fixturePane(root), agent_status: "idle" as const };
+  const hint = { pid, threadId: thread, time: Math.floor(Date.now() / 1000) };
+  return { pane, hint, otherId, peer: join(home, "sessions", `rollout-2026-12-14T00-00-00-${otherId}.jsonl`) };
+}
+
+heldIt("shows a corroborated recovery hint only in Chat and drops a page when the report changes during the read", async () => {
+  const { pane, hint } = await displayFixture();
+  const current = { ...pane, terminal_id: "t1" };
+  const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ ...labelledSnapshot(), panes: [current] });
+  const here = spyOn(runtime, "capabilities").mockReturnValue(runtime.HERDR_CORE);
+  const stream = watchCodexResume(root, current.terminal_id);
+  const token = "0".repeat(32);
+  const report = resumeReport({ ...hint, argv: ["/bin/codex", "resume", thread], cwd: root }, token)!;
+  const clear = resumeReport({ ...hint, clear: true }, token)!;
+  const unavailable = { message: "no_session_path" };
+  try {
+    await loaded(thread);
+    expect(await paneConversation(root, home)).toMatchObject({ source: "codex-transcript", screen: true });
+    stream.feed(report);
+    const answer = await paneConversation(root, home);
+    expect(answer).toMatchObject({ source: "codex-transcript", screen: true });
+    expect(answer.turns).toHaveLength(2);
+    expect(answer.history_id).toBe(pages.transcriptPage("codex-transcript", path, {}, home).history_id);
+    await expect(paneTranscript(root, home)).rejects.toMatchObject(unavailable);
+    expect(await codexOpenRollout(root, root, home)).toBeNull();
+    const read = pages.transcriptPage;
+    const page = spyOn(pages, "transcriptPage").mockImplementationOnce((...args) => {
+      const value = read(...args);
+      stream.feed(clear + report);
+      return value;
+    });
+    try {
+      await expect(paneConversation(root, home)).rejects.toMatchObject(unavailable);
+      expect(page).toHaveBeenCalledTimes(1);
+    } finally { page.mockRestore(); }
+    here.mockReturnValue(runtime.HERDR);
+    expect(await paneConversation(root, home)).toMatchObject({ source: "codex-transcript", screen: true });
+    here.mockReturnValue(runtime.HERDR_CORE);
+    stream.feed(clear);
+    await expect(paneConversation(root, home)).rejects.toMatchObject(unavailable);
+    stream.reset();
+    await expect(paneConversation(root, home)).rejects.toMatchObject(unavailable);
+    const replacement = await runningCodex(false, { ...process.env, CODEX_HOME: home });
+    foreground = [{ pid: replacement.pid, argv: ["codex", "--yolo"] }];
+    expect((await paneConversation(root, home)).turns).toHaveLength(2);
+    stream.reset();
+    expect((await paneConversation(root, home)).turns).toHaveLength(2);
+  } finally {
+    stream.close();
+    here.mockRestore();
+    snapshot.mockRestore();
+  }
+});
+
+heldIt("uses a Codex resume hint only for display when one of two identical saved exchanges is loaded", async () => {
+  const { pane, hint, otherId } = await displayFixture();
+  expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
+  await loaded(thread);
+  expect(await resolve()).toBeNull();
+  expect(await codexDisplayRollout(pane, hint, home)).toEqual({ path, home, birth: processStart.processStartIdentity(hint.pid)!, pid: hint.pid });
+  expect(await resolve()).toBeNull();
+  expect(await codexOpenRollout(root, root, home)).toBeNull();
+  expect(await codexDisplayRollout(pane, { ...hint, threadId: otherId }, home)).toBeNull();
+  await loaded(otherId);
+  expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
+});
+
+heldIt("keeps identical loaded Codex sessions separate using an explicit thread-id status line for display only", async () => {
+  const { pane, hint, otherId, peer } = await displayFixture();
+  await loaded(thread, otherId);
+  const args = ["codex", "-c", 'tui.status_line=["thread-id"]'];
+  foreground = [{ pid: hint.pid, argv: args }];
+  screen = screen.replace("gpt-5.4 default · /tmp/work", otherId + "\n  ← for agents · ? for shortcuts");
+  expect(await codexDisplayRollout(pane, null, home)).toMatchObject({ path: fs.realpathSync(peer) });
+  expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
+  expect(await resolve()).toBeNull();
+  expect(await codexOpenRollout(root, root, home)).toBeNull();
+  for (const option of ['tui.status_line=["thread-name"]', 'tui.status_line_provider.tool="other"', "tui={}"]) {
+    foreground = [{ pid: hint.pid, argv: [...args, "--config", option] }];
+    expect(await codexDisplayRollout(pane, null, home)).toBeNull();
+  }
+  writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+  foreground = [{ pid: hint.pid, argv: ["codex", "-c", "tui.animations=false"] }];
+  expect(await codexDisplayRollout(pane, null, home)).toMatchObject({ path: fs.realpathSync(peer) });
+});
+
+heldIt("identifies a unique completed exchange across panes without a report, including late and non-reporting launches", async () => {
+  const { pane, hint, otherId, peer } = await displayFixture("What is seven multiplied by six?");
+  await loaded(thread, otherId);
+  expect(await codexDisplayRollout(pane, hint, home)).toMatchObject({ path, pid: hint.pid });
+  expect(await codexDisplayRollout(pane, { ...hint, threadId: otherId }, home)).toBeNull();
+  for (const args of [[], ["--yolo"], ["-s", "workspace-write"], ["resume", otherId],
+    ["Explain this repository"], ["resume", otherId, "review"], ["--", "exec"], ["-C", "review", "Explain this repository"]]) {
+    foreground = [{ pid: hint.pid, argv: ["codex", ...args] }];
+    expect(await codexDisplayRollout(pane, null, home), args.join(" ")).toMatchObject({ path, pid: hint.pid });
+  }
+  screen = screen.replace("What is six times seven?", "What is seven multiplied by six?");
+  expect(await codexDisplayRollout(pane, null, home)).toMatchObject({ path: fs.realpathSync(peer) });
+  expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
+});
+
+heldIt("keeps an identical loaded peer ambiguous even with a resume ID, and checks the live rows", async () => {
+  const { pane, hint, otherId } = await displayFixture();
+  await loaded(thread);
+  const read = spyOn(herdr, "paneRead").mockImplementation(async ({ source }) =>
+    ({ source, text: source === "detection" ? screen : "", truncated: false }) as Awaited<ReturnType<typeof herdr.paneRead>>);
+  try {
+    expect(await codexDisplayRollout(pane, null, home)).toMatchObject({ path });
+    const short = { ...pane, scroll: { viewport_rows: 4, max_offset_from_bottom: 20, offset_from_bottom: 0 } };
+    expect(await codexDisplayRollout(short, null, home)).toBeNull();
+  } finally { read.mockRestore(); }
+  await loaded(otherId);
+  expect(await codexDisplayRollout(pane, null, home)).toBeNull();
+  expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
+});
+
+heldIt("checks unfinished peers for a conflicting or missing prompt before showing a completed turn", async () => {
+  const { pane, hint, otherId, peer } = await displayFixture("Other question");
+  await loaded(thread, otherId);
+  const start = JSON.stringify({ type: "event_msg", payload: { type: "task_started", turn_id: "b" } }) + "\n";
+  const ask = (text: string) => JSON.stringify({ type: "event_msg", payload: { type: "item_completed", turn_id: "b", item: { type: "UserMessage", content: [{ type: "input_text", text }] } } }) + "\n";
+  appendFileSync(peer, start);
+  expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
+  const size = statSync(peer).size;
+  appendFileSync(peer, ask("Unrelated work"));
+  expect(await codexDisplayRollout(pane, null, home)).toMatchObject({ path });
+  truncateSync(peer, size);
+  appendFileSync(peer, ask("What is six times seven?"));
+  expect(await codexDisplayRollout(pane, null, home)).toBeNull();
+  expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
+});
+
+heldIt("rejects a Codex resume hint from another process, generation, store or backend", async () => {
+  const { pane, hint } = await displayFixture();
+  await loaded(thread);
+  expect(await codexDisplayRollout(pane, { ...hint, pid: hint.pid + 1 }, home)).toBeNull();
+  expect(await codexDisplayRollout(pane, { ...hint, time: hint.time - 60 }, home)).toBeNull();
+  expect(await codexDisplayRollout(pane, hint, join(root, "another"))).toBeNull();
+  expect(await codexDisplayProcess(pane, home)).toMatchObject({ pid: hint.pid, home });
+  expect(await codexDisplayProcess({ ...pane, agent: "claude" }, home)).toBeNull();
+  for (const args of [["-s", "workspace-write", "exec", "hello"], ["--yolo", "review"], ["-C", "resume", "app-server"],
+    ["--model=custom", "e", "hello"], ["--unknown", "exec"], ["mcp-server"]]) {
+    foreground = [{ pid: hint.pid, argv: ["codex", ...args] }];
+    expect(await codexDisplayProcess(pane, home), args.join(" ")).toBeNull();
+  }
+  foreground = [{ pid: hint.pid, argv: ["codex", "--remote", "unix:///tmp/elsewhere"] }];
+  expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
+});
+
+heldIt("matches an active Codex prompt to its open turn, withholding drafts and ambiguous questions", async () => {
+  const { pane, hint, peer, otherId } = await displayFixture("An unrelated question");
+  await loaded(thread, otherId);
+  const busy = { ...pane, agent_status: "working" as const };
+  const question = "Check the deployment notes for this workspace";
+  const append = (file: string) => appendFileSync(file, [
+    { type: "event_msg", payload: { type: "task_started", turn_id: "b" } },
+    { type: "event_msg", payload: { type: "item_completed", turn_id: "b", item: { type: "UserMessage", content: [{ type: "input_text", text: question }] } } },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  screen = `› ${question}\n\n• Working (1s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  gpt-5.4 default · /tmp/work`;
+  expect(await codexDisplayRollout(busy, null, home)).toBeNull();
+  append(path);
+  expect(await codexDisplayRollout(busy, null, home)).toMatchObject({ path });
+  const tip = "  └ Tip: Visit the OpenAI Developer Community\n    to share ideas with other Codex users.";
+  const working = [
+    "› Check the deployment notes", "  for this workspace", "", "• Checking now.", "  More words.", "    ▸ Ran 4 commands", "",
+    "• Working (1m 15s • esc to interrupt)", tip, "", "› Ask Codex to do anything", "",
+    "  GPT-6.3-Astra xhigh fast · folder", "  ← for agents · ? for shortcuts",
+  ].join("\n");
+  for (const changed of [
+    working.replace("for this workspace", "for another workspace"),
+    working.replace("for this workspace", ""),
+    working.replace("• Checking now.", "• Queued follow-up inputs"),
+    working.replace("  More words.", "  ↳ another prompt"),
+    working.replace("• Checking now.", "Unrecognized panel"),
+    working.replace("• Checking now.", "• Done.\n  Worked for 2s • 07:36"),
+    working.replace("└ Tip:", "↳"),
+  ]) {
+    screen = changed;
+    expect(await codexDisplayRollout(busy, null, home), changed).toBeNull();
+  }
+  screen = working.replace(tip, "");
+  expect(await codexDisplayRollout(busy, null, home)).toMatchObject({ path });
+  screen = working;
+  expect(await codexDisplayRollout(busy, null, home)).toMatchObject({ path });
+  const end = statSync(path).size;
+  appendFileSync(path, JSON.stringify({ type: "event_msg", payload: { type: "task_complete", turn_id: "b", last_agent_message: "done" } })
+    + "\n" + JSON.stringify(said("user_message", "new question")) + "\n");
+  expect(await codexDisplayRollout(busy, null, home)).toBeNull();
+  truncateSync(path, end);
+  const active = screen;
+  screen = active.replace("Ask Codex to do anything", "unsent draft");
+  expect(await codexDisplayRollout(busy, hint, home)).toBeNull();
+  screen = active;
+  append(peer);
+  expect(await codexDisplayRollout(busy, hint, home)).toBeNull();
+});
+
+heldIt("refuses an idle Codex resume hint without the exact completed exchange on the live screen", async () => {
+  const { pane, hint } = await displayFixture();
+  await loaded(thread);
+  const full = screen;
+  for (const changed of ["", full.replace("42", "43"), full.replace("six", "seven"), full.replace("› Ask Codex to do anything", "› a draft"),
+    full + "\n  Side from main thread · ^/ to switch", full + "    │ Other column"]) {
+    screen = changed;
+    expect(await codexDisplayRollout(pane, hint, home), changed).toBeNull();
+  }
+  screen = full;
+  appendFileSync(path, JSON.stringify({ type: "event_msg", payload: { type: "task_started", turn_id: "b" } }) + "\n");
+  expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
+  appendFileSync(path, JSON.stringify({ type: "event_msg", payload: { type: "turn_aborted", turn_id: "b" } }) + "\n");
+  expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
+});
+
 shortIt("ignores a same-directory peer that uses another Codex home", async () => {
   await shortSession();
   const otherHome = join(root, "other-codex-home");
@@ -3617,6 +4005,23 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
 
   const fresh = (pid: number) => [{ pid, argv: ["/usr/bin/codex"] }];
   const resumedOnB = (pid: number) => [{ pid, argv: ["/usr/bin/codex", "resume", threadB] }];
+
+  heldIt("leaves two resumed conversations with the same question and answer unbound until the screen distinguishes them (#5710)", async () => {
+    const question = "What is six times seven?";
+    const turns = [[question, "42"]] as const;
+    finishedRollout(path, thread, turns);
+    conversationB(turns);
+    await loaded(thread, threadB);
+    foreground = resumedOnB(2147483500);
+    screen = [...header("0.177.4"), ...finishedTurn(question, ["• 42"]), ...idle].join("\n");
+    expect(await resolve()).toBeNull();
+    expect(await codexOpenRollout(root, root, home)).toBeNull();
+
+    // The picker switched to A without changing the command line that launched B.
+    finishedRollout(path, thread, [...turns, ["Explain your work", longAnswer]]);
+    screen = [...header("0.177.4"), ...finishedTurn("Explain your work", wrapped("• ", longAnswer)), ...idle].join("\n");
+    expect(await resolve()).toBe(path);
+  });
 
   const quotePrompt = `Another agent proposed this, answer yes or no: ${longAnswer}`;
   const quoteScreen = () => [...header(), ...finishedTurn(quotePrompt, ["• Yes."]), ...idle].join("\n");

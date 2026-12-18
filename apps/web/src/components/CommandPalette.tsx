@@ -4,9 +4,10 @@ import type { TelemetryAction } from "../../../../packages/protocol/telemetry.ts
 import { moveDestinations } from "../lib/layoutTargets.ts";
 import { useAppLayout, MachineContext, useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { ArrowDownAZ, Bell, Columns2, CornerLeftUp, Folder, FolderInput, FolderOpen, FolderSearch, GitBranch, Globe, History, ListFilter, LoaderCircle, Maximize2, MessageSquarePlus, Minimize2, Monitor, PanelLeft, Pencil, Pin, Plus, Puzzle, RefreshCw, RotateCcw, Rows2, Settings, SunMoon, SwitchCamera, TextSearch, X } from "lucide-react";
+import { ArrowDownAZ, ArrowRightToLine, Bell, Columns2, CopyX, CornerLeftUp, Folder, FolderInput, FolderOpen, FolderSearch, GitBranch, Globe, History, ListFilter, LoaderCircle, Maximize2, MessageSquarePlus, Minimize2, Monitor, PanelLeft, Pencil, Pin, Plus, Puzzle, RefreshCw, RotateCcw, Rows2, Search, Settings, SunMoon, SwitchCamera, TextSearch, X } from "lucide-react";
 
 import "./CommandPalette.css";
+import { MENU_HEADING_CLS, menuItemClasses } from "./ui/menuClasses.ts";
 
 import type { DirectoryListing, HerdrPane, PluginActions, SessionSnapshot, TabInfo } from "../../../../packages/protocol/protocol.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
@@ -21,6 +22,8 @@ import { actionAliases, rankByTitle, requestSettingsPage, settingsPageEntries } 
 import { Ownership, runPluginActionToEnd } from "../lib/pluginRun.ts";
 import { modalOpenBesides, shortcutDisplayKeys, formatKeys, type ShortcutId } from "../lib/shortcuts.ts";
 import { useSettings } from "../lib/settings.ts";
+import { usePaneLocked } from "../lib/paneLocks.ts";
+import { tabsToBulkClose, type TabCloseScope } from "../lib/tabBulkClose.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { displayPaneTitle, StatusBadge } from "./SidebarParts.tsx";
 import { useSettingsPages } from "../lib/settingsPages.ts";
@@ -148,7 +151,7 @@ function PaletteFilters({ label, onKeyDown, children }: { label: string; onKeyDo
   return (
     <div
       ref={row}
-      className="palette-filters flex flex-none gap-1 px-3 py-2 overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-panel border-b border-border"
+      className="palette-filters flex flex-none gap-1.5 px-3 py-2 overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-panel border-b border-border-hairline"
       role="radiogroup"
       aria-label={label}
       onKeyDown={onKeyDown}
@@ -158,18 +161,21 @@ function PaletteFilters({ label, onKeyDown, children }: { label: string; onKeyDo
   );
 }
 
+const KBD_CLS =
+  "kbd inline-flex items-center justify-center min-w-[var(--kbd-h)] h-[var(--kbd-h)] px-[var(--space-1)] border [border-width:var(--hairline)] border-border-strong border-b-[length:var(--space-half)] rounded-xs bg-elevated shadow-[var(--surface-highlight)] text-text-dim font-mono text-2xs leading-none";
+
 function ShortcutHint({ shortcutId }: { shortcutId?: ShortcutId | undefined }) {
   const { settings } = useSettings();
   if (!shortcutId) return null;
   const keys = formatKeys(shortcutDisplayKeys(shortcutId, settings.shortcutOverrides));
   if (keys.length === 0) return null;
-  return <span className="palette-shortcut [@media(min-width:481px)]:inline-flex [@media(max-width:480px)]:hidden flex-none gap-1 ml-auto" aria-label={keys.join(" + ")}>{keys.map((key) => <kbd className="kbd" key={key}>{key}</kbd>)}</span>;
+  return <span className="palette-shortcut [@media(min-width:481px)]:inline-flex [@media(max-width:480px)]:hidden flex-none gap-1 ml-auto" aria-label={keys.join(" + ")}>{keys.map((key) => <kbd className={KBD_CLS} key={key}>{key}</kbd>)}</span>;
 }
 
 const PALETTE_SCRIM_CLASS =
   "palette-scrim [@media(min-width:641px)]:[&.palette-scrim]:items-start [@media(min-width:641px)]:pt-[var(--palette-top)] [@media(max-width:640px)]:[&.palette-scrim]:items-end [@media(max-width:640px)]:pt-0";
 const PALETTE_DIALOG_CLASS =
-  "menu command-palette [&.command-palette]:bg-surface-overlay [@media(min-width:641px)]:[&.command-palette]:rounded-lg [@media(max-width:640px)]:[&.command-palette]:rounded-t-xl [@media(max-width:640px)]:[&.command-palette]:rounded-b-none px-0 pt-0 [@media(min-width:641px)]:w-[min(100%,var(--palette-w))] [@media(min-width:641px)]:max-h-[calc(100%-var(--palette-top)-var(--space-4))] [@media(min-width:641px)]:pb-0 [@media(max-width:640px)]:w-full [@media(max-width:640px)]:h-[calc(100%-max(var(--space-8),calc(env(safe-area-inset-top,0px)+var(--space-2))))] [@media(max-width:640px)]:max-h-[calc(100%-max(var(--space-8),calc(env(safe-area-inset-top,0px)+var(--space-2))))] [@media(max-width:640px)]:pb-[env(safe-area-inset-bottom,0px)] [@media(max-width:640px)]:[[data-keyboard]_&]:pb-0";
+  "menu command-palette [&.command-palette]:bg-surface-overlay [&.command-palette]:border-border-hairline-active [&.command-palette]:shadow-dialog [@media(min-width:641px)]:[&.command-palette]:rounded-xl [@media(max-width:640px)]:[&.command-palette]:rounded-t-xl [@media(max-width:640px)]:[&.command-palette]:rounded-b-none px-0 pt-0 [@media(min-width:641px)]:w-[min(100%,var(--palette-w))] [@media(min-width:641px)]:max-h-[calc(100%-var(--palette-top)-var(--space-4))] [@media(min-width:641px)]:pb-0 [@media(max-width:640px)]:w-full [@media(max-width:640px)]:h-[calc(100%-max(var(--space-8),calc(env(safe-area-inset-top,0px)+var(--space-2))))] [@media(max-width:640px)]:max-h-[calc(100%-max(var(--space-8),calc(env(safe-area-inset-top,0px)+var(--space-2))))] [@media(max-width:640px)]:pb-[env(safe-area-inset-bottom,0px)] [@media(max-width:640px)]:[[data-keyboard]_&]:pb-0";
 const PALETTE_FILTER_CHECKED_DEFAULT = "aria-checked:bg-hover aria-checked:border-border-strong aria-checked:text-text-strong";
 const PALETTE_FILTER_CHECKED: Partial<Record<PaletteStatusFilter, string>> = {
   blocked: "aria-checked:bg-status-blocked-tint aria-checked:border-transparent aria-checked:text-status-blocked forced-colors:aria-checked:border-current",
@@ -197,6 +203,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
   const { settings } = useSettings();
   const firstLines = useSyncExternalStore(subscribeTabLabels, shownTabLabels, shownTabLabels);
   const machineId = useMachineId();
+  const paneLocked = usePaneLocked(machineId);
   const api = useMachineApi();
   const touch = useMediaQuery("(pointer: coarse)");
   const settingsPages = useSettingsPages();
@@ -336,6 +343,10 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
   const selectedPane = snapshot?.panes.find((pane) => pane.pane_id === selectedPaneId);
   const browseStart = selectedPane && panePath(selectedPane) ? panePath(selectedPane) : null;
   const tabShown = selectedPane !== undefined;
+  // the open tab's bulk closes, only where its row's menu would close a tab too (lib/tabBulkClose.ts), and never on a PC this device only watches
+  const bulkCloses = (scope: TabCloseScope): boolean => !watching && !!snapshot && selectedTab !== null && tabsToBulkClose(snapshot, machineId, selectedTab, scope, settings.pinnedTabs, paneLocked).length > 0;
+  const closesOthers = bulkCloses("others");
+  const closesRight = bulkCloses("right");
   const { repositoryWorkspaces } = useRepositoryWorkspaces({ machineId, snapshot, online, watching, offered: worktreesOffered, listWorktrees: api.listWorktrees, readWorktreeInventory: api.readWorktreeInventory });
   const selectedWorkspaceInfo = snapshot?.workspaces.find((workspace) => workspace.workspace_id === selectedPane?.workspace_id);
   const startsWorktrees = selectedWorkspaceInfo !== undefined && (selectedWorkspaceInfo.worktree ? !selectedWorkspaceInfo.worktree.is_linked_worktree : repositoryWorkspaces.has(selectedWorkspaceInfo.workspace_id));
@@ -363,6 +374,8 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
     ...(zoomPane && zoom && tabPanes > 1 ? [{ id: "zoom", label: t(zoom === "off" ? "Unzoom pane" : "Zoom pane"), icon: zoom === "off" ? Minimize2 : Maximize2, shortcut: "zoom-pane" as const, run: () => zoomPane(zoom) }] : []),
     ...(actions.closePane && !overDialog ? [{ id: "close-pane", label: t("Close pane"), icon: X, shortcut: "close-pane" as const, run: () => { if (!modalOpenBesides(surface.current)) { tally(() => actions.counted?.("close_pane", "palette")); actions.closePane?.(); } } }] : []),
     ...(actions.closeTab && !overDialog ? [{ id: "close-tab", label: t("Close tab"), icon: X, shortcut: "close-tab" as const, run: () => { if (!modalOpenBesides(surface.current)) actions.closeTab?.(); } }] : []),
+    ...(actions.closeOtherTabs && !overDialog && closesOthers ? [{ id: "close-other-tabs", label: t("Close other tabs"), icon: CopyX, run: () => { if (!modalOpenBesides(surface.current)) actions.closeOtherTabs?.(); } }] : []),
+    ...(actions.closeTabsToRight && !overDialog && closesRight ? [{ id: "close-tabs-right", label: t("Close tabs to the right"), icon: ArrowRightToLine, run: () => { if (!modalOpenBesides(surface.current)) actions.closeTabsToRight?.(); } }] : []),
     { id: "view", label: t(view === "chat" ? "Switch to terminal" : "Switch to chat"), icon: SwitchCamera, shortcut: "toggle-view", run: () => actions.toggleView("palette") },
     ...(actions.searchConversation ? [{ id: "search-conversation", label: t("Search conversation"), icon: TextSearch, run: actions.searchConversation }] : []),
     { id: "sidebar", label: t("Toggle sidebar"), icon: PanelLeft, shortcut: "toggle-sidebar", run: actions.toggleSidebar },
@@ -377,7 +390,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
     ...(online ? [{ id: "browse-folders", label: t("Browse folders"), icon: FolderSearch, keepOpen: true, run: () => browseTo(browseStart ?? home ?? "~") }] : []),
     ...(actions.openLocalPage ? [{ id: "local-page", label: t("Open a page on this PC…"), icon: Globe, keepOpen: true, run: () => { setQuery("localhost:"); setFilter("all"); setSelection(NO_SELECTION); inputRef.current?.focus(); } }] : []),
     { id: "refresh", label: t("Refresh"), icon: RefreshCw, run: actions.refresh },
-  ], [actions, overDialog, surface, splitPane, zoomPane, tabPanes, zoom, view, t, selectedPaneId, tabShown, renameOffered, worktreeHere, historyHere, sortWorkspaces, machineId, online, browseTo, browseStart, home]);
+  ], [actions, overDialog, surface, splitPane, zoomPane, tabPanes, zoom, view, t, selectedPaneId, tabShown, renameOffered, closesOthers, closesRight, worktreeHere, historyHere, sortWorkspaces, machineId, online, browseTo, browseStart, home]);
 
   const settingsActions = useMemo(() => {
     const icons = new Map(settingsPages.map(({ id, icon }) => [id, icon]));
@@ -720,7 +733,8 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
     >
       <div className="contents" data-sheet-stroke={running !== null ? "own" : undefined}>
       {!watching && machines.filter((machine) => machineOnline(machine)).map((machine) => <MachineContext.Provider key={machine.id} value={machine.id}><PaletteBranchReader machine={machine} onChange={onInventory} /></MachineContext.Provider>)}
-      <div className="palette-search flex flex-none items-center gap-2 p-3 bg-panel border-b border-border [@media(max-width:640px)]:sticky [@media(max-width:640px)]:top-0 [@media(max-width:640px)]:z-[var(--z-popover)] [@media(max-width:640px)]:pt-4">
+      <div className="palette-search flex flex-none items-center gap-2.5 px-3.5 py-3 bg-panel border-b border-border-hairline [@media(max-width:640px)]:sticky [@media(max-width:640px)]:top-0 [@media(max-width:640px)]:z-[var(--z-popover)] [@media(max-width:640px)]:pt-4">
+        <Search className="flex-none w-[var(--icon-size-md)] h-[var(--icon-size-md)] text-text-dim pointer-events-none" aria-hidden="true" />
         <input ref={inputRef} className="input flex-auto min-w-0 [@media(pointer:coarse)]:h-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]" type="search" value={query} placeholder={t("Search panes and actions…")} aria-label={t("Search panes and actions")} aria-controls="palette-results" aria-activedescendant={itemCount ? `palette-item-${activeIndex}` : undefined} onKeyDown={onInputKeyDown} onChange={(event) => { setQuery(event.target.value); setSelection(NO_SELECTION); }} />
         <Button variant="icon" className="[&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] [@media(pointer:coarse)]:w-[var(--touch-target)] [@media(pointer:coarse)]:h-[var(--touch-target)]" aria-label={t("Close command palette")} title={t("Close command palette")} onClick={onClose}><X /></Button>
       </div>
@@ -755,13 +769,13 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
         </PaletteFilters>
       )}
       {pluginError !== null && <p className="palette-error flex-none max-h-[calc(var(--app-height,100dvh)*0.25)] m-0 overflow-y-auto overscroll-contain px-3 py-2 [overflow-wrap:anywhere] text-danger-text text-sm whitespace-pre-wrap bg-danger-tint border-b border-border" role="alert">{pluginError}</p>}
-      <div ref={resultsRef} className="palette-results flex-auto min-h-0 overflow-y-auto overscroll-contain p-1 [&_.menu-item]:w-full [@media(pointer:coarse)]:[&_.menu-item]:min-h-[var(--touch-target)]" id="palette-results" role="listbox">
+      <div ref={resultsRef} className="palette-results flex-auto min-h-0 overflow-y-auto overscroll-contain p-1.5 [&_.menu-item]:w-full [@media(pointer:coarse)]:[&_.menu-item]:min-h-[var(--touch-target)]" id="palette-results" role="listbox">
         {sections.map((section) => {
           const headingId = `palette-heading-${section.id}`;
           const fullHeading = [section.machineName, section.heading, section.branch].filter(Boolean).join(" › ");
           return (
             <div key={section.id} className="palette-section" role="group" aria-labelledby={headingId} data-section={section.workspaceId ?? section.id} data-machine={section.machineId}>
-              <div id={headingId} className="menu-heading palette-section-heading flex items-baseline gap-2 text-meta" title={fullHeading}>
+              <div id={headingId} className={`${MENU_HEADING_CLS} palette-section-heading flex items-baseline gap-2`} title={fullHeading}>
                 {section.machineName && <span className="palette-section-machine flex-[0_1_auto] min-w-0 truncate text-text normal-case tracking-normal after:content-['›'] after:ml-2 after:text-text-dim">{section.machineName}</span>}
                 <span className="palette-section-name flex-[0_1_auto] min-w-0 truncate">{section.heading}</span>
                 {section.branch && <span className="palette-section-branch flex-auto min-w-0 truncate font-mono font-normal tabular-nums tracking-normal normal-case">{section.branch}</span>}
@@ -775,7 +789,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
                   const key = pluginActionKey(offered);
                   const busy = running === key;
                   return (
-                    <button key={key} id={`palette-item-${index}`} type="button" role="option" className={cn("menu-item palette-plugin-action", busy && "is-running [&_svg]:animate-[palette-spin_var(--dur-spin)_steps(8)_infinite] motion-reduce:[&_svg]:animate-none", running !== null && !busy && "text-text-dim")} title={offered.action.description ?? undefined} aria-selected={activeIndex === index} aria-busy={busy} aria-disabled={running !== null} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => void runPluginAction(offered)}>
+                    <button key={key} id={`palette-item-${index}`} type="button" role="option" className={menuItemClasses(cn("palette-plugin-action", busy && "is-running [&_svg]:animate-[palette-spin_var(--dur-spin)_steps(8)_infinite] motion-reduce:[&_svg]:animate-none", running !== null && !busy ? "text-text-dim" : "text-text"), { color: "custom" })} title={offered.action.description ?? undefined} aria-selected={activeIndex === index} aria-busy={busy} aria-disabled={running !== null} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => void runPluginAction(offered)}>
                       {busy ? <LoaderCircle aria-hidden="true" /> : <Puzzle aria-hidden="true" />}
                       <span className="menu-item-main"><span className="palette-row-title flex items-center gap-2 min-w-0 truncate text-text-strong font-medium">{offered.action.title}</span><span className="palette-row-subtitle flex items-center min-w-0 truncate mt-1 text-text-dim text-meta">{busy ? t("Running…") : offered.plugin.name}</span></span>
                     </button>
@@ -784,7 +798,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
                 if (row.kind === "folder") {
                   const Icon = row.icon;
                   return (
-                    <button key={row.id} id={`palette-item-${index}`} type="button" role="option" className="menu-item palette-folder [&>svg]:flex-none [&>svg]:text-text-dim" title={row.path} aria-selected={activeIndex === index} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => browseTo(row.path)}>
+                    <button key={row.id} id={`palette-item-${index}`} type="button" role="option" className={menuItemClasses("palette-folder [&>svg]:flex-none [&>svg]:text-text-dim")} title={row.path} aria-selected={activeIndex === index} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => browseTo(row.path)}>
                       <Icon aria-hidden="true" />
                       <span className="menu-item-main"><span className="palette-row-title flex items-center gap-2 min-w-0 truncate text-text-strong font-medium">{row.label}</span>{row.detail !== null && <span className="palette-row-subtitle flex items-center min-w-0 truncate mt-1 text-text-dim text-meta">{row.detail}</span>}</span>
                     </button>
@@ -792,7 +806,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
                 }
                 if (row.kind === "action") {
                   const Icon = row.action.icon;
-                  return <button key={row.action.id} id={`palette-item-${index}`} type="button" role="option" className="menu-item" aria-selected={activeIndex === index} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runAction(row.action)}><Icon />{row.action.detail === undefined ? <span className="menu-item-main">{row.action.label}</span> : <span className="menu-item-main"><span className="palette-row-title flex items-center gap-2 min-w-0 truncate text-text-strong font-medium">{row.action.label}</span><span className="palette-row-subtitle flex items-center min-w-0 truncate mt-1 text-text-dim text-meta">{row.action.detail}</span></span>}<ShortcutHint shortcutId={row.action.shortcut} /></button>;
+                  return <button key={row.action.id} id={`palette-item-${index}`} type="button" role="option" className={menuItemClasses()} aria-selected={activeIndex === index} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runAction(row.action)}><Icon />{row.action.detail === undefined ? <span className="menu-item-main">{row.action.label}</span> : <span className="menu-item-main"><span className="palette-row-title flex items-center gap-2 min-w-0 truncate text-text-strong font-medium">{row.action.label}</span><span className="palette-row-subtitle flex items-center min-w-0 truncate mt-1 text-text-dim text-meta">{row.action.detail}</span></span>}<ShortcutHint shortcutId={row.action.shortcut} /></button>;
                 }
                 const { pane } = row;
                 const workspace = row.machine.snapshot?.workspaces.find((item) => item.workspace_id === pane.workspace_id);
@@ -809,7 +823,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
                 const place = multiMachine && section.placeNamesWorkspace ? `${row.machine.name} › ${under}` : under;
                 const selected = row.machineId === machineId && pane.pane_id === selectedPaneId;
                 return (
-                  <button key={targetKey(row)} data-machine={row.machineId} data-pane={pane.pane_id} id={`palette-item-${index}`} type="button" role="option" className="menu-item palette-pane min-h-[var(--row-h)]" aria-selected={activeIndex === index} aria-current={selected ? "true" : undefined} title={title} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runPane(row)}>
+                  <button key={targetKey(row)} data-machine={row.machineId} data-pane={pane.pane_id} id={`palette-item-${index}`} type="button" role="option" className={menuItemClasses("palette-pane min-h-[var(--row-h)]", { minHeight: "custom" })} aria-selected={activeIndex === index} aria-current={selected ? "true" : undefined} title={title} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runPane(row)}>
                     <span className="palette-mark inline-flex flex-none items-center justify-center w-[var(--avatar-size)] h-[var(--avatar-size)] text-text-dim bg-transparent rounded-md"><AgentMark agent={pane.agent ?? "shell"} /></span>
                     <span className="menu-item-main"><span className="palette-row-title flex items-center gap-2 min-w-0 truncate text-text-strong font-medium"><span className="palette-row-name flex-[0_1_auto] min-w-0 truncate">{title}</span>{selected && <span className="palette-selected flex-none text-accent text-meta font-semibold tracking-[var(--tracking-caps)] uppercase">{t("Selected")}</span>}</span><span className="palette-row-subtitle flex items-center min-w-0 truncate mt-1 text-text-dim text-meta">{place}</span></span>
                     <StatusBadge status={statusOf(row.machineId, pane)} />
@@ -832,16 +846,16 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
           </p>
         )}
       </div>
-      <footer className="palette-footer flex flex-none items-center gap-3 min-h-[var(--control-h)] px-3 py-2 bg-panel border-t border-border text-text-dim text-meta">
+      <footer className="palette-footer flex flex-none items-center gap-3 min-h-[var(--control-h)] px-3.5 py-2 bg-surface-chrome border-t border-border-hairline text-text-dim text-meta">
         <div className="palette-footer-where flex flex-auto flex-col min-w-0" aria-live="polite">
           {footerPlace && <span className="palette-footer-place truncate text-text font-medium" title={footerPlace}>{footerPlace}</span>}
           <span className="palette-footer-path truncate min-h-[calc(1em*var(--lh-base))] font-mono text-meta" title={footerPath || undefined}>{footerPath}</span>
         </div>
         <div className="palette-footer-keys [@media(min-width:641px)]:flex [@media(max-width:640px)]:hidden flex-none gap-3" aria-hidden="true">
-          <span className="palette-footer-key inline-flex items-center gap-1"><kbd className="kbd">←</kbd><kbd className="kbd">→</kbd>{t("Workspace")}</span>
-          <span className="palette-footer-key inline-flex items-center gap-1"><kbd className="kbd">&gt;</kbd>{t("Actions")}</span>
-          <span className="palette-footer-key inline-flex items-center gap-1"><kbd className="kbd">a</kbd><kbd className="kbd">b</kbd><kbd className="kbd">w</kbd><kbd className="kbd">i</kbd><kbd className="kbd">d</kbd>{t("Status filter")}</span>
-          <span className="palette-footer-key inline-flex items-center gap-1"><kbd className="kbd">/</kbd>{t("Search")}</span>
+          <span className="palette-footer-key inline-flex items-center gap-1"><kbd className={KBD_CLS}>←</kbd><kbd className={KBD_CLS}>→</kbd>{t("Workspace")}</span>
+          <span className="palette-footer-key inline-flex items-center gap-1"><kbd className={KBD_CLS}>&gt;</kbd>{t("Actions")}</span>
+          <span className="palette-footer-key inline-flex items-center gap-1"><kbd className={KBD_CLS}>a</kbd><kbd className={KBD_CLS}>b</kbd><kbd className={KBD_CLS}>w</kbd><kbd className={KBD_CLS}>i</kbd><kbd className={KBD_CLS}>d</kbd>{t("Status filter")}</span>
+          <span className="palette-footer-key inline-flex items-center gap-1"><kbd className={KBD_CLS}>/</kbd>{t("Search")}</span>
         </div>
       </footer>
       </div>

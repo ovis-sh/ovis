@@ -5,7 +5,7 @@ import { finalStep, HERDR_MOUSE_SCROLL_LINES, wheelSteps } from "./wheelSteps.ts
 import { createTouchFling, createVelocityTracker, FLING_SLOP_PX, TOUCH_GLIDE_STEP_INTERVAL_MS } from "./touchFling.ts";
 import { createTouchWheelPacer } from "./touchWheelPacer.ts";
 import { terminalTouchSelections, TOUCH_STROKE_CLAIMED } from "./touchClaim.ts";
-import { computeHandleRects, edgeScrollDelta, extractNativeSelectText, normalizeTouchRange, touchSelectionLength, type TouchSelectionRange } from "./touchSelection.ts";
+import { computeHandleRects, edgeScrollDelta, extendTouchRange, extractNativeSelectText, touchSelectionLength, touchWord, type TouchSelectionRange } from "./touchSelection.ts";
 import { canPanTerminalGrid, oneRowWheel } from "./terminalWheel.ts";
 import { terminalScreen } from "./terminalScreen.ts";
 import { inUse } from "./paneTerminalShared.ts";
@@ -25,8 +25,7 @@ export function createTouchSelection(m: TerminalMount) {
   // normal buffer scrolls its own viewport and the alternate buffer (with mouse
   // reporting on) forwards the gesture to herdr, exactly like a mouse wheel.
   // The text follows the finger, as everywhere on a phone: dragging down brings
-  // older lines in. Each event carries the finger's position, since xterm reports
-  // a wheel at the cell under it (without one, every report said row 1, column 1).
+  // older lines in.
   let touchX = 0;
   let touchY = 0;
   let touchPixels = 0;
@@ -42,7 +41,7 @@ export function createTouchSelection(m: TerminalMount) {
   let selectionHold: number | null = null;
   // the grid and the selection handles beside it: a stroke on either is the selection's (lib/touchClaim.ts)
   const selectionSurface = host.parentElement ?? host;
-  let touchAnchor: Cell | null = null;
+  let touchAnchor: TouchSelectionRange | null = null;
   let touchRange: TouchSelectionRange | null = null;
   let handleFixedAnchor: Cell | null = null;
   let lastTouchPoint: { clientX: number; clientY: number } | null = null;
@@ -103,8 +102,8 @@ export function createTouchSelection(m: TerminalMount) {
     term.select(range.start.col, range.start.row, touchSelectionLength(range, term.cols, width));
     syncTouchHandles();
   };
-  const paintTouchSelection = (anchor: Cell, point: { clientX: number; clientY: number }): void => {
-    paintTouchRange(normalizeTouchRange(anchor, touchCellAt(point)));
+  const paintTouchSelection = (anchor: TouchSelectionRange | Cell, point: { clientX: number; clientY: number }): void => {
+    paintTouchRange(extendTouchRange(anchor, touchCellAt(point)));
   };
   const updateEdgeScroll = (clientY: number, onStep: () => void): void => {
     const delta = touchScrollState().ownHistory ? edgeScrollDelta(clientY, host.getBoundingClientRect(), cellHeight()) : 0;
@@ -132,10 +131,8 @@ export function createTouchSelection(m: TerminalMount) {
     }
     m.copiedText = text;
     syncTouchHandles();
-    if (!copyOnSelect()) {
-      if (touchPane !== null) setSelectionQuote({ pane: touchPane, text, range: null, action: "copy" });
-      return;
-    }
+    if (touchPane !== null) setSelectionQuote({ pane: touchPane, text, range: null, action: "copy" });
+    if (!copyOnSelect()) return;
     const view = touchView;
     void copyText(text).then((copied) => {
       if (!m.disposed && viewRef.current.changes === view) {
@@ -258,9 +255,9 @@ export function createTouchSelection(m: TerminalMount) {
           m.copiedText = null;
           m.selectionGeneration++;
           setSelectionQuote(null);
-          touchAnchor = touchCellAt(first);
+          touchAnchor = touchWord(terminalScreen(term).active(), term.cols, term.options.wordSeparator, touchCellAt(first));
           terminalTouchSelections.set(selectionSurface, "selecting");
-          paintTouchSelection(touchAnchor, first);
+          paintTouchRange(touchAnchor);
         }, 450);
         terminalTouchSelections.set(selectionSurface, stopSelectionHold);
       }
@@ -271,15 +268,22 @@ export function createTouchSelection(m: TerminalMount) {
     const mouse = term.mouseTrackingMode;
     const mirror = scrollableMirror();
     const omo = wheelStateRef.current.omoQuestion;
-    const route: "line-api" | "app-wheel" | "wheel" = mirror || omo
+    const agent = agentRef.current;
+    // A herdr attach always reports a fullscreen mouse target. When herdr has no history
+    // it forwards the wheel to Codex, which scrolls one row per report.
+    const appScroll = socket.hasTerminalHistory() || (agent === "codex" && m.deps.emptyHistoryRef.current);
+    const route: "line-api" | "app-wheel" | "wheel" = mirror || omo || host.hasAttribute("data-reading")
       ? "line-api"
-      : oneRowWheel(agentRef.current, socket.hasTerminalHistory(), alternate, mouse)
+      : oneRowWheel(agent, appScroll, alternate, mouse)
         ? "app-wheel"
         : "wheel";
+    const ownHistory = (term.options.scrollback ?? 0) > 0 && !alternate && mouse === "none" && !mirror && !omo;
+    const pane = paneRef.current;
+    const stretch = ownHistory || pane === null ? "" : socket.inputStretch(pane);
     return {
       route,
-      mode: `${route}:${alternate}:${mouse}`,
-      ownHistory: (term.options.scrollback ?? 0) > 0 && !alternate && mouse === "none" && !mirror && !omo,
+      mode: `${route}:${alternate}:${mouse}:${agent === "codex"}:${stretch}`,
+      ownHistory,
     };
   };
   const touchScrollRoute = (): "line-api" | "app-wheel" | "wheel" => touchScrollState().route;
@@ -356,7 +360,7 @@ export function createTouchSelection(m: TerminalMount) {
     }
     if (scrollableMirror() && !fold.active && across !== 0) host.scrollBy(across, 0);
     const state = touchScrollState();
-    if (state.mode !== touchMode) {
+    if (state.mode !== touchMode || (!state.ownHistory && (touchPane === null || !socket.canInput(touchPane)))) {
       touchMode = state.mode;
       touchPixels = 0;
       touchTravel = 0;
@@ -385,11 +389,15 @@ export function createTouchSelection(m: TerminalMount) {
     const target = term.element ?? host;
     // Drop the rest of a queued swipe if its pane, attach, input role or scroll mode changes.
     const pane = paneRef.current;
+    if (pane === null || !socket.canInput(pane)) return;
     const generation = m.outputGeneration;
     const clientX = touchX;
-    const clientY = touchY;
+    // Codex ignores wheels over the pinned first row and the composer. Keep the swipe and its
+    // glide on the second row, inside the transcript even when the keyboard leaves a short grid.
+    const screen = route === "app-wheel" && agentRef.current === "codex" ? target.querySelector(".xterm-screen")?.getBoundingClientRect() : null;
+    const clientY = screen ? screen.top + 1.5 * screen.height / term.rows : touchY;
     touchPacer.push(steps, {
-      allowed: () => !m.disposed && pane !== null && paneRef.current === pane && generation === m.outputGeneration
+      allowed: () => !m.disposed && paneRef.current === pane && generation === m.outputGeneration
         && !chatViewRef.current && !observeRef.current && !heldRef.current && !releasedRef.current && !adopted() && socket.canInput(pane)
         && mode === touchScrollMode(),
       emit: (sign) => {
@@ -487,6 +495,7 @@ export function createTouchSelection(m: TerminalMount) {
         stopTouchScroll();
         stopSelectionHold();
         handleFixedAnchor = edge === "start" ? touchRange.end : touchRange.start;
+        setSelectionQuote(null);
         terminalTouchSelections.set(selectionSurface, "selecting");
         return;
       }
@@ -509,7 +518,7 @@ export function createTouchSelection(m: TerminalMount) {
         commitTouchSelection();
         return;
       }
-      handleFixedAnchor = null;
+      if (handleFixedAnchor) cancelTouchRef.current();
     };
     captureNativeSelectTextRef.current = () => {
       const screen = terminalScreen(term);
