@@ -334,15 +334,16 @@ describe("ending", () => {
     expect(fake.listening()).toBe(0);
     const told = sent.length;
     fake.event({ method: "Page.loadEventFired", params: {}, sessionId: session });
+    // a closed connection starts nothing: the command is dropped before any answer could be looked for
     agent.handle(JSON.stringify({ id: 99, method: "Browser.getVersion" }));
-    await Bun.sleep(0);
     expect(sent.length).toBe(told);
   });
 
   it("ends the connection, not the page, when the tool closes the browser", async () => {
     const { fake, closes, call } = connection();
     expect((await call("Browser.close")).result).toEqual({});
-    await Bun.sleep(1);
+    // the connection closes once the answer went
+    for (let tries = 0; tries < 100 && closes.length === 0; tries++) await Bun.sleep(5);
     expect(closes).toEqual(["Browser.close"]);
     expect(fake.forwarded).toEqual([]);
   });

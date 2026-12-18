@@ -161,7 +161,11 @@ it.skipIf(process.platform === "win32")("gives an agent's own connection a sessi
   const page = await browser.openPage({ onFrame: (frame) => frames.push(frame), onExit: () => undefined });
   const sent: { id?: number; method?: string; sessionId?: string; result?: unknown; error?: { code: number } }[] = [];
   const agent = new AgentCdp(page.wire, { refusal: () => null, did: () => undefined }, { send: (text) => sent.push(JSON.parse(text)), close: () => undefined });
-  const answered = async (id: number) => { for (let tries = 0; tries < 200 && !sent.some((message) => message.id === id); tries++) await Bun.sleep(10); };
+  /** waits, for at most 2 s, until `done` says the agent was sent what it waits for */
+  const told = async (done: () => boolean): Promise<void> => {
+    for (let tries = 0; tries < 200 && !done(); tries++) await Bun.sleep(10);
+  };
+  const answered = (id: number) => told(() => sent.some((message) => message.id === id));
   agent.handle(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true } }));
   await answered(1);
   // the server's own session is the first; the agent's is another
@@ -172,7 +176,7 @@ it.skipIf(process.platform === "win32")("gives an agent's own connection a sessi
   agent.handle(JSON.stringify({ id: 3, method: "Page.startScreencast", params: { format: "jpeg" }, sessionId: "session-2" }));
   agent.handle(JSON.stringify({ id: 4, method: "Page.stopScreencast", sessionId: "session-1" }));
   await answered(3);
-  await Bun.sleep(50);
+  await told(() => sent.some((message) => message.method === "Page.screencastFrame"));
   // the server's session is refused at once; the agent's own answers come in their place among its events
   expect(sent.map((message) => message.id ?? `${message.method} ${message.sessionId ?? ""}`)).toEqual([
     "Target.attachedToTarget ", 1, 4, "Runtime.executionContextCreated session-2", 2, 3, "Page.screencastFrame session-2",

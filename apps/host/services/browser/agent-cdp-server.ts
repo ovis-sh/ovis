@@ -11,6 +11,7 @@
 import type { ServerWebSocket } from "bun";
 import { CDP_PATH, KEY_HEADER } from "../../../../packages/protocol/browser-control.ts";
 import { BROWSER_PANEL_ID } from "../../../../packages/protocol/browser-panel.ts";
+import { jsonResponse } from "../../platform/http.ts";
 import { cameThroughProxy, isLoopbackAddress } from "../access/access.ts";
 import type { CdpSocket } from "./agent-cdp.ts";
 import { BrowserPanelRefused } from "./browser-panels.ts";
@@ -38,8 +39,7 @@ interface Connection { ws: ServerWebSocket<Connection> | null; held: CdpConnecti
 export const fromElsewhere = (address: string | null, headers: Headers): boolean =>
   address === null || !isLoopbackAddress(address) || cameThroughProxy(headers) || headers.has("origin");
 
-const refusal = (code: string, message: string, status: number): Response =>
-  Response.json({ error: { code, message } }, { status, headers: { "cache-control": "no-store" } });
+const refusal = (code: string, message: string, status: number): Response => jsonResponse({ error: { code, message } }, status, { "cache-control": "no-store" });
 
 export class AgentCdpServer {
   private server: Bun.Server<Connection> | null = null;
