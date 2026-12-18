@@ -7,10 +7,10 @@
  */
 
 export const COMPOSER_SURFACE_BASE_CLS =
-  "composer-surface group/surface relative z-[1] w-[min(100%,var(--chat-w))] mx-auto grid grid-cols-[auto_minmax(0,1fr)_auto] bg-clip-padding transition-[border-color,box-shadow,border-radius] duration-[var(--dur-fast)] ease-[var(--ease-out)] motion-reduce:transition-none";
+  "composer-surface group/surface relative z-[1] w-[min(100%,var(--chat-w))] mx-auto grid grid-cols-[auto_minmax(0,1fr)_auto] bg-clip-padding transition-[border-color,box-shadow,border-radius] duration-[var(--dur-fast)] ease-[var(--ease-out)] motion-reduce:transition-none [:root[data-ime-sliding='close']_&]:transition-none";
 
 export const COMPOSER_SURFACE_IDLE_CLS =
-  "[border:var(--hairline)_solid_var(--border-strong)] [box-shadow:var(--shadow-card),var(--surface-highlight)] focus-within:border-[color-mix(in_srgb,var(--accent)_72%,var(--border-strong))] focus-within:[box-shadow:var(--shadow-card),var(--surface-highlight),0_0_0_3px_color-mix(in_srgb,var(--accent)_14%,transparent)]";
+  "[border:var(--hairline)_solid_var(--border-strong)] [box-shadow:var(--shadow-card),var(--surface-highlight)] focus-within:border-[color-mix(in_srgb,var(--accent)_72%,var(--border-strong))] focus-within:[box-shadow:var(--shadow-card),var(--surface-highlight),0_0_0_3px_color-mix(in_srgb,var(--accent)_14%,transparent)] [:root[data-ime-sliding='close']_&]:[border-color:var(--border-strong)] [:root[data-ime-sliding='close']_&]:[box-shadow:var(--shadow-card),var(--surface-highlight)]";
 
 export const COMPOSER_SURFACE_DRAGGING_CLS =
   "is-dragging [border:var(--hairline)_solid_var(--accent)] [box-shadow:0_0_0_var(--hairline)_var(--accent)]";

@@ -315,7 +315,7 @@ const applyNativeImeLayout = (imeDp: number, exactDp: number, padDeltaDp: number
   lastSettledExactDp = visible ? exact : 0;
   if (changed) root.toggleAttribute("data-keyboard", visible);
   if (open) root.removeAttribute("data-ime-sliding");
-  else if (exact > 0) root.setAttribute("data-ime-sliding", "");
+  else if (exact > 0) root.setAttribute("data-ime-sliding", "close");
   else root.removeAttribute("data-ime-sliding");
   keyboardControl.measure(visible);
   setRootProperty("--app-height", visible ? `calc(100dvh - ${exact.toFixed(2)}px)` : null);
