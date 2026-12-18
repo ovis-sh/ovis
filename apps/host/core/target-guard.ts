@@ -11,6 +11,7 @@ import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
 import { agyOwnsPane, agyVisit, releaseAgyPane } from "../agents/agy/agy-store.ts";
 import { claudeGeneration, claudeWriteTarget, localClaude } from "../agents/claude/claude-selection.ts";
+import { codexResumeHint, type CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { servedSelection, servesCommands } from "../approvals/codex.ts";
 import { withCheck } from "../herdr/channel.ts";
@@ -38,6 +39,7 @@ export interface SubmittedTarget {
   /** Served Codex selection captured synchronously at frame arrival before awaiting the serialized lane (#6671). */
   readonly codexSelection: string | null | undefined;
   readonly codexServedAtArrival: boolean;
+  readonly codexReport?: CodexResumeHint | undefined;
   /** The OmO session shown on this pane at submit time, before any due tracker refresh can move it (#6647). */
   readonly omoDisplayedSession: string | null;
   readonly pi: ReturnType<typeof submittedPi> | undefined;
@@ -57,6 +59,7 @@ export function captureSubmittedTarget(
     agyVisit: agyVisit(paneId),
     claudeGeneration: typed ? undefined : claudeGeneration(paneId),
     codexServedAtArrival: codexServed,
+    codexReport: typed || codexServed ? undefined : codexResumeHint(paneId) ?? undefined,
     codexSelection: codexServed ? (servedSelection(paneId)?.selection ?? null) : undefined,
     omoDisplayedSession: typed ? null : omoSessionOf(paneId)?.sessionId ?? null,
     pi: withPi ? submittedPi(paneId) : undefined,
@@ -97,7 +100,7 @@ export function verifyAgyArrival(
  */
 export function verifyCodexArrival(
   submitted: SubmittedTarget,
-  identity: Pick<PendingIdentity, "agent" | "codexSelection">,
+  identity: Pick<PendingIdentity, "agent" | "codexSelection" | "codexReport">,
 ): void {
   if (submitted.codexServedAtArrival) {
     if (identity.agent !== "codex" || typeof submitted.codexSelection !== "string"
@@ -105,6 +108,9 @@ export function verifyCodexArrival(
       throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "codex-arrival-selection-changed");
     }
     return;
+  }
+  if (identity.agent === "codex" && submitted.codexReport && identity.codexReport !== submitted.codexReport) {
+    throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "codex-arrival-report-changed");
   }
   if (identity.agent === "codex" && typeof identity.codexSelection === "string") {
     throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "codex-arrival-unexpected-selection");
@@ -255,6 +261,7 @@ export function createTargetWriter(
     if (identity.codexSelection !== undefined || identity.agent === "codex") {
       const token = identity.codexSelection;
       if (token === undefined || (options.standaloneCodexCommand && token === null)) {
+        if (identity.codexReport && codexResumeHint(paneId, identity.terminalId) !== identity.codexReport) return fail(targetChanged("codex-report-changed"));
         if (servedSelection(paneId) !== null || servesCommands(paneId)) return fail(targetChanged("codex-served-selection-conflict"));
       } else {
         if (!token) return fail(targetChanged("codex-selection-token-missing"));

@@ -14,6 +14,7 @@ import { closeMention, type HarnessTask } from "../agents/common/command-driver.
 import { servedSelection, servesCommands } from "../approvals/codex.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
+import { codexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 import { codexMessageSelection, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { selectionCurrent } from "../panes/selection-current.ts";
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
@@ -191,6 +192,7 @@ export function pendingIdentity(pane: HerdrPane): PendingIdentity {
     agent, terminalId: pane.terminal_id,
     session: agentSessionKey(pane.agent_session),
     codexSelection: agent === "codex" ? codexMessageSelection(pane) : undefined,
+    codexReport: agent === "codex" ? codexResumeHint(pane.pane_id, pane.terminal_id) ?? undefined : undefined,
     claudeSelection: pane.agent_session?.source === OVIS_CLAUDE_SOURCE ? pane.agent_session.selection : undefined,
   };
 }

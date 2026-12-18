@@ -41,7 +41,9 @@ function parse(body: string): CodexResumeHint | CodexClear | null {
   return Object.freeze({ pid, time, threadId: threadId.toLowerCase() });
 }
 
-export function codexResumeHint(paneId: string, terminalId: string): CodexResumeHint | null {
+/** At submit arrival only the pane is known. The next snapshot must match the same attachment. */
+export function codexResumeHint(paneId: string, terminalId = active.get(paneId)?.terminalId): CodexResumeHint | null {
+  if (!terminalId) return null;
   const report = codexResumeObservation(paneId, terminalId);
   return report?.threadId ? report : null;
 }

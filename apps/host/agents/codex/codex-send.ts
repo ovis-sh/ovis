@@ -40,7 +40,14 @@ export async function confirmCodexMessage(paneId: string, identity: {
   codexSelection?: string | null | undefined; terminalId: string; session: string | null;
 }): Promise<boolean> {
   const token = identity.codexSelection;
-  if (token === undefined) return servedSelection(paneId) === null && !servesCommands(paneId);
+  if (token === undefined) {
+    // A local TUI can change threads or switch to Cloud without changing the foreground process.
+    if (identity.session !== null) {
+      const live = await paneGet(paneId).catch(() => null);
+      if (!live || live.agent !== "codex" || live.terminal_id !== identity.terminalId || agentSessionKey(live.agent_session) !== identity.session) return false;
+    }
+    return servedSelection(paneId) === null && !servesCommands(paneId);
+  }
   if (!token) return false;
   const live = await paneGet(paneId).catch(() => null);
   const connection = servedConnection(paneId);
