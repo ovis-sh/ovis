@@ -161,10 +161,16 @@ describe("the folds Settings → Chat starts a turn with", () => {
   });
 
   it("moves the activity indicator below the latest Codex update when no new tool has started", () => {
-    const html = render([tool("ls"), commentary("Next step.")], { live: true }, "assistant", { agent: "codex" });
-    expect(titles(html)).toEqual(["Worked", "Working…"]);
-    expect(expanded(html)).toEqual([false]);
-    expect(html.indexOf("Next step.")).toBeLessThan(html.indexOf("Working…"));
+    const parts = [tool("ls"), commentary("Next step.")];
+    for (const tail of [[], [reasoning]]) {
+      const html = render([...parts, ...tail], { live: true }, "assistant", { agent: "codex" });
+      expect(titles(html)).toEqual(["Worked", "Working…"]);
+      expect(expanded(html)).toEqual([false]);
+      expect(html.indexOf("Next step.")).toBeLessThan(html.indexOf("Working…"));
+    }
+    const shown = render([...parts, reasoning], { live: true }, "assistant", { agent: "codex", showThinking: true });
+    expect(titles(shown)).toEqual(["Worked", "Working…"]);
+    expect(expanded(shown)).toEqual([false, true]);
   });
 
   it("leaves a standalone Codex update visible without an empty work group or answer controls", () => {
