@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { startBunRelay } from "../../../relay/bun.ts";
 import { FakeAccountService } from "../../../../packages/mux/account-service-fake.ts";
+import { phone } from "../../account/pairing.test-helpers.ts";
 import { AccountService } from "../../../../packages/account/service.ts";
 import { memoryAccountStore } from "../../../../packages/account/store.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
@@ -332,6 +333,31 @@ it("adds a one-press PC for viewing when its only driver signed in through the a
   expect(devices.list(null)).toMatchObject([{ role: "watch" }]);
   expect(devices.hasAccountApprover()).toBe(false);
   expect(devices.canHoldCode(driver!.id)).toBe(false);
+}, 60_000);
+
+it("keeps Add retryable on the same listing if the last driver leaves during confirmation", async () => {
+  const { aBase, aState, b, pc, service, admit } = await accountPcs({ onePress: true });
+  const { devices, relay, accountMailbox } = b.context.services;
+  const [driver] = devices.listAccountJoined(null);
+  const hold = relay.approvals.hold.bind(relay.approvals);
+  using place = spyOn(relay.approvals, "hold").mockImplementationOnce(() => {
+    const release = hold();
+    devices.revoke(driver!.id);
+    return release;
+  });
+  const add = async () => {
+    const started = await start(aBase, pc);
+    expect((await admit(started.body.key)).status).toBe(200);
+    const next = lines(await post(aBase, "pair", { ticket: started.body.ticket }));
+    expect(await next()).toEqual({ waiting: true });
+    return next();
+  };
+  expect((await add()).error?.code).toBe("account_pc_refused");
+  expect(place).toHaveBeenCalledTimes(1);
+  expect(relayKeys(aState)).toEqual([]);
+  service.registerDevice(ACCOUNT, (await phone()).spki, "Laptop");
+  expect(await accountMailbox.readSnapshot()).toMatchObject({ committed: true });
+  expect((await add()).machine).toMatchObject({ state: "connected", view_only: true });
 }, 60_000);
 
 it("defers a peer at the account join limit without recording a refusal", async () => {
