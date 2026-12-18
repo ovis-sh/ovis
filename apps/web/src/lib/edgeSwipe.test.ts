@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { finalStep, HERDR_MOUSE_SCROLL_LINES, wheelSteps } from "./wheelSteps.ts";
 import { layoutScroll } from "./layoutScroll.ts";
 import { claimTouchStroke, TOUCH_STROKE_CLAIMED } from "./touchClaim.ts";
-import { drawerSettles, EDGE_PX, FLING_SPEED, SWIPE_PX, swipeVerdict, watchDrawerSwipe as watchDrawerSwipeListener } from "./edgeSwipe.ts";
+import { drawerSettleMs, drawerSettles, EDGE_PX, FLING_SPEED, SWIPE_PX, swipeVerdict, watchDrawerSwipe as watchDrawerSwipeListener } from "./edgeSwipe.ts";
 
 // Most listener fixtures model an available drawer without rendering the app shell.
 const watchDrawerSwipe = (isOpen: () => boolean, setOpen: (open: boolean) => void, canOpen = () => true) =>
@@ -54,6 +54,13 @@ describe("drawerSettles", () => {
     expect(drawerSettles(40, 300, FLING_SPEED)).toBe(true);
     expect(drawerSettles(260, 300, -FLING_SPEED)).toBe(false);
   });
+
+  test("settle duration scales down with remaining distance and flick velocity", () => {
+    expect(drawerSettleMs(0.5, 0)).toBe(0);
+    expect(drawerSettleMs(280, 0)).toBe(240);
+    expect(drawerSettleMs(280, 2.5)).toBeLessThan(150);
+    expect(drawerSettleMs(20, 0)).toBe(90);
+  });
 });
 
 describe("watchDrawerSwipe", () => {
@@ -72,9 +79,11 @@ describe("watchDrawerSwipe", () => {
     modal = null;
     selection = { isCollapsed: true };
     saved = { window: (globalThis as Record<string, unknown>)["window"], document: (globalThis as Record<string, unknown>)["document"] };
-    (globalThis as Record<string, unknown>)["window"] = { matchMedia: () => narrow,
+    (globalThis as Record<string, unknown>)["window"] = {
+      matchMedia: (query: string) => (query.includes("reduced-motion") ? { matches: false } : narrow),
       addEventListener: (type: string, handler: Handler) => listeners.set(`window:${type}`, handler),
-      removeEventListener: (type: string) => listeners.delete(`window:${type}`) };
+      removeEventListener: (type: string) => listeners.delete(`window:${type}`),
+    };
     (globalThis as Record<string, unknown>)["document"] = {
       addEventListener: (type: string, handler: Handler) => listeners.set(type, handler),
       removeEventListener: (type: string) => listeners.delete(type),
@@ -303,8 +312,11 @@ describe("watchDrawerSwipe", () => {
           set(property, value, priority);
         };
       }
-      if (ending === "set-open-throws" || ending === "partial-lock-throws") {
+      if (ending === "partial-lock-throws") {
         expect(() => listeners.get("touchmove")!(event(270))).toThrow();
+      } else if (ending === "set-open-throws") {
+        listeners.get("touchmove")!(event(270));
+        expect(() => listeners.get("touchend")!({ touches: [], timeStamp: 400 })).toThrow();
       } else {
         listeners.get("touchmove")!(event(270));
         expect(target.style.getPropertyValue("overflow-x")).toBe("hidden");
@@ -387,7 +399,7 @@ describe("watchDrawerSwipe", () => {
     expect(stroke([[200, 300], [260, 310], [300, 320]], false, target, () => {
       target.scrollTop = 90;
       listeners.get("scroll")!({ target });
-    })).toEqual({ reached: 1, calls: [true, false] });
+    })).toEqual({ reached: 1, calls: [] });
     expect(drawer.style["transform"]).toBe("");
   });
 
@@ -449,7 +461,7 @@ describe("watchDrawerSwipe", () => {
       const stop = watchDrawerSwipe(() => open, (next) => { open = next; });
       listeners.get("touchstart")!({ touches: [{ clientX: 200, clientY: 300 }], target, timeStamp: 0 });
       listeners.get("touchmove")!({ touches: [{ clientX: 270, clientY: 310 }], cancelable: false, stopPropagation() {}, timeStamp: 100 });
-      expect(open).toBe(true);
+      expect(open).toBe(false);
       if (phase === "at-lift") target.scrollTop -= 10;
       listeners.get("touchend")!({ touches: [], timeStamp: 250 });
       if (phase === "after-layout") {
@@ -581,8 +593,8 @@ describe("watchDrawerSwipe", () => {
     const watch = new Proxy(style, { set: (target, key: string, value: string) => { target[key] = value; if (key === "transform") seen.push(value); return true; } });
     drawer.style = watch;
     const timed = stroke([[4, 400], [24, 400], [100, 400], [100, 400], [100, 400]]);
-    expect(seen).toContain("translateX(-204px)");
-    expect(timed.calls).toEqual([true, false]);
+    expect(seen).toContain("translate3d(-204.00px, 0, 0)");
+    expect(timed.calls).toEqual([]);
     expect(style["transform"]).toBe("");
     expect(style["visibility"]).toBe("");
     delete doc["getElementById"];
@@ -600,11 +612,11 @@ describe("watchDrawerSwipe", () => {
     listeners.get("touchstart")!(event(360, 0));
     listeners.get("touchmove")!(event(330, 16));
     listeners.get("touchmove")!(event(290, 32));
-    expect(calls).toEqual([false]);
-    expect(drawer.style["transform"]).toBe("translateX(-70px)");
+    expect(calls).toEqual([]);
+    expect(drawer.style["transform"]).toBe("translate3d(-70.00px, 0, 0)");
     expect(scrim.style["transition"]).toBe("none");
     listeners.get("touchstart")!(event(100, 5000));
-    expect(calls).toEqual([false, true]);
+    expect(calls).toEqual([]);
     expect(drawer.style["transform"]).toBe("");
     expect(drawer.style["transition"]).toBe("");
     expect(drawer.style["visibility"]).toBe("");
@@ -661,15 +673,110 @@ describe("watchDrawerSwipe", () => {
   });
 
   test("an interior opening can still be reversed or flicked closed", () => {
-    expect(timedStroke([[320, 0], [380, 600], [330, 900]], 1600)).toEqual([true, false]);
-    expect(timedStroke([[200, 0], [360, 400], [300, 416]], 420)).toEqual([true, false]);
+    expect(timedStroke([[320, 0], [380, 600], [330, 900]], 1600)).toEqual([]);
+    expect(timedStroke([[200, 0], [360, 400], [300, 416]], 420)).toEqual([]);
   });
 
   test("the edge keeps its existing half-width settling for a slow short stroke", () => {
-    expect(timedStroke([[4, 0], [64, 600]], 1600)).toEqual([true, false]);
+    expect(timedStroke([[4, 0], [64, 600]], 1600)).toEqual([]);
   });
 
   test("a selection after the drawer moved leaves the stroke with it", () => {
     expect(stroke([[4, 400], [70, 400], [90, 400], [100, 400]], false, null, () => { selection = { isCollapsed: false }; })).toEqual({ reached: 0, calls: [true] });
+  });
+
+  test("catching a sliding drawer mid-glide follows a reverse drag even while React state is stale", () => {
+    let left = -300;
+    let isOpenClass = false;
+    const transitionListeners = new Set<EventListener>();
+    const drawer = {
+      style: {} as Record<string, string>,
+      classList: { contains: (cls: string) => cls === "is-open" && isOpenClass },
+      getBoundingClientRect: () => ({ width: 300, left }),
+      addEventListener: (type: string, fn: EventListener) => { if (type === "transitionend") transitionListeners.add(fn); },
+      removeEventListener: (type: string, fn: EventListener) => { if (type === "transitionend") transitionListeners.delete(fn); },
+      setAttribute: () => {},
+      removeAttribute: () => {},
+    };
+    const scrim = { style: {} as Record<string, string> };
+    const doc = (globalThis as Record<string, unknown>)["document"] as Record<string, unknown>;
+    doc["getElementById"] = (id: string) => (id === "workspace-drawer" ? drawer : null);
+    doc["querySelector"] = (selector: string) => (selector === ".scrim" ? scrim : null);
+
+    // Simulate React state updating asynchronously (stale during the glide).
+    let reactOpen = false;
+    const calls: boolean[] = [];
+    const stop = watchDrawerSwipe(() => reactOpen, (next) => {
+      calls.push(next);
+      queueMicrotask(() => { reactOpen = next; isOpenClass = next; });
+    });
+    const event = (x: number, timeStamp: number) => ({
+      touches: [{ clientX: x, clientY: 400 }], target: null, timeStamp,
+      preventDefault: () => {}, stopPropagation: () => {},
+    });
+
+    // Flick open from the left edge and lift: starts the release glide without calling setOpen yet.
+    listeners.get("touchstart")!(event(4, 0));
+    listeners.get("touchmove")!(event(150, 20));
+    listeners.get("touchend")!({ touches: [], timeStamp: 25 });
+    expect(calls).toEqual([]);
+    expect(drawer.style["transform"]).toBe("translate3d(0, 0, 0)");
+
+    // Mid-glide (drawer is 220px visible, left = -80): catch it and drag left to close.
+    left = -80;
+    listeners.get("touchstart")!(event(220, 75));
+    expect(drawer.style["transform"]).toBe("translate3d(-80.00px, 0, 0)");
+    listeners.get("touchmove")!(event(180, 90));
+    expect(drawer.style["transform"]).toBe("translate3d(-120.00px, 0, 0)");
+    listeners.get("touchmove")!(event(40, 110));
+    expect(drawer.style["transform"]).toBe("translate3d(-260.00px, 0, 0)");
+    listeners.get("touchend")!({ touches: [], timeStamp: 120 });
+    expect(drawer.style["transform"]).toBe("translate3d(-100%, 0, 0)");
+
+    // Complete the close transition.
+    for (const fn of [...transitionListeners]) fn({ target: drawer } as unknown as Event);
+    expect(calls).toEqual([]);
+    expect(drawer.style["transform"]).toBe("");
+
+    stop();
+    delete doc["getElementById"];
+  });
+
+  test("tapping mid-glide without dragging finishes settling and commits React state", () => {
+    let left = -100;
+    const transitionListeners = new Set<EventListener>();
+    const drawer = {
+      style: {} as Record<string, string>,
+      classList: { contains: () => false },
+      getBoundingClientRect: () => ({ width: 300, left }),
+      addEventListener: (type: string, fn: EventListener) => { if (type === "transitionend") transitionListeners.add(fn); },
+      removeEventListener: (type: string, fn: EventListener) => { if (type === "transitionend") transitionListeners.delete(fn); },
+      setAttribute: () => {},
+      removeAttribute: () => {},
+    };
+    const doc = (globalThis as Record<string, unknown>)["document"] as Record<string, unknown>;
+    doc["getElementById"] = (id: string) => (id === "workspace-drawer" ? drawer : null);
+
+    let reactOpen = false;
+    const calls: boolean[] = [];
+    const stop = watchDrawerSwipe(() => reactOpen, (next) => { calls.push(next); reactOpen = next; });
+    const event = (x: number, timeStamp: number) => ({
+      touches: [{ clientX: x, clientY: 400 }], target: null, timeStamp,
+      preventDefault: () => {}, stopPropagation: () => {},
+    });
+
+    listeners.get("touchstart")!(event(4, 0));
+    listeners.get("touchmove")!(event(180, 20));
+    listeners.get("touchend")!({ touches: [], timeStamp: 25 });
+    // Catch mid-glide and lift without moving.
+    listeners.get("touchstart")!(event(200, 60));
+    expect(drawer.style["transform"]).toBe("translate3d(-100.00px, 0, 0)");
+    listeners.get("touchend")!({ touches: [], timeStamp: 90 });
+    expect(drawer.style["transform"]).toBe("translate3d(0, 0, 0)");
+    for (const fn of [...transitionListeners]) fn({ target: drawer } as unknown as Event);
+    expect(calls).toEqual([true]);
+
+    stop();
+    delete doc["getElementById"];
   });
 });

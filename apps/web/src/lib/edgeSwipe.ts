@@ -1,3 +1,4 @@
+import { DRAWER_EASE, gpuTranslateX, prefersReducedMotion, settleDurationMs, smoothVelocity } from "./drawerMotion.ts";
 import { LAYOUT_SCROLL_START, LAYOUT_SCROLL_END } from "./layoutScroll.ts";
 import { claimTouchStroke, terminalTouchSelections } from "./touchClaim.ts";
 
@@ -19,6 +20,10 @@ export const SWIPE_PX = 56;
 const SLOP_PX = 10;
 export const FLING_SPEED = 0.35;
 const REST_MS = 100;
+
+export function drawerSettleMs(remaining: number, speed: number): number {
+  return settleDurationMs(remaining, speed);
+}
 
 export type SwipeVerdict = "open" | "close" | "claim" | "pending" | "ignore";
 
@@ -96,7 +101,10 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
   let claimed = false;
   let done = false;
   let state = false;
-  let follow: { drawer: HTMLElement; scrim: HTMLElement | null; width: number; shown: number; x: number; at: number; speed: number } | null = null;
+  let follow: { drawer: HTMLElement; scrim: HTMLElement | null; width: number; baseShown: number; originDx: number; shown: number; x: number; at: number; speed: number } | null = null;
+  let pendingSettle: { drawer: HTMLElement; scrim: HTMLElement | null; width: number; targetOpen: boolean; committed: boolean; abort: (mode: "finish" | "hold" | "discard") => void } | null = null;
+  let caughtSettle: { drawer: HTMLElement; scrim: HTMLElement | null; width: number; shown: number; targetOpen: boolean } | null = null;
+  let prewarmedDrawer: HTMLElement | null = null;
   let touchOrigin: EventTarget | undefined;
   // Touch events keep their original target even when a streaming render removes it.
   const moveAtOrigin: EventListener = (event) => {
@@ -136,13 +144,122 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
     };
     for (const { style, property } of saved) style.setProperty(property, "hidden", "important");
   };
+  const clearInline = (drawer: HTMLElement, scrim: HTMLElement | null): void => {
+    drawer.style.transition = "";
+    drawer.style.visibility = "";
+    drawer.style.transform = "";
+    drawer.removeAttribute?.("data-dragging");
+    if (scrim !== null) { scrim.style.transition = ""; scrim.style.opacity = ""; scrim.style.pointerEvents = ""; }
+  };
+  const clearPrewarm = (): void => {
+    const warmed = prewarmedDrawer;
+    prewarmedDrawer = null;
+    if (warmed !== null && follow?.drawer !== warmed) {
+      warmed.style.transition = "";
+      warmed.style.visibility = "";
+    }
+  };
+  const discardSettle = (): void => {
+    const active = pendingSettle;
+    pendingSettle = null;
+    active?.abort("discard");
+    const caught = caughtSettle;
+    caughtSettle = null;
+    if (caught !== null) clearInline(caught.drawer, caught.scrim);
+  };
+  /** Commits React drawer state and clears inline overrides only once `.is-open` matches `open`. */
+  const commitAndClear = (drawer: HTMLElement, scrim: HTMLElement | null, width: number, open: boolean, commitOpen: boolean): void => {
+    if (commitOpen) { state = open; setOpen(open); }
+    const waitNeeded = typeof drawer.classList?.contains === "function"
+      && typeof requestAnimationFrame === "function"
+      && drawer.classList.contains("is-open") !== open;
+    if (!waitNeeded) {
+      clearInline(drawer, scrim);
+      return;
+    }
+    drawer.style.transition = "none";
+    drawer.style.visibility = open ? "visible" : "hidden";
+    drawer.style.transform = open ? "translate3d(0, 0, 0)" : "translate3d(-100%, 0, 0)";
+    if (scrim !== null) {
+      scrim.style.transition = "none";
+      scrim.style.opacity = open ? "1" : "0";
+    }
+    let raf = 0;
+    let tries = 0;
+    const stop = (mode: "finish" | "hold" | "discard"): void => {
+      if (raf !== 0) { cancelAnimationFrame(raf); raf = 0; }
+      pendingSettle = null;
+      if (mode !== "hold") clearInline(drawer, scrim);
+    };
+    const waitCommit = (): void => {
+      raf = 0;
+      if (!narrow.matches || drawer.classList.contains("is-open") === open || ++tries >= 6) {
+        stop("finish");
+        return;
+      }
+      raf = requestAnimationFrame(waitCommit);
+    };
+    pendingSettle = { drawer, scrim, width, targetOpen: open, committed: true, abort: stop };
+    raf = requestAnimationFrame(waitCommit);
+  };
+  /** Runs the GPU release glide from `shown` to `open`, then commits React state once it lands. */
+  const startSettle = (drawer: HTMLElement, scrim: HTMLElement | null, width: number, shown: number, open: boolean, speed: number): void => {
+    const remaining = open ? width - shown : shown;
+    const ms = prefersReducedMotion() || typeof drawer.addEventListener !== "function" ? 0 : drawerSettleMs(remaining, speed);
+    const commitOpen = open !== state;
+    if (ms <= 0) {
+      commitAndClear(drawer, scrim, width, open, commitOpen);
+      return;
+    }
+    drawer.getBoundingClientRect();
+    drawer.style.transition = `transform ${ms}ms ${DRAWER_EASE}`;
+    drawer.style.visibility = "visible";
+    drawer.style.transform = open ? "translate3d(0, 0, 0)" : "translate3d(-100%, 0, 0)";
+    if (scrim !== null) {
+      scrim.style.transition = `opacity ${ms}ms ${DRAWER_EASE}`;
+      scrim.style.opacity = open ? "1" : "0";
+      scrim.style.pointerEvents = open ? "auto" : "none";
+    }
+    let settled = false;
+    const finish = (mode: "finish" | "hold" | "discard" = "finish"): void => {
+      if (settled) return;
+      settled = true;
+      pendingSettle = null;
+      globalThis.clearTimeout(timer);
+      drawer.removeEventListener("transitionend", onTransitionEnd);
+      if (mode === "hold") return;
+      if (mode === "discard" || !narrow.matches) { clearInline(drawer, scrim); return; }
+      commitAndClear(drawer, scrim, width, open, commitOpen);
+    };
+    const onTransitionEnd = (e: Event): void => {
+      if (e.target === drawer) finish("finish");
+    };
+    const timer = globalThis.setTimeout(() => finish("finish"), ms + 60);
+    drawer.addEventListener("transitionend", onTransitionEnd);
+    pendingSettle = { drawer, scrim, width, targetOpen: open, committed: false, abort: finish };
+  };
   const onStart = (event: TouchEvent): void => {
     clearTouchOrigin();
     unlockScroll();
+    clearPrewarm();
+    let caught: { drawer: HTMLElement; scrim: HTMLElement | null; width: number; shown: number; targetOpen: boolean; committed: boolean } | null = null;
+    if (pendingSettle !== null) {
+      const active = pendingSettle;
+      pendingSettle = null;
+      const rect = active.drawer.getBoundingClientRect();
+      const width = rect.width > 0 ? rect.width : active.width;
+      const shown = width > 0 ? Math.min(width, Math.max(0, width + rect.left)) : (active.targetOpen ? width : 0);
+      active.abort("hold");
+      caught = { drawer: active.drawer, scrim: active.scrim, width, shown, targetOpen: active.targetOpen, committed: active.committed };
+    } else if (caughtSettle !== null) {
+      const prev = caughtSettle;
+      caughtSettle = null;
+      caught = { ...prev, committed: state === prev.targetOpen };
+    }
     const touch = event.touches[0];
     // the last stroke still holds the drawer: a second finger, or its end never came (the element
     // it began on left the page and took its touches with it). It lets go where it was first
-    const open = follow !== null ? onEnd() : isOpen();
+    const open = follow !== null ? onEnd() : caught !== null ? caught.targetOpen : isOpen();
     start = event.touches.length === 1 && touch && narrow.matches && document.querySelector(MODAL) === null && (open || (canOpen() && !scrolledAside(event.target) && !onDivider(event.target)))
       && !editable(event.target) && !selecting()
       ? { x: touch.clientX, y: touch.clientY, open, at: event.timeStamp,
@@ -151,8 +268,35 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
         pageX: window.scrollX ?? 0, pageY: window.scrollY ?? 0 } : null;
     claimed = false;
     done = false;
-    state = open;
+    state = caught !== null ? (caught.committed ? caught.targetOpen : isOpen()) : open;
     follow = null;
+    if (caught !== null) {
+      if (start === null) {
+        if (!narrow.matches) clearInline(caught.drawer, caught.scrim);
+        else startSettle(caught.drawer, caught.scrim, caught.width, caught.shown, caught.targetOpen, 0);
+      } else {
+        caught.drawer.style.transition = "none";
+        caught.drawer.style.visibility = "visible";
+        caught.drawer.style.transform = gpuTranslateX(caught.shown - caught.width);
+        caught.drawer.setAttribute?.("data-dragging", "");
+        if (caught.scrim !== null) {
+          caught.scrim.style.transition = "none";
+          caught.scrim.style.opacity = String(caught.shown / Math.max(1, caught.width));
+        }
+        caughtSettle = { drawer: caught.drawer, scrim: caught.scrim, width: caught.width, shown: caught.shown, targetOpen: caught.targetOpen };
+      }
+    }
+    // Pre-warm the closed drawer's GPU backing texture during the 10px edge slop window while it is
+    // still off-screen at -100% (with box-shadow suppressed until data-dragging starts) so Frame 1
+    // of visible motion never stalls rasterizing the sidebar.
+    if (start !== null && !open && caught === null && touch && touch.clientX <= EDGE_PX) {
+      const drawer = document.getElementById?.("workspace-drawer") ?? null;
+      if (drawer !== null) {
+        drawer.style.transition = "none";
+        drawer.style.visibility = "visible";
+        prewarmedDrawer = drawer;
+      }
+    }
     touchOrigin = start?.path[0];
     touchOrigin?.addEventListener?.("touchmove", moveAtOrigin, { capture: true, passive: false });
     touchOrigin?.addEventListener?.("touchend", endAtOrigin, { capture: true, passive: true });
@@ -221,8 +365,13 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
           lockScroll(start.scrolls);
           claimTouchStroke(start.path);
         }
-        state = verdict === "open";
-        setOpen(state);
+        // Only trigger React state mid-drag when no DOM drawer is available to track directly;
+        // otherwise defer setOpen to onEnd so a heavy React rerender never stalls the drag.
+        const hasDrawer = (document.getElementById?.("workspace-drawer") ?? null) !== null;
+        if (!hasDrawer) {
+          state = verdict === "open";
+          setOpen(state);
+        }
         done = true;
       }
       track(touch.clientX - start.x, touch.clientX, event.timeStamp);
@@ -240,23 +389,34 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
       const scrim = document.querySelector<HTMLElement>(".scrim");
       // a flick may lift after one move: its speed so far is measured from where the finger came down
       const speed = at > start.at ? (x - start.x) / (at - start.at) : 0;
-      follow = { drawer, scrim, width: drawer.getBoundingClientRect().width, shown: 0, x, at, speed };
+      const width = drawer.getBoundingClientRect().width;
+      // Interior openings wait SWIPE_PX before claiming; start tracking from 0 so the drawer
+      // emerges smoothly under the finger instead of jumping 56px onto screen in one frame.
+      const originDx = !start.open && start.x > EDGE_PX ? dx : 0;
+      const caught = caughtSettle;
+      caughtSettle = null;
+      const baseShown = caught !== null ? caught.shown : (start.open ? width : 0);
+      prewarmedDrawer = null;
+      follow = { drawer, scrim, width, baseShown, originDx, shown: baseShown, x, at, speed };
       drawer.style.transition = "none";
       drawer.style.visibility = "visible";
+      drawer.setAttribute?.("data-dragging", "");
       if (scrim !== null) scrim.style.transition = "none";
     }
-    const shown = Math.min(follow.width, Math.max(0, (start.open ? follow.width : 0) + dx));
-    if (at > follow.at) follow.speed = (x - follow.x) / (at - follow.at);
+    const shown = Math.min(follow.width, Math.max(0, follow.baseShown + (dx - follow.originDx)));
+    if (at > follow.at) follow.speed = smoothVelocity(follow.speed, (x - follow.x) / (at - follow.at));
     follow.shown = shown;
     follow.x = x;
     follow.at = at;
-    follow.drawer.style.transform = `translateX(${shown - follow.width}px)`;
+    follow.drawer.style.transform = gpuTranslateX(shown - follow.width);
     if (follow.scrim !== null) follow.scrim.style.opacity = String(shown / Math.max(1, follow.width));
   };
   /** Ends the stroke; returns what the drawer is set to now. */
   const onEnd = (event?: TouchEvent, forcedState?: boolean): boolean => {
     clearTouchOrigin();
     const held = follow;
+    const resume = caughtSettle;
+    caughtSettle = null;
     try {
       if (forcedState === undefined && pageScrolled()) forcedState = false;
     } finally { unlockScroll(); }
@@ -267,7 +427,14 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
     claimed = false;
     done = false;
     follow = null;
+    clearPrewarm();
     if (held === null) {
+      if (resume !== null) {
+        const target = forcedState ?? resume.targetOpen;
+        if (!narrow.matches) clearInline(resume.drawer, resume.scrim);
+        else startSettle(resume.drawer, resume.scrim, resume.width, resume.shown, target, 0);
+        return target;
+      }
       if (forcedState !== undefined && forcedState !== state) { state = forcedState; setOpen(state); }
       return state;
     }
@@ -275,12 +442,7 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
     const rested = event === undefined || event.timeStamp - held.at > REST_MS;
     const speed = rested ? 0 : held.speed;
     const open = forcedState ?? ((interiorOpening && speed > -FLING_SPEED) || drawerSettles(held.shown, held.width, speed));
-    if (open !== state) setOpen(open);
-    state = open;
-    held.drawer.style.transition = "";
-    held.drawer.style.visibility = "";
-    held.drawer.style.transform = "";
-    if (held.scrim !== null) { held.scrim.style.transition = ""; held.scrim.style.opacity = ""; }
+    startSettle(held.drawer, held.scrim, held.width, held.shown, open, speed);
     return open;
   };
   // A compositor update can arrive after the claiming move. While held, actual movement
@@ -301,7 +463,12 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
       origin.maxTop = Math.max(0, origin.node.scrollHeight - origin.node.clientHeight);
     }
   };
-  const onWidthChange = (): void => { if (!narrow.matches) onEnd(); };
+  const onWidthChange = (): void => {
+    if (!narrow.matches) {
+      discardSettle();
+      onEnd();
+    }
+  };
   const onBackground = (): void => { onEnd(); };
   const onVisibility = (): void => { if (document.visibilityState === "hidden") onEnd(); };
   window.addEventListener?.("blur", onBackground);
@@ -318,6 +485,8 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
   return () => {
     clearTouchOrigin();
     unlockScroll();
+    clearPrewarm();
+    discardSettle();
     window.removeEventListener?.("blur", onBackground);
     window.removeEventListener?.("pagehide", onBackground);
     document.removeEventListener("visibilitychange", onVisibility);
