@@ -14,10 +14,11 @@
  *   bun run build && OVIS_TEST_CLIENT_DIR=dist bun scripts/send-conformance.ts
  *
  * SEND_CONFORMANCE_AGENTS (comma-separated: claude,codex,pi,opencode), SEND_CONFORMANCE_WIDTHS (desktop,phone,narrow)
- * and SEND_CONFORMANCE_CASES (a substring of case names) narrow a run. Results go to SEND_CONFORMANCE_OUT, else
- * UI_EVIDENCE_DIR, else the run's temporary folder, as send-conformance.json.
+ * and SEND_CONFORMANCE_CASES (a substring of case names) narrow a run; a name none of them knows, or a filter that
+ * leaves no case, fails the run. Results go to SEND_CONFORMANCE_OUT, else UI_EVIDENCE_DIR, else a new folder under
+ * $TMPDIR/ovis-send-conformance, as send-conformance.json.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
@@ -51,7 +52,11 @@ interface CaseResult {
 
 const list = <T extends string>(name: string, all: readonly T[]): T[] => {
   const value = process.env[name];
-  return value ? value.split(",").map((item) => item.trim()).filter((item): item is T => (all as readonly string[]).includes(item)) : [...all];
+  if (!value) return [...all];
+  const items = value.split(",").map((item) => item.trim()).filter((item) => item !== "");
+  const unknown = items.filter((item) => !(all as readonly string[]).includes(item));
+  if (unknown.length > 0 || items.length === 0) throw new Error(`${name} names ${JSON.stringify(unknown)}; it takes ${all.join(", ")}`);
+  return items as T[];
 };
 const agents = list("SEND_CONFORMANCE_AGENTS", AGENT_KINDS);
 const widths = list<Width>("SEND_CONFORMANCE_WIDTHS", ["desktop", "phone", "narrow"]);
@@ -229,11 +234,24 @@ async function runCase(page: Page, agent: AgentPane, width: Width, item: SendCas
     still = now === text ? still + 1 : 0;
     text = now;
   }
+  // a long paste goes as a file the composer mentions: that file must hold exactly the text
+  if (text !== item.text) {
+    const file = /(\/\S+\.txt)\b/.exec(text)?.[1];
+    const held = file === undefined ? null : (() => { try { return readFileSync(file, "utf8"); } catch { return null; } })();
+    if (held !== item.text) problems.push(`the composer holds ${JSON.stringify(text.slice(0, 120))}, whose file ${held === null ? "could not be read" : `holds ${held.length} characters, not the ${item.text.length} typed`}`);
+  }
   if (!controls.has(text)) controls.set(text, await agent.control(text, stub));
   // an agent that does not submit the text pasted into its own terminal (a trailing backslash continues the line) is
   // held to the text itself
   const expected = controls.get(text) ?? text;
+  const paneShown = agent.pane;
   await prepare(agent, item, stub);
+  // a reset that had to start the agent again put it in a new pane: the page must send to that one
+  if (agent.pane !== paneShown) {
+    await showPane(page, agent.pane);
+    await composer.box.fill(item.text);
+    await until(async () => (await composer.box.inputValue()) === text, "the composer holds the text again", 10_000);
+  }
   hostAnswers.length = 0;
   const before = agent.profile.userMessages().length;
   const boxBefore = await agent.box();
@@ -279,7 +297,8 @@ async function runCase(page: Page, agent: AgentPane, width: Width, item: SendCas
     // Whitespace that ends a message says nothing: Ovis drops trailing line breaks by design (submitFraming) and adds a
     // space that closes an agent's @ popup (closeMention), and Claude, Codex and Pi drop it from a paste themselves.
     if (recorded[0]!.trimEnd() !== expected.trimEnd()) problems.push(`recorded ${JSON.stringify(recorded[0])}, where a paste records ${JSON.stringify(expected)}`);
-    if (boxAfter !== "" && item.state !== "draft") problems.push(`the box still holds ${JSON.stringify(boxAfter)}`);
+    // over a draft, a send may leave the draft as it was (an agent that queued the message), but nothing else
+    if (boxAfter !== "" && !(item.state === "draft" && boxAfter === DRAFT_TEXT)) problems.push(`the box still holds ${JSON.stringify(boxAfter)}`);
     if (composerAfter !== "") problems.push(`the composer still holds ${JSON.stringify(composerAfter)}`);
   }
   if (problems.length > 0) outcome = "fail";
@@ -320,6 +339,13 @@ async function withheldSteps(agent: AgentPane, item: SendCase, composer: ReturnT
   if (hostAnswers.at(-1) !== "ok") problems.push(`${name} answered ${hostAnswers.at(-1) ?? "nothing"}`);
 }
 
+let origin = "";
+async function showPane(page: Page, pane: string): Promise<void> {
+  await page.evaluate((id) => localStorage.setItem(`ovis:view:${id}`, "chat"), pane);
+  await page.goto(`${origin}/?pane=${encodeURIComponent(pane)}`);
+  await composerOf(page).box.waitFor();
+}
+
 /** The pane's width in columns, from the widest row on its screen. */
 const paneColumns = (screen: string): number => Math.max(...screen.split("\n").map((row) => row.trimEnd().length));
 
@@ -328,8 +354,11 @@ const versions: Record<string, string> = {};
 let outDir = "";
 
 await withLiveBrowser({ tempPrefix: "ovis-send-conformance-", args: ["--no-sandbox", "--accept-lang=en-US"] }, async (live) => {
-  const { root, origin } = live;
-  outDir = process.env["SEND_CONFORMANCE_OUT"] || process.env["UI_EVIDENCE_DIR"] || root;
+  const { root } = live;
+  origin = live.origin;
+  // never the run's own temporary folder, which the harness deletes before the path is printed
+  outDir = process.env["SEND_CONFORMANCE_OUT"] || process.env["UI_EVIDENCE_DIR"]
+    || join(tmpdir(), "ovis-send-conformance", new Date().toISOString().replace(/[:.]/g, "-"));
   const homes = mkdtempSync(join(tmpdir(), "sc-"));
   mkdirSync(outDir, { recursive: true });
   const stub = startModelStub(join(outDir, "model-stub.log"));
@@ -343,8 +372,8 @@ await withLiveBrowser({ tempPrefix: "ovis-send-conformance-", args: ["--no-sandb
         // short: Pi's extension opens a socket in its agent directory, and refuses a path over 100 bytes
         const home = join(homes, `${kind}-${width[0]}`);
         const agent = new AgentPane(agentProfile(kind, home, cwd, stub.url), cwd, width === "narrow");
-        await agent.start();
         try {
+          await agent.start();
           const cases = [...textCases(paneColumns(await agent.plain())), ...STATE_CASES]
             .filter((item) => width !== "narrow" || NARROW_CASE_NAMES.has(item.name))
             .filter((item) => item.name.includes(caseFilter))
@@ -375,11 +404,7 @@ await withLiveBrowser({ tempPrefix: "ovis-send-conformance-", args: ["--no-sandb
               }
               results.push(result);
               console.log(`${result.outcome === "fail" ? "FAIL" : "PASS"} ${kind} ${width} ${item.name}: ${result.outcome}${result.problems.length ? ` (${result.problems.join("; ")})` : ""}`);
-              if (agent.pane !== paneBefore) {
-                await page.evaluate((pane) => localStorage.setItem(`ovis:view:${pane}`, "chat"), agent.pane);
-                await page.goto(`${origin}/?pane=${encodeURIComponent(agent.pane)}`);
-                await composerOf(page).box.waitFor();
-              }
+              if (agent.pane !== paneBefore) await showPane(page, agent.pane);
             }
           });
         } finally {
@@ -395,6 +420,10 @@ await withLiveBrowser({ tempPrefix: "ovis-send-conformance-", args: ["--no-sandb
 });
 
 const failed = results.filter((result) => result.outcome === "fail");
+if (results.length === 0) {
+  console.log(`no case ran: SEND_CONFORMANCE_CASES ${JSON.stringify(caseFilter)} matches none for ${agents.join(", ")} at ${widths.join(", ")}`);
+  process.exit(1);
+}
 console.log(`\n${results.length - failed.length}/${results.length} sends ended sent or cleanly not sent; versions ${JSON.stringify(versions)}`);
 console.log(`results: ${join(outDir, "send-conformance.json")}`);
 if (failed.length > 0) process.exit(1);
