@@ -703,12 +703,30 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(writes).toEqual(["prompt:new conversation"]);
   });
 
-  it.each(["lane", "attach", "switch back"])("holds a standalone Codex send across a native recovery clear during %s", async when => {
-    const { live, submit, result, writes, serialize } = standaloneCodex();
-    live.thread = null;
+  function codexReporter() {
     const watch = watchCodexResume("p", "p");
     const argv = ["/bin/codex", "resume", "01a278a1-c871-7bd3-a2a7-56de00127cc1"].map(word => Buffer.from(word).toString("base64")).join(",");
     const publish = (fields: string) => watch.feed(`\x1b]7577;pid=41001:time=1700000000:${fields}:mac=${"0".repeat(64)}\x1b\\`);
+    return { watch, argv, publish };
+  }
+
+  it.each([null, "pi"])("does not retarget a waiting Codex send after a clear to %s", agent => {
+    const { watch, argv, publish } = codexReporter();
+    try {
+      publish(`argv=${argv}`);
+      const waiting = captureSubmittedTarget("p", false, () => null, false);
+      const next = { agent, codexSelection: undefined };
+      expect(() => verifyCodexArrival(waiting, next)).not.toThrow();
+      publish("clear=1");
+      expect(() => verifyCodexArrival(waiting, next)).toThrow(/terminal or agent session changed/);
+      expect(() => verifyCodexArrival(captureSubmittedTarget("p", false, () => null, false), next)).not.toThrow();
+    } finally { watch.close(); }
+  });
+
+  it.each(["lane", "attach", "switch back"])("holds a standalone Codex send across a native recovery clear during %s", async when => {
+    const { live, submit, result, writes, serialize } = standaloneCodex();
+    live.thread = null;
+    const { watch, argv, publish } = codexReporter();
     try {
       publish(`argv=${argv}`);
       live.beforeWrite = () => watch.feed("ordinary output");

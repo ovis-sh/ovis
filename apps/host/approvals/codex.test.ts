@@ -20,6 +20,7 @@ import { connectionData, type Client } from "../core/connections.ts";
 import { createPendingDelivery } from "../core/pending.ts";
 import * as processStart from "../platform/process-start.ts";
 import * as commandSends from "../panes/command-sends.ts";
+import { onConversationDelta, type ConversationDeltaMessage } from "../agents/common/conversation-delta.ts";
 import { ConversationMonitor } from "../panes/conversation-monitor.ts";
 import { paneConversation } from "../panes/conversation.ts";
 import { parsePrompt } from "../dialogs/live.ts";
@@ -616,6 +617,36 @@ describe("Ovis on the pane's Codex server", () => {
     codex.send({ method: "thread/status/changed", params: { threadId: id, status: { type: "active", activeFlags: [] } } });
     await codex.next((message) => message["method"] === "thread/resume" && (message["params"] as Message)["threadId"] === id);
   }
+
+  it("keeps late fragments and completions out of the current Chat reply", async () => {
+    const { codex } = launched("0.179.0");
+    await running(codex);
+    await read(codex);
+    const frames: ConversationDeltaMessage[] = [];
+    cleanups.push(onConversationDelta(frame => { if (frame.pane_id === "w1:p1") frames.push(frame); }));
+    const turn = (method: string, id: string) => codex.send({ method, params: { threadId: "t1", turn: { id, status: "completed" } } });
+    const delta = (method: string, turnId: string, delta: string) => codex.send({ method, params: { threadId: "t1", turnId, itemId: turnId, delta } });
+    turn("turn/started", "first");
+    turn("turn/completed", "first");
+    delta("item/agentMessage/delta", "first", "late text");
+    delta("item/reasoning/textDelta", "first", "late thought");
+    turn("turn/started", "second");
+    delta("item/agentMessage/delta", "second", "new");
+    delta("item/agentMessage/delta", "earlier", "out of order");
+    turn("turn/completed", "first");
+    codex.send({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "idle" } } });
+    turn("turn/completed", "earlier");
+    await read(codex);
+    const whileRunning = servedTurnEnd("w1:p1");
+    delta("item/reasoning/summaryTextDelta", "first", "late summary");
+    delta("item/agentMessage/delta", "second", " reply");
+    turn("turn/completed", "second");
+    await read(codex);
+    expect(frames.map(frame => frame.delta).join("")).toBe("new reply");
+    expect(frames.filter(frame => frame.final)).toHaveLength(2);
+    expect(whileRunning).toBe("running");
+    expect(servedTurnEnd("w1:p1")).toBe("answered");
+  });
 
   it("does not advertise a writable target for a legacy TUI whose loaded threads are ambiguous", async () => {
     const { servers, program, codex } = launched("0.177.3", ["first", "second"]);

@@ -149,6 +149,8 @@ test("keeps all wrapped lines of an unpaged Codex question", async () => {
 
 test.each([
   choice(wide, first),
+  choice(wide, "Question 1/2: Which environment?\n  Should we deploy?"),
+  choice(narrow, "Question 1/1 (1 unanswered)\n  Should we deploy?"),
   choice(wide, first).replace("esc to interrupt", "f12 to interrupt"),
   choice(narrow, last).replace("tab to add notes", "⌥pgup/⌥pgdn to page\n  tab to add notes"),
   "page 2/10 · Q1/1\n+ proposed line 09\n› Type your answer (optional)\n⌥pgup/⌥pgdn to page\nenter to submit answer\nesc to interrupt",
