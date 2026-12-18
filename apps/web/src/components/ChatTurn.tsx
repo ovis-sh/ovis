@@ -734,8 +734,13 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
   const streaming = live && !waiting ? turn.parts.at(-1) : undefined;
   const last = segments.at(-1);
   const lastVisible = last?.kind === "work" && !drawn(last) ? segments.at(-2) : last;
-  const afterUpdate = live && !waiting && lastVisible?.kind === "commentary";
+  const afterUpdate = live && lastVisible?.kind === "commentary";
   const block = (run: WorkSegment | null) => {
+    if (run === null && afterUpdate && waiting) {
+      return <div role="status" className="work-block is-live is-waiting text-sm text-text-dim">
+        <span className="work-block-title-text">{t("Needs you")}</span>
+      </div>;
+    }
     const isHead = run === null || (!afterUpdate && run === head);
     const key = run === null ? `work:${turn.parts.length}` : names[runs.indexOf(run)]!;
     return <WorkBlockView key={key} paneId={paneId} parts={run?.parts ?? []} work={work} memoryKey={key}
