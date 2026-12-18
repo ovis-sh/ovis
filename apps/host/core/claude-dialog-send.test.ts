@@ -487,14 +487,13 @@ it.skipIf(!linux)("refuses Take it back while Claude works, since Esc would stop
   expect(typed()).toEqual([]);
 });
 
-it.skipIf(!linux)("takes back a withheld paste Claude folded into a placeholder", async () => {
+it.skipIf(!linux).each(["send", "take_back"] as const)("%s leaves a folded paste to Terminal even when its line count matches", async action => {
   const text = "first\nsecond\nthird";
   const again = await withheldPaste(text, "❯ [Pasted text #1 +5 lines]");
-  screen = [RULE, "❯ [Pasted text #1 +2 lines]", RULE].join("\n");
-  let keys = 0;
-  onCall = call => { if (call.method === "pane.send_keys" && ++keys === 2) screen = [RULE, "❯ ", RULE].join("\n"); };
-  await submit()("w:p1", text, text.replace(/\n/g, "\r"), Date.now(), false, undefined, again("take_back"));
-  expect(typed().map(call => call.params["keys"])).toEqual([["esc"], ["esc"]]);
+  screen = [RULE, "❯ [Pasted text #2 +2 lines]", RULE].join("\n");
+  await expect(submit()("w:p1", text, text.replace(/\n/g, "\r"), Date.now(), false, undefined, again(action)))
+    .rejects.toMatchObject({ code: "input_changed" });
+  expect(typed()).toEqual([]);
 });
 
 it.skipIf(!linux).each(["matching", "wrong-lines", "extra-words"] as const)(
