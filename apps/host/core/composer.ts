@@ -436,7 +436,7 @@ export const CLAUDE_DIALOG_WAIT_MS = 10 * 60_000;
  * send's own (a queued message's pending writer, a composer send's connection).
  */
 export async function freeClaudeBox(writer: Writer, paneId: string, working: boolean, authorize: () => void, deadline: number, automatic = false, sent = lastChatSubmitted(paneId),
-  target = localClaude("claude") ? claudeWriteTarget(paneId, claudeGeneration(paneId)) : undefined, pastedHere = false): Promise<void> {
+  target = localClaude("claude") ? claudeWriteTarget(paneId, claudeGeneration(paneId)) : undefined, withheld = false): Promise<void> {
   let refused: unknown;
   const allowed = (): boolean => { try { authorize(); return target?.current() !== false; } catch (error) { refused = error; return false; } };
   const writerRefusal = () => writer.kind === "ovis" ? writer.targetGuard?.refusal?.() : undefined;
@@ -444,9 +444,8 @@ export async function freeClaudeBox(writer: Writer, paneId: string, working: boo
   const [live, colors] = await claudeBoxReads(paneId);
   if (!claudeInputDraft(live, colors)) return;
   const box = claudeDraftRows(live);
-  // `pastedHere`: Take it back on a paste whose Enter was withheld, folded or not, which Claude never recorded as sent
-  const typed = claudeRestoredDraft(live, colors, sent, true) !== null || (pastedHere && sent !== null && claudeFoldedPasteMatches(live, sent));
-  if (box === null || working || automatic || (!typed && !await restoredPaste(paneId, live, sent))) {
+  const typed = claudeRestoredDraft(live, colors, sent, true) !== null;
+  if (box === null || working || automatic || (!typed && (withheld || !await restoredPaste(paneId, live, sent)))) {
     throw new InputDraftError(claudeClearableDraft(live, colors), undefined, claudeSendAnywayBox(live), claudeRefusalMessage(live));
   }
   const confirm = target ? () => target.confirm(() => claudeInputReady(paneId, undefined, { restored: box })).catch(() => false) : undefined;
@@ -519,7 +518,8 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
   if (!draft) return !expected || (!("withheld" in expected && expected.withheld) && (claudeInputBoxContent(screen) ?? "❯") === "❯");
   if (!expected) return false;
   return claudeRestoredDraft(screen, colors, expected.pasted, true) !== null
-    || claudeFoldedPasteMatches(screen, expected.pasted);
+    // A later paste can have the same line count. Only the initial Enter may use the folded placeholder.
+    || (!expected.withheld && claudeFoldedPasteMatches(screen, expected.pasted));
 }
 
 /** The chat's own last message, which Claude put back folded into one paste placeholder, by Claude's own records (#3563). */
