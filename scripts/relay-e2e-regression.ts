@@ -308,7 +308,12 @@ async function main(): Promise<void> {
 
     const roster = await workspaceCreate({ cwd: desk.dir, label: "relay-e2e-roster" });
     workspaces.push(roster.workspace.workspace_id);
-    await page.locator(`.workspace-group[data-workspace=${JSON.stringify(roster.workspace.workspace_id)}]`).waitFor();
+    // the row comes with the roster read the PC's notice asks for (machines-changed, lib/machineEventStream.ts), an HTTP
+    // stream the page's relay mux opens only while its OPEN budget allows (CLIENT_OPEN_RATE, refilled on the page's
+    // clock): once the steps above spent that budget the read waits for page time, which this frozen clock gives only
+    // when run. 4 s of it refill 64 opens, and stay short of the roster's own reads (POLL_MS, STREAM_BACKSTOP_MS)
+    const rosterRow = page.locator(`.workspace-group[data-workspace=${JSON.stringify(roster.workspace.workspace_id)}]`);
+    await frames(page, "the new workspace's row from the roster read its notice asked for", () => rosterRow.isVisible(), 4_000);
     note(`roster: workspace ${roster.workspace.workspace_id} created in herdr -> its sidebar row arrived over the relay's event stream`);
 
     const enrolled = desk.devices.list(null).length;
