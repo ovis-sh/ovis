@@ -19,7 +19,7 @@ import { paneContextPress } from "./lib/paneCanvas.ts";
 import { PaneOpenFile } from "./components/PaneOpenFile.tsx";
 import { DocPanel } from "./components/DocPanel.tsx";
 import { BrowserPanelSlot } from "./components/BrowserPanelSlot.tsx";
-import { webPage as pageFor } from "./lib/webPanel.ts";
+import { keptPage, webPage as pageFor } from "./lib/webPanel.ts";
 import { PANE_DRAG_TYPE, paneDragData, slotSide, type SplitSlot } from "./lib/split.ts";
 import { PaneFollowContext } from "./lib/paneSubmitContext.ts";
 import { SplitDividers } from "./components/SplitDividers.tsx";
@@ -245,7 +245,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                   renderPage={(doc, close) => {
                     // the page as this window frames it; an address it cannot frame has no page to show, and its tab says so.
                     // Its connection is its own PC's, as the roster says: the header's chip speaks for the terminal in front alone
-                    const page = pageFor(doc.url, machineId, window.location, true);
+                    const page = doc.panelId === undefined ? pageFor(doc.url, machineId, window.location, true) : keptPage(doc.url, machineId, window.location);
                     return page === null ? null : <BrowserPanelSlot placed panelId={doc.panelId} page={page} hidden={false} docked covered={false} watching={auth?.role === "watch"} live={machine?.state === "connected"}
                       machines={machines} machineId={machineId} pane={owner} open={opensNothing} close={close} />;
                   }} /> : undefined}

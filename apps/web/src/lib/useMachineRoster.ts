@@ -480,6 +480,8 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
       const machine = machinesRef.current.find((m) => m.id === payload.machine_id);
       if (!machine) return;
       const message = payload.message;
+      // a paired PC's own panels changed there (its own `browser-panels` frame): this PC's are told as a machine event
+      if (message.type === "browser-panels") { if (machine.id !== "local") browserPanels.changedOnPc(machine.id); return; }
       if (message.type === "pane-status") {
         onPaneStatus(machine, message, takeNotificationTargetRef);
         pendingStatuses.push({ machineId: machine.id, message });

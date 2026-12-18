@@ -754,6 +754,8 @@ export class MachineManager {
   }
   /** a PC the own window opened (openAccountPc): only that window drives it, and only that window is shown it */
   ownWindowDrives(id: string): boolean { return this.machines.get(id)?.windowKey !== undefined; }
+  /** how a PC of this server's is reached, without reading the roster; undefined for none of them (this PC included) */
+  kindOf(id: string): Machine["kind"] | undefined { return this.machines.get(id)?.machine.kind; }
   trackTerminal(id: string, close: () => void): () => void {
     const runtime = this.machines.get(id);
     runtime?.terminals.add(close);
