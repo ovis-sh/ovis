@@ -90,6 +90,8 @@ export interface BrowserPanelState {
    * frames its page, a localhost page of that PC included (`remote` is null). Null for a panel the server keeps.
    */
   keeper: string | null;
+  /** that PC is connected now: its control is read only then (components/BrowserPanelSlot.tsx) */
+  keeperLive: boolean;
   /** Asks the server again where the page is framed: after a refusal another try can end, and with every reload. */
   reload: () => void;
 }
@@ -327,7 +329,8 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
 
   if (page === null || address === null) return null;
   const reload = (): void => setTries((count) => count + 1);
-  if (pc === null || keeper !== null) return { servedBy, address, held, remote: null, keeper, reload };
+  const keeperLive = keeper !== null && machines.find((machine) => machine.id === keeper)?.state === "connected";
+  if (pc === null || keeper !== null) return { servedBy, address, held, remote: null, keeper, keeperLive, reload };
   const said = answer !== null && answer.page === page && answer.tries === tries ? answer : null;
   // nothing the server could keep it for: this device only watches, the server keeps no panels, or the pane it was
   // opened from is another PC's. And a placed page no panel is known of, which nobody here asked for: it was closed
@@ -338,5 +341,5 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
     : openedFrom !== null && openedFrom.machineId !== servedBy ? "pane_not_found"
     : placed && !asked ? "browser_panel_closed"
     : null;
-  return { servedBy, address, held, remote: { frame: failure === null && said !== null && "frame" in said ? said.frame : null, failure }, keeper, reload };
+  return { servedBy, address, held, remote: { frame: failure === null && said !== null && "frame" in said ? said.frame : null, failure }, keeper, keeperLive, reload };
 }

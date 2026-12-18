@@ -43,7 +43,7 @@ export function BrowserPanelSlot({ covered, panelStart, inView = true, ...option
   // that PC is connected and this window shows, once this window reads that PC's own panels
   const keeper = panel?.keeper ?? null;
   const pcAsks = keeper === null ? null : browserPanels.pcRequestsOf(keeper);
-  const reachable = keeper === null || (inView && pcAsks !== null && machines.find((machine) => machine.id === keeper)?.state === "connected");
+  const reachable = keeper === null || (inView && pcAsks !== null && panel?.keeperLive === true);
   const read = page !== null && panel !== null && panel.remote === null && !hidden && reachable;
   const driven = useBrowserControl(read ? panel.held?.panelId ?? null : null, pcAsks ?? undefined, keeper !== null);
   if (page === null || panel === null || hidden) return null;
