@@ -11,6 +11,7 @@ import { drawsNoDroplet } from "./draws-no-droplet.ts";
 import { sheetsSettled } from "./sheets-settled.ts";
 import type { Machine } from "../packages/protocol/protocol.ts";
 import { routeDrained } from "./drained-route.ts";
+import { machineEventTold } from "./machine-event-wait.ts";
 import { recordHistory, tracedWait } from "./history-trace.ts";
 import type { FileViewerShared } from "./file-viewer-regression.ts";
 import type { FileViewerReader } from "./file-viewer-reader-regression.ts";
@@ -73,6 +74,10 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
       await readerContext.close();
     }
   }
+  // A part that starts with these units has read nothing of the server yet, which may still be on its first read of
+  // herdr: the roster names this PC before it holds its session. Its machine events say when it does.
+  await machineEventTold(origin, (event) => event.type === "machines" && Boolean(event.machines.find((machine) => machine.id === "local")?.snapshot),
+    "the server held this PC's session", 15_000);
   const roster: { machines: Machine[] } = await (await context.request.get(`${origin}/api/machines`)).json();
   const local = roster.machines.find((machine) => machine.id === "local");
   assert.ok(local?.snapshot);
