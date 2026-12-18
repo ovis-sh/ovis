@@ -100,7 +100,7 @@ export const COMPOSER_JA: Record<string, string> = {
   "Take it back": "取り消す",
   "Taken back from Claude Code's input box: “{message}”": "Claude Code の入力欄から取り戻しました：「{message}」",
   "Not sent yet: the message is in Claude Code's input box, but Enter was held back because a menu could not be ruled out.": "まだ送信されていません：メッセージは Claude Code の入力欄にありますが、メニューの可能性を排除できなかったため Enter は押していません。",
-  "Nothing was pressed: Claude Code's input box no longer holds exactly this message. Check the terminal.": "何も押していません：Claude Code の入力欄がこのメッセージそのままではなくなりました。ターミナルを確認してください。",
+  "Ovis could not verify the pasted message in Claude Code. Check the terminal.": "Claude Code に貼り付けたメッセージを確認できませんでした。ターミナルを確認してください。",
   "Send anyway": "そのまま送信",
   "Not sent: Claude Code's input box in the terminal may not be empty. It shows “{box}”.": "未送信: ターミナルの Claude Code 入力欄が空ではない可能性があります。入力欄には「{box}」と表示されています。",
   "Not sent: it waited too long behind an earlier message, and nothing was typed. Send it again.": "未送信: 前のメッセージの後で長く待ちすぎたため、何も入力されませんでした。もう一度送信してください。",

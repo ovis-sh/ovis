@@ -64,12 +64,12 @@ export type DraftRefusal = { note: string; draft: string } | { note: string; any
 
 /**
  * A Claude send pasted with its Enter withheld (FALLBACK_ENTER_WITHHELD_MESSAGE), or Send it or Take it back refused:
- * `changed` when Claude's box no longer holds exactly the message (`input_changed`), `note` for any other reason.
+ * `changed` when the paste cannot be verified (`input_changed`), `note` for any other reason.
  */
 export function withheldRefusal(text: string, note?: string, changed = false): DraftRefusal {
   return {
     note: changed
-      ? t("Nothing was pressed: Claude Code's input box no longer holds exactly this message. Check the terminal.")
+      ? t("Ovis could not verify the pasted message in Claude Code. Check the terminal.")
       : note ?? t("Not sent yet: the message is in Claude Code's input box, but Enter was held back because a menu could not be ruled out."),
     withheld: text,
   };

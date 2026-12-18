@@ -10,9 +10,8 @@ export const NO_AGENT_MESSAGE = "No agent is in front of this pane now; nothing 
 /** The fallback paste finished, but the bridge deliberately did not send its separate Enter. */
 export const FALLBACK_ENTER_WITHHELD_MESSAGE = "The message was pasted, but the terminal menu could not be ruled out before Enter. Check the terminal before sending again.";
 
-/** The bridge's `input_changed` message: Send it or Take it back found Claude Code's box no longer holding exactly the withheld paste. */
 export const WITHHELD_WORKING_MESSAGE = "Claude is working, and Esc would stop its turn, so nothing was pressed. Take it back once Claude is done.";
-export const WITHHELD_CHANGED_MESSAGE = "Claude Code's input box no longer holds exactly the pasted message, so nothing was pressed. Check the terminal.";
+export const WITHHELD_CHANGED_MESSAGE = "Ovis could not verify the pasted message in Claude Code. Check the terminal.";
 
 /**
  * The bridge's `submit_changed` message when Send now queued its message in a working Grok and pressed nothing more
