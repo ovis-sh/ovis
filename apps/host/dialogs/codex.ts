@@ -53,15 +53,19 @@ function parseCodexContinueMenu(screen: string): ParsedPrompt | null {
   });
 }
 
-const QUESTION_PROGRESS = /^Question (\d+)\/(\d+)\b/;
+const QUESTION_PROGRESS = /^Question (\d+)\/(\d+)(?=$| \(\d+ unanswered\)| · )/;
 const QUESTION_PAGE = /(?:^| · )page (\d+)\/(\d+)\b/;
 
 function progressRow(lines: string[], before: number): number {
+  let progress = -1;
   for (let i = before - 1; i >= Math.max(0, before - 48); i--) {
     const line = cleanLine(lines[i]!);
-    if (QUESTION_PROGRESS.test(line) || /^page \d+\/\d+\b/.test(line)) return i;
+    // A question can itself quote a progress row. Never let it hide the page indicator.
+    const question = QUESTION_PROGRESS.test(line);
+    if ((question || line.startsWith("page ")) && QUESTION_PAGE.test(line)) return i;
+    if (progress < 0 && question) progress = i;
   }
-  return -1;
+  return progress;
 }
 
 // Codex 0.179 moves the page number to the start of the progress row on narrow screens.

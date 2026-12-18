@@ -719,6 +719,14 @@ export class Connection {
     return threadId !== null && !this.subagents.has(threadId) && (this.thread === null || threadId === this.thread);
   }
 
+  private matchesLiveTurn(id: unknown): boolean {
+    if (typeof id !== "string") return true;
+    if (this.completed.has(id)) return false;
+    // Codex can announce idle before turn/completed. Keep the last announced turn until its own end.
+    const active = this.runningTurn ?? this.turnId;
+    return active === null || active === id || this.completed.has(active);
+  }
+
   private tellFailure(turnId: string): void {
     if (this.toldFailedTurn === turnId) return;
     this.toldFailedTurn = turnId;
@@ -832,21 +840,16 @@ export class Connection {
         publishConversationDelta(this.paneId, { reset: true });
         break;
       }
-      case "item/agentMessage/delta": {
-        if (threadId === null || threadId !== this.thread || this.subagents.has(threadId)) break;
-        const delta = typeof params["delta"] === "string" ? params["delta"] : "";
-        if (delta === "") break;
-        const itemId = typeof params["itemId"] === "string" ? params["itemId"] : undefined;
-        publishConversationDelta(this.paneId, { kind: "text", delta, ...(itemId !== undefined ? { itemId } : {}) });
-        break;
-      }
+      case "item/agentMessage/delta":
       case "item/reasoning/summaryTextDelta":
       case "item/reasoning/textDelta": {
         if (threadId === null || threadId !== this.thread || this.subagents.has(threadId)) break;
+        if (!this.matchesLiveTurn(params["turnId"])) break;
         const delta = typeof params["delta"] === "string" ? params["delta"] : "";
         if (delta === "") break;
         const itemId = typeof params["itemId"] === "string" ? params["itemId"] : undefined;
-        publishConversationDelta(this.paneId, { kind: "thinking", delta, ...(itemId !== undefined ? { itemId } : {}) });
+        const kind = method === "item/agentMessage/delta" ? "text" : "thinking";
+        publishConversationDelta(this.paneId, { kind, delta, ...(itemId !== undefined ? { itemId } : {}) });
         break;
       }
       case "thread/settings/updated": {
@@ -886,13 +889,14 @@ export class Connection {
       case "turn/completed": {
         const turn = isObject(params["turn"]) ? params["turn"] : {};
         const id = typeof turn["id"] === "string" ? turn["id"] : null;
-        if (this.ownTurn(threadId)) {
+        const current = this.matchesLiveTurn(id);
+        if (current && this.ownTurn(threadId)) {
           this.turn = turn["status"] === "failed" ? "failed" : "answered";
           if (threadId === this.thread && this.turn === "failed" && id !== null && (this.turnId === null || this.turnId === id)) this.tellFailure(id);
         }
         if (threadId !== null && threadId === this.thread) {
           // the end of a turn before the one the server named last is not the end of that one
-          if (id === null || this.runningTurn === null || this.runningTurn === id) this.threadRuns(false);
+          if (current) this.threadRuns(false);
           // one that names no turn is no named turn's end: which turn ended can no longer be told
           if (id === null) this.tellTurnEnds(false);
           else {
@@ -904,7 +908,7 @@ export class Connection {
             }
             this.tellTurnEnds(true, (wanted) => wanted === id);
           }
-          publishConversationDelta(this.paneId, { reset: true, final: true });
+          if (current) publishConversationDelta(this.paneId, { reset: true, final: true });
         }
         break;
       }

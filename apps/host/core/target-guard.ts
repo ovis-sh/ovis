@@ -109,8 +109,11 @@ export function verifyCodexArrival(
     }
     return;
   }
-  if (identity.agent === "codex" && submitted.codexReport && identity.codexReport !== submitted.codexReport) {
-    throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "codex-arrival-report-changed");
+  if (submitted.codexReport) {
+    const current = identity.agent === "codex" ? identity.codexReport : codexResumeHint(submitted.paneId);
+    if (current !== submitted.codexReport) {
+      throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "codex-arrival-report-changed");
+    }
   }
   if (identity.agent === "codex" && typeof identity.codexSelection === "string") {
     throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "codex-arrival-unexpected-selection");
