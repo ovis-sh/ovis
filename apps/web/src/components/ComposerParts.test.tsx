@@ -203,7 +203,7 @@ it("offers Send it and Take it back for a message pasted with its Enter withheld
   expect(box().value).toBe("");
 });
 
-it("sends a withheld message with Send it and empties the box, but never one edited here since", async () => {
+it("sends a withheld message with Send it and empties the box, and acts on the message pasted, never on an edit or a command here", async () => {
   const sent: unknown[][] = [];
   const withheld = (text: string) => ({ note: "Not sent yet: Enter was held back.", withheld: text });
   await page.render(<Composer {...props({ onSend: (...args) => { sent.push(args); return args.length < 7 ? withheld(args[0] as string) : true; } })} />);
@@ -215,11 +215,30 @@ it("sends a withheld message with Send it and empties the box, but never one edi
   expect(all(".composer-note")).toHaveLength(0);
   await page.type(box(), "hi");
   await key("Enter");
-  await page.type(box(), "hi!");
+  await page.type(box(), "/btw new question");
   await click(all(".composer-note-action")[0]!);
-  expect(sent).toHaveLength(3);
-  expect(page.one(".composer-note-text").textContent).toBe("The message here changed since it was pasted, so nothing was pressed. Check Claude Code's input box in the terminal.");
-  expect(box().value).toBe("hi!");
+  expect(sent[3]).toEqual(["hi", undefined, false, false, false, false, "send"]);
+  expect(box().value).toBe("/btw new question");
+  composerDrafts.set(draftKey, "", "replace");
+});
+
+it("acts on a withheld quick reply, putting it back here only over an empty box", async () => {
+  settings = { ...settings, showQuickReplies: true, quickReplies: ["yes"] };
+  const sent: unknown[][] = [];
+  await page.render(<Composer {...props({ onSend: (...args) => { sent.push(args); return args.length < 7 ? { note: "Not sent yet.", withheld: args[0] as string } : true; } })} />);
+  await click(page.one(".composer-quick[role=\"group\"] .composer-quick-reply"));
+  await click(all(".composer-note-action")[1]!);
+  expect(sent[1]).toEqual(["yes", undefined, false, false, false, false, "take_back"]);
+  expect(box().value).toBe("yes");
+  await page.type(box(), "my own words");
+  await click(page.one(".composer-quick[role=\"group\"] .composer-quick-reply"));
+  await click(all(".composer-note-action")[1]!);
+  expect(box().value).toBe("my own words");
+  expect(page.one(".composer-note-text").textContent).toBe("Taken back from Claude Code's input box: “yes”");
+  await click(page.one(".composer-quick[role=\"group\"] .composer-quick-reply"));
+  await click(all(".composer-note-action")[0]!);
+  expect(sent.at(-1)).toEqual(["yes", undefined, false, false, false, false, "send"]);
+  expect(box().value).toBe("my own words");
   composerDrafts.set(draftKey, "", "replace");
 });
 

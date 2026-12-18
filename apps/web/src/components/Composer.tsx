@@ -599,8 +599,7 @@ export function Composer({
 
   /** `clearDraft`: the terminal draft a DraftRefusal named, which the user asked to clear and send over;
    * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter. */
-  // `withheld`: Send it on the message a withheld note names, which goes only while the box still holds it
-  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false, withheld?: string): boolean => {
+  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false): boolean => {
     if (composingRef.current) return false;
     if (viewOnly || !connected || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
     if (origin !== undefined && origin !== thread) {
@@ -643,10 +642,6 @@ export function Composer({
     if (message.length > MAX_COMPOSER_CHARS) {
       setNote(carried.length > 0 ? t("Too long with the comments: remove a comment or shorten the message.")
         : t("{max}-character limit · {count} over", { max: formatChars(MAX_COMPOSER_CHARS), count: formatChars(message.length - MAX_COMPOSER_CHARS) }));
-      return false;
-    }
-    if (withheld !== undefined && message !== withheld) {
-      setNote(t("The message here changed since it was pasted, so nothing was pressed. Check Claude Code's input box in the terminal."));
       return false;
     }
     const sentComments = carried;
@@ -707,8 +702,7 @@ export function Composer({
       try {
         // a message with comments goes only to an agent: a shell would read `> quote` as a redirect
         const agentOnly = sentComments.length > 0 || composerDrafts.isAgentOnly(draftKey);
-        const result = withheld !== undefined ? onSend(message, undefined, false, agentOnly, false, false, "send")
-          : now ? onSend(message, clearDraft, sendAnyway, agentOnly, true)
+        const result = now ? onSend(message, clearDraft, sendAnyway, agentOnly, true)
           : hold ? onSend(message, clearDraft, sendAnyway, agentOnly, false, true)
           : agentOnly ? onSend(message, clearDraft, sendAnyway, true) : onSend(message, clearDraft, sendAnyway);
         if (!(result instanceof Promise)) { settle(result); ended(); return true; }
@@ -746,12 +740,14 @@ export function Composer({
   connectedRef.current = connected;
   const { commitWait, sendTapped, sendCommitted } = useCommitWait({ connected, drops, send, sendRef, connectedRef, textRef, textareaRef, composingRef, setNote });
 
-  const sendBeside = useCallback((deliver: () => ReturnType<typeof onSend>, draft?: string) => {
+  /** `sent`: what to do here once the PC confirms the delivery */
+  const sendBeside = useCallback((deliver: () => ReturnType<typeof onSend>, draft?: string, sent?: () => void) => {
     if (!connected || sending) return;
     if (draft === undefined) setNote(null);
     const askedOf = openCard.current;
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (!mounted.current) return;
+      if (result === true) sent?.();
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
       if (typeof result !== "boolean") setNote(typeof result === "string" || "withheld" in result ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
@@ -777,8 +773,21 @@ export function Composer({
   }, [connected, draftKey, sending]);
   const sendQuick = useCallback((reply: string) => sendBeside(() => onSend(reply)), [onSend, sendBeside]);
   const sendDraft = useCallback((draft: string) => sendBeside(() => onSend(draft, draft), draft), [onSend, sendBeside]);
-  // the message stays in this box, where it has been since its Enter was withheld
-  const takeBack = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "take_back")), [onSend, sendBeside]);
+  // Send it and Take it back act on the message Claude Code's box holds, which the PC checks, never on what this box holds
+  // now: it may have been edited, or a quick reply never put the message here
+  const sendWithheld = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "send"), undefined, () => {
+    if (textRef.current !== message) return;
+    replaceText("");
+    setCaret(0);
+    caretRef.current = 0;
+  }), [onSend, sendBeside, replaceText]);
+  const takeBack = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "take_back"), undefined, () => {
+    if (textRef.current === message) return;
+    if (textRef.current.trim() !== "") { setNote(t("Taken back from Claude Code's input box: “{message}”", { message })); return; }
+    replaceText(message);
+    setCaret(message.length);
+    caretRef.current = message.length;
+  }), [onSend, sendBeside, replaceText]);
   const { pasteReading, pasteAndSend } = usePasteAndSend({
     connected, sending, text, saved, draftKey, draftKeyRef, send, secretUp, textRef, caretRef, setCaret, attachmentsRef, composingRef,
     mounted, drops, connectedRef, setNote,
@@ -929,7 +938,7 @@ export function Composer({
         cannotSend={!connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
         onRetry={retryUpload} onPasteAsText={pasteAttachmentAsText} onSendDraft={sendDraft}
         onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)}
-        onSendWithheld={(message) => send(undefined, false, false, false, message)} onTakeBack={takeBack} />
+        onSendWithheld={sendWithheld} onTakeBack={takeBack} />
 
       <SideQuestions paneId={paneId} readOnly={viewOnly} onAddToMessage={addToMessage} />
 

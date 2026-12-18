@@ -106,7 +106,8 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       const asDraft = clearDraft !== undefined && text === clearDraft;
       if (pane !== null && asDraft && answering !== null) return submitNote("agent_blocked", "");
       // a hold is typed into nothing now: it is never an answer, and its Send now checks the menu then
-      if (pane !== null && answering !== null && !hold) {
+      // Send it and Take it back are never an answer: the PC refuses them while a menu is open
+      if (pane !== null && answering !== null && !hold && withheld === undefined) {
         // never typed into the agent's menu: only as one of its options, or its own reply row
         const choice = answerFromText(answering, text);
         if (choice === null) return answerRefusal(answering);
@@ -122,7 +123,11 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         const sentAt = Date.now(), sentAfter = pane === null ? null : waitingBaseline(waitingKey(machineId, pane));
         const result = submitComposerMessage(text, "immediate", undefined, false, undefined, undefined, false, false, undefined, { expectedTarget: undefined, current }, withheld);
         return result === null ? false : result.then((answer) => {
-          if (!answer.ok) return answer.code === "input_changed" ? withheldRefusal(text, answer.code) : submitRefusal(answer.code, answer.message, answer.draft, answer.box, agent);
+          if (!answer.ok) {
+            // the paste stays in Claude's box after any other refusal, and so does the way out of it, unless the Claude it went to is gone
+            if (answer.code === "pending_target_changed") return submitRefusal(answer.code, answer.message, answer.draft, answer.box, agent);
+            return withheldRefusal(text, answer.code === "input_changed" ? undefined : submitNote(answer.code, answer.message, agent), answer.code === "input_changed");
+          }
           if (withheld === "send" && pane !== null && current()) {
             setChatLocalSend((now) => ({ key: now.key + 1, navigationGeneration: chatNavigation.current }));
             rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started));

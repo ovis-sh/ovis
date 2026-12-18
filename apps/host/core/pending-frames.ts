@@ -489,6 +489,10 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             && (!submittedClaude || current.identity.claudeSelection !== submittedClaude)) {
             throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
           }
+          // Send it and Take it back belong to the Claude the paste went to: no other agent's path may type them
+          if (message.withheld !== undefined && current?.identity.agent !== "claude") {
+            throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+          }
           if (message.resend_id !== undefined) {
             const stored = pending.resendTarget(message.resend_id);
             // The sender's record can expire before its held receipt. Never bind an unknown copy to today's Agy.
