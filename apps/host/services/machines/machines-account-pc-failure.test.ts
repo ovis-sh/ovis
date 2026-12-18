@@ -28,5 +28,5 @@ it("never remembers a dropped connection or a local deadline after sending confi
 it("reports a refusal without claiming a previous local pairing is required", () => {
   const refused = accountPcFailure(new RelayPcRefused("That PC did not accept this PC.", { cause: new MuxProtocolError("auth_failed", "refused") }), { confirmationSent: false, aborted: false });
   expect(refused.failure).toBe("refused");
-  expect(refused.message).toBe("That PC did not take the request. Check for Ovis updates on that PC and try again.");
+  expect(refused.message).toBe("That PC did not take the request. Check account access and the Ovis version on that PC.");
 });

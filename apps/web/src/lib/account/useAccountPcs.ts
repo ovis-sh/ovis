@@ -228,7 +228,7 @@ type AccountPcFailure = { server_id: string; message: string; code?: string; sig
 /** What a row says of an add that failed, in the page's language: the PC's server says it in English only. */
 function failureWords(error: unknown, t: ReturnType<typeof useT>): string {
   switch (error instanceof ApiError ? error.code : null) {
-    case "account_pc_refused": return t("That PC did not take the request. Check for Ovis updates on that PC and try again.");
+    case "account_pc_refused": return t("That PC did not take the request. Check account access and the Ovis version on that PC.");
     case "account_pc_declined": return t("Not approved");
     case "account_pc_unanswered": return t("That PC did not respond in time. Try again.");
     case "account_pc_outdated": return t("Update Ovis on that PC");

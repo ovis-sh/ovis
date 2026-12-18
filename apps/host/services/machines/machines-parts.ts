@@ -14,7 +14,7 @@ import type { WebForwards } from "./port-forward.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { AccountPcError } from "./account-pc-offer.ts";
 import { RelayAdmissionTimeoutError } from "../../../../packages/mux/relay-channel.ts";
-import { MuxProtocolError } from "../../../../packages/mux/relay-mux.ts";
+import { MuxProtocolError, PAIR_PC_INELIGIBLE } from "../../../../packages/mux/relay-mux.ts";
 import { type RelayPcKey, RelayPcOutdated, RelayPcRefused, type RelayPcTunnel, type RouteProbes, type WindowRelayPcKey } from "./relay-pc.ts";
 import { importPublicKey } from "../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.ts";
@@ -307,11 +307,14 @@ export function accountPcFailure(error: unknown, { confirmationSent, aborted }: 
         return new AccountPcError("unanswered", "That PC did not finish adding this one in time. Nothing was added.", { cause: error });
       }
       if (at instanceof MuxProtocolError && (at.code === "auth_failed" || at.code === "auth_revoked")) {
+        if (at.code === "auth_failed" && at.message === PAIR_PC_INELIGIBLE) {
+          return new AccountPcError("refused", "That PC can no longer accept the connection. Check account access and try again.", { cause: error });
+        }
         return new AccountPcError("declined", "That PC did not let this one in. Nothing was added.", { cause: error });
       }
     }
   }
-  if (error instanceof RelayPcRefused) return new AccountPcError("refused", "That PC did not take the request. Check for Ovis updates on that PC and try again.", { cause: error });
+  if (error instanceof RelayPcRefused) return new AccountPcError("refused", "That PC did not take the request. Check account access and the Ovis version on that PC.", { cause: error });
   return new AccountPcError("offline", `That PC could not be reached through the relay: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
 }
 

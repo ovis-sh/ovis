@@ -379,7 +379,9 @@ device signed in to the account named in a fresh admission, from a peer that pro
 key on this channel, at most one at a time, and lets it in only once the account still lists this PC.
 Once its proof holds it spends one of the five account joins a minute and takes one of the three places
 waiting approvals take, shown to nobody. If either limit is full, the PC returns `resource_exhausted`
-so the caller can retry after a pause. A request abandoned while it holds that place counts toward 20
+so the caller can retry after a pause. If eligibility changes during confirmation, the PC sends
+`auth_failed` with the detail `pc_join_ineligible`. The requesting PC can retry on the same listing
+when eligibility returns. A request abandoned while it holds that place counts toward 20
 failures of its own, while a refused request before its proof, or one whose listing the account
 refuses or cannot answer, gives the place back and counts nothing. The PC asking holds the
 other's key from the account's directory, checked against its id, so a relay cannot stand in for
