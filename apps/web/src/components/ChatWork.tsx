@@ -753,7 +753,7 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
   const blockTitleCls = `work-block-title flex-[0_1_auto] [font-variant-numeric:var(--font-numeric)] whitespace-nowrap ${live ? `inline-flex items-center gap-[var(--space-2)] ${waiting ? "text-text-dim" : "text-text"} font-medium` : "text-text-dim font-normal"}`;
   return <section ref={visibleRef} className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"} w-full flex flex-col`}>
     <div className="work-block-line flex items-center gap-[var(--space-2)]">
-      <button type="button" className={`${WORK_BLOCK_HEAD_CLS} flex-1 min-w-0`} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" className={WORK_BLOCK_HEAD_CLS} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={WORK_BLOCK_CARET_CLS} aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
         <span className={blockTitleCls}>{live && !waiting && <WorkingMark prefix="work-block" />}<span className="work-block-title-text">{title}</span></span>
         {hasActiveStep && <span className="work-block-active-step inline-flex items-center gap-[5px] flex-[0_1_auto] min-w-0 overflow-hidden text-text font-mono text-xs whitespace-nowrap">

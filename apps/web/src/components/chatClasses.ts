@@ -115,16 +115,16 @@ export const CHAT_FRESH_FADE_CLS =
   "data-[fresh=true]:transition-opacity data-[fresh=true]:duration-[var(--dur-base)] data-[fresh=true]:ease-out data-[fresh=true]:starting:opacity-0 data-[fresh=true]:motion-reduce:transition-none";
 
 const WORK_HEAD_COMMON_CLS =
-  "group/head flex items-center gap-[var(--space-2)] w-full min-h-[var(--control-h)] [@media(pointer:fine)]:min-h-[28px] [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation px-[var(--space-1)] border-0 rounded-md bg-transparent text-text-dim text-left transition-[background-color,color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none";
+  "group/head flex items-center gap-[var(--space-2)] min-h-[var(--control-h)] [@media(pointer:fine)]:min-h-[28px] [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:touch-manipulation px-[var(--space-1)] border-0 rounded-md bg-transparent text-text-dim text-left transition-[background-color,color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none";
 
 export const WORK_BLOCK_HEAD_CLS =
-  `work-block-head ${WORK_HEAD_COMMON_CLS} text-sm cursor-pointer hover:[--work-shimmer-surface:var(--bg-hover)] hover:bg-hover hover:text-text`;
+  `work-block-head ${WORK_HEAD_COMMON_CLS} w-auto max-w-full min-w-0 text-sm cursor-pointer hover:[--work-shimmer-surface:var(--bg-hover)] hover:bg-hover hover:text-text`;
 
 export const WORK_PENDING_HEAD_CLS =
-  `work-block-head ${WORK_HEAD_COMMON_CLS} text-sm cursor-default [--work-shimmer-surface:var(--surface-card)]`;
+  `work-block-head ${WORK_HEAD_COMMON_CLS} w-full text-sm cursor-default [--work-shimmer-surface:var(--surface-card)]`;
 
 export const WORK_ROW_HEAD_CLS =
-  `work-row-head ${WORK_HEAD_COMMON_CLS} font-mono text-xs cursor-pointer hover:[--work-shimmer-surface:var(--bg-hover)] hover:bg-hover hover:text-text aria-expanded:bg-[color-mix(in_srgb,var(--bg-elevated)_55%,transparent)] aria-expanded:shadow-[var(--surface-highlight)] aria-expanded:text-text`;
+  `work-row-head ${WORK_HEAD_COMMON_CLS} w-full font-mono text-xs cursor-pointer hover:[--work-shimmer-surface:var(--bg-hover)] hover:bg-hover hover:text-text aria-expanded:bg-[color-mix(in_srgb,var(--bg-elevated)_55%,transparent)] aria-expanded:shadow-[var(--surface-highlight)] aria-expanded:text-text`;
 
 const WORK_CARET_COMMON_CLS =
   "work-row-caret flex-none inline-flex items-center justify-center w-[var(--fs-sm)] h-[var(--fs-sm)] text-text-dim transition-opacity duration-[var(--dur-fast)] ease-out motion-reduce:transition-none group-aria-expanded/head:opacity-85 group-hover/head:opacity-90 [&_svg]:w-full [&_svg]:h-full";
