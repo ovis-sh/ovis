@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { finalStep, HERDR_MOUSE_SCROLL_LINES, wheelSteps } from "./wheelSteps.ts";
 import { layoutScroll } from "./layoutScroll.ts";
 import { claimTouchStroke, TOUCH_STROKE_CLAIMED } from "./touchClaim.ts";
-import { drawerSettleMs, drawerSettles, EDGE_PX, FLING_SPEED, SWIPE_PX, swipeVerdict, watchDrawerSwipe as watchDrawerSwipeListener } from "./edgeSwipe.ts";
+import { cancelDrawerSwipeSettle, drawerSettleMs, drawerSettles, EDGE_PX, FLING_SPEED, SWIPE_PX, swipeVerdict, watchDrawerSwipe as watchDrawerSwipeListener } from "./edgeSwipe.ts";
 
 // Most listener fixtures model an available drawer without rendering the app shell.
 const watchDrawerSwipe = (isOpen: () => boolean, setOpen: (open: boolean) => void, canOpen = () => true) =>
@@ -775,6 +775,94 @@ describe("watchDrawerSwipe", () => {
     expect(drawer.style["transform"]).toBe("translate3d(0, 0, 0)");
     for (const fn of [...transitionListeners]) fn({ target: drawer } as unknown as Event);
     expect(calls).toEqual([true]);
+
+    stop();
+    delete doc["getElementById"];
+  });
+
+  test("missing touchend recovery transfers its settle to the new stroke instead of racing with it", () => {
+    let left = -70;
+    const transitionListeners = new Set<EventListener>();
+    const drawer = {
+      style: {} as Record<string, string>,
+      classList: { contains: (cls: string) => cls === "is-open" },
+      getBoundingClientRect: () => ({ width: 300, left }),
+      addEventListener: (type: string, fn: EventListener) => { if (type === "transitionend") transitionListeners.add(fn); },
+      removeEventListener: (type: string, fn: EventListener) => { if (type === "transitionend") transitionListeners.delete(fn); },
+      setAttribute: () => {},
+      removeAttribute: () => {},
+    };
+    const scrim = { style: {} as Record<string, string> };
+    const doc = (globalThis as Record<string, unknown>)["document"] as Record<string, unknown>;
+    doc["getElementById"] = (id: string) => (id === "workspace-drawer" ? drawer : null);
+    doc["querySelector"] = (selector: string) => (selector === ".scrim" ? scrim : null);
+
+    const calls: boolean[] = [];
+    const stop = watchDrawerSwipe(() => true, (next) => calls.push(next));
+    const event = (x: number, timeStamp: number) => ({
+      touches: [{ clientX: x, clientY: 400 }], target: null, timeStamp,
+      preventDefault: () => {}, stopPropagation: () => {},
+    });
+
+    // Drag open drawer left 70px without sending touchend.
+    listeners.get("touchstart")!(event(300, 0));
+    listeners.get("touchmove")!(event(230, 20));
+    expect(drawer.style["transform"]).toBe("translate3d(-70.00px, 0, 0)");
+
+    // New touchstart arrives without prior touchend: must capture any settle it creates.
+    listeners.get("touchstart")!(event(250, 100));
+    expect(transitionListeners.size).toBe(0);
+    expect(drawer.style["transform"]).toBe("translate3d(-70.00px, 0, 0)");
+    listeners.get("touchmove")!(event(150, 120));
+    expect(drawer.style["transform"]).toBe("translate3d(-170.00px, 0, 0)");
+
+    stop();
+    delete doc["getElementById"];
+  });
+
+  test("tapping the scrim or explicitly closing during an opening glide keeps the drawer closed", () => {
+    let left = -100;
+    const transitionListeners = new Set<EventListener>();
+    const drawer = {
+      style: {} as Record<string, string>,
+      classList: { contains: () => false },
+      getBoundingClientRect: () => ({ width: 300, left }),
+      addEventListener: (type: string, fn: EventListener) => { if (type === "transitionend") transitionListeners.add(fn); },
+      removeEventListener: (type: string, fn: EventListener) => { if (type === "transitionend") transitionListeners.delete(fn); },
+      setAttribute: () => {},
+      removeAttribute: () => {},
+    };
+    const scrim = { style: {} as Record<string, string> };
+    const doc = (globalThis as Record<string, unknown>)["document"] as Record<string, unknown>;
+    doc["getElementById"] = (id: string) => (id === "workspace-drawer" ? drawer : null);
+    doc["querySelector"] = (selector: string) => (selector === ".scrim" ? scrim : null);
+
+    const calls: boolean[] = [];
+    const stop = watchDrawerSwipe(() => false, (next) => calls.push(next));
+    const event = (x: number, timeStamp: number, target: unknown = null) => ({
+      touches: [{ clientX: x, clientY: 400 }], target, timeStamp,
+      preventDefault: () => {}, stopPropagation: () => {},
+    });
+
+    // Flick closed drawer open, then tap the scrim mid-glide.
+    listeners.get("touchstart")!(event(4, 0));
+    listeners.get("touchmove")!(event(180, 20));
+    listeners.get("touchend")!({ type: "touchend", touches: [], timeStamp: 25, target: null });
+    listeners.get("touchstart")!(event(350, 60, scrim));
+    listeners.get("touchend")!({ type: "touchend", touches: [], timeStamp: 80, target: scrim });
+    expect(drawer.style["transform"]).toBe("translate3d(-100%, 0, 0)");
+    for (const fn of [...transitionListeners]) fn({ target: drawer } as unknown as Event);
+    expect(calls).toEqual([]);
+
+    // Flick closed drawer open again, then explicitly close via cancelDrawerSwipeSettle(false).
+    listeners.get("touchstart")!(event(4, 200));
+    listeners.get("touchmove")!(event(180, 220));
+    listeners.get("touchend")!({ type: "touchend", touches: [], timeStamp: 225, target: null });
+    expect(transitionListeners.size).toBe(1);
+    cancelDrawerSwipeSettle(false);
+    expect(transitionListeners.size).toBe(0);
+    expect(drawer.style["transform"]).toBe("");
+    expect(calls).toEqual([]);
 
     stop();
     delete doc["getElementById"];

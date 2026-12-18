@@ -2265,15 +2265,14 @@ button {
 }
 
 @media (max-width: 640px) {
-  .modal-scrim:not(.image-lightbox-scrim, .mermaid-lightbox-scrim) {
+  .modal-scrim {
     /* styles.css is wrapped in @layer legacy; !important overrides Tailwind's bg-scrim utility
-       so the GPU-composited ::before layer is the only backdrop on phones. Lightboxes keep
-       their own opaque or blurred theme backdrop. */
+       so the GPU-composited ::before layer is the only backdrop on phones. */
     background: transparent !important;
     isolation: isolate;
   }
 
-  .modal-scrim:not(.image-lightbox-scrim, .mermaid-lightbox-scrim)::before {
+  .modal-scrim::before {
     content: "";
     position: fixed;
     inset: 0;
@@ -2286,8 +2285,19 @@ button {
     animation: scrim-in var(--dur-sheet) var(--ease-out);
   }
 
-  .modal-scrim:is(.image-lightbox-scrim, .mermaid-lightbox-scrim) {
-    animation: scrim-in var(--dur-sheet) var(--ease-out);
+  .modal-scrim.image-lightbox-scrim {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  .modal-scrim.image-lightbox-scrim::before {
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+
+  .modal-scrim.mermaid-lightbox-scrim::before {
+    background: var(--bg);
   }
 
   .modal-scrim > :not([data-base-ui-focus-guard]) {
@@ -2328,13 +2338,20 @@ button {
     pointer-events: none;
   }
 
-  .modal-scrim.is-leaving:not(.image-lightbox-scrim, .mermaid-lightbox-scrim)::before,
-  .modal-scrim.is-leaving:is(.image-lightbox-scrim, .mermaid-lightbox-scrim) {
+  .modal-scrim.is-leaving::before {
     animation: scrim-out var(--dur-sheet-out) var(--ease-out) forwards;
   }
 
   .modal-scrim.is-leaving > :not([data-base-ui-focus-guard]) {
     animation: sheet-out var(--dur-sheet-out) var(--ease-out) forwards;
+  }
+}
+
+@media (max-width: 640px) and (prefers-contrast: more) {
+  .modal-scrim.image-lightbox-scrim::before {
+    background: var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 

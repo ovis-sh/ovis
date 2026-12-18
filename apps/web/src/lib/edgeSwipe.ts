@@ -91,6 +91,13 @@ function scrollOrigins(target: EventTarget | null): { node: HTMLElement; top: nu
   return origins;
 }
 
+let activeCancelSettle: ((targetOpen?: boolean) => void) | null = null;
+
+/** Aborts any in-flight swipe release glide whose target differs from `targetOpen` (or always if omitted). */
+export function cancelDrawerSwipeSettle(targetOpen?: boolean): void {
+  activeCancelSettle?.(targetOpen);
+}
+
 /** Listens on the whole document; returns the cleanup. */
 export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean) => void, canOpen: () => boolean): () => void {
   const narrow = window.matchMedia("(max-width: 768px)");
@@ -159,13 +166,17 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
       warmed.style.visibility = "";
     }
   };
-  const discardSettle = (): void => {
+  const discardSettle = (targetOpen?: boolean): void => {
     const active = pendingSettle;
-    pendingSettle = null;
-    active?.abort("discard");
+    if (active !== null && (targetOpen === undefined || active.targetOpen !== targetOpen)) {
+      pendingSettle = null;
+      active.abort("discard");
+    }
     const caught = caughtSettle;
-    caughtSettle = null;
-    if (caught !== null) clearInline(caught.drawer, caught.scrim);
+    if (caught !== null && (targetOpen === undefined || caught.targetOpen !== targetOpen)) {
+      caughtSettle = null;
+      clearInline(caught.drawer, caught.scrim);
+    }
   };
   /** Commits React drawer state and clears inline overrides only once `.is-open` matches `open`. */
   const commitAndClear = (drawer: HTMLElement, scrim: HTMLElement | null, width: number, open: boolean, commitOpen: boolean): void => {
@@ -242,6 +253,10 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
     clearTouchOrigin();
     unlockScroll();
     clearPrewarm();
+    // the last stroke still holds the drawer: a second finger, or its end never came (the element
+    // it began on left the page and took its touches with it). End it first so any settle it starts
+    // is captured by the hold path right below instead of racing with the new stroke.
+    const endedFollow = follow !== null ? onEnd() : undefined;
     let caught: { drawer: HTMLElement; scrim: HTMLElement | null; width: number; shown: number; targetOpen: boolean; committed: boolean } | null = null;
     if (pendingSettle !== null) {
       const active = pendingSettle;
@@ -257,9 +272,7 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
       caught = { ...prev, committed: state === prev.targetOpen };
     }
     const touch = event.touches[0];
-    // the last stroke still holds the drawer: a second finger, or its end never came (the element
-    // it began on left the page and took its touches with it). It lets go where it was first
-    const open = follow !== null ? onEnd() : caught !== null ? caught.targetOpen : isOpen();
+    const open = caught !== null ? caught.targetOpen : (endedFollow !== undefined ? endedFollow : isOpen());
     start = event.touches.length === 1 && touch && narrow.matches && document.querySelector(MODAL) === null && (open || (canOpen() && !scrolledAside(event.target) && !onDivider(event.target)))
       && !editable(event.target) && !selecting()
       ? { x: touch.clientX, y: touch.clientY, open, at: event.timeStamp,
@@ -430,7 +443,9 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
     clearPrewarm();
     if (held === null) {
       if (resume !== null) {
-        const target = forcedState ?? resume.targetOpen;
+        const tappedScrim = event?.type === "touchend" && resume.targetOpen && resume.scrim !== null
+          && (event.target === resume.scrim || (typeof resume.scrim.contains === "function" && event.target instanceof Node && resume.scrim.contains(event.target)));
+        const target = forcedState ?? (tappedScrim ? false : resume.targetOpen);
         if (!narrow.matches) clearInline(resume.drawer, resume.scrim);
         else startSettle(resume.drawer, resume.scrim, resume.width, resume.shown, target, 0);
         return target;
@@ -471,6 +486,7 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
   };
   const onBackground = (): void => { onEnd(); };
   const onVisibility = (): void => { if (document.visibilityState === "hidden") onEnd(); };
+  activeCancelSettle = discardSettle;
   window.addEventListener?.("blur", onBackground);
   window.addEventListener?.("pagehide", onBackground);
   document.addEventListener("visibilitychange", onVisibility);
@@ -483,6 +499,7 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
   document.addEventListener("touchend", onEnd, { capture: true, passive: true });
   document.addEventListener("touchcancel", onEnd, { capture: true, passive: true });
   return () => {
+    if (activeCancelSettle === discardSettle) activeCancelSettle = null;
     clearTouchOrigin();
     unlockScroll();
     clearPrewarm();
