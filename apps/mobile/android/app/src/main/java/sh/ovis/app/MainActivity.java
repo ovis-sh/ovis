@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -78,6 +79,8 @@ public class MainActivity extends BridgeActivity {
     private boolean pageShown;
 
     private int lastPublishedImeDp = -1;
+
+    private ImeOverlayAnimator imeAnimator;
 
     /**
      * The hosted shell this build carries, when this activity opens the hosted origin (home, or a relay PC under it) and
@@ -467,7 +470,9 @@ public class MainActivity extends BridgeActivity {
                 }
             );
         }
-        followThemeColor(pageHost == null ? Collections.singleton(appOrigin) : new HashSet<>(Arrays.asList(appOrigin, origin)));
+        Set<String> bridgeOrigins = pageHost == null ? Collections.singleton(appOrigin) : new HashSet<>(Arrays.asList(appOrigin, origin));
+        followThemeColor(bridgeOrigins);
+        if (imeAnimator != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) imeAnimator.attachBridge(bridgeOrigins);
         if (pageHost != null) {
             // CapacitorCookies is off (not in the plugins configuration), yet its load() still adds a
             // JavaScript interface whose setCookie writes a cookie for any origin, open to every page
@@ -1015,6 +1020,10 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         answerTimer.removeCallbacksAndMessages(null);
+        if (imeAnimator != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            imeAnimator.destroy();
+            imeAnimator = null;
+        }
         super.onDestroy();
     }
 
@@ -1061,18 +1070,33 @@ public class MainActivity extends BridgeActivity {
      * from under the bars itself, so the page gets no such insets and nothing changes.
      */
     private void keepClearOfNavigationButtons() {
-        View page = (View) bridge.getWebView().getParent();
+        View decor = getWindow().getDecorView();
+        WebView webView = bridge.getWebView();
+        ViewGroup page = (ViewGroup) webView.getParent();
         int bars = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
+        boolean overlayIme = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R;
+        if (overlayIme && imeAnimator == null) {
+            imeAnimator = new ImeOverlayAnimator(getWindow(), webView, imeDp -> lastPublishedImeDp = imeDp);
+        }
         bridge.addWebViewListener(
             new WebViewListener() {
                 @Override
-                public void onPageCommitVisible(WebView webView, String url) {
-                    if (lastPublishedImeDp >= 0) sendNativeImeToPage(webView, lastPublishedImeDp);
+                public void onPageStarted(WebView view) {
+                    if (imeAnimator != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        imeAnimator.onPageStarted();
+                    }
                 }
 
                 @Override
-                public void onPageLoaded(WebView webView) {
-                    if (lastPublishedImeDp >= 0) sendNativeImeToPage(webView, lastPublishedImeDp);
+                public void onPageCommitVisible(WebView view, String url) {
+                    boolean active = imeAnimator != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && imeAnimator.isPageOptedIn();
+                    if (lastPublishedImeDp >= 0) sendNativeImeToPage(view, lastPublishedImeDp, active);
+                }
+
+                @Override
+                public void onPageLoaded(WebView view) {
+                    boolean active = imeAnimator != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && imeAnimator.isPageOptedIn();
+                    if (lastPublishedImeDp >= 0) sendNativeImeToPage(view, lastPublishedImeDp, active);
                 }
             }
         );
@@ -1080,8 +1104,17 @@ public class MainActivity extends BridgeActivity {
             Insets under = insets.getInsets(bars);
             Insets buttons = insets.getInsets(WindowInsetsCompat.Type.tappableElement());
             Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
-            int decorBottom = getWindow().getDecorView().getPaddingBottom();
-            publishNativeIme(ime.bottom);
+            boolean overlayActive = imeAnimator != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && imeAnimator.isPageOptedIn();
+            int rawImeBottom = ime.bottom;
+            if (overlayActive) {
+                WindowInsetsCompat root = ViewCompat.getRootWindowInsets(decor);
+                if (root != null) {
+                    rawImeBottom = root.isVisible(WindowInsetsCompat.Type.ime())
+                        ? root.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                        : 0;
+                }
+                imeAnimator.onInsetsApplied(rawImeBottom);
+            }
             PageInsets result = PageInsets.compute(
                 under.left,
                 under.right,
@@ -1089,10 +1122,13 @@ public class MainActivity extends BridgeActivity {
                 buttons.left,
                 buttons.right,
                 buttons.bottom,
-                ime.bottom,
-                decorBottom
+                rawImeBottom,
+                decor.getPaddingBottom()
             );
             view.setPadding(result.clearLeft, 0, result.clearRight, result.clearBottom);
+            if (!overlayActive || imeAnimator.shouldPublishInsets()) {
+                publishNativeIme(rawImeBottom, overlayActive);
+            }
             if (!result.changesInsets()) return insets;
             WindowInsetsCompat.Builder out = new WindowInsetsCompat.Builder(insets);
             if (result.clearsBars()) {
@@ -1106,17 +1142,20 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
-    private void publishNativeIme(int imeBottomPx) {
+    private void publishNativeIme(int imeBottomPx, boolean overlayIme) {
         int imeDp = PageInsets.imeDp(imeBottomPx, getResources().getDisplayMetrics().density);
         if (imeDp == lastPublishedImeDp) return;
         lastPublishedImeDp = imeDp;
         WebView webView = bridge != null ? bridge.getWebView() : null;
-        if (webView != null) sendNativeImeToPage(webView, imeDp);
+        if (webView != null) sendNativeImeToPage(webView, imeDp, overlayIme);
     }
 
-    private static void sendNativeImeToPage(WebView webView, int imeDp) {
+    private static void sendNativeImeToPage(WebView webView, int imeDp, boolean overlayIme) {
         webView.evaluateJavascript(
-            "window.__ovisNativeIme=" + imeDp + ";window.dispatchEvent(new CustomEvent('ovis-native-ime',{detail:" + imeDp + "}));",
+            "window.__ovisNativeImeOverlay=" + (overlayIme ? "true" : "false")
+                + ";document.documentElement.toggleAttribute('data-ime-overlay'," + (overlayIme ? "true" : "false") + ")"
+                + ";window.__ovisNativeIme=" + imeDp
+                + ";window.dispatchEvent(new CustomEvent('ovis-native-ime',{detail:" + imeDp + "}));",
             null
         );
     }
