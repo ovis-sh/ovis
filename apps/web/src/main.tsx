@@ -14,7 +14,7 @@ import { App } from "./App.tsx";
 import { AppCrash, CrashProbe } from "./components/AppCrash.tsx";
 import { LazySurface } from "./components/LazySurface.tsx";
 import { loadChatView } from "./components/chatViewLoader.ts";
-import { SettingsDialog } from "./components/lazySurfaces.ts";
+import { Composer, SettingsDialog } from "./components/lazySurfaces.ts";
 import { RenderBoundary } from "./components/RenderBoundary.tsx";
 import { SignInReturn } from "./components/SignInReturn.tsx";
 import { browserOtherPcs } from "./lib/account/browserPcs.ts";
@@ -58,17 +58,16 @@ function startupSettings() {
 }
 const initialSettings = startupSettings();
 const query = new URLSearchParams(pageSearch());
-const SLOW_ENTRY_MS = 50;
-const slowEntry = () => (performance.getEntriesByName(import.meta.url, "resource")[0]?.duration ?? 0) >= SLOW_ENTRY_MS;
 if (signInReturn === null && reader === null && !query.get("settings")) {
   const view = query.get("view");
   const coarse = window.matchMedia?.("(pointer: coarse)").matches === true;
   const openingView = view === "terminal" || view === "chat" ? view : defaultLens(null, initialSettings.defaultView, coarse);
   if (openingView === "chat") {
     loadChatView();
-  } else if (view === "terminal" && slowEntry()) {
+    void Composer.preload();
+  } else if (openingView === "terminal") {
     void preloadGhostty();
-    void monoFaceArrived(DEFAULT_SETTINGS.terminalFontSize);
+    void monoFaceArrived(initialSettings.terminalFontSize);
   }
 }
 
