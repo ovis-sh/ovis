@@ -421,7 +421,7 @@ describe("borrowed worker lifecycle", () => {
     spyOn(borrower, "runBorrowedTask").mockImplementation(async (_id, message, owner) => {
       const target = await owner.inspect();
       if (!target) throw new Error("missing target");
-      selection.resolve(owner.inspect);
+      selection.resolve(() => owner.inspect());
       report.resolve(owner.dispatch({ ...target, message, thread, turn_id: "t0001", signal: new AbortController().signal }));
       await report.promise;
     });
