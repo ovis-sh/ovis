@@ -5,6 +5,7 @@ import { DELEGATION_ENDED, type Delegation } from "../../../packages/protocol/de
 import { taskNeedsAttention, type NativeTask, type TaskAssignRequest, type TaskReport, type TaskStart, type WorkerArtifact } from "../../../packages/protocol/native-task.ts";
 import { readJsonOrUndefined } from "../platform/fs-json.ts";
 import { writePrivateState } from "../platform/private-state.ts";
+import { delegatedText } from "./delegation-send.ts";
 
 const RETENTION = 24 * 60 * 60_000;
 const MAX_RECORDS = 256;
@@ -184,7 +185,7 @@ export class NativeTasks {
   attach(id: string, binding: string, delegation: Delegation, message: string): void {
     const row = this.row(id);
     row.targetHash = digest(binding);
-    if (row.task.agent === "agy") this.agyRequests.set(row, digest(message));
+    if (row.task.agent === "agy") this.agyRequests.set(row, digest(delegatedText(message)));
     this.update(row, { delegationId: delegation.id, state: delegation.state });
     this.observe([delegation]);
   }

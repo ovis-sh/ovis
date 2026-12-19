@@ -179,15 +179,17 @@ describe("native task lifecycle", () => {
 
   it("requires the original selection and exact first message when Agy creates its ledger", async () => {
     const { client, state, orders, accepted } = host(undefined, "codex", "agy");
-    const task = await client.tasks.assign(assignment);
+    const task = await client.tasks.assign({ ...assignment, prompt: "Review\r\nthis\rfile" });
     await accepted;
+    const delivered = orders[0]!.replace("Review\r\nthis\rfile", "Review\nthis\nfile");
+    await expect(client.tasks.assign({ ...assignment, prompt: "Review\nthis\nfile" })).rejects.toMatchObject({ code: "task_key_reused" });
     state.session = "written";
     const result = { by: "B", outcome: "completed", summary: "ok" } as const;
     const proof = spyOn(agy, "agyFirstTask").mockResolvedValue({ request: "other", bindings: [assignment.target.binding] });
     await expect(client.tasks.report(task.id, result)).rejects.toMatchObject({ code: "task_target_changed" });
-    proof.mockResolvedValue({ request: orders[0]!, bindings: ["wrong"] });
+    proof.mockResolvedValue({ request: delivered, bindings: ["wrong"] });
     await expect(client.tasks.report(task.id, result)).rejects.toMatchObject({ code: "task_target_changed" });
-    proof.mockResolvedValue({ request: orders[0]!, bindings: [assignment.target.binding] });
+    proof.mockResolvedValue({ request: delivered, bindings: [assignment.target.binding] });
     expect(await client.tasks.report(task.id, result)).toMatchObject({ report: { summary: "ok" } });
     expect(await client.tasks.report(task.id, result)).toMatchObject({ report: { summary: "ok" } });
     state.session = "replacement";
