@@ -6,7 +6,7 @@
  * Nothing runs for a panel on this PC but one thing: a page of an SSH PC is reached through a port this server
  * forwards to that PC's loopback (apps/host/services/machines/port-forward.ts), opened when a window asks where to
  * frame the page and ended once no panel shows that port. A page of this PC needs nothing, and a site is drawn only
- * by the agent's browser while an agent drives it (browser-control.ts).
+ * by the agent's browser when a local SDK caller opens or drives it (browser-control.ts).
  *
  * Every change of what is kept is told to whoever listens (`subscribe`): the windows hear it as a `browser-panels`
  * machine event, so a page an agent opens with no window asking shows in every window.
@@ -73,6 +73,8 @@ export interface OpenPanel {
   url: string;
   profile?: string | undefined;
   placement?: BrowserPanelPlacement | undefined;
+  /** Only the local SDK route supplies this. A site cannot display itself in an iframe. */
+  showSite?: ((id: string) => Promise<void>) | undefined;
 }
 
 export interface BrowserPanelsOptions {
@@ -255,7 +257,7 @@ export class BrowserPanels {
    * a new one. A localhost page is the pane's own PC's; a site opens on this PC alone, whose agent browser draws it.
    * Every refusal leaves what is kept as it was.
    */
-  async open({ machineId, paneId, url: given, profile, placement }: OpenPanel): Promise<BrowserPanel> {
+  async open({ machineId, paneId, url: given, profile, placement, showSite }: OpenPanel): Promise<BrowserPanel> {
     const url = browserPanelUrl(given);
     if (url === null) throw new BrowserPanelRefused("browser_not_web");
     const drawn = drawnBy(url);
@@ -284,6 +286,22 @@ export class BrowserPanels {
       this.ahead.set(`${panel.id}\n${owner.tab_id}`, this.now());
       this.checkIn(ROSTER_LAG_MS);
     } else this.ahead.delete(`${panel.id}\n${owner.tab_id}`);
+    if (showSite && panel.runs_in === "pc") {
+      try {
+        await showSite(panel.id);
+      } catch (error) {
+        // Undo only the placement made by this request. A previously held panel, and any
+        // other tab that opened it while the browser started, must survive a failed start.
+        if (this.panels.get(panel.id) === panel && panel.owners.includes(owner)) {
+          this.keep(panel, panel.owners.flatMap(item => item !== owner ? [item] : held ? [held] : []));
+          this.changed();
+        }
+        throw error;
+      }
+      if (this.panels.get(panel.id) !== panel || !panel.owners.some(item => sameOwner(item, owner))) {
+        throw new BrowserPanelRefused("browser_panel_closed");
+      }
+    }
     return shown(panel);
   }
 

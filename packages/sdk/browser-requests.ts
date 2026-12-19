@@ -29,9 +29,12 @@ export function browserRequests(ask: Ask, base: string = BROWSER_PANELS_PATH) {
       const url = machineId === undefined ? base : `${base}?machine_id=${encodeURIComponent(machineId)}`;
       return (await ask<BrowserPanelList>(url, read(signal))).panels;
     },
-    async open(request: OpenBrowserPanelRequest, signal?: AbortSignal): Promise<BrowserPanel> {
+    async open(request: OpenBrowserPanelRequest, signal?: AbortSignal, showFor?: string): Promise<BrowserPanel> {
       const init = { method: "POST", headers: { ...FROM_APP, "content-type": "application/json" }, body: JSON.stringify(request), ...(signal && { signal }) };
-      return (await ask<BrowserPanelOpened>(base, init)).panel;
+      // The initiating pane can differ from the document's destination. Older hosts ignore
+      // the query and retain their existing two-step open/control behaviour.
+      const path = showFor === undefined ? base : `${base}?show_for=${encodeURIComponent(showFor)}`;
+      return (await ask<BrowserPanelOpened>(path, init)).panel;
     },
     async get(id: string, signal?: AbortSignal): Promise<BrowserPanel> {
       return (await ask<BrowserPanelOpened>(one(id), read(signal))).panel;

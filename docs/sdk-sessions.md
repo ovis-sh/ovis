@@ -248,12 +248,14 @@ arguments. On a new tab, check `agent_started` and `error`. Resume leaves the or
 `browser.open` shows any http(s) address as a browser panel, beside the agent's pane by default. `place` puts it
 beside a new pane split off that pane (`"split"`), in a new tab of its workspace (`"tab"`), or beside a pane or the
 focused pane of a tab it names (`{ "paneId" }`, `{ "tabId" }`). The answer names the panel and the tab and pane it
-stands beside, in that pane's own panel. A page on a PC's `localhost` is framed by each window that shows it; any
-other site opens on this PC and is drawn by the agent browser while an agent drives it.
+stands beside, in that pane's own panel. Each window frames a page on a PC's `localhost`. A local SDK call
+displays an external site in this PC's agent browser. To show someone a site, leave the panel open after
+`browser.open`. Reopening a live panel preserves its page and the person's input.
 
-`browser.control` starts driving the page for an agent in a pane of this PC, from this PC itself; the panel shows
-what the agent does, and the person's input there pauses it. The agent browser keeps one profile in Ovis's state
-folder, so sign-ins last from one control to the next; `fresh` gives a control an empty profile of its own.
+When the task calls for interaction, use `browser.control` on this PC with the original agent's pane ID.
+The first control can use the displayed page in place. Input in the panel pauses the agent. The agent
+browser keeps its own sign-ins in Ovis's state folder. A control requested with `fresh` starts a separate
+page with an empty profile.
 
 ```sh
 ovis sdk call browser.open --input '{"paneId":"w1:p1","url":"https://example.com/","place":"split"}'

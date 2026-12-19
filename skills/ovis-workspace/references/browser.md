@@ -15,7 +15,12 @@ Identify your own pane with the workspace skill first.
    another pane, `{"tabId":"ID"}` beside the focused pane of a tab. A split or tab made this way is yours (step 7
    closes it). The answer's `panel.id`, `tabId` and `paneId` say where it stands. A site opens on this PC, never
    on another PC; another PC's own `localhost` page opens there.
-2. **Start driving it.**
+
+   For an external site, a local `browser.open` shows the page in the agent browser. If the person only asked
+   to see the site, leave the panel open and stop here. Do not sign in or interact with the page.
+   Reopening a live panel keeps its current page and whoever is using it. A localhost page uses the viewer.
+2. **Start driving it when the person requested an action.** Use your original pane ID, including when you
+   placed the page in another tab or split. The first control of the displayed page keeps its position.
 
    ```sh
    ovis sdk call browser.control --input '{"panelId":"PANEL_ID","paneId":"PANE_ID"}'

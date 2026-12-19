@@ -51,7 +51,9 @@ interface Control {
   readonly agent: ControlAgent;
   /** an empty profile of its own instead of the agent profile */
   readonly fresh: boolean;
-  readonly keyHash: Buffer;
+  /** A displayed site has no agent credentials until an explicit browser.control. */
+  keyHash: Buffer | null;
+  ready: Promise<void>;
   readonly startedAt: number;
   page: ControlledPage | null;
   holder: BrowserControl["holder"];
@@ -139,30 +141,66 @@ export class BrowserControls {
     return !panes.some((candidate) => sameAgent(control.agent, { tab_id: candidate.tab_id, pane_id: candidate.pane_id, ...(candidate.terminal_id ? { terminal_id: candidate.terminal_id } : {}) }));
   }
 
-  /**
-   * Starts the agent's control of the panel, for the agent in `paneId`, any pane of this PC; `fresh` gives the page an
-   * empty profile of its own instead of the agent profile. Another agent's live control is not taken over; the same
-   * agent starting again gets a new key and the old one ends.
-   */
+  /** Display an external site in the local agent browser. Reopening a panel only observes
+   * the page already there, including a page the person is using or an agent is driving. */
+  async showSite(panelId: string, paneId: string): Promise<void> {
+    const agent = await this.pane(paneId);
+    const panel = this.options.panels.get(panelId);
+    if (this.stopped || panel.machine_id !== LOCAL_MACHINE || panel.runs_in !== "pc") throw new BrowserPanelRefused("browser_control_unavailable");
+    const control = this.controls.get(panelId) ?? this.begin(panelId, agent, false, null);
+    await control.ready;
+    if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
+  }
+
+  /** A first control can use the displayed page without navigating again. A second explicit
+   * start still retires the old driver and its key. A fresh profile gets its own page. */
   async start(panelId: string, paneId: string, fresh = false): Promise<ControlStarted> {
     if (this.options.panels.get(panelId).machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
     const agent = await this.pane(paneId);
     if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
-    // read again after the wait for the roster: the panel may be gone by now
-    const panel = this.options.panels.get(panelId);
     const held = this.controls.get(panelId);
     if (held !== undefined) {
       if (!sameAgent(held.agent, agent) && !this.agentLeft(held)) throw new BrowserPanelRefused("browser_control_held");
+      if (held.keyHash === null && !fresh && sameAgent(held.agent, agent)) {
+        await held.ready;
+        if (held.ended || this.controls.get(panelId) !== held || this.agentLeft(held)) throw new BrowserPanelRefused("browser_control_ended");
+        if (held.keyHash !== null) throw new BrowserPanelRefused("browser_control_held");
+        const key = this.newKey();
+        held.keyHash = hash(key);
+        return this.started(held, key);
+      }
+      this.lapse(held);
+      if (held.holder === "person") throw new BrowserPanelRefused("browser_control_paused");
       this.end(held);
     }
     const key = this.newKey();
+    const control = this.begin(panelId, agent, fresh, hash(key));
+    await control.ready;
+    if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
+    return this.started(control, key);
+  }
+
+  private started(control: Control, key: string): ControlStarted {
+    const cdp = this.cdp?.url(control.panelId) ?? null;
+    return { control: this.shown(control), key, ...(cdp === null ? {} : { cdp: { url: cdp, header: KEY_HEADER } }) };
+  }
+
+  private begin(panelId: string, agent: ControlAgent, fresh: boolean, keyHash: Buffer | null): Control {
+    // Check again after the roster read, before opening the page.
+    const panel = this.options.panels.get(panelId);
     const control: Control = {
-      id: crypto.randomUUID(), panelId, agent, fresh, keyHash: hash(key), startedAt: this.now(), page: null, holder: "agent", personUntil: 0, lastAction: null,
+      id: crypto.randomUUID(), panelId, agent, fresh, keyHash, ready: Promise.resolve(), startedAt: this.now(), page: null, holder: "agent", personUntil: 0, lastAction: null,
       lane: Promise.resolve(), turn: 0, inflight: null, ended: false, release: undefined, cdp: new Set(),
     };
     // kept before the first await: a second agent asking meanwhile finds it held
     this.controls.set(panelId, control);
     this.changed(panelId);
+    control.ready = this.open(control, panel.url);
+    return control;
+  }
+
+  private async open(control: Control, url: string): Promise<void> {
+    const { panelId, fresh } = control;
     let page: ControlledPage;
     try {
       page = await this.options.openPage({
@@ -187,22 +225,20 @@ export class BrowserControls {
     await this.turn(control, async () => {
       const stop = new AbortController();
       control.inflight = stop;
-      try { await page.navigate(panel.url, stop.signal); } catch { /* the page says why itself (a dev server not up yet): the control stands */ }
+      try { await page.navigate(url, stop.signal); } catch { /* the page says why itself (a dev server not up yet): the control stands */ }
       finally { if (control.inflight === stop) control.inflight = null; }
-      control.lastAction = { by: "agent", kind: "navigate", target: panel.url, at: this.now() };
+      control.lastAction = { by: "agent", kind: "navigate", target: url, at: this.now() };
     });
     // its pane, its panel or its browser went while the page loaded: no key for a control that is gone
     if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
     this.changed(panelId);
-    const cdp = this.cdp?.url(panelId) ?? null;
-    return { control: this.shown(control), key, ...(cdp === null ? {} : { cdp: { url: cdp, header: KEY_HEADER } }) };
   }
 
   /** A live panel of this exact terminal. A second page is ambiguous. Never return the control key. */
   forTerminal(terminalId: string) {
     const matches = [...this.controls.values()].filter(c => !c.ended && c.page && c.agent.terminal_id === terminalId);
     const only = matches[0];
-    if (matches.length !== 1 || !only || this.agentLeft(only)) return null;
+    if (matches.length !== 1 || !only || only.keyHash === null || this.agentLeft(only)) return null;
     return { panelId: only.panelId, controlId: only.id, paneId: only.agent.pane_id };
   }
 
@@ -230,7 +266,7 @@ export class BrowserControls {
     const control = this.controls.get(panelId);
     if (control === undefined) throw new BrowserPanelRefused("browser_control_ended");
     const given = hash(key);
-    if (!timingSafeEqual(given, control.keyHash)) throw new BrowserPanelRefused("browser_control_not_yours");
+    if (control.keyHash === null || !timingSafeEqual(given, control.keyHash)) throw new BrowserPanelRefused("browser_control_not_yours");
     return control;
   }
 

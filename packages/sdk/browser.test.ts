@@ -72,13 +72,13 @@ describe("client.browser", () => {
     expect(await browser.open("w1:p1", SITE, { place: { paneId: "w1:p4" } })).toMatchObject({ tabId: "w1:t2", paneId: "w1:p4" });
     expect(calls.map((call) => `${call.method} ${call.path} ${JSON.stringify(call.body ?? null)}`)).toEqual([
       'POST /api/pane/split {"pane_id":"w1:p1","direction":"right"}',
-      `POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p2","url":"${SITE}","placement":"pane"}`,
+      `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p2","url":"${SITE}","placement":"pane"}`,
       "GET /api/session/passive null",
       'POST /api/tab/create {"workspace_id":"w1"}',
-      `POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p3","url":"${SITE}","placement":"pane"}`,
+      `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p3","url":"${SITE}","placement":"pane"}`,
       "GET /api/session/passive null",
-      `POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p5","url":"${SITE}","placement":"pane"}`,
-      `POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p4","url":"${SITE}","placement":"pane"}`,
+      `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p5","url":"${SITE}","placement":"pane"}`,
+      `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p4","url":"${SITE}","placement":"pane"}`,
     ]);
   });
 
@@ -96,7 +96,7 @@ describe("client.browser", () => {
     await expect(browser.open("w1:p1", "https://example.com/", { place: "split" })).rejects.toMatchObject({ code: "browser_panels_full" });
     expect(calls.map((call) => `${call.method} ${call.path} ${JSON.stringify(call.body ?? null)}`)).toEqual([
       'POST /api/pane/split {"pane_id":"w1:p1","direction":"right"}',
-      'POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p2","url":"https://example.com/","placement":"pane"}',
+      'POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p2","url":"https://example.com/","placement":"pane"}',
       'POST /api/pane/close {"pane_id":"w1:p2"}',
     ]);
   });

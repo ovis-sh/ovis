@@ -134,10 +134,37 @@ it("keeps the panel of a tab made a moment ago through the roster reads that cat
     expect(await sdk.browser.list()).toEqual([panel]);
   }));
 
-it("opens a site beside the agent's pane, in a split and in a new tab, each in that pane's own panel", () =>
-  served(async ({ sdk }) => {
+it("shows a site beside the agent, in a split and in a new tab, all opened by the original agent", () =>
+  served(async ({ sdk, context }) => {
+    const { browserPanels, core } = context.services;
+    const visits: string[] = [];
+    const controls = new BrowserControls({
+      panels: browserPanels!, machines: () => core.machines!.list(), localSnapshot: core.passiveSnapshot,
+      openPage: async ({ onFrame }) => {
+        let url = "";
+        return {
+          targetId: "preview", wire: fakeWire("preview").wire, url: () => url, title: () => "Example",
+          navigate: async target => {
+            visits.push(target);
+            url = target;
+            onFrame({ data: "data:image/jpeg;base64,AA==", width: 1280, height: 800 });
+          },
+          evaluate: async () => null, click: async () => {}, type: async () => {}, press: async () => {},
+          scroll: async () => {}, screenshot: async () => "", close() {},
+        };
+      },
+    });
+    (context.services as unknown as { browserControls: BrowserControls }).browserControls = controls;
     const site = "https://example.com/";
     const beside = await sdk.browser.open("t1", site);
+    expect(Object.keys(beside).sort()).toEqual(["paneId", "panel", "tabId"]);
+    expect((await sdk.browser.controlState(beside.panel.id)).control?.target_id).toBe("preview");
+    expect((await controls.state(beside.panel.id)).frame?.data).toBe("data:image/jpeg;base64,AA==");
+    await sdk.browser.open("t1", site);
+    const started = await sdk.browser.control(beside.panel.id, "t1");
+    await sdk.browser.open("t1", site);
+    expect(visits).toEqual([site]);
+    expect((await started.driver.state()).control?.target_id).toBe("preview");
     expect(beside).toMatchObject({ tabId: "original", paneId: "t1", panel: { url: site, runs_in: "pc", profile: "agent" } });
     const split = await sdk.browser.open("t1", "https://example.com/split", { place: "split" });
     expect(split.tabId).toBe("original");
@@ -148,9 +175,15 @@ it("opens a site beside the agent's pane, in a split and in a new tab, each in t
     expect([there.tabId, there.paneId]).toEqual([tab.tabId, tab.paneId]);
     const onPane = await sdk.browser.open("t1", "https://example.com/pane", { place: { paneId: split.paneId } });
     expect([onPane.tabId, onPane.paneId]).toEqual(["original", split.paneId]);
-    for (const opened of [beside, split, tab, there, onPane]) expect(opened.panel.owners).toEqual([expect.objectContaining({ tab_id: opened.tabId, pane_id: opened.paneId, placement: "pane" })]);
+    for (const opened of [beside, split, tab, there, onPane]) {
+      expect(opened.panel.owners).toEqual([expect.objectContaining({ tab_id: opened.tabId, pane_id: opened.paneId, placement: "pane" })]);
+      expect((await sdk.browser.controlState(opened.panel.id)).control?.agent.pane_id).toBe("t1");
+    }
+    expect(visits).toHaveLength(5);
+    await started.driver.end();
     await expect(sdk.browser.open("t1", site, { place: "elsewhere" as never })).rejects.toMatchObject({ kind: "usage", code: "invalid_arguments" });
     await expect(sdk.browser.open("t1", site, { place: { tabId: "no-such-tab" } })).rejects.toMatchObject({ code: "tab_not_found" });
+    controls.stop();
   }));
 
 /** Who asks where an SSH PC's page is framed. What a case leaves out is the owner's own app, in a window on this PC. */
@@ -306,11 +339,12 @@ it("keeps an agent's control to this PC and its loopback, the page's frames to d
     const watcher = devices.pair(devices.startPairing().code, "Viewer", "watch");
     if (watcher === null) throw new Error("the watching device did not pair");
     const relayed: ServerContext["peer"] = { kind: "relay", device: { id: "aaaaaaaaaaaaaaaa", label: "Phone", role: "drive" }, sessionId: "s", serverId: "0123456789abcdef0123456789abcdef", key: "" };
-    interface Who { readonly address?: string | null; readonly peer?: ServerContext["peer"]; readonly auth?: string | null; readonly window?: boolean; readonly forwardedFor?: string }
+    interface Who { readonly address?: string | null; readonly peer?: ServerContext["peer"]; readonly auth?: string | null; readonly window?: boolean; readonly forwardedFor?: string; readonly sdk?: boolean }
     const relay: Who = { address: null, peer: relayed, auth: null };
     const call = async (path: string, who: Who, init: { method?: string; body?: unknown; key?: string } = {}) => {
       const headers = new Headers({ host: new URL(origin).host, "x-herdr-machine": "1" });
       if (who.window === true) headers.set("origin", origin);
+      if (who.sdk === true) headers.set("x-ovis-client", "sdk");
       if (who.auth !== null) headers.set("authorization", who.auth ?? `Bearer ${token}`);
       if (who.forwardedFor !== undefined) headers.set("x-forwarded-for", who.forwardedFor);
       if (init.key !== undefined) headers.set(KEY_HEADER, init.key);
@@ -327,6 +361,12 @@ it("keeps an agent's control to this PC and its loopback, the page's frames to d
     const { panel } = await sdk.browser.open("t1", PAGE);
     const at = `${BROWSER_PANELS_PATH}/${panel.id}/control`;
     const start = { method: "POST", body: { pane_id: "t1" } };
+
+    const place = { method: "POST", body: { pane_id: "t1", url: "https://example.com/only", placement: "pane" } };
+    for (const who of [{ window: true }, { ...relay, sdk: true }, { address: "100.64.0.7", sdk: true }, { forwardedFor: "100.64.0.7", sdk: true }]) {
+      await call(BROWSER_PANELS_PATH + "?show_for=t1", who, place);
+    }
+    expect(navigated).toEqual([]);
 
     // H2: the agent's side answers only a caller on this PC
     expect(await Promise.all([call(at, relay, start), call(at, { address: "100.64.0.7" }, start), call(at, { forwardedFor: "100.64.0.7" }, start)]).then((all) => all.map(code)))

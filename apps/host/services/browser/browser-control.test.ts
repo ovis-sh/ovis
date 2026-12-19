@@ -529,6 +529,90 @@ describe("review round 2", () => {
   }));
 });
 
+describe("display before control", () => {
+  it("shows a site without a key, keeps the person's hold and hands the exact page to the first driver", () => withTempDir("ovis-show-", async dir => {
+    const fake = pages();
+    const { controls, panels } = await setup(dir, fake.open);
+    const { id } = await panels.open({ machineId: "local", paneId: "w1:p2", url: "https://example.com/" });
+    await controls.showSite(id, "w1:p1");
+    fake.opened[0]!.frame({ data: "data:image/jpeg;base64,AA==", width: 1280, height: 800 });
+    const displayed = await controls.state(id);
+    expect(displayed.control).toMatchObject({ target_id: "target-1", agent: { pane_id: "w1:p1" }, profile: "agent" });
+    expect(displayed.frame?.width).toBe(1280);
+    expect(controls.forTerminal("term-a")).toBeNull();
+    await refused(controls.act(id, "", { kind: "read" }), "browser_control_not_yours");
+    await refused(() => controls.endByAgent(id, "key-1-secret"), "browser_control_not_yours");
+    await controls.input(id, { kind: "click", x: 42, y: 7 });
+    await controls.showSite(id, "w1:p2");
+    expect((await controls.state(id)).control?.holder).toBe("person");
+    await refused(controls.start(id, "w1:p2"), "browser_control_held");
+    await refused(controls.start(id, "w1:p1", true), "browser_control_paused");
+    const started = await controls.start(id, "w1:p1");
+    expect(started.key).toBe("key-1-secret");
+    expect(started.control).toMatchObject({ target_id: "target-1", holder: "person" });
+    await refused(controls.act(id, started.key, { kind: "press", key: "Enter" }), "browser_control_paused");
+    controls.handBack(id);
+    await controls.showSite(id, "w1:p1");
+    await controls.act(id, started.key, { kind: "press", key: "Enter" });
+    expect(fake.sent).toEqual(["1 click 42,7", "1 press Enter"]);
+    expect(fake.opened).toHaveLength(1);
+    controls.stop();
+    expect(fake.opened[0]!.closed).toBe(true);
+  }));
+
+  it("coalesces simultaneous opens and a claim during navigation, and leaves a closed site closed", () => withTempDir("ovis-show-", async dir => {
+    const fake = pages();
+    const { controls, panels } = await setup(dir, fake.open);
+    const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
+    const navigation = fake.hold("navigate");
+    const first = controls.showSite(id, "w1:p1");
+    await navigation.began;
+    const second = controls.showSite(id, "w1:p1");
+    const claim = controls.start(id, "w1:p1");
+    navigation.release();
+    const [, , { control, key }] = await Promise.all([first, second, claim]);
+    expect(control.target_id).toBe("target-1");
+    expect(fake.opened).toHaveLength(1);
+    controls.endByAgent(id, key);
+    expect((await controls.state(id)).control).toBeNull();
+    const pending = fake.hold("navigate");
+    const opening = controls.showSite(id, "w1:p1");
+    await pending.began;
+    await panels.close(id);
+    pending.release();
+    await refused(opening, "browser_control_ended");
+    expect(fake.opened.every(page => page.closed)).toBe(true);
+  }));
+
+  it("keeps localhost in the viewer and honours a fresh profile request", () => withTempDir("ovis-show-", async dir => {
+    const fake = pages();
+    const { controls, panels, panelId } = await setup(dir, fake.open);
+    await refused(controls.showSite(panelId, "w1:p1"), "browser_control_unavailable");
+    const site = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
+    await controls.showSite(site.id, "w1:p1");
+    const fresh = await controls.start(site.id, "w1:p1", true);
+    expect(fresh.control).toMatchObject({ profile: "fresh", target_id: "target-2" });
+    expect(fake.opened.map(p => [p.closed, p.fresh])).toEqual([[true, false], [false, true]]);
+    controls.stop();
+  }));
+
+  it("undoes only the new placement on a failed start and can retry the site", () => withTempDir("ovis-show-", async dir => {
+    const fake = pages();
+    const { controls, panels } = await setup(dir, fake.open);
+    const request = { machineId: "local", paneId: "w1:p1", url: "https://example.com/" };
+    const failed = () => panels.open({ ...request, showSite: id => controls.showSite(id, "missing") });
+    await refused(failed(), "pane_not_found");
+    expect(panels.list("local").filter(p => p.url === request.url)).toHaveLength(0);
+    const existing = await panels.open({ ...request, paneId: "w1:p2" });
+    await refused(failed(), "pane_not_found");
+    expect(panels.get(existing.id)).toEqual(existing);
+    const again = await panels.open({ ...request, showSite: id => controls.showSite(id, "w1:p1") });
+    expect(again.owners).toHaveLength(2);
+    expect((await controls.state(again.id)).control?.url).toBe(request.url);
+    controls.stop();
+  }));
+});
+
 interface CdpMessage { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { code: number; message: string; data?: string }; sessionId?: string }
 
 /** A tool's connection to a control's page over its DevTools Protocol, opened as Playwright opens one: the key in its header. */

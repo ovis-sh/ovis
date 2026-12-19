@@ -1218,7 +1218,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "browser.open",
     category: "browser",
     access: "write",
-    description: "Open any web page (http or https) as a browser panel standing beside a pane: beside paneId (place beside, the default), beside a new pane split off it (split), in a new tab of its workspace (tab), or beside { paneId } or the focused pane of { tabId }. Returns the panel, its tabId and paneId.",
+    description: "Show an http or https page beside paneId (the default), in a split, in a new tab, or beside { paneId } or the focused pane of { tabId }. A local call displays an external site in the agent browser. Use browser.control only to interact with it. Returns the panel, its tabId and paneId.",
     inputSchema: {
       type: "object",
       properties: {

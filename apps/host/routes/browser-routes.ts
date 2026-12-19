@@ -20,11 +20,12 @@ import { ActionFailed, type BrowserControls } from "../services/browser/browser-
 import { BrowserPanelRefused, type BrowserPanels } from "../services/browser/browser-panels.ts";
 import { MachineForwardError } from "../services/machines/port-forward.ts";
 import { updateRequestAllowed } from "../services/updates/update-api.ts";
-import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
+import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
 const fail = (code: string, message: string, status: number): Response => jsonResponse({ error: { code, message } }, status, NO_STORE);
 const OPEN_FIELDS = new Set(["machine_id", "pane_id", "url", "profile", "placement"]);
+const agentHere = ({ loopback, forwarded, ctx }: RouteRequest) => loopback && !forwarded && ctx.peer.kind !== "relay";
 
 /**
  * Whether a request may be the person's side of a control (input, hand-back), never one that carries the agent's key:
@@ -46,12 +47,11 @@ export function personCaller({ request, ctx, pairedDevice }: Pick<RouteRequest, 
  * approval: the agent names its pane on this PC, and each action carries the key the start returned.
  */
 async function control(route: RouteRequest, controls: BrowserControls, id: string, rest: readonly string[]): Promise<Response> {
-  const { request, url, ctx, loopback, forwarded, permissions } = route;
+  const { request, url, permissions } = route;
   const { method } = request;
   const key = request.headers.get(KEY_HEADER) ?? "";
-  const relay = ctx.peer.kind === "relay";
   // the agent's side: agents run on this PC, so only a caller here (B1's test for a page of this PC's loopback)
-  const agentHere = (): void => { if (!loopback || forwarded || relay) throw new BrowserPanelRefused("browser_control_elsewhere"); };
+  const requireAgent = (): void => { if (!agentHere(route)) throw new BrowserPanelRefused("browser_control_elsewhere"); };
   const person = (): void => { if (!personCaller(route)) throw new BrowserPanelRefused("browser_control_person_only"); };
   const body = async (): Promise<Record<string, unknown> | null> => {
     const value: unknown = await request.json().catch(() => null);
@@ -69,7 +69,7 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       return jsonResponse((framed ? state : { ...state, frame: null }) satisfies ControlState, 200, NO_STORE);
     }
     if (method === "POST") {
-      agentHere();
+      requireAgent();
       const given = await body();
       if (given === null || Object.keys(given).some((field) => field !== "pane_id" && field !== "fresh") || typeof given["pane_id"] !== "string" || given["pane_id"] === ""
         || (given["fresh"] !== undefined && typeof given["fresh"] !== "boolean")) {
@@ -78,7 +78,7 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       return jsonResponse(await controls.start(id, given["pane_id"], given["fresh"] === true) satisfies ControlStarted, 200, NO_STORE);
     }
     if (method !== "DELETE") return fail("method_not_allowed", "Use GET, POST or DELETE", 405);
-    agentHere();
+    requireAgent();
     controls.endByAgent(id, key);
     return jsonResponse({ ended: true }, 200, NO_STORE);
   }
@@ -96,7 +96,7 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
     if (input === null || Object.keys(given ?? {}).length !== 1) return fail("invalid_body", "Expected { input }", 400);
     return jsonResponse({ control: await controls.input(id, input) } satisfies { control: BrowserControl }, 200, NO_STORE);
   }
-  agentHere();
+  requireAgent();
   const action = agentAction(given?.["action"]);
   if (action === null || Object.keys(given ?? {}).length !== 1) return fail("invalid_body", "Expected { action }", 400);
   return jsonResponse({ result: await controls.act(id, key, action) } satisfies { result: ActionResult }, 200, NO_STORE);
@@ -115,8 +115,22 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
       || (body["profile"] !== undefined && typeof body["profile"] !== "string") || (body["placement"] !== undefined && body["placement"] !== "pane")) {
       return fail("invalid_body", "Expected { pane_id, url } and, optionally, machine_id, profile and placement", 400);
     }
+    // Only the SDK on this PC can start a browser. Opening a link in the web UI, a
+    // forwarded request, or reading a saved panel never loads an external site here.
+    // An already running CLI may predate show_for. In that case only a known agent pane
+    // can identify the opener. A split or tab made for a page can be an unrelated shell.
+    const requested = url.searchParams.get("show_for");
+    const legacy = requested === null && route.actor?.tool === "browser.open" && ctx.services.core.machines?.list()
+      .find(pc => pc.id === LOCAL_MACHINE)?.snapshot?.panes.some(pane => pane.pane_id === body["pane_id"] && pane.agent);
+    const showFor = requested ?? (legacy ? body["pane_id"] : null);
+    const display = showFor && body["placement"] === "pane" && fromSdkCaller(request.headers)
+      && agentHere(route) && !route.bridgeAuthorized && !route.pairedDevice && !route.readOnly;
     const panel = await panels.open({
       machineId: body["machine_id"] ?? LOCAL_MACHINE, paneId: body["pane_id"], url: body["url"], profile: body["profile"], placement: body["placement"],
+      showSite: display ? async id => {
+        if (!controls || !stillDrives(route)) throw new BrowserPanelRefused("browser_control_unavailable");
+        await controls.showSite(id, showFor);
+      } : undefined,
     });
     return jsonResponse({ panel } satisfies BrowserPanelOpened, 200, NO_STORE);
   }

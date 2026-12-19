@@ -5,12 +5,12 @@
  * - a page a PC serves on its own localhost (a dev server's `localhost:5173`), which the window that shows the panel
  *   frames itself;
  * - any other http(s) address, a site, which only the agent's browser on this PC draws (browser-control.ts): the panel
- *   shows that browser's frames while an agent drives the page, whether or not the site lets itself be framed.
+ *   shows that browser's frames when a local agent opens or drives the page, whether or not the site permits framing.
  *
  * What a panel is, stated on every record:
  * - `machine_id`: the PC the page is opened on. A localhost page is that PC's own; a site is opened on this PC alone.
  * - `runs_in`: where the page is drawn. `viewer`: the window that looks at it, in the app's own frame
- *   (apps/web/src/components/WebPanel.tsx). `pc`: the agent's browser on that PC, while an agent drives it.
+ *   (apps/web/src/components/WebPanel.tsx). `pc`: the agent's browser on that PC, while the page is displayed.
  * - `profile`: whose cookies and sign-ins the page uses. `viewer`: that window's own browser profile. `agent`: the
  *   agent browser's own profile on that PC (browser-control.ts), never the person's browser profile.
  * - `owners`: the tabs that hold it open, each by the pane it stands beside. `placement: "pane"`: in that pane's own
@@ -76,6 +76,8 @@ export interface BrowserPanelList { panels: BrowserPanel[] }
 /**
  * POST /api/browser-panels: `url` opened for the tab of `pane_id`, a pane of the PC `machine_id` (this PC when left
  * out), standing beside that pane; `placement: "pane"` puts it in that pane's own panel whatever the window's settings.
+ * For an external site, a local SDK request can name the originating agent's pane in the `show_for` query
+ * to display it without issuing control credentials.
  */
 export interface OpenBrowserPanelRequest {
   machine_id?: string;

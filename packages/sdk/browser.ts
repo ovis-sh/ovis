@@ -86,9 +86,8 @@ export interface CloseBrowserPanelOptions extends BrowserPanelOptions {
 /**
  * A PC's browser panels (packages/protocol/browser-panel.ts): web pages shown as panels of its tabs. A page that PC
  * serves on its own localhost is drawn by the app's own window, in that browser's profile; any other site is drawn by
- * the agent's browser on this PC while an agent drives it. `list`, `open`, `get`, `display` and `close` open, read and
- * close what the server keeps and start no browser. `control` is the one that does: a tab of the agent's browser on
- * this PC for an agent here to drive (BrowserDriver). A refusal rejects with an OvisError under the protocol's own
+ * the agent's browser on this PC. On a local connection `open` shows a site right away, with no driver key.
+ * `control` gives the agent a BrowserDriver for the displayed page. A refusal rejects with an OvisError under the protocol's own
  * code (`BrowserRefusal`), as `browser_not_web` for an address that is no web page.
  */
 export interface BrowserApi {
@@ -220,7 +219,8 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
       const { pane: beside, made } = await paneFor(paneId, where, signal);
       let panel: BrowserPanel;
       try {
-        panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement: "pane", ...(profile !== undefined ? { profile } : {}) }, signal);
+        const showFor = pc === "local" && !isLocalhostPage(url) ? paneId : undefined;
+        panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement: "pane", ...(profile !== undefined ? { profile } : {}) }, signal, showFor);
       } catch (error) {
         // the split or tab made for a page the server refused is no one's: it goes, and the refusal is told
         if (made) await sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: beside }).catch(() => undefined);
