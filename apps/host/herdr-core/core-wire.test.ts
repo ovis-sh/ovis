@@ -33,6 +33,9 @@ import { testGitEnv } from "../../../scripts/test-git.ts";
 import { connectionData, type Client } from "../core/connections.ts";
 import { createPendingDelivery, FIRST_MESSAGE_OWNER } from "../core/pending.ts";
 import { omoPanes } from "../agents/omo/omo.ts";
+import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
+import { CODEX_STARTUP_TRUST } from "../fixtures/codex-startup-trust.ts";
+import { waitingCard } from "../panes/prompt-read.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
 
@@ -2157,6 +2160,41 @@ describe("herdr-core adapter, agents", () => {
     expect(cores.flatMap((core) => core.calls).some((call) => call.method === "terminal.send")).toBe(false);
     read.mockRestore();
     expect(sidebarAgents(await sessionSnapshot(socket))).toEqual([]);
+  });
+
+  it.each([0, 1])("shows Codex startup trust as a permission and only answers explicit choice %s", async (optionIndex) => {
+    jobInProc(codexJob);
+    let text = CODEX_STARTUP_TRUST.replace("Back to Agent Command Center", "Go back to Agent Command Center");
+    const keysSent: unknown[] = [];
+    const { socket, cores } = await posix([terminal("t1", owner)], {
+      "terminal.read": () => ({ text, complete: true, how: "screen" }),
+      "terminal.keys": ({ keys }) => {
+        keysSent.push(keys);
+        if (Array.isArray(keys) && keys[0] === "down") text = text.replace("› 1.", "  1.").replace("  2.", "› 2.");
+        return { turn: 0 };
+      },
+    });
+    const previous = process.env["HERDR_SOCKET"];
+    process.env["HERDR_SOCKET"] = socket;
+    cleanups.push(() => {
+      if (previous === undefined) delete process.env["HERDR_SOCKET"];
+      else process.env["HERDR_SOCKET"] = previous;
+    });
+    const openCodeState = new OpenCodePromptState();
+    const { panes } = await sessionSnapshot(socket);
+    expect(await waitingCard(panes[0]!, panes, { openCodeState, ompLookups: new Map() })).toMatchObject({ kind: "permission" });
+    const url = new URL("http://localhost/api/pane/prompt?pane_id=t1");
+    const read = await handlePromptRequest(new Request(url), url, { openCodeState });
+    const { prompt } = await read!.json() as { prompt: { kind: string; title: string; id: string } };
+    expect(prompt).toMatchObject({ kind: "approval", title: "Trust this folder?" });
+    expect(keysSent).toEqual([]);
+    expect(cores.flatMap((core) => [...core.typed, ...core.automatic])).toEqual([]);
+    const post = new URL("/api/pane/prompt/answer", url);
+    const body = JSON.stringify({ pane_id: "t1", prompt_id: prompt.id, option_index: optionIndex });
+    const reply = await handlePromptRequest(new Request(post, { method: "POST", body }), post, { openCodeState });
+    expect(reply?.status).toBe(200);
+    expect(keysSent).toEqual(optionIndex === 0 ? [["enter"]] : [["down"], ["enter"]]);
+    expect(cores.flatMap((core) => [...core.typed, ...core.automatic])).toEqual([]);
   });
 
   it.each(["darwin", "win32"] as const)("does not read the local Linux job for %s", async (platform) => {
