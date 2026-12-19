@@ -56,6 +56,12 @@ export class MachineScopedConnection extends HcConnection {
     }
   }
 
+  /** that machine's own core version, as this PC's core lists it; null once it lists this machine no more */
+  async machineVersion(timeoutMs?: number): Promise<string | null> {
+    const { machines } = await super.call("machine.list", {}, timeoutMs);
+    return machines.find((machine) => machine.name === this.machine && machine.id === this.id)?.version ?? null;
+  }
+
   address(local: string): string {
     return `${this.id}/${local}`;
   }
@@ -69,8 +75,10 @@ export class MachineScopedConnection extends HcConnection {
     for (const key of ["terminal", "parent", "children_of"]) {
       if (typeof out[key] === "string") out[key] = this.address(out[key]);
     }
-    // what is made or read without a terminal is this machine's: its terminals, its documents, the programs it runs
-    if (method === "terminal.run" || method === "doc.get" || method === "doc.set" || method === "machine.exec") out["on"] = this.id;
+    // what is made or read without a terminal is this machine's: its terminals, its documents, the programs it runs. A
+    // core from f35a668 lists that machine's terminals alone when the list names it (`hc ls --on`), rather than every
+    // machine's for this one to keep its own; an older one (0.1.23) reads no `on` in a list and lists them all, as before
+    if (method === "terminal.run" || method === "terminal.list" || method === "doc.get" || method === "doc.set" || method === "machine.exec") out["on"] = this.id;
     return out as P;
   }
 
