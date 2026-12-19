@@ -17,8 +17,7 @@ import type { RelayDevice, RelayDeviceStore } from "../../../../../packages/mux/
 import { MuxProtocolError } from "../../../../../packages/mux/relay-mux.ts";
 import { decodeOffer } from "../../../../../packages/mux/relay-offer.ts";
 import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
-import { DIRECT_BUDGET_MS, DIRECT_HEAD_START_MS, DIRECT_SOCKETS, NETWORK_REPROBE_MIN_MS, openRelayTransport } from "./transport.ts";
-import type { RelayTransport } from "./transport.ts";
+import { DIRECT_BUDGET_MS, DIRECT_HEAD_START_MS, DIRECT_SOCKETS, NETWORK_REPROBE_MIN_MS, openRelayTransport, RelayTransport } from "./transport.ts";
 
 let restoreHerdr: (() => void) | undefined;
 beforeAll(() => { restoreHerdr = unitHerdrOnly(); });
@@ -257,6 +256,71 @@ describe("direct carriers in the relay transport", () => {
     expect(pc.channels[before]!.direct).toBe(store.saved!.direct![0]);
     expect(transport.route).toBe("direct");
     expect(relayAttempts).toBe(0);
+  });
+
+  it("keeps a direct code pairing waiting on key-proof approval past DIRECT_BUDGET_MS when the relay is unreachable", async () => {
+    const pc = await pcFixture();
+    const store = new MemoryStore();
+    const timers = new TestClock();
+    const approval = deferred<void>();
+    const shown = deferred<string>();
+    let directSignal: AbortSignal | undefined;
+    const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) throw new RelayUnreachableError(null, true);
+      directSignal = options.signal;
+      options.keyProof?.("ABCD-1234");
+      await approval.promise;
+      options.signal?.throwIfAborted();
+      const { keyProof: _keyProof, ...rest } = options;
+      return pc.openChannel(channelOffer, rest);
+    };
+    const opening = openRelayTransport(pc.offer, {
+      store, openChannel, directSocket: pc.directSocket, clock: timers,
+      keyProof: (fp) => shown.resolve(fp),
+    });
+    opening.then((transport) => cleanup.push(() => transport.close()), () => {});
+    expect(await bounded(shown.promise)).toBe("ABCD-1234");
+    timers.advance(DIRECT_BUDGET_MS + 300);
+    expect(directSignal?.aborted).toBe(false);
+    approval.resolve();
+    const transport = await bounded(opening);
+    expect(transport.route).toBe("direct");
+    expect(store.saved?.device_id).toBeTruthy();
+  });
+
+  it("does not race the relay or abort on OS wake while a direct code pairing waits for key-proof approval", async () => {
+    const pc = await pcFixture();
+    const store = new MemoryStore();
+    const timers = new TestClock();
+    const approval = deferred<void>();
+    const shown = deferred<string>();
+    let relayStarts = 0;
+    let directSignal: AbortSignal | undefined;
+    const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) { relayStarts++; return pc.openChannel(channelOffer, options); }
+      directSignal = options.signal;
+      options.keyProof?.("WXYZ-5678");
+      await approval.promise;
+      options.signal?.throwIfAborted();
+      const { keyProof: _keyProof, ...rest } = options;
+      return pc.openChannel(channelOffer, rest);
+    };
+    const transport = new RelayTransport(pc.offer, {
+      store, openChannel, directSocket: pc.directSocket, clock: timers,
+      keyProof: (fp) => shown.resolve(fp),
+    });
+    cleanup.push(() => transport.close());
+    const opening = transport.connect();
+    expect(await bounded(shown.promise)).toBe("WXYZ-5678");
+    // OS wake (sleptWake via reconnectNow) must not abort or replace an attempt already waiting on key approval.
+    transport.reconnectNow();
+    timers.advance(DIRECT_HEAD_START_MS + 50);
+    expect(relayStarts).toBe(0);
+    expect(directSignal?.aborted).toBe(false);
+    approval.resolve();
+    await bounded(opening);
+    expect(transport.route).toBe("direct");
+    expect(relayStarts).toBe(0);
   });
 
   it("is told the PC's Tailscale carrier only once the app's socket says it opens one", async () => {

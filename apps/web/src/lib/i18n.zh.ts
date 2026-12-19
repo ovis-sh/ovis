@@ -639,6 +639,8 @@ const BASE: Record<string, string> = {
   "To add it in one press, turn on two-step sign-in with your sign-in provider and sign in again.": "要一键添加，请在用于登录的账号上开启两步验证，然后重新登录。",
   "This PC was not added in one press.": "未能一键添加这台电脑。",
   "This PC stopped waiting after 30 minutes.": "已过 30 分钟，此电脑已停止等待。",
+  "This PC stopped waiting after {minutes} minutes.": "已过 {minutes} 分钟，此电脑已停止等待。",
+  "This PC's add request expired. Start again to keep waiting.": "此电脑的添加请求已过期。请重新开始以继续等待。",
   "Keep waiting": "继续等待",
   "Not finished yet: the device that added this PC is still setting it up. If it stopped, open this PC on that device and choose Try again.": "尚未完成：添加这台电脑的设备仍在设置中。如果它停止了，请在那台设备上打开这台电脑并选择“重试”。",
   "Another PC in your account is already called {name}. Give this PC a name of its own.": "你的账户中已有名为 {name} 的电脑。请为这台电脑另起一个名字。",

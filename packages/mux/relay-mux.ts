@@ -17,7 +17,7 @@ export const DIRECT_CARRIER = "direct-carrier";
 export const DIRECT_TAILNET = "direct-tailnet";
 export const MAX_DIRECT_CARRIERS = 4;
 /** Offered by clients (including v0.5.17 mobile builds) that accept authenticated relay hints in AUTH_OK. */
-export const RELAY_HINTS = "relay-hints-1";
+export const RELAY_HINTS = "relay-hints";
 export const MAX_RELAY_HINTS = 4;
 /** Offered on QR pairing for interoperability with released v0.5.17 Linux hosts requiring on-screen key proof. */
 export const KEY_PROOF_FEATURE = "key-proof-1";

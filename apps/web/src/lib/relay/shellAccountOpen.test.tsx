@@ -5,6 +5,7 @@ import { FakeAccountService, WEB_REDIRECT } from "../../../../../packages/mux/ac
 import type { HoldState } from "../../../../../packages/protocol/account-devices-api.ts";
 import { accountDeviceId } from "../../../../../packages/crypto/account-records.ts";
 import { exportPublicKey, generateKeyPair } from "../../../../../packages/mux/relay-e2ee.ts";
+import { encodeOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { LOCAL_MACHINE } from "../../../../../packages/protocol/machines.ts";
 import type { TelemetryCountsChange, TelemetryOpenWay, TelemetryStatus } from "../../../../../packages/protocol/telemetry.ts";
 import { createUsageCounters } from "../usageCounters.ts";
@@ -1399,4 +1400,77 @@ it("concurrent pending_key promotion preserves the winning credential and never 
   expect(readRemovals().some((entry) => entry.server_id === serverId)).toBe(false);
 });
 
+it("fresh QR admission carries deviceKey so a later stale revocation cannot delete a concurrently promoted key", async () => {
+  const identity = generateKeyPair();
+  const serverId = deriveServerId(identity.publicKey);
+  const serverPublicKey = exportPublicKey(identity.publicKey);
+  const initialKey = await newKey();
+  const promotedKey = await newKey();
+  const rows = new Map<string, Awaited<ReturnType<ShellDeviceStore["get"]>>>();
+  const sharedStore: ShellDeviceStore = {
+    get: async (id) => rows.get(id),
+    list: async () => [...rows.values()].filter((row): row is NonNullable<typeof row> => row !== undefined),
+    remove: async (id) => { rows.delete(id); },
+    removeRow: async (id, deviceId, publicSpki) => {
+      const current = rows.get(id);
+      if (current?.device_id !== deviceId) return false;
+      if (publicSpki != null && current.public_spki !== publicSpki) return false;
+      rows.delete(id);
+      return true;
+    },
+    update: async (id, change) => {
+      const next = change(rows.get(id));
+      rows.set(id, next);
+      return next;
+    },
+  };
+  const qrUrl = encodeOffer({ v: 1, server_id: serverId, server_public_key: serverPublicKey, relay: RELAY, name: "Fresh", code: "123456" }, APP);
+  let onFatal: ((error: Error) => void) | undefined;
+  let shown: RelayShellProps["state"] | undefined;
+  let pairAction: (() => void) | undefined;
+  const capture = (node: ReactNode): void => {
+    if (!isValidElement<{ readonly children?: ReactNode }>(node)) return;
+    if (node.type === RelayShell && isValidElement<RelayShellProps>(node)) {
+      shown = node.props.state;
+      pairAction = node.props.onPair;
+      return;
+    }
+    capture(node.props.children);
+  };
+  const appMounted = Promise.withResolvers<void>();
+  void mountRelayShell({
+    container: Object.create(null), entryUrl: qrUrl, shellVersion: "1.0.0",
+    store: sharedStore, accountStore: memoryAccountStore(), accountService: null,
+    createRoot: () => ({ render: capture, unmount: () => {} }),
+    renderApp: () => { appMounted.resolve(); return { render: () => {}, unmount: () => {} }; },
+    open: async (offer, options) => {
+      onFatal = options?.onFatal;
+      await sharedStore.update(serverId, () => ({
+        server_id: serverId, server_public_key: serverPublicKey, relay: RELAY, name: "Fresh", label: "Phone",
+        device_id: "fresh-row", private_key: initialKey.private_key, public_spki: initialKey.public_spki,
+      }));
+      return new class extends Admitted {
+        override get deviceId() { return "fresh-row"; }
+        override get deviceKey() { return initialKey.public_spki; }
+      }(offer);
+    },
+  });
+  for (let i = 0; i < 40 && shown?.kind !== "confirm"; i++) await Promise.resolve();
+  expect(shown?.kind).toBe("confirm");
+  pairAction?.();
+  await appMounted.promise;
 
+  // Another tab promotes a newer key on the same device_id ("fresh-row").
+  rows.set(serverId, {
+    server_id: serverId, server_public_key: serverPublicKey, relay: RELAY, name: "Fresh", label: "Phone",
+    device_id: "fresh-row", private_key: promotedKey.private_key, public_spki: promotedKey.public_spki,
+  });
+
+  // The freshly-paired tab now receives a late revocation for its initial key.
+  onFatal?.(new MuxProtocolError("auth_revoked", "revoked"));
+  for (let i = 0; i < 60 && shown?.kind !== "failed"; i++) await Promise.resolve();
+
+  expect(rows.get(serverId)?.device_id).toBe("fresh-row");
+  expect(rows.get(serverId)?.public_spki).toBe(promotedKey.public_spki);
+  expect(readRemovals().some((entry) => entry.server_id === serverId)).toBe(false);
+});

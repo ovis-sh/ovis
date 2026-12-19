@@ -168,3 +168,84 @@ it("migrates legacy host relay PCs into the browser device store and opens them 
   await open(serverId, new AbortController().signal, () => {}, list[0]!);
   expect(openedOffers).toEqual([serverId]);
 });
+
+it("preserves conflicting legacy credentials on disk and retries failed cleanup without data loss", async () => {
+  resetLegacyRelayMigration();
+  const serverKeys = generateKeyPair();
+  const serverPublicKey = exportPublicKey(serverKeys.publicKey);
+  const serverId = deriveServerId(serverKeys.publicKey);
+  const existingKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const existingSpki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", existingKey.publicKey)));
+  const legacyKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const legacyPkcs8 = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", legacyKey.privateKey)));
+  const legacySpki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", legacyKey.publicKey)));
+
+  // Conflicting existing row in IndexedDB: must neither overwrite it nor DELETE the legacy file from disk.
+  const conflictingStore = new MemoryDeviceStore();
+  await conflictingStore.update(serverId, () => ({
+    server_id: serverId, server_public_key: serverPublicKey, relay: "wss://relay.ovis.sh", name: "Existing",
+    device_id: "different-row", label: "Browser", private_key: existingKey.privateKey, public_spki: existingSpki,
+  }));
+  const deletes: string[] = [];
+  const legacyPayload = {
+    pcs: [{
+      id: "legacy-conflict", name: "Legacy", server_id: serverId, server_public_key: serverPublicKey,
+      relay: "wss://relay.ovis.sh", device_id: "legacy-row", label: "Host", public_spki: legacySpki, private_pkcs8: legacyPkcs8,
+    }],
+  };
+  let deleteStatus = 200;
+  const fetcher = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+    if (url === "/api/machines/legacy-relay") return Response.json(legacyPayload);
+    if (init?.method === "DELETE") { deletes.push(url); return new Response(null, { status: deleteStatus }); }
+    return new Response(null, { status: 404 });
+  };
+  expect(await migrateLegacyRelayPcs(conflictingStore, fetcher as never)).toBe(0);
+  expect(deletes).toEqual([]);
+  expect((await conflictingStore.get(serverId))?.device_id).toBe("different-row");
+
+  // Failed DELETE on fresh import leaves retry possible, and retry cleans up the identical committed credential.
+  const freshStore = new MemoryDeviceStore();
+  deleteStatus = 500;
+  expect(await migrateLegacyRelayPcs(freshStore, fetcher as never)).toBe(0);
+  expect((await freshStore.get(serverId))?.device_id).toBe("legacy-row");
+  expect(deletes).toEqual(["/api/machines/legacy-relay/legacy-conflict"]);
+  deleteStatus = 200;
+  expect(await migrateLegacyRelayPcs(freshStore, fetcher as never)).toBe(1);
+  expect(deletes).toEqual(["/api/machines/legacy-relay/legacy-conflict", "/api/machines/legacy-relay/legacy-conflict"]);
+});
+
+it("retains failed browser-saved PCs in OtherPcs rows so retry and Settings removal remain available", async () => {
+  const serverKeys = generateKeyPair();
+  const serverPublicKey = exportPublicKey(serverKeys.publicKey);
+  const serverId = deriveServerId(serverKeys.publicKey);
+  const deviceKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const spki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", deviceKey.publicKey)));
+  const savedCandidates = browserCandidates([], [], "own-pc", "", "", [], [{
+    server_id: serverId, server_public_key: serverPublicKey, relay: "wss://relay.ovis.sh", name: "Offline Lab",
+    device_id: "0123456789abcdef", label: "Desktop", private_key: deviceKey.privateKey, public_spki: spki,
+  }]);
+  let failed!: (error: Error) => void;
+  const others = new OtherPcs({
+    open: async (_id, _signal, onFatal) => {
+      failed = onFatal;
+      return { ...nativeTransport, kind: "relay", route: "relay", role: "drive", close: () => {}, fetch: async () => Response.json({}) };
+    },
+    events: (_id, _transport, events) => {
+      events.live(true);
+      events.machines([{ id: "local", kind: "local", name: "Offline Lab", enabled: true, state: "connected", snapshot: null, error: null }]);
+      return () => {};
+    },
+    hidden: () => false,
+    onVisibility: () => () => {},
+    setTimeout: () => () => {},
+    storage: null,
+    foldKey: (id) => id,
+  });
+  others.setCandidates(savedCandidates);
+  others.setFolded(otherPcId(serverId), false);
+  for (let i = 0; i < 20 && others.rows().every((row) => row.state !== "connected"); i++) await Promise.resolve();
+  failed(new Error("revoked"));
+  expect(others.failure(serverId)).toBeDefined();
+  expect(others.rows().map((row) => row.id)).toContain(otherPcId(serverId));
+});

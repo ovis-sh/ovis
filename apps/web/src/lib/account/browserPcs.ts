@@ -59,6 +59,8 @@ export async function migrateLegacyRelayPcs(
   if (!Array.isArray(body?.pcs) || body.pcs.length === 0) return 0;
   const store = deviceStore ?? (await import("../relay/device.ts")).indexedDeviceStore;
   let migrated = 0;
+  let stored = false;
+  let cleanupFailed = false;
   for (const item of body.pcs as LegacyRelayPcWire[]) {
     if (typeof item?.id !== "string" || typeof item.server_id !== "string" || typeof item.server_public_key !== "string"
       || typeof item.relay !== "string" || typeof item.device_id !== "string" || typeof item.label !== "string"
@@ -67,25 +69,45 @@ export async function migrateLegacyRelayPcs(
       const pkcs8 = new Uint8Array(fromBase64Url(item.private_pkcs8));
       const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
       const direct = Array.isArray(item.direct) ? item.direct.filter((entry): entry is string => typeof entry === "string") : [];
-      await store.update(item.server_id, (current) => current ?? {
-        server_id: item.server_id,
-        server_public_key: item.server_public_key,
-        relay: item.relay,
-        name: item.name,
-        device_id: item.device_id,
-        label: item.label,
-        private_key: privateKey,
-        public_spki: item.public_spki,
-        ...(direct.length > 0 ? { direct } : {}),
+      let committed = false;
+      let wroteNew = false;
+      await store.update(item.server_id, (current) => {
+        if (current !== undefined) {
+          // Only delete the legacy disk copy when IndexedDB already holds this exact migrated credential;
+          // preserve a conflicting legacy credential on disk rather than deleting it unimported.
+          committed = current.device_id === item.device_id && current.public_spki === item.public_spki;
+          return current;
+        }
+        committed = true;
+        wroteNew = true;
+        return {
+          server_id: item.server_id,
+          server_public_key: item.server_public_key,
+          relay: item.relay,
+          name: item.name,
+          device_id: item.device_id,
+          label: item.label,
+          private_key: privateKey,
+          public_spki: item.public_spki,
+          ...(direct.length > 0 ? { direct } : {}),
+        };
       });
-      await fetcher(`/api/machines/legacy-relay/${encodeURIComponent(item.id)}`, {
+      if (wroteNew) stored = true;
+      if (!committed) continue;
+      const cleanup = await fetcher(`/api/machines/legacy-relay/${encodeURIComponent(item.id)}`, {
         method: "DELETE",
         headers: { "x-herdr-machine": "1", "x-herdr-update": "1" },
-      }).catch(() => undefined);
+      });
+      if (!cleanup.ok) {
+        cleanupFailed = true;
+        console.warn("Ovis: migrated legacy relay PC could not be removed from disk", cleanup.status);
+        continue;
+      }
       migrated++;
-    } catch { /* leave unmigrated credential on disk for a later retry */ }
+    } catch { cleanupFailed = true; /* leave unmigrated credential on disk for a later retry */ }
   }
-  if (migrated > 0 && typeof window !== "undefined") window.dispatchEvent(new Event(SAVED_PCS_CHANGED_EVENT));
+  if (cleanupFailed) legacyMigrationStarted = false;
+  if ((migrated > 0 || stored) && typeof window !== "undefined") window.dispatchEvent(new Event(SAVED_PCS_CHANGED_EVENT));
   return migrated;
 }
 

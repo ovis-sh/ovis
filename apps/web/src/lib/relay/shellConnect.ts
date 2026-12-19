@@ -147,6 +147,7 @@ export function createShellConnect(p: ShellPorts) {
     // the row the PC admitted this session as, which its channel saved: only it may be replaced by an older record, or
     // forgotten. Not read from the store again, where another tab may have saved a newer pairing of this PC since
     attempt.row = opened.deviceId ?? null;
+    if (opened.deviceKey !== undefined) attempt.rowKey = opened.deviceKey;
     void noteAdmitted(attempt);
     p.opening = null;
     markRemovedPc(attempt.offer.server_id, null);

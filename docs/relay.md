@@ -1131,7 +1131,7 @@ the same unified `RELAY_PASS` policy) closer to them; the list is `REGIONAL_RELA
   PC's primary active relay advertised in pairing offers and its account directory listing; otherwise
   it stays on `relay.ovis.sh`. While the primary relay is regional, the PC keeps a transitional
   global `relay.ovis.sh` fallback link open and returns `[activeRelay, globalRelay]` in `AUTH_OK`
-  when a client offers `relay-hints-1`, so released `v0.5.17` mobile builds with global-only saved
+  when a client offers `relay-hints`, so released `v0.5.17` mobile builds with global-only saved
   pairings remain reachable and learn the regional relay. If a non-pinned regional relay hits three
   consecutive `relay_unreachable` failures, the PC promotes the global fallback link (or opens
   `relay.ovis.sh`) as its primary link. Setting `OVIS_RELAY_URL` pins the PC to that relay alone (no

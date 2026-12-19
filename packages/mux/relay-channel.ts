@@ -1089,7 +1089,7 @@ export async function openRelayChannelWithFallback<O extends Pick<RelayChannelOp
       if (!(error instanceof RelayUnreachableError || error instanceof RelayPcOfflineError) || !mayFallBack()) throw error;
       if (index === 0 && error instanceof RelayPcOfflineError && more) leftFirstOffline = true;
       if (more) { missed ??= relay; continue; }
-      if (willRecheckFirst && error instanceof RelayPcOfflineError) {
+      if (willRecheckFirst && (error instanceof RelayPcOfflineError || error instanceof RelayUnreachableError)) {
         const channel = await attempt(start, {
           ...options,
           leavePcOffline: () => false,

@@ -43,7 +43,7 @@ type AddThisPcState =
    * `resumed`: taken up after a reload; `signedIn`: begun by a sign-in on this screen, not by a press
    */
   | { kind: "waiting"; name: string; until: number; mark: AddPcWaiting | null; resumed: boolean; signedIn?: boolean }
-  | { kind: "expired" }
+  | { kind: "expired"; readonly minutes?: number; readonly lapsed?: true }
   /** another device of the account denied the request (removed its listing): the PC is not added, and a press asks anew */
   | { kind: "declined" }
   /** `enrolling`: the device that added the PC has not let the account's other devices in yet */
@@ -60,6 +60,21 @@ export const pageHidden = (): boolean => typeof document !== "undefined" && docu
 const offering = (state: AddThisPcState): boolean => state.kind === "offer" || state.kind === "expired" || state.kind === "declined" || state.kind === "error" || state.kind === "relay-off";
 
 export const warned = (what: string) => (error: unknown): void => console.warn(what, error instanceof Error ? error.name : error);
+
+/** Runs `run` with a cancellation predicate flipped when `ms` elapses so timed-out continuations never issue late mutations. */
+function boundedRun(ms: number, run: (timedOut: () => boolean) => Promise<void>): Promise<void> {
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => { expired = true; reject(new Error("Timed out")); }, ms);
+  });
+  return Promise.race([run(() => expired), timeout]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
+}
+
+function expiredStateOf(mark: AddPcWaiting | null): Extract<AddThisPcState, { kind: "expired" }> {
+  if (mark?.waitMinutes !== undefined) return { kind: "expired", minutes: mark.waitMinutes };
+  return { kind: "expired" };
+}
 
 /** Whether a kept wait is one this page may take up: within the thirty minutes of its press, and for the PC this page shows. */
 function resumable(kept: AddPcWaiting, now: number): boolean {
@@ -242,7 +257,7 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
           return;
         }
         if (resumable(stored, Date.now())) { waited = true; again = setTimeout(read, ADDED_POLL_MS); }
-        else if (waited) { keepAddPcWaiting(null); setState({ kind: "expired" }); }
+        else if (waited) { keepAddPcWaiting(null); setState(expiredStateOf(stored)); }
       });
     };
     read();
@@ -302,7 +317,7 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
       if (Date.now() < until) return false;
       live = false;
       forget();
-      setState({ kind: "expired" });
+      setState(expiredStateOf(mark));
       return true;
     };
     /** Whether the sign-in stored now is the one the press was made under: another tab may have signed out, or in as someone else. */
@@ -322,41 +337,43 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
     const checkWait = (): void => {
       if (expired() || pageHidden() || checking || withdrawn()) return;
       checking = true;
-      within(ANSWER_MS, (async (): Promise<void> => {
-        if (!await stillSignedIn()) { if (live) stopped(); return; }
-        if (!live || withdrawn()) return;
-        if (mark !== null && !await pcAnswers(mark.serverId)) { if (live) stopped(); return; }
-        if (!live || withdrawn()) return;
-        if (await deniedElsewhere()) { if (live && !withdrawn()) declined(); return; }
-      })()).catch(warned("Ovis: this PC's add wait could not be checked")).finally(() => { checking = false; });
+      boundedRun(ANSWER_MS, async (timedOut): Promise<void> => {
+        const active = (): boolean => live && !timedOut();
+        if (!await stillSignedIn()) { if (active()) stopped(); return; }
+        if (!active() || withdrawn()) return;
+        if (mark !== null && !await pcAnswers(mark.serverId)) { if (active()) stopped(); return; }
+        if (!active() || withdrawn()) return;
+        if (await deniedElsewhere()) { if (active() && !withdrawn()) declined(); return; }
+      }).catch(warned("Ovis: this PC's add wait could not be checked")).finally(() => { checking = false; });
     };
     let asking = false;
     const ask = (): void => {
       if (expired() || pageHidden() || asking) return;
       asking = true;
-      within(ANSWER_MS, (async (): Promise<void> => {
+      boundedRun(ANSWER_MS, async (timedOut): Promise<void> => {
+        const active = (): boolean => live && !timedOut();
         // When another device presses Add on this PC's unconfirmed notice, the PC takes that admission via POST /api/account/one-press.
-        // Revalidate wait token, current account, and PC identity immediately before sending the mutating bind request.
+        // Revalidate PC identity first, then sign-in and wait token immediately before sending the mutating bind request.
         let validForBind = true;
         if (mark !== null && supportsOnePress() && !withdrawn()) {
-          const signedIn = await stillSignedIn();
-          if (!live) return;
-          const samePc = signedIn && !withdrawn() ? await pcAnswers(mark.serverId) : false;
-          if (!live) return;
-          validForBind = signedIn && samePc;
+          const samePc = await pcAnswers(mark.serverId);
+          if (!active()) return;
+          const signedIn = samePc && !withdrawn() ? await stillSignedIn() : false;
+          if (!active()) return;
+          validForBind = samePc && signedIn;
           if (validForBind && !withdrawn() && !expired()) {
             const taken = await takeOnePress(mark.account);
-            if (!live) return;
+            if (!active()) return;
             if (taken === "added") { listed(); await joined(mark.account, false); return; }
-            if (taken === "expired") { forget(); setState({ kind: "expired" }); return; }
+            if (taken === "expired") { live = false; forget(); setState({ kind: "expired", lapsed: true }); return; }
           }
         }
         const { account, enrolling } = await thisPcMembership();
-        if (!live) return;
+        if (!active()) return;
         if (account !== null) await joined(account, enrolling);
         else if (withdrawn()) left();
         else if (!validForBind) stopped();
-      })()).catch(warned("Ovis: this PC's account could not be read")).finally(() => { asking = false; });
+      }).catch(warned("Ovis: this PC's account could not be read")).finally(() => { asking = false; });
     };
     let relisting: ReturnType<typeof setTimeout> | null = null;
     const due = (): number => Math.min(RELIST_MS, Math.max(0, (mark?.listedAt ?? Date.now()) + RELIST_MS - Date.now()));
@@ -498,10 +515,11 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
         // Confirmed listings produce no Add notice on other devices, and expired unconfirmed notices lose their Add button.
         // Match CLI behavior (plugin-link-press.ts): check once for an already-standing admission, then stop rather than waiting blindly.
         if (listedUnconfirmed === false || (waitUntil !== undefined && waitUntil <= now)) {
-          const session = account === null ? undefined : await accountService().session();
+          const samePc = account !== null && await pcAnswers(serverId);
           if (!current()) return null;
-          if (account !== null && session?.account === account && await pcAnswers(serverId)) {
-            if (!current()) return null;
+          const session = samePc ? await accountService().session() : undefined;
+          if (!current()) return null;
+          if (account !== null && samePc && session?.account === account) {
             const taken = await takeOnePress(account);
             if (!current()) return null;
             if (taken === "added") {
@@ -513,13 +531,14 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
           keepAddPcWaiting(null);
           return listedUnconfirmed === false
             ? { kind: "error", message: onePressRefusal(t, "refused") }
-            : { kind: "expired" };
+            : { kind: "expired", lapsed: true };
         }
         const from = allowSignInAgain && signInAgain !== undefined ? await accountService().session() : undefined;
         if (!current()) return null;
         const deadline = waitUntil !== undefined ? Math.min(now + WAITING_MS, waitUntil) : now + WAITING_MS;
+        const waitMinutes = deadline < now + WAITING_MS - 30_000 ? Math.max(1, Math.round((deadline - now) / 60_000)) : undefined;
         const token = new AddPcWaitToken();
-        const mark = account === null ? null : { name, until: deadline, serverId, account, listedAt: now, token };
+        const mark = account === null ? null : { name, until: deadline, serverId, account, listedAt: now, ...(waitMinutes === undefined ? {} : { waitMinutes }), token };
         pressedWait.current = token;
         keepAddPcWaiting(mark);
         if (from !== undefined && mark !== null && from.account === account) setAgain({ until: mark.until, step: "offered", from, mark, shared: readAddPcWaiting()?.token === token });
@@ -791,7 +810,11 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
         </>
       ) : state.kind === "expired" ? (
         <>
-          <p className="settings-description" role="status">{t("This PC stopped waiting after 30 minutes.")}</p>
+          <p className="settings-description" role="status">
+            {state.lapsed ? t("This PC's add request expired. Start again to keep waiting.")
+              : state.minutes !== undefined ? t("This PC stopped waiting after {minutes} minutes.", { minutes: state.minutes })
+              : t("This PC stopped waiting after 30 minutes.")}
+          </p>
           <button type="button" className="btn btn-primary" onClick={() => add()}>{t("Keep waiting")}</button>
         </>
       ) : state.kind === "error" && state.again !== undefined ? (

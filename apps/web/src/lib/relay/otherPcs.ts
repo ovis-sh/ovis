@@ -596,8 +596,8 @@ export class OtherPcs {
   }
 
   private publish(): void {
-    // Hosted pages fall back to their link on failure. A PC-served page keeps its retry in the same tree.
-    const rows = this.candidates.filter((candidate) => candidate.browser || this.listed(otherPcId(candidate.server_id))).map((candidate): Machine => {
+    // Hosted pages fall back to their link on failure. A PC-served page keeps retry and removal on the same tree (both account and saved pairings).
+    const rows = this.candidates.filter((candidate) => candidate.browser || candidate.saved || this.listed(otherPcId(candidate.server_id))).map((candidate): Machine => {
       const id = otherPcId(candidate.server_id);
       const connection = this.connections.get(id);
       const self = connection?.self ?? this.lastSelf.get(id) ?? null;

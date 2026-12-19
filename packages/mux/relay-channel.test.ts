@@ -309,7 +309,7 @@ it("redeems ordinary QR offers from account-bound v0.5.17 Linux hosts requiring 
   } finally { expired.close(); }
 });
 
-it("rechecks the advertised relay once if every fallback also reports the PC offline (startup race)", async () => {
+it.each(["offline", "unreachable"] as const)("rechecks the advertised QR relay once when fallback reports %s (startup race)", async (fallbackFailure) => {
   const keys = generateKeyPair();
   const offer: RelayOffer = { v: 1, server_id: "ef".repeat(16), server_public_key: exportPublicKey(keys.publicKey), relay: GLOBAL_RELAY, code: "123456" };
   const calls: Array<{ relay: string; leaveOffline: boolean }> = [];
@@ -317,7 +317,8 @@ it("rechecks the advertised relay once if every fallback also reports the PC off
   const result = await openRelayChannelWithFallback<RelayChannelOptions>(offer, { store: memoryDeviceStore() }, async (candidate, options) => {
     const leaveOffline = options.leavePcOffline?.() === true;
     calls.push({ relay: options.carrier ?? candidate.relay, leaveOffline });
-    if (calls.length <= 2) throw new RelayPcOfflineError();
+    if (calls.length === 1) throw new RelayPcOfflineError();
+    if (calls.length === 2) throw fallbackFailure === "offline" ? new RelayPcOfflineError() : new RelayUnreachableError(null);
     return fakeChannel;
   }, GLOBAL_RELAY);
   expect(result).toMatchObject({ channel: fakeChannel, relay: GLOBAL_RELAY });

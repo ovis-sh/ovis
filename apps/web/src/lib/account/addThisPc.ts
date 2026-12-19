@@ -111,6 +111,7 @@ export interface AddPcWaiting {
   readonly serverId: string;
   readonly account: string;
   readonly listedAt: number;
+  readonly waitMinutes?: number;
   readonly token: AddPcWaitToken;
 }
 
@@ -146,12 +147,13 @@ export function readAddPcWaiting(): AddPcWaiting | null {
     if (tab === null) return null;
     const kept = JSON.parse(tab.getItem(WAITING_KEY) ?? "null") as Partial<Record<keyof AddPcWaiting, unknown>> | null;
     if (kept === null || typeof kept !== "object") return null;
-    const { name, until, serverId, account, listedAt } = kept;
+    const { name, until, serverId, account, listedAt, waitMinutes } = kept;
     if (typeof name !== "string" || !time(until) || !text(serverId) || !text(account) || !time(listedAt)) return null;
     const current = waitingInTab.get(tab);
     const token = current?.until === until && current.serverId === serverId && current.account === account
       ? current.token : new AddPcWaitToken();
-    const waiting = { name: name.slice(0, 48), until, serverId, account, listedAt, token };
+    const capped = typeof waitMinutes === "number" && Number.isSafeInteger(waitMinutes) && waitMinutes > 0 && waitMinutes < 30 ? waitMinutes : undefined;
+    const waiting: AddPcWaiting = { name: name.slice(0, 48), until, serverId, account, listedAt, ...(capped === undefined ? {} : { waitMinutes: capped }), token };
     waitingInTab.set(tab, waiting);
     return waiting;
   } catch { return null; }

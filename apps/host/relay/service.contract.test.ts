@@ -16,7 +16,7 @@ import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import { MuxEngine } from "../../../packages/mux/relay-mux-engine.ts";
 import type { HttpRequest, SessionFrame } from "../../../packages/mux/relay-mux-engine.ts";
-import { decodeFrame, E2EE_SUITE, FrameType, RELAY_HINTS } from "../../../packages/mux/relay-mux.ts";
+import { decodeFrame, E2EE_SUITE, FrameType } from "../../../packages/mux/relay-mux.ts";
 import type { SessionError } from "../../../packages/mux/relay-mux.ts";
 import type { RelayStatus, RelayUsage, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { createServer } from "../index.ts";
@@ -1101,10 +1101,10 @@ it("advertises a regional relay that answers much faster, keeps transitional glo
   expect((await phone.http("/api/health")).status).toBe(200);
   phone.close();
 
-  // Released v0.5.17 global-only mobile clients still reach the moved PC via the transitional global link and learn the regional relay via RELAY_HINTS.
+  // Released v0.5.17 global-only mobile clients offer the literal "relay-hints" feature name and learn the regional relay via AUTH_OK.relays.
   const globalPeer = await client(
     { localRelay: { port: f.relays.global.port } } as Awaited<ReturnType<typeof fixture>>,
-    { ...offer, relay: "wss://global.test" }, false, phone.device, [RELAY_HINTS],
+    { ...offer, relay: "wss://global.test" }, false, phone.device, ["relay-hints"],
   );
   expect(globalPeer.principal.relays).toEqual(["wss://regional.test", "wss://global.test"]);
   expect((await globalPeer.http("/api/health")).status).toBe(200);

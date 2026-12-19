@@ -119,7 +119,7 @@ describe("the PC's own pages and the account service", () => {
   const saved = process.env["OVIS_ACCOUNT_SERVICE_URL"];
   const restore = () => { if (saved === undefined) delete process.env["OVIS_ACCOUNT_SERVICE_URL"]; else process.env["OVIS_ACCOUNT_SERVICE_URL"] = saved; };
 
-  it("allows the account and browser relay origins only while the account service is enabled", () => {
+  it("allows browser relay origins even when the account service is off, and allows the account origin only when enabled", () => {
     const prior = process.env["OVIS_RELAY_URL"];
     try {
       delete process.env["OVIS_ACCOUNT_SERVICE_URL"];
@@ -133,10 +133,13 @@ describe("the PC's own pages and the account service", () => {
       expect(connect()).toBe("connect-src 'self' https://account.example.com wss://relay.ovis.sh wss://relay-ap.ovis.sh");
       expect(frame()).toBe("frame-src 'self' blob:");
       process.env["OVIS_ACCOUNT_SERVICE_URL"] = "off";
-      expect(connect()).toBe("connect-src 'self'");
+      expect(connect()).toBe("connect-src 'self' wss://relay.ovis.sh wss://relay-ap.ovis.sh");
       expect(frame()).toBe("frame-src 'self'");
+      process.env["OVIS_RELAY_URL"] = "wss://relay.example.com:8443";
+      expect(connect()).toBe("connect-src 'self' wss://relay.ovis.sh wss://relay-ap.ovis.sh wss://relay.example.com:8443");
+      delete process.env["OVIS_RELAY_URL"];
       process.env["OVIS_ACCOUNT_SERVICE_URL"] = "http://127.0.0.1:8787";
-      expect(connect()).toBe("connect-src 'self'");
+      expect(connect()).toBe("connect-src 'self' wss://relay.ovis.sh wss://relay-ap.ovis.sh");
       expect(frame()).toBe("frame-src 'self'");
       expect(accountServiceOrigin("https://bad host")).toBeNull();
     } finally {

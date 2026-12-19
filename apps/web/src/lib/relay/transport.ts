@@ -229,6 +229,7 @@ export class RelayTransport implements Transport {
     // the PC refused for a changed security offer: a wake neither ends the one direct try under way nor starts another
     if (this.standsDown()) return;
     if (this.opening) {
+      if (this.attempt?.waiting) return;
       ++this.generation;
       this.attempt?.abort.abort();
       this.cancelRetry?.();
@@ -529,7 +530,10 @@ export class RelayTransport implements Transport {
           else if (isFatalRelayError(error, this.options) && !codeRaceAuthFailed(error)) fail(error);
         }).finally(() => relayReserved?.());
       };
-      this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, false, offerDirect).then((channel) => {
+      // a direct code pairing the PC holds for its screen: the relay is not raced against the person's approval
+      let approvalPending = false;
+      const pending = (): void => { approvalPending = true; cancelHeadStart?.(); };
+      this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, false, offerDirect, pending).then((channel) => {
         directDone = true;
         if (channel) win("direct", { channel, relay: this.relay });
         else if (relayFailure) fail(relayFailure.error);
@@ -552,7 +556,7 @@ export class RelayTransport implements Transport {
         // once the relay changed the security offer, that refusal is the answer, whatever the direct lane met after it
         fail(relayFailure?.error instanceof SecurityOfferChangedError ? relayFailure.error : error);
       });
-      cancelHeadStart = (this.options.clock ?? clock).setTimeout(startRelay, headStartMs);
+      if (!approvalPending && !settled && !directDone) cancelHeadStart = (this.options.clock ?? clock).setTimeout(startRelay, headStartMs);
     });
   }
 
@@ -563,7 +567,7 @@ export class RelayTransport implements Transport {
   }
 
   /** Only a refusal by the PC itself, after Noise proved it is the PC, is final there as it is through the relay. */
-  private async directLanes(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, ended: AbortSignal, proven = false, offerDirect: readonly string[] = []): Promise<RelayChannel | undefined> {
+  private async directLanes(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, ended: AbortSignal, proven = false, offerDirect: readonly string[] = [], onPending?: () => void): Promise<RelayChannel | undefined> {
     const socket = this.options.directSocket;
     if (!socket) return undefined;
     // the direct budget counts from here: reading the saved route spends it too, so a store that never answers ends
@@ -633,7 +637,11 @@ export class RelayTransport implements Transport {
           const receipt = options.resume && this.receiptOf(options.resume, direct);
           // a resume lane that wrote its request has opened: its answer and proof run to the attempt's deadline, not this budget
           const counted = (url: string): RelaySocket => { opened = true; return this.placed(socket(url), freed, receipt && ((data) => { if (typeof data === "string") cancelTimer(); receipt(data); })); };
-          (this.options.openChannel ?? openRelayChannel)(offer, { ...options, onClose, signal, direct, socket: counted, offerDirect: true, offerTailnet }).then((channel) => {
+          // KEY_PENDING: the PC proved itself and holds this code pairing for its screen, so the carrier is up and the
+          // channel's own approval window (packages/mux/relay-channel.ts) bounds the wait, not the direct budget
+          const keyProof = options.keyProof;
+          const waiting = keyProof && ((fingerprint: string): void => { cancelTimer(); onPending?.(); keyProof(fingerprint); });
+          (this.options.openChannel ?? openRelayChannel)(offer, { ...options, onClose, signal, direct, socket: counted, offerDirect: true, offerTailnet, ...(waiting ? { keyProof: waiting } : {}) }).then((channel) => {
             if (settled.signal.aborted || ended.aborted) { channel.close(); return; }
             settled.abort();
             kept = direct;

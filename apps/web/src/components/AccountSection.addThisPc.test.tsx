@@ -65,7 +65,7 @@ describe("AddThisPc", () => {
   let putReturn: { unconfirmed?: boolean; added_at?: string; asking_until?: string | null } | null;
   /** the PCs the account lists, as GET /v1/pcs answers; null: none (the default, which no wait reads as a decline) */
   let listedNow: string[] | null;
-  let held: { listPcs: Promise<void> | null; putPc: Promise<void> | null; session: Promise<void> | null; relay: Promise<void> | null; start: Promise<void> | null; press: Promise<void> | null };
+  let held: { listPcs: Promise<void> | null; putPc: Promise<void> | null; session: Promise<void> | null; relay: Promise<void> | null; start: Promise<void> | null; press: Promise<void> | null; health: Promise<void> | null };
   /** the account service; `bound` is the account of the one sign-in it acts for (forSignIn), which refuses once another is stored */
   const service = (bound?: string, boundSignIn?: string): AccountService => {
     const mine = (): void => { if (bound !== undefined && (signedIn !== bound || (boundSignIn !== undefined && boundSignIn !== `r-${signInNo}`))) throw new SignedOutError(); };
@@ -88,7 +88,7 @@ describe("AddThisPc", () => {
       forSignIn: (session: { account: string; refresh_token?: string }) => service(session.account, session.refresh_token),
     } as unknown as AccountService;
   };
-  const hold = (what: "listPcs" | "putPc" | "session" | "relay" | "start" | "press"): (() => void) => {
+  const hold = (what: "listPcs" | "putPc" | "session" | "relay" | "start" | "press" | "health"): (() => void) => {
     let release!: () => void;
     held[what] = new Promise<void>((done) => { release = done; });
     return () => { held[what] = null; release(); };
@@ -113,7 +113,7 @@ describe("AddThisPc", () => {
     putRefusal = null;
     putReturn = null;
     listedNow = null;
-    held = { listPcs: null, putPc: null, session: null, relay: null, start: null, press: null };
+    held = { listPcs: null, putPc: null, session: null, relay: null, start: null, press: null, health: null };
     page = openPage();
     tab = page.window.sessionStorage;
     hidden = false;
@@ -144,6 +144,7 @@ describe("AddThisPc", () => {
         pc.account = ACCOUNT;
         return Response.json({ account: ACCOUNT });
       }
+      if (path === "/api/health") await held.health;
       if (path === "/api/health" && pc.healthDown) return Response.json({ error: { code: "internal", message: "restarting" } }, { status: 503 });
       if (path === "/api/health") {
         const id = pc.healthId === undefined ? decodeOffer(pc.offer)!.server_id : pc.healthId;
@@ -188,7 +189,7 @@ describe("AddThisPc", () => {
 
   const unbound = (): AccountService => service();
   const settle = async (): Promise<void> => { await act(async () => { for (let turn = 0; turn < 200; turn++) await Promise.resolve(); }); };
-  const advance = async (ms: number): Promise<void> => { act(() => { jest.advanceTimersByTime(ms); }); await settle(); };
+  const advance = async (ms: number): Promise<void> => { await act(async () => { await jest.advanceTimersByTimeAsync(ms); }); await settle(); };
   // The same page can show this action in welcome and Settings at once. Each copy can leave independently.
   const renderSurfaces = () => page.render([...surfaces].map(([surface, node]) => createPortal(node, surface, surface.id)));
   async function draw(node: ReactNode): Promise<HTMLDivElement> {
@@ -1877,6 +1878,55 @@ describe("AddThisPc", () => {
     expect(pc.account).toBe(ACCOUNT);
   });
 
+  test("sign-out while the async health check is in flight cancels the binding request in both polling and single-check paths", async () => {
+    // Polling path: signed in when the 3-second tick starts, signed out while /api/health is outstanding.
+    const renderer = await waitingFrom();
+    const pollsBefore = pressPolls();
+    const releasePollHealth = hold("health");
+    onePress.remoteAdmitted = true;
+    await advance(ADDED_POLL_MS);
+    signedIn = null;
+    releasePollHealth();
+    await settle();
+    expect(pressPolls()).toBe(pollsBefore);
+    expect(pc.account).toBeNull();
+    expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
+    await remove(renderer);
+
+    // Single-check path (already-confirmed listing): sign-out while /api/health is in flight skips one-press.
+    signedIn = ACCOUNT;
+    pc.account = null;
+    putReturn = { unconfirmed: false };
+    onePress.remoteAdmitted = true;
+    const second = await mount();
+    const singlePollsBefore = pressPolls();
+    const releaseSingleHealth = hold("health");
+    await press(second, "Add this PC to my account");
+    signedIn = null;
+    releaseSingleHealth();
+    await settle();
+    expect(pressPolls()).toBe(singlePollsBefore);
+    expect(pc.account).toBeNull();
+    await remove(second);
+  });
+
+  test("a health check that resolves after ANSWER_MS times out does not issue a late one-press mutation", async () => {
+    await waitingFrom();
+    const pollsBefore = pressPolls();
+    const releaseLateHealth = hold("health");
+    onePress.remoteAdmitted = true;
+    // Start a tick whose /api/health hangs past ANSWER_MS, so boundedRun times out and invalidates it.
+    await advance(ADDED_POLL_MS);
+    await advance(ANSWER_MS);
+    // Hide the page so no fresh poll starts while wait state, sign-in, and PC identity all remain active:
+    // only boundedRun's timedOut() guard can suppress the late continuation when /api/health finally resolves.
+    await show(true);
+    releaseLateHealth();
+    await settle();
+    expect(pressPolls()).toBe(pollsBefore);
+    expect(pc.account).toBeNull();
+  });
+
   test("device-code sign-in caps waiting at the unconfirmed listing's 10-minute approval window and rejects already-expired listings", async () => {
     putReturn = { unconfirmed: true, added_at: new Date(at).toISOString(), asking_until: new Date(at + 10 * 60_000).toISOString() };
     const renderer = await mount();
@@ -1884,6 +1934,8 @@ describe("AddThisPc", () => {
     expect(buttons(renderer)).toEqual(["Stop waiting"]);
     await advance(10 * 60_000);
     expect(buttons(renderer)).not.toContain("Stop waiting");
+    expect(words(renderer)).toContain("This PC stopped waiting after 10 minutes.");
+    expect(words(renderer)).not.toContain("after 30 minutes");
     expect(tab.getItem(MARKER)).toBeNull();
     await remove(renderer);
 
@@ -1892,6 +1944,8 @@ describe("AddThisPc", () => {
     const expired = await mount();
     await press(expired, "Add this PC to my account");
     expect(buttons(expired)).not.toContain("Stop waiting");
+    expect(words(expired)).toContain("This PC's add request expired. Start again to keep waiting.");
+    expect(words(expired)).not.toContain("after 30 minutes");
     expect(tab.getItem(MARKER)).toBeNull();
   });
 
