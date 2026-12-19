@@ -52,7 +52,7 @@ export function scanWorkspaceBatch(files: readonly string[], dirOf: ReadonlyMap<
 export async function scanWorkspaceFiles(
   code: readonly string[],
   dirOf: ReadonlyMap<string, string>,
-  sharedSource: (file: string) => ts.SourceFile | undefined,
+  sharedSource?: (file: string) => ts.SourceFile | undefined,
 ): Promise<WorkspaceImport[]> {
   // The main thread already has the parser loaded. Leave CPU capacity for other test files.
   const batches = Array.from({ length: Math.min(4, Math.ceil(availableParallelism() / 2)) }, (): string[] => []);
@@ -60,7 +60,7 @@ export async function scanWorkspaceFiles(
   const byFile = new Map<string, WorkspaceImport[]>();
   let next = 0;
   for (const file of new Set(code)) {
-    const source = sharedSource(file);
+    const source = sharedSource?.(file);
     if (source) byFile.set(file, workspaceImports(file, source, dirOf));
     else batches[next++ % batches.length]?.push(file);
   }

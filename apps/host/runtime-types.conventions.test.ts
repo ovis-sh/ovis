@@ -5,7 +5,7 @@ import { join, posix } from "node:path";
 import { ModuleKind, ModuleResolutionKind, ScriptTarget, SymbolFlags, type Symbol as TsSymbol } from "typescript/sync";
 import { HOME, SOURCE_EXTENSIONS, fail, folders, isTestCode, ofRoles, read, repo, resolveSource } from "../../scripts/source-scan.ts";
 import { getTsApi, parseSourceFile } from "../../scripts/ts-api.ts";
-import { workspaceImports } from "../../scripts/workspace-imports.ts";
+import { scanWorkspaceFiles, workspaceImports, type WorkspaceImport } from "../../scripts/workspace-imports.ts";
 
 /**
  * The types Ovis hands the browser, the terminal screen and herdr-core are its own (packages/protocol/runtime-api.ts),
@@ -34,14 +34,13 @@ function packageFolders(files: readonly string[]): Map<string, string> {
 }
 
 /**
- * Each import in `code` of a file named GENERATED_NAME, written relative or as a workspace package's subpath
+ * Each import of a file named GENERATED_NAME, written relative or as a workspace package's subpath
  * (`@ovis/host/…`): static, dynamic, `require`, `import.meta.resolve`, type-only, `import("…")` types and re-exports.
  */
-function generatedImports(file: string, code: string, known: ReadonlySet<string>, packages: ReadonlyMap<string, string>): string[] {
-  if (!/\b(?:import|export|require)\b/.test(code)) return [];
-  return workspaceImports(file, parseSourceFile(file, code), packages)
+function generatedImports(imports: readonly WorkspaceImport[], known: ReadonlySet<string>, source: (file: string) => string): string[] {
+  return imports
     .filter((use) => use.target !== undefined && (resolveSource(use.target, known) ?? use.target).endsWith(`/${GENERATED_NAME}`))
-    .map((use) => `${file}:${use.line}: ${code.split("\n")[use.line - 1]!.trim().slice(0, 160)}`);
+    .map(({ file, line }) => `${file}:${line}: ${source(file).split("\n")[line - 1]!.trim().slice(0, 160)}`);
 }
 
 /** Each export of `files` (paths from `root`) whose declaration, followed through every re-export, is in a file named GENERATED_NAME. */
@@ -88,14 +87,15 @@ describe("runtime types", () => {
     expect(protocol).toContain(`${shared}/runtime-api.ts`);
   });
 
-  it(`imports ${LEGACY_TYPES} only from ${LEGACY}`, () => {
+  it(`imports ${LEGACY_TYPES} only from ${LEGACY}`, async () => {
     const all = repositoryFiles();
     const known = new Set(all.filter((file) => SOURCE_EXTENSIONS.some((extension) => file.endsWith(extension))));
     expect(known.has(LEGACY_TYPES)).toBe(true);
     const packages = packageFolders(all);
     expect(packages.get("@ovis/host")).toBe(host);
-    const imports = [...known].filter((file) => !file.startsWith(LEGACY) && !isTestCode(file)).flatMap((file) => generatedImports(file, read(file), known, packages));
-    fail(imports,
+    const files = [...known].filter((file) => !file.startsWith(LEGACY) && !isTestCode(file));
+    const imports = await scanWorkspaceFiles(files, packages);
+    fail(generatedImports(imports, known, read),
       `Import the runtime's types from ${shared}/runtime-api.ts (or ${shared}/protocol.ts). Legacy herdr's generated types are for ${LEGACY} alone, so that folder can go as one piece.`);
   });
 
@@ -124,12 +124,13 @@ describe("runtime types", () => {
     const packages = new Map([["@ovis/host", host]]);
     const relative = posix.relative(posix.dirname(from), LEGACY_TYPES);
     const subpath = `@ovis/host/${LEGACY_TYPES.slice(host.length + 1)}`;
-    const found = (code: string) => generatedImports(from, code, known, packages).length;
+    const found = (code: string) => generatedImports(workspaceImports(from, parseSourceFile(from, code), packages), known, () => code).length;
     expect(found(`import type { PaneInfo } from "${relative}";`)).toBe(1);
     expect(found(`type Pane = import("${subpath}").PaneInfo;`)).toBe(1);
     expect(found(`import type Legacy = require("${subpath}");\nexport type Pane = Legacy.PaneInfo;`)).toBe(1);
     expect(found(`export type { PaneInfo } from "${subpath}";`)).toBe(1);
     expect(found(`const types = await import("${relative}");`)).toBe(1);
+    expect(found(`requ\\u0069re("${relative}");`)).toBe(1);
     expect(found(`// "${subpath}" was where these came from\nexport type Pane = { pane_id: string };`)).toBe(0);
   });
 });
