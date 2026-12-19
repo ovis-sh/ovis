@@ -2,6 +2,11 @@
 export const MIN_HC_VERSION = "0.1.23";
 const minimum = MIN_HC_VERSION.split(".").map(Number);
 
+/** A command named hc may be unrelated. Only the first line of a successful --version identifies the executable. */
+export function hcCliVersion(output: string): string | null {
+  return /^hc (\d+\.\d+\.\d+[0-9A-Za-z.+-]*)(?:\s|$)/.exec(output)?.[1] ?? null;
+}
+
 /** Compare numeric releases. A prerelease of the minimum is too early, build metadata has no effect. */
 export function supportedHcVersion(version: unknown): boolean {
   if (typeof version !== "string") return false;

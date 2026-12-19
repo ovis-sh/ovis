@@ -88,9 +88,12 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   }
   if (served === null || (known === null && facts === null)) return null;
   const onCore = served === "herdr-core";
-  const needsUpdate = !onCore && core?.version != null && !supportedHcVersion(core.version);
-  const target = needsUpdate ? null : facts?.switch_to ?? null;
-  const hint = needsUpdate ? t("Update herdr-core to {version} or newer before switching.", { version: MIN_HC_VERSION })
+  const target = facts?.switch_to ?? null;
+  // The bridge and the move plan can see an update before the page refreshes its core version.
+  const outdated = !onCore && core?.version != null && !supportedHcVersion(core.version);
+  const offered = target === "herdr-core" || move.offered;
+  const coreVersion = outdated && offered ? null : core?.version ?? null;
+  const hint = outdated && !offered ? t("Update herdr-core to {version} or newer before switching.", { version: MIN_HC_VERSION })
     : facts?.fallback === "no_herdr_core" ? t("The Herdr app was chosen here, but no herdr-core answered, so herdr TUI is shown.")
     : facts?.fallback === "herdr_core_failed" ? t("Ovis could not start herdr-core, so herdr TUI is shown for this run. Ovis's log says why.")
     : facts?.locked === "desktop" ? (facts.tui.running ? t("herdr TUI's terminals keep running on this PC. To see them, open Ovis in your browser (the herdr plugin).")
@@ -98,14 +101,14 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
       : t("The Ovis desktop app always shows its own Herdr app's terminals. To show herdr TUI's terminals, run Ovis as a herdr plugin instead."))
     : facts?.locked === "env" ? t("OVIS_RUNTIME in Ovis's environment decides which terminals this PC shows; change it there to switch.")
     // where the OS does not serve herdr-core, setting OVIS_RUNTIME=herdr-core would stop Ovis: no how-to
-    : target !== null || onCore || !core?.version || facts?.locked === "platform" || move.offered ? null
-    : <span>{t("The Herdr app's core (hc {version}) is on this PC too. Ovis can show its terminals instead of herdr's.", { version: core.version })} <ExternalLink kind="link" className="settings-link" href={RUNTIME_HELP}>{t("How to switch")}</ExternalLink></span>;
+    : target !== null || onCore || !coreVersion || facts?.locked === "platform" || move.offered ? null
+    : <span>{t("The Herdr app's core (hc {version}) is on this PC too. Ovis can show its terminals instead of herdr's.", { version: coreVersion })} <ExternalLink kind="link" className="settings-link" href={RUNTIME_HELP}>{t("How to switch")}</ExternalLink></span>;
   const toCore = confirming === "herdr-core";
-  const coreInstalled = core?.version != null;
+  const coreInstalled = coreVersion !== null;
   const tuiInstalled = facts?.tui.installed ?? !onCore;
   // herdr's own runtime is its TUI, as Settings → Runtime names it
   const name = (runtime: RuntimeName) => runtime === "herdr" ? "herdr TUI" : runtime;
-  const versionOf = (runtime: RuntimeName) => (runtime === served ? known ?? (onCore ? core?.version ?? null : null) : runtime === "herdr-core" ? core?.version ?? null : null);
+  const versionOf = (runtime: RuntimeName) => (runtime === served ? known ?? (onCore ? coreVersion : null) : runtime === "herdr-core" ? coreVersion : null);
   const installed = (runtime: RuntimeName) => runtime === served || (runtime === "herdr-core" ? coreInstalled : tuiInstalled);
   // the runtime the server would pick by itself on this PC; an older server does not say, and no row is the default
   const defaultRuntime = facts?.default_runtime ?? null;
@@ -113,7 +116,7 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   // while herdr is served and the move (or the install before it) is offered, herdr-core's row offers the move instead,
   // whose plan still offers the plain switch
   // until the move's answer comes, a forward step to herdr-core waits on it: it may be the move, never the plain switch
-  const moves = !onCore && (!needsUpdate || !move.offered) && move.action !== null && (!move.pending || target === "herdr-core");
+  const moves = !onCore && move.action !== null && (!move.pending || target === "herdr-core");
   // the desktop app on herdr-core: herdr TUI's row brings its work in, once the server says it is an import
   const imports = onCore && move.importing && move.action !== null;
   return (
