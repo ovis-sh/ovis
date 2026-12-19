@@ -253,6 +253,7 @@ export function createUnixHost(parts: Partial<UnixHostParts> = {}): Host {
     timer,
     now: () => performance.now(),
     hook(hooks: HostHooks) {
+      known = sample() ?? known;
       const signals = SIGNALS.map((name) => [name, () => hooks.signal(name)] as const);
       // A window drag can report a grid of no columns or no rows for a moment (herdr 143bf5f): that read is no size
       // to lay the screen out at. It is read again a while apart, and the resize told once both sides are back.
