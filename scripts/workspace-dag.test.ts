@@ -269,6 +269,15 @@ describe("the workspace graph", () => {
       ]);
     });
 
+    it("keeps prefiltering conservative when require uses unicode identifier escapes", () => {
+      const app = "../web/src/App.tsx";
+      const code = `requ\\u0069re("${app}");\n`;
+      const source = parseSourceFile("apps/cli/main.ts", code);
+      expect(workspaceImports("apps/cli/main.ts", source, new Map())).toEqual([
+        { file: "apps/cli/main.ts", line: 1, target: "apps/web/src/App.tsx" },
+      ]);
+    });
+
     it("refuses a directory import, a workspace-name import outside the allowed paths, and a computed name", () => {
       const graph = clean();
       graph.imports.push(

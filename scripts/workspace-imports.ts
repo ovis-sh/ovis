@@ -6,9 +6,12 @@ import { parseSourceFile } from "./ts-api.ts";
 
 export interface WorkspaceImport { readonly file: string; readonly line: number; readonly target?: string }
 
+// Conservative prefilter: allow unicode identifier escapes (e.g. `requ\u0069re(...)`) to reach AST parsing.
+const MAY_IMPORT = /\b(?:import|export|require)\b|\\u(?:\{[0-9a-fA-F]+\}|[0-9a-fA-F]{4})/;
+
 /** Each workspace import, with no target for a name computed at run time. */
 export function workspaceImports(file: string, source: ts.SourceFile, dirOf: ReadonlyMap<string, string>): WorkspaceImport[] {
-  if (!/\b(?:import|export|require)\b/.test(source.text)) return [];
+  if (!MAY_IMPORT.test(source.text)) return [];
   const found: WorkspaceImport[] = [];
   const at = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const name = (node: ts.Node, specifier: string): void => {
@@ -42,7 +45,7 @@ export function workspaceImports(file: string, source: ts.SourceFile, dirOf: Rea
 export function scanWorkspaceBatch(files: readonly string[], dirOf: ReadonlyMap<string, string>): WorkspaceImport[] {
   return files.flatMap((file) => {
     const text = read(file);
-    return /\b(?:import|export|require)\b/.test(text) ? workspaceImports(file, parseSourceFile(file, text), dirOf) : [];
+    return MAY_IMPORT.test(text) ? workspaceImports(file, parseSourceFile(file, text), dirOf) : [];
   });
 }
 

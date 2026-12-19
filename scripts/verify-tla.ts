@@ -19,7 +19,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { cpSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -555,27 +555,73 @@ export function ensureTlaTsInstalled(): { readonly indexPath: string; readonly c
   // alongside `scripts/verify-tla.test.ts` on a fresh checkout).
   const dirKey = createHash("sha256").update(realpathSync(toolsDir)).digest("hex").slice(0, 16);
   const lockPath = join(tmpdir(), `ovis-tla-install-${dirKey}.lock`);
+  const reclaimPath = `${lockPath}.reclaim`;
   const owner = `${process.pid}:${randomBytes(8).toString("hex")}\n`;
   const deadline = Date.now() + INSTALL_LOCK_TIMEOUT_MS;
+  const STALE_RECLAIM_MS = 5_000;
   let acquired = false;
 
-  const retireStaleLock = (expectedRaw: string): void => {
-    const aside = `${lockPath}.${process.pid}.${randomBytes(6).toString("hex")}.retired`;
+  const isLockStale = (path: string, minAgeMs: number = 0): boolean => {
+    const raw = readFileSync(path, "utf8");
+    const ageMs = Date.now() - statSync(path).mtimeMs;
+    if (ageMs < minAgeMs) return false;
+    const pidPart = raw.trim().split(":")[0] ?? "";
+    const holderPid = /^\d+$/.test(pidPart) ? Number(pidPart) : Number.NaN;
+    return Number.isSafeInteger(holderPid) && holderPid > 0
+      ? !pidExists(holderPid)
+      : ageMs > STALE_EMPTY_LOCK_MS;
+  };
+
+  const unlinkIfOwned = (path: string, expectedOwner: string): void => {
     try {
-      renameSync(lockPath, aside);
+      if (readFileSync(path, "utf8") === expectedOwner) {
+        rmSync(path, { force: true });
+      }
+    } catch {
+      /* already removed */
+    }
+  };
+
+  // Ownership-safe stale-lock recovery: serialize retirement behind `reclaimPath`, re-verify
+  // staleness while holding it, and create our live lock before releasing `reclaimPath` so a
+  // second caller that saw the old stale lock can never unlink or displace a replacement live lock.
+  const tryRecoverStaleLock = (): boolean => {
+    try {
+      writeFileSync(reclaimPath, owner, { flag: "wx", mode: 0o600 });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      return;
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return false;
+      try {
+        // Reclaim holds take <1ms; only clear an abandoned reclaim mutex once its owner is dead and old.
+        if (isLockStale(reclaimPath, STALE_RECLAIM_MS)) {
+          rmSync(reclaimPath, { force: true });
+        }
+      } catch {
+        /* reclaimPath disappeared or unreadable */
+      }
+      return false;
     }
     try {
-      if (readFileSync(aside, "utf8") === expectedRaw) return;
+      let lockStale = false;
       try {
-        linkSync(aside, lockPath);
+        lockStale = isLockStale(lockPath);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          lockStale = true;
+        } else {
+          return false;
+        }
+      }
+      if (!lockStale) return false;
+      rmSync(lockPath, { force: true });
+      try {
+        writeFileSync(lockPath, owner, { flag: "wx", mode: 0o600 });
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw error;
       }
     } finally {
-      rmSync(aside, { force: true });
+      unlinkIfOwned(reclaimPath, owner);
     }
   };
 
@@ -588,14 +634,11 @@ export function ensureTlaTsInstalled(): { readonly indexPath: string; readonly c
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       let retryNow = false;
       try {
-        const raw = readFileSync(lockPath, "utf8");
-        const pidPart = raw.trim().split(":")[0] ?? "";
-        const holderPid = /^\d+$/.test(pidPart) ? Number(pidPart) : Number.NaN;
-        const stale = Number.isSafeInteger(holderPid) && holderPid > 0
-          ? !pidExists(holderPid)
-          : Date.now() - statSync(lockPath).mtimeMs > STALE_EMPTY_LOCK_MS;
-        if (stale) {
-          retireStaleLock(raw);
+        if (isLockStale(lockPath)) {
+          if (tryRecoverStaleLock()) {
+            acquired = true;
+            break;
+          }
           retryNow = true;
         }
       } catch (inspectError) {
@@ -639,13 +682,7 @@ export function ensureTlaTsInstalled(): { readonly indexPath: string; readonly c
     writeFileSync(stampPath, `${lockHash}\n`);
     return { indexPath, cliPath };
   } finally {
-    try {
-      if (readFileSync(lockPath, "utf8") === owner) {
-        rmSync(lockPath, { force: true });
-      }
-    } catch {
-      /* already removed */
-    }
+    unlinkIfOwned(lockPath, owner);
   }
 }
 

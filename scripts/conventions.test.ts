@@ -839,6 +839,24 @@ describe("server layers", () => {
     expect(found.testCode).toEqual([{ from: `${host}/platform/low.ts`, to: `${host}/platform/low.fake.ts`, line: 2 }]);
   });
 
+  it("finds test and upward imports even with another string on the same line or escaped relative prefixes", () => {
+    const sample: Record<string, string> = {
+      [`${host}/platform/same-line.ts`]: 'import "./low.fake.ts"; const label = "ok";\nexport const x = label;',
+      [`${host}/platform/escaped.ts`]: 'import "\\x2e/low.fake.ts";\nimport "\\u002e\\u002e/panes/high.tsx";',
+      [`${host}/platform/low.fake.ts`]: "export const fake = 1;",
+      [`${host}/panes/high.tsx`]: "export const high = 1;",
+    };
+    const code = [`${host}/platform/same-line.ts`, `${host}/platform/escaped.ts`, `${host}/panes/high.tsx`];
+    const found = scanImports(code, (file) => sample[file]!, Object.keys(sample));
+    expect(found.testCode).toEqual([
+      { from: `${host}/platform/same-line.ts`, to: `${host}/platform/low.fake.ts`, line: 1 },
+      { from: `${host}/platform/escaped.ts`, to: `${host}/platform/low.fake.ts`, line: 1 },
+    ]);
+    expect(found.wrongWay.map(say)).toEqual([
+      `${host}/platform/escaped.ts:2 (platform) imports ${host}/panes/high.tsx (panes)`,
+    ]);
+  });
+
   it("keeps any file but a test off the top level unless a table names it", () => {
     const top = [`${host}/index.ts`, `${host}/index.test.ts`, `${host}/stray-fake.ts`, `${host}/stray.mts`, `${host}/notes.md`];
     expect(unplaced([], () => true, top).filter((problem) => problem.startsWith(`${host}/`) && !problem.startsWith(`${host}/layers.ts`)).map((problem) => problem.split(":")[0]))

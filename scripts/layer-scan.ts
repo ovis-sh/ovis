@@ -63,18 +63,14 @@ export function scanImports(code: readonly string[] = serverCode(), source: (fil
     return toLayer !== null && rank(toLayer) > rank(from) ? toLayer : null;
   };
   const found = { wrongWay: [] as WrongWay[], testCode: [] as TestImport[] };
+  // Skip files with neither import/export/require keywords nor unicode identifier escapes; everything else goes
+  // straight through the TypeScript 7.1 AST parser in relativeImports so escaped specifiers and same-line literals
+  // can never bypass the check.
+  const mayImport = /\b(?:import|export|require)\b|\\u(?:\{[0-9a-fA-F]+\}|[0-9a-fA-F]{4})/;
   for (const from of code) {
     const fromLayer = layerOf(from);
     const text = source(from);
-    // Fast superset pre-filter over relative string literals so only files that could cross upward or into test code
-    // pay for a full AST parse in relativeImports. Any escaped relative specifier bypasses the pre-filter so
-    // unicode/hex escapes or line continuations can never evade AST parsing.
-    const hasEscapedRelative = /["'`]\.\.?[^"'`\n]*\\/.test(text);
-    const targets = hasEscapedRelative
-      ? []
-      : [...text.matchAll(/(["'`])(\.\.?(?:\/(?!\1)[^\n]*)?)\1/g)]
-          .map((match) => loads(posix.normalize(posix.join(posix.dirname(from), match[2]!.replace(/\?.*$/, "")))));
-    if (!hasEscapedRelative && !targets.some((to) => isTestCode(to) || (fromLayer !== null && above(fromLayer, to) !== null))) continue;
+    if (!mayImport.test(text)) continue;
     for (const { target, line, typeOnly, typeExpression } of relativeImports(from, text)) {
       const to = loads(target);
       const toLayer = fromLayer === null ? null : above(fromLayer, to);
