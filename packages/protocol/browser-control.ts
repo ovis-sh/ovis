@@ -167,8 +167,10 @@ export type ActionResult =
   | { kind: "screenshot"; mime: "image/png"; data: string }
   | { kind: "done"; url: string; title: string };
 
-/** The person's input in the panel, in the page's own CSS pixels. */
+/** The person's input in the panel, in the page's own CSS pixels. Take-over claims
+ * the displayed page without dispatching a DOM event to the site. */
 export type PersonInput =
+  | { kind: "take-over"; target_id: string; started_at: number }
   | { kind: "click"; x: number; y: number }
   | { kind: "scroll"; dx: number; dy: number }
   | { kind: "press"; key: string }
@@ -221,6 +223,12 @@ export function agentAction(value: unknown): AgentAction | null {
 export function personInput(value: unknown): PersonInput | null {
   const input = record(value);
   switch (input?.["kind"]) {
+    case "take-over": {
+      const { target_id, started_at } = input;
+      return only(input, ["kind", "target_id", "started_at"]) && isText(target_id, 256)
+        && typeof started_at === "number" && Number.isSafeInteger(started_at) && started_at >= 0
+        ? { kind: "take-over", target_id, started_at } : null;
+    }
     case "click": return only(input, ["kind", "x", "y"]) && isPoint(input["x"], input["y"]) ? { kind: "click", x: input["x"] as number, y: input["y"] as number } : null;
     case "scroll": return only(input, ["kind", "dx", "dy"]) && isDelta(input["dx"]) && isDelta(input["dy"]) ? { kind: "scroll", dx: input["dx"], dy: input["dy"] } : null;
     case "press": return only(input, ["kind", "key"]) && isKey(input["key"]) ? { kind: "press", key: input["key"] } : null;

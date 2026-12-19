@@ -5,6 +5,7 @@
  * is a site, which only the agent's browser draws.
  */
 import { Info } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { PanelFailure } from "../lib/browserPanels.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
@@ -32,17 +33,23 @@ function closing(t: Translate, { forwarded, tab }: PanelFacts): string {
     : t("Ends the page for that tab. What serves the page keeps running.");
 }
 
-export function BrowserPanelDetails({ facts, className, modal }: { facts: PanelFacts; className: string; modal: boolean }) {
+export function BrowserPanelDetails({ facts, className, modal, badge, children }: {
+  facts: PanelFacts; className: string; modal: boolean;
+  badge?: { icon: ReactNode; label: string }; children?: ReactNode;
+}) {
   const t = useT();
   const { address, pc, forwarded, tab, agent = false, site = false } = facts;
   const label = t("About this page");
   return (
     <UiPopover>
-      <UiPopoverTrigger type="button" className={className} aria-label={label} title={label}><Info aria-hidden="true" /></UiPopoverTrigger>
+      <UiPopoverTrigger type="button" className={className} aria-label={label} title={badge?.label ?? label}>
+        {badge?.icon ?? <Info aria-hidden="true" />}
+      </UiPopoverTrigger>
       {/* region, not dialog: a read-only card holds no focus and must not count as a surface over the pane */}
       <UiPopoverContent side="bottom" align="end" role="region" aria-label={label} initialFocus={false} finalFocus={false} overModal={modal}
         className="browser-panel-facts flex w-[min(var(--popover-w),calc(100vw-var(--space-4)))] flex-col gap-[var(--space-2)] px-[var(--space-3)] pt-[var(--space-2)] pb-[var(--space-3)] text-xs leading-[var(--lh-base)] whitespace-normal">
         <header className="browser-panel-facts-head truncate text-sm font-semibold text-text-strong">{address}</header>
+        {children}
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-[var(--space-3)] gap-y-[var(--space-1-5)] [&_dd]:m-0 [&_dd]:wrap-anywhere [&_dd]:text-text [&_dt]:text-text-dim">
           {!site && <><dt>{t("Served by")}</dt><dd>{forwarded ? t("{pc}, over SSH", { pc }) : pc}</dd></>}
           <dt>{t("Shown in")}</dt><dd>{agent || site ? t("The agent's browser on {pc}, with a profile of its own: not this browser's cookies or sign-ins", { pc }) : t("This window, with this browser's own cookies and sign-ins")}</dd>

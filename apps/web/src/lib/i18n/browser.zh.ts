@@ -42,6 +42,8 @@ export const BROWSER_ZH: Record<string, string> = {
   "You handed the page back": "你把页面交还给了智能体",
   "You have this page. The agent waits.": "现在由你使用此页面，智能体在等待。",
   "An agent is using this page": "智能体正在使用此页面",
+  "{agent} is using this page": "{agent} 正在操作",
+  "Take control": "手动操作",
   "Let the agent continue": "交还给智能体",
   "The agent's page. Click, scroll or type here to take it over.": "智能体的页面。在此点击、滚动或输入即可接管。",
   "The agent's browser on {pc}, with a profile of its own: not this browser's cookies or sign-ins": "{pc} 上的智能体浏览器，使用自己的配置文件，不使用此浏览器的 Cookie 和登录信息",

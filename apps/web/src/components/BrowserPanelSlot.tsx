@@ -16,7 +16,7 @@ import { useT } from "../lib/i18n.ts";
 import { tabLabel } from "../lib/tabName.ts";
 import { useBrowserControl } from "../lib/useBrowserControl.ts";
 import { useBrowserPanel, type BrowserPanelOptions } from "../lib/useBrowserPanel.ts";
-import { BrowserControlView } from "./BrowserControlView.tsx";
+import { BrowserControlBar, BrowserControlView } from "./BrowserControlView.tsx";
 import { BrowserPanelDetails, BrowserPanelNotice, BrowserSiteNotice, type PanelFacts } from "./BrowserPanelFacts.tsx";
 import { WebPanel } from "./WebPanel.tsx";
 
@@ -64,9 +64,13 @@ export function BrowserPanelSlot({ covered, panelStart, inView = true, ...option
   const details = (className: string, modal: boolean): ReactNode => <BrowserPanelDetails facts={facts} className={className} modal={modal} />;
   const named = pcPage ? { source: facts.pc } : {};
   if (remote === null && driven.state?.control) {
-    const agentDetails = (className: string, modal: boolean): ReactNode => <BrowserPanelDetails facts={{ ...facts, agent: true }} className={className} modal={modal} />;
-    return <WebPanel key={page} url={site || pcPage ? panel.address : page} {...named} details={agentDetails} docked={docked} covered={covered} onClose={() => close()} panelStart={panelStart} frame={null}
-      notice={<BrowserControlView state={driven.state} onInput={driven.input} onHandBack={driven.handBack} />} />;
+    const ref = driven.state.control.agent;
+    const agent = machine?.snapshot?.panes.find(p => p.pane_id === ref.pane_id && p.tab_id === ref.tab_id && p.terminal_id === ref.terminal_id)?.agent;
+    const disabled = options.watching || !options.live || !inView;
+    return <WebPanel key={page} url={site || pcPage ? panel.address : page} {...named} docked={docked} covered={covered} onClose={() => close()} panelStart={panelStart} frame={null}
+      controls={<BrowserControlBar state={driven.state} onInput={driven.input} onHandBack={driven.handBack} disabled={disabled}
+        agent={agent} facts={{ ...facts, agent: true }} modal={!docked} />}
+      notice={<BrowserControlView state={driven.state} onInput={driven.input} disabled={disabled} />} />;
   }
   if (site) {
     return <WebPanel key={page} url={panel.address} {...named} details={details} docked={docked} covered={covered} onClose={() => close()} panelStart={panelStart} frame={null}

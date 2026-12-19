@@ -13,6 +13,7 @@ import { withTestServer } from "../server-test-helpers.ts";
 import { BrowserControls } from "../services/browser/browser-control.ts";
 import type { ControlledPage } from "../services/browser/headless-page.ts";
 import { fakeWire } from "../services/browser/page-wire.test-helpers.ts";
+import { withRecordingBrowser } from "../services/browser/recording-browser.test-helpers.ts";
 import { sshPc } from "../services/browser/ssh-pc.test-helpers.ts";
 import { handleRequest, type ServerContext } from "./dispatch.ts";
 
@@ -135,26 +136,7 @@ it("keeps the panel of a tab made a moment ago through the roster reads that cat
   }));
 
 it("shows a site beside the agent, in a split and in a new tab, all opened by the original agent", () =>
-  served(async ({ sdk, context }) => {
-    const { browserPanels, core } = context.services;
-    const visits: string[] = [];
-    const controls = new BrowserControls({
-      panels: browserPanels!, machines: () => core.machines!.list(), localSnapshot: core.passiveSnapshot,
-      openPage: async ({ onFrame }) => {
-        let url = "";
-        return {
-          targetId: "preview", wire: fakeWire("preview").wire, url: () => url, title: () => "Example",
-          navigate: async target => {
-            visits.push(target);
-            url = target;
-            onFrame({ data: "data:image/jpeg;base64,AA==", width: 1280, height: 800 });
-          },
-          evaluate: async () => null, click: async () => {}, type: async () => {}, press: async () => {},
-          scroll: async () => {}, screenshot: async () => "", close() {},
-        };
-      },
-    });
-    (context.services as unknown as { browserControls: BrowserControls }).browserControls = controls;
+  served(({ sdk, context }) => withRecordingBrowser(context, async ({ controls, visits }) => {
     const site = "https://example.com/";
     const beside = await sdk.browser.open("t1", site);
     expect(Object.keys(beside).sort()).toEqual(["paneId", "panel", "tabId"]);
@@ -183,8 +165,7 @@ it("shows a site beside the agent, in a split and in a new tab, all opened by th
     await started.driver.end();
     await expect(sdk.browser.open("t1", site, { place: "elsewhere" as never })).rejects.toMatchObject({ kind: "usage", code: "invalid_arguments" });
     await expect(sdk.browser.open("t1", site, { place: { tabId: "no-such-tab" } })).rejects.toMatchObject({ code: "tab_not_found" });
-    controls.stop();
-  }));
+  })));
 
 /** Who asks where an SSH PC's page is framed. What a case leaves out is the owner's own app, in a window on this PC. */
 interface Asker {
@@ -292,6 +273,16 @@ it("drives a panel's page for the agent of its tab with the key alone, gives it 
       "403 browser_control_not_yours", "403 browser_control_not_yours", "400 invalid_body", "400 invalid_body", "400 invalid_body", "400 invalid_body",
       "400 invalid_query", "405 method_not_allowed", "405 method_not_allowed", "404 not_found",
     ]);
+    expect(sent).toEqual([]);
+
+    const take = { kind: "take-over", target_id: "target-1", started_at: (started.body["control"] as { started_at: number }).started_at };
+    for (const input of [{ kind: "take-over" }, { ...take, x: 0 }, { ...take, target_id: "" }, { ...take, started_at: -1 }]) {
+      expect(code(await call(`${at}/input`, { method: "POST", body: { input } }))).toBe("400 invalid_body");
+    }
+    expect(code(await call(`${at}/input`, { method: "POST", body: { input: take }, as: `Device ${watcher.token}` }))).toBe("403 read_only");
+    expect((await call(`${at}/input`, { method: "POST", body: { input: take } })).body["control"]).toMatchObject({ holder: "person" });
+    expect(code(await call(`${at}/act`, { method: "POST", body: click, key }))).toBe("409 browser_control_paused");
+    expect((await call(`${at}/hand-back`, { method: "POST" })).body["control"]).toMatchObject({ holder: "agent" });
     expect(sent).toEqual([]);
 
     expect(code(await call(`${at}/act`, { method: "POST", body: click, key }))).toBe("200 ok");

@@ -158,7 +158,7 @@ describe("a paired PC's own panels, between two real servers", () => {
           const { devices } = hubServer.context.services;
           const script = devices.pair(devices.startPairing().code, "Script", "drive");
           if (script === null) throw new Error("the script's device did not pair");
-          await expectPcPanelsThroughHub({ hub, pc, token, machineId: machine.id, hubPanels: hubServer.context.services.browserPanels!, hubDevice: script.token });
+          await expectPcPanelsThroughHub(pcServer.context, { hub, pc, token, machineId: machine.id, hubPanels: hubServer.context.services.browserPanels!, hubDevice: script.token });
         }));
     }), 60_000);
 });

@@ -402,6 +402,9 @@ export class BrowserControls {
     };
     check();
     const page = control.page;
+    if (input.kind === "take-over" && (input.target_id !== page.targetId || input.started_at !== control.startedAt)) {
+      throw new BrowserPanelRefused("browser_control_ended");
+    }
     const took = control.holder !== "person" || this.now() >= control.personUntil;
     control.holder = "person";
     control.personUntil = this.now() + PERSON_HOLD_MS;
@@ -413,6 +416,7 @@ export class BrowserControls {
     control.release = setTimeout(() => { control.release = undefined; this.lapse(control); }, PERSON_HOLD_MS + 50);
     control.release.unref?.();
     this.changed(panelId);
+    if (input.kind === "take-over") return this.shown(control);
     try {
       await this.turn(control, async () => {
         check();

@@ -13,6 +13,8 @@ import { createHttpTransport, createNativeClient } from "../../../../packages/sd
 import { startCoreWire } from "../../herdr-core/core-wire.ts";
 import { bounded } from "../../relay/test-helpers.ts";
 import type { BrowserPanels } from "../browser/browser-panels.ts";
+import { withRecordingBrowser } from "../browser/recording-browser.test-helpers.ts";
+import type { ServerContext } from "../../routes/dispatch.ts";
 
 /** Runs `run` with every server it starts on one herdr-core of one workspace `w`, one tab `original` and one pane `t1`. */
 export function withFakeRoster(prefix: string, run: () => Promise<void>): Promise<void> {
@@ -64,11 +66,17 @@ export function hubEvent(hub: string, found: (event: MachineEvent) => boolean): 
  * stream tells it as that PC's message, the hub reads that PC's own list, frames, the person's input and closes it,
  * and keeps none of it itself (`hubPanels`).
  */
-export async function expectPcPanelsThroughHub({ hub, pc, token, machineId, hubPanels, hubDevice }: {
+interface PairedPanels {
   hub: string; pc: string; token?: string; machineId: string; hubPanels: BrowserPanels;
   /** a device paired with the hub that drives it, whose credential alone the hub takes for no person */
   hubDevice?: string;
-}): Promise<void> {
+}
+
+export function expectPcPanelsThroughHub(context: ServerContext, options: PairedPanels) {
+  return withRecordingBrowser(context, ({ inputs }) => checkPanels(options, inputs));
+}
+
+async function checkPanels({ hub, pc, token, machineId, hubPanels, hubDevice }: PairedPanels, inputs: string[]): Promise<void> {
   const told = hubEvent(hub, (event) => event.type === "machine-message" && event.machine_id === machineId && event.message.type === "browser-panels");
   await told.opened;
   const agent = createNativeClient({ transport: createHttpTransport({ url: pc, ...(token === undefined ? {} : { token }) }) });
@@ -90,6 +98,15 @@ export async function expectPcPanelsThroughHub({ hub, pc, token, machineId, hubP
   expect(listed.body["panels"]).toEqual([opened]);
   expect(pcPanels(machineId, listed.body["panels"] as BrowserPanel[])).toEqual([{ ...opened, machine_id: machineId }]);
   expect(hubPanels.list()).toEqual([]);
+  const at = `browser-panels/${opened.id}/control`;
+  const initial = (await agent.browser.controlState(opened.id)).control!;
+  expect(await ask("GET", at)).toMatchObject({ status: 200, body: { control: { target_id: "preview" }, frame: { width: 1280 } } });
+  const input = { kind: "take-over", target_id: initial.target_id, started_at: initial.started_at };
+  expect(await ask("POST", at + "/input", { body: { input } })).toMatchObject({ status: 200, body: { control: { holder: "person" } } });
+  expect(inputs).toEqual([]);
+  expect(await ask("POST", at + "/hand-back")).toMatchObject({ status: 200, body: { control: { holder: "agent" } } });
+  const { driver } = await agent.browser.control(opened.id, "t1");
+  await driver.end();
   expect(await ask("GET", `browser-panels/${opened.id}/control`)).toMatchObject({ status: 200, body: { control: null, frame: null } });
   // the person's input from the hub's window reaches that PC as the person's: it has no control to take over
   expect(await ask("POST", `browser-panels/${opened.id}/control/input`, { body: { input: { kind: "click", x: 1, y: 1 } } })).toMatchObject({ status: 404, code: "browser_control_ended" });

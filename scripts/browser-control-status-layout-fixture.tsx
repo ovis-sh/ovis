@@ -12,9 +12,11 @@ import "../apps/web/src/fonts/fonts.css";
 import "../apps/web/src/styles.css";
 import "../apps/web/src/components/PaneCanvas.css";
 import type { ControlAction, ControlState } from "../packages/protocol/browser-control.ts";
-import { BrowserControlView } from "../apps/web/src/components/BrowserControlView.tsx";
-import { BrowserPanelDetails, type PanelFacts } from "../apps/web/src/components/BrowserPanelFacts.tsx";
-import { WebPanel, WebPanelTabContext } from "../apps/web/src/components/WebPanel.tsx";
+import { BrowserControlBar, BrowserControlView } from "../apps/web/src/components/BrowserControlView.tsx";
+import type { PanelFacts } from "../apps/web/src/components/BrowserPanelFacts.tsx";
+import { WebPanel } from "../apps/web/src/components/WebPanel.tsx";
+import { DocPanel } from "../apps/web/src/components/DocPanel.tsx";
+import type { HerdrPane } from "../packages/protocol/protocol.ts";
 import { loadLanguage, resolveLanguage } from "../apps/web/src/lib/i18n.ts";
 import { loadSettings, SettingsProvider } from "../apps/web/src/lib/settings.ts";
 
@@ -42,12 +44,13 @@ const state = (held: Held): ControlState => ({
 });
 
 const FACTS: PanelFacts = { address: "example.com/reports/2026/quarterly-review", pc: "This PC", forwarded: false, site: true, agent: true, tab: { name: "shell", workspace: "ovis" } };
-const TAB = { reloads: 0 };
+const PANE = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", terminal_id: "term-a", agent: "codex",
+  revision: 1, focused: true, agent_status: "working" } as HerdrPane;
 
 function Panel({ held, docked }: { held: Held; docked: boolean }) {
   return <WebPanel url={ADDRESS} frame={null} docked={docked} onClose={noop}
-    details={(className, modal) => <BrowserPanelDetails facts={FACTS} className={className} modal={modal} />}
-    notice={<BrowserControlView state={state(held)} onInput={noop} onHandBack={noop} />} />;
+    controls={<BrowserControlBar state={state(held)} onInput={noop} onHandBack={noop} agent="codex" facts={FACTS} modal={!docked} />}
+    notice={<BrowserControlView state={state(held)} onInput={noop} />} />;
 }
 
 const HELD: readonly Held[] = ["agent", "person", "started"];
@@ -67,9 +70,9 @@ function List() {
       {TABBED.flatMap((width) => HELD.map((held) => (
         // the frame PaneCanvas gives a pane's panel, in the flow here; the view inside it is DocPanel's
         <section key={`tab-${width}-${held}`} data-case={`tab-${width}-${held}`} className="doc-panel" style={{ position: "relative", width }}>
-          <div className="doc-panel-view flex-auto min-w-0 min-h-0 flex flex-col">
-            <WebPanelTabContext.Provider value={TAB}><Panel held={held} docked /></WebPanelTabContext.Provider>
-          </div>
+          <DocPanel pane={PANE} panel={{ tabs: [{ id: "site", doc: { kind: "web", url: ADDRESS }, reused: false }],
+            active: "site", ratio: 0.5, tabId: PANE.tab_id, terminalId: PANE.terminal_id }} shown editable={false} watching={false}
+            reachable machineName="Desk" onOpenFile={noop} onPopup={noop} renderPage={() => <Panel held={held} docked />} />
         </section>
       )))}
     </main>

@@ -70,8 +70,8 @@ const nameOf = ({ doc }: DocTab, machineId: string): string => {
 };
 
 /** A page's tab: the panel's own Reload reaches the page through `reloads` (components/WebPanel.tsx). */
-function PageTab({ reloads, children }: { reloads: number; children: ReactNode }) {
-  const place = useMemo(() => ({ reloads }), [reloads]);
+function PageTab({ reloads, tools, children }: { reloads: number; tools: HTMLElement | null; children: ReactNode }) {
+  const place = useMemo(() => ({ reloads, tools }), [reloads, tools]);
   return <WebPanelTabContext.Provider value={place}>{children}</WebPanelTabContext.Provider>;
 }
 
@@ -161,6 +161,7 @@ export function DocPanel({ pane, panel, shown, editable, watching, reachable, ma
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([panel.active]));
   if (!opened.has(panel.active)) setOpened(new Set([...opened, panel.active]));
   const [revisions, setRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [pageTools, setPageTools] = useState<HTMLDivElement | null>(null);
   const reload = useCallback((tabId: string) => setRevisions((current) => new Map(current).set(tabId, (current.get(tabId) ?? 0) + 1)), []);
   const active = panel.tabs.find((tab) => tab.id === panel.active) ?? panel.tabs[0];
   const several = panel.tabs.length > 1;
@@ -196,12 +197,13 @@ export function DocPanel({ pane, panel, shown, editable, watching, reachable, ma
             </div>;
           })}
         </UiTabsList>
-        {active && <button type="button" className={HEAD_BUTTON} aria-label={reloadWord} title={reloadWord} onClick={() => reload(active.id)}><RotateCw aria-hidden="true" /></button>}
+        {active?.doc.kind === "web" && <div ref={setPageTools} className="doc-panel-browser-tools flex-none empty:hidden" />}
+        {active && <button type="button" className={cn(HEAD_BUTTON, "doc-panel-reload")} aria-label={reloadWord} title={reloadWord} onClick={() => reload(active.id)}><RotateCw aria-hidden="true" /></button>}
         <button type="button" className={cn(HEAD_BUTTON, "doc-panel-close")} aria-label={t("Close documents")} title={t("Close documents")} onClick={() => closing(() => docPanels.close(machineId, pane))}><X aria-hidden="true" /></button>
       </div>
       {panel.tabs.map((tab) => (
         <UiTabsPanel key={tab.id} value={tab.id} keepMounted className="doc-panel-view flex-auto min-w-0 min-h-0 flex flex-col [&[hidden]]:hidden">
-          {opened.has(tab.id) && tab.doc.kind === "web" && <PageTab reloads={revisions.get(tab.id) ?? 0}>
+          {opened.has(tab.id) && tab.doc.kind === "web" && <PageTab reloads={revisions.get(tab.id) ?? 0} tools={tab.id === panel.active ? pageTools : null}>
             {renderPage?.(tab.doc, () => closeTab(tab.id), shown && tab.id === panel.active) ?? <BrowserPanelNotice address={nameOf(tab, machineId)} pc={machineName} failure="browser_wrong_pc" onRetry={() => reload(tab.id)} />}
           </PageTab>}
           {opened.has(tab.id) && tab.doc.kind !== "web" && <LazySurface mode="pane" onClose={() => closeTab(tab.id)} resetKey={tab.id}>

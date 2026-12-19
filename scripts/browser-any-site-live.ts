@@ -111,7 +111,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     const box = await frames.first().boundingBox();
     assert.ok(box !== null);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await page.getByText("You have this page. The agent waits.").waitFor();
+    await page.locator('.browser-control-status[data-holder="person"]').waitFor();
     assert.equal(await code(first.driver.click("a")), "browser_control_paused");
     assert.equal((await sdk.browser.controlState(beside.panel.id)).control?.holder, "person");
     await page.keyboard.press("Tab");
@@ -120,7 +120,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     assert.notEqual(new URL(url).href, home, "the person's Tab and Enter followed the link");
     // the page goes back to the agent with the button, or on its own once the person left it alone long enough
     if ((await sdk.browser.controlState(beside.panel.id)).control?.holder === "person") await page.getByRole("button", { name: "Let the agent continue" }).click();
-    await page.getByText("An agent is using this page").first().waitFor();
+    await page.locator('.browser-control-status[data-holder="agent"]').first().waitFor();
     assert.equal((await sdk.browser.controlState(beside.panel.id)).control?.holder, "agent");
     await first.driver.navigate(SITE);
     return `the person's keys opened ${url}`;

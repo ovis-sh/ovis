@@ -293,6 +293,26 @@ describe("the person takes over", () => {
     expect(fake.sent).toEqual(["1 scroll 0,120", "1 press Escape"]);
   }));
 
+  it("the header takes the exact displayed page without sending input, and honours hand-back and idle release", () => withTempDir("ovis-control-", async dir => {
+    const fake = pages();
+    const { controls, panelId, tick } = await setup(dir, fake.open);
+    const { key, control } = await controls.start(panelId, "w1:p1");
+    const take = { kind: "take-over" as const, target_id: control.target_id, started_at: control.started_at };
+    await refused(controls.input(panelId, { ...take, target_id: "different-page" }), "browser_control_ended");
+    await refused(controls.input(panelId, { ...take, started_at: control.started_at + 1 }), "browser_control_ended");
+    expect((await controls.state(panelId)).control?.holder).toBe("agent");
+    expect(await controls.input(panelId, take)).toMatchObject({ holder: "person", last_action: { kind: "take-over" } });
+    await refused(controls.act(panelId, key, { kind: "press", key: "Tab" }), "browser_control_paused");
+    expect(controls.handBack(panelId).holder).toBe("agent");
+    await controls.input(panelId, take);
+    tick(PERSON_HOLD_MS);
+    expect((await controls.state(panelId)).control?.holder).toBe("agent");
+    expect(fake.sent).toEqual([]);
+    await controls.act(panelId, key, { kind: "press", key: "Enter" });
+    expect(fake.sent).toEqual(["1 press Enter"]);
+    controls.stop();
+  }));
+
   it("the agent may still look, and drives again once handed back or once the person has left the page alone", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panelId, tick } = await setup(dir, fake.open);

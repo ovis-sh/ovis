@@ -137,6 +137,9 @@
   font-size: var(--fs-meta);
 }
 
+/* A live page is streamed by the host. The document reload button only reloads an iframe. */
+.doc-panel-browser-tools:not(:empty) + .doc-panel-reload { display: none; }
+.doc-panel-browser-tools { line-height: 0; }
 .doc-panel-item { display: flex; align-items: center; min-width: 0; height: calc(var(--pane-bar-h) - var(--space-1)); border-radius: var(--radius-sm); }
 .doc-panel-item.is-active { color: var(--text-strong); }
 .doc-panel-item.is-tabbed { flex: 0 1 auto; min-width: calc(var(--pointer-target) * 3); max-width: var(--tab-max-w); padding-inline-end: var(--space-half); }
