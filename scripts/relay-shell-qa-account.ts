@@ -292,7 +292,8 @@ export async function accountQa(h: RelayShellHarness): Promise<void> {
     await a.locator('[data-view="my-pcs"]').waitFor();
     await pcLink(a, "Mac mini").waitFor();
     const macWord = pcLink(a, "Mac mini").locator(".my-pc-state");
-    const said = await macWord.count() === 0 ? null : await macWord.textContent();
+    await until(async () => (await macWord.allTextContents())[0] !== "Checking…", "Mac mini's status check settled");
+    const said = (await macWord.allTextContents())[0] ?? null;
     assert.ok(said === null || said === "Seen recently" || said === "On", `Mac mini's word on My PCs: ${said}`);
     assert.equal(await front(a).getByText("Needs approval").count(), 0, "My PCs never says Needs approval");
     await pcLink(a, "Mac mini").click();

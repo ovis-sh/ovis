@@ -214,7 +214,7 @@ describe("account enrollment ownership", () => {
 
     for (const fresh of [false, true]) {
       it(`a pairing made at a PC that lets devices in by the list alone is whole without a link (${fresh ? "new" : "saved"})`, async () => {
-        const run = await fixture("unused", { pinned: true, inAccount: true, unlinkedRow: true, planned: false });
+        const run = await fixture("unused", { pinned: true, ...(fresh ? { inAccount: true } : { linking: true }), unlinkedRow: true, planned: false });
         await unlinked(run);
         const before = await run.store.get(run.original.server_id);
         expect(await run.controller.enroll(await run.open(), run.original.server_id, fresh)).toBe("local");
@@ -226,6 +226,20 @@ describe("account enrollment ownership", () => {
         expect((await run.store.get(run.original.server_id))?.pending_key).toBeUndefined();
       });
     }
+
+    it("keeps an existing independent local pairing on a PC already in the account without replacing its key", async () => {
+      const run = await fixture("unused", { inAccount: true, unlinkedRow: true, planned: false });
+      await unlinked(run);
+      const before = await run.store.get(run.original.server_id);
+      await run.store.update(run.original.server_id, (current) => ({ ...current!, pending_key: { private_key: run.key.private_key, public_spki: run.key.public_spki } }));
+      expect(await run.controller.enroll(await run.open(), run.original.server_id, false)).toBe("local");
+      expect({ puts: run.putPcs, links: run.links() }).toEqual({ puts: [], links: 0 });
+      expect(await rowSays(run)).toBe("");
+      const after = await run.store.get(run.original.server_id);
+      expect(after).toMatchObject({ device_id: before!.device_id, public_spki: before!.public_spki, private_key: before!.private_key });
+      expect(after?.account).toBeUndefined();
+      expect(after?.pending_key).toBeUndefined();
+    });
   });
 
   it("reads the sign-in stored now when a leave was asked for another account", async () => {

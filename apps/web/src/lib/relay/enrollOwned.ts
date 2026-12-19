@@ -139,6 +139,9 @@ export async function enrollOwned(ports: EnrollPorts, opened: RelayTransport, se
     // kept still opens it, as a device of its own: no link goes out and nothing is listed. A new pairing sends its
     // link as ever, since only the PC knows whether a code it issued itself was used
     if (!fresh && status.account === null && status.pcAddRequired === true) return await keptOwn();
+    // An existing independent local pairing (made with its own key) on a PC already in this account stays local:
+    // signing in must not overwrite its key with the legacy account key, which is not in the account's device list.
+    if (!fresh && status.account === session.account && device.public_spki !== key.public_spki) return await keptOwn(true);
     const linking = needsLink(status, device, session.account);
     // a PC this link brings into the account, or one still waiting for the member that linked it (who may be gone),
     // gets this client's enrollment: the account's removals first, read from its other PCs
