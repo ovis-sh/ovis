@@ -56,9 +56,13 @@ it.each(["drive", "watch"] as const)("shows the browser's %s tree once and resto
   const page = openPage();
   const saved: Machine = { id: "saved", kind: "relay", relay: { server_id: id, relay: peer.join!.relay },
     name: peer.name, enabled: true, state: "connected", error: null, view_only: true, snapshot: null };
+  let failed!: (error: Error) => void;
   const others = new OtherPcs({
     ...pagePcDeps(),
-    open: async () => ({ ...nativeTransport, kind: "relay", route: "relay", role, close: () => {}, fetch: async () => Response.json({}) }),
+    open: async (_id, _signal, onFatal) => {
+      failed = onFatal;
+      return { ...nativeTransport, kind: "relay", route: "relay", role, close: () => {}, fetch: async () => Response.json({}) };
+    },
     events: (_id, _transport, events) => {
       events.live(true);
       events.machines([{ id: "local", kind: "local", name: peer.name, enabled: true, state: "connected", snapshot: null, error: null }]);
@@ -79,6 +83,12 @@ it.each(["drive", "watch"] as const)("shows the browser's %s tree once and resto
       others.setCandidates(candidates([saved]));
       others.setFolded(otherPcId(id), false);
     });
+    expect(page.container.textContent).toBe(`${otherPcId(id)} ${role},other drive`);
+    await act(async () => { failed(new Error("browser session ended")); });
+    expect(others.failure(id)).toBeDefined();
+    expect(page.container.textContent).toBe("saved watch,other drive");
+    expect(others.folded(otherPcId(id))).toBe(false);
+    await act(async () => { others.retry(id); });
     expect(page.container.textContent).toBe(`${otherPcId(id)} ${role},other drive`);
     await act(async () => { others.setCandidates([]); });
     expect(page.container.textContent).toBe("saved watch,other drive");

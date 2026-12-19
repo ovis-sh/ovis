@@ -642,6 +642,8 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const sortByName = props.actions.sortWorkspacesByName;
   const menuItems = (): RowMenuItem[] => [
     { id: "new", disabled: !canCreate, label: createTitle, icon: Plus, run: () => props.onNew(machine.id) },
+    ...(browserPeer && !otherPc && !page.watching && page.failures.has(browserPeer)
+      ? [{ id: "retry-browser", label: t("Check again"), icon: RefreshCw, run: () => page.recheck(browserPeer) }] : []),
     ...(sortByName !== null && canCreate && (props.appLayout?.(machine.id) ?? FULL_LAYOUT).arrange && (machine.snapshot?.workspaces.length ?? 0) > 1
       ? [{ id: "sort-workspaces", label: t("Sort workspaces by name"), icon: ArrowDownAZ, run: () => sortByName(machine.id) }] : []),
     // another PC's own row is that PC's: only this device's view of it (hide) is changed here

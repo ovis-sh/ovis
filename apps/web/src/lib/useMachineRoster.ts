@@ -13,7 +13,7 @@ import { receiveSeen } from "./seenFinishes.ts";
 import { withPairedNotice } from "./pairedNotices.ts";
 import { takeAuthTokenFromUrl } from "./authLink.ts";
 import { machineWithPaneStatus } from "./snapshot.ts";
-import { currentOtherPcs, otherPcServer, pageRoster, useOtherPcRows, withOtherPcs } from "./relay/otherPcs.ts";
+import { currentOtherPcs, otherPcServer, pageRoster, useOtherPcFailures, useOtherPcRows, withOtherPcs } from "./relay/otherPcs.ts";
 import { setAgentRowTokens } from "./agentRowTokens.ts";
 import { stateWatch } from "./agentStateWatch.ts";
 import { RosterLedger, type RosterAnswer } from "./rosterLedger.ts";
@@ -60,6 +60,7 @@ export function useRosterState(desktopDrive = false) {
   useEffect(() => () => machineSessions.closeAll(), [machineSessions]);
   const [store] = useState(() => new RosterStore(currentOtherPcs()?.rows()));
   const pagePc = useOtherPcRows(store);
+  const failures = useOtherPcFailures(currentOtherPcs());
   useSyncExternalStore(store.subscribe, store.structure, store.structure);
   const { roster, others, setMachines } = store;
   const optimisticVersion = useSyncExternalStore(optimisticRoster.subscribe, optimisticRoster.version, optimisticRoster.version);
@@ -70,13 +71,16 @@ export function useRosterState(desktopDrive = false) {
     const listed = others.length === 0 ? own : own.map(pc => {
       const id = pc.relay?.server_id ?? pc.server_id;
       const tree = pc.view_only && id ? trees.get(id) : undefined;
-      if (!tree) return pc;
+      if (!id || !tree) return pc;
       trees.delete(id);
+      // An idle tree and an open still retrying keep their place. Only a failed browser open
+      // gives an already connected host route back to the viewer, with its own id and permissions.
+      if (pc.state === "connected" && tree.state === "disconnected" && failures.has(id)) return pc;
       return tree;
     });
     const base = withOtherPcs(listed, [...trees.values()], pagePc);
     return optimisticRoster.applyToMachines(base);
-  }, [own, others, pagePc, optimisticVersion]);
+  }, [own, others, pagePc, failures, optimisticVersion]);
   const [machineRosterLoaded, setMachineRosterLoaded] = useState(false);
   return { machineSessions, machines, store, setMachines, machineRosterLoaded, setMachineRosterLoaded, desktopAccountVisible };
 }
