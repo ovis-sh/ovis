@@ -59,6 +59,7 @@ export interface RelayLinkOptions {
   readonly minSupportedClient?: string | undefined;
   readonly onState: (phase: "connecting" | "online" | "error", error: string | null, code?: LinkErrorCode) => void;
   readonly directCarriers?: (tailnet: boolean) => readonly string[];
+  readonly relayHints?: () => readonly string[] | undefined;
   readonly sessions?: SignedInSessions;
   /** The resumable sessions, shared with the direct carriers like `sessions`. */
   readonly resumeTable?: ResumeTable<RelaySession>;
@@ -516,6 +517,7 @@ export class RelayLink {
         onChosen: () => entry.chosen?.(),
         refuseNewDevice: () => this.refuseNewDevice(id, entry),
         ...(this.options.directCarriers ? { directCarriers: this.options.directCarriers } : {}),
+        ...(this.options.relayHints ? { relayHints: this.options.relayHints } : {}),
         websocket: this.options.services.core.socketHandlers,
       });
       entry.session.carriedBy(this.owned);

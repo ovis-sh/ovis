@@ -128,6 +128,17 @@ function PairConfirm({ state, pc, onPair }: { state: Extract<RelayShellProps["st
   );
 }
 
+function KeyFingerprintWait({ pc, fingerprint }: { readonly pc: string; readonly fingerprint: string }) {
+  const t = useT();
+  return (
+    <div className="pending-keys mt-4 rounded-lg border border-border bg-panel p-4 text-center" role="status">
+      <p className="m-0 text-sm text-text-dim">{t("Approve this device on {pc}'s screen", { pc })}</p>
+      <p className="pending-key-fingerprint my-2 font-mono text-lg font-semibold tabular-nums tracking-[var(--tracking-caps)] text-text-strong">{fingerprint}</p>
+      <p className="settings-hint m-0 text-xs text-text-dim">{t("The PC shows the same code.")}</p>
+    </div>
+  );
+}
+
 /**
  * What the card says on every screen but the front page (RelayShell draws My PCs and Add a PC itself): a pairing's steps,
  * a failure, an update, and the list of this device's pairings on a relay with no accounts.
@@ -190,7 +201,7 @@ export function RelayShellCardContent({ props, other = null }: RelayShellCardCon
           <SheepMascot screen="connecting" size={56} badge />
           <h1 className={TITLE_CLASS}>{t("Connecting to {name}…", { name: pc })}</h1>
           {state.approved && <p className={COPY_CLASS}>{t("Approved. {name} opens in a moment.", { name: pc })}</p>}
-          <PcCard name={pc} />
+          {state.keyFingerprint === undefined ? <PcCard name={pc} /> : <KeyFingerprintWait pc={pc} fingerprint={state.keyFingerprint} />}
         </>
       )}
       {state.kind === "connecting" && !state.pairing && (

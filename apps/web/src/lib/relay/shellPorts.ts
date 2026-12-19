@@ -58,7 +58,7 @@ export interface ShellPorts {
   // what one part answers for another, which the shell hands on
   readonly connect: (attempt: Attempt) => Promise<void>;
   readonly failed: (error: unknown, attempt: Attempt) => Promise<void>;
-  readonly forgetRow: (attempt: Attempt) => Promise<void>;
+  readonly forgetRow: (attempt: Attempt) => Promise<boolean>;
   readonly endpointOf: (offer: RelayOffer) => string;
   readonly moveAway: (from: RelayTransport) => Promise<void>;
   // the shell's variables a part reads only

@@ -105,6 +105,13 @@ export function createShellConnect(p: ShellPorts) {
         store: !attempt.paired ? withPairingConsent(p.store, attempt.consent) : p.store, label: p.label, signal: controller.signal,
         ...prepared,
         handOffSavedRefusals: attempt.paired,
+        ...(!attempt.paired && attempt.offer.code !== undefined ? {
+          keyProof: (keyFingerprint: string) => {
+            if (controller.signal.aborted || p.last !== attempt) return;
+            attempt.approvalPending = true;
+            if (p.shown?.kind === "connecting") p.show({ ...p.shown, keyFingerprint }, attempt);
+          },
+        } : {}),
         onAssigned: (pcOnline) => {
           if (pcOnline === false && !p.launchedHere && p.entry.serverId === attempt.offer.server_id && p.entry.offer === null
             && attempt.paired && attempt.fresh !== true && attempt.pairingRefused === undefined) {
@@ -155,7 +162,7 @@ export function createShellConnect(p: ShellPorts) {
     // the update screen included) signs with the saved device key instead of pairing again
     const { code, ...saved } = attempt.offer;
     const fresh = !attempt.paired || attempt.fresh === true;
-    const enrolled: Attempt = { ...(attempt.consent ? { consent: attempt.consent } : {}), offer: saved, code: false, paired: true, accountEnrollment: attempt.accountEnrollment === true, retryEnrollment: attempt.retryEnrollment === true, ...(attempt.row === undefined ? {} : { row: attempt.row }), ...(fresh ? { fresh: true } : {}), ...(attempt.accountless ? { accountless: true } : {}), ...(attempt.signIn ? { signIn: attempt.signIn } : {}), ...(attempt.recordFor === undefined ? {} : { recordFor: attempt.recordFor }), ...(attempt.accountOpen ? { accountOpen: attempt.accountOpen } : {}), ...(attempt.retriedAccountOpen ? { retriedAccountOpen: true } : {}) };
+    const enrolled: Attempt = { ...(attempt.consent ? { consent: attempt.consent } : {}), offer: saved, code: false, paired: true, accountEnrollment: attempt.accountEnrollment === true, retryEnrollment: attempt.retryEnrollment === true, ...(attempt.row === undefined ? {} : { row: attempt.row }), ...(attempt.rowKey === undefined ? {} : { rowKey: attempt.rowKey }), ...(fresh ? { fresh: true } : {}), ...(attempt.accountless ? { accountless: true } : {}), ...(attempt.signIn ? { signIn: attempt.signIn } : {}), ...(attempt.recordFor === undefined ? {} : { recordFor: attempt.recordFor }), ...(attempt.accountOpen ? { accountOpen: attempt.accountOpen } : {}), ...(attempt.retriedAccountOpen ? { retriedAccountOpen: true } : {}) };
     p.last = enrolled;
     if (code !== undefined && p.entry.offer !== null) p.entry = { ...p.entry, offer: null };
     p.transport = opened;

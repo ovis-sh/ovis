@@ -17,8 +17,20 @@ import { pcAccountStatus } from "./join.ts";
 import { noteAct } from "./seenPcs.ts";
 import { ownPcProof } from "../../../../../packages/account/pcProof.ts";
 import type { AccountService } from "../../../../../packages/account/service.ts";
-import { AccountServiceError, sameSignIn, SIGN_IN_AGAIN_CODES, NEW_PC_MS } from "../../../../../packages/account/service-wire.ts";
+import { AccountServiceError, sameSignIn, SIGN_IN_AGAIN_CODES, NEW_PC_MS, type DirectoryPc } from "../../../../../packages/account/service-wire.ts";
 import type { AccountSession } from "../../../../../packages/account/store.ts";
+
+/** How long an unconfirmed Add notice remains actionable on another signed-in device (matches UnconfirmedPcNotices.tsx). */
+export const ADD_APPROVAL_WINDOW_MS = 10 * 60_000;
+
+function approvalUntilOf(pc: DirectoryPc): number | undefined {
+  const added = Date.parse(pc.added_at);
+  const asked = typeof pc.asking_until === "string" ? Date.parse(pc.asking_until) : Number.POSITIVE_INFINITY;
+  const fromAdded = Number.isNaN(added) ? Number.POSITIVE_INFINITY : added + ADD_APPROVAL_WINDOW_MS;
+  const fromAsking = Number.isNaN(asked) ? Number.POSITIVE_INFINITY : asked;
+  const until = Math.min(fromAdded, fromAsking);
+  return Number.isFinite(until) ? until : undefined;
+}
 
 /**
  * Whether this window is this PC's own window, as the server's ownWindow judges it (server/dispatch.ts): its owner
@@ -172,6 +184,10 @@ export interface ListedPc {
   readonly serverId: string;
   readonly account: string | null;
   readonly membership?: { readonly account: string; readonly enrolling: boolean };
+  /** Whether the account directory listing is unconfirmed (offers an Add notice on other devices), false when already confirmed. */
+  readonly unconfirmed?: boolean;
+  /** Epoch ms deadline until which an unconfirmed Add notice remains actionable on another device. */
+  readonly waitUntil?: number;
 }
 
 export class AddPcWaitOver extends Error {
@@ -249,7 +265,11 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
   const runs = (): boolean => (wait === undefined || wait.running()) && (as === undefined || as.running());
   const running = (): void => { if (!runs()) throw new AddPcWaitOver("ended"); as?.writing?.(); };
   const listing = await directory.listPcs();
+  const hasUnconfirmedList = typeof directory.listUnconfirmedPcs === "function";
+  const unconfirmedListing = hasUnconfirmedList ? await directory.listUnconfirmedPcs().catch(() => [] as DirectoryPc[]) : [];
   const listed = listing.find((pc) => pc.server_id === offer.server_id);
+  const listedUnconfirmed = listed === undefined ? unconfirmedListing.find((pc) => pc.server_id === offer.server_id) : undefined;
+  const existing = listed ?? listedUnconfirmed;
   const name = (options.name ?? offer.name ?? offer.server_id.slice(0, 8)).slice(0, 48);
   const result = { name, serverId: offer.server_id, account: session?.account ?? null };
   const readMembership = async (): Promise<ListedPc["membership"]> => {
@@ -263,13 +283,13 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
   if (membership !== undefined) return { ...result, membership };
   if (wait === undefined && labelTaken(name, offer.server_id, listing)) throw new PcNameTaken(name);
   // only an old service omits the ID; a row with an unusable one is a malformed answer, whatever its age: nothing is written for it
-  if (listed?.listing_id === null) throw new AccountServiceError(502, "invalid_answer", "The account service sent an unusable listing ID");
+  if (existing?.listing_id === null) throw new AccountServiceError(502, "invalid_answer", "The account service sent an unusable listing ID");
   let refreshed = false;
   // an add the account already holds as complete is no invitation to renew: a PC out of that account is added again by a new press
-  const completed = typeof listed?.completed_at === "string";
-  if (listed !== undefined && !completed && Date.now() - Date.parse(listed.invited_at ?? listed.added_at) >= NEW_PC_MS - options.relistMs) {
+  const completed = typeof existing?.completed_at === "string";
+  if (existing !== undefined && !completed && Date.now() - Date.parse(existing.invited_at ?? existing.added_at) >= NEW_PC_MS - options.relistMs) {
     running();
-    const outcome = await directory.refreshPc(offer.server_id, listed.listing_id);
+    const outcome = await directory.refreshPc(offer.server_id, existing.listing_id);
     // A new service preserves an admission even if the PC binds after the first status read. Read again
     // both to finish that wait and to keep the local check immediately before any old-service removal.
     const after = await readMembership();
@@ -284,13 +304,17 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
       default: outcome satisfies never;
     }
   }
+  let putRow: DirectoryPc | null = null;
   if (!refreshed) {
     const publicKey = Array.from(importPublicKey(offer.server_public_key), (byte) => byte.toString(16).padStart(2, "0")).join("");
     // this PC's own proof, which alone lists it again after `ovis logout` left the account
     const proof = await ownPcProof(offer.server_id, postToThisPc);
     running();
-    await directory.putPc(offer.server_id, { label: name, public_key: publicKey, relay: offer.relay, ...listingOs(), ...proof }, undefined, undefined, { prove: true });
+    putRow = await directory.putPc(offer.server_id, { label: name, public_key: publicKey, relay: offer.relay, ...listingOs(), ...proof }, undefined, undefined, { prove: true }) ?? null;
   }
+  const listingRow = putRow ?? (refreshed || hasUnconfirmedList ? existing : undefined);
+  const unconfirmed = listingRow === undefined ? undefined : listingRow.unconfirmed === true;
+  const waitUntil = unconfirmed === true && listingRow !== undefined ? approvalUntilOf(listingRow) : undefined;
   // The person adds this PC from its own window (the page is on the PC's own address): kept in this device's own
   // record of its PCs, by the relay key of the PC's own pairing link. From any other page the add is one press with
   // no number compared, which proves nothing about whose PC it is, and nothing is kept of it.
@@ -311,7 +335,7 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
       (error: unknown) => console.warn("Ovis: this PC did not take the account for its relay pass", error instanceof Error ? error.name : error),
     );
   }
-  return result;
+  return { ...result, ...(unconfirmed === undefined ? {} : { unconfirmed }), ...(waitUntil === undefined ? {} : { waitUntil }) };
 }
 
 /**

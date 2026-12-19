@@ -6,7 +6,8 @@ import { deriveServerId } from "../crypto/relay-server-proof.ts";
 import { GLOBAL_RELAY, SEOUL_RELAY } from "../protocol/relay-regions.ts";
 import { getDevice } from "./relay-device.ts";
 import type { RelayDevice } from "./relay-device.ts";
-import { ACCOUNT_FEATURE, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, E2EE_REKEY, E2EE_RESUME, E2EE_SUITE, encodeFrame, FrameType, LIMITS_V1, MuxProtocolError, RELAY_PROTOCOL } from "./relay-mux.ts";
+import { ACCOUNT_FEATURE, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, E2EE_REKEY, E2EE_RESUME, E2EE_SUITE, encodeFrame, FrameType, KEY_PROOF_FEATURE, LIMITS_V1, MuxProtocolError, RELAY_PROTOCOL } from "./relay-mux.ts";
+import { KEY_APPROVAL_CAUSES, pairChallenge, pairFingerprint, verifyPairProof } from "../protocol/pair-fingerprint.ts";
 import type { RelayOffer } from "./relay-offer.ts";
 import { memoryDeviceStore, relayCarrier, within } from "./relay-carrier.test-helpers.ts";
 
@@ -194,6 +195,137 @@ it("completes saved-device and account authentication against a v0.5.17 host sen
   try {
     await expect(within(dup.opening, "duplicate provisional")).rejects.toThrow(MuxProtocolError);
   } finally { dup.close(); }
+});
+
+it("redeems ordinary QR offers from account-bound v0.5.17 Linux hosts requiring key-proof-1", async () => {
+  const keys = generateKeyPair();
+  const server_id = "ab".repeat(16);
+  const qrOffer: RelayOffer = { v: 1, server_id, server_public_key: exportPublicKey(keys.publicKey), relay: GLOBAL_RELAY, code: "123456" };
+
+  const runQr = async (outcome: "approve" | "decline" | "expire") => {
+    const store = memoryDeviceStore();
+    const carrier = relayCarrier();
+    const challenge = pairChallenge();
+    const fingerprints: string[] = [];
+    let offeredKeyProof = false;
+    let proofVerified = false;
+    let pairedPublicKey = "";
+    const nonce = toBase64Url(new Uint8Array(32).fill(7));
+    const daemon = openDaemonSecureChannel(carrier.pc, {
+      daemonKeyPair: keys,
+      events: {
+        onopen: () => {
+          void daemon.then((ch) => {
+            // Send v0.5.17 provisional WELCOME immediately after Noise handshake completes
+            const provisional = encodeFrame({
+              type: FrameType.WELCOME, flags: 0, stream_id: 0,
+              payload: {
+                protocol: "ovis-mux", version: 1, features: [], limits: LIMITS_V1,
+                nonce, server_version: "0.5.17", relay_protocol: RELAY_PROTOCOL,
+                min_supported_client: "0.1.0", provisional: true,
+              },
+            });
+            void ch.send(provisional.slice().buffer);
+          });
+        },
+        onmessage: (data) => {
+          if (typeof data === "string") return;
+          const frame = decodeFrame(new Uint8Array(data));
+          void daemon.then((ch) => {
+            if (frame.type === FrameType.HELLO) {
+              offeredKeyProof = frame.payload.features.includes(KEY_PROOF_FEATURE);
+              const digest = helloDigest(ch);
+              const finalWelcome = encodeFrame({
+                type: FrameType.WELCOME, flags: 0, stream_id: 0,
+                payload: {
+                  protocol: "ovis-mux", version: 1,
+                  features: [KEY_PROOF_FEATURE, E2EE_SUITE],
+                  limits: LIMITS_V1, nonce, server_version: "0.5.17",
+                  relay_protocol: RELAY_PROTOCOL, min_supported_client: "0.1.0",
+                  ...(digest === undefined ? {} : { hello_sha256: digest }),
+                },
+              });
+              void ch.send(finalWelcome.slice().buffer);
+            } else if (frame.type === FrameType.PAIR) {
+              pairedPublicKey = frame.payload.public_key;
+              if (!offeredKeyProof) {
+                void ch.send(encodeFrame({ type: FrameType.SESSION_ERROR, flags: 0, stream_id: 0, payload: { code: "unsupported_version", message: "key-proof-1 required" } }).slice().buffer);
+                return;
+              }
+              void ch.send(encodeFrame({ type: FrameType.KEY_CHALLENGE, flags: 0, stream_id: 0, payload: { challenge } }).slice().buffer);
+            } else if (frame.type === FrameType.KEY_PROVE) {
+              void verifyPairProof(server_id, challenge, pairedPublicKey, frame.payload.signature).then((valid) => {
+                proofVerified = valid;
+                if (!valid) {
+                  void ch.send(encodeFrame({ type: FrameType.SESSION_ERROR, flags: 0, stream_id: 0, payload: { code: "auth_failed", message: "bad proof" } }).slice().buffer);
+                  return;
+                }
+                void ch.send(encodeFrame({ type: FrameType.KEY_PENDING, flags: 0, stream_id: 0, payload: {} }).slice().buffer);
+                if (outcome === "approve") {
+                  void ch.send(encodeFrame({ type: FrameType.AUTH_OK, flags: 0, stream_id: 0, payload: { session_id: "34".repeat(16), device_id: "56".repeat(8), role: "drive" } }).slice().buffer);
+                } else {
+                  const message = outcome === "decline" ? KEY_APPROVAL_CAUSES.declined : KEY_APPROVAL_CAUSES.expired;
+                  void ch.send(encodeFrame({ type: FrameType.SESSION_ERROR, flags: 0, stream_id: 0, payload: { code: "auth_failed", message } }).slice().buffer);
+                }
+              });
+            }
+          });
+        },
+      },
+    });
+
+    const opening = openRelayChannel(qrOffer, {
+      store, socket: () => carrier.socket,
+      keyProof: (fp) => { fingerprints.push(fp); },
+    });
+    return { opening, challenge, fingerprints, get offeredKeyProof() { return offeredKeyProof; }, get proofVerified() { return proofVerified; }, get pairedPublicKey() { return pairedPublicKey; }, close: () => carrier.close() };
+  };
+
+  const approved = await runQr("approve");
+  try {
+    const channel = await within(approved.opening, "v0.5.17 QR key-proof approval");
+    expect(approved.offeredKeyProof).toBe(true);
+    expect(approved.proofVerified).toBe(true);
+    expect(approved.fingerprints).toEqual([await pairFingerprint(server_id, approved.challenge, approved.pairedPublicKey)]);
+    expect(channel.device.device_id).toBe("56".repeat(8));
+    channel.close();
+  } finally { approved.close(); }
+
+  const declined = await runQr("decline");
+  try {
+    const err = await within(declined.opening.then(() => null, (e: unknown) => e), "v0.5.17 QR key-proof decline");
+    expect(err).toBeInstanceOf(MuxProtocolError);
+    expect((err as MuxProtocolError).code).toBe("auth_failed");
+    expect((err as MuxProtocolError).message).toBe(KEY_APPROVAL_CAUSES.declined);
+    expect(declined.fingerprints).toHaveLength(1);
+  } finally { declined.close(); }
+
+  const expired = await runQr("expire");
+  try {
+    const err = await within(expired.opening.then(() => null, (e: unknown) => e), "v0.5.17 QR key-proof expire");
+    expect(err).toBeInstanceOf(MuxProtocolError);
+    expect((err as MuxProtocolError).code).toBe("auth_failed");
+    expect((err as MuxProtocolError).message).toBe(KEY_APPROVAL_CAUSES.expired);
+  } finally { expired.close(); }
+});
+
+it("rechecks the advertised relay once if every fallback also reports the PC offline (startup race)", async () => {
+  const keys = generateKeyPair();
+  const offer: RelayOffer = { v: 1, server_id: "ef".repeat(16), server_public_key: exportPublicKey(keys.publicKey), relay: GLOBAL_RELAY, code: "123456" };
+  const calls: Array<{ relay: string; leaveOffline: boolean }> = [];
+  const fakeChannel = { close: () => {} } as unknown as RelayChannel;
+  const result = await openRelayChannelWithFallback<RelayChannelOptions>(offer, { store: memoryDeviceStore() }, async (candidate, options) => {
+    const leaveOffline = options.leavePcOffline?.() === true;
+    calls.push({ relay: options.carrier ?? candidate.relay, leaveOffline });
+    if (calls.length <= 2) throw new RelayPcOfflineError();
+    return fakeChannel;
+  }, GLOBAL_RELAY);
+  expect(result).toMatchObject({ channel: fakeChannel, relay: GLOBAL_RELAY });
+  expect(calls).toEqual([
+    { relay: GLOBAL_RELAY, leaveOffline: true },
+    { relay: SEOUL_RELAY, leaveOffline: true },
+    { relay: GLOBAL_RELAY, leaveOffline: false },
+  ]);
 });
 
 // relay-mux.ts refuses a HELLO with more than 16 feature names, or one requiring a feature it does not offer:

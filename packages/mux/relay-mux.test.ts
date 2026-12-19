@@ -389,10 +389,24 @@ describe("direct carriers", () => {
 
 describe("unknown fields and unknown frame types", () => {
   it("refuses unknown frame types as a protocol error", () => {
-    for (const type of [0x0b, 0x0c, 0x0d, 0x0e, 0x40, 0x41, 0x42, 0x43]) {
+    for (const type of [0x0b, 0x0c, 0x0d, 0x0e, 0x43, 0x44]) {
       expect(() => decodeFrame(wire(type, "{}", 0, 0))).toThrow(MuxProtocolError);
       try { decodeFrame(wire(type, "{}", 0, 0)); } catch (error) { expect((error as MuxProtocolError).code).toBe("protocol_error"); }
     }
+  });
+
+  it("round-trips key-proof compatibility frames and AUTH_OK relays hints", () => {
+    const challenge: MuxFrame = { ...session, type: FrameType.KEY_CHALLENGE, payload: { challenge: Buffer.alloc(32, 1).toString("base64url") } };
+    const prove: MuxFrame = { ...session, type: FrameType.KEY_PROVE, payload: { signature: Buffer.alloc(64, 2).toString("base64url") } };
+    const pending: MuxFrame = { ...session, type: FrameType.KEY_PENDING, payload: {} };
+    expect(decodeFrame(encodeFrame(challenge))).toEqual(challenge);
+    expect(decodeFrame(encodeFrame(prove))).toEqual(prove);
+    expect(decodeFrame(encodeFrame(pending))).toEqual(pending);
+    const hinted: MuxFrame = {
+      ...session, type: FrameType.AUTH_OK,
+      payload: { session_id: "a".repeat(32), device_id: "b".repeat(16), role: "drive", relays: ["wss://relay-ap.ovis.sh", "wss://relay.ovis.sh"] },
+    };
+    expect(decodeFrame(encodeFrame(hinted))).toEqual(hinted);
   });
 
   it("reads past unknown AUTH_OK fields from older or newer releases", () => {

@@ -71,6 +71,7 @@ interface MachineRequestOptions extends Pick<MachineEventDocument, "preferences"
   readonly relayBudget?: EventStreamBudget | undefined;
   readonly readOnly?: boolean;
   readonly owner?: boolean;
+  readonly ownWindow?: boolean;
   readonly accountOpensAll?: boolean;
   readonly ovisPort?: number | undefined;
   readonly target?: MachineRoute;
@@ -79,7 +80,7 @@ interface MachineRequestOptions extends Pick<MachineEventDocument, "preferences"
 }
 
 export async function handleMachineRequest(request: Request, manager: MachineManager, options: MachineRequestOptions = {}): Promise<Response> {
-  const { onRevoke, preferences, herdrSidebar, seen, browserPanels, pairings, relayBudget, readOnly = false, owner = false,
+  const { onRevoke, preferences, herdrSidebar, seen, browserPanels, pairings, relayBudget, readOnly = false, owner = false, ownWindow = false,
     accountOpensAll = false, ovisPort } = options;
   const url = new URL(request.url);
   const route = options.target?.pathname === url.pathname ? options.target : machineRoute(url.pathname);
@@ -235,6 +236,18 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         cancel() { close(); },
       }, new ByteLengthQueuingStrategy({ highWaterMark: MACHINE_EVENTS_QUEUE_BYTES }));
       return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
+    }
+    // Migration & cleanup for legacy host-stored relay PCs: strictly local owner window only (never remote/relayed callers).
+    if (parts[0] === "legacy-relay" && (parts.length === 1 || parts.length === 2)) {
+      setRequestRoute(parts.length === 2 ? "/api/machines/legacy-relay/:id" : "/api/machines/legacy-relay");
+      if (!ownWindow || !owner || readOnly) return fail("owner_only", "Legacy relay PCs can only be migrated from this PC's own window.", 403);
+      if (parts.length === 1 && request.method === "GET") {
+        return jsonResponse({ pcs: manager.legacyRelayPcs() }, 200, { "cache-control": "no-store" });
+      }
+      if (request.method === "DELETE") {
+        return jsonResponse(manager.deleteLegacyRelayPc(parts[1]), 200, { "cache-control": "no-store" });
+      }
+      return fail("method_not_allowed", "Use GET or DELETE", 405);
     }
     // Add a connection → Direct, an https address: only a window direct to this PC that drives it gets here (dispatch.ts)
     if (parts[0] === "address" && parts.length === 1 && request.method === "POST") {

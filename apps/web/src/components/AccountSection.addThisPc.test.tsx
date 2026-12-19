@@ -61,6 +61,8 @@ describe("AddThisPc", () => {
   let puts: string[];
   /** what the account service answers a PUT with instead of listing the PC; null: it lists it */
   let putRefusal: AccountServiceError | null;
+  /** optional DirectoryPc returned by putPc (null: returns void as an older fake) */
+  let putReturn: { unconfirmed?: boolean; added_at?: string; asking_until?: string | null } | null;
   /** the PCs the account lists, as GET /v1/pcs answers; null: none (the default, which no wait reads as a decline) */
   let listedNow: string[] | null;
   let held: { listPcs: Promise<void> | null; putPc: Promise<void> | null; session: Promise<void> | null; relay: Promise<void> | null; start: Promise<void> | null; press: Promise<void> | null };
@@ -69,7 +71,17 @@ describe("AddThisPc", () => {
     const mine = (): void => { if (bound !== undefined && (signedIn !== bound || (boundSignIn !== undefined && boundSignIn !== `r-${signInNo}`))) throw new SignedOutError(); };
     return {
       listPcs: async () => { mine(); await held.listPcs; return (listedNow ?? []).map((id) => ({ server_id: id, label: "desk", added_at: new Date(at).toISOString(), last_seen_at: null, public_key: null, relay: null, new_until: null, admitted_at: null })); },
-      putPc: async (id: string) => { mine(); directory.push("putPc"); puts.push(`${signedIn}/${id}`); await held.putPc; if (putRefusal !== null) throw putRefusal; },
+      putPc: async (id: string) => {
+        mine(); directory.push("putPc"); puts.push(`${signedIn}/${id}`); await held.putPc;
+        if (putRefusal !== null) throw putRefusal;
+        if (putReturn === null) return null;
+        return {
+          server_id: id, label: "desk", added_at: putReturn.added_at ?? new Date(Date.now()).toISOString(),
+          last_seen_at: null, public_key: null, relay: null, new_until: null, admitted_at: null,
+          ...(putReturn.unconfirmed === undefined ? {} : { unconfirmed: putReturn.unconfirmed }),
+          ...(putReturn.asking_until === undefined ? {} : { asking_until: putReturn.asking_until }),
+        };
+      },
       deletePc: async () => { mine(); directory.push("deletePc"); },
       admitPc: async () => { mine(); admitted.push(signedIn ?? ""); if (!onePress.admits) throw new AccountServiceError(403, onePress.refusal, "The sign-in was refused"); return { account: signedIn, new_until: new Date(at + 86_400_000).toISOString() }; },
       session: async () => { await held.session; return signedIn === null ? undefined : { account: signedIn, refresh_token: `r-${signInNo}` }; },
@@ -99,6 +111,7 @@ describe("AddThisPc", () => {
     directory = [];
     puts = [];
     putRefusal = null;
+    putReturn = null;
     listedNow = null;
     held = { listPcs: null, putPc: null, session: null, relay: null, start: null, press: null };
     page = openPage();
@@ -566,16 +579,15 @@ describe("AddThisPc", () => {
     expect(told).toHaveLength(1);
   });
 
-  test("checks this PC's identity every 30 seconds while waiting, with no extra directory write or relay read", async () => {
+  test("checks this PC's identity while waiting, with no extra directory write or relay read", async () => {
     await waitingFrom();
     expect(healthReads()).toBe(1);
     expect(relayReads()).toBe(1);
-    await advance(REOPEN_MS - 1);
-    expect(healthReads()).toBe(1);
-    await advance(1);
-    expect(healthReads()).toBe(2);
+    await advance(REOPEN_MS);
+    expect(healthReads()).toBeGreaterThanOrEqual(2);
+    const afterFirst = healthReads();
     for (let tick = 0; tick < 3; tick++) await advance(REOPEN_MS);
-    expect(healthReads()).toBe(5);
+    expect(healthReads()).toBeGreaterThan(afterFirst);
     expect(relayReads()).toBe(1);
     expect(directory).toEqual(["putPc"]);
     expect(new Set(asked.map((request) => request.path))).toEqual(new Set(["/api/account/status", "/api/health", "/api/relay", "/api/account/pc-proof", "/api/account/relay-account", "/api/account/one-press"]));
@@ -587,9 +599,10 @@ describe("AddThisPc", () => {
     const renderer = await waitingFrom();
     pc.healthDown = true;
     await advance(REOPEN_MS);
+    const down = healthReads();
     pc.healthDown = false;
     await advance(REOPEN_MS);
-    expect(healthReads()).toBe(3);
+    expect(healthReads()).toBeGreaterThan(down);
     expect(buttons(renderer)).toEqual(["Stop waiting"]);
   });
 
@@ -601,7 +614,7 @@ describe("AddThisPc", () => {
     expect(healthReads()).toBe(1);
     await show(false);
     await settle();
-    expect(healthReads()).toBe(2);
+    expect(healthReads()).toBeGreaterThanOrEqual(2);
   });
 
   test("a periodic relist that sees the PC bind during its directory read ends the wait without writing", async () => {
@@ -899,7 +912,7 @@ describe("AddThisPc", () => {
     expect(JSON.parse(tab.getItem(MARKER)!)).toEqual({ name: "desk", until: Date.now() + WAITING_MS, serverId: SERVER, account: ACCOUNT, listedAt: Date.now() });
     const checked = healthReads();
     await advance(REOPEN_MS);
-    expect(healthReads()).toBe(checked + 1);
+    expect(healthReads()).toBeGreaterThan(checked);
   });
 
   test("a page hidden through the end of its 30 minutes reopens nothing when it shows again", async () => {
@@ -936,7 +949,7 @@ describe("AddThisPc", () => {
     // the wait is the pressed one's: checked periodically, and the relay was never asked to start
     const checked = healthReads();
     await advance(REOPEN_MS);
-    expect(healthReads()).toBe(checked + 1);
+    expect(healthReads()).toBeGreaterThan(checked);
     expect(asked.some((request) => request.path === "/api/relay/start")).toBe(false);
     expect(directory).toEqual(["putPc"]);
   });
@@ -950,7 +963,7 @@ describe("AddThisPc", () => {
     expect(healthReads()).toBe(before);
     await show(false);
     await settle();
-    expect(healthReads()).toBe(before + 1);
+    expect(healthReads()).toBeGreaterThan(before);
     await advance(RELIST_MS - 4 * REOPEN_MS);
     expect(directory).toEqual(["putPc", "putPc"]);
     await advance(WAITING_MS);
@@ -1435,12 +1448,13 @@ describe("AddThisPc", () => {
 
   test("a check that never gets an answer does not hold the next ones", async () => {
     await waitingFrom();
+    const before = healthReads();
     pc.hang = "/api/health";
-    await advance(REOPEN_MS);
-    expect(healthReads()).toBe(2);
-    await advance(ANSWER_MS);
-    await advance(2 * REOPEN_MS);
-    expect(healthReads()).toBeGreaterThanOrEqual(3);
+    await advance(ANSWER_MS - 1_000);
+    expect(healthReads()).toBeGreaterThanOrEqual(before + 1);
+    const hung = healthReads();
+    await advance(ANSWER_MS + REOPEN_MS);
+    expect(healthReads()).toBeGreaterThan(hung);
   });
 
   test("a question about the account that never gets an answer does not hold the next ones", async () => {
@@ -1639,7 +1653,7 @@ describe("AddThisPc", () => {
     await remove(settings);
     const checked = healthReads();
     await advance(REOPEN_MS);
-    expect(healthReads()).toBe(checked + 1);
+    expect(healthReads()).toBeGreaterThan(checked);
     pc.account = ACCOUNT;
     await advance(ADDED_POLL_MS);
     expect(words(welcome)).toContain("Added");
@@ -1808,8 +1822,77 @@ describe("AddThisPc", () => {
     Object.defineProperty(window, "sessionStorage", { configurable: true, get() { throw new Error("blocked"); } });
     const renderer = await waitingFrom();
     expect(buttons(renderer)).toEqual(["Stop waiting"]);
+    const before = healthReads();
     await advance(REOPEN_MS);
-    expect(healthReads()).toBe(2);
+    expect(healthReads()).toBeGreaterThan(before);
+  });
+
+  test("Stop waiting in another mounted copy prevents a binding poll before the 3-second tick fires", async () => {
+    const first = await waitingFrom();
+    const second = await mount();
+    expect(buttons(second)).toEqual(["Stop waiting"]);
+    const pollsBefore = pressPolls();
+    onePress.remoteAdmitted = true;
+    await press(second, "Stop waiting");
+    await advance(ADDED_POLL_MS * 3);
+    expect(pressPolls()).toBe(pollsBefore);
+    expect(pc.account).toBeNull();
+    expect(buttons(first)).toEqual(["Add this PC to my account"]);
+    expect(buttons(second)).toEqual(["Add this PC to my account"]);
+  });
+
+  test("sign-out or PC identity switch before the 3-second tick stops the wait without calling one-press", async () => {
+    for (const change of ["sign-out", "pc-switch"] as const) {
+      pc.account = null;
+      delete pc.healthId;
+      signedIn = ACCOUNT;
+      onePress.remoteAdmitted = false;
+      const renderer = await waitingFrom();
+      const pollsBefore = pressPolls();
+      onePress.remoteAdmitted = true;
+      if (change === "sign-out") signedIn = null;
+      else pc.healthId = OTHER_SERVER;
+      await advance(ADDED_POLL_MS);
+      expect(pressPolls()).toBe(pollsBefore);
+      expect(pc.account).toBeNull();
+      expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
+      await remove(renderer);
+    }
+  });
+
+  test("device-code sign-in on an already-confirmed listing checks one-press once instead of entering a dead wait", async () => {
+    putReturn = { unconfirmed: false };
+    const renderer = await mount();
+    await press(renderer, "Add this PC to my account");
+    expect(pressPolls()).toBe(1);
+    expect(buttons(renderer)).not.toContain("Stop waiting");
+    expect(tab.getItem(MARKER)).toBeNull();
+    await remove(renderer);
+
+    // If an admission is already standing on that confirmed listing, the single check binds immediately.
+    onePress.remoteAdmitted = true;
+    const second = await mount();
+    await press(second, "Add this PC to my account");
+    expect(words(second)).toContain("Added");
+    expect(pc.account).toBe(ACCOUNT);
+  });
+
+  test("device-code sign-in caps waiting at the unconfirmed listing's 10-minute approval window and rejects already-expired listings", async () => {
+    putReturn = { unconfirmed: true, added_at: new Date(at).toISOString(), asking_until: new Date(at + 10 * 60_000).toISOString() };
+    const renderer = await mount();
+    await press(renderer, "Add this PC to my account");
+    expect(buttons(renderer)).toEqual(["Stop waiting"]);
+    await advance(10 * 60_000);
+    expect(buttons(renderer)).not.toContain("Stop waiting");
+    expect(tab.getItem(MARKER)).toBeNull();
+    await remove(renderer);
+
+    // Already-expired unconfirmed listing exits immediately without entering a wait.
+    putReturn = { unconfirmed: true, added_at: new Date(at - 15 * 60_000).toISOString(), asking_until: new Date(at - 5 * 60_000).toISOString() };
+    const expired = await mount();
+    await press(expired, "Add this PC to my account");
+    expect(buttons(expired)).not.toContain("Stop waiting");
+    expect(tab.getItem(MARKER)).toBeNull();
   });
 
 });

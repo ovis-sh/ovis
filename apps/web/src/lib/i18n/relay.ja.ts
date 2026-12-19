@@ -177,4 +177,6 @@ export const RELAY_JA: Record<string, string> = {
   "Pair with {name}?": "{name}とペアリングしますか？",
   "Connecting to {name}…": "{name}に接続中…",
   "{name} is ready to open on this device.": "このデバイスで {name} を開く準備ができました。",
+  "Approve this device on {pc}'s screen": "{pc} の画面でこのデバイスを承認してください",
+  "The PC shows the same code.": "PC にも同じコードが表示されます。",
 };

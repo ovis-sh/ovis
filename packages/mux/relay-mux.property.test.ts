@@ -75,6 +75,9 @@ test("round-trips every mux frame type, including from offset byte views", () =>
       { ...stream, type: FrameType.WS_CLOSE, payload: { code: alternate ? value.closeCode : null, reason: alternate ? message : "", abort: last } },
       { ...stream, type: FrameType.CREDIT, payload: value.u64 },
       { ...stream, type: FrameType.RESET, payload: { code: value.streamError, message } },
+      { ...session, type: FrameType.KEY_CHALLENGE, payload: { challenge: nonce } },
+      { ...session, type: FrameType.KEY_PROVE, payload: { signature } },
+      { ...session, type: FrameType.KEY_PENDING, payload: {} },
     ];
     expect(new Set(frames.map((frame) => frame.type))).toEqual(new Set(Object.values(FrameType)));
     for (const frame of frames) roundtrip(frame, value.offset);

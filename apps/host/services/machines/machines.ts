@@ -42,6 +42,7 @@ import { MachineUpdates, type UpdateState } from "./machines-updates.ts";
 import { accountTake as takeAccountOverSsh, inspectForAccount as inspectAccountOverSsh } from "./account-add-channel.ts";
 import type { HcMachine, MachineBridge } from "../../herdr-core/machine-bridge.ts";
 import { addressBootId, addressOrigin, AddressPcError, AddressPcRefused, checkAddressTarget, loadAddressPcToken, openAddressPcForward, pairAddressPc, removeAddressPcToken, saveAddressPcToken } from "./address-pc.ts";
+import { deleteLegacyRelayPc, readLegacyRelayPcs, type LegacyRelayPc } from "./legacy-relay-pcs.ts";
 import { DEFAULT_SETTINGS, DEMANDED_RETRY_INTERVAL_MS, forAlerts, HC_MACHINE_MANAGED, type JobState, MOVE_OFFER_MS, olderOrderRead, OWN_CHECK_WAIT_MS, OWN_UPDATE_POLL_MS, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, type Runtime, savedOrigin, SETUP_JOBS_AT_ONCE, snapshotAfterStatus, SOURCE_CHECK_INTERVAL_MS, type SourceCheck, type SourceProof, type StoredMachine, TERMINAL, waitsOnApproval } from "./machines-parts.ts";
 
 export { AccountAddError, accountAddTarget, actionStep, DEMANDED_RETRY_INTERVAL_MS, type JobState, olderOrderRead, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, paneAfterStatus, PcUpdateRefused, type Runtime, SOURCE_CHECK_INTERVAL_MS, type SourceProof } from "./machines-parts.ts";
@@ -518,6 +519,9 @@ export class MachineManager {
     }
   }
   job(id: string): SetupJob | undefined { return this.jobs.get(id)?.public; }
+  /** Legacy host-stored relay PCs waiting to migrate to the browser's IndexedDB device store. */
+  legacyRelayPcs(): LegacyRelayPc[] { return readLegacyRelayPcs(this.stateDir); }
+  deleteLegacyRelayPc(id?: string): { readonly removed: boolean; readonly remaining: number } { return deleteLegacyRelayPc(this.stateDir, id); }
   settings(): MachineSettings { return { ...this.preferences, ...(this.setAside.length > 0 ? { set_aside: [...this.setAside] } : {}) }; }
   updateSettings(patch: Record<string, unknown>): MachineSettings { return this.updates.updateSettings(patch); }
   updateBridge(id: string, scheduled = false, expectedRevision?: string): SetupJob { return this.updates.updateBridge(id, scheduled, expectedRevision); }

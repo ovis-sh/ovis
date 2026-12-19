@@ -136,6 +136,11 @@ export class RelayService {
   private errorCode: RelayErrorCode | null = null;
   private blocked: RelayStatus["blocked"] = null;
   private link: RelayLink | undefined;
+  /** Transitional global relay link kept while the active relay is regional so v0.5.17 global-only clients stay reachable. */
+  private fallbackLink: RelayLink | undefined;
+  private fallbackState: { phase: "connecting" | "online" | "error"; error: string | null; code: RelayErrorCode | null; passNotice: RelayPassNotice | null; passRefused: boolean } = {
+    phase: "connecting", error: null, code: null, passNotice: null, passRefused: false,
+  };
   private activeRelay: string;
   private measuring: AbortController | undefined;
   private startGeneration = 0;
@@ -233,7 +238,7 @@ export class RelayService {
 
   status(): RelayStatus {
     return { phase: this.phase, relay: this.advertised, app: this.app,
-      sessions: (this.link?.sessions ?? 0) + (this.directCarrier?.sessions ?? 0),
+      sessions: (this.link?.sessions ?? 0) + (this.fallbackLink?.sessions ?? 0) + (this.directCarrier?.sessions ?? 0),
       blocked: this.blocked, error: this.error, error_code: this.exactErrorCode(), account_named: this.savedRelayAccount() !== null,
       ...(this.options.direct ? { direct: this.directStatus() } : {}),
       ...(this.passKeeper ? { pass: { state: this.passState(this.passKeeper), relay: this.passNotice?.state ?? null, enforce_at: this.passNotice?.enforce_at ?? null, refused: this.passRefused,
@@ -384,24 +389,36 @@ export class RelayService {
         // the relay takes a renewal on the open control socket without a word: a notice that the pass was missing is over
         if (this.passNotice !== null && this.passNotice.state !== "ok") this.passNotice = { ...this.passNotice, state: "ok" };
         if (this.passFor(this.activeRelay) === pass) this.link?.renewPass(pass);
+        if (this.fallbackLink && this.passFor(this.relay) === pass) this.fallbackLink.renewPass(pass);
       },
     });
     this.passKeeper.start();
   }
 
-  private passOptions(relay: string): Pick<RelayLinkOptions, "pass" | "honoredPass" | "onPassNotice" | "onPassRefused"> {
+  private passOptions(relay: string, getLink: () => RelayLink | undefined): Pick<RelayLinkOptions, "pass" | "honoredPass" | "onPassNotice" | "onPassRefused"> {
     // a relay that is not Ovis's never gets the pass; any Ovis relay (global or regional) updates passNotice/passRefused
     if (!this.isOvisRelay(relay)) return {};
     return {
       pass: () => this.passFor(relay),
       honoredPass: () => this.passFor(relay, true),
       onPassNotice: (notice) => {
-        this.passNotice = notice;
-        this.passRefused = false;
+        const link = getLink();
+        if (link && this.link === link) {
+          this.passNotice = notice;
+          this.passRefused = false;
+        } else if (link && this.fallbackLink === link) {
+          this.fallbackState.passNotice = notice;
+          this.fallbackState.passRefused = false;
+        }
         // the relay does not take the pass this PC sent (in grace it still lets the PC in): ask for a new one
         if (notice?.state === "invalid" || notice?.state === "expired") void this.passKeeper?.rejected();
       },
-      onPassRefused: () => { this.passRefused = true; void this.passKeeper?.rejected(); },
+      onPassRefused: () => {
+        const link = getLink();
+        if (link && this.link === link) this.passRefused = true;
+        else if (link && this.fallbackLink === link) this.fallbackState.passRefused = true;
+        void this.passKeeper?.rejected();
+      },
     };
   }
 
@@ -442,10 +459,15 @@ export class RelayService {
     return this.status();
   }
 
+  private relayHints(): readonly string[] | undefined {
+    if (this.pinned || this.regionalRelays.length === 0) return undefined;
+    return this.activeRelay === this.relay ? [this.relay] : [this.activeRelay, this.relay];
+  }
+
   private startDirect(services: RequestServices, identity: RelayIdentity): void {
     if (!this.options.direct || !this.directAvailable || this.directCarrier || !this.directEnabled()) return;
     this.directCarrier = new DirectCarrier({ ...this.options.direct, identity, services, port: this.port, sessions: this.signedIn, resumeTable: this.resumeTable,
-      suites: () => pcSuites(),
+      suites: () => pcSuites(), relayHints: () => this.relayHints(),
       ...(this.options.clock ? { clock: this.options.clock } : {}), ...(this.options.serverVersion ? { serverVersion: this.options.serverVersion } : {}),
       ...(this.options.minSupportedClient ? { minSupportedClient: this.options.minSupportedClient } : {}) });
     this.directStarting = this.directCarrier.start();
@@ -496,6 +518,34 @@ export class RelayService {
     return { relay: chosen, save: true };
   }
 
+  private openFallbackLink(services: RequestServices, identity: RelayIdentity): void {
+    if (this.fallbackLink || this.pinned || this.activeRelay === this.relay) return;
+    this.fallbackState = { phase: "connecting", error: null, code: null, passNotice: null, passRefused: false };
+    this.startPass(identity, this.relay);
+    let link: RelayLink | undefined;
+    link = new RelayLink({
+      relay: this.relay, identity, services, port: this.port, ...this.passOptions(this.relay, () => link),
+      suites: () => pcSuites(),
+      connect: this.options.connect, clock: this.options.clock, random: this.options.random, serverVersion: this.options.serverVersion,
+      minSupportedClient: this.options.minSupportedClient,
+      directCarriers: (tailnet) => this.directCarriers(tailnet), relayHints: () => this.relayHints(),
+      sessions: this.signedIn, resumeTable: this.resumeTable,
+      onTraffic: this.countTraffic,
+      onState: (phase, error, code) => {
+        if (this.fallbackLink === link) {
+          this.fallbackState = { ...this.fallbackState, phase, error, code: code ?? null };
+          return;
+        }
+        if (this.link !== link) return;
+        this.phase = phase;
+        this.error = error;
+        this.errorCode = code ?? null;
+      },
+    });
+    this.fallbackLink = link;
+    link.start();
+  }
+
   private openLink(relay: string, services: RequestServices, identity: RelayIdentity): void {
     this.activeRelay = relay;
     this.regionalUnreachable = 0;
@@ -505,23 +555,42 @@ export class RelayService {
     this.passNotice = null;
     this.passRefused = false;
     this.startPass(identity, relay);
-    const link = new RelayLink({
-      relay, identity, services, port: this.port, ...this.passOptions(relay),
+    let link: RelayLink | undefined;
+    link = new RelayLink({
+      relay, identity, services, port: this.port, ...this.passOptions(relay, () => link),
       suites: () => pcSuites(),
       connect: this.options.connect, clock: this.options.clock, random: this.options.random, serverVersion: this.options.serverVersion,
       minSupportedClient: this.options.minSupportedClient,
-      directCarriers: (tailnet) => this.directCarriers(tailnet), sessions: this.signedIn, resumeTable: this.resumeTable,
+      directCarriers: (tailnet) => this.directCarriers(tailnet), relayHints: () => this.relayHints(),
+      sessions: this.signedIn, resumeTable: this.resumeTable,
       onTraffic: this.countTraffic,
       onState: (phase, error, code) => {
+        if (this.fallbackLink === link) {
+          this.fallbackState = { ...this.fallbackState, phase, error, code: code ?? null };
+          return;
+        }
         if (this.link !== link) return;
         if (phase === "online") this.regionalUnreachable = 0;
         if (phase === "error" && code === "relay_unreachable" && !this.pinned && this.activeRelay !== this.relay) {
           this.regionalUnreachable += 1;
           if (this.regionalUnreachable >= REGIONAL_FAILOVER_ATTEMPTS) {
             this.link = undefined;
-            this.ending = Promise.all([this.ending, link.stop()]).then(() => {});
+            this.ending = Promise.all([this.ending, link?.stop()]).then(() => {});
             if (this.enabled && !this.shuttingDown && this.identity && this.services) {
-              this.openLink(this.relay, this.services, this.identity);
+              if (this.fallbackLink) {
+                const promoted = this.fallbackLink;
+                this.fallbackLink = undefined;
+                this.activeRelay = this.relay;
+                this.regionalUnreachable = 0;
+                this.link = promoted;
+                this.phase = this.fallbackState.phase;
+                this.error = this.fallbackState.error;
+                this.errorCode = this.fallbackState.code;
+                this.passNotice = this.fallbackState.passNotice;
+                this.passRefused = this.fallbackState.passRefused;
+              } else {
+                this.openLink(this.relay, this.services, this.identity);
+              }
             }
             return;
           }
@@ -591,9 +660,10 @@ export class RelayService {
         const cached = this.readCachedRegion();
         if (cached?.fresh) {
           this.openLink(cached.relay, services, identity);
+          this.openFallbackLink(services, identity);
         } else {
-          this.activeRelay = this.relay;
-          this.startPass(identity, this.relay);
+          // Connect to the global relay immediately so offers and existing v0.5.17 clients work during measurement.
+          this.openLink(this.relay, services, identity);
           const measuring = new AbortController();
           this.measuring = measuring;
           void this.chooseRegion(measuring.signal).catch(() => ({ relay: null as null, clear: false })).then((choice) => {
@@ -601,10 +671,14 @@ export class RelayService {
             this.measuring = undefined;
             if (choice.relay === null) {
               if (choice.clear) try { rmSync(this.regionPath(), { force: true }); } catch {}
-              this.openLink(this.relay, services, identity);
               return;
             }
             if (choice.save) try { writePrivateState(this.regionPath(), { relay: choice.relay, measured_at: Date.now() }); } catch {}
+            // Keep the already-open global link as a transitional fallback for v0.5.17 mobile clients and in-flight QRs.
+            if (this.link && this.activeRelay === this.relay) {
+              this.fallbackLink = this.link;
+              this.fallbackState = { phase: this.phase === "off" ? "connecting" : this.phase, error: this.error, code: this.errorCode, passNotice: this.passNotice, passRefused: this.passRefused };
+            }
             this.openLink(choice.relay, services, identity);
           });
         }
@@ -618,7 +692,10 @@ export class RelayService {
   private disconnect(): Promise<void> {
     this.startGeneration += 1;
     const link = this.link;
+    const fallback = this.fallbackLink;
     this.link = undefined;
+    this.fallbackLink = undefined;
+    this.fallbackState = { phase: "connecting", error: null, code: null, passNotice: null, passRefused: false };
     this.measuring?.abort();
     this.measuring = undefined;
     this.regionalUnreachable = 0;
@@ -635,7 +712,7 @@ export class RelayService {
     // what was counted is saved before anything is awaited, as a server that is stopping may not live to see its
     // sessions end; what their goodbyes carry is saved once they have
     this.usageLog.flush();
-    this.ending = Promise.all([this.ending, link?.stop(), this.stopDirect()]).then(() => this.usageLog.flush());
+    this.ending = Promise.all([this.ending, link?.stop(), fallback?.stop(), this.stopDirect()]).then(() => this.usageLog.flush());
     return this.ending;
   }
 

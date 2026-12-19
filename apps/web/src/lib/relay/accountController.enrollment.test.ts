@@ -167,9 +167,11 @@ describe("account enrollment ownership", () => {
     const { account: _account, ...rest } = run.original;
     await run.store.update(run.original.server_id, () => ({ ...rest, private_key: own.private_key, public_spki: own.public_spki }));
   };
-  const listInDirectory = (run: Run): Promise<void> => new AccountService({ store: run.accountStore, fetch: run.service.fetch }).putPc(run.original.server_id, {
-    label: "Desk", relay: run.original.relay, public_key: Array.from(importPublicKey(run.original.server_public_key), (byte) => byte.toString(16).padStart(2, "0")).join(""),
-  });
+  const listInDirectory = async (run: Run): Promise<void> => {
+    await new AccountService({ store: run.accountStore, fetch: run.service.fetch }).putPc(run.original.server_id, {
+      label: "Desk", relay: run.original.relay, public_key: Array.from(importPublicKey(run.original.server_public_key), (byte) => byte.toString(16).padStart(2, "0")).join(""),
+    });
+  };
   const tokenStatus = async (run: Run, token: string): Promise<number> => (await run.service.fetch(new URL("/v1/pcs", "https://account.invalid"), { headers: { authorization: `Bearer ${token}` } })).status;
   const laterSignIn = async (run: Run) => {
     const first = await run.accountStore.get("session");

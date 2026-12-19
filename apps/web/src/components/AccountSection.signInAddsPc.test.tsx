@@ -263,7 +263,7 @@ describe("signing in on a PC's own page", () => {
       boundOnDirectoryRead = bound;
       await press("Add this PC to my account");
       await until(() => text(document.body).includes("Added") || buttons().includes("Stop waiting"));
-      expect(directoryWrites).toEqual(bound ? [] : ["PUT"]);
+      expect(directoryWrites).toEqual(bound ? [] : ["DELETE", "PUT"]);
       const [after] = await service.listUnconfirmedPcs();
       expect(after?.server_id).toBe(SERVER);
       if (bound) {

@@ -407,7 +407,12 @@ test("on a chosen regional Ovis relay, the active link sends the pass and report
   });
   await f.start();
   expect((await bounded(f.synced))["relay_pass"]).toEqual({ state: "ok", enforce_at: "2099-01-01T00:00:00.000Z", mode: "enforce" });
-  expect(f.dialed.every((socket) => socket.origin === regional)).toBe(true);
+  const deadline = Date.now() + 5_000;
+  while ((f.service.status().relay !== regional || f.service.status().phase !== "online" || f.service.status().pass?.relay !== "ok") && Date.now() < deadline) {
+    await Bun.sleep(10);
+  }
+  expect(new Set(f.dialed.map((socket) => socket.origin))).toEqual(new Set([GLOBAL_RELAY, regional]));
+  expect(f.dialed.every((socket) => socket.pass !== null)).toBe(true);
   expect(f.service.status()).toMatchObject({
     phase: "online",
     relay: regional,

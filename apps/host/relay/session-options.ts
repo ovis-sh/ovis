@@ -30,6 +30,11 @@ export interface RelaySessionOptions {
    */
   readonly directCarriers?: (tailnet: boolean) => readonly string[];
   /**
+   * This PC's Ovis-owned relay hints (preferred regional relay first, global second), told in AUTH_OK to a client
+   * that offered RELAY_HINTS (including released v0.5.17 mobile builds) so it migrates off global automatically.
+   */
+  readonly relayHints?: () => readonly string[] | undefined;
+  /**
    * A carrier that came straight to this PC rather than through the relay: devices sign in on it, and
    * nothing pairs, so pairing and its guesses stay on the relay.
    */

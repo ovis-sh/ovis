@@ -177,4 +177,6 @@ export const RELAY_KO: Record<string, string> = {
   "Pair with {name}?": "{name} 페어링을 시작할까요?",
   "Connecting to {name}…": "{name}에 연결하는 중…",
   "{name} is ready to open on this device.": "이제 이 기기에서 {name}에 연결할 준비가 됐습니다.",
+  "Approve this device on {pc}'s screen": "{pc} 화면에서 이 기기를 승인하세요",
+  "The PC shows the same code.": "PC에도 같은 코드가 보여요.",
 };
