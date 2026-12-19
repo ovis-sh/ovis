@@ -19,8 +19,9 @@ const ROUNDING = 0.001;
  * xterm's lineHeight for a font whose line (as xterm measures it) is `charHeight` px at
  * `fontSize`, on a screen of `ratio` device pixels per CSS pixel: the smallest that makes a row
  * as tall as Hangul's ink and its gap (to the nearest device pixel), and 1 when the font's line
- * already is. When `scale > 1`, scales that baseline row height cleanly to the nearest whole
- * device pixel so airy vertical rhythm stays sharp on integer device pixels.
+ * already is. When `scale > 1`, scales that baseline row height to whole CSS pixels (e.g. 19px =
+ * 38 device px at 2x) so odd row counts keep exact integer CSS row height in cellDimensions without
+ * 0.5px DOM/WebGL2 drift on 2x/3x screens.
  */
 export function terminalLineHeight(charHeight: number, fontSize: number, ratio: number, scale = 1): number {
   const factor = Number.isFinite(scale) && scale > 1 ? scale : 1;
@@ -29,7 +30,10 @@ export function terminalLineHeight(charHeight: number, fontSize: number, ratio: 
   // wanted is the nearest whole device pixel, so a 1x screen gives no more than a 2x one
   const line = Math.ceil(charHeight * ratio);
   const hangul = Math.round((HANGUL_INK_EM + HANGUL_GAP_EM) * fontSize * ratio);
-  const wanted = factor === 1 ? hangul : Math.round(Math.max(line, hangul) * factor);
+  if (factor === 1) return hangul <= line ? 1 : (hangul + ROUNDING) / line;
+  const baseCss = Math.max(line, hangul) / ratio;
+  const cssWanted = Math.max(Math.ceil(baseCss), Math.round(baseCss * factor));
+  const wanted = Math.max(line, Math.round(cssWanted * ratio));
   return wanted <= line ? 1 : (wanted + ROUNDING) / line;
 }
 
@@ -61,7 +65,9 @@ export function fitLineHeight(term: GhosttyTerminal, scale?: number): boolean {
   }
   measure.font = `${fontSize}px ${fontFamily}`;
   const metrics = measure.measureText("W");
-  const charHeight = metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent;
+  const rawHeight = metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent;
+  // match measureChar() (ghostty/cellMetrics.ts) when scaling so fractional font metrics stay aligned with cellDimensions
+  const charHeight = effectiveScale > 1 ? Math.ceil(rawHeight) : rawHeight;
   const lineHeight = terminalLineHeight(charHeight, fontSize, window.devicePixelRatio || 1, effectiveScale);
   if (term.options.lineHeight === lineHeight) return false;
   term.options.lineHeight = lineHeight;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { cellDimensions } from "./ghostty/cellMetrics.ts";
 import type { GhosttyTerminal } from "./ghostty/terminal.ts";
 import { fitLineHeight, terminalLineHeight } from "./terminalLineHeight.ts";
 
@@ -50,21 +51,31 @@ describe("terminalLineHeight", () => {
     expect(terminalLineHeight(Number.NaN, 13, 2, 1.25)).toBe(1.25);
   });
 
-  it("scales row height to crisp whole device pixels when scale > 1", () => {
-    // 13px JetBrains Mono (17px charHeight): 1.1x yields 19px on 1x and 18.5px (37 device px) on 2x
+  it("snaps scaled rows to whole CSS pixels across 1x/2x/3x DPR without cellDimensions drift", () => {
+    // 13px JetBrains Mono (17px charHeight): 1.1x yields exact 19px CSS rows at 1x (19 dev), 2x (38 dev), and 3x (57 dev)
     expect(row(17, terminalLineHeight(17, 13, 1, 1.1), 1)).toBe(19);
-    expect(row(17, terminalLineHeight(17, 13, 2, 1.1), 2)).toBe(18.5);
+    expect(row(17, terminalLineHeight(17, 13, 2, 1.1), 2)).toBe(19);
+    expect(row(17, terminalLineHeight(17, 13, 3, 1.1), 3)).toBe(19);
     expect(row(17, terminalLineHeight(17, 13, 1, 1.6), 1)).toBe(27);
-    // Menlo (15px charHeight at 13px) scales from its Hangul-safe baseline (16px on 1x, 16.5px on 2x)
+    expect(row(17, terminalLineHeight(17, 13, 2, 1.6), 2)).toBe(27);
+    // Menlo (15px charHeight at 13px) scales from its Hangul-safe baseline to whole CSS pixels across 1x/2x/3x
     expect(row(15, terminalLineHeight(15, 13, 1, 1.1), 1)).toBe(18);
     expect(row(15, terminalLineHeight(15, 13, 2, 1.1), 2)).toBe(18);
+    expect(row(15, terminalLineHeight(15, 13, 3, 1.1), 3)).toBe(18);
     for (const ratio of [1, 1.5, 2, 3]) {
       let prev = 0;
       for (const scale of [1.0, 1.05, 1.1, 1.15, 1.2, 1.3, 1.4, 1.5, 1.6]) {
         const lh = terminalLineHeight(17, 13, ratio, scale);
         const drawn = row(17, lh, ratio);
         expect(drawn).toBeGreaterThanOrEqual(prev);
-        expect(Math.round(drawn * ratio)).toBe(drawn * ratio);
+        expect(Math.round(drawn * ratio)).toBeCloseTo(drawn * ratio, 9);
+        if (Number.isInteger(ratio) && scale > 1) {
+          expect(Number.isInteger(drawn)).toBe(true);
+          // Even for odd row counts (e.g. 41 rows on a 2x phone), cellDimensions must stay exact integer CSS px
+          const dims = cellDimensions({ width: 7.8, height: 17 }, 80, 41, { lineHeight: lh, letterSpacing: 0, dpr: ratio });
+          expect(dims.cell.height).toBe(drawn);
+          expect(dims.device.height).toBe(drawn * ratio);
+        }
         prev = drawn;
       }
     }
@@ -103,6 +114,32 @@ describe("fitLineHeight", () => {
       // Changing back to 1.0 restores exact 1.0 lineHeight
       expect(fitLineHeight(term, 1.0)).toBe(true);
       expect(term.options.lineHeight).toBe(1);
+    } finally {
+      if (savedDoc) Object.defineProperty(globalThis, "document", savedDoc);
+      else Reflect.deleteProperty(globalThis, "document");
+      if (savedWin) Object.defineProperty(globalThis, "window", savedWin);
+      else Reflect.deleteProperty(globalThis, "window");
+    }
+  });
+
+  it("aligns fractional font metrics with cellDimensions at 2x DPR when scale > 1", () => {
+    const savedDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const savedWin = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const fakeCtx = {
+      font: "",
+      measureText: () => ({ fontBoundingBoxAscent: 13.16, fontBoundingBoxDescent: 4 }),
+    };
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: { createElement: () => ({ getContext: () => fakeCtx }) },
+    });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { devicePixelRatio: 2 } });
+    try {
+      const term = { options: { fontFamily: "JetBrains Mono Web", fontSize: 13, lineHeight: 1 } } as unknown as GhosttyTerminal;
+      expect(fitLineHeight(term, 1.1)).toBe(true);
+      const dims = cellDimensions({ width: 7.8, height: Math.ceil(17.16) }, 80, 41, { lineHeight: term.options.lineHeight, letterSpacing: 0, dpr: 2 });
+      expect(dims.cell.height).toBe(20);
+      expect(dims.device.height).toBe(40);
     } finally {
       if (savedDoc) Object.defineProperty(globalThis, "document", savedDoc);
       else Reflect.deleteProperty(globalThis, "document");
