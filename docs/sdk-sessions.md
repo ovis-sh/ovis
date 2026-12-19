@@ -387,7 +387,9 @@ ovis sdk call tasks.wait --input '{"id":"TASK_ID","waitMs":60000}'
 ovis sdk call tasks.read --input '{"id":"TASK_ID"}'
 ```
 
-Ovis uses the caller's working folder and requests `requests: "wait"`. A driver that relays
+Ovis uses the caller's working folder. Explicit `full-access` on ordinary background workers
+uses `requests: "preset"` for automatic tool decisions. Other presets and interactive terminals
+use `requests: "wait"`. A driver that relays
 permission questions lets a person respond from the thread view. Native folder trust and
 terminal-only prompts still require a person in the relevant terminal. Keep a conversation
 under one writer, especially with Antigravity. Its ACP and terminal processes can overwrite

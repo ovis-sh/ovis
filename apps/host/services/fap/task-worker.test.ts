@@ -82,6 +82,17 @@ describe("a task on this PC's agent link", () => {
     }
   });
 
+  it("uses the preset to resolve tool requests for an explicitly selected full-access background worker", async () => {
+    const ask = { ...input, permission: "full-access" } as const;
+    const { requests: _requests, ...base } = view;
+    for (const policy of [{ requests: "preset" }, {}]) {
+      const { link, calls } = rig(directory, { ...created, thread: { ...base, permission_preset: ask.permission, ...policy } });
+      link.hello = async () => ({ ...hello, preset_ceiling: "full-access" });
+      expect(await startFapTask(ask, { link })).toEqual(ref);
+      expect(calls[1]?.params).toMatchObject({ permission_preset: "full-access", requests: "preset" });
+    }
+  });
+
   it("requires an advertised interactive terminal, explicit ceiling and no model override", async () => {
     const ask = { ...input, surface: "terminal-interactive", permission: "full-access" as const, model: undefined };
     const launch = { ...surface, id: ask.surface, capabilities: { ...capabilities, interactive_terminal: true } };
@@ -93,8 +104,10 @@ describe("a task on this PC's agent link", () => {
         await expect(startFapTask({ ...ask, ...change }, { link })).rejects.toMatchObject({ code: "fap_unsupported" });
       }
       expect(calls).toHaveLength(0);
-      if (terminal === launch) expect(await startFapTask(ask, { link })).toEqual(ref);
-      else await expect(startFapTask(ask, { link })).rejects.toMatchObject({ code: "fap_unsupported" });
+      if (terminal === launch) {
+        expect(await startFapTask(ask, { link })).toEqual(ref);
+        expect(calls[1]?.params).toMatchObject({ requests: "wait" });
+      } else await expect(startFapTask(ask, { link })).rejects.toMatchObject({ code: "fap_unsupported" });
     }
   });
 

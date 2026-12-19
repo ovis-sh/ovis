@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JsonObject, PresetCeiling } from "../../../../../packages/fap-link/link.ts";
+import { backgroundRequests } from "../../../../../packages/protocol/native-task.ts";
 import { t } from "../i18n.ts";
 import { getTransport, type Transport } from "../transport.ts";
 import {
@@ -440,7 +441,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
         const cwdChoice = nonEmptyString(input?.cwd);
         const nameChoice = nonEmptyString(input?.name);
         const created = await api.create({
-          harness: harness.id, permission_preset: permission, requests: "wait", handover: "none", parent: "none",
+          harness: harness.id, permission_preset: permission, requests: backgroundRequests(surface.id, permission), handover: "none", parent: "none",
           ...(surface.id !== undefined ? { surface: surface.id } : {}),
           ...(cwdChoice !== undefined ? { cwd: cwdChoice } : {}),
           ...(nameChoice !== undefined ? { name: nameChoice } : {}),

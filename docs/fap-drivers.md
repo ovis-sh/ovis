@@ -82,8 +82,11 @@ workers on this host to read-only requests, configure the host's
 { "access": "operate", "preset_ceiling": "read-only" }
 ```
 
-Ovis background tasks require a selected harness, surface and permission. They request
-`requests: "wait"` for approvals that reach the host. A harness may handle other decisions
+Ovis background tasks require a selected harness, surface and permission. When you explicitly
+choose `full-access`, ordinary background workers use `requests: "preset"` to handle tool
+requests immediately. The reference host declines questions that need a human answer under
+that policy. Other presets and interactive terminals use `requests: "wait"` for approvals
+that reach the host. A harness may handle other decisions
 through its own preset. A surface that cannot honor a selected policy may be unavailable.
 `handover: "none"` and `parent: "none"` omit inherited skills and parent pointers. The worker
 can still use its machine's normal memory, settings and agent defaults. Use a separate OS

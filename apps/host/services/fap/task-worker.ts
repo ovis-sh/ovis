@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import type { Hello, Json, JsonObject, Link, Result } from "../../../../packages/fap-link/link.ts";
 import { FAP_WHOLE_THREAD } from "../../../../packages/protocol/fap-terminal.ts";
-import { BACKGROUND_PERMISSIONS, TASK_REPORT_MAX, TASK_WAIT_MS, type BackgroundTaskStart, type TaskReport } from "../../../../packages/protocol/native-task.ts";
+import { BACKGROUND_PERMISSIONS, backgroundRequests, TASK_REPORT_MAX, TASK_WAIT_MS, type BackgroundTaskStart, type TaskReport } from "../../../../packages/protocol/native-task.ts";
 import { auditedLink, type AuditActor, type AuditLog } from "../access/audit-log.ts";
 import { hostBridge, type Bridge } from "./bridge.ts";
 
@@ -139,8 +139,9 @@ export async function startFapTask(input: FapTaskStart, options: FapTaskOptions 
     || !Array.isArray(capabilities["presets"]) || !capabilities["presets"].includes(permission)) throw new FapTaskError("fap_unsupported");
   checkAccess(options);
   if (options.beforeCreate && !await options.beforeCreate()) throw new FapTaskError("fap_access");
+  const requests = backgroundRequests(surface, permission);
   const created = await invoke(link, hostId, "thread_create", {
-    harness: agent, surface, cwd, prompt, permission_preset: permission, requests: "wait",
+    harness: agent, surface, cwd, prompt, permission_preset: permission, requests,
     handover: "none", parent: "none", idempotency_key: id,
     ...(model && { model }), ...(label && { name: label + "-" + id.slice(-12) }),
   }, options);
@@ -148,7 +149,8 @@ export async function startFapTask(input: FapTaskStart, options: FapTaskOptions 
   const receipt = created["prompt"];
   if (!object(view) || !object(receipt) || typeof view["thread"] !== "string" || !FAP_WHOLE_THREAD.test(view["thread"])
     || receipt["thread"] !== view["thread"] || typeof receipt["turn_id"] !== "string" || !TURN_ID.test(receipt["turn_id"])
-    || receipt["delivery"] !== "new_turn" || view["permission_preset"] !== permission || view["requests"] !== "wait"
+    || receipt["delivery"] !== "new_turn" || view["permission_preset"] !== permission
+    || (view["requests"] !== requests && !(requests === "preset" && view["requests"] === undefined))
     || view["harness"] !== agent || view["surface"] !== surface || view["cwd"] !== resolve(cwd)) {
     throw new FapTaskError("fap_receipt_unconfirmed", true);
   }

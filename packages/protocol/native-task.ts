@@ -77,6 +77,11 @@ export interface TaskStart {
 
 export const BACKGROUND_PERMISSIONS = ["read-only", "accept-edits", "auto", "full-access"] as const;
 
+/** On an interactive terminal the ceiling acknowledges native permissions. The person answers in Terminal. */
+export function backgroundRequests(surface: string | undefined, permission: BackgroundTaskStart["permission"]): "wait" | "preset" {
+  return permission === "full-access" && surface !== "terminal-interactive" ? "preset" : "wait";
+}
+
 /** POST /api/native-tasks/background. Never fall back to a different surface or a native launch. */
 export interface BackgroundTaskStart extends Omit<TaskStart, "agent" | "backend"> {
   readonly backend: "fap";

@@ -29,7 +29,9 @@ ovis sdk call agents.harnesses
 Choose an available harness and an available surface it lists. Check `capabilities.presets`
 for that surface. For a review, request `read-only`. Stop if the host cannot offer the chosen
 combination. An unavailable driver, a permission refusal or a missing login needs attention.
-Never increase the preset or try another agent without the person's direction.
+Never increase the preset or try another agent without the person's direction. When the person
+explicitly selects full access for an ordinary background worker, Ovis lets the preset handle
+tool requests. A terminal-interactive worker keeps the agent's native permissions.
 
 For example, when `agy-acp` offers `acp-v1` with `read-only`, use a fresh UUID as `key`.
 
