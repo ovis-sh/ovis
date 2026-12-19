@@ -48,6 +48,7 @@ import "./PromptCard.css";
 import type { ChatViewProps } from "./ChatView.tsx";
 import { ChatViewLoadError, useChatView } from "./chatViewLoader.ts";
 import { RenderBoundary } from "./RenderBoundary.tsx";
+import { Composer } from "./Composer.tsx";
 import { COMPOSER_GREETING_BASE_CLS } from "./composerClasses.ts";
 import { ComposerNotices } from "./ComposerNotices.tsx";
 import { PendingMessages } from "./PendingMessages.tsx";
@@ -59,7 +60,7 @@ import { quickReplyButtons, secretFieldOn, terminalKeepsWidth, terminalScrollbac
 import { useSettingsSelector, useSettingsStore } from "../lib/settingsSelectors.ts";
 import type { KeyBarItem } from "../lib/keyBar.ts";
 import { clearSentHistory } from "../lib/sentHistory.ts";
-import { Composer, KeyBarMic, TerminalInput } from "./lazySurfaces.ts";
+import { KeyBarMic, TerminalInput } from "./lazySurfaces.ts";
 import type { TerminalColors } from "../lib/themes.ts";
 import { learnFromSend } from "../lib/tabLabels.ts";
 import { useT } from "../lib/i18n.ts";
@@ -1053,46 +1054,44 @@ export function PaneTerminal({
       />}
       {presented && paneId !== null && chatMounted && <div className="prompt-dock" ref={setPromptDock} aria-live="polite" inert={peek !== null || undefined} />}
       {composerMounted && paneId !== null && (
-        <Suspense fallback={null}>
-          <Composer
-            key={paneId}
-            paneId={paneId}
-            inert={peek !== null}
-            autoFocus={active && !autoSelected && !coarse}
-            active={active}
-            agent={chatAgent}
-            agentStatus={agentStatus}
-            codexTarget={codexTarget}
-            backgroundTasks={backgroundTasks}
-            plan={plan}
-            backgroundWait={backgroundWait}
-            metadata={chatMetadata?.pane === paneId ? chatMetadata.value : null}
-            connected={connected && !held}
-            connectedBefore={connectedBefore}
-            answerHint={viewOnly ? t("View only") : answering === null ? null
-              : pendingAnswer?.promptId === answering.id ? t("Confirm your answer in the card above, or type another…") : answerHint(answering)}
-            card={answering === null ? null : { id: answering.id, refusal: answerRefusal(answering) }}
-            suggestion={chatPrompt?.pane !== paneId && chatSuggestion?.pane === paneId ? chatSuggestion.value : null}
-            restored={chatPrompt?.pane !== paneId && chatRestored?.pane === paneId ? chatRestored.value : null}
-            notices={composerNotices}
-            // a device that only watches: the composer locks what writes from this role alone, in its own
-            // render. Its lists (background tasks, side conversations) only read, so their rows stay usable
-            role={viewOnly ? "observe" : role}
-            onOpenHistory={historyOffered ? onOpenHistory : undefined}
-            greeting={greetingDue ? (
-              <div className={`${COMPOSER_GREETING_BASE_CLS}${greeted ? "" : " is-out invisible"}`} ref={greetingRef} aria-hidden={greeted ? undefined : true}>
-                <p className="composer-greeting-title m-0 text-text-strong text-display font-semibold tracking-[var(--tracking-display)] leading-[var(--lh-tight)]">{t("What should {agent} do in {folder}?", { agent: agentDisplayLabel(agent), folder })}</p>
-                <p className="composer-greeting-where mt-[var(--space-2)] mb-0 text-text-dim text-sm">{machineName && <bdi>{machineName}</bdi>}{machineName && cwd ? " · " : ""}{cwd && <bdi>{cwd}</bdi>}</p>
-              </div>
-            ) : null}
-            waitingAnswer={waitingAnswer}
-            onSend={composerSend}
-            onClaim={onSendClaim}
-            onAbort={abortTurn}
-            onUploadImage={uploadImage}
-            secretUp={secretUp}
-          />
-        </Suspense>
+        <Composer
+          key={paneId}
+          paneId={paneId}
+          inert={peek !== null}
+          autoFocus={active && !autoSelected && !coarse}
+          active={active}
+          agent={chatAgent}
+          agentStatus={agentStatus}
+          codexTarget={codexTarget}
+          backgroundTasks={backgroundTasks}
+          plan={plan}
+          backgroundWait={backgroundWait}
+          metadata={chatMetadata?.pane === paneId ? chatMetadata.value : null}
+          connected={connected && !held}
+          connectedBefore={connectedBefore}
+          answerHint={viewOnly ? t("View only") : answering === null ? null
+            : pendingAnswer?.promptId === answering.id ? t("Confirm your answer in the card above, or type another…") : answerHint(answering)}
+          card={answering === null ? null : { id: answering.id, refusal: answerRefusal(answering) }}
+          suggestion={chatPrompt?.pane !== paneId && chatSuggestion?.pane === paneId ? chatSuggestion.value : null}
+          restored={chatPrompt?.pane !== paneId && chatRestored?.pane === paneId ? chatRestored.value : null}
+          notices={composerNotices}
+          // a device that only watches: the composer locks what writes from this role alone, in its own
+          // render. Its lists (background tasks, side conversations) only read, so their rows stay usable
+          role={viewOnly ? "observe" : role}
+          onOpenHistory={historyOffered ? onOpenHistory : undefined}
+          greeting={greetingDue ? (
+            <div className={`${COMPOSER_GREETING_BASE_CLS}${greeted ? "" : " is-out invisible"}`} ref={greetingRef} aria-hidden={greeted ? undefined : true}>
+              <p className="composer-greeting-title m-0 text-text-strong text-display font-semibold tracking-[var(--tracking-display)] leading-[var(--lh-tight)]">{t("What should {agent} do in {folder}?", { agent: agentDisplayLabel(agent), folder })}</p>
+              <p className="composer-greeting-where mt-[var(--space-2)] mb-0 text-text-dim text-sm">{machineName && <bdi>{machineName}</bdi>}{machineName && cwd ? " · " : ""}{cwd && <bdi>{cwd}</bdi>}</p>
+            </div>
+          ) : null}
+          waitingAnswer={waitingAnswer}
+          onSend={composerSend}
+          onClaim={onSendClaim}
+          onAbort={abortTurn}
+          onUploadImage={uploadImage}
+          secretUp={secretUp}
+        />
       )}
       {/* In the terminal lens the input line and the masked input float over the grid's last rows
           from a slot that keeps one row's height in flow: a line that grows while it is typed, a

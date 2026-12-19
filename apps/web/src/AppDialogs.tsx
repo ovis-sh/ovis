@@ -220,7 +220,7 @@ export function AppDialogs({
       {viewing !== null && !fileDocked && <MachineContext.Provider value={viewing.machineId}><LazySurface mode="modal" onClose={closeFile} resetKey={fileViewerKey(viewing)}>
         <FileViewer key={fileViewerKey(viewing)} path={viewing.path} paneId={viewing.paneId} onClose={closeFile} onOpen={(path) => openFile({ ...viewing, path, presentation })} onKind={reportFileKind} onTogglePresentation={toggleFilePresentation} keyboardActive={!settingsOpen} editable={fileEditable} />
       </LazySurface></MachineContext.Provider>}
-      {worktreeFor && <LazySurface mode="sheet" label={worktreeFor.mode === "create" ? t("New worktree") : t("Open worktree")} onClose={() => setWorktreeFor(null)} resetKey={worktreeFor}><WorktreeRequestDialog request={worktreeFor} onClose={() => setWorktreeFor(null)} onOpenPane={(paneId) => { setWorktreeFor(null); selectTarget(worktreeFor.machineId, paneId); }} onOpened={(opened) => {
+      {worktreeFor && <LazySurface mode="sheet" onClose={() => setWorktreeFor(null)} resetKey={worktreeFor}><WorktreeRequestDialog request={worktreeFor} onClose={() => setWorktreeFor(null)} onOpenPane={(paneId) => { setWorktreeFor(null); selectTarget(worktreeFor.machineId, paneId); }} onOpened={(opened) => {
         const machineId = worktreeFor.machineId;
         setWorktreeFor(null);
         if (opened.agent_started === true) actions.agentStarted(machineId, opened.pane_id);
@@ -228,7 +228,7 @@ export function AppDialogs({
         afterTabCreate(() => optimisticRoster.isProvisionalPane(machineId, opened.pane_id)
           || !machinesRef.current.find((m) => m.id === machineId)?.snapshot?.panes.some((p) => p.pane_id === opened.pane_id));
       }} /></LazySurface>}
-      {unsentFor && <LazySurface mode="sheet" label={t("Recover unsent text")} onClose={closeUnsent} resetKey={unsentFor}><UnsentTextDialog machines={machines} target={unsentFor} canRecover={unsentFor.pane.agent != null} onClose={closeUnsent} onRecover={recover} /></LazySurface>}
+      {unsentFor && <LazySurface mode="sheet" onClose={closeUnsent} resetKey={unsentFor}><UnsentTextDialog machines={machines} target={unsentFor} canRecover={unsentFor.pane.agent != null} onClose={closeUnsent} onRecover={recover} /></LazySurface>}
       {paletteOpen && <LazySurface mode="modal" label={t("Command palette")} onClose={() => setPaletteOpen(false)} resetKey={selectedMachineId}><CommandPalette key={selectedMachineId} machines={sidebarMachines} onSelect={selectTarget} open={paletteOpen} initialQuery={paletteQuery} onClose={() => setPaletteOpen(false)} snapshot={snapshot} online={selectedMachine?.state === "connected"} selectedPaneId={selectedPaneId}
         view={terminalPeek !== null ? "terminal" : view} actions={actions} watching={viewOnly(selectedMachineId)} /></LazySurface>}
       {prOverviewOpen && <MachineContext.Provider value={selectedMachineId}>

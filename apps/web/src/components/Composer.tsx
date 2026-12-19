@@ -963,7 +963,7 @@ export function Composer({
 
   const sideQuestionsKey = paneStorageId(machineId, paneId);
   const hasSideQuestions = useSyncExternalStore(
-    sideQuestions.subscribe,
+    (listener) => sideQuestions.subscribe(listener),
     () => sideQuestions.read(sideQuestionsKey).length > 0,
     () => false,
   );

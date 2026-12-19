@@ -1,6 +1,6 @@
 ### Changed
 - Initial web bundle size is reduced by lazy-loading dialogs, `UpdateControls` Markdown, and
-  terminal composer/voice surfaces, and by fixing terminal WASM and monospace font preloading on
+  terminal input/voice surfaces, and by fixing terminal WASM and monospace font preloading on
   default-terminal launches.
 - Source and diff viewing switches `@pierre/diffs` inside `DiffWorkerPool` to the WASM `highlights`
   engine and `@pierre/patches` diff library.

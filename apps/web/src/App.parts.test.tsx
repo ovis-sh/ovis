@@ -138,11 +138,11 @@ it("moves to the next pane inside a tab, to the next tab, and round to the first
 });
 
 it("opens New workspace and the palette from their shortcuts", async () => {
-  const waitForSelector = async (selector: string): Promise<Element | null> => {
-    for (let i = 0; i < 40; i += 1) {
-      const found = page.window.document.querySelector(selector);
-      if (found) return found;
-      await act(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 10)); });
+  const waitForSelector = async (selector: string) => {
+    const deadline = Date.now() + 5_000;
+    while (!page.window.document.querySelector(selector)) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${selector}`);
+      await act(async () => { await Bun.sleep(10); });
     }
     return page.window.document.querySelector(selector);
   };
