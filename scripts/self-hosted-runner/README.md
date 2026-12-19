@@ -47,8 +47,10 @@ Every line must print the new version (on a VM, the same with `sudo -n docker` f
 v=1.4.5 # the new release
 docker run --rm --entrypoint "/opt/bun/$v/bun" herdr-ci-runner:local --version | sed 's/$/ (image)/'
 for c in $(docker ps -q); do
+  name=$(docker inspect -f '{{.Name}}' "$c")
+  case "$name" in *-check-slots) continue ;; esac # run.sh's slot keeper, which takes no job
   docker exec "$c" test -d /opt/playwright-browsers 2>/dev/null || continue # not a runner container
-  echo "$(docker inspect -f '{{.Name}}' "$c"): $(docker exec "$c" "/opt/bun/$v/bun" --version 2>&1)"
+  echo "$name: $(docker exec "$c" "/opt/bun/$v/bun" --version 2>&1)"
 done
 ```
 
