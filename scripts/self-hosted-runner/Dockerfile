@@ -14,7 +14,7 @@ ARG BUN_VERSION=1.4.4
 ARG BUN_SHA256=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
 # Other Bun releases a job may ask for (setup-ci's bun-version), each "<version>:<SHA-256 of bun-linux-x64.zip>", under
 # /opt/bun/<version>; scripts/ci-preinstalled-tools.sh puts the one asked for first on PATH. A bump lists the new
-# release here until every runner runs that image, then moves BUN_VERSION to it (README "Bun bump").
+# release here first and moves BUN_VERSION to it last, as older checkouts check BUN_VERSION only (README "Bun bump").
 ARG BUN_MORE_VERSIONS="1.4.5:94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb"
 ARG NODE_VERSION=22.23.3
 ARG NODE_SHA256=1084aa36196bba4c3a5e69a1ee388a6e4ff729dad09445fbcd434b28fe3c24af

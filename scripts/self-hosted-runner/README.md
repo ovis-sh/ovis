@@ -35,11 +35,22 @@ Self-hosted jobs use the image's tools instead of downloading them. Rebuild with
 
 ### Bun bump
 
-Self-hosted jobs never download Bun: `scripts/ci-preinstalled-tools.sh` refuses a job whose setup-ci `bun-version` the image lacks. The image's own Bun is `BUN_VERSION`; `BUN_MORE_VERSIONS` lists other releases (`<version>:<SHA-256 of bun-linux-x64.zip>`, from the release's `SHASUMS256.txt`) under `/opt/bun/<version>`, and the script puts the one a job asks for first on its `PATH`. A bump goes in three merges, so no pull request's job ever asks for a Bun its runner's image lacks:
+Self-hosted jobs never download Bun: `scripts/ci-preinstalled-tools.sh` refuses a job whose setup-ci `bun-version` the image lacks. The image's own Bun is `BUN_VERSION`; `BUN_MORE_VERSIONS` lists other releases (`<version>:<SHA-256 of bun-linux-x64.zip>`, from the release's `SHASUMS256.txt`) under `/opt/bun/<version>`, and the script puts the one a job asks for first on its `PATH`. The script runs from the job's own checkout, and a revision older than this selector (a release tag up to v0.5.17, a pull request not updated since) checks the image's own Bun only. So the image's own Bun changes last, and a bump goes in three merges:
 
-1. Add the new release to `BUN_MORE_VERSIONS` and merge it. Wait until every runner runs the new image (see below).
-2. Move every pin to the new release: setup-ci's default and each workflow's `bun-version`, `packageManager` in `package.json`, the desktop app's `apps/desktop/scripts/runtimes.ts`, `install.ps1`, `hook-test.Dockerfile`, and here `BUN_VERSION` and `BUN_SHA256`, with the old release moved to `BUN_MORE_VERSIONS` for the pull requests and queued runs built before the bump.
-3. Drop the old release from `BUN_MORE_VERSIONS` once no queued or running job and no supported release tag asks for it.
+1. Add the new release to `BUN_MORE_VERSIONS` and merge it. Wait until every runner carries it: run the check below on every host that takes Linux jobs, and replace a listener that still runs an older image ("Which runners update their image by themselves" under [Playwright bump](#playwright-bump)).
+2. Move the checkout's pins to the new release: setup-ci's default and each workflow's `bun-version`, `packageManager` in `package.json`, the desktop app's `apps/desktop/scripts/runtimes.ts`, `install.ps1` and `hook-test.Dockerfile`. `BUN_VERSION` stays the old release.
+3. Make the new release `BUN_VERSION` (and `BUN_SHA256`) and drop it and the old one from `BUN_MORE_VERSIONS` only once no queued or running job, open pull request or supported release tag asks for the old release or predates this selector.
+
+Every line must print the new version (on a VM, the same with `sudo -n docker` for `docker`, and in the first line the image of the generation the next listener starts from, `herdr-ci-runner:gen-$(cat ~/.ovis-ci/generation)`, for `herdr-ci-runner:local`):
+
+```sh
+v=1.4.5 # the new release
+docker run --rm --entrypoint "/opt/bun/$v/bun" herdr-ci-runner:local --version | sed 's/$/ (image)/'
+for c in $(docker ps -q); do
+  docker exec "$c" test -d /opt/playwright-browsers 2>/dev/null || continue # not a runner container
+  echo "$(docker inspect -f '{{.Name}}' "$c"): $(docker exec "$c" "/opt/bun/$v/bun" --version 2>&1)"
+done
+```
 
 ### Playwright bump
 
