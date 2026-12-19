@@ -79,7 +79,7 @@ function Tile({ row, page, queue, current, open, peek }: TileProps) {
   const address = live?.site ?? page?.site;
   const description = [title, location, state, address].filter(Boolean).join(", ");
   const waiting = text === undefined && live === undefined;
-  const active = (page?.owner ?? row).pane.pane_id === current;
+  const active = pane.pane_id === current || page?.owner.pane.pane_id === current;
   const sample = page && live?.frame ? <img src={live.frame} draggable={false} alt="" />
     : text ? <span className="activity-lines">{text.split("\n").map((line, index) => <span key={index}>{line}</span>)}</span>
     : <span className="activity-placeholder">{waiting ? t("Loading…") : text === "" ? t("Empty terminal") : t("Preview unavailable")}</span>;

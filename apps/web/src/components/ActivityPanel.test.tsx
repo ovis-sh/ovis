@@ -145,3 +145,23 @@ it("activates the precise document when two pages share a terminal, unless the o
   await act(async () => tiles[0]!.click());
   expect(activate).toHaveBeenCalledTimes(2);
 });
+
+it("follows the controlling agent when the window cannot show a dedicated browser pane", async () => {
+  page = openPage();
+  const shell = { tab_id: "a", pane_id: "shell", terminal_id: "ty" };
+  spyOn(browserPanels, "list").mockReturnValue([{ ...panel, owners: [shell] }]);
+  spyOn(host.http, "getJson").mockResolvedValue(read("worker", "terminal"));
+  spyOn(host.browser, "controlState").mockResolvedValue(state);
+  const activate = spyOn(docPanels, "activate").mockImplementation(() => {});
+  const opened: string[] = [];
+  function Workspace({ documents }: { documents: boolean }) {
+    const onSelect = useActivitySelection(documents ? "lab" : null, shell, (_machine, pane) => opened.push(pane));
+    return <ActivityPanel snapshot={snapshot} current="worker" workspace="lab" dock wide onClose={() => {}} onSelect={onSelect} />;
+  }
+  for (const documents of [false, true]) {
+    await page.render(<SettingsProvider><Workspace documents={documents} /></SettingsProvider>);
+    await act(async () => page.one<HTMLButtonElement>('[data-pane-preview="worker"]').click());
+  }
+  expect(opened).toEqual(["worker", "shell"]);
+  expect(activate).not.toHaveBeenCalled();
+});
