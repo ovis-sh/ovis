@@ -167,12 +167,13 @@
   bottom: calc(100% + var(--space-2));
   z-index: 2;
   padding: var(--space-1) var(--space-2);
-  border: var(--hairline) solid var(--border-strong);
+  border: var(--hairline) solid var(--border-hairline-active);
   border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-card);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-menu);
   color: var(--text-strong);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-meta);
+  font-variant-numeric: var(--font-numeric);
   line-height: var(--lh-tight);
   white-space: nowrap;
   pointer-events: none;

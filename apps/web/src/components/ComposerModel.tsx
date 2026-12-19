@@ -290,7 +290,7 @@ function ModelButton({ control, children }: ModelSwitchProps) {
           )}
           aria-hidden="true"
         >
-          {changing && slow ? <LoaderCircle className="composer-model-switch-spinner [animation:composer-model-spin_var(--dur-spin)_steps(8)_infinite] motion-reduce:animate-none" /> : alert ? <TriangleAlert /> : <ChevronDown />}
+          {changing && slow ? <span className="composer-model-switch-spinner inline-flex w-full h-full [animation:composer-model-spin_var(--dur-spin)_steps(8)_infinite] motion-reduce:animate-none"><LoaderCircle /></span> : alert ? <TriangleAlert /> : <ChevronDown />}
         </span>
         {says !== null && <span className="visually-hidden">{says}</span>}
       </button>
@@ -553,10 +553,7 @@ function ModelMenu({ anchor, agent, state, trouble, refused, start, onChange, on
         role="menuitemradio"
         aria-checked={checked}
         tabIndex={index === home(efforts, "effort") ? 0 : -1}
-        className={cn(
-          "flex-[1_0_auto] px-[var(--space-2)] py-0 aria-checked:bg-[var(--segmented-pill-bg)] aria-checked:text-text-strong aria-checked:[font-weight:var(--fw-selected)] aria-checked:[box-shadow:var(--segmented-chosen-shadow)] focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)] [@media(pointer:coarse)]:aria-checked:bg-transparent [@media(pointer:coarse)]:aria-checked:shadow-none [@media(pointer:coarse)]:aria-checked:before:bg-[var(--segmented-pill-bg)] [@media(pointer:coarse)]:aria-checked:before:[box-shadow:var(--segmented-chosen-shadow)]",
-          choice.default && "is-default",
-        )}
+        className={cn("flex-[1_0_auto]", choice.default && "is-default")}
         title={choice.default ? `${choice.label} · ${t("Default")}` : choice.label}
         onClick={() => pick("effort", choice)}
       >
@@ -571,7 +568,7 @@ function ModelMenu({ anchor, agent, state, trouble, refused, start, onChange, on
     <>
       {/* the cause describes the panel: it is read as the panel opens, and stands over the lists. It takes the focus a
           press gives it (and no Tab), so selecting its words does not close the panel */}
-      {refused !== null && <p id={`${id}-refused`} className={cn("composer-model-refused [border-bottom:var(--hairline)_solid_var(--border)] text-status-blocked", NOTE_ROW_CLASS, sheet ? "px-0" : "px-[var(--space-3)]")} tabIndex={-1}><TriangleAlert aria-hidden="true" /><span>{refused}</span></p>}
+      {refused !== null && <p id={`${id}-refused`} className={cn("composer-model-refused [border-bottom:var(--hairline)_solid_var(--border-hairline)] text-status-blocked", NOTE_ROW_CLASS, sheet ? "px-0" : "px-[var(--space-3)]")} tabIndex={-1}><TriangleAlert aria-hidden="true" /><span>{refused}</span></p>}
       {trouble !== null && (
         <div className="composer-model-trouble">
           <p id={`${id}-trouble`} className={cn("composer-model-note", trouble.kind === "unread" ? "is-failed text-status-blocked" : "text-text-dim", NOTE_ROW_CLASS, sheet ? "px-0" : "px-[var(--space-3)]")} tabIndex={-1}>
@@ -588,7 +585,7 @@ function ModelMenu({ anchor, agent, state, trouble, refused, start, onChange, on
       {offered.length > 0 && (
         <div className={cn("composer-model-models [--model-box:calc(var(--model-pitch)*var(--model-count)-var(--space-half)+2*var(--model-pad)-var(--model-long)*(var(--model-pad)-var(--space-half)/2))] flex flex-[0_1_auto] flex-col min-h-0", long && "is-long")} style={room}>
           {long && (
-            <label className={cn("composer-model-search flex flex-none items-center gap-[var(--space-1)] h-[calc(var(--model-row)+var(--hairline))] mt-[var(--space-2)] pb-[var(--space-1)] [border-bottom:var(--hairline)_solid_var(--border)] text-text-dim text-md leading-[var(--lh-tight)] cursor-text focus-within:border-b-accent focus-within:[box-shadow:0_var(--hairline)_0_var(--accent)] [&_svg]:flex-none [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)]", sheet ? "mx-0" : "mx-[var(--space-3)]")}>
+            <label className={cn("composer-model-search flex flex-none items-center gap-[var(--space-1-5)] h-[var(--model-row)] mt-[var(--space-2)] mb-[var(--space-1)] px-[var(--space-2-5)] border [border-width:var(--hairline)] border-border-hairline rounded-md bg-input shadow-inset text-text-dim text-md leading-[var(--lh-tight)] cursor-text focus-within:border-accent focus-within:[outline:var(--ring)] focus-within:outline-offset-[var(--ring-inset-offset)] [&_svg]:flex-none [&_svg]:w-[var(--icon-size-md)] [&_svg]:h-[var(--icon-size-md)]", sheet ? "mx-0" : "mx-[var(--space-2)]")}>
               <Search aria-hidden="true" />
               <input type="search" className="input [--field-fs:var(--fs-md)] flex-auto self-stretch min-w-0 min-h-0 h-auto p-0 border-0 rounded-none bg-transparent appearance-none focus-visible:outline-none" value={query} placeholder={t("Search models…")} aria-label={t("Search models…")} aria-controls={`${id}-models`}
                 autoComplete="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)}
@@ -615,12 +612,12 @@ function ModelMenu({ anchor, agent, state, trouble, refused, start, onChange, on
         </div>
       )}
       {efforts.length > 0 && (
-        <div className={cn("composer-model-efforts flex flex-none flex-col gap-[var(--space-1-5)] pt-[var(--space-2)] pb-[var(--space-2-5)]", sheet ? "px-0" : "px-[var(--space-3)]", offered.length > 0 && "[border-top:var(--hairline)_solid_var(--border)]")}>
-          <span id={`${id}-effort`} className="composer-model-head text-text-dim text-xs leading-[var(--lh-tight)]">{t("Reasoning")}</span>
-          <div className={segmentedClasses("composer-model-levels flex-wrap", { display: "flex" })} role="menu" aria-labelledby={`${id}-effort`}>{levelRows}</div>
+        <div className={cn("composer-model-efforts flex flex-none flex-col gap-[var(--space-1-5)] pt-[var(--space-2)] pb-[var(--space-2-5)]", sheet ? "px-0" : "px-[var(--space-3)]", offered.length > 0 && "[border-top:var(--hairline)_solid_var(--border-hairline)]")}>
+          <span id={`${id}-effort`} className="composer-model-head text-text-dim text-meta leading-[var(--lh-tight)]">{t("Reasoning")}</span>
+          <div className={segmentedClasses("composer-model-levels flex-wrap [&.composer-model-levels>button]:px-[var(--space-2)]", { display: "flex", surface: "input", shadow: "thumb" })} role="menu" aria-labelledby={`${id}-effort`}>{levelRows}</div>
         </div>
       )}
-      {(state?.via === "claude" || state?.via === "agy") && <p className={cn("composer-model-foot flex-none m-0 py-[var(--space-2)] [border-top:var(--hairline)_solid_var(--border)] text-text-dim text-xs leading-[var(--lh-base)]", sheet ? "px-0" : "px-[var(--space-3)]")}>{state.via === "claude" ? t("Claude Code may also keep what you pick as its default for new sessions.") : t("Antigravity also keeps what you pick as its default for new sessions.")}</p>}
+      {(state?.via === "claude" || state?.via === "agy") && <p className={cn("composer-model-foot flex-none m-0 py-[var(--space-2)] [border-top:var(--hairline)_solid_var(--border-hairline)] text-text-dim text-meta leading-[var(--lh-base)]", sheet ? "px-0" : "px-[var(--space-3)]")}>{state.via === "claude" ? t("Claude Code may also keep what you pick as its default for new sessions.") : t("Antigravity also keeps what you pick as its default for new sessions.")}</p>}
     </>
   );
   const described = refused !== null ? `${id}-refused` : trouble !== null ? `${id}-trouble` : undefined;
