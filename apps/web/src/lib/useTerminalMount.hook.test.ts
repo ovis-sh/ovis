@@ -878,4 +878,34 @@ describe("useTerminalMount deferred layout resize refit", () => {
       Object.defineProperty(window, "clearTimeout", { configurable: true, value: origClearTimeout });
     }
   });
+
+  it("pans sideways in original-width display mode and folds rows in wrap-to-screen mode without resizing the PTY", async () => {
+    const { host, box, ws, followCursorRef, receivePty, deps } = await mountTerminal({
+      keepWidth: true,
+      mirrorWrap: false,
+      cols: 120,
+      rows: 20,
+      hostBox: { clientWidth: 360, clientHeight: 400 },
+    });
+
+    await receivePty("0123456789".repeat(12) + "\r\n");
+    followCursorRef.current();
+    expect(host.hasAttribute("data-adopted-grid")).toBe(true);
+    expect(host.hasAttribute("data-folded")).toBe(false);
+    expect(ws.sent.some((frame) => frame.type === "resize")).toBe(false);
+
+    // Sideways touch drag pans host.scrollLeft in Original width mode even when grid fits vertically.
+    box.scrollHeight = box.clientHeight;
+    dispatchTouch(host, "touchstart", 280, 120, 100);
+    dispatchTouch(host, "touchmove", 180, 122, 120);
+    dispatchTouch(host, "touchend", 180, 122, 140);
+    expect(host.scrollLeft).toBeGreaterThan(0);
+
+    // Switching to Wrap to screen folds wide rows onto the screen width without resizing the PTY.
+    deps.mirrorWrapRef.current = true;
+    followCursorRef.current();
+    expect(host.hasAttribute("data-folded")).toBe(true);
+    expect(host.scrollLeft).toBe(0);
+    expect(ws.sent.some((frame) => frame.type === "resize")).toBe(false);
+  });
 });
