@@ -76,15 +76,17 @@ interface Tile {
   driver: BrowserDriver;
 }
 
+async function readView(origin: string, hostId: string, thread: string): Promise<ViewSnapshot> {
+  const response = await fetch(origin + FAP_VIEWS_PATH, { method: "POST", signal: timeout(), headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ bootId: process.env["OVIS_BOOT_ID"], thread, hostId, action: "read" }) });
+  assert.ok(response.ok, "The local view lookup failed");
+  return await response.json() as ViewSnapshot;
+}
+
 async function openTile(client: OvisClient, origin: string, hostId: string, site: string, harness: string, dir: string): Promise<Tile> {
   const { thread } = await client.agents.create({ harness, name: harness + "-demo", surface: "terminal-interactive",
     permission_preset: "full-access", requests: "wait", parent: "none", handover: "none", cwd: dir, prompt: "Show the disposable test page." });
-  const read = async () => {
-    const response = await fetch(origin + FAP_VIEWS_PATH, { method: "POST", signal: timeout(), headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ bootId: process.env["OVIS_BOOT_ID"], thread: thread.id, hostId, action: "read" }) });
-    assert.ok(response.ok, "The local view lookup failed");
-    return await response.json() as ViewSnapshot;
-  };
+  const read = () => readView(origin, hostId, thread.id);
   const deadline = Date.now() + 25_000;
   while (Date.now() < deadline) {
     const { terminal } = await read();
@@ -94,8 +96,9 @@ async function openTile(client: OvisClient, origin: string, hostId: string, site
     while (Date.now() < deadline) {
       const state = await read();
       if (state.browser_ref?.panel_id === panel.id && state.terminal?.instanceId === terminal.instanceId) {
-        const fresh = (await thread.read({ signal: timeout() })).thread as { browser_ref?: { control_id?: string } };
-        assert.equal(fresh.browser_ref?.control_id, state.browser_ref.control_id, "Use the experimental driver checkout.");
+        const fresh = (await thread.read({ signal: timeout() })).thread as { terminal_ref?: { instance_id?: string }; browser_ref?: unknown };
+        assert.equal(fresh.terminal_ref?.instance_id, terminal.instanceId);
+        if (fresh.browser_ref !== undefined) assert.deepEqual(fresh.browser_ref, state.browser_ref);
         return { thread, paneId: terminal.paneId, panel: panel.id, driver };
       }
       await Bun.sleep(250);
@@ -144,8 +147,11 @@ async function run(dir: string) {
       const complete = await client.tasks.wait(task.id, { waitMs: 20_000, signal: AbortSignal.timeout(25_000) });
       assert.ok(complete.report?.outcome === "completed" && complete.threadId);
       const turn = client.agents.get(complete.threadId);
-      const report = (await turn.read({ signal: timeout() })).thread as { artifact_ref?: { task_id: string } };
-      assert.equal(report.artifact_ref?.task_id, complete.id);
+      const snapshot = await readView(origin, hostId, complete.threadId);
+      assert.equal(snapshot.artifact_ref?.task_id, complete.id);
+      assert.equal(snapshot.report?.summary, complete.report.summary);
+      const report = (await turn.read({ signal: timeout() })).thread as { artifact_ref?: unknown };
+      if (report.artifact_ref !== undefined) assert.deepEqual(report.artifact_ref, snapshot.artifact_ref);
       await turn.close({ signal: timeout() });
       console.log("PASS report reference points to the verified task");
     } else {

@@ -1,6 +1,6 @@
 # Live worker views · local experiment
 
-This branch adds **Live views** to **Background threads**. Open one or more local
+Enable **Live views** in **Background threads** with the private socket described below. Open one or more local
 threads, then select **Live views**. The current thread and up to three other open
 threads appear together. Select a title to resume reading a thread. The Terminal
 button checks the terminal again before switching. Closing the monitor leaves its
@@ -9,8 +9,9 @@ workers running and stops any display you were sharing.
 ## Try the isolated demo
 
 Use a disposable Linux or macOS test machine with Bun 1.5, herdr-core 0.1.23, Chrome
-or Chromium and the local experimental driver checkout. The demo creates two stand-in
-harnesses. They run in real HC terminals and use two fresh browser profiles. Neither
+or Chromium and the [public driver](fap-drivers.md#install-a-verified-copy) installed by Ovis.
+The demo creates two stand-in harnesses. They run in real HC terminals and use
+two fresh browser profiles. Neither
 uses your sign-ins or spends model credits. The demo listens only on loopback. As with
 any local Ovis server, use a trusted test PC where other local processes may access it.
 
@@ -19,8 +20,8 @@ bun install --frozen-lockfile
 bun run build
 export OVIS_HC_BIN="$(command -v herdr-core)"
 export OVIS_CHROME_PATH="/absolute/path/to/Chrome"
-bun scripts/fap-views-lab.ts /absolute/path/to/fap-drivers --check
-bun scripts/fap-views-lab.ts /absolute/path/to/fap-drivers
+bun scripts/fap-views-lab.ts "$HOME/.agents/skills/fap-drivers" --check
+bun scripts/fap-views-lab.ts "$HOME/.agents/skills/fap-drivers"
 ```
 
 The check uses two Chromium contexts and a synthetic display stream. The interactive
@@ -39,10 +40,10 @@ configured instance, set the following in its environment before it starts.
 
 ```sh
 export OVIS_FAP_VIEW_SOCKET="$(cd "$(mktemp -d /tmp/ov-live-XXXXXXXX)" && pwd -P)/views.sock"
-export OVIS_FAP_LINK_COMMAND='["/absolute/path/to/bun","/absolute/path/to/fap-drivers/scripts/cli.ts","link","serve"]'
 ```
 
-A custom link command chooses its own transport. Point its `HC_SOCKET` at the same
+Ovis resolves browser and report references locally with the pinned public driver.
+If using a custom `OVIS_FAP_LINK_COMMAND`, point its `HC_SOCKET` at the same
 isolated core as Ovis. To disable the experiment, remove the view socket setting
 and restart the isolated instance. The ordinary driver installer remains pinned
 to its previously verified revision.

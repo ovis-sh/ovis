@@ -12,6 +12,30 @@ const reply = (body: object, code = 200) => jsonResponse(body, code, { "cache-co
 const missing = () => reply({ error: { code: "view_unavailable", message: "This worker view is no longer available." } }, 409);
 const denied = () => reply({ error: { code: "owner_only", message: "Use a direct owner connection for worker views." } }, 403);
 const actions = new Set(["read", "frame", "input", "handBack", "publish", "stop", "heartbeat", "offer", "answer", "receive", "leave", "picture", "preview"]);
+const MAX_BODY = 200_000;
+
+/** The preview limit also applies to uploads without a Content-Length header. */
+async function readBody(request: Request): Promise<unknown> {
+  if (Number(request.headers.get("content-length")) > MAX_BODY) return reply({}, 413);
+  if (!request.body) return null;
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "", size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BODY) {
+        void reader.cancel().catch(() => undefined);
+        return reply({}, 413);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch { return null; }
+  finally { reader.releaseLock(); }
+}
 
 // A host predating the extension can still use the verified terminal. An explicit but
 // contradictory reference must never silently select a page or report on this PC.
@@ -33,8 +57,8 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
   if (route.readOnly || !route.permissions.owner || route.bridgeAuthorized || ctx.peer.kind !== "socket"
     || !stillDrives(route)) return denied();
   if (request.method !== "POST") return reply({}, 405);
-  if (Number(request.headers.get("content-length")) > 200_000) return reply({}, 413);
-  const data: unknown = await request.json().catch(() => null);
+  const data = await readBody(request);
+  if (data instanceof Response) return data;
   if (!isJsonObject(data) || data.bootId !== bootId || !stillDrives(route)) return missing();
   const { action, hostId, thread } = data;
   const local = route.ownWindow && route.loopback && !route.forwarded && !route.funnel;

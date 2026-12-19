@@ -60,6 +60,12 @@ function fixture() {
   return { state, query, proof };
 }
 
+it("limits the received bytes even when a request has no declared length", async () => {
+  const { query, state } = fixture();
+  expect((await query({ action: "read", padding: "가".repeat(70_000) })).status).toBe(413);
+  expect(state.reads).toBe(0);
+});
+
 it("requires direct owner access, a current host and a live matching terminal for every frame and input", async () => {
   const { state, query, proof } = fixture();
   const frame = { action: "frame", ...proof };
