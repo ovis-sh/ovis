@@ -409,6 +409,12 @@ To stop the selected background turn, use
 `ovis sdk call tasks.interrupt --input '{"id":"TASK_ID","by":"YOUR_PANE"}'`. Check the
 returned state. The operation leaves the thread open.
 
+If the recorded host or turn is permanently unavailable, an owner can stop tracking an
+`unknown` task with `pc.tasks.release(task.id, { by: own.paneId })` or
+`ovis sdk call tasks.release --input '{"id":"TASK_ID","by":"YOUR_PANE"}'`.
+This never contacts the worker. Its process may still be running. The local record and retry key
+expire 24 hours after release. Check the worker independently before repeating its assignment.
+
 ### Run two independent reviews
 
 The [parallel reviews example](../scripts/parallel-reviews.ts) plans two independent assignments
@@ -575,7 +581,7 @@ The underlying terminal history follows herdr-core's own retention policy.
 
 `ovis sdk guide` lists the six guides built into the CLI. Use `ovis sdk guide machines` for
 command examples and `ovis sdk guide recovery` for a lost response. MCP grants for
-`sessions.spawn`, `tasks.assign`, `tasks.background`, `tasks.interrupt`, `tasks.artifact`,
+`sessions.spawn`, `tasks.assign`, `tasks.background`, `tasks.interrupt`, `tasks.release`, `tasks.artifact`,
 and each `jobs.*` tool require the exact tool names in
 `--only`. A wildcard alone will not enable them.
 

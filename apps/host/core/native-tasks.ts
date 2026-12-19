@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DELEGATION_ENDED, type Delegation } from "../../../packages/protocol/delegation.ts";
 import { taskNeedsAttention, type BackgroundTaskStart, type NativeTask, type TaskAssignRequest, type TaskReport, type TaskStart, type WorkerArtifact } from "../../../packages/protocol/native-task.ts";
@@ -27,6 +27,18 @@ export class NativeTaskError extends Error {
 
 const live = (task: NativeTask) => task.state !== "needs_terminal" && (task.state === "opening" || !DELEGATION_ENDED.has(task.state));
 const background = (row: RecordEntry) => row.task.backend === "fap";
+// The first host with background launches only checks the original journal. Reserve the
+// key there too, with an impossible request digest, so a downgrade refuses a duplicate.
+// No task ID, pane, host, prompt, turn or result travels in that compatibility record.
+const RESERVED = "background-key-v1";
+function reservation(row: RecordEntry): RecordEntry {
+  return {
+    key: row.key, request: RESERVED,
+    task: { id: digest(row.key), agent: "", from: "", backend: "fap", state: "unknown",
+      createdAt: 0, updatedAt: live(row.task) || unresolved(row.task) ? Number.MAX_SAFE_INTEGER : row.task.updatedAt,
+      reason: "task_unavailable" },
+  };
+}
 const unresolved = (task: NativeTask) => task.backend === "fap" && task.state === "unknown"
   && !task.report && !!task.hostId && !!task.threadId && !!task.turnId;
 
@@ -54,6 +66,7 @@ export class NativeTasks {
   private readonly backgroundFile: string | undefined;
   private readonly dirty = new Set<"native" | "fap">();
   private splitOnSave = false;
+  private heldBackground: RecordEntry[] | undefined;
   private readonly temporary = new Map<string, readonly WorkerArtifact[]>();
   /** An Agy that creates its conversation on the first send can prove that turn only on this host run. */
   private readonly agyRequests = new WeakMap<RecordEntry, string>();
@@ -107,13 +120,26 @@ export class NativeTasks {
   private load(): RecordEntry[] {
     if (!this.records) {
       const previous = readTasks(this.file);
-      const separate = readTasks(this.backgroundFile);
-      if (!separate.every(background)) throw new Error("Unexpected background task format");
+      const prior = previous.filter(background);
+      let separate: RecordEntry[] = [];
+      try {
+        if (prior.some(row => row.request === RESERVED) && this.backgroundFile && !existsSync(this.backgroundFile)) {
+          throw new Error("Missing background journal");
+        }
+        separate = readTasks(this.backgroundFile);
+        if (!separate.every(background)) throw new Error("Unexpected background task format");
+      } catch {
+        // Preserve every legacy reservation. Unrelated native work remains available.
+        this.heldBackground = prior;
+        separate = [];
+        console.warn("Background task journal unavailable. Restore it before starting background workers.");
+      }
       // An early development build used one file. Read both without rewriting on a read.
       // A loss between the two saves leaves the new file as the authority for a duplicated ID.
-      this.splitOnSave = previous.some(background);
+      this.splitOnSave = !this.heldBackground && prior.some(row => row.request !== RESERVED);
       const moved = new Set(separate.map(row => row.task.id));
-      const rows = [...previous.filter(row => !moved.has(row.task.id)), ...separate]
+      const rows = [...previous.filter(row => !background(row) ||
+        (!this.heldBackground && row.request !== RESERVED && !moved.has(row.task.id))), ...separate]
         .sort((a, b) => a.task.createdAt - b.task.createdAt);
       for (const row of rows) {
         if (live(row.task)) row.task = { ...row.task, state: "unknown", waiting: false, reason: "host_restarted" };
@@ -131,19 +157,30 @@ export class NativeTasks {
     return this.records;
   }
 
-  private save(changed?: NativeTask): void {
+  private writeJournal(backend: "native" | "fap"): void {
     if (!this.file || !this.backgroundFile || !this.records) return;
-    if (changed) this.dirty.add(changed.backend ?? "native");
-    // Older hosts may show the native file to non-owners. They never see new FAP receipts or reports.
-    if (this.splitOnSave || this.dirty.has("fap")) {
-      writePrivateState(this.backgroundFile, this.records.filter(background));
-      this.dirty.delete("fap");
+    const workers = this.records.filter(background);
+    if (backend === "fap") {
+      if (this.heldBackground) throw new NativeTaskError("task_unavailable", "Check the background task journal.", 503);
+      writePrivateState(this.backgroundFile, workers);
+    } else {
+      const guards = this.heldBackground ?? workers.map(reservation);
+      writePrivateState(this.file, [...this.records.filter(row => !background(row)), ...guards]);
     }
-    if (this.splitOnSave || this.dirty.has("native")) {
-      writePrivateState(this.file, this.records.filter(row => !background(row)));
-      this.dirty.delete("native");
-    }
+    this.dirty.delete(backend);
+  }
+
+  /** Migrate old rows before changing either journal. A failed split cannot reserve a new key. */
+  private split(): void {
+    if (!this.splitOnSave) return;
+    this.writeJournal("fap");
+    this.writeJournal("native");
     this.splitOnSave = false;
+  }
+
+  private save(): void {
+    this.split();
+    for (const backend of this.dirty) this.writeJournal(backend);
   }
 
   private changed(): void {
@@ -164,6 +201,7 @@ export class NativeTasks {
 
   private row(id: string): RecordEntry {
     const row = this.load().find(entry => entry.task.id === id);
+    if (!row && this.heldBackground) throw new NativeTaskError("task_unavailable", "Check the background task journal.", 503);
     if (!row) throw new NativeTaskError("task_missing", "This PC has no record of the task.", 404);
     return row;
   }
@@ -187,6 +225,9 @@ export class NativeTasks {
   start(owner: string, input: TaskStart | TaskAssignRequest | BackgroundTaskStart, run: (id: string) => Promise<void>): NativeTask {
     const rows = this.load();
     const key = digest([owner, input.key]);
+    if (this.heldBackground && (input.backend === "fap" || this.heldBackground.some(row => row.key === key))) {
+      throw new NativeTaskError("task_unavailable", "Restore the background task journal before using this key.", 503);
+    }
     // Keep the original start digest valid across upgrades. Only a digest of the caller's selection is saved.
     const identity = "target" in input
       ? ["assign", input.from, input.agent, input.prompt, input.to, input.target]
@@ -204,12 +245,20 @@ export class NativeTasks {
         ? "This PC's background task journal is full. Check outstanding turns before starting another worker."
         : "This PC's native task journal is full.", 429);
     }
+    this.split();
+    // A compatibility marker with a missing private file must never be mistaken for an empty journal.
+    if (input.backend === "fap" && this.backgroundFile && !existsSync(this.backgroundFile)) this.writeJournal("fap");
     const time = this.now();
     const task: NativeTask = { id: crypto.randomUUID(), agent: input.agent, from: input.from, ...("to" in input && { to: input.to }),
       ...(input.backend === "fap" && { backend: "fap", surface: input.surface, permission: input.permission }),
       state: "opening", createdAt: time, updatedAt: time };
     rows.push({ task, key, request });
-    try { this.save(task); } catch (error) { rows.pop(); throw error; }
+    try {
+      // Publish the non-dispatching compatibility guard first. Only the final save admits this
+      // launch. On restart a readable private journal stays authoritative over any orphan guard.
+      this.writeJournal("native");
+      if (input.backend === "fap") this.writeJournal("fap");
+    } catch (error) { rows.pop(); throw error; }
     void run(task.id).catch(error => {
       this.opening(task.id, { state: "unknown", reason: error instanceof NativeTaskError ? error.code : "launch_unconfirmed" });
     });
@@ -246,7 +295,7 @@ export class NativeTasks {
     if (this.stopped || row.task.backend !== "fap" || !["opening", "sent"].includes(row.task.state)) return;
     this.update(row, ref ? { hostId: ref.hostId, threadId: ref.threadId, turnId: ref.turnId, state: "accepted" }
       : { state: uncertain ? "unknown" : "failed", reason: reason ?? "launch_unconfirmed" });
-    this.save();
+    this.writeJournal("fap");
   }
 
   /** Limit long reads separately so a full set of waiting clients cannot prevent an interrupt. */
@@ -274,8 +323,23 @@ export class NativeTasks {
     const { reason: _previous, ...kept } = row.task;
     row.task = kept;
     const next = this.update(row, change);
-    if (!live(next)) this.save();
+    if (!live(next)) this.writeJournal("fap");
     return next;
+  }
+
+  /** Stop tracking an unconfirmed turn without interrupting, closing or claiming it ended. */
+  releaseBackground(id: string): NativeTask {
+    const row = this.row(id);
+    if (row.task.backend !== "fap") throw new NativeTaskError("task_access", "This task is native.", 403);
+    if (row.task.state === "released") return row.task;
+    if (!unresolved(row.task) || this.interrupting.has(id)) {
+      throw new NativeTaskError("task_unconfirmed", "Only an unresolved background turn can be released.");
+    }
+    this.split();
+    const before = row.task;
+    const result = this.update(row, { state: "released", reason: "tracking_released", waiting: false });
+    try { this.writeJournal("fap"); } catch (error) { row.task = before; throw error; }
+    return result;
   }
 
   opening(id: string, patch: Partial<Pick<NativeTask, "state" | "to" | "reason">>): boolean {
@@ -343,7 +407,7 @@ export class NativeTasks {
     const original = row.targetHash;
     row.targetHash = digest(binding);
     const updated = this.update(row, { report });
-    try { this.save(); } catch (error) {
+    try { this.split(); this.writeJournal("native"); } catch (error) {
       row.task = task;
       if (original) row.targetHash = original;
       if (uploads.length) this.discardArtifacts(id);
