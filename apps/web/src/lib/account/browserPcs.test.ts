@@ -9,7 +9,8 @@ import { machinePath } from "../../../../../packages/protocol/machines.ts";
 import { nativeTransport, setTransport, usesRelay } from "../transport.ts";
 import { installOtherPcs, OtherPcs, otherPcId, routedTransport } from "../relay/otherPcs.ts";
 import { pagePcDeps } from "../relay/pagePcDeps.ts";
-import { browserCandidates, browserPcOpen, migrateLegacyRelayPcs, resetLegacyRelayMigration, useBrowserTrees } from "./browserPcs.ts";
+import { browserCandidates, browserPcOpen, migrateLegacyRelayPcs, resetLegacyRelayMigration, SAVED_PCS_CHANGED_EVENT, useBrowserTrees } from "./browserPcs.ts";
+import { indexedDeviceStore } from "../relay/device.ts";
 import { MemoryDeviceStore } from "../relay/device.fixture.ts";
 import { fakeIndexedDB } from "../indexedDB.fake.ts";
 import { AccountOpenUnsupportedError } from "../../../../../packages/mux/relay-channel.ts";
@@ -157,7 +158,7 @@ it("migrates legacy host relay PCs into the browser device store and opens them 
     server_id: serverId,
     name: "Accountless Lab",
     relay: "wss://relay.ovis.sh",
-    saved: { serverPublicKey, direct: ["ws://192.168.1.50:7319"] },
+    saved: { deviceId: "0123456789abcdef", publicSpki: spki, relay: "wss://relay.ovis.sh", serverPublicKey, direct: ["ws://192.168.1.50:7319"] },
   }]);
 
   const openedOffers: string[] = [];
@@ -287,6 +288,189 @@ it("falls back to a browser-saved pairing when an eligible browser account open 
     { accountOpensAll: true, label: expect.any(String) },
     { accountOpensAll: undefined, label: "Migrated host" },
   ]);
+});
+
+it("closes an active saved-fallback OtherPcs transport when the saved pairing is removed or replaced", async () => {
+  const serverKeys = generateKeyPair();
+  const serverPublicKey = exportPublicKey(serverKeys.publicKey);
+  const serverId = deriveServerId(serverKeys.publicKey);
+  const firstKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const firstSpki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", firstKey.publicKey)));
+  const secondKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const secondSpki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", secondKey.publicKey)));
+  const accountStore = memoryAccountStore();
+  await accountStore.set("session", { service: "https://account.ovis.sh", account: "acct", sign_in_id: "signin", provider: "github", access_token: "a", refresh_token: "r", expires_at: Date.now() + 60_000 });
+  await accountStore.set("signin_key", { account: "acct", sign_in_id: "signin", key: await newKey(), no: 1 });
+  const deviceStore = new MemoryDeviceStore();
+  await deviceStore.update(serverId, () => ({
+    server_id: serverId, server_public_key: serverPublicKey, relay: "wss://relay.ovis.sh", name: "Desk",
+    device_id: "saved-row-1", label: "First Pairing", private_key: firstKey.privateKey, public_spki: firstSpki,
+  }));
+  const accountPc: MyPc = {
+    server_id: serverId, name: "Desk", offline: false, outdated: false, last_seen_at: null,
+    added_at: null, listed: true, joined: true, paired: false, linked: false, accountOpen: true,
+    join: { relay: "wss://relay.ovis.sh", server_public_key: serverPublicKey },
+  };
+  const openedTransports: Array<{ label: string; closed: boolean; requests: string[] }> = [];
+  const connected = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const opener = browserPcOpen(accountStore, (async (_offer: unknown, options?: { accountOpensAll?: boolean; label?: string }) => {
+    if (options?.accountOpensAll) throw new AccountOpenUnsupportedError();
+    const record = { label: options?.label ?? "", closed: false, requests: [] as string[] };
+    openedTransports.push(record);
+    return {
+      ...nativeTransport,
+      route: "relay",
+      fetch: async (input: RequestInfo | URL) => {
+        const path = new URL(String(input instanceof Request ? input.url : input), "http://localhost").pathname;
+        record.requests.push(path);
+        return Response.json({});
+      },
+      close() { record.closed = true; },
+    } as never;
+  }) as never, deviceStore);
+  const others = new OtherPcs({
+    open: opener,
+    events: (_machineId, _transport, callbacks) => {
+      callbacks.machines([{
+        id: "local", kind: "local", name: "Desk", enabled: true, state: "connected", error: null,
+        snapshot: { connected: true, workspaces: [], panes: [], sessions: [], tabs: [] } as never,
+      }]);
+      connected[openedTransports.length - 1]?.resolve();
+      return () => {};
+    },
+    hidden: () => false,
+    onVisibility: () => () => {},
+    setTimeout: () => () => {},
+    storage: null,
+    foldKey: (value) => value,
+  });
+  const routed = routedTransport(nativeTransport, others);
+  try {
+    others.setInUse(otherPcId(serverId));
+    others.setCandidates(browserCandidates([accountPc], [], "own-pc", "acct", "signin", [], await deviceStore.list()));
+    await connected[0]!.promise;
+    expect(openedTransports).toHaveLength(1);
+    expect(openedTransports[0]).toMatchObject({ label: "First Pairing", closed: false });
+    expect((await routed.fetch(machinePath(otherPcId(serverId), "/api/ping"))).status).toBe(200);
+    expect(openedTransports[0]!.requests).toContain("/api/ping");
+
+    // Replacing the saved pairing invalidates and closes the first fallback transport, then reconnects on the replacement.
+    await deviceStore.update(serverId, () => ({
+      server_id: serverId, server_public_key: serverPublicKey, relay: "wss://relay.ovis.sh", name: "Desk",
+      device_id: "saved-row-2", label: "Second Pairing", private_key: secondKey.privateKey, public_spki: secondSpki,
+    }));
+    others.setCandidates(browserCandidates([accountPc], [], "own-pc", "acct", "signin", [], await deviceStore.list()));
+    await connected[1]!.promise;
+    expect(openedTransports[0]!.closed).toBe(true);
+    expect(openedTransports[1]).toMatchObject({ label: "Second Pairing", closed: false });
+    expect((await routed.fetch(machinePath(otherPcId(serverId), "/api/ping"))).status).toBe(200);
+    expect(openedTransports[1]!.requests).toContain("/api/ping");
+
+    // Removing the saved pairing while the account candidate stays present closes the active fallback transport immediately
+    // and stops routed requests from continuing on the removed pairing.
+    await deviceStore.remove(serverId);
+    others.setCandidates(browserCandidates([accountPc], [], "own-pc", "acct", "signin", [], await deviceStore.list()));
+    expect(openedTransports[1]!.closed).toBe(true);
+    await expect(routed.fetch(machinePath(otherPcId(serverId), "/api/ping"))).rejects.toThrow();
+    await expect(others.openingTransport(otherPcId(serverId))).rejects.toBeInstanceOf(AccountOpenUnsupportedError);
+    expect(await others.openingTransport(otherPcId(serverId))).toBeUndefined();
+    expect(openedTransports).toHaveLength(2);
+    expect(openedTransports[1]!.requests.filter((path) => path === "/api/ping")).toHaveLength(1);
+  } finally {
+    others.dispose();
+  }
+});
+
+it("does not resurrect an explicitly removed PC when failed legacy cleanup retries on visibility return", async () => {
+  resetLegacyRelayMigration();
+  const page = openPage();
+  const idbDescriptor = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fakeIndexedDB().factory });
+  const serverKeys = generateKeyPair();
+  const serverPublicKey = exportPublicKey(serverKeys.publicKey);
+  const serverId = deriveServerId(serverKeys.publicKey);
+  const legacyKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const legacyPkcs8 = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", legacyKey.privateKey)));
+  const legacySpki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", legacyKey.publicKey)));
+  let deleteCalls = 0;
+  const firstDelete = Promise.withResolvers<void>();
+  const secondDelete = Promise.withResolvers<void>();
+  const legacyPayload = {
+    pcs: [{
+      id: "legacy-removed-1", name: "Removed Box", server_id: serverId, server_public_key: serverPublicKey,
+      relay: "wss://relay.ovis.sh", device_id: "legacy-dev-removed", label: "Old Host", public_spki: legacySpki, private_pkcs8: legacyPkcs8,
+    }],
+  };
+  const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const path = new URL(String(input instanceof Request ? input.url : input), "http://localhost").pathname;
+    if (path === "/api/machines/legacy-relay") return Response.json(deleteCalls >= 2 ? { pcs: [] } : legacyPayload);
+    if (path === "/api/machines/legacy-relay/legacy-removed-1" && init?.method === "DELETE") {
+      deleteCalls++;
+      if (deleteCalls === 1) {
+        firstDelete.resolve();
+        return Response.json({ removed: false, remaining: 1, failed: true, error: { code: "delete_failed", message: "EACCES" } }, { status: 500 });
+      }
+      secondDelete.resolve();
+      return Response.json({ removed: true, remaining: 0 }, { status: 200 });
+    }
+    return new Response(null, { status: 404 });
+  };
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(fakeFetch as typeof fetch);
+  const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+  setTransport({ ...nativeTransport, fetch: fakeFetch });
+  const others = new OtherPcs({
+    open: async () => ({ ...nativeTransport, route: "relay", close() {} }),
+    events: () => () => {},
+    hidden: () => false,
+    onVisibility: () => () => {},
+    setTimeout: () => () => {},
+    storage: null,
+    foldKey: (value) => value,
+  });
+  let hidden = false;
+  Object.defineProperty(page.window.document, "hidden", { configurable: true, get: () => hidden });
+  Object.defineProperty(page.window.document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });
+  const rowShown = Promise.withResolvers<void>();
+  const unsub = others.subscribe(() => {
+    if (others.rows().some((row) => row.id === otherPcId(serverId))) rowShown.resolve();
+  });
+  function Host() {
+    useBrowserTrees(others, null, [], "own-pc", [], true, () => {});
+    return null;
+  }
+  try {
+    await page.render(createElement(Host));
+    await firstDelete.promise;
+    await rowShown.promise;
+    expect(deleteCalls).toBe(1);
+    expect((await indexedDeviceStore.get(serverId))?.device_id).toBe("legacy-dev-removed");
+
+    // Owner explicitly removes the migrated PC (SettingsDevicesPage flow) while the legacy file still sits on disk.
+    await indexedDeviceStore.remove(serverId);
+    await act(async () => { page.window.dispatchEvent(new page.window.Event(SAVED_PCS_CHANGED_EVENT)); });
+    expect(await indexedDeviceStore.get(serverId)).toBeUndefined();
+
+    // Returning to visibility retries disk cleanup without re-importing the removed credential.
+    hidden = true;
+    await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+    hidden = false;
+    await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+    await secondDelete.promise;
+    await act(async () => { await Promise.resolve(); });
+    expect(deleteCalls).toBe(2);
+    expect(await indexedDeviceStore.get(serverId)).toBeUndefined();
+    expect(others.rows().map((row) => row.id)).not.toContain(otherPcId(serverId));
+  } finally {
+    unsub();
+    others.dispose();
+    setTransport(nativeTransport);
+    fetchSpy.mockRestore();
+    warnSpy.mockRestore();
+    await page.close();
+    if (idbDescriptor) Object.defineProperty(globalThis, "indexedDB", idbDescriptor);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
+    resetLegacyRelayMigration();
+  }
 });
 
 it("retries failed legacy migration cleanup through the useBrowserTrees lifecycle on return", async () => {

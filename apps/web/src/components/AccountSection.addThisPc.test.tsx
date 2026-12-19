@@ -62,7 +62,11 @@ describe("AddThisPc", () => {
   /** what the account service answers a PUT with instead of listing the PC; null: it lists it */
   let putRefusal: AccountServiceError | null;
   /** optional DirectoryPc returned by putPc (null: returns void as an older fake) */
-  let putReturn: { unconfirmed?: boolean; added_at?: string; asking_until?: string | null } | null;
+  let putReturn: { unconfirmed?: boolean; added_at?: string; asking_until?: string | null; listing_id?: string } | null;
+  /** optional listing_id attached to directory snapshot rows */
+  let listingIdNow: string | undefined;
+  /** optional hook invoked at each listAllPcs snapshot read */
+  let onListAll: (() => void) | null;
   /** the PCs the account lists, as GET /v1/pcs answers; null: none (the default, which no wait reads as a decline) */
   let listedNow: string[] | null;
   /** unconfirmed PCs in the same directory snapshot (used by listAllPcs when non-empty) */
@@ -71,10 +75,14 @@ describe("AddThisPc", () => {
   /** the account service; `bound` is the account of the one sign-in it acts for (forSignIn), which refuses once another is stored */
   const service = (bound?: string, boundSignIn?: string): AccountService => {
     const mine = (): void => { if (bound !== undefined && (signedIn !== bound || (boundSignIn !== undefined && boundSignIn !== `r-${signInNo}`))) throw new SignedOutError(); };
-    const rowOf = (id: string, unconfirmed?: boolean) => ({ server_id: id, label: "desk", added_at: new Date(Date.now()).toISOString(), last_seen_at: null, public_key: null, relay: null, new_until: null, admitted_at: null, ...(unconfirmed ? { unconfirmed: true } : {}) });
+    const rowOf = (id: string, unconfirmed?: boolean) => ({
+      server_id: id, label: "desk", added_at: new Date(Date.now()).toISOString(), last_seen_at: null, public_key: null, relay: null, new_until: null, admitted_at: null,
+      ...(unconfirmed ? { unconfirmed: true } : {}),
+      ...(listingIdNow === undefined ? {} : { listing_id: listingIdNow }),
+    });
     return {
       listPcs: async () => { mine(); await held.listPcs; return (listedNow ?? []).map((id) => rowOf(id)); },
-      listAllPcs: async () => { mine(); await held.listPcs; return [...(listedNow ?? []).map((id) => rowOf(id)), ...unconfirmedNow.map((id) => rowOf(id, true))]; },
+      listAllPcs: async () => { mine(); onListAll?.(); await held.listPcs; return [...(listedNow ?? []).map((id) => rowOf(id)), ...unconfirmedNow.map((id) => rowOf(id, true))]; },
       putPc: async (id: string) => {
         mine(); directory.push("putPc"); puts.push(`${signedIn}/${id}`); await held.putPc;
         if (putRefusal !== null) throw putRefusal;
@@ -84,6 +92,7 @@ describe("AddThisPc", () => {
           last_seen_at: null, public_key: null, relay: null, new_until: null, admitted_at: null,
           ...(putReturn.unconfirmed === undefined ? {} : { unconfirmed: putReturn.unconfirmed }),
           ...(putReturn.asking_until === undefined ? {} : { asking_until: putReturn.asking_until }),
+          ...(putReturn.listing_id === undefined ? {} : { listing_id: putReturn.listing_id }),
         };
       },
       deletePc: async () => { mine(); directory.push("deletePc"); },
@@ -116,6 +125,8 @@ describe("AddThisPc", () => {
     puts = [];
     putRefusal = null;
     putReturn = null;
+    listingIdNow = undefined;
+    onListAll = null;
     listedNow = null;
     unconfirmedNow = [];
     held = { listPcs: null, putPc: null, session: null, relay: null, start: null, press: null, health: null };
@@ -2008,6 +2019,46 @@ describe("AddThisPc", () => {
     await advance(REOPEN_MS);
     expect(buttons(approved)).toEqual(["Stop waiting"]);
     expect(words(approved)).not.toContain("declined");
+    await remove(approved);
+  });
+
+  test("does not recreate a declined or replaced listing when another device acts between the relist decline check and listThisPc snapshot", async () => {
+    for (const mode of ["declined", "replaced"] as const) {
+      const start = Date.now();
+      putReturn = { unconfirmed: true, added_at: new Date(start).toISOString(), asking_until: new Date(start + 15 * 60_000).toISOString(), listing_id: "listing-1" };
+      listingIdNow = "listing-1";
+      unconfirmedNow = [SERVER];
+      listedNow = [];
+      directory = [];
+      onListAll = null;
+      const renderer = await mount();
+      await press(renderer, "Add this PC to my account");
+      expect(directory).toEqual(["putPc"]);
+      expect(buttons(renderer)).toEqual(["Stop waiting"]);
+
+      // Advance to just before the 9-minute relist while the listing still exists.
+      await advance(RELIST_MS - 1_000);
+      expect(directory).toEqual(["putPc"]);
+
+      // At RELIST_MS: relist's first directory read (deniedElsewhere) still observes listing-1;
+      // another device then presses No (or replaces listing-1) before listThisPc's own directory snapshot read.
+      let relistReads = 0;
+      onListAll = () => {
+        relistReads++;
+        if (relistReads === 2) {
+          if (mode === "declined") unconfirmedNow = [];
+          else listingIdNow = "listing-2";
+        }
+      };
+      await advance(1_000);
+      expect(relistReads).toBeGreaterThanOrEqual(2);
+      expect(directory).toEqual(["putPc"]);
+      expect(words(renderer)).toContain("Another device of your account declined adding this PC.");
+      expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
+      expect(tab.getItem(MARKER)).toBeNull();
+      onListAll = null;
+      await remove(renderer);
+    }
   });
 
 });

@@ -113,6 +113,7 @@ export interface AddPcWaiting {
   readonly listedAt: number;
   readonly waitMinutes?: number;
   readonly listed?: true;
+  readonly listingId?: string;
   readonly token: AddPcWaitToken;
 }
 
@@ -148,13 +149,13 @@ export function readAddPcWaiting(): AddPcWaiting | null {
     if (tab === null) return null;
     const kept = JSON.parse(tab.getItem(WAITING_KEY) ?? "null") as Partial<Record<keyof AddPcWaiting, unknown>> | null;
     if (kept === null || typeof kept !== "object") return null;
-    const { name, until, serverId, account, listedAt, waitMinutes, listed } = kept;
+    const { name, until, serverId, account, listedAt, waitMinutes, listed, listingId } = kept;
     if (typeof name !== "string" || !time(until) || !text(serverId) || !text(account) || !time(listedAt)) return null;
     const current = waitingInTab.get(tab);
     const token = current?.until === until && current.serverId === serverId && current.account === account
       ? current.token : new AddPcWaitToken();
     const capped = typeof waitMinutes === "number" && Number.isSafeInteger(waitMinutes) && waitMinutes >= 0 && waitMinutes < 30 ? waitMinutes : undefined;
-    const waiting: AddPcWaiting = { name: name.slice(0, 48), until, serverId, account, listedAt, ...(capped === undefined ? {} : { waitMinutes: capped }), ...(listed === true ? { listed: true as const } : {}), token };
+    const waiting: AddPcWaiting = { name: name.slice(0, 48), until, serverId, account, listedAt, ...(capped === undefined ? {} : { waitMinutes: capped }), ...(listed === true ? { listed: true as const } : {}), ...(text(listingId) ? { listingId } : {}), token };
     waitingInTab.set(tab, waiting);
     return waiting;
   } catch { return null; }
@@ -191,10 +192,12 @@ export interface ListedPc {
   readonly unconfirmed?: boolean;
   /** Epoch ms deadline until which an unconfirmed Add notice remains actionable on another device. */
   readonly waitUntil?: number;
+  /** The directory listing identity returned when this PC was listed or refreshed. */
+  readonly listingId?: string;
 }
 
 export class AddPcWaitOver extends Error {
-  constructor(readonly why: "pc" | "sign-in" | "ended") {
+  constructor(readonly why: "pc" | "sign-in" | "ended" | "declined") {
     super(`The wait to add this PC is over: ${why}`);
     this.name = "AddPcWaitOver";
   }
@@ -205,6 +208,10 @@ export interface ListedFor {
   readonly account: string;
   /** asked before the window is asked for, once it opened, and right before every write to the directory: false once the wait was stopped or replaced */
   readonly running: () => boolean;
+  /** True once this wait observed its listing in the directory: a missing listing during relist means another device declined it. */
+  readonly seenListed?: boolean;
+  /** Previously observed listing_id: if missing or replaced during relist, end the wait without recreating the listing. */
+  readonly listingId?: string;
 }
 
 export interface ListedAs {
@@ -287,6 +294,12 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
   // A first link or one-press bind can finish while the listing is being read. A refresh must not remove it.
   const membership = await readMembership();
   if (membership !== undefined) return { ...result, membership };
+  // During a periodic relist of a previously observed listing, a missing or replaced row means another device declined or superseded it: never recreate via PUT.
+  if (wait !== undefined && (wait.seenListed === true || wait.listingId !== undefined)) {
+    if (existing === undefined || (wait.listingId !== undefined && typeof existing.listing_id === "string" && existing.listing_id !== wait.listingId)) {
+      throw new AddPcWaitOver("declined");
+    }
+  }
   if (wait === undefined && labelTaken(name, offer.server_id, listing)) throw new PcNameTaken(name);
   // only an old service omits the ID; a row with an unusable one is a malformed answer, whatever its age: nothing is written for it
   if (existing?.listing_id === null) throw new AccountServiceError(502, "invalid_answer", "The account service sent an unusable listing ID");
@@ -302,7 +315,9 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
     if (after !== undefined) return { ...result, membership: after };
     switch (outcome) {
       case "refreshed": refreshed = true; break;
-      case "changed": throw new AccountServiceError(409, "listing_changed", "This add is no longer waiting for that action");
+      case "changed":
+        if (wait !== undefined && (wait.seenListed === true || wait.listingId !== undefined)) throw new AddPcWaitOver("declined");
+        throw new AccountServiceError(409, "listing_changed", "This add is no longer waiting for that action");
       case "legacy":
         running();
         await directory.deletePc(offer.server_id);
@@ -321,6 +336,7 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
   const listingRow = putRow ?? (refreshed ? existing : undefined);
   const unconfirmed = listingRow === undefined ? undefined : listingRow.unconfirmed === true;
   const waitUntil = unconfirmed === true && listingRow !== undefined ? approvalUntilOf(listingRow) : undefined;
+  const listingId = typeof listingRow?.listing_id === "string" ? listingRow.listing_id : undefined;
   // The person adds this PC from its own window (the page is on the PC's own address): kept in this device's own
   // record of its PCs, by the relay key of the PC's own pairing link. From any other page the add is one press with
   // no number compared, which proves nothing about whose PC it is, and nothing is kept of it.
@@ -341,7 +357,7 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
       (error: unknown) => console.warn("Ovis: this PC did not take the account for its relay pass", error instanceof Error ? error.name : error),
     );
   }
-  return { ...result, ...(unconfirmed === undefined ? {} : { unconfirmed }), ...(waitUntil === undefined ? {} : { waitUntil }) };
+  return { ...result, ...(unconfirmed === undefined ? {} : { unconfirmed }), ...(waitUntil === undefined ? {} : { waitUntil }), ...(listingId === undefined ? {} : { listingId }) };
 }
 
 /**
@@ -416,16 +432,17 @@ export async function takeOnePress(account: string): Promise<"added" | "none" | 
  * false once a device of the account denied the PC's request (No removes the listing); null when it could not be read,
  * or another sign-in is stored.
  */
-export async function listedInAccount(service: AccountService, serverId: string, account: string): Promise<boolean | null> {
+export async function listedInAccount(service: AccountService, serverId: string, account: string, listingId?: string): Promise<boolean | null> {
   const session = await service.session();
   if (session?.account !== account) return null;
   const directory = service.forSignIn(session);
+  const matches = (pc: DirectoryPc): boolean => pc.server_id === serverId && (listingId === undefined || typeof pc.listing_id !== "string" || pc.listing_id === listingId);
   try {
     // Prefer a single consistent snapshot covering both confirmed and unconfirmed listings so an approval
     // transitioning the PC from unconfirmed to confirmed can never fall between two separate reads.
-    if (typeof directory.listAllPcs === "function") return (await directory.listAllPcs()).some((pc) => pc.server_id === serverId);
-    if ((await directory.listPcs()).some((pc) => pc.server_id === serverId)) return true;
-    if (typeof directory.listUnconfirmedPcs === "function" && (await directory.listUnconfirmedPcs()).some((pc) => pc.server_id === serverId)) return true;
+    if (typeof directory.listAllPcs === "function") return (await directory.listAllPcs()).some(matches);
+    if ((await directory.listPcs()).some(matches)) return true;
+    if (typeof directory.listUnconfirmedPcs === "function" && (await directory.listUnconfirmedPcs()).some(matches)) return true;
     return false;
   } catch (error) {
     if (!(error instanceof Error)) throw error;

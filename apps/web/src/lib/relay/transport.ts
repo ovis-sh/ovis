@@ -4,6 +4,7 @@ import { LIMITS_V1, REQUEST_HEADERS } from "../../../../../packages/mux/relay-mu
 import { isTailnetCarrier, MuxProtocolError } from "../../../../../packages/mux/relay-mux.ts";
 import { isOfferDirectCarrier } from "../../../../../packages/mux/relay-offer.ts";
 import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
+import { KEY_APPROVAL_CAUSES } from "../../../../../packages/protocol/pair-fingerprint.ts";
 import type { ResumeNotice, Transport } from "../transport.ts";
 import { CarrierDownError } from "../transport.ts";
 import { attemptReached, nextResumeStep, unknownSession } from "../../../../../packages/mux/relay-resume.ts";
@@ -471,6 +472,9 @@ export class RelayTransport implements Transport {
     const directEnd = new AbortController();
     const relayEnd = new AbortController();
     const codeRaceAuthFailed = (error: unknown): boolean => codePairing && error instanceof MuxProtocolError && error.code === "auth_failed";
+    const explicitApprovalOutcome = (error: unknown): boolean =>
+      error instanceof MuxProtocolError && error.code === "auth_failed"
+      && (error.message === KEY_APPROVAL_CAUSES.declined || error.message === KEY_APPROVAL_CAUSES.expired);
     // a resume attempt's relay lane, scheduled behind the direct head start, is its lane already: a direct lane that ends
     // first does not end the attempt before the relay had its turn
     const relayReserved = options.resume?.reserve();
@@ -544,9 +548,10 @@ export class RelayTransport implements Transport {
         }
       }, (error: unknown) => {
         directDone = true;
-        // During a single-use code race, auth_failed on direct may mean the relay already spent the code (or an older PC refuses direct pairing): let the relay settle before failing.
-        // Once KEY_PENDING already began on this direct carrier, an explicit decline/expiry from the PC screen is terminal and must not prompt again over the relay.
-        if (codeRaceAuthFailed(error) && !approvalPending) {
+        // During a single-use code race, a generic auth_failed on direct may mean the relay already won/spent the code
+        // (or an older PC refuses direct pairing): let an already-running relay settle, or start the relay only if direct
+        // never reached KEY_PENDING. Explicit decline/expiry outcomes are always terminal and never re-prompt over relay.
+        if (codeRaceAuthFailed(error) && !explicitApprovalOutcome(error) && (!approvalPending || relayStarted)) {
           directFailure = { error };
           if (relayFailure) fail(isFatalRelayError(relayFailure.error, this.options) ? relayFailure.error : error);
           else { cancelHeadStart?.(); startRelay(); }

@@ -71,7 +71,13 @@ export interface OtherPcCandidate {
   /** On a PC-served page only this browser sign-in and this verified directory route can open the row. */
   readonly browser?: { readonly account: string; readonly signInId: string; readonly serverPublicKey: string };
   /** A browser-saved pairing in IndexedDB (migrated from legacy host relay-pcs or paired directly), opened without an account. */
-  readonly saved?: { readonly serverPublicKey: string; readonly direct?: readonly string[] | undefined };
+  readonly saved?: {
+    readonly deviceId?: string;
+    readonly publicSpki?: string;
+    readonly relay?: string;
+    readonly serverPublicKey: string;
+    readonly direct?: readonly string[] | undefined;
+  };
 }
 
 /**
@@ -360,12 +366,23 @@ export class OtherPcs {
 
   /** The PCs this device may list as trees: the front page's off ones stay its links, as do ones that failed to open. */
   setCandidates(candidates: readonly OtherPcCandidate[]): void {
-    // Never carry a browser's transport, retry or cached terminal roster across sign-ins or unlisting.
+    const sameSaved = (a: OtherPcCandidate["saved"], b: OtherPcCandidate["saved"]): boolean => {
+      if (a === undefined && b === undefined) return true;
+      if (a === undefined || b === undefined) return false;
+      return a.deviceId === b.deviceId && a.publicSpki === b.publicSpki
+        && a.serverPublicKey === b.serverPublicKey && a.relay === b.relay;
+    };
+    // Never carry a browser's transport, retry or cached terminal roster across sign-ins, unlisting,
+    // or removal/replacement of a saved pairing (including a saved fallback beneath an account candidate).
     for (const prior of this.candidates) {
-      if (!prior.browser) continue;
+      if (!prior.browser && !prior.saved) continue;
       const next = candidates.find(pc => pc.server_id === prior.server_id);
-      if (next?.browser?.signInId === prior.browser.signInId && next.browser.account === prior.browser.account
-        && next.browser.serverPublicKey === prior.browser.serverPublicKey && next.relay === prior.relay) continue;
+      const browserSame = prior.browser === undefined
+        ? next?.browser === undefined
+        : next?.browser?.signInId === prior.browser.signInId && next.browser.account === prior.browser.account
+          && next.browser.serverPublicKey === prior.browser.serverPublicKey && next.relay === prior.relay;
+      const savedSame = sameSaved(prior.saved, next?.saved);
+      if (browserSame && (prior.saved === undefined || savedSame)) continue;
       const id = otherPcId(prior.server_id);
       this.lastSelf.delete(id);
       this.herdrOf.delete(id);

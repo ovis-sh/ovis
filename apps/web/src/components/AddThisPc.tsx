@@ -308,10 +308,10 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
      */
     // If the server confirmed the listing on PUT (mark.listed === true), start seenListed=true so an immediate
     // decline before the first 30s check is detected right away instead of being recreated by the 9-minute relist.
-    let seenListed = mark?.listed === true;
+    let seenListed = mark?.listed === true || mark?.listingId !== undefined;
     const deniedElsewhere = async (): Promise<boolean> => {
       if (mark === null) return false;
-      const isListed = await listedInAccount(accountService(), mark.serverId, mark.account);
+      const isListed = await listedInAccount(accountService(), mark.serverId, mark.account, mark.listingId);
       if (isListed === true) seenListed = true;
       return isListed === false && seenListed;
     };
@@ -403,24 +403,29 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
         if (withdrawn()) { left(); return true; }
         const kept = shared ? readAddPcWaiting() : null;
         if (mark !== null && kept !== null && kept.token === owned && kept.listedAt > mark.listedAt) { mark = kept; return true; }
-        const wait = mark === null ? undefined : { serverId: mark.serverId, account: mark.account, running: (): boolean => live && !withdrawn() };
+        const wait = mark === null ? undefined : {
+          serverId: mark.serverId, account: mark.account, running: (): boolean => live && !withdrawn(),
+          ...(seenListed ? { seenListed: true } : {}),
+          ...(mark.listingId === undefined ? {} : { listingId: mark.listingId }),
+        };
         const flying = shared && relistOnItsWay?.token === owned ? relistOnItsWay : null;
         const listedNow = flying?.listed ?? listThisPc(accountService(), {
           relistMs: RELIST_MS, for: wait, ...(mark === null ? {} : { name: mark.name }),
         });
         if (shared && flying === null) relistOnItsWay = mine = { token: owned, listed: listedNow };
-        const { membership } = await listedNow;
+        const { membership, listingId: nextListingId } = await listedNow;
         if (!live) return true;
         if (withdrawn()) { left(); return true; }
         if (membership !== undefined) { await joined(membership.account, membership.enrolling); return true; }
         if (mark !== null) {
-          mark = { ...mark, listedAt: Date.now() };
+          mark = { ...mark, listedAt: Date.now(), ...(nextListingId === undefined ? {} : { listingId: nextListingId }) };
           keepAddPcWaiting(mark);
         }
         return true;
       })()).catch((error: unknown) => {
         if (error instanceof AddPcWaitOver) {
           if (!live) return true;
+          if (error.why === "declined") { if (!withdrawn()) declined(); return true; }
           if (error.why !== "ended") { stopped(); return true; }
           if (withdrawn()) { left(); return true; }
           return false;
@@ -496,7 +501,7 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
       const { account: joined, enrolling } = await thisPcMembership();
       if (!current()) return null;
       if (joined !== null) { keepAddPcWaiting(null); return await joinedAs(joined, enrolling); }
-      const { name, serverId, account, membership, unconfirmed: listedUnconfirmed, waitUntil } = await listThisPc(accountService(), {
+      const { name, serverId, account, membership, unconfirmed: listedUnconfirmed, waitUntil, listingId } = await listThisPc(accountService(), {
         relistMs: RELIST_MS,
         ...(chosenName === undefined ? {} : { name: chosenName }),
         ...(as === null ? {} : { as: { account: as, running: current, writing: () => { writing = true; } } }),
@@ -548,6 +553,7 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
           name, until: deadline, serverId, account, listedAt: now,
           ...(waitMinutes === undefined ? {} : { waitMinutes }),
           ...(listedUnconfirmed !== undefined ? { listed: true as const } : {}),
+          ...(listingId === undefined ? {} : { listingId }),
           token,
         };
         pressedWait.current = token;
