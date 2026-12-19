@@ -254,7 +254,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "Fetch {url}": "{url} 가져오기",
   "Access a folder outside the project": "프로젝트 밖 폴더에 접근",
   "Folder access": "폴더 접근",
-  "Trust this folder?": "이 폴더를 신뢰할까요?",
   "Trust this folder": "이 폴더 신뢰",
   "Cancel (exit)": "취소(종료)",
   "Use the tool {tool}": "{tool} 도구 사용",

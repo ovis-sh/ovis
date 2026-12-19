@@ -516,6 +516,8 @@ const BASE: Record<string, string> = {
   "Brave would not make a push subscription. Turn on Use Google services for push messaging in Brave's privacy settings, then try again.": "Brave がプッシュ通知の登録を作成しませんでした。Brave のプライバシー設定で「Use Google services for push messaging」をオンにしてから、もう一度お試しください。",
   "This device would not make a push subscription. Check that push messaging is allowed in its settings, then try again.": "このデバイスでプッシュ通知の登録を作成できませんでした。設定でプッシュメッセージが許可されているか確認してから、もう一度お試しください。",
   "This device can only watch.": "この端末は閲覧のみできます。",
+  "Trust this folder?": "このフォルダーを信頼しますか?",
+  "Folder trust": "フォルダーの信頼確認",
   "Needs permission": "許可が必要",
   "Open pane": "ペインを開く",
   "Quick replies": "クイック返信",

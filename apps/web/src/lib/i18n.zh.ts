@@ -521,6 +521,8 @@ const BASE: Record<string, string> = {
   "Brave would not make a push subscription. Turn on Use Google services for push messaging in Brave's privacy settings, then try again.": "Brave 未创建推送订阅。请在 Brave 的隐私设置中开启“Use Google services for push messaging”，然后重试。",
   "This device would not make a push subscription. Check that push messaging is allowed in its settings, then try again.": "此设备未能创建推送订阅。请确认其设置中允许推送消息，然后重试。",
   "This device can only watch.": "此设备只能查看。",
+  "Trust this folder?": "信任此文件夹吗?",
+  "Folder trust": "文件夹信任确认",
   "Needs permission": "需要权限",
   "Open pane": "打开窗格",
   "Quick replies": "快捷回复",

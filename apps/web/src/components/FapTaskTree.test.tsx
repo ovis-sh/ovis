@@ -92,6 +92,24 @@ it("groups verified workspace assignments, reports paths as text, and opens the 
   expect(frames).toEqual([fapSocketPath(undefined, "read"), "hello"]);
 });
 
+it("shows a folder trust refusal as unsent, and opening the original pane never repeats a send", async () => {
+  const { render, click, calls, frames, navigated } = setup([
+    { ...native, state: "needs_terminal", reason: "task_folder_trust", waiting: false },
+    { ...native, id: "other", state: "needs_terminal", reason: "task_worker_busy", waiting: false },
+    { ...native, id: "codex", agent: "codex", state: "failed", reason: "session_target_unsupported", waiting: false },
+  ]);
+  await render({ owner: true });
+  const row = page.one('[data-task-id="t1"]');
+  expect(row.textContent).toContain("Not sent");
+  expect(row.textContent).toContain("assign the task again to the same tab");
+  expect(page.one('[data-task-id="other"]').textContent).not.toContain("trust this folder");
+  expect(page.one('[data-task-id="codex"]').textContent).toContain("plain text request");
+  await click('[data-task-id="t1"] button[title="worker"]');
+  expect(navigated).toEqual([{ paneId: "worker" }]);
+  expect(calls).toEqual(["GET /api/native-tasks"]);
+  expect(frames).toEqual([]);
+});
+
 it("reports a native pane that disappeared after listing and clears the warning on a successful jump", async () => {
   const { render, click, frames, calls } = setup([native]);
   let available = false;

@@ -254,7 +254,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Fetch {url}": "获取 {url}",
   "Access a folder outside the project": "访问项目外的文件夹",
   "Folder access": "文件夹访问",
-  "Trust this folder?": "信任此文件夹吗?",
   "Trust this folder": "信任此文件夹",
   "Cancel (exit)": "取消(退出)",
   "Use the tool {tool}": "使用工具 {tool}",

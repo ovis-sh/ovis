@@ -17,7 +17,7 @@ import { useAgentStateStamps } from "../lib/useAgentStateSince.ts";
 import { knownStatus } from "../lib/status.ts";
 import { loadFoldedAgentGroups, saveFoldedAgentGroups, splitNamedGroups } from "../lib/namedAgentGroups.ts";
 import { paneMuteKey } from "../lib/paneMutes.ts";
-import { agentContext, agentTabName, paneMark, titleOnlyNamesAgent } from "../lib/sidebarAgents.ts";
+import { agentContext, agentTabName, agyFolderTrust, paneMark, titleOnlyNamesAgent } from "../lib/sidebarAgents.ts";
 import { agentName } from "../lib/runtimeMove.ts";
 import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { customTabLabel, hasAgentConversationTitle, learnedAgentTitle } from "../lib/tabName.ts";
@@ -107,7 +107,8 @@ export function stateAge(ms: number): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-export function blockedNote(pane: Pick<HerdrPane, "agent_kind" | "agent_message">, t: (key: string) => string): string | null {
+export function blockedNote(pane: Pick<HerdrPane, "agent" | "agent_kind" | "agent_message">, t: (key: string) => string): string | null {
+  if (agyFolderTrust(pane)) return t("Trust this folder?");
   const kind = pane.agent_kind === "permission" ? t("Needs permission")
     : pane.agent_kind === "question" ? t("Has a question")
     : pane.agent_kind === "auth" ? t("Needs sign-in")
@@ -116,7 +117,8 @@ export function blockedNote(pane: Pick<HerdrPane, "agent_kind" | "agent_message"
   return kind && message ? `${kind}: ${message}` : kind ?? message;
 }
 
-export function blockedLabel(pane: Pick<HerdrPane, "agent_kind" | "agent_message">, t: (key: string) => string): string | null {
+export function blockedLabel(pane: Pick<HerdrPane, "agent" | "agent_kind" | "agent_message">, t: (key: string) => string): string | null {
+  if (agyFolderTrust(pane)) return t("Folder trust");
   if (pane.agent_kind) return blockedNote({ agent_kind: pane.agent_kind }, t);
   return pane.agent_message?.trim() || null;
 }

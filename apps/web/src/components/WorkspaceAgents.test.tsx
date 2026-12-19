@@ -15,6 +15,28 @@ const snapshot = {
   })),
 } as unknown as SessionSnapshot;
 
+it("offers only navigation on a live agy trust prompt and assignment again once idle", async () => {
+  const page = openPage();
+  const opened: string[] = [];
+  const render = (status: "blocked" | "idle") => page.render(createElement(SettingsProvider, {
+    children: createElement(WorkspaceAgents, { workspace: "w", from: "source", owner: true,
+      snapshot: { ...snapshot, panes: snapshot.panes.map(pane => pane.pane_id === "worker"
+        ? { ...pane, agent_status: status, agent_kind: "permission", agent_message: "Trust this folder?" } : pane) },
+      onOpen: id => { opened.push(id); return true; }, onAssigned: () => { throw new Error("Unexpected assignment"); } }),
+  }));
+  try {
+    await render("blocked");
+    expect(page.container.textContent).toContain("Folder trust");
+    expect(page.container.textContent).not.toContain("Assign task");
+    const open = [...page.container.querySelectorAll("button")].find(el => el.textContent === "Open pane");
+    await act(async () => { open!.click(); });
+    expect(opened).toEqual(["worker"]);
+    await render("idle");
+    expect(page.container.textContent).not.toContain("Folder trust");
+    expect(page.container.textContent).toContain("Assign task");
+  } finally { await page.close(); }
+});
+
 it("enables assignment after a status-only change without selecting the worker", async () => {
   const page = openPage();
   const store = new RosterStore();
