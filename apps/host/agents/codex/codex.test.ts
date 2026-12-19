@@ -1330,9 +1330,10 @@ describe("Codex rollout resolution", () => {
 
   it("reads short answers in bounded time however many links a large answer has", () => {
     const screen = Array.from({ length: 400 }, () => "q".repeat(120)).join("\n");
-    // 40,000 links against an answer as long with one: about 4 times the CPU time as written on
-    // Bun 1.4 and 20 to 27 on Bun 1.5 (six CI runs on 2026-12-19 read 20.3 to 26.6, each a few
-    // milliseconds a run), over 200 when the work per link grows with the links before it (an unshift)
+    // 40,000 links against an answer as long with one: about 5 times the CPU time as written on
+    // Bun 1.4 and about 11 on Bun 1.5, which runs the one-link answer twice as fast and the other
+    // as before (one PC, 2026-12-20); CI runners on Bun 1.5 read 20 to 27. Over 200 when the work
+    // per link grows with the links before it (an unshift)
     const { result, ratio } = cpuRatio((links: boolean) => {
       const huge = answered(links ? "[abcdefghijklmnop](/a)".repeat(40_000) : `${"[abcdefghijklmnop] /a)".repeat(39_999)}[abcdefghijklmnop](/a)`);
       const candidates = Array.from({ length: 8 }, (_, index) => ({ path: `large-${index}`, text: huge }));
