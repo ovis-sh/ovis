@@ -277,6 +277,8 @@ export interface ReadOptions {
   all?: boolean;
   /** the terminals as the caller shows them; unset, as listed */
   shown?: (terminals: Terminal[]) => HcTerminal[];
+  /** how the live terminals are read; unset, `terminal.list`. Not with `all` */
+  list?: () => Promise<Terminal[]>;
 }
 
 /** How long a `server.status` logout-warning check is reused on the same hc connection. */
@@ -324,16 +326,16 @@ export async function readCore(hc: Pick<HcConnection, "call" | "hello">, read: R
     lastLogoutWarning.set(hello, { warning: prevWarning ?? null, at: cached?.at ?? 0, pending });
     return pending;
   };
-  const [list, app, ovis, hello, warning] = await Promise.all([
-    hc.call("terminal.list", read.all ? { all: true } : {}),
+  const [listed, app, ovis, hello, warning] = await Promise.all([
+    read.list && !read.all ? read.list() : hc.call("terminal.list", read.all ? { all: true } : {}).then((list) => list.terminals),
     hc.call("doc.get", { name: LAYOUT_DOC }),
     hc.call("doc.get", { name: OVIS_LAYOUT_DOC }),
     helloAnswer,
     protection(),
   ]);
-  const terminals = read.shown ? read.shown(list.terminals) : list.terminals;
+  const terminals = read.shown ? read.shown(listed) : listed;
   const shown = buildSnapshot(terminals, app.value, hello.version, read.firstTurn, ovis.value, read.sessionOf, read.host);
-  return { shown: warning ? { ...shown, logout_warning: warning } : shown, own: ownsLayout(app.value), terminals: list.terminals };
+  return { shown: warning ? { ...shown, logout_warning: warning } : shown, own: ownsLayout(app.value), terminals: listed };
 }
 
 /** What differs between the callers of a layout store. */
@@ -348,6 +350,8 @@ export interface LayoutStoreOptions {
   terminalEnv?: (() => Promise<Record<string, string>>) | undefined;
   /** where a split or a new tab starts in place of the folder it would use; unset, that folder */
   startFolder?: (folder: string | undefined) => string | undefined;
+  /** told once hc started a shell for the store, which hc's own event may not have said yet */
+  started?: () => void;
 }
 
 /** How a new shell starts: in `cwd`, with `env` over the store's, carrying `labels` besides its place. */
@@ -412,6 +416,7 @@ export class LayoutStore {
     const sentLabels = { [SEEN_LABEL]: "0", ...labels };
     // a terminal a client starts has had nothing finish yet (herdr-app docs/labels.md)
     const ran = await this.hc.call("terminal.run", { keep: true, labels: sentLabels, ...(cwd !== undefined ? { cwd } : {}), ...(used ? { env: used } : {}) });
+    this.options.started?.();
     return { ...ran, labels: { ...sentLabels, ...(ran.labels ?? {}) } };
   }
 
