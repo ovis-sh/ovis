@@ -1,3 +1,4 @@
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/protected-records.ts (Apache-2.0), modified by Ovis: stage chunk plaintext directly in the wire output buffer during encode and return single-chunk decoded payloads directly without allocating an assembly copy.
 /**
  * Authenticated application-frame framing over Noise transport messages.
  *
