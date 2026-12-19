@@ -249,14 +249,20 @@ export function agyStartScreenUnused(screen: string, pasted?: string): boolean {
   let end = visible.length - 1;
   while (end >= 0 && visible[end]!.trim() === "") end--;
   if (end < 2) return false;
-  const footer = /^\s*\? for shortcuts(?:\s|$)/u.test(visible[end]!);
-  let lower = footer ? end - 1 : end;
+  const last = visible[end]!;
+  const footer = /^\s*\? for shortcuts(?:\s|$)/u.test(last);
+  const firstPaste = pasted !== undefined && /Antigravity CLI 1\.6\.\d+\s*$/u.test(all[header]!);
+  // The right-aligned mode, model and effort can remain after the left hint disappears.
+  const modelOnly = firstPaste && /^ {2,}\S/u.test(last) && !/^\s*esc to cancel\b/iu.test(last)
+    && !AGY_TASKS_SUFFIX.test(last.replace(AGY_USAGE_SUFFIX, "")) && agyScreen([last]).model !== null;
+  let lower = footer || modelOnly ? end - 1 : end;
   while (lower >= 0 && visible[lower]!.trim() === "") lower--;
   if (lower < 2 || !AGY_RULE.test(visible[lower]!)) return false;
   let upper = lower - 1;
   while (upper >= 0 && !AGY_RULE.test(visible[upper]!)) upper--;
   if (upper < 0 || visible.slice(0, upper).some((line) => AGY_RULE.test(line) || AGY_PROMPT.test(line) || AGY_CELL.test(line))) return false;
-  if (pasted !== undefined && /Antigravity CLI 1\.6\.\d+\s*$/u.test(all[header]!)) {
+  if (firstPaste) {
+    if (modelOnly && Bun.stringWidth(last) !== Bun.stringWidth(visible[lower]!)) return false;
     return visible[upper] === visible[lower] && agyPastedDraft(visible.slice(upper + 1, lower), pasted);
   }
   if (!footer) return false;

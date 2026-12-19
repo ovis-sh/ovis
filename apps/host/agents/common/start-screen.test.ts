@@ -152,6 +152,13 @@ describe("startScreenMetadata", () => {
     expect(agyStartScreenUnused(mention, "Read @README.md ")).toBeTrue();
     expect(agyStartScreenUnused(mention, "Read @README.md extra")).toBeFalse();
     expect(agyStartScreenUnused(mention, "Read @README.md\n")).toBeFalse();
+    const status = "auto · Gemini Neon · high".padStart(40);
+    expect(agyStartScreenUnused(screen + status, paste)).toBeTrue();
+    expect(agyStartScreenUnused(screen + status)).toBeFalse();
+    expect(agyStartScreenUnused(screen + status.trim(), paste)).toBeFalse();
+    expect(agyStartScreenUnused(screen + "esc to cancel    Gemini Neon · high".padStart(40), paste)).toBeFalse();
+    expect(agyStartScreenUnused(screen + "Switch Model".padStart(40), paste)).toBeFalse();
+    expect(agyStartScreenUnused(screen + status + "\n  Menu", paste)).toBeFalse();
   });
 
   it("tells an Agy start screen with nothing said yet from one with a conversation or an open panel", () => {
