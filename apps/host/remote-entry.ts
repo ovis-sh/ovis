@@ -6,7 +6,7 @@ import { bridgeIdentity, descriptorLive, descriptorPath, ensureBridgeRegistry, r
 import { newBridgeKey } from "./services/machines/bridge-channel.ts";
 import { acquireOwnerDirectory } from "./platform/owner-guard.ts";
 import { parseProcessLine, staleMarker } from "./herdr-host/herdr-marker.ts";
-import { herdrIncompatibility } from "./herdr/version.ts";
+import { runtimeIncompatibility } from "./runtime/capabilities.ts";
 import { refusedSocket } from "./herdr/runtime-select.ts";
 import { startHeadlessWindowsHerdr, startInteractiveWindowsHerdr, windowsStartupStatus } from "./herdr-host/windows-herdr-start.ts";
 import { ShellAgentLocator } from "./agents/shell-agents.ts";
@@ -163,7 +163,7 @@ try {
     if (!ready) throw new Error("herdr did not start; inspect ~/.config/herdr-web-ui/bridges/herdr.log");
   }
   const info = await bridgeIdentity();
-  const problem = herdrIncompatibility(info.herdr);
+  const problem = runtimeIncompatibility(info.herdr);
   if (problem) throw new Error(problem);
   const token = randomBytes(32).toString("hex");
   // a folder a machine profile marked is its own: createServer refuses it (apps/host/platform/profile-marker.ts)

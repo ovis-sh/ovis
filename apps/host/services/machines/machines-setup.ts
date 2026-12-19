@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { BRIDGE_PROTOCOL, REMOTE_BUNDLE_VERSION, type AccountAddTarget, type BridgeIdentity, type Machine, type PcInstallJob, type PcInstallRequest, type PcUpdateOffer, type SetupAction, type SetupJob, type SetupRequest, type SshTarget } from "../../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
-import { herdrIncompatibility } from "../../herdr/version.ts";
+import { runtimeIncompatibility } from "../../runtime/capabilities.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import type { ConnectionDiagnostics } from "../../platform/connection-diagnostics.ts";
 import type { HerdrProfileState } from "./herdr-profile-state.ts";
@@ -444,7 +444,7 @@ export class MachineSetups {
       throw new MachineActionRequired("This PC runs a bridge from a different version. Update the bridge to reconnect; herdr sessions keep running.", "update_bridge");
     }
     if (identity.socket_path !== expectedSocket || typeof identity.socket_id !== "string" || !identity.socket_id) throw new Error("Remote bridge/socket is incompatible; update it explicitly");
-    const problem = herdrIncompatibility(identity.herdr, forReplacement && discover ? "discover" : "connect");
+    const problem = runtimeIncompatibility(identity.herdr, forReplacement && discover ? "discover" : "connect");
     if (problem) throw new Error(`Remote bridge/socket is incompatible. ${problem}`);
     return { endpoint, identity };
   }
