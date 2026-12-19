@@ -2301,7 +2301,6 @@ button {
   }
 
   .modal-scrim > :not([data-base-ui-focus-guard]) {
-    will-change: transform;
     animation: sheet-in var(--dur-sheet) var(--ease-spring);
   }
 

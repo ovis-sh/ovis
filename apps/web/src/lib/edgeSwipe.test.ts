@@ -715,11 +715,12 @@ describe("watchDrawerSwipe", () => {
       preventDefault: () => {}, stopPropagation: () => {},
     });
 
-    // Flick open from the left edge and lift: starts the release glide without calling setOpen yet.
+    // Flick open from the left edge: zero React updates during touchmove, immediate commit on touchend.
     listeners.get("touchstart")!(event(4, 0));
     listeners.get("touchmove")!(event(150, 20));
-    listeners.get("touchend")!({ touches: [], timeStamp: 25 });
     expect(calls).toEqual([]);
+    listeners.get("touchend")!({ touches: [], timeStamp: 25 });
+    expect(calls).toEqual([true]);
     expect(drawer.style["transform"]).toBe("translate3d(0, 0, 0)");
 
     // Mid-glide (drawer is 220px visible, left = -80): catch it and drag left to close.
@@ -730,12 +731,14 @@ describe("watchDrawerSwipe", () => {
     expect(drawer.style["transform"]).toBe("translate3d(-120.00px, 0, 0)");
     listeners.get("touchmove")!(event(40, 110));
     expect(drawer.style["transform"]).toBe("translate3d(-260.00px, 0, 0)");
+    expect(calls).toEqual([true]);
     listeners.get("touchend")!({ touches: [], timeStamp: 120 });
+    expect(calls).toEqual([true, false]);
     expect(drawer.style["transform"]).toBe("translate3d(-100%, 0, 0)");
 
-    // Complete the close transition.
+    // Complete the close transition without duplicating setOpen.
     for (const fn of [...transitionListeners]) fn({ target: drawer } as unknown as Event);
-    expect(calls).toEqual([]);
+    expect(calls).toEqual([true, false]);
     expect(drawer.style["transform"]).toBe("");
 
     stop();
@@ -767,7 +770,9 @@ describe("watchDrawerSwipe", () => {
 
     listeners.get("touchstart")!(event(4, 0));
     listeners.get("touchmove")!(event(180, 20));
+    expect(calls).toEqual([]);
     listeners.get("touchend")!({ touches: [], timeStamp: 25 });
+    expect(calls).toEqual([true]);
     // Catch mid-glide and lift without moving.
     listeners.get("touchstart")!(event(200, 60));
     expect(drawer.style["transform"]).toBe("translate3d(-100.00px, 0, 0)");
@@ -837,32 +842,37 @@ describe("watchDrawerSwipe", () => {
     doc["getElementById"] = (id: string) => (id === "workspace-drawer" ? drawer : null);
     doc["querySelector"] = (selector: string) => (selector === ".scrim" ? scrim : null);
 
+    let reactOpen = false;
     const calls: boolean[] = [];
-    const stop = watchDrawerSwipe(() => false, (next) => calls.push(next));
+    const stop = watchDrawerSwipe(() => reactOpen, (next) => { calls.push(next); reactOpen = next; });
     const event = (x: number, timeStamp: number, target: unknown = null) => ({
       touches: [{ clientX: x, clientY: 400 }], target, timeStamp,
       preventDefault: () => {}, stopPropagation: () => {},
     });
 
-    // Flick closed drawer open, then tap the scrim mid-glide.
+    // Flick closed drawer open, then tap the scrim mid-glide: commits true on lift, reverses to false on scrim tap.
     listeners.get("touchstart")!(event(4, 0));
     listeners.get("touchmove")!(event(180, 20));
+    expect(calls).toEqual([]);
     listeners.get("touchend")!({ type: "touchend", touches: [], timeStamp: 25, target: null });
+    expect(calls).toEqual([true]);
     listeners.get("touchstart")!(event(350, 60, scrim));
     listeners.get("touchend")!({ type: "touchend", touches: [], timeStamp: 80, target: scrim });
+    expect(calls).toEqual([true, false]);
     expect(drawer.style["transform"]).toBe("translate3d(-100%, 0, 0)");
     for (const fn of [...transitionListeners]) fn({ target: drawer } as unknown as Event);
-    expect(calls).toEqual([]);
+    expect(calls).toEqual([true, false]);
 
     // Flick closed drawer open again, then explicitly close via cancelDrawerSwipeSettle(false).
     listeners.get("touchstart")!(event(4, 200));
     listeners.get("touchmove")!(event(180, 220));
     listeners.get("touchend")!({ type: "touchend", touches: [], timeStamp: 225, target: null });
+    expect(calls).toEqual([true, false, true]);
     expect(transitionListeners.size).toBe(1);
     cancelDrawerSwipeSettle(false);
     expect(transitionListeners.size).toBe(0);
     expect(drawer.style["transform"]).toBe("");
-    expect(calls).toEqual([]);
+    expect(calls).toEqual([true, false, true]);
 
     stop();
     delete doc["getElementById"];
