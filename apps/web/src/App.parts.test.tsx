@@ -142,7 +142,8 @@ it("opens New workspace and the palette from their shortcuts", async () => {
     const deadline = Date.now() + 5_000;
     while (!page.window.document.querySelector(selector)) {
       if (Date.now() > deadline) throw new Error(`timed out waiting for ${selector}`);
-      await act(async () => { await Bun.sleep(10); });
+      await Bun.sleep(10);
+      await act(async () => {});
     }
     return page.window.document.querySelector(selector);
   };
