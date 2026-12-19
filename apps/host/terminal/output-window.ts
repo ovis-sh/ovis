@@ -25,27 +25,19 @@ export const OUTPUT_PAUSE_MAX_MS = 10_000;
 export const OUTPUT_PAUSE_ALONE_MAX_MS = 60_000;
 
 /**
- * Measured crossover (UTF-16 units): below 128 the hand count beats serializing on escape-heavy and
- * non-ASCII output (0.7-0.9x its time); from about 256 native is faster, 1.3-2.2x at 1-64 KB.
- */
-const WIRE_BYTES_LOOP_BELOW = 128;
-
-/**
  * What a frame carrying `text` costs on the wire: JSON escapes every control byte, so an ESC
  * becomes six. Flow credit still counts payload bytes; this only sizes time budgets.
- * Equals `Buffer.byteLength(JSON.stringify(text))`; short text is counted by hand, without allocating
- * a serialized string.
+ * Equals `Buffer.byteLength(JSON.stringify(text))` without allocating a serialized string.
  */
 export function wireBytes(text: string): number {
-  if (text.length >= WIRE_BYTES_LOOP_BELOW) return Buffer.byteLength(JSON.stringify(text));
   let bytes = 2; // opening and closing quotes
   const len = text.length;
   for (let i = 0; i < len; i += 1) {
     const code = text.charCodeAt(i);
-    if (code < 0x80) {
-      if (code >= 0x20) {
-        bytes += code === 0x22 || code === 0x5c ? 2 : 1;
-      } else if (code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) {
+    if (code >= 0x20 && code < 0x80) {
+      bytes += code === 0x22 || code === 0x5c ? 2 : 1;
+    } else if (code < 0x20) {
+      if (code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) {
         bytes += 2;
       } else {
         bytes += 6; // \u00XX
@@ -108,8 +100,8 @@ export class OutputWindow {
    * `large` is a frame past the transport budget queued in front as well, a large session's
    * snapshot (#2566): its crossing time is added beyond the cap.
    */
-  join(replay: string, ahead = 0, now = Date.now(), large = 0): void {
-    this.joinUntil = now + Math.min(OUTPUT_JOIN_MAX_MS, OUTPUT_STALL_MS + crossingMs(ahead + wireBytes(replay))) + crossingMs(large);
+  join(replay: string, ahead = 0, now = Date.now(), large = 0, wire = wireBytes(replay)): void {
+    this.joinUntil = now + Math.min(OUTPUT_JOIN_MAX_MS, OUTPUT_STALL_MS + crossingMs(ahead + wire)) + crossingMs(large);
   }
 
   acknowledge(id: string, offset: number): boolean {
