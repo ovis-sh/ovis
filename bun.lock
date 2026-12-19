@@ -27,8 +27,6 @@
         "qrcode-generator": "2.0.4",
         "react": "19.3.1",
         "react-dom": "19.3.1",
-        "shiki": "4.6.1",
-        "tweetnacl": "1.0.3",
         "web-push": "3.6.7",
       },
       "devDependencies": {
@@ -161,7 +159,6 @@
         "@noble/curves": "2.5.0",
         "@noble/hashes": "2.5.0",
         "base64-js": "1.5.1",
-        "tweetnacl": "1.0.3",
       },
     },
     "packages/fap-link": {
@@ -1382,8 +1379,6 @@
     "ts-dedent": ["ts-dedent@2.3.0", "", {}, "sha512-JfJeIHke7y2egdGGgRAvpCwYFUsHlM2gPcrVOxFkznt/4uzQ7HFmvE63iFHVLBJNDuyDOQgijDK/tXH/f6Msjg=="],
 
     "tslib": ["tslib@2.9.1", "", {}, "sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA=="],
-
-    "tweetnacl": ["tweetnacl@1.0.3", "", {}, "sha512-6rt+RN7aOi1nGMyC4Xa5DdYiukl2UWCbcJft7YhxReBGQD7OAM8Pbxw6YMo4r2diNEA8FEmu32YOn9rhaiE5yw=="],
 
     "type-fest": ["type-fest@0.13.1", "", {}, "sha512-34R7HTnG0XIJcBSn5XhDd7nNFPRcXYRZrBB2O2jdKqYODldSzBAqzsWoZYYvduky73toYS/ESqxPvkDf/F0XMg=="],
 
