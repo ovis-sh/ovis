@@ -69,6 +69,7 @@ set -eu
 
 REPO="ovis-sh/ovis"
 PLUGIN="devswha.ovis"
+MIN_HERDR_VERSION="0.9.3"
 LEGACY_PLUGIN="devswha.herdr-web-ui"
 BIN_DIR="$HOME/.local/bin"
 # where an earlier install put Ovis's own Node: still on PATH here, for a signature check that has no openssl 3
@@ -101,6 +102,8 @@ VECTOR_SIG="kqAJqfDUyrhyDoILX2QlQKKye1QWUD+Ps3YiI+vbadoIWsHkPhWZbkWPNhPQ8R2MOHsu
 INSTALL_LOCK_WAIT_SECONDS=600
 # the herdr-core a PC with no herdr gets (hc_pin), the one Ovis's own install pins: apps/host/herdr-core/install.ts HC_RELEASE
 HC_VERSION="0.1.23"
+# The minimum a PC with its own core needs. Keep it in step with packages/protocol/hc-version.ts.
+MIN_HC_VERSION="0.1.23"
 # the first release whose server saves OVIS_FIRST_RUNTIME as Settings' choice (core_first_start); one before it is told OVIS_RUNTIME
 FIRST_RUNTIME_SINCE="0.5.17"
 
@@ -145,6 +148,11 @@ ref_plugin_id() {
 at_least() {
   awk -v want="$1" -v have="$2" 'BEGIN { split(want, w, "."); split(have, h, ".");
     for (i = 1; i <= 3; i++) { if (h[i] + 0 > w[i] + 0) exit 0; if (h[i] + 0 < w[i] + 0) exit 1 } exit 0 }'
+}
+require_herdr_version() {
+  herdr_version=$(herdr --version 2>/dev/null | awk '{ print $2 }')
+  at_least "$MIN_HERDR_VERSION" "${herdr_version:-0}" \
+    || fail "needs herdr $MIN_HERDR_VERSION or newer. Found ${herdr_version:-unknown}. Update it (https://herdr.dev/docs/install/), restart herdr, and run this again."
 }
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{ print $1 }'; }
 
@@ -1233,10 +1241,15 @@ is_core() {
   core_file=$(mktemp 2>/dev/null) || return 1
   core_status=0
   bounded 5 "$1" --version </dev/null >"$core_file" 2>/dev/null || core_status=$?
-  core_answer=no
-  if sed -n 1p "$core_file" 2>/dev/null | grep -Eq '^hc [0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*([[:space:]]|$)'; then core_answer=yes; fi
+  core_version=$(awk 'NR == 1 && /^hc [0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?([[:space:]]|$)/ { print $2 }' "$core_file")
   rm -f "$core_file"
-  [ "$core_status" = 0 ] && [ "$core_answer" = yes ]
+  [ "$core_status" = 0 ] && [ -n "$core_version" ] || return 1
+  # An old hc is installed. Do not treat it as absent and install or choose a different runtime.
+  core_release=${core_version%%+*}
+  if ! at_least "$MIN_HC_VERSION" "${core_release%%-*}" || { [ "${core_release%%-*}" = "$MIN_HC_VERSION" ] && [ "$core_release" != "$MIN_HC_VERSION" ]; }; then
+    fail "needs herdr-core $MIN_HC_VERSION or newer. Found hc $core_version. Update it and restart the core when it is safe to interrupt its terminals."
+  fi
+  return 0
 }
 
 core_dirs() {
@@ -2092,7 +2105,7 @@ write_plugin() {
 exec "$(cd "$(dirname "$0")" && pwd -P)/../bin/ovis-server" plugin "$@"
 EOF
   {
-    printf 'id = "%s"\nname = "Ovis"\nversion = "%s"\nmin_herdr_version = "0.9.0"\n' "$PLUGIN" "$version"
+    printf 'id = "%s"\nname = "Ovis"\nversion = "%s"\nmin_herdr_version = "%s"\n' "$PLUGIN" "$version" "$MIN_HERDR_VERSION"
     printf '%s\n' 'description = "Ovis, the browser and phone client for herdr, installed by install.sh as the release'\''s compiled server"' 'platforms = ["linux", "macos"]' ''
     printf '%s\n' '[[startup]]' 'command = ["sh", "run.sh", "start"]' ''
     for action in start:Start stop:Stop status:status; do
@@ -2264,9 +2277,7 @@ main() {
       command -v herdr >/dev/null 2>&1 || fail "herdr did not install; see https://herdr.dev/docs/install/"
       installed_here="$installed_here herdr"
     fi
-    herdr_version=$(herdr --version 2>/dev/null | awk '{ print $2 }')
-    at_least 0.9.0 "${herdr_version:-0}" \
-      || fail "needs herdr 0.9.0 or newer; this is ${herdr_version:-unknown}. Update it (https://herdr.dev/docs/install/), restart herdr, and run this again."
+    require_herdr_version
   fi
 
   if [ "$binary" = 0 ] && command -v bun >/dev/null 2>&1; then

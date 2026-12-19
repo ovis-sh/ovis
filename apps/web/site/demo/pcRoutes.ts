@@ -69,6 +69,7 @@ function usageReport(machineId?: string): UsageReport {
           { id: "claude", key: "claude:work-uuid", account: "hako@work.dev", plan: "ultra", problem: null, checked_at: newer, windows: [
             { kind: "session", scope: null, used_percent: 15, ...session(3.8) },
             { kind: "week", scope: null, used_percent: 48, ...week(64) },
+            { kind: "week", scope: "Fable", used_percent: 32, ...week(64) },
             { kind: "week", scope: "Sonnet", used_percent: 11, ...week(64) },
             { kind: "week", scope: "Opus", used_percent: 22, ...week(64) },
           ] },
@@ -383,7 +384,8 @@ export async function route(url: URL, method: string, init: RequestInit | undefi
     }
     // the LAN warning is drawn only where a real server would send it: an other-address bind, no token, nothing paired
     const lan = variant === "unknown" ? { lan_exposure: { host: "0.0.0.0" } } : {};
-    return noStore({ ok: true, herdr: { version: "0.9.0", protocol: 22, terminal_attach: true }, auth, relay: demoRelayStatus(), ...lan, ...facts, ...DEMO_RUNTIME_FACTS, web_ui: { boot_id: orderOf(local.id).epoch, revision: null } });
+    const { version, protocol } = snapshot();
+    return noStore({ ok: true, herdr: { version, protocol, terminal_attach: true }, auth, relay: demoRelayStatus(), ...lan, ...facts, ...DEMO_RUNTIME_FACTS, web_ui: { boot_id: orderOf(local.id).epoch, revision: null } });
   }
   if (path === "/api/devices/pair/start") {
     if (demoAuth.role === "watch") return readOnly();

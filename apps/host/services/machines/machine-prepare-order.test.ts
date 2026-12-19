@@ -45,6 +45,7 @@ interface Scenario {
   updated?: BridgeDescriptor;
   bundleReady?: boolean;
   herdrPath?: string;
+  herdrVersion?: string;
   /** pids alive before a stop; a stopped one is gone */
   alive?: number[];
   notice?: string;
@@ -62,12 +63,13 @@ interface Scenario {
 
 const REV = "a".repeat(40);
 const managedIdentity = (descriptor: BridgeDescriptor) => ({ ...descriptor, socket_id: SOCKET_ID, herdr: { protocol: 22, version: "0.9.3", runtime: "herdr" } });
-const coreIdentity = (descriptor: BridgeDescriptor) => ({ ...descriptor, socket_id: SOCKET_ID, herdr: { protocol: 22, version: "0.1.17", runtime: "herdr-core" }, found_herdr_sessions: [] });
+const coreIdentity = (descriptor: BridgeDescriptor) => ({ ...descriptor, socket_id: SOCKET_ID, herdr: { protocol: 22, version: "0.1.23", runtime: "herdr-core" }, found_herdr_sessions: [] });
 const ownOffer = { managed: true, revision_bound_install: true, available: true, latest_revision: REV, current_version: "0.5.15", latest_version: "0.5.17", port: 41000 };
 const newBridge = bridge({ pid: 4200, port: 42000, token: token(2) });
 
 const SCENARIOS: Record<string, Scenario> = {
   "reconnect to a live bridge": { listed: [bridge()], alive: [4100] },
+  "an older herdr before any remote change": { job: { auto: true }, listed: [], herdrVersion: "herdr 0.9.2", bundleReady: false },
   "reconnect after the bridge died": { listed: [bridge()], started: newBridge },
   "setup on a PC without the bridge bundle": { job: { auto: true }, listed: [], bundleReady: false, started: newBridge },
   "setup that waits for the person's approval": { job: {}, listed: [], bundleReady: false, started: newBridge },
@@ -138,7 +140,7 @@ async function connect(name: string): Promise<string[]> {
     kind: scenario.kind ?? "posix", bundleDescription: "bundle", logHint: "log",
     inspect: async () => inspection,
     legacyDescriptors: async () => [],
-    herdrVersion: async () => { steps.push("host.herdrVersion"); return "herdr 0.9.3"; },
+    herdrVersion: async () => { steps.push("host.herdrVersion"); return scenario.herdrVersion ?? "herdr 0.9.3"; },
     alive: async (_ssh, pid) => { steps.push(`host.alive ${pid}`); return alive.has(pid); },
     authorizeKey: async () => { steps.push("host.authorizeKey"); },
     installBundle: async (_ssh, platform) => {
@@ -279,6 +281,12 @@ const EXPECTED: Record<string, string[]> = {
     "fetch GET /api/bridge (bridge 4100)",
     "connected",
     "endpoint of bridge 4100 at 127.0.0.1, on its tunnel",
+  ],
+  "an older herdr before any remote change": [
+    "detectHost session=- socket=-",
+    "host.herdrVersion",
+    "refused: The installed herdr is incompatible. Update it to 0.9.3 or newer before connecting. It was left unchanged.",
+    "endpoint none",
   ],
   "reconnect after the bridge died": [
     "detectHost session=- socket=-",

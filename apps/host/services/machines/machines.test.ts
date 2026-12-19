@@ -815,6 +815,7 @@ describe("SSH output during setup", () => {
     const lines = Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n");
     expect(recentSshOutput(lines).split("\n")).toEqual(["line 12", "line 13", "line 14", "line 15", "line 16", "line 17", "line 18", "line 19"]);
     expect(recentSshOutput("\x1b[31mred\x1b[0m\r\n\n  \nspinner\rdone\x07\n")).toBe("red\nspinner\ndone");
+    expect(recentSshOutput("visit \x1b]8;;https://example.com\x07https://example.com\x1b]8;;\x07\x1bP1$r0m\x1b\\\x00\n")).toBe("visit https://example.com");
     expect(recentSshOutput("x".repeat(5000)).length).toBe(2048);
     expect(recentSshOutput("")).toBe("");
   });
@@ -1221,7 +1222,7 @@ describe("bridge verification failures", () => {
       it(`connects the inspected Windows socket to its bridge for ${JSON.stringify(root)}, session ${session}`, async () => {
         const env = { XDG_CONFIG_HOME: root, APPDATA: "C:\\Users\\u\\AppData\\Roaming", HERDR_REMOTE_SESSION: session };
         const socket = String(bridgeSocket(true, { env }, win32.join, () => "C:\\Users\\u"));
-        const identity = { pid: process.pid, managed_remote: true, bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, socket_path: socket, socket_id: "1:2", herdr: { protocol: 22 } };
+        const identity = { pid: process.pid, managed_remote: true, bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, socket_path: socket, socket_id: "1:2", herdr: { protocol: 22, version: "0.9.3" } };
         const port = answering(200, JSON.stringify(identity));
         const descriptor = { ...identity, port, token: TOKEN, ...fixtureChannel(port) };
         const ssh = {
@@ -1312,7 +1313,7 @@ describe("bridge verification failures", () => {
 
   it("caps the bridge identity without naming any of it", async () => {
     const socket = "/home/u/.config/herdr/herdr.sock";
-    const identity = { pid: process.pid, managed_remote: true, bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, socket_path: socket, socket_id: "1:2", herdr: { protocol: 22 } };
+    const identity = { pid: process.pid, managed_remote: true, bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, socket_path: socket, socket_id: "1:2", herdr: { protocol: 22, version: "0.9.3" } };
     expect(await told(sized(200, identity, 64 * 1024).port, socket)).toBe("verified");
     const over = sized(200, identity, 64 * 1024 + 32 * MiB);
     expect(await told(over.port, socket)).toBe(new RemoteResponseTooLarge().message);
