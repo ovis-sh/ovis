@@ -92,6 +92,15 @@ export function openPage(url = "http://localhost/"): Page {
   // by default happy-dom catches an error thrown in a listener and only reports it as the window's error event:
   // here it fails the dispatch, so the test that caused it fails
   const window = new Window({ url, settings: { errorCapture: BrowserErrorCaptureEnum.disabled } });
+  // Route window timers through globalThis so Bun 1.5's jest.useFakeTimers() (which replaces globalThis timers
+  // rather than hooking the native timer queue) controls window.setTimeout/setInterval calls too.
+  for (const name of ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] as const) {
+    Object.defineProperty(window, name, {
+      configurable: true,
+      get: () => globalThis[name],
+      set(value: unknown) { Object.defineProperty(window, name, { configurable: true, writable: true, value }); },
+    });
+  }
   const classes = snapshotClasses(window);
   const values: Record<(typeof GLOBALS)[number], unknown> = {
     window,

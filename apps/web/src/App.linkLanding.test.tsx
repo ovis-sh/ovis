@@ -88,6 +88,7 @@ async function withSettingsOpen(check: (desk: Desk) => Promise<void>): Promise<v
   install("WebSocket", DeviceNoticeWire);
   install("EventSource", class extends EventTarget { close() {} });
   install("__HERDR_TEST_HOOKS__", false);
+  install("__APP_VERSION__", "0.5.17");
   const terminal = spyOn(GhosttyTerminal.prototype, "open").mockImplementation(() => {});
   const account = spyOn(indexedAccountStore, "get").mockResolvedValue(undefined);
   const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
