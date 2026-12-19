@@ -745,6 +745,9 @@ function ExperimentalPage() {
         <SettingsRow label={t("Codex panes: let Codex select and scroll")} icon={MousePointer2} reset={["codexDrag"]} description={t("On this device, a drag in a Codex pane goes to Codex, which selects through its whole history and scrolls while the drag is held past the edge. On herdr's TUI, Codex's own copy does not reach this device's clipboard; Shift+drag (Option+drag on a Mac) still selects and copies in Ovis.")} condition={<span className="settings-condition">{t("A drag in a Codex pane selects through its whole history; Shift+drag still copies in Ovis.")}</span>}>
           <Toggle label={t("Codex panes: let Codex select and scroll")} checked={settings.codexDrag} onChange={(codexDrag) => update({ codexDrag })} />
         </SettingsRow>
+        <SettingsRow label={t("OpenCode panes: let OpenCode select")} icon={MousePointer2} reset={["opencodeDrag"]} description={t("On this device, a drag in an OpenCode pane goes to OpenCode, which selects inside its own panel and copies it itself. When off, a drag selects in Ovis, as in a Claude Code pane, and is copied or quoted on every device; Shift+drag (Option+drag on a Mac) still selects in Ovis.")} condition={<span className="settings-condition">{t("A drag in an OpenCode pane selects inside OpenCode; Shift+drag still copies in Ovis.")}</span>}>
+          <Toggle label={t("OpenCode panes: let OpenCode select")} checked={settings.opencodeDrag} onChange={(opencodeDrag) => update({ opencodeDrag })} />
+        </SettingsRow>
     </SettingsGroup>
     {/* one agent's own experiments, moved here from its row on Agents */}
     <SettingsGroup title={t("Agents")} section="experimental-agents" heading>

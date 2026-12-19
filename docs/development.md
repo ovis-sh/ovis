@@ -302,6 +302,7 @@ bun scripts/mirror-scroll-demo-regression.ts # fixed mirror wheel/touch, native 
 bun scripts/terminal-images-demo-regression.ts # Settings -> Pictures in the terminal: a picture is drawn, goes while off, and on again the next one is drawn only where it was printed
 bun scripts/core-history-scroll-demo-regression.ts # a herdr-core server's history kept in xterm: wheel and swipe scroll it, a replay erases the last one, nothing typed; herdr's own keeps none (#2663)
 bun scripts/codex-drag-demo-regression.ts         # a plain drag in a Codex pane stays Ovis's selection unless Settings' Codex panes is on; then it is Codex's, with a Shift+drag note on herdr (#2384)
+bun scripts/terminal-arrows-clicks-regression.ts  # a plain drag in an OpenCode pane stays Ovis's selection unless Settings' OpenCode panes is on; then it is OpenCode's, and a click reaches it either way (#2362)
 bun scripts/terminal-ghostty-demo-regression.ts # libghostty draws every pane: a herdr-core pane from its first byte, a Kitty picture placed and deleted, typing still through xterm, herdr's own panes too; xterm draws an iTerm2 picture by itself
 bun scripts/mirror-fold-demo-regression.ts # a mirror, or an attached pane a phone watches at a wider grid, folded whole (portrait, landscape), Original width from the pane menu, driving phones and desktops unfolded
 bun scripts/shortcut-exact-modifiers-demo-regression.ts # recording exact-modifier chords: confirm, refusals, dispatch

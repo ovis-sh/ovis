@@ -57,7 +57,7 @@ async function mark(s: Session, label: string, from = s.frames.length): Promise<
   return { read: read.slice(0, -MARK.length), frames: s.frames.slice(from, at()) };
 }
 
-async function open(browser: Browser, server: ReturnType<typeof createServer>, name: string, modes: string, agent?: string): Promise<Session> {
+async function open(browser: Browser, server: ReturnType<typeof createServer>, name: string, modes: string, agent?: string, settings: Record<string, unknown> = {}): Promise<Session> {
   const cwd = join(root, name);
   mkdirSync(cwd);
   const made = await workspaceCreate({ cwd, label: `ovis-test-arrows-clicks-${name}` });
@@ -69,10 +69,10 @@ async function open(browser: Browser, server: ReturnType<typeof createServer>, n
   await until(async () => (await paneRead({ paneId: pane, source: "visible" })).text.includes("PROBE READY plain"), `${name}: raw probe ready`);
   if (agent) await herdrRpc("pane.report_agent", { pane_id: pane, source: "manual", agent, state: "idle" });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  await context.addInitScript(({ pane }) => {
-    localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" }));
+  await context.addInitScript(({ pane, settings }) => {
+    localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", ...settings }));
     localStorage.setItem(`ovis:view:${pane}`, "terminal");
-  }, { pane });
+  }, { pane, settings });
   const page = await context.newPage();
   page.on("pageerror", (error) => errors.push(`${name}: ${error.message}`));
   const frames: Session["frames"] = [];
@@ -364,10 +364,35 @@ try {
     await s.close();
   }
 
-  // 4. OpenCode reads the mouse and selects inside the panel a drag starts in (#2362): a plain drag is
-  // its own, as a click is, and the selection modifier still asks for the selection here.
+  // 4. A plain drag in an OpenCode pane is Ovis's selection, as in a Claude Code pane (#2362): it
+  // copies and quotes on every device. Settings' OpenCode panes hands the drag to OpenCode, which
+  // selects inside the panel a drag starts in; a click is the program's either way.
   {
     const s = await open(browser, attached, "opencode", "\\033[?1049h\\033[?1000h\\033[?1002h\\033[?1006hchat column text | side panel\\r\\n", "opencode");
+    await s.page.locator(`.agent-item[data-pane="${s.pane}"]`).waitFor();
+    await mouseReporting(s);
+    const from = await s.point(20, 6);
+    await s.page.mouse.move(from.x, from.y);
+    s.received();
+    await s.page.mouse.down();
+    await s.page.mouse.move(160, from.y + 20, { steps: 4 });
+    await s.page.mouse.move(300, 60, { steps: 4 });
+    await s.page.mouse.up();
+    await until(async () => (await s.page.locator(".xterm-selection div").count()) > 0, "a plain drag selects in Ovis");
+    if (evidence) await s.page.screenshot({ path: join(evidence, "opencode-plain-drag.png") });
+    assert.equal(s.received(), "", "a plain drag sends OpenCode nothing");
+    await mark(s, "the plain drag");
+    let got = "";
+    const click = /\x1b\[<0;\d+;\d+M[\s\S]*?\x1b\[<0;\d+;\d+m/;
+    await s.page.mouse.click(from.x, from.y);
+    await until(() => click.test(got += s.received()), () => `a click still reaches OpenCode (read ${JSON.stringify(got)})`);
+    await s.close();
+  }
+
+  // 4b. Settings' OpenCode panes: a plain drag is OpenCode's, as before, and the selection modifier
+  // still asks for Ovis's selection; a plain drag after a selection sends the press and clears it.
+  {
+    const s = await open(browser, attached, "opencode-drag", "\\033[?1049h\\033[?1000h\\033[?1002h\\033[?1006hchat column text | side panel\\r\\n", "opencode", { opencodeDrag: true });
     await s.page.locator(`.agent-item[data-pane="${s.pane}"]`).waitFor();
     await mouseReporting(s);
     const from = await s.point(20, 6);
@@ -387,7 +412,7 @@ try {
     await dragged();
     await until(() => drag.test(got += s.received()), () => `a plain drag received as press, moves and release (read ${JSON.stringify(got)})`);
     assert.equal(await s.page.locator(".xterm-selection div").count(), 0, "a plain drag selects nothing here");
-    if (evidence) await s.page.screenshot({ path: join(evidence, "opencode-plain-drag.png") });
+    if (evidence) await s.page.screenshot({ path: join(evidence, "opencode-drag-plain.png") });
 
     assert.equal((await mark(s, "the plain drag")).read, "", "nothing more after the plain drag");
     const selecting = await s.page.evaluate(() => /Mac/.test(navigator.platform)) ? "Alt" : "Shift";
