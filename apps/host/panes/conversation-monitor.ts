@@ -75,6 +75,11 @@ export class ConversationMonitor {
   get size(): number { return this.panes.size; }
   get retainedSize(): number { return this.retained.size; }
 
+  /** The native transcript a watched pane resolved to, as of its last resolve (every few seconds): null when none */
+  transcript(paneId: string): NativeTranscript | null {
+    return this.panes.get(paneId)?.transcript ?? null;
+  }
+
   watch(paneId: string): void {
     if (this.stopped || this.panes.has(paneId)) return;
     const now = Date.now();
