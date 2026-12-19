@@ -33,6 +33,7 @@ import { resolveAgyStore, sameAgyStore, type AgyStore } from "../agents/agy/agy-
 import { MuseLogUnreadable, resolveMuseSession } from "../agents/muse/muse-store.ts";
 import { programName } from "../../../packages/hc/agent-identity.ts";
 import { resolveLettaTranscript } from "../agents/letta/letta-store.ts";
+import { qwenTranscriptForProcess, type QwenBinding } from "../agents/qwen/qwen.ts";
 import { kimiTranscriptForPane } from "../agents/kimi/kimi.ts";
 import { copilotApiTranscript, copilotExplicitResume, copilotHandoffSession, copilotTerminalOwner, copilotTranscriptFile, copilotUnwrittenSession, readCopilotProcessSession } from "../agents/copilot/copilot-store.ts";
 import { collapseCopilotLauncher, copilotSelectionUnchanged, readCopilotForeground } from "../agents/copilot/copilot-foreground.ts";
@@ -528,7 +529,7 @@ export type ResolvedTranscript =
     gjcFile?: string;
     omoFile?: string;
     claudeFile?: string;
-    codexFile?: string; kimiOwner?: string; letta?: { store: string; agent: string; conversation: string } } & (
+    codexFile?: string; qwen?: QwenBinding; kimiOwner?: string; letta?: { store: string; agent: string; conversation: string } } & (
     | { source: Exclude<StreamSource, "copilot-transcript" | "grok-transcript"> }
     | { source: "grok-transcript"; grokDatabase?: string }
     | ({ source: "copilot-transcript" } & CopilotTranscriptBinding)
@@ -665,6 +666,15 @@ export async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?
       if (!found) throw new ConversationUnavailable("no_session_path");
       if ("unwritten" in found) throw new ConversationNotStarted(found.unwritten.id, "gemini-transcript", found.unwritten.path);
       return { source: "gemini-transcript", path: found.path };
+    }
+    if (agent === "qwen" && pane.agent === "qwen") {
+      const info = known === undefined ? await paneProcessInfo(paneId).catch(() => undefined) : known;
+      if (info?.other_machine) throw new ConversationUnavailable("no_session_path");
+      const candidates = agentProcesses(info?.foreground_processes ?? [], "qwen");
+      const process = candidates.length === 1 ? candidates[0] : undefined;
+      const found = typeof process?.pid === "number" ? qwenTranscriptForProcess(process.pid, process.cwd || sessionCwd) : null;
+      if (found === null) throw new ConversationUnavailable("no_session_path");
+      return { source: "qwen-transcript", path: found.path, qwen: found };
     }
     if (agent === "pi") {
       const found = await piTranscriptPath(paneId, undefined, {

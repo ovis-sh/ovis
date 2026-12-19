@@ -62,7 +62,7 @@ import { piBranchRecords } from "../agents/pi/pi-tree.ts";
 import { copilotOffsetOutput, copilotOutput } from "../agents/copilot/copilot.ts";
 import { openCopilotFile } from "../agents/copilot/copilot-store.ts";
 import type { ToldMode } from "../approvals/hub.ts";
-import { answerVersion, bindFile, ConversationNotStarted, ConversationReadPending, ConversationUnavailable, copilotRecoverable, openBound, type ConversationPage, HistoryChanged, type RecognizedConversation, type StreamSource } from "../agents/common/conversation-shared.ts";
+import { answerVersion, bindFile, ConversationNotStarted, ConversationReadPending, ConversationUnavailable, copilotRecoverable, openBound, readBound, type ConversationPage, HistoryChanged, type RecognizedConversation, type StreamSource } from "../agents/common/conversation-shared.ts";
 import { hermesToolOutput } from "../agents/hermes/hermes.ts";
 
 import { isContextClear, piMessage, piResults, withHcNotes } from "../agents/common/transcript-records.ts";
@@ -392,6 +392,9 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
       }
       history = transcript.source === "copilot-transcript" ? copilotHistoryIdentity(transcript.path) : null;
       prefix = history !== null && transcript.source === "copilot-transcript" ? copilotPrefix(paneId, `${transcript.binding}\0${history}`, transcript.path) : null;
+      if (transcript.source === "qwen-transcript" && transcript.qwen) {
+        return readBound([[transcript.path, transcript.qwen.file]], () => transcriptPage("qwen-transcript", transcript.path, page));
+      }
       return transcriptPage(transcript.source, transcript.path, prefix === null ? page : copilotPage(page, prefix), transcript.codexHome ?? codexHome, transcript.piAgentDir, transcript.piSelection);
     });
     if (settled === null) throw new ConversationUnavailable("no_session_id");
@@ -495,11 +498,14 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
       if (fresh.piSelection?.generation !== transcript.piSelection?.generation
         || fresh.piSelection?.leaf !== transcript.piSelection?.leaf) throw new PiBranchMoved();
     }
+    if (transcript.source === "qwen-transcript" && fresh.source === "qwen-transcript" && transcript.qwen?.owner !== fresh.qwen?.owner) {
+      throw new ConversationUnavailable("no_session_id");
+    }
     if (transcript.source === "kimi-transcript" && fresh.source === "kimi-transcript" && transcript.kimiOwner !== fresh.kimiOwner) {
       throw new ConversationUnavailable("no_session_id");
     }
   }
-  const identity = resolved.source === "agy-transcript" || resolved.source === "copilot-transcript" || resolved.source === "letta-transcript" || resolved.source === "kimi-transcript" ? resolved.path
+  const identity = resolved.source === "agy-transcript" || resolved.source === "copilot-transcript" || resolved.source === "letta-transcript" || resolved.source === "kimi-transcript" || resolved.source === "qwen-transcript" ? resolved.path
     : resolved.source === "claude-transcript" ? nodePath.basename(resolved.path, ".jsonl")
     : resolved.source === "pi-transcript" || resolved.source === "cmd-transcript" || resolved.source === "omp-transcript" ? realpathSync(resolved.path) : null;
   const status = snapshot.panes.find((pane) => pane.pane_id === paneId)?.agent_status;
