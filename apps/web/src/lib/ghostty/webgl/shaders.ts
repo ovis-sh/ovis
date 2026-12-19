@@ -49,7 +49,8 @@ out vec2 uv;
 out vec4 tint;
 out float isColour;
 void main() {
-  vec2 p = vec2(box.x, box.y + place().x) + corner * box.zw;
+  vec2 row = place();
+  vec2 p = vec2(box.x, box.y + row.x) + corner * vec2(box.z, box.w < 0.0 ? row.y : box.w);
   gl_Position = vec4(p / size * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
   uv = (slot.xy + corner * slot.zw) / atlasSize;
   tint = colour;
@@ -57,7 +58,9 @@ void main() {
 }`;
 
 // a mask glyph is white on transparent in the atlas: its alpha is the coverage the cell's colour is drawn with; a
-// colour glyph (an emoji) keeps its own colours, faded by the colour's alpha (faint, invisible)
+// colour glyph (an emoji) keeps its own colours, faded by the colour's alpha (faint, invisible). Mask coverage is
+// gamma-adjusted by ink luminance so 1x light-on-dark stems stay crisp (instead of thinning in sRGB alpha blending)
+// and dark-on-light stems stay sharp without blooming.
 export const GLYPH_FRAGMENT = `${HEADER}
 uniform sampler2D atlas;
 in vec2 uv;
@@ -66,5 +69,16 @@ in float isColour;
 out vec4 outColour;
 void main() {
   vec4 texel = texture(atlas, uv);
-  outColour = isColour > 0.5 ? texel * tint.a : vec4(tint.rgb, 1.0) * (texel.a * tint.a);
+  if (isColour > 0.5) {
+    outColour = texel * tint.a;
+    return;
+  }
+  float cov = texel.a;
+  if (cov > 0.0 && cov < 1.0) {
+    float lum = dot(tint.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float lightCov = pow(cov, 1.0 / 1.45);
+    float darkCov = 1.0 - pow(1.0 - cov, 1.0 / 1.45);
+    cov = mix(darkCov, lightCov, lum);
+  }
+  outColour = vec4(tint.rgb, 1.0) * (cov * tint.a);
 }`;

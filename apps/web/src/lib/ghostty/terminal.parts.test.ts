@@ -373,8 +373,19 @@ describe("the opened terminal", () => {
       ["absolute", "0px", "47px", "160px", "1px"],
       ["absolute", "0px", "63px", "40px", "1px"],
     ]);
+    expect([...underline.children].every((line) => (line as HTMLElement).className === "ghostty-link-line")).toBe(true);
     priv.drawUnderline(null);
     expect(underline.style.display).toBe("none");
+  });
+
+  test("forwards cursorBlink option to .ghostty-cursor data-blink and updates live on change", async () => {
+    const { term } = await openedTerminal();
+    const cursor = term.element!.querySelector<HTMLElement>(".ghostty-cursor")!;
+    expect(cursor.getAttribute("data-blink")).toBe("false");
+    term.options.cursorBlink = true;
+    expect(cursor.getAttribute("data-blink")).toBe("true");
+    term.options.cursorBlink = false;
+    expect(cursor.getAttribute("data-blink")).toBe("false");
   });
 
   test("a wheel over history scrolls by its pixels, a line or a page of rows", async () => {

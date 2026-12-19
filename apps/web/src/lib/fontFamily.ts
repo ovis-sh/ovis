@@ -6,10 +6,12 @@
 export const SYMBOLS_FONT = '"Symbols Nerd Font Mono"';
 // Ovis Hangul Mono is the app's own too (PaneTerminal.css): D2Coding's Hangul under a name of its
 // own, with no Latin in its range, so it never sizes a cell (xterm measures `W`). It stands after
-// the Korean coding fonts a device may have and before the generic monospace: Hangul that Menlo,
-// Consolas or a phone's monospace lacks is drawn in a coding face beside the Latin, the same on
-// every device, instead of the system's proportional Apple SD Gothic Neo or Malgun Gothic. In Ovis
-// for Mac's window it is the Hangul left when measurableFontStack drops an installed D2Coding.
+// an installed D2Coding and ahead of Noto Sans Mono CJK KR and the generic monospace: Hangul is
+// drawn in the same coding face beside JetBrains Mono Web across macOS, Windows, Linux and mobile
+// (both DOM and WebGL2), instead of taller/heavier system CJK prose fonts or proportional Apple SD
+// Gothic Neo / Malgun Gothic, while Noto Sans Mono CJK KR still handles non-Hangul CJK right after
+// it and a font typed in Settings still wins ahead of the whole stack. In Ovis for Mac's window it
+// is the Hangul left when measurableFontStack drops an installed D2Coding.
 export const HANGUL_FAMILY = "Ovis Hangul Mono";
 const HANGUL_FONT = `"${HANGUL_FAMILY}"`;
 // JetBrains Mono Web is the app's own Latin (fonts/fonts.css, regular and bold), first among the
@@ -23,7 +25,7 @@ const MONO_FONT = `"${MONO_FAMILY}"`;
 // xterm sizes every cell from the first matching font, so a proportional one (Malgun Gothic)
 // must never win it: it stays behind the generic monospace as a per-glyph Hangul fallback
 const TERMINAL_TEXT_FONTS =
-  `${MONO_FONT}, "JetBrains Mono", "Fira Code", "D2Coding", Menlo, Monaco, "Cascadia Mono", Consolas, "Noto Sans Mono CJK KR", ${HANGUL_FONT}, monospace, "Malgun Gothic"`;
+  `${MONO_FONT}, "JetBrains Mono", "Fira Code", "D2Coding", Menlo, Monaco, "Cascadia Mono", Consolas, ${HANGUL_FONT}, "Noto Sans Mono CJK KR", monospace, "Malgun Gothic"`;
 export const TERMINAL_FONT_STACK = `${SYMBOLS_FONT}, ${TERMINAL_TEXT_FONTS}`;
 
 const CHAT_FONT_STACK = "var(--font-ui)";

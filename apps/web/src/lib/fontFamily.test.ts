@@ -95,10 +95,13 @@ describe("terminal font stack", () => {
     expect(mono.startsWith('"Symbols Nerd Font Mono", "JetBrains Mono Web", ')).toBe(true);
   });
 
-  it("draws Hangul in the bundled coding face where no Korean coding font is installed, before the generic monospace", () => {
+  it("draws Hangul in the bundled coding face ahead of Noto Sans Mono CJK KR and generic monospace, while still letting a user-chosen font win", () => {
     const named = TERMINAL_FONT_STACK.split(",").map((name) => name.trim().replace(/["']/g, ""));
-    expect(named.indexOf(HANGUL_FAMILY)).toBeGreaterThan(named.indexOf("Noto Sans Mono CJK KR"));
+    expect(named.indexOf(HANGUL_FAMILY)).toBeGreaterThan(named.indexOf("D2Coding"));
+    expect(named.indexOf(HANGUL_FAMILY)).toBeLessThan(named.indexOf("Noto Sans Mono CJK KR"));
     expect(named.indexOf(HANGUL_FAMILY)).toBeLessThan(named.indexOf("monospace"));
+    const chosen = terminalFontStack("Noto Sans Mono CJK KR").split(",").map((name) => name.trim().replace(/["']/g, ""));
+    expect(chosen.indexOf("Noto Sans Mono CJK KR")).toBeLessThan(chosen.indexOf(HANGUL_FAMILY));
   });
 
   it("bundles the Hangul face with no Latin in its range, so it never sizes a cell", () => {

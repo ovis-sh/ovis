@@ -342,9 +342,16 @@ export class GlHost {
       this.scale.addEventListener("change", this.scaleChanged);
     }
     this.dpr = dpr;
-    const width = Math.max(1, Math.round(container.clientWidth * dpr)), height = Math.max(1, Math.round(container.clientHeight * dpr));
+    const rect = container.getBoundingClientRect();
+    const cssW = rect.width > 0 ? rect.width : container.clientWidth;
+    const cssH = rect.height > 0 ? rect.height : container.clientHeight;
+    const width = Math.max(1, Math.round(cssW * dpr)), height = Math.max(1, Math.round(cssH * dpr));
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
+    // Pin CSS size to exact backing-store device pixels so fractional container sizes never blur the backdrop.
+    const styleW = `${width / dpr}px`, styleH = `${height / dpr}px`;
+    if (this.canvas.style.width !== styleW) this.canvas.style.width = styleW;
+    if (this.canvas.style.height !== styleH) this.canvas.style.height = styleH;
   }
 
   private repaint(): void {

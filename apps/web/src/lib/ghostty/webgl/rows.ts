@@ -4,9 +4,9 @@ import { glyphBox, mayBePrivateUse } from "../glyphBox.ts";
 import type { DrawnRun, RendererFallback, RendererStyle } from "../renderer.ts";
 import { sameRuns, type Grid, type RowSelection, type TextLayer } from "../textLayer.ts";
 import { STYLE_BOLD, STYLE_ITALIC, type GhosttyColors, type GhosttyRun } from "../vt.ts";
-import type { GlyphAtlas } from "./atlas.ts";
+import { isProceduralBoxGlyph, type GlyphAtlas } from "./atlas.ts";
 import { backgroundPieces, coveredFrom, overhangGlyph, selectionSpans, shownCells, wideGlyph } from "./cells.ts";
-import { cellLines } from "./lines.ts";
+import { cellLines, lineGeometry } from "./lines.ts";
 import { orderMoves, RowSlots } from "./slots.ts";
 import { PASSES, PER_CELL, type BackdropPane, type GlHost, type Pass, type PaneBuffers } from "./host.ts";
 import { PanePlace } from "./place.ts";
@@ -18,9 +18,8 @@ type Rgba = readonly [number, number, number, number];
 interface RowContent { readonly runs: readonly GhosttyRun[] | null; readonly from: number; readonly to: number; readonly hash: number }
 
 const sameContent = (a: RowContent, b: RowContent): boolean => a.from === b.from && a.to === b.to && sameRuns(a.runs, b.runs);
-/** the predicted-typing underline of PaneTerminal.css: 45% of the ink, 2 CSS pixels under the baseline */
+/** the predicted-typing underline of PaneTerminal.css: 45% of the ink */
 const PREDICTED_ALPHA = 0.45;
-const PREDICTED_OFFSET = 2;
 const TRANSPARENT: Rgba = [0, 0, 0, 0];
 
 /** CSS colours to straight RGBA in 0..1, normalised by a 2D context's fillStyle (a string, no pixel read back) */
@@ -270,7 +269,6 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     const style = currentStyle();
     const colors = palette();
     const left = (x: number): number => Math.round(x * grid.cellW * dpr);
-    const line = Math.max(1, Math.round(dpr));
     // the selection under the row's text, one rectangle over its columns in the selection's colour, as the DOM selection
     // layer draws it (layers.ts paintSelection); a selected cell leaves its own background out (cellPaint)
     if (rect !== null && rect[1] > rect[0]) {
@@ -316,46 +314,57 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
         if (isKittyPlaceholder(cell.text)) continue;
         const [r, g, b, a] = original && keepsGlyphColor(cell.text) ? original : foreground;
         if (cell.text.trim() !== "") {
-          // a glyph is fitted to its cells as the DOM rows fit it (glyphBox): a Powerline separator is narrowed to its
-          // cell, an icon drawn smaller on the baseline, and a wide glyph centred in its two cells, grown and widened
-          // where its font draws it narrower than them; anything else, or a wide glyph wider than its cells, is clipped.
-          // The atlas draws the glyph at that fit, so the row reads its slot texel for pixel
-          const fitted = cell.wide || mayBePrivateUse(cell.text);
-          const natural = fitted ? atlas.natural(cell.text, bold, italic) : 0;
-          const fit = fitted ? glyphBox(cell, natural / dpr, style.fontSize, grid.cellW) : null;
-          let scaleX = 1, scaleY = 1;
-          if (fit?.kind === "powerline") scaleX = (x1 - x0) / natural;
-          else if (fit?.kind === "icon") scaleX = scaleY = fit.fontSize / style.fontSize;
-          else if (fit?.kind === "wide") { scaleY = fit.scale; scaleX = fit.scale * fit.stretch; }
-          // an italic letter leans out of its advance (the ascender of a d over the next cell): the DOM rows draw a run's
-          // text whole, so its slot keeps that ink and the row draws all of it. A fitted glyph is boxed to its cells
-          const leans = italic && fit === null;
-          const glyph = atlas.glyph(cell.text, bold, italic, cells, scaleX, scaleY, leans);
-          // the slot is the glyph's box at its fit, drawn on the row's baseline and, but for a leaning letter, clipped to
-          // its cells as the DOM rows clip it: ink past the cell's rounded edge would cross into the next
-          if (glyph) {
-            // never past its slot (the packer's gutter is not cleared when it starts over)
-            let at = x0, width = Math.min(glyph.w, x1 - x0), sourceLeft = 0;
-            if (leans) {
-              // up to the grid's edge, or the first column a later piece's background covers
-              const reach = Math.min(cols, Math.ceil((x0 - glyph.inkLeft + glyph.w) / (grid.cellW * dpr)));
-              const covered = coveredFrom(cover, runIndex * 2 + (inside ? 1 : 0), x, reach);
-              ({ at, width, sourceLeft } = overhangGlyph(x0, glyph.inkLeft, glyph.w, left(covered < 0 ? cols : covered)));
-            } else if (fit?.kind === "wide") {
-              const box = wideGlyph(natural * scaleX, glyph.w, left(x) - x0, x1 - x0);
-              at = x0 + box.left;
-              width = box.width;
-              sourceLeft = box.sourceLeft;
+          if (!cell.wide && isProceduralBoxGlyph(cell.text)) {
+            const box = atlas.boxGlyph(cell.text, x1 - x0, height, dpr);
+            if (box) {
+              // height -1 stretches to the slot's exact row.y so box borders and blocks join cleanly across rows at any lineHeight or DPR
+              glyphs.push4(x0, 0, x1 - x0, -1);
+              glyphs.push4(box.x, box.y, box.w, box.h);
+              glyphs.push4(r, g, b, a);
+              glyphs.push1(0);
             }
-            glyphs.push4(at, baseline - glyph.baseline, width, glyph.h);
-            glyphs.push4(glyph.x + sourceLeft, glyph.y, width, glyph.h);
-            glyphs.push4(r, g, b, a);
-            glyphs.push1(glyph.coloured ? 1 : 0);
+          } else {
+            // a glyph is fitted to its cells as the DOM rows fit it (glyphBox): a Powerline separator is narrowed to its
+            // cell, an icon drawn smaller on the baseline, and a wide glyph centred in its two cells, grown and widened
+            // where its font draws it narrower than them; anything else, or a wide glyph wider than its cells, is clipped.
+            // The atlas draws the glyph at that fit, so the row reads its slot texel for pixel
+            const fitted = cell.wide || mayBePrivateUse(cell.text);
+            const natural = fitted ? atlas.natural(cell.text, bold, italic) : 0;
+            const fit = fitted ? glyphBox(cell, natural / dpr, style.fontSize, grid.cellW) : null;
+            let scaleX = 1, scaleY = 1;
+            if (fit?.kind === "powerline") scaleX = (x1 - x0) / natural;
+            else if (fit?.kind === "icon") scaleX = scaleY = fit.fontSize / style.fontSize;
+            else if (fit?.kind === "wide") { scaleY = fit.scale; scaleX = fit.scale * fit.stretch; }
+            // an italic letter leans out of its advance (the ascender of a d over the next cell): the DOM rows draw a run's
+            // text whole, so its slot keeps that ink and the row draws all of it. A fitted glyph is boxed to its cells
+            const leans = italic && fit === null;
+            const glyph = atlas.glyph(cell.text, bold, italic, cells, scaleX, scaleY, leans);
+            // the slot is the glyph's box at its fit, drawn on the row's baseline and, but for a leaning letter, clipped to
+            // its cells as the DOM rows clip it: ink past the cell's rounded edge would cross into the next
+            if (glyph) {
+              // never past its slot (the packer's gutter is not cleared when it starts over)
+              let at = x0, width = Math.min(glyph.w, x1 - x0), sourceLeft = 0;
+              if (leans) {
+                // up to the grid's edge, or the first column a later piece's background covers
+                const reach = Math.min(cols, Math.ceil((x0 - glyph.inkLeft + glyph.w) / (grid.cellW * dpr)));
+                const covered = coveredFrom(cover, runIndex * 2 + (inside ? 1 : 0), x, reach);
+                ({ at, width, sourceLeft } = overhangGlyph(x0, glyph.inkLeft, glyph.w, left(covered < 0 ? cols : covered)));
+              } else if (fit?.kind === "wide") {
+                const box = wideGlyph(natural * scaleX, glyph.w, left(x) - x0, x1 - x0);
+                at = x0 + box.left;
+                width = box.width;
+                sourceLeft = box.sourceLeft;
+              }
+              glyphs.push4(at, baseline - glyph.baseline, width, glyph.h);
+              glyphs.push4(glyph.x + sourceLeft, glyph.y, width, glyph.h);
+              glyphs.push4(r, g, b, a);
+              glyphs.push1(glyph.coloured ? 1 : 0);
+            }
           }
         }
         for (const kind of lines) {
-          const y = kind === "strike" ? Math.round(height / 2) : Math.min(height - line, baseline + (kind === "predicted" ? PREDICTED_OFFSET : 1) * line);
-          over.push4(x0, y, x1 - x0, line);
+          const { y, thickness } = lineGeometry(kind, height, baseline, dpr);
+          over.push4(x0, y, x1 - x0, thickness);
           over.push4(r, g, b, kind === "predicted" ? a * PREDICTED_ALPHA : a);
         }
       }
@@ -381,7 +390,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     if (!atlas || grid.cols === 0 || grid.rows === 0) return false;
     const dpr = dprNow();
     const style = currentStyle();
-    atlas.use({ family: style.fontFamily, size: style.fontSize * dpr });
+    atlas.use({ family: style.fontFamily, size: style.fontSize * dpr, weight: style.fontWeight, weightBold: style.fontWeightBold });
     if (!host.current(pane, grid.rows, grid.cols)) {
       pane = host.paneBuffers(grid.rows, grid.cols, pane);
       gpuSlots = new RowSlots<RowContent>(grid.rows, sameContent);

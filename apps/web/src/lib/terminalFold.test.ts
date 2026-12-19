@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { lab, rgb } from "./colorMath.ts";
 import type { ScreenCell, ScreenLine } from "./terminalScreen.ts";
 import { cellStyle, columnAt, contrastRatio, dimmedColor, paletteColor, readableColor, rowHtml, webLinkAt, wideGridKey, wideGrids } from "./terminalFold.ts";
 
@@ -179,5 +180,45 @@ describe("the folded view of a mirrored grid", () => {
     expect(dimmedColor("#333333", "#000000\u00007", 4.5)).toBe("color-mix(in srgb, #333333 50%, transparent)");
     expect(dimmedColor("#333333", "#000000", 7)).toBe(freshDim7);
     expect(contrastRatio(freshDim7, "#000000")!).toBeGreaterThanOrEqual(7);
+  });
+
+  test("perceptual Lab lifting keeps ANSI hues vivid and close to the target contrast floor without chalky washout", () => {
+    const hueDiff = (a: string, b: string): number => {
+      const [, aa, ab] = lab(rgb(a));
+      const [, ba, bb] = lab(rgb(b));
+      return Math.abs(Math.atan2(Math.sin(Math.atan2(ab, aa) - Math.atan2(bb, ba)), Math.cos(Math.atan2(ab, aa) - Math.atan2(bb, ba))));
+    };
+    const chroma = (color: string): number => {
+      const [, a, b] = lab(rgb(color));
+      return Math.hypot(a, b);
+    };
+
+    // Dark theme (#181818): red, blue, magenta stay vivid instead of desaturating toward white
+    for (const [input, minChroma] of [["#cc0000", 0.2], ["#3465a4", 0.1], ["#75507b", 0.07]] as const) {
+      const lifted = readableColor(input, "#181818", 4.5);
+      const ratio = contrastRatio(lifted, "#181818")!;
+      expect(ratio).toBeGreaterThanOrEqual(4.5);
+      expect(ratio).toBeLessThan(4.7);
+      expect(chroma(lifted)).toBeGreaterThan(minChroma);
+      expect(hueDiff(input, lifted)).toBeLessThan(0.05);
+    }
+
+    // Light theme (#ffffff): bright yellow, green, cyan stay clean and saturated when darkened
+    for (const [input, minChroma] of [["#fce94f", 0.1], ["#8ae234", 0.14], ["#34e2e2", 0.08]] as const) {
+      const darkened = readableColor(input, "#ffffff", 4.5);
+      const ratio = contrastRatio(darkened, "#ffffff")!;
+      expect(ratio).toBeGreaterThanOrEqual(4.5);
+      expect(ratio).toBeLessThan(4.7);
+      expect(chroma(darkened)).toBeGreaterThan(minChroma);
+      expect(hueDiff(input, darkened)).toBeLessThan(0.05);
+    }
+
+    // Dimmed chromatic ANSI colors stay readable and keep their hue
+    for (const [fg, bg] of [["#cc0000", "#181818"], ["#3465a4", "#181818"], ["#4e9a06", "#ffffff"]] as const) {
+      const dim = dimmedColor(fg, bg, 4.5);
+      expect(contrastRatio(dim, bg)!).toBeGreaterThanOrEqual(4.5);
+      expect(chroma(dim)).toBeGreaterThan(0.06);
+      expect(hueDiff(fg, dim)).toBeLessThan(0.08);
+    }
   });
 });
