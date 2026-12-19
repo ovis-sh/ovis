@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import { act } from "react";
 import { SUPPORTED_AGENT_KINDS } from "../../../../packages/protocol/supported-agents.ts";
+import { PTY_ACK_QUIET_MS } from "./ws.ts";
 import { SETTLE_FALLBACK_MS } from "./ghostty/settledCursor.ts";
 import { viewRows } from "./terminalScreen.ts";
 import { dispatchTouch, PANE, terminalMountHarness, type LayoutBox } from "./useTerminalMount.fixture.ts";
@@ -20,6 +21,7 @@ describe("useTerminalMount pane geometry", () => {
       ws.receive({ type: "pty-data", pane_id: PANE, data: "", zstd: Buffer.from(Bun.zstdCompressSync(data)).toString("base64"), flow });
       expect(ws.sent.some((message) => message.type === "pty-ack")).toBe(false);
       await new Promise<void>((resolve) => term.write("", resolve));
+      await new Promise<void>((resolve) => setTimeout(resolve, PTY_ACK_QUIET_MS + 40));
       expect(ws.sent.filter((message) => message.type === "pty-ack")).toEqual([{ type: "pty-ack", pane_id: PANE, ...flow }]);
       await receivePty("$");
       expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("한글 $");
@@ -78,7 +80,8 @@ describe("useTerminalMount pane geometry", () => {
       geometry(cols);
       paint(5);
     });
-    expect(ws.sent.filter(frame => frame.type === "pty-ack").map(frame => frame.offset)).toEqual([1, 2, 3, 4, 5]);
+    await new Promise<void>((resolve) => setTimeout(resolve, PTY_ACK_QUIET_MS + 40));
+    expect(ws.sent.filter(frame => frame.type === "pty-ack").map(frame => frame.offset)).toEqual([5]);
     expect(settled).toEqual([[3, true], [4, false]]);
   });
 
