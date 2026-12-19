@@ -13,7 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { repo } from "./source-scan.ts";
 
 export type TlaSuiteName = "composer" | "pending";
@@ -132,12 +132,22 @@ export function classifyConfig(
 /** Parses state counts and verifies TLC/tla-ts output against a config's expected outcome. */
 export function evaluateRunOutput(
   expectation: ConfigExpectation,
-  exitCode: number,
+  exitCode: number | null,
   output: string,
+  signal: NodeJS.Signals | null = null,
 ): ConfigRunEvaluation {
   const counts = output.match(/(\d[\d,]*)\s+states generated,\s+(\d[\d,]*)\s+distinct states found/);
   const generatedStates = counts ? Number(counts[1]!.replaceAll(",", "")) : null;
   const distinctStates = counts ? Number(counts[2]!.replaceAll(",", "")) : null;
+
+  if (signal !== null || exitCode === null) {
+    return {
+      ok: false,
+      summary: `FAIL (terminated by signal ${signal ?? "unknown"})`,
+      generatedStates,
+      distinctStates,
+    };
+  }
 
   if (expectation.kind === "pass") {
     const noError = output.includes("Model checking completed. No error has been found.");
@@ -148,12 +158,14 @@ export function evaluateRunOutput(
     return { ok, summary, generatedStates, distinctStates };
   }
 
-  const expectedLine = `Invariant ${expectation.invariant} is violated.`;
-  const violated = output.includes(expectedLine);
+  const name = expectation.invariant;
+  const violated =
+    output.includes(`Invariant ${name} is violated.`) ||
+    output.includes(`Invariant ${name} is violated by the initial state:`);
   const ok = exitCode !== 0 && violated;
   const summary = ok
-    ? `PASS (violated ${expectation.invariant} as expected)`
-    : `FAIL (expected violation of ${expectation.invariant}, exit=${exitCode})`;
+    ? `PASS (violated ${name} as expected)`
+    : `FAIL (expected violation of ${name}, exit=${exitCode})`;
   return { ok, summary, generatedStates, distinctStates };
 }
 
@@ -259,7 +271,7 @@ function runConfig(
   expectation: ConfigExpectation,
   options: VerifyTlaOptions,
   tlaTsCliPath: string | null,
-): { exitCode: number; output: string; elapsedMs: number } {
+): { exitCode: number | null; signal: NodeJS.Signals | null; output: string; elapsedMs: number } {
   const metaDir = `meta-${basename(expectation.cfg, ".cfg")}`;
   const tlcArgs = [
     "-workers",
@@ -283,7 +295,7 @@ function runConfig(
       throw new Error("--engine tlc requires TLA2TOOLS_JAR to point to tla2tools.jar.");
     }
     cmd = "java";
-    args = [`-Djava.io.tmpdir=${workDir}`, "-cp", jar, "tlc2.TLC", ...tlcArgs];
+    args = [`-Djava.io.tmpdir=${workDir}`, "-cp", resolve(jar), "tlc2.TLC", ...tlcArgs];
   }
 
   const startedAt = performance.now();
@@ -295,7 +307,7 @@ function runConfig(
   const elapsedMs = performance.now() - startedAt;
   if (result.error) throw result.error;
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-  return { exitCode: result.status ?? 1, output, elapsedMs };
+  return { exitCode: result.status, signal: result.signal, output, elapsedMs };
 }
 
 function runSuite(suite: TlaSuite, options: VerifyTlaOptions, tlaTsCliPath: string | null): boolean {
@@ -315,8 +327,8 @@ function runSuite(suite: TlaSuite, options: VerifyTlaOptions, tlaTsCliPath: stri
       `\n[${suite.name}] ${suite.model} (${expectations.length} configs, engine=${options.engine}, workers=${options.workers})`,
     );
     for (const expectation of expectations) {
-      const { exitCode, output, elapsedMs } = runConfig(suite, workDir, expectation, options, tlaTsCliPath);
-      const evaluation = evaluateRunOutput(expectation, exitCode, output);
+      const { exitCode, signal, output, elapsedMs } = runConfig(suite, workDir, expectation, options, tlaTsCliPath);
+      const evaluation = evaluateRunOutput(expectation, exitCode, output, signal);
       const secs = (elapsedMs / 1000).toFixed(2);
       console.log(`  ${expectation.cfg.padEnd(36)} ${evaluation.summary} [${secs}s]`);
       if (!evaluation.ok) {

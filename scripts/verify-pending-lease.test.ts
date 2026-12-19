@@ -25,7 +25,7 @@ const PROCEDURE = [
   "2. Run PendingLease.cfg and every broken-*.cfg with tla-ts (no Java needed; copies to a temp dir automatically):",
   "     bun run verify:tla pending",
   "   (To cross-check with official Java TLC instead, set TLA2TOOLS_JAR and pass --engine tlc. The pstack /statechart skill, given a config and view.ts, tells the path of a break in words.)",
-  "3. It holds when \"$dir/PendingLease.log\" says \"Model checking completed. No error has been found.\" (its eight invariants and no deadlock, about 8.9 million distinct states) and each \"$dir\"/broken-*.log says \"Invariant <rule> is violated.\" for the one invariant its .cfg names. A break of PendingLease.cfg, or a broken-*.cfg that no longer breaks, is your change or a wrong model: .claude/skills/verify-pending-lease/README.md says how to tell them apart, what the model assumes and what it leaves out.",
+  "3. It holds when `bun run verify:tla pending` exits 0: PendingLease.cfg completes with no error (its eight invariants and no deadlock, about 8.9 million distinct states) and each broken-*.cfg violates the one invariant its .cfg names. A break of PendingLease.cfg, or a broken-*.cfg that no longer breaks, is your change or a wrong model: .claude/skills/verify-pending-lease/README.md says how to tell them apart, what the model assumes and what it leaves out.",
   "4. Then record the pins and commit pins.json with your change: bun scripts/verify-pending-lease.ts --record. Never record only to make this test quiet.",
 ].join("\n");
 

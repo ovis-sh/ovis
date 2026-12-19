@@ -95,6 +95,21 @@ describe("verify-tla helpers", () => {
     );
     expect(violateOk.ok).toBe(true);
 
+    const violateInitOk = evaluateRunOutput(
+      { kind: "violate", cfg: "broken-init.cfg", invariant: "SentAtMostOnce" },
+      12,
+      "Error: Invariant SentAtMostOnce is violated by the initial state:",
+    );
+    expect(violateInitOk.ok).toBe(true);
+
+    const violateSignalFail = evaluateRunOutput(
+      { kind: "violate", cfg: "broken-lease.cfg", invariant: "SentAtMostOnce" },
+      null,
+      "Error: Invariant SentAtMostOnce is violated.",
+      "SIGKILL",
+    );
+    expect(violateSignalFail.ok).toBe(false);
+
     const violateWrongRule = evaluateRunOutput(
       { kind: "violate", cfg: "broken-lease.cfg", invariant: "SentAtMostOnce" },
       12,
