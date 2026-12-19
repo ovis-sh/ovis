@@ -75,8 +75,8 @@ function networkInformation(): NetworkInformationLike | undefined {
 
 /** A direct carrier admitted beside the relay for an upgrade, and how its close is told to the attempt that adopts it. */
 interface AdmittedBeside { readonly channel: RelayChannel; bind(onClose: (error: Error) => void): void }
-/** One attempt `opening` runs: its abort, and whether the page was hidden at any time since it began. */
-interface Attempt { readonly abort: AbortController; hidden: boolean }
+/** One attempt `opening` runs: its abort, whether the page was hidden, and whether it is waiting on PC approval. */
+interface Attempt { readonly abort: AbortController; hidden: boolean; waiting?: boolean }
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void; readonly reject: (error: unknown) => void } {
   let resolve = (): void => {};
@@ -278,7 +278,7 @@ export class RelayTransport implements Transport {
     }
     // its socket may still be connecting from before a freeze, and would fail only seconds from now: start again at once
     if (this.standsDown()) return;
-    if (!this.stopped && this.opening && this.attempt?.hidden) {
+    if (!this.stopped && this.opening && this.attempt?.hidden && !this.attempt.waiting) {
       ++this.generation;
       this.attempt.abort.abort();
       this.cancelRetry?.();
@@ -378,6 +378,11 @@ export class RelayTransport implements Transport {
         this.reach.relayAnswered(pcOnline);
         if (!attempt.hidden) this.options.onAssigned?.(pcOnline);
       },
+      ...(this.options.keyProof ? { keyProof: (fingerprint: string) => {
+        if (generation !== this.generation || this.channel) return;
+        attempt.waiting = true;
+        this.options.keyProof?.(fingerprint);
+      } } : {}),
       onPcHeard: () => { if (generation === this.generation && !this.channel) this.reach.pcHeard(); },
       onRelayHeard: (pcOnline) => { if (generation === this.generation && !this.channel) this.reach.relayHeard(pcOnline); },
       onClose: (error) => {

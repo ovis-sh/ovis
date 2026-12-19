@@ -177,4 +177,6 @@ export const RELAY_ZH: Record<string, string> = {
   "Pair with {name}?": "与 {name} 配对？",
   "Connecting to {name}…": "正在连接 {name}…",
   "{name} is ready to open on this device.": "此设备已准备好打开 {name}。",
+  "Approve this device on {pc}'s screen": "请在 {pc} 的屏幕上批准此设备",
+  "The PC shows the same code.": "PC 上会显示相同的代码。",
 };

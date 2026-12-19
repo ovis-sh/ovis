@@ -8,7 +8,7 @@ import { ResumeAdapter } from "../../../packages/mux/relay-resume.ts";
 import { ResumeCandidates } from "../../../packages/crypto/resume-keys.ts";
 import type { ResumeHost, ResumeRegistration } from "./resume.ts";
 import type { HttpStream, MuxClock, SessionFrame, WsStream } from "../../../packages/mux/relay-mux-engine.ts";
-import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, DIRECT_CARRIER, DIRECT_TAILNET, E2EE_REKEY, E2EE_RESUME, E2EE_SUITE, FrameType, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, RELAY_PROTOCOL, RESPONSE_HEADERS, SERVER_TIME_HEADER, WS_CONTINUATION_CAPACITY } from "../../../packages/mux/relay-mux.ts";
+import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, DIRECT_CARRIER, DIRECT_TAILNET, E2EE_REKEY, E2EE_RESUME, E2EE_SUITE, FrameType, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, RELAY_HINTS, RELAY_PROTOCOL, RESPONSE_HEADERS, SERVER_TIME_HEADER, WS_CONTINUATION_CAPACITY } from "../../../packages/mux/relay-mux.ts";
 import type { SessionError } from "../../../packages/mux/relay-mux.ts";
 import { PairingRateLimitedError, type DeviceMatch } from "../services/access/devices.ts";
 import type { ListingVerdict } from "../account/mailbox.ts";
@@ -43,6 +43,7 @@ export class RelaySession implements ResumeHost {
   private accountCodes = false;
   private directing = false;
   private tailnet = false;
+  private hinting = false;
   /** the phone offered ACCOUNT_LISTING_ERRORS: one that did not gets the older code that forgets no key over an outage */
   private listingErrors = false;
   /** the service binding whose listing answer let this session's device in: its AUTH_OK commits only while that answer stands */
@@ -345,6 +346,7 @@ export class RelaySession implements ResumeHost {
         if (!this.resumeSelected) this.forgetResume();
         this.directing = this.options.directCarriers !== undefined && frame.payload.features.includes(DIRECT_CARRIER);
         this.tailnet = this.directing && frame.payload.features.includes(DIRECT_TAILNET);
+        this.hinting = this.options.relayHints !== undefined && frame.payload.features.includes(RELAY_HINTS);
         const large = frame.payload.features.includes(LARGE_WS_MESSAGES);
         if (large) this.mux.sendLargeMessages();
         this.serverTime = frame.payload.features.includes(SERVER_TIME_HEADER);
@@ -360,7 +362,7 @@ export class RelaySession implements ResumeHost {
         this.accountCodes = this.options.services.devices.accountPolicyActive() && frame.payload.features.includes(ACCOUNT_OPENS_ALL_FEATURE);
         // out of the account that stopped listing it: the account sign-in is taken, so the key it names can be proved and told why
         if (this.accountCodes || (this.listingErrors && frame.payload.features.includes(ACCOUNT_OPENS_ALL_FEATURE) && this.options.services.devices.readdRequired())) selected.push(ACCOUNT_OPENS_ALL_FEATURE);
-        if (frame.payload.required_features.some((feature) => !selected.includes(feature) && !(feature === DIRECT_CARRIER && this.directing) && !(feature === DIRECT_TAILNET && this.tailnet) && !(feature === LARGE_WS_MESSAGES && large))) { this.close("unsupported_extension"); return; }
+        if (frame.payload.required_features.some((feature) => !selected.includes(feature) && !(feature === DIRECT_CARRIER && this.directing) && !(feature === DIRECT_TAILNET && this.tailnet) && !(feature === RELAY_HINTS && this.hinting) && !(feature === LARGE_WS_MESSAGES && large))) { this.close("unsupported_extension"); return; }
         this.state = "auth";
         // switched here, while this HELLO's record is handled and before the WELCOME that names it is queued: the
         // device switches as it decrypts that WELCOME, and neither end has handled a record past the first boundary
@@ -410,14 +412,16 @@ export class RelaySession implements ResumeHost {
         return;
       }
       case FrameType.WELCOME: case FrameType.AUTH_OK:
+      case FrameType.KEY_CHALLENGE: case FrameType.KEY_PROVE: case FrameType.KEY_PENDING:
         this.close("protocol_error");
     }
   }
 
-  /** `provisional`: a row that waits to link is told no direct carrier of this PC. */
-  private hints(provisional: boolean): { direct?: readonly string[] } {
+  /** `provisional`: a row that waits to link is told no direct carrier or relay hints of this PC. */
+  private hints(provisional: boolean): { direct?: readonly string[]; relays?: readonly string[] } {
     const direct = this.directing && !provisional ? this.options.directCarriers?.(this.tailnet) ?? [] : [];
-    return direct.length ? { direct } : {};
+    const relays = this.hinting && !provisional ? this.options.relayHints?.() ?? [] : [];
+    return { ...direct.length ? { direct } : {}, ...relays.length ? { relays } : {} };
   }
 
   /**

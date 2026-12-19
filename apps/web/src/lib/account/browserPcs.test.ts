@@ -9,7 +9,11 @@ import { machinePath } from "../../../../../packages/protocol/machines.ts";
 import { nativeTransport, usesRelay } from "../transport.ts";
 import { installOtherPcs, OtherPcs, otherPcId, routedTransport } from "../relay/otherPcs.ts";
 import { pagePcDeps } from "../relay/pagePcDeps.ts";
-import { browserCandidates, browserPcOpen } from "./browserPcs.ts";
+import { browserCandidates, browserPcOpen, migrateLegacyRelayPcs, resetLegacyRelayMigration } from "./browserPcs.ts";
+import { MemoryDeviceStore } from "../relay/device.fixture.ts";
+import { toBase64Url } from "../../../../../packages/crypto/base64url.ts";
+import { exportPublicKey, generateKeyPair } from "../../../../../packages/mux/relay-e2ee.ts";
+import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
 import type { MyPc } from "./myPcs.ts";
 
 const id = "d".repeat(32);
@@ -97,4 +101,70 @@ it.each(["drive", "watch"] as const)("shows the browser's %s tree once and resto
     installOtherPcs(null);
     await page.close();
   }
+});
+
+it("migrates legacy host relay PCs into the browser device store and opens them without an account", async () => {
+  resetLegacyRelayMigration();
+  const serverKeys = generateKeyPair();
+  const serverPublicKey = exportPublicKey(serverKeys.publicKey);
+  const serverId = deriveServerId(serverKeys.publicKey);
+  const deviceKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const pkcs8 = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", deviceKey.privateKey)));
+  const spki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", deviceKey.publicKey)));
+
+  const store = new MemoryDeviceStore();
+  const deleted: string[] = [];
+  const fetcher = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+    if (url === "/api/machines/legacy-relay" && (init?.method ?? "GET") === "GET") {
+      return Response.json({
+        pcs: [{
+          id: "legacy-1",
+          name: "Accountless Lab",
+          server_id: serverId,
+          server_public_key: serverPublicKey,
+          relay: "wss://relay.ovis.sh",
+          device_id: "0123456789abcdef",
+          label: "Ovis on desktop",
+          public_spki: spki,
+          private_pkcs8: pkcs8,
+          direct: ["ws://192.168.1.50:7319"],
+        }],
+      });
+    }
+    if (url === "/api/machines/legacy-relay/legacy-1" && init?.method === "DELETE") {
+      expect(new Headers(init.headers).get("x-herdr-machine")).toBe("1");
+      expect(new Headers(init.headers).get("x-herdr-update")).toBe("1");
+      deleted.push(url);
+      return Response.json({ removed: true, remaining: 0 });
+    }
+    return new Response(null, { status: 404 });
+  };
+
+  expect(await migrateLegacyRelayPcs(store, fetcher as never)).toBe(1);
+  expect(deleted).toEqual(["/api/machines/legacy-relay/legacy-1"]);
+  const migrated = await store.get(serverId);
+  expect(migrated).toBeDefined();
+  expect(migrated?.device_id).toBe("0123456789abcdef");
+  expect(migrated?.public_spki).toBe(spki);
+  expect(migrated?.private_key.extractable).toBe(false);
+
+  // Accountless browser exposes the migrated PC and opens it using its saved pairing without any account sign-in.
+  const list = browserCandidates([], [], "own-pc", "", "", [], await store.list());
+  expect(list).toEqual([{
+    server_id: serverId,
+    name: "Accountless Lab",
+    relay: "wss://relay.ovis.sh",
+    saved: { serverPublicKey, direct: ["ws://192.168.1.50:7319"] },
+  }]);
+
+  const openedOffers: string[] = [];
+  const open = browserPcOpen(memoryAccountStore(), async (offer, options) => {
+    openedOffers.push(offer.server_id);
+    expect(options?.accountOpensAll).toBeUndefined();
+    expect(await options?.store?.get(serverId)).toBe(migrated);
+    return { ...nativeTransport, kind: "relay", route: "relay", close: () => {} } as never;
+  }, store);
+  await open(serverId, new AbortController().signal, () => {}, list[0]!);
+  expect(openedOffers).toEqual([serverId]);
 });

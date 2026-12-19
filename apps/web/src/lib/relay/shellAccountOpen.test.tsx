@@ -1232,8 +1232,10 @@ it("promotes pending_key transactionally before account fallback and never resur
       get: async (id) => rows.get(id),
       list: async () => [...rows.values()].filter((row): row is NonNullable<typeof row> => row !== undefined),
       remove: async (id) => { rows.delete(id); },
-      removeRow: async (id, deviceId) => {
-        if (rows.get(id)?.device_id !== deviceId) return false;
+      removeRow: async (id, deviceId, publicSpki) => {
+        const current = rows.get(id);
+        if (current?.device_id !== deviceId) return false;
+        if (publicSpki != null && current.public_spki !== publicSpki) return false;
         rows.delete(id);
         return true;
       },
@@ -1310,6 +1312,91 @@ it("promotes pending_key transactionally before account fallback and never resur
       }
     }
   }
+});
+
+it("concurrent pending_key promotion preserves the winning credential and never marks the PC removed when a stale tab fails late", async () => {
+  const identity = generateKeyPair();
+  const serverId = deriveServerId(identity.publicKey);
+  const serverPublicKey = exportPublicKey(identity.publicKey);
+  const initialKey = await newKey();
+  const pendingKey = await newKey();
+  const rows = new Map<string, Awaited<ReturnType<ShellDeviceStore["get"]>>>();
+  const sharedStore: ShellDeviceStore = {
+    get: async (id) => rows.get(id),
+    list: async () => [...rows.values()].filter((row): row is NonNullable<typeof row> => row !== undefined),
+    remove: async (id) => { rows.delete(id); },
+    removeRow: async (id, deviceId, publicSpki) => {
+      const current = rows.get(id);
+      if (current?.device_id !== deviceId) return false;
+      if (publicSpki != null && current.public_spki !== publicSpki) return false;
+      rows.delete(id);
+      return true;
+    },
+    update: async (id, change) => {
+      const next = change(rows.get(id));
+      rows.set(id, next);
+      return next;
+    },
+  };
+  rows.set(serverId, {
+    server_id: serverId, server_public_key: serverPublicKey, relay: RELAY, name: "Desk", label: "Phone",
+    device_id: "same-row", private_key: initialKey.private_key, public_spki: initialKey.public_spki,
+    pending_key: { private_key: pendingKey.private_key, public_spki: pendingKey.public_spki },
+  });
+
+  // Tab 1 and Tab 2 both begin authenticating with the old key on the same device_id ("same-row").
+  const tab2OpenStarted = Promise.withResolvers<void>();
+  const releaseTab2Failure = Promise.withResolvers<void>();
+  const tab1Ready = Promise.withResolvers<void>();
+  let tab1Calls = 0;
+  let tab2Shown: RelayShellProps["state"] | undefined;
+  const captureTab2 = (node: ReactNode): void => {
+    if (!isValidElement<{ readonly children?: ReactNode }>(node)) return;
+    if (node.type === RelayShell && isValidElement<RelayShellProps>(node)) { tab2Shown = node.props.state; return; }
+    captureTab2(node.props.children);
+  };
+
+  void mountRelayShell({
+    container: Object.create(null), entryUrl: `${APP}/s/${serverId}/`, shellVersion: "1.0.0",
+    store: sharedStore, accountStore: memoryAccountStore(), accountService: null,
+    createRoot: () => ({ render: () => {}, unmount: () => {} }),
+    renderApp: () => { tab1Ready.resolve(); return { render: () => {}, unmount: () => {} }; },
+    open: async (offer) => {
+      tab1Calls++;
+      if (tab1Calls === 1) {
+        await tab2OpenStarted.promise;
+        throw new MuxProtocolError("auth_failed", "revoked");
+      }
+      return new Admitted(offer);
+    },
+  });
+
+  void mountRelayShell({
+    container: Object.create(null), entryUrl: `${APP}/s/${serverId}/`, shellVersion: "1.0.0",
+    store: sharedStore, accountStore: memoryAccountStore(), accountService: null,
+    createRoot: () => ({ render: captureTab2, unmount: () => {} }),
+    renderApp: () => ({ render: () => {}, unmount: () => {} }),
+    open: async () => {
+      tab2OpenStarted.resolve();
+      await releaseTab2Failure.promise;
+      throw new MuxProtocolError("auth_failed", "revoked");
+    },
+  });
+
+  // Tab 1 promotes pending_key and opens the PC.
+  await tab1Ready.promise;
+  expect(rows.get(serverId)?.device_id).toBe("same-row");
+  expect(rows.get(serverId)?.public_spki).toBe(pendingKey.public_spki);
+  expect(rows.get(serverId)?.pending_key).toBeUndefined();
+
+  // Tab 2 now receives its delayed auth_failed for the old key.
+  releaseTab2Failure.resolve();
+  for (let i = 0; i < 60 && tab2Shown?.kind !== "failed"; i++) await Promise.resolve();
+
+  // The promoted credential must survive intact and the PC must not be marked removed.
+  expect(rows.get(serverId)?.device_id).toBe("same-row");
+  expect(rows.get(serverId)?.public_spki).toBe(pendingKey.public_spki);
+  expect(readRemovals().some((entry) => entry.server_id === serverId)).toBe(false);
 });
 
 

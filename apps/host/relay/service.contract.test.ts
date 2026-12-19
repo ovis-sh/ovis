@@ -16,7 +16,7 @@ import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import { MuxEngine } from "../../../packages/mux/relay-mux-engine.ts";
 import type { HttpRequest, SessionFrame } from "../../../packages/mux/relay-mux-engine.ts";
-import { decodeFrame, E2EE_SUITE, FrameType } from "../../../packages/mux/relay-mux.ts";
+import { decodeFrame, E2EE_SUITE, FrameType, RELAY_HINTS } from "../../../packages/mux/relay-mux.ts";
 import type { SessionError } from "../../../packages/mux/relay-mux.ts";
 import type { RelayStatus, RelayUsage, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { createServer } from "../index.ts";
@@ -159,7 +159,7 @@ async function fixture(serveOnly?: boolean, options: ServiceOverrides = {}, appO
 }
 
 async function client(f: Awaited<ReturnType<typeof fixture>>, offer: RelayOffer, pair = true,
-  device?: { id: string; keys: CryptoKeyPair }) {
+  device?: { id: string; keys: CryptoKeyPair }, features: readonly string[] = []) {
   const socket = new WebSocket(`ws://127.0.0.1:${f.localRelay.port}/v1/ws?server_id=${offer.server_id}&role=client&v=1`);
   socket.binaryType = "arraybuffer";
   const assigned = deferred<void>();
@@ -205,7 +205,7 @@ async function client(f: Awaited<ReturnType<typeof fixture>>, offer: RelayOffer,
   });
   const engine = mux;
   engine.sendSession({ type: FrameType.HELLO, flags: 0, stream_id: 0,
-    payload: { protocol: "ovis-mux", versions: [1], features: [], required_features: [] } });
+    payload: { protocol: "ovis-mux", versions: [1], features, required_features: [] } });
   const greeting = (await bounded(welcome.promise)).payload;
   const keys = device?.keys ?? await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
   if (pair) {
@@ -220,7 +220,7 @@ async function client(f: Awaited<ReturnType<typeof fixture>>, offer: RelayOffer,
   }
   const principal = (await bounded(admitted.promise)).payload;
   return {
-    device: { id: principal.device_id, keys }, welcome: greeting, error: error.promise, goaway: goaway.promise, closed: closed.promise, mux: engine,
+    device: { id: principal.device_id, keys }, principal, welcome: greeting, error: error.promise, goaway: goaway.promise, closed: closed.promise, mux: engine,
     close: () => channel.close(),
     /** `body`: sent as the request's body, which `init.body` then says is a stream */
     async http(target: string, init: Partial<Omit<HttpRequest, "target" | "device_id">> = {}, body?: string) {
@@ -1088,24 +1088,51 @@ async function regionalFixture({ rtt = { global: 130, regional: 13 } as Record<s
     } };
 }
 
-it("advertises a regional relay that answers much faster, connects only to that relay, and keeps the choice", async () => {
+it("advertises a regional relay that answers much faster, keeps transitional global reachability with RELAY_HINTS, and keeps the choice", async () => {
   const f = await regionalFixture();
   expect((await f.post("/start")).status).toBe(200);
   await bounded(f.synced.regional.promise);
+  await bounded(f.synced.global.promise);
   expect(f.service.status()).toMatchObject({ phase: "online", relay: "wss://regional.test" });
-  expect(f.dialed.every((host) => host === "regional.test")).toBe(true);
+  expect(new Set(f.dialed)).toEqual(new Set(["global.test", "regional.test"]));
   const offer = await f.offer();
   expect(offer.relay).toBe("wss://regional.test");
   const phone = await client({ localRelay: { port: f.relays.regional.port } } as Awaited<ReturnType<typeof fixture>>, offer);
   expect((await phone.http("/api/health")).status).toBe(200);
   phone.close();
+
+  // Released v0.5.17 global-only mobile clients still reach the moved PC via the transitional global link and learn the regional relay via RELAY_HINTS.
+  const globalPeer = await client(
+    { localRelay: { port: f.relays.global.port } } as Awaited<ReturnType<typeof fixture>>,
+    { ...offer, relay: "wss://global.test" }, false, phone.device, [RELAY_HINTS],
+  );
+  expect(globalPeer.principal.relays).toEqual(["wss://regional.test", "wss://global.test"]);
+  expect((await globalPeer.http("/api/health")).status).toBe(200);
+  globalPeer.close();
+
   await f.service.shutdown();
   const again = await regionalFixture({ rtt: { global: null, regional: null }, stateDir: f.dir });
   expect((await again.post("/start")).status).toBe(200);
   await bounded(again.synced.regional.promise);
+  await bounded(again.synced.global.promise);
   expect(again.probed).toEqual([]);
-  expect(again.dialed.every((host) => host === "regional.test")).toBe(true);
+  expect(new Set(again.dialed)).toEqual(new Set(["regional.test", "global.test"]));
   expect((await again.offer()).relay).toBe("wss://regional.test");
+});
+
+it("opens the global relay immediately while measuring so offers work before measurement settles", async () => {
+  const gate = deferred<void>();
+  const f = await regionalFixture({ probeGate: gate.promise });
+  expect((await f.post("/start")).status).toBe(200);
+  await bounded(f.synced.global.promise);
+  const offer = await f.offer();
+  expect(offer.relay).toBe("wss://global.test");
+  const phone = await client({ localRelay: { port: f.relays.global.port } } as Awaited<ReturnType<typeof fixture>>, offer);
+  expect((await phone.http("/api/health")).status).toBe(200);
+  phone.close();
+  gate.resolve();
+  await bounded(f.synced.regional.promise);
+  expect(f.service.status()).toMatchObject({ phase: "online", relay: "wss://regional.test" });
 });
 
 it("stays on the global relay alone when a regional one is not much faster or the global one does not answer", async () => {

@@ -137,6 +137,8 @@ export interface DirectCarrierOptions {
   readonly resumeTable?: ResumeTable<RelaySession>;
   /** The suites this PC accepts, read once per connection as its hello arrives (suites.ts pcSuites); suite 1 alone without it. */
   readonly suites?: () => readonly number[];
+  /** Ovis-owned relay hints announced in AUTH_OK when the client offers RELAY_HINTS. */
+  readonly relayHints?: () => readonly string[] | undefined;
 }
 
 interface SocketData {
@@ -442,6 +444,7 @@ export class DirectCarrier {
         ...table && resumeKey ? { resumeTable: table, resumeKey } : {},
         onClose: () => carrier.release?.(),
         directCarriers: (tailnet) => this.advertised(tailnet),
+        ...(this.options.relayHints ? { relayHints: this.options.relayHints } : {}),
         onAuthenticated: (deviceId) => this.authenticated(id, carrier, deviceId),
         onChosen: () => carrier.chosen?.(),
         websocket: services.core.socketHandlers,

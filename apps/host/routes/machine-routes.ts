@@ -96,7 +96,7 @@ export function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer
       const { issuedKey, pairings } = eventSubscription(route, pathname === "/api/machines/events");
       const response = await handleMachineRequest(request, machines, {
         target, preferences, herdrSidebar, seen, browserPanels: ctx.services.browserPanels ?? undefined, pairings, relayBudget: ctx.relayBodyBudget,
-        readOnly: permissions.readOnly, owner: permissions.owner,
+        readOnly: permissions.readOnly, owner: permissions.owner, ownWindow,
         onRevoke: permissions.streamLifetime(devices), accountOpensAll: devices.opensAll(), ovisPort: ctx.port,
         person: personCaller(route, { device: false }),
       });

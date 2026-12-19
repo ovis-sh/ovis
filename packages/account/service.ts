@@ -269,18 +269,20 @@ export class AccountService {
    * saved pairing lists with no proof), and upkeep of a listed PC proves nothing. A proof whose challenge was spent or ran
    * out on the way (a send again after no answer) is made anew once.
    */
-  async putPc(serverId: string, entry: { label: string; public_key: string; relay: string; os?: AccountOs } & PcProofFields, signal?: AbortSignal, again?: SendAgain, { prove = false }: { readonly prove?: boolean } = {}): Promise<void> {
+  async putPc(serverId: string, entry: { label: string; public_key: string; relay: string; os?: AccountOs } & PcProofFields, signal?: AbortSignal, again?: SendAgain, { prove = false }: { readonly prove?: boolean } = {}): Promise<DirectoryPc | null> {
     const account = await this.forOperation();
     const proved = (): Promise<PcAddProof | null> => prove
       ? account.addProof("list", serverId, async () => await account.listingOf(serverId, signal, again) === null ? "" : null, signal, again)
       : Promise.resolve(null);
     const send = (proof: PcAddProof | null) => account.proving(proof, () => account.call("PUT", `/v1/pcs/${serverId}`, proof === null ? entry : { ...entry, key_proof: proof }, signal, again));
     const proof = await proved();
-    try { await send(proof); }
+    let body: unknown;
+    try { body = await send(proof); }
     catch (error) {
       if (proof === null || !(error instanceof AccountServiceError && error.status === 400 && error.code === "challenge_invalid")) throw error;
-      await send(await proved());
+      body = await send(await proved());
     }
+    return isRecord(body) ? parsePc(body.pc) : null;
   }
 
   /**

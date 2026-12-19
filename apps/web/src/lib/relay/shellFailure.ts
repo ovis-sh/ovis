@@ -129,8 +129,10 @@ export function createShellFailure(p: ShellPorts) {
     }
     p.markedPairings.delete(attempt.offer.server_id);
     const rowEnded = restored === "none" && refused instanceof AccountPcError && refusalOf(refused) !== null;
-    if (forgetsDevice(failure)) markPcRemoved({ server_id: attempt.offer.server_id, account: null, why: "revoked", at: Date.now(), ...(attempt.offer.name ? { name: attempt.offer.name } : {}) });
-    if (forgetsDevice(failure) || rowEnded) await forgetRow(attempt).catch(() => undefined);
+    const forgot = forgetsDevice(failure) || rowEnded ? await forgetRow(attempt).catch(() => false) : false;
+    if (forgetsDevice(failure) && (attempt.accountOpen !== undefined || attempt.row === undefined || forgot)) {
+      markPcRemoved({ server_id: attempt.offer.server_id, account: null, why: "revoked", at: Date.now(), ...(attempt.offer.name ? { name: attempt.offer.name } : {}) });
+    }
     if (p.last !== attempt) return;
     p.refusedLinks.delete(attempt.offer.server_id);
     const mismatch = error instanceof ServerIdentityChangedError && error.saved !== undefined && error.offered !== undefined
@@ -178,10 +180,10 @@ export function createShellFailure(p: ShellPorts) {
     }
     return promoted;
   };
-  const forgetRow = async (attempt: Attempt): Promise<void> => {
-    if (attempt.accountOpen !== undefined || attempt.row === null) return;
-    if (attempt.row === undefined) await p.store.remove(attempt.offer.server_id);
-    else await p.store.removeRow(attempt.offer.server_id, attempt.row);
+  const forgetRow = async (attempt: Attempt): Promise<boolean> => {
+    if (attempt.accountOpen !== undefined || attempt.row === null) return false;
+    if (attempt.row === undefined) { await p.store.remove(attempt.offer.server_id); return true; }
+    return p.store.removeRow(attempt.offer.server_id, attempt.row, attempt.rowKey);
   };
   const reopenOlder = async (attempt: Attempt): Promise<"restored" | "none" | "superseded"> => {
     const kept = p.markedPairings.get(attempt.offer.server_id);

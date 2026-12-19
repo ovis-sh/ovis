@@ -70,6 +70,8 @@ export interface OtherPcCandidate {
   readonly check?: { readonly kind: string } | undefined;
   /** On a PC-served page only this browser sign-in and this verified directory route can open the row. */
   readonly browser?: { readonly account: string; readonly signInId: string; readonly serverPublicKey: string };
+  /** A browser-saved pairing in IndexedDB (migrated from legacy host relay-pcs or paired directly), opened without an account. */
+  readonly saved?: { readonly serverPublicKey: string; readonly direct?: readonly string[] | undefined };
 }
 
 /**

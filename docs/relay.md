@@ -489,7 +489,7 @@ it, and the identity reset is refused.
 
 ## How a connection is made
 
-1. **The PC connects.** With the relay on, the PC picks one active relay (a regional relay if faster,
+1. **The PC connects.** With the relay on, the PC chooses its primary relay (a regional relay if faster,
    else `wss://relay.ovis.sh`; see [Regional relays](#regional-relays)) and opens a control WebSocket to
    `<relay>/v1/ws?server_id=<id>&role=server&v=1&proof=1&public_key=<64 lowercase hex>`.
    The `server_id` is the first 16 bytes of
@@ -1123,22 +1123,30 @@ Angeles). Regional relay endpoints run the same relay (`apps/relay/bun.ts` behin
 the same unified `RELAY_PASS` policy) closer to them; the list is `REGIONAL_RELAYS` in
 [`packages/protocol/relay-regions.ts`](../packages/protocol/relay-regions.ts), now `relay-ap.ovis.sh` in Seoul.
 
-- **The PC chooses one relay.** A PC with no `OVIS_RELAY_URL` measures each relay's `/health` when
-  the relay starts (the best of two round trips after a warm-up). A regional relay that answers in at
-  most half the global relay's time, with both answering, is cached in `relay/region.json` under
-  `OVIS_STATE_DIR` for 24 hours; otherwise it uses `relay.ovis.sh`. The PC opens one active link to
-  that chosen relay (never dual simultaneous links), and advertises it in pairing offers and its
-  account directory listing. If a non-pinned regional relay hits three consecutive
-  `relay_unreachable` failures, the PC fails over its single link to `relay.ovis.sh`. Setting
-  `OVIS_RELAY_URL` pins the PC to that relay alone (no measuring, and no failover).
+- **The PC chooses a primary relay and keeps global reachability during rollout.** A PC with no
+  `OVIS_RELAY_URL` connects to `relay.ovis.sh` immediately on start (so pairing offers and existing
+  clients work during measurement) and measures each relay's `/health` (the best of two round trips
+  after a warm-up). A regional relay that answers in at most half the global relay's time, with both
+  answering, is cached in `relay/region.json` under `OVIS_STATE_DIR` for 24 hours and becomes the
+  PC's primary active relay advertised in pairing offers and its account directory listing; otherwise
+  it stays on `relay.ovis.sh`. While the primary relay is regional, the PC keeps a transitional
+  global `relay.ovis.sh` fallback link open and returns `[activeRelay, globalRelay]` in `AUTH_OK`
+  when a client offers `relay-hints-1`, so released `v0.5.17` mobile builds with global-only saved
+  pairings remain reachable and learn the regional relay. If a non-pinned regional relay hits three
+  consecutive `relay_unreachable` failures, the PC promotes the global fallback link (or opens
+  `relay.ovis.sh`) as its primary link. Setting `OVIS_RELAY_URL` pins the PC to that relay alone (no
+  measuring, no fallback link, and no failover).
 - **The client discovers Ovis relays in both directions.** A client (phone app, desktop app, or
   browser) tries Direct first when supported, then opens the PC's advertised relay (`offer.relay`).
   If that relay is unreachable or reports the PC offline (`RelayUnreachableError` or
   `RelayPcOfflineError`, before the PC answers), `openRelayChannelWithFallback` in
   [`packages/mux/relay-channel.ts`](../packages/mux/relay-channel.ts) tries the remaining Ovis-owned
   relays from `relayFallbacks(offer.relay)` (global <-> regional) in order and persists the working
-  Ovis relay on the saved pairing after `AUTH_OK`. A client never falls back from a self-hosted
-  relay, so a self-hosted one is never traded for Ovis's.
+  Ovis relay on the saved pairing after `AUTH_OK`. If `offer.relay` was left early on
+  `pc_online: false` and every fallback also reports the PC offline, the client rechecks
+  `offer.relay` once and waits for the PC to come online instead of abandoning it during startup
+  measurement. A client never falls back from a self-hosted relay, so a self-hosted one is never
+  traded for Ovis's.
 - **Single app origin.** Every hosted-app link uses `https://app.ovis.sh` regardless of which relay
   carries the session.
 

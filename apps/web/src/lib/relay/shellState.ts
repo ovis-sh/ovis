@@ -9,6 +9,7 @@ import type { openRelayTransport } from "./transport.ts";
 import type { checkPc } from "./pcStatus.ts";
 import { importPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
 import { MuxProtocolError } from "../../../../../packages/mux/relay-mux.ts";
+import { KEY_APPROVAL_CAUSES } from "../../../../../packages/protocol/pair-fingerprint.ts";
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
 import { decodeOffer, encodeOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -114,7 +115,7 @@ export type RelayShellState = { readonly accountSignIn?: true } & (
    * `hold`: the PC's structured account-open refusal; `pairing`: a new pairing, not a saved PC opening again;
    * `unseenRetryAt`: the PC has not read this device's sign-in from the account yet, and the page asks again then (ms)
    */
-  | { kind: "connecting"; name: string | null; approved?: true; pairing?: true; readonly hold?: HoldState; readonly waiting?: true; readonly unseenRetryAt?: number }
+  | { kind: "connecting"; name: string | null; approved?: true; pairing?: true; readonly hold?: HoldState; readonly waiting?: true; readonly unseenRetryAt?: number; readonly keyFingerprint?: string }
   | { kind: "ready"; name: string | null; server_id: string; enrollment?: EnrollmentState | "local" | EnrollmentCompletion }
   /** the phone's key for a PC whose identity changed is gone; only a new QR code from the PC pairs it again */
   | { kind: "forgotten"; name: string | null }
@@ -178,12 +179,18 @@ export function offerChangedOf(error: unknown, offer: RelayOffer): Extract<Relay
 }
 
 /** `code`: the attempt carried a pairing code; `paired`: it signed with a key the PC had admitted before. */
-export function failureOf(error: unknown, attempt: { code: boolean; paired: boolean }): RelayFailure {
+export function failureOf(error: unknown, attempt: { code: boolean; paired: boolean; approvalPending?: boolean }): RelayFailure {
   if (error instanceof UnsafeRelayDestinationError) return "bad-offer";
   // its code is unsupported_transport, but no update on either end helps
   if (error instanceof SecurityOfferChangedError) return "offer-changed";
   // the relay's own word, whatever the attempt was: the PC's account is past its limits
   if (error instanceof RelayNewSessionsRefusedError) return "new-devices-refused";
+  if (attempt.approvalPending && error instanceof MuxProtocolError && error.code === "auth_failed") {
+    if (error.message === KEY_APPROVAL_CAUSES.expired) return "pair-unanswered";
+    if (error.message === KEY_APPROVAL_CAUSES.declined) return "pair-declined";
+  }
+  if (attempt.approvalPending && (error instanceof RelayAdmissionTimeoutError || error instanceof RelayUnreachableError
+    || (error instanceof MuxProtocolError && (error.code === "timeout" || error.code === "internal_error")))) return "pair-unanswered";
   if (error instanceof ServerIdentityChangedError) return "identity-changed";
   if (error instanceof RelayRefusedError) return "relay-refused";
   if (error instanceof RelayUnreachableError) return "relay-unreachable";
@@ -286,6 +293,8 @@ export interface Attempt {
   row?: string | null;
   /** the saved pairing's public_spki when this attempt opened: validated inside the write transaction before promoting pending_key */
   rowKey?: string | null;
+  /** Client interoperability with v0.5.17 hosts: KEY_PENDING arrived and the PC screen is approving this key. */
+  approvalPending?: boolean;
   /** the account the pairing was prepared under, which the confirm named when it named one: what the device's record of this act goes to */
   recordFor?: string;
 }

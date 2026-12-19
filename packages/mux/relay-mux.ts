@@ -16,6 +16,11 @@ export const DIRECT_CARRIER = "direct-carrier";
  */
 export const DIRECT_TAILNET = "direct-tailnet";
 export const MAX_DIRECT_CARRIERS = 4;
+/** Offered by clients (including v0.5.17 mobile builds) that accept authenticated relay hints in AUTH_OK. */
+export const RELAY_HINTS = "relay-hints-1";
+export const MAX_RELAY_HINTS = 4;
+/** Offered on QR pairing for interoperability with released v0.5.17 Linux hosts requiring on-screen key proof. */
+export const KEY_PROOF_FEATURE = "key-proof-1";
 /**
  * Raise it only in a PR that makes the shell need a newer server API, with a changelog line. A
  * server below it gets the update screen (apps/web/src/lib/relay/skew.ts).
@@ -34,6 +39,7 @@ export const FrameType = {
   HTTP_DATA: 0x13, HTTP_END: 0x14, HTTP_STOP_REQUEST: 0x15,
   WS_OPEN: 0x20, WS_ACCEPT: 0x21, WS_DATA: 0x22, WS_CLOSE: 0x23,
   CREDIT: 0x30, RESET: 0x31,
+  KEY_CHALLENGE: 0x40, KEY_PROVE: 0x41, KEY_PENDING: 0x42,
 } as const;
 export type FrameType = typeof FrameType[keyof typeof FrameType];
 export const ACCOUNT_FEATURE = "account";
@@ -151,7 +157,7 @@ type Payloads = {
   readonly 0x01: { readonly protocol: "ovis-mux"; readonly versions: readonly number[]; readonly features: readonly string[]; readonly required_features: readonly string[] };
   readonly 0x02: { readonly protocol: "ovis-mux"; readonly version: 1; readonly features: readonly string[]; readonly limits: LimitsV1; readonly nonce: string; readonly server_version: string; readonly relay_protocol: number; readonly min_supported_client: string; readonly provisional?: true; readonly rekey_every?: number; readonly hello_sha256?: string; readonly resume_window_ms?: number };
   readonly 0x03: { readonly scheme: "device-key"; readonly device_id: string; readonly signature: string };
-  readonly 0x04: { readonly session_id: string; readonly device_id: string; readonly role: "drive" | "watch"; readonly direct?: readonly string[] };
+  readonly 0x04: { readonly session_id: string; readonly device_id: string; readonly role: "drive" | "watch"; readonly relays?: readonly string[]; readonly direct?: readonly string[] };
   readonly 0x05: { readonly code: SessionError; readonly message: string; readonly hold?: HoldState };
   readonly 0x06: { readonly code: "shutdown" | "id_exhausted"; readonly last_open_id: number; readonly drain_ms: number };
   readonly 0x07: bigint;
@@ -170,6 +176,9 @@ type Payloads = {
   readonly 0x23: { readonly code: number | null; readonly reason: string; readonly abort: boolean };
   readonly 0x30: bigint;
   readonly 0x31: { readonly code: StreamError; readonly message: string };
+  readonly 0x40: { readonly challenge: string };
+  readonly 0x41: { readonly signature: string };
+  readonly 0x42: Record<string, never>;
 };
 export type MuxFrame = {
   [T in FrameType]: { readonly type: T; readonly flags: number; readonly stream_id: number; readonly payload: Payloads[T] }
@@ -315,6 +324,16 @@ function directOrigin(value: unknown): string {
   requireProtocol(isDirectCarrier(result), "Invalid direct carrier");
   return result;
 }
+function relayOrigin(value: unknown): string {
+  const result = text(value, 255);
+  let valid = false;
+  try {
+    const url = new URL(result);
+    valid = url.protocol === "wss:" && url.origin === result;
+  } catch { valid = false; }
+  requireProtocol(valid, "Invalid relay origin");
+  return result;
+}
 
 type Subnet = readonly [number, number, number];
 const PRIVATE_IPV4: readonly Subnet[] = [[10, 0, 8], [172, 16, 12], [192, 168, 16], [169, 254, 16]];
@@ -380,6 +399,7 @@ function frameLimit(type: FrameType): number {
     case FrameType.PING: case FrameType.PONG: case FrameType.RECEIVED: case FrameType.PAIR:
     case FrameType.HTTP_ACCEPT: case FrameType.HTTP_STOP_REQUEST:
     case FrameType.WS_CLOSE: case FrameType.CREDIT: case FrameType.RESET:
+    case FrameType.KEY_CHALLENGE: case FrameType.KEY_PROVE: case FrameType.KEY_PENDING:
     default: return 1024;
   }
 }
@@ -389,7 +409,7 @@ function envelope(type: unknown, flags: unknown, id: unknown, size: number): Fra
   const f = integer(flags, 0, 0xffff);
   const mask = t === FrameType.HTTP_END ? 1 : t === FrameType.WS_DATA ? 7 : 0;
   requireProtocol((f & ~mask) === 0 && (t !== FrameType.WS_DATA || !(f & 4) || !!(f & 1)), "Reserved flags");
-  if (t < FrameType.HTTP_OPEN) requireProtocol(id === 0, "Session frame needs stream zero");
+  if (t < FrameType.HTTP_OPEN || t >= FrameType.KEY_CHALLENGE) requireProtocol(id === 0, "Session frame needs stream zero");
   else streamId(id, false);
   return t;
 }
@@ -427,6 +447,7 @@ function metadata(type: FrameType, flags: number, stream_id: number, input: unkn
     }
     case FrameType.AUTH_OK:
       return { ...common, type, payload: { session_id: hex(v.session_id, 32), device_id: hex(v.device_id, 16), role: choice(v.role, ["drive", "watch"]),
+        ...(v.relays === undefined ? {} : { relays: list(v.relays, MAX_RELAY_HINTS, relayOrigin) }),
         ...(v.direct === undefined ? {} : { direct: list(v.direct, MAX_DIRECT_CARRIERS, directOrigin) }) } };
     case FrameType.SESSION_ERROR:
       return { ...common, type, payload: sessionError(v) };
@@ -461,6 +482,12 @@ function metadata(type: FrameType, flags: number, stream_id: number, input: unkn
     }
     case FrameType.RESET:
       return { ...common, type, payload: { code: choice(v.code, STREAM_ERRORS), message: text(v.message, 256) } };
+    case FrameType.KEY_CHALLENGE:
+      return { ...common, type, payload: { challenge: base64url(v.challenge, 32) } };
+    case FrameType.KEY_PROVE:
+      return { ...common, type, payload: { signature: base64url(v.signature, 64) } };
+    case FrameType.KEY_PENDING:
+      return { ...common, type, payload: {} };
     case FrameType.PING: case FrameType.PONG: case FrameType.RECEIVED: case FrameType.HTTP_ACCEPT:
     case FrameType.HTTP_DATA: case FrameType.HTTP_STOP_REQUEST: case FrameType.WS_DATA: case FrameType.CREDIT:
     default: throw new MuxProtocolError("protocol_error", "Not a metadata frame");
@@ -558,6 +585,7 @@ export function decodeFrame(bytes: Uint8Array, filterRequestHeaders = false): Mu
     case FrameType.SESSION_ERROR: case FrameType.GOAWAY: case FrameType.PAIR: case FrameType.HTTP_OPEN:
     case FrameType.HTTP_HEADERS: case FrameType.HTTP_END: case FrameType.WS_OPEN: case FrameType.WS_ACCEPT:
     case FrameType.WS_CLOSE: case FrameType.RESET:
+    case FrameType.KEY_CHALLENGE: case FrameType.KEY_PROVE: case FrameType.KEY_PENDING:
     default: return metadata(type, flags, stream_id, parseMetadata(payload), filterRequestHeaders);
   }
 }
@@ -608,6 +636,7 @@ export function encodeFrame(frame: MuxFrame): Uint8Array {
     case FrameType.SESSION_ERROR: case FrameType.GOAWAY: case FrameType.PAIR: case FrameType.HTTP_OPEN:
     case FrameType.HTTP_HEADERS: case FrameType.HTTP_END: case FrameType.WS_OPEN: case FrameType.WS_ACCEPT:
     case FrameType.WS_CLOSE: case FrameType.RESET:
+    case FrameType.KEY_CHALLENGE: case FrameType.KEY_PROVE: case FrameType.KEY_PENDING:
     default:
       payload = object(metadata(type, flags, stream_id, frame.payload).payload);
       size = jsonBytes(payload);

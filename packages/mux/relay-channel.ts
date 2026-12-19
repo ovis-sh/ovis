@@ -14,8 +14,9 @@ import type { SecureChannel, Transport } from "./relay-e2ee.ts";
 import {
   ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, DIRECT_CARRIER,
   DIRECT_TAILNET, E2EE_REKEY, E2EE_RESUME, E2EE_SUITE, FrameType, isDirectCarrier, isTailnetCarrier,
-  LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, RELAY_PROTOCOL, SERVER_TIME_HEADER,
+  KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, RELAY_PROTOCOL, SERVER_TIME_HEADER,
 } from "./relay-mux.ts";
+import { pairFingerprint, PENDING_MS, signPairProof } from "../protocol/pair-fingerprint.ts";
 import { MuxEngine, MUX_SETUP_MS } from "./relay-mux-engine.ts";
 import type { MuxClock, MuxOptions, SessionFrame } from "./relay-mux-engine.ts";
 import { isWssOrigin, SERVER_ID_PATTERN } from "./relay-offer.ts";
@@ -212,6 +213,11 @@ export interface RelayChannelOptions {
    * proof arrived. Rejects with RelayResumeRefusedError or RelayResumeMissedError.
    */
   readonly resume?: ClientResumeAttempt;
+  /**
+   * Client interoperability with released v0.5.17 Linux hosts requiring on-screen key proof (`key-proof-1`):
+   * called once the PC sends KEY_PENDING with the fingerprint this device computed itself over the challenge.
+   */
+  readonly keyProof?: (fingerprint: string) => void;
   /** The clock of the channel's engine and of its resume attempts; the page's monotonic clock by default. */
   readonly clock?: MuxClock;
   /**
@@ -322,6 +328,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       ...offerResume ? [E2EE_RESUME] : [],
       ...opensAll ? [ACCOUNT_OPENS_ALL_FEATURE] : [],
       ...offer.code === undefined ? [ACCOUNT_LISTING_ERRORS] : [],
+      ...offer.code !== undefined && options.keyProof !== undefined ? [KEY_PROOF_FEATURE] : [],
     ];
     const directFeatures: readonly string[] = options.offerDirect ? [DIRECT_CARRIER, ...options.offerTailnet ? [DIRECT_TAILNET] : []] : [];
     let secure: SecureChannel | undefined;
@@ -332,6 +339,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     let passed: Uint8Array | undefined;
     let answered: Uint8Array | undefined;
     let provisionalNonce: string | undefined;
+    let keyProof: { readonly fingerprint: string; shown: boolean } | undefined;
     let server: RelayServerInfo = { version: "", relayProtocol: RELAY_PROTOCOL };
     let receipt: Uint8Array | undefined;
     let incoming = Promise.resolve();
@@ -487,6 +495,27 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           await send({ type: FrameType.AUTH, flags: 0, stream_id: 0,
             payload: { scheme: "device-key", device_id: device.device_id, signature } });
         }
+        return;
+      }
+      // Client interoperability with released v0.5.17 Linux hosts requiring key-proof-1 on QR pairing:
+      // one challenge per pairing; a second challenge or one without offering key-proof-1 fails.
+      if (phase === "auth" && frame.type === FrameType.KEY_CHALLENGE && offer.code !== undefined && options.keyProof !== undefined && keyProof === undefined) {
+        const fingerprint = await pairFingerprint(offer.server_id, frame.payload.challenge, device.public_spki);
+        const signature = await signPairProof(offer.server_id, frame.payload.challenge, device.public_spki, device.private_key);
+        options.signal?.throwIfAborted();
+        expect(PENDING_MS + 10_000, () => new RelayAdmissionTimeoutError("auth"));
+        mux?.extendSetup(PENDING_MS + 10_000);
+        await send({ type: FrameType.KEY_PROVE, flags: 0, stream_id: 0, payload: { signature } });
+        keyProof = { fingerprint, shown: false };
+        return;
+      }
+      if (phase === "auth" && frame.type === FrameType.KEY_PENDING && keyProof !== undefined) {
+        if (!keyProof.shown) {
+          expect(PENDING_MS + 10_000, () => new RelayAdmissionTimeoutError("auth"));
+          mux?.extendSetup(PENDING_MS + 10_000);
+          options.keyProof?.(keyProof.fingerprint);
+        }
+        keyProof = { ...keyProof, shown: true };
         return;
       }
       // Released v0.5.17 hosts answer HELLO with a final WELCOME after the provisional WELCOME this client signed in on.
@@ -1032,7 +1061,9 @@ export function orderDirectRoutes(carriers: readonly string[], worked?: string):
 /**
  * Opens through `first` (`offer.relay` by default), and when that attempt fails with RelayUnreachableError or
  * RelayPcOfflineError (before the PC answered, so no pairing code was spent), tries the remaining Ovis-owned relays
- * from `relayFallbacks(offer.relay)` in order. Self-hosted relays never fall back.
+ * from `relayFallbacks(offer.relay)` in order. If `first` was left early on `RelayPcOfflineError` and every fallback
+ * relay also reported the PC offline, waits once on `first` with `leavePcOffline: false` so a PC whose advertised
+ * relay comes online during startup is never abandoned. Self-hosted relays never fall back.
  */
 export async function openRelayChannelWithFallback<O extends Pick<RelayChannelOptions, "carrier" | "leavePcOffline">>(
   offer: RelayOffer, options: O, open: (offer: RelayOffer, options: O) => Promise<RelayChannel>, first = offer.relay,
@@ -1043,18 +1074,29 @@ export async function openRelayChannelWithFallback<O extends Pick<RelayChannelOp
   const start = first === offer.relay || fallbacks.includes(first) ? first : offer.relay;
   const candidates = [start, offer.relay, ...fallbacks].filter((relay, index, list) => list.indexOf(relay) === index);
   let missed: string | undefined;
+  let leftFirstOffline = false;
   for (let index = 0; index < candidates.length; index++) {
     const relay = candidates[index]!;
     const more = index < candidates.length - 1;
+    const willRecheckFirst = offer.code !== undefined && index > 0 && !more && leftFirstOffline;
     try {
       const channel = await attempt(relay, {
         ...options,
-        leavePcOffline: () => mayFallBack() && more,
+        leavePcOffline: () => mayFallBack() && (more || willRecheckFirst),
       });
       return { channel, relay, candidates, ...(missed === undefined ? {} : { missed }) };
     } catch (error) {
-      if (!(error instanceof RelayUnreachableError || error instanceof RelayPcOfflineError) || !mayFallBack() || !more) throw error;
-      missed ??= relay;
+      if (!(error instanceof RelayUnreachableError || error instanceof RelayPcOfflineError) || !mayFallBack()) throw error;
+      if (index === 0 && error instanceof RelayPcOfflineError && more) leftFirstOffline = true;
+      if (more) { missed ??= relay; continue; }
+      if (willRecheckFirst && error instanceof RelayPcOfflineError) {
+        const channel = await attempt(start, {
+          ...options,
+          leavePcOffline: () => false,
+        });
+        return { channel, relay: start, candidates };
+      }
+      throw error;
     }
   }
   throw new RelayUnreachableError(null);

@@ -72,6 +72,9 @@ export function accountOpenPeer(identity: ReturnType<typeof generateKeyPair>, pe
         case FrameType.PAIR: reply = peer.pair?.(frame); break;
         case FrameType.WELCOME:
         case FrameType.AUTH_OK:
+        case FrameType.KEY_CHALLENGE:
+        case FrameType.KEY_PROVE:
+        case FrameType.KEY_PENDING:
         case FrameType.SESSION_ERROR:
         case FrameType.GOAWAY:
         case FrameType.PING:
