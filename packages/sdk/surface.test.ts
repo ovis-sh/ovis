@@ -380,6 +380,63 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       code: "missing_argument",
     });
 
+    // Nested inherited properties are also ignored (treated as missing).
+    const inheritedTarget = Object.create({ machineId: "m1", paneId: "p1", binding: "b1" }) as Record<string, unknown>;
+    await expect(
+      invokeSurface(client, "sessions.send", { paneId: "p1", message: "hi", target: inheritedTarget }),
+    ).rejects.toMatchObject({
+      kind: "usage",
+      code: "missing_argument",
+    });
+
+    // Prototype-pollution keys are rejected cleanly as unknown_option without polluting Object.prototype.
+    const protoPayload = JSON.parse('{"__proto__":{"polluted":true}}') as Record<string, unknown>;
+    await expect(invokeSurface(client, "machines.list", protoPayload)).rejects.toMatchObject({
+      kind: "usage",
+      code: "unknown_option",
+    });
+    expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+
+    // Array minItems / maxItems bounds are enforced at runtime.
+    await expect(invokeSurface(client, "machines.exec", { argv: [], cwd: "/tmp" })).rejects.toMatchObject({
+      kind: "usage",
+      code: "invalid_arguments",
+    });
+    await expect(
+      invokeSurface(client, "machines.exec", { argv: Array.from({ length: 257 }, (_, i) => `a${i}`), cwd: "/tmp" }),
+    ).rejects.toMatchObject({
+      kind: "usage",
+      code: "invalid_arguments",
+    });
+    await expect(invokeSurface(client, "jobs.start", { key: "k1", argv: [], cwd: "/tmp" })).rejects.toMatchObject({
+      kind: "usage",
+      code: "invalid_arguments",
+    });
+    await expect(
+      invokeSurface(client, "tasks.report", {
+        id: "task-1",
+        by: "p1",
+        outcome: "completed",
+        summary: "done",
+        artifacts: Array.from({ length: 17 }, (_, i) => `file-${i}.txt`),
+      }),
+    ).rejects.toMatchObject({
+      kind: "usage",
+      code: "invalid_arguments",
+    });
+    await expect(
+      invokeSurface(client, "tasks.report", {
+        id: "task-1",
+        by: "p1",
+        outcome: "completed",
+        summary: "done",
+        uploads: Array.from({ length: 17 }, (_, i) => ({ path: `f-${i}.txt`, base64: "QQ==" })),
+      }),
+    ).rejects.toMatchObject({
+      kind: "usage",
+      code: "invalid_arguments",
+    });
+
     expect(hostCalls).toBe(0);
   });
 
