@@ -2162,11 +2162,14 @@ describe("herdr-core adapter, agents", () => {
     expect(sidebarAgents(await sessionSnapshot(socket))).toEqual([]);
   });
 
-  it.each([0, 1])("shows Codex startup trust as a permission and only answers explicit choice %s", async (optionIndex) => {
+  it.each([0, 1, "stale"] as const)("shows Codex startup trust as a permission and handles answer %s", async (choice) => {
     jobInProc(codexJob);
     let text = CODEX_STARTUP_TRUST.replace("Back to Agent Command Center", "Go back to Agent Command Center");
     const keysSent: unknown[] = [];
-    const { socket, cores } = await posix([terminal("t1", owner)], {
+    const record = terminal("t1", owner);
+    const { socket, cores } = await posix([record], {
+      hello: () => ({ version: "0.1.23", features: [AUTOMATIC_INPUT_FEATURE] }),
+      "terminal.attach": () => ({ channel: cores.at(-1)!.channel(), terminal: record, automatic_input: true }),
       "terminal.read": () => ({ text, complete: true, how: "screen" }),
       "terminal.keys": ({ keys }) => {
         keysSent.push(keys);
@@ -2190,11 +2193,13 @@ describe("herdr-core adapter, agents", () => {
     expect(keysSent).toEqual([]);
     expect(cores.flatMap((core) => [...core.typed, ...core.automatic])).toEqual([]);
     const post = new URL("/api/pane/prompt/answer", url);
-    const body = JSON.stringify({ pane_id: "t1", prompt_id: prompt.id, option_index: optionIndex });
+    if (choice === "stale") text += "\n› Ask Codex to do anything\n";
+    const body = JSON.stringify({ pane_id: "t1", prompt_id: prompt.id, option_index: choice === 1 ? 1 : 0 });
     const reply = await handlePromptRequest(new Request(post, { method: "POST", body }), post, { openCodeState });
-    expect(reply?.status).toBe(200);
-    expect(keysSent).toEqual(optionIndex === 0 ? [["enter"]] : [["down"], ["enter"]]);
-    expect(cores.flatMap((core) => [...core.typed, ...core.automatic])).toEqual([]);
+    expect(reply?.status).toBe(choice === "stale" ? 409 : 200);
+    expect(keysSent).toEqual(choice === 1 ? [["down"]] : []);
+    expect(cores.flatMap((core) => core.automatic.map(({ text }) => text))).toEqual(choice === "stale" ? [] : ["\r"]);
+    expect(cores.flatMap((core) => core.typed)).toEqual([]);
   });
 
   it.each(["darwin", "win32"] as const)("does not read the local Linux job for %s", async (platform) => {
