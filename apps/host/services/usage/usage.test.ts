@@ -655,6 +655,22 @@ describe("providers", () => {
     expect(requests).toHaveLength(1);
   });
 
+  it("reports expired instead of failed when a Claude token expires while a 403 request is in flight", async () => {
+    write(join(home, ".claude", ".credentials.json"), { claudeAiOauth: { accessToken: "k", expiresAt: NOW + 5_000 } });
+    write(join(home, ".claude.json"), { oauthAccount: { accountUuid: "a" } });
+    const base = context();
+    const slowCtx: UsageContext = {
+      ...base,
+      fetch: async () => {
+        now += 6_000;
+        return new Response(JSON.stringify({ error: { message: "Request not allowed" } }), { status: 403, headers: { "content-type": "application/json" } });
+      },
+    };
+    const [usage] = (await new UsageService(slowCtx, only("claude")).report()).providers;
+    expect(usage).toMatchObject({ problem: "expired" });
+    expect(usage).not.toHaveProperty("statusline_offer");
+  });
+
   it("offers the status line only for the sign-in whose config directory the switch changes", async () => {
     write(join(home, ".claude-work", ".credentials.json"), { claudeAiOauth: { accessToken: "work", expiresAt: NOW + HOUR } });
     replies.set(CLAUDE_USAGE, { status: 403, body: { error: { message: "Request not allowed" } } });
