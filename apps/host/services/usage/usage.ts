@@ -714,13 +714,11 @@ export interface UsageRequestPeerOptions {
       report: UsageReport,
       options?: {
         readonly refresh?: boolean;
-        readonly includeWindowPcs?: boolean | undefined;
         readonly isEnabled?: (() => boolean) | undefined;
         readonly excludedKeys?: (() => ReadonlySet<string> | null) | undefined;
       },
     ): Promise<UsageReport>;
   } | undefined;
-  readonly includeWindowPcs?: boolean;
   readonly isEnabled?: () => boolean;
   readonly excludedKeys?: () => ReadonlySet<string> | null;
   readonly onReport?: (report: UsageReport) => void;
@@ -743,7 +741,6 @@ export async function handleUsageRequest(
   const merged = peer?.peerSync && fetched.removedReadable && enabledNow
     ? await peer.peerSync.merge(fetched.report, {
       refresh,
-      includeWindowPcs: peer.includeWindowPcs,
       isEnabled: peer.isEnabled,
       excludedKeys: peer.excludedKeys,
     })
@@ -799,7 +796,6 @@ export async function handleSharedUsageRequest(
   const merged = options.peerSync
     ? await options.peerSync.merge(fetched.report, {
       refresh,
-      includeWindowPcs: false,
       isEnabled: options.isEnabled,
       excludedKeys: options.excludedKeys,
     })

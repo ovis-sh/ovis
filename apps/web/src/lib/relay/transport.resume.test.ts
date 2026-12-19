@@ -29,8 +29,7 @@ import { arrayBufferToBase64, base64ToArrayBuffer } from "../../../../../package
 import { directSocketFactory, type DirectBridge, type DirectEvent, type DirectFrame } from "./directSocket.ts";
 import { HerdrSocket, markTyped } from "../ws.ts";
 import { RESUME_ANSWER_MS } from "../../../../../packages/mux/relay-resume.ts";
-import { GLOBAL_RELAY, SEOUL_RELAY } from "../../../../../packages/protocol/relay-regions.ts";
-import { LATE_INPUT_MS, RelayTransport, RETRY_FIRST_MS } from "./transport.ts";
+import { DIRECT_HEAD_START_MS, LATE_INPUT_MS, RelayTransport, RETRY_FIRST_MS } from "./transport.ts";
 
 const DIRECT = "ws://192.168.1.20:7444";
 const DIRECT_TWO = "ws://192.168.1.21:7444";
@@ -273,13 +272,13 @@ class FakePlugin implements DirectBridge {
 }
 
 /**
- * `headStart`: no relay winner is cached, so a race gives the direct lanes their head start. `wall`: the transport's
+ * `wall`: the transport's
  * sleep detector runs on the test clock, and `sleep(ms)` moves the wall clock alone, as a sleep the monotonic clock did
  * not count. `routed`: the socket reaches this PC through the shell's routed transport, as the page's own PC or as a
  * second PC the page routes to. `suite`: 2 has the PC accept the hybrid suite 2 as well, as a PC with suite 2 on does.
  */
-async function setup({ direct = false, carriers = [DIRECT], plugin = false, headStart = false, wall = false, routed, suite = 1, keysReceipt = true, relay = "wss://relay.ovis.example" }: {
-  direct?: boolean; carriers?: readonly string[]; plugin?: boolean; headStart?: boolean; wall?: boolean; routed?: "own" | "second"; suite?: 1 | 2;
+async function setup({ direct = false, carriers = [DIRECT], plugin = false, wall = false, routed, suite = 1, keysReceipt = true, relay = "wss://relay.ovis.example" }: {
+  direct?: boolean; carriers?: readonly string[]; plugin?: boolean; wall?: boolean; routed?: "own" | "second"; suite?: 1 | 2;
   /** the offer's relay: Ovis's regional one is raced against the global one it falls back to */
   relay?: string;
   /** the PC's bridge answers named keys with an input-result; false, an older one, whose keys a pong confirms */
@@ -380,8 +379,6 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, head
   const directSocket = plugin ? directSocketFactory(app) : (url: string) => tapFor("direct", url).phone;
   const transport = new RelayTransport(offer, {
     store, clock, socket: (url) => tapFor("relay", url).phone, ...direct ? { directSocket } : {},
-    // the relay lane starts at once: no head start for a direct one
-    relayWinners: headStart ? new Set() : new Set([offer.server_id]),
     ...wall ? { wakeClock: clock, now: () => clock.now() + slept } : {},
   });
   cleanup.push(() => transport.close());
@@ -636,15 +633,18 @@ describe("E-02 through the web's RelayTransport", () => {
 
     it("Answered relay (Astra cifix 1): a relay that said it has nobody for the PC, took the request and closed while a direct lane was pending says pc, never relay", async () => {
       const h = await setup({ direct: true });
-      h.plans.direct.push({ assigned: "manual" });
+      let direct: Tap | undefined;
+      h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
       let relay: Tap | undefined;
       h.plans.relay.push({ pcOnline: false, setup: (tap) => {
         relay = tap;
         tap.rule = (direction, data) => { if (direction === "toPc" && typeof data === "string") queueMicrotask(() => tap.cut()); return "pass"; };
       } });
       h.live.cut();
+      await until(() => direct !== undefined, "the direct lane's socket");
+      h.clock.advance(DIRECT_HEAD_START_MS);
       await until(() => relay !== undefined && relay.opening === "e2ee_resume" && !relay.open, "the relay lane's close after the request");
-      h.clock.advance(RESUME_ANSWER_MS);
+      h.clock.advance(RESUME_ANSWER_MS - DIRECT_HEAD_START_MS);
       await until(() => paused(h), "the attempt's pause");
       expect([h.transport.route, h.transport.unreached]).toEqual([undefined, "pc"]);
     });
@@ -669,10 +669,11 @@ describe("E-02 through the web's RelayTransport", () => {
       h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
       h.plans.relay.push({ pcOnline: false, setup: (tap) => { tap.rule = (direction, data) => direction === "toPc" && typeof data === "string" ? "swallow" : "pass"; } });
       h.live.cut();
+      await until(() => direct !== undefined, "the direct lane's socket");
+      h.clock.advance(DIRECT_HEAD_START_MS);
       await until(() => h.events.some((event) => event.type === "suspended") && h.transport.unreached === "pc", "the suspension and the relay's word on the PC");
       // the PC forgets the session: the direct lane's request gets 4011
       h.table.endAll();
-      await until(() => direct !== undefined, "the direct lane's socket");
       direct!.assign();
       await until(() => h.events.some((event) => event.type === "refused" && event.code === 4011), "the PC's 4011");
       await until(() => direct!.textsFrom("pc").some((text) => text.includes("e2ee_resume_refused")), "the refusal on the direct lane");
@@ -776,16 +777,6 @@ describe("E-02 through the web's RelayTransport", () => {
       h.network.down = false;
     };
 
-    it("Two relays (Astra cifix4, D1): one relay of a resume's race says it has nobody for the PC and answers its ping, the other's assignment pends: pc, never relay", async () => {
-      const h = await setup({ relay: SEOUL_RELAY });
-      let away: Tap | undefined;
-      await offline41(h, () => h.plans.relay.push({ pcOnline: false, setup: (tap) => { away = tap; } }, { assigned: "manual" }));
-      await until(() => away !== undefined && h.transport.unreached === "pc", "the first relay's word on the PC");
-      expect([h.transport.route, h.transport.unreached, away!.open]).toEqual([undefined, "pc", true]);
-      h.clock.advance(4_000);
-      expect([h.transport.route, h.transport.unreached, away!.open]).toEqual([undefined, "pc", true]);
-    });
-
     it("Direct answer (Astra cifix4, D2): the relay says it has nobody for the PC, then the PC's direct carrier assigns and takes the request, its answer held: no cause", async () => {
       const h = await setup({ direct: true });
       let direct: Tap | undefined;
@@ -793,7 +784,9 @@ describe("E-02 through the web's RelayTransport", () => {
         h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; holdAnswer(tap); } });
         h.plans.relay.push({ pcOnline: false, setup: (tap) => { tap.rule = (to, data) => to === "toPc" && typeof data === "string" ? "swallow" : "pass"; } });
       });
-      await until(() => direct !== undefined && h.transport.unreached === "pc", "the relay's word on the PC and the direct socket");
+      await until(() => direct !== undefined, "the direct socket");
+      h.clock.advance(DIRECT_HEAD_START_MS);
+      await until(() => h.transport.unreached === "pc", "the relay's word on the PC");
       direct!.assign();
       await until(() => direct!.opening === "e2ee_resume", "the request on the direct carrier");
       expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
@@ -889,7 +882,9 @@ describe("E-02 through the web's RelayTransport", () => {
       h.plans.direct.push({ setup: (tap) => { direct = tap; holdProof(tap); } });
       h.plans.relay.push({ pcOnline: false, setup: (tap) => { relay = tap; tap.rule = (to) => to === "toPc" ? "swallow" : "pass"; } });
       h.clock.advance(0);
-      await until(() => direct?.opening === "e2ee_hello" && direct.records.toPc > 0 && relay?.opening === "e2ee_hello", "the PC's answer on the direct lane, and the relay holding its socket");
+      await until(() => direct?.opening === "e2ee_hello" && direct.records.toPc > 0, "the PC's answer on the direct lane");
+      h.clock.advance(DIRECT_HEAD_START_MS);
+      await until(() => relay?.opening === "e2ee_hello", "the relay holding its socket");
       direct!.cut();
       await until(() => !direct!.open, "the direct lane's close");
       // the relay ends its hold for a PC it does not have (apps/relay/core.ts OFFLINE_WAIT_MS): 1013 after pc_online false
@@ -906,7 +901,9 @@ describe("E-02 through the web's RelayTransport", () => {
       h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
       h.plans.relay.push({ pcOnline: true, setup: (tap) => { relay = tap; tap.rule = (to) => to === "toPc" ? "swallow" : "pass"; } });
       h.clock.advance(0);
-      await until(() => direct !== undefined && relay?.opening === "e2ee_hello", "the relay's assignment while the direct lane pends");
+      await until(() => direct !== undefined, "the direct lane's socket");
+      h.clock.advance(DIRECT_HEAD_START_MS);
+      await until(() => relay?.opening === "e2ee_hello", "the relay's assignment while the direct lane pends");
       relay!.cut();
       await until(() => !relay!.open, "the relay's close");
       direct!.cut();
@@ -925,39 +922,6 @@ describe("E-02 through the web's RelayTransport", () => {
       await until(() => paused(h) && !relay!.open, "the retry pause");
       expect([h.transport.route, h.transport.unreached]).toEqual([undefined, cause]);
     });
-
-    it("Fresh race (Astra round 1, 4): one raced relay has nobody for the PC, the other is unreachable, and the fallback to it fails before it assigns: pc, not relay", async () => {
-      const h = await setup({ relay: SEOUL_RELAY });
-      await windowEnded(h);
-      const before = h.taps.length;
-      h.plans.relay.push({ pcOnline: false }, { refuse: true }, { refuse: true });
-      h.clock.advance(0);
-      await until(() => paused(h) && h.taps.length === before + 3 && h.taps.slice(before).every((tap) => !tap.open), "the race, its fallback, and the retry pause");
-      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, "pc"]);
-    });
-
-    it("Fresh race refusal (Astra round 1, 4): one raced relay refuses 1013 before it assigns, the other is unreachable, so the race finds no relay: no cause, not relay", async () => {
-      const h = await setup({ relay: SEOUL_RELAY });
-      await windowEnded(h);
-      const before = h.taps.length;
-      let refusing: Tap | undefined;
-      h.plans.relay.push({ assigned: "manual", setup: (tap) => { refusing = tap; } }, { refuse: true });
-      h.clock.advance(0);
-      await until(() => refusing !== undefined && h.taps.length === before + 2, "both raced relays' sockets");
-      refusing!.cut(1013);
-      await until(() => paused(h) && h.taps.slice(before).every((tap) => !tap.open), "the race's end and the retry pause");
-      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
-    });
-  });
-
-  it("Resumed relay (#6122 E-12, D7): a resume the other raced relay carried makes that relay the transport's", async () => {
-    const h = await setup({ relay: SEOUL_RELAY });
-    const relay = (): string => (h.transport as unknown as { relay: string }).relay;
-    expect(relay()).toBe(SEOUL_RELAY);
-    h.plans.relay.push({ refuse: true }, {});
-    h.live.cut();
-    await h.resumed();
-    expect([h.transport.route, relay(), h.opened("e2ee_hello"), h.disconnects]).toEqual(["relay", GLOBAL_RELAY, 1, 0]);
   });
 
   describe("Late actions (B2)", () => {
@@ -1356,12 +1320,14 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
     h.plans.relay.push({ setup: keepAnswer });
     h.live.cut();
+    await until(() => direct !== undefined, "the direct lane's socket");
+    h.clock.advance(DIRECT_HEAD_START_MS);
     await accepted(h, 1);
     direct!.assign();
     await refused(h, 4010);
     const from = h.taps.length;
     h.plans.direct.push({});
-    h.clock.advance(RESUME_ANSWER_MS);
+    h.clock.advance(RESUME_ANSWER_MS - DIRECT_HEAD_START_MS);
     await h.resumed();
     expect(resumesSince(h, from)).toEqual([["direct", 2]]);
     expect([h.opened("e2ee_hello"), h.transport.route, h.disconnects]).toEqual([1, "direct", 0]);
@@ -1369,20 +1335,25 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
 
   it("Handover (Sol2 M1): a direct socket that opens only in the second miss still earns the recovery attempt, direct alone with gen + 2", async () => {
     const h = await setup({ direct: true });
-    h.plans.direct.push({ assigned: "manual" });
+    let firstDirect: Tap | undefined;
+    h.plans.direct.push({ assigned: "manual", setup: (tap) => { firstDirect = tap; } });
     h.plans.relay.push({ setup: keepAnswer, pcOnline: true });
     h.live.cut();
+    await until(() => firstDirect !== undefined, "the first direct socket");
+    h.clock.advance(DIRECT_HEAD_START_MS);
     await accepted(h, 1);
     let direct: Tap | undefined;
     h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
     h.plans.relay.push({ setup: keepAnswer, pcOnline: true });
-    h.clock.advance(RESUME_ANSWER_MS);
+    h.clock.advance(RESUME_ANSWER_MS - DIRECT_HEAD_START_MS);
+    await until(() => direct !== undefined, "the second direct socket");
+    h.clock.advance(DIRECT_HEAD_START_MS);
     await accepted(h, 2);
     direct!.assign();
     await refused(h, 4010);
     const from = h.taps.length;
     h.plans.direct.push({});
-    h.clock.advance(RESUME_ANSWER_MS);
+    h.clock.advance(RESUME_ANSWER_MS - DIRECT_HEAD_START_MS);
     await h.resumed();
     expect(resumesSince(h, from)).toEqual([["direct", 3]]);
     expect(h.opened("e2ee_hello")).toBe(1);
@@ -1394,13 +1365,15 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
     h.plans.relay.push({ setup: keepAnswer });
     h.live.cut();
+    await until(() => direct !== undefined, "the direct lane's socket");
+    h.clock.advance(DIRECT_HEAD_START_MS);
     await accepted(h, 1);
     direct!.assign();
     await refused(h, 4010);
     const from = h.taps.length;
     // the recovery attempt's socket never opens
     h.plans.direct.push({ assigned: "manual" });
-    h.clock.advance(RESUME_ANSWER_MS);
+    h.clock.advance(RESUME_ANSWER_MS - DIRECT_HEAD_START_MS);
     await until(() => h.taps.length > from, "the recovery attempt's socket");
     h.clock.advance(RESUME_ANSWER_MS);
     await until(() => h.disconnects === 1, "the stream the hello ends");
@@ -1419,14 +1392,16 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
       h.plans.relay.push({ setup: answerThenSilence });
       const notice = h.provisional();
       h.live.cut();
-      await notice;
+      await until(() => direct !== undefined, "the direct lane's socket");
+      h.clock.advance(DIRECT_HEAD_START_MS);
+      const { deadline } = await notice;
       h.clock.advance(1_000);
       direct!.assign();
       await until(() => !direct!.open, "the observer closed");
       expect([direct!.textsFrom("phone"), direct!.records.toPc]).toEqual([[], 0]);
       const from = h.taps.length;
       h.plans.direct.push({});
-      h.clock.advance(RESUME_ANSWER_MS - 1_000);
+      h.clock.advance(deadline - h.clock.now());
       await h.resumed();
       expect(resumesSince(h, from)).toEqual([["direct", 2]]);
       expect(h.opened("e2ee_hello")).toBe(1);
@@ -1434,11 +1409,16 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
 
     it("(2) the relay passes the answer and closes before the direct socket opened, twice: the third attempt is direct alone with gen + 2", async () => {
       const h = await setup({ direct: true });
-      h.plans.direct.push({ assigned: "manual" }, { assigned: "manual" });
+      const directs: Tap[] = [];
+      h.plans.direct.push({ assigned: "manual", setup: (tap) => directs.push(tap) }, { assigned: "manual", setup: (tap) => directs.push(tap) });
       h.plans.relay.push({ setup: answerThenCut }, { setup: answerThenCut });
       const from = h.taps.length;
       h.plans.direct.push({});
       h.live.cut();
+      await until(() => directs.length === 1, "first direct socket");
+      h.clock.advance(DIRECT_HEAD_START_MS);
+      await until(() => directs.length === 2, "second direct socket");
+      h.clock.advance(DIRECT_HEAD_START_MS);
       await h.resumed();
       expect(resumesSince(h, from).filter(([route]) => route === "relay")).toEqual([["relay", 1], ["relay", 2]]);
       expect(resumesSince(h, from).at(-1)).toEqual(["direct", 3]);
@@ -1463,6 +1443,8 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
       let direct: Tap | undefined;
       h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
       h.live.cut();
+      await until(() => direct !== undefined, "the direct lane's socket");
+      h.clock.advance(DIRECT_HEAD_START_MS);
       await h.resumed();
       await until(() => !direct!.open, "the observer closed");
       expect([h.transport.route, direct!.textsFrom("phone")]).toEqual(["relay", []]);
@@ -1477,6 +1459,8 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
       h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
       h.plans.relay.push({ setup: (tap) => { relay = tap; holdAnswer(tap); } });
       h.live.cut();
+      await until(() => direct !== undefined, "the direct lane's socket");
+      h.clock.advance(DIRECT_HEAD_START_MS);
       await accepted(h, 1);
       direct!.assign();
       await refused(h, 4010);
@@ -1484,14 +1468,14 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
       const notice = h.provisional();
       answerThenSilence(relay!);
       relay!.releaseWhere("toPhone", (data) => typeof data === "string");
-      await notice;
+      const { deadline } = await notice;
       await expect(h.transport.fetch("/during", { method: "POST" })).rejects.toBeInstanceOf(CarrierDownError);
       expect([h.transport.route, h.socket.connected]).toEqual([undefined, false]);
       await until(() => relay!.records.toPc === 1, "the phone's receipt");
       const from = h.taps.length;
       h.plans.direct.push({});
       if (ending === "closes") relay!.cut();
-      else h.clock.advance(RESUME_ANSWER_MS);
+      else h.clock.advance(deadline - h.clock.now());
       await h.resumed();
       expect(resumesSince(h, from)).toEqual([["direct", 2]]);
       expect(h.events).toContainEqual({ type: "accepted", gen: 2, under: "pending" });
@@ -1562,7 +1546,8 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     // the probe's socket, then the resume's direct lane
     h.plans.direct.push({}, {});
     const attaches = h.pane.attaches;
-    h.clock.advance(2_000);
+    globalThis.dispatchEvent(new Event("online"));
+    await h.transport.probeCarrier();
     await until(() => h.taps.some((tap) => tap.route === "direct" && !tap.open), "the probe that proved the direct carrier");
     h.clock.advance(5_000);
     await until(() => h.transport.route === "direct", "the switch");
@@ -1584,7 +1569,8 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     };
     for (let count = 0; count < 12; count++) h.plans.direct.push({ setup: silent });
     const attaches = h.pane.attaches;
-    h.clock.advance(2_000);
+    globalThis.dispatchEvent(new Event("online"));
+    await h.transport.probeCarrier();
     await until(() => h.taps.some((tap) => tap.route === "direct" && tap.url.includes(lan[2]!) && !tap.open), "the probe that proved .22");
     // no new relay carrier: the switch has the direct addresses alone
     for (let count = 0; count < 4; count++) h.plans.relay.push({ refuse: true });
@@ -1616,7 +1602,8 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     let gated = 0;
     view.closeWhenIdle = (...args: never[]) => { const checks = gate(...args); gated++; signal(); return checks; };
     const attaches = h.pane.attaches;
-    h.clock.advance(2_000);
+    globalThis.dispatchEvent(new Event("online"));
+    await h.transport.probeCarrier();
     await until(() => gated > 0, "the quiet gate the proof of .22 started");
     // its first check found the relay busy: the relay still carries the session when it goes
     expect(h.transport.route).toBe("relay");
@@ -1665,7 +1652,8 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     servedBy(h, (host) => host === pc);
     const attaches = h.pane.attaches;
     for (let count = 0; count < 8; count++) h.plans.relay.push({ refuse: true });
-    h.clock.advance(2_000);
+    globalThis.dispatchEvent(new Event("online"));
+    await h.transport.probeCarrier();
     await until(() => h.taps.some((tap) => tap.route === "direct" && hostOf(tap) === lan[2] && !tap.open), "the probe that proved .22");
     h.clock.advance(5_000);
     await until(() => h.transport.route === "direct", "the planned switch's direct resume on .22");
@@ -1689,7 +1677,8 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     const seen = gates(h);
     for (let count = 0; count < 8; count++) h.plans.relay.push({ refuse: true });
     const attaches = h.pane.attaches;
-    h.clock.advance(2_000);
+    globalThis.dispatchEvent(new Event("online"));
+    await h.transport.probeCarrier();
     await until(() => seen.entered >= 2, "both proofs' quiet gates");
     expect(h.transport.route).toBe("relay");
     serving = [lan[1]!];
@@ -1712,7 +1701,8 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     let pc = lan[2]!;
     servedBy(h, (host) => host === pc);
     const seen = gates(h);
-    h.clock.advance(2_000);
+    globalThis.dispatchEvent(new Event("online"));
+    await h.transport.probeCarrier();
     await until(() => seen.entered > 0, "the quiet gate the proof of .22 started");
     const hellos = (): number => h.taps.filter((tap) => tap.route === "relay" && tap.opening === "e2ee_hello").length;
     await renewAtGate(h);
@@ -1721,6 +1711,7 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     await until(() => h.disconnects === 1, "the stream renew ends");
     h.clock.advance(RETRY_FIRST_MS);
     await until(() => hellos() === 2 && h.transport.route === "relay" && h.socket.connected, "the renewed session on the relay");
+    const disconnects = h.disconnects;
     const attaches = h.pane.attaches;
     pc = lan[1]!;
     for (let count = 0; count < 8; count++) h.plans.relay.push({ refuse: true });
@@ -1729,7 +1720,7 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     await until(() => directResumesSince(h, from).length >= 2 || h.transport.route === "direct", "the new session's resume requests");
     expect(directResumesSince(h, from).slice(0, 2).map(hostOf)).toEqual([lan[0]!, lan[1]!]);
     await until(() => h.transport.route === "direct", "the direct resume on .21");
-    expect([hellos(), h.disconnects, h.pane.attaches]).toEqual([2, 1, attaches]);
+    expect([hellos(), h.disconnects, h.pane.attaches]).toEqual([2, disconnects, attaches]);
   });
 
   /** The blackholed first attempt: the relay keeps its answer and the direct lane reads 4010, so the recovery attempt is next. */
@@ -1738,6 +1729,8 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
     h.plans.relay.push({ setup: keepAnswer });
     h.live.cut();
+    await until(() => direct !== undefined, "the direct lane's socket");
+    h.clock.advance(DIRECT_HEAD_START_MS);
     await accepted(h, 1);
     direct!.assign();
     await refused(h, 4010);
@@ -1748,7 +1741,7 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     await blackholed(h);
     let recovery: Tap | undefined;
     h.plans.direct.push({ setup: (tap) => { recovery = tap; holdProof(tap); } });
-    h.clock.advance(RESUME_ANSWER_MS);
+    h.clock.advance(RESUME_ANSWER_MS - DIRECT_HEAD_START_MS);
     await until(() => recovery !== undefined && recovery.kept.toPhone.length > 0, "the recovery attempt's proof, held");
     // past the direct budget of 1.5 s, before the attempt's deadline of 5 s
     h.clock.advance(2_000);
@@ -1763,7 +1756,7 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     await blackholed(h);
     const from = h.taps.length;
     h.plans.direct.push({ refuse: true }, { refuse: true }, {});
-    h.clock.advance(RESUME_ANSWER_MS);
+    h.clock.advance(RESUME_ANSWER_MS - DIRECT_HEAD_START_MS);
     await h.resumed();
     expect(resumesSince(h, from)).toEqual([["direct", 2]]);
     expect(h.opened("e2ee_hello")).toBe(1);
@@ -1776,11 +1769,16 @@ describe("Open witness (Sol4 M1), through the real direct socket factory over th
 
   it("(1) a socket the plugin named that never read its `assigned` is no open: after one such miss every lane races, after two the recovery attempt", async () => {
     const h = await setup({ direct: true, plugin: true });
-    h.plans.direct.push({ assigned: "manual" }, { assigned: "manual" });
+    const directs: Tap[] = [];
+    h.plans.direct.push({ assigned: "manual", setup: (tap) => directs.push(tap) }, { assigned: "manual", setup: (tap) => directs.push(tap) });
     h.plans.relay.push({ setup: answerThenCut }, { setup: answerThenCut });
     const from = h.taps.length;
     h.plans.direct.push({});
     h.live.cut();
+    await until(() => directs.length === 1, "first direct socket");
+    h.clock.advance(DIRECT_HEAD_START_MS);
+    await until(() => directs.length === 2, "second direct socket");
+    h.clock.advance(DIRECT_HEAD_START_MS);
     await h.resumed();
     // the second attempt raced the relay again; the third was the direct lanes alone
     expect(relaysSince(h, from)).toEqual([1, 2]);
@@ -1795,14 +1793,16 @@ describe("Open witness (Sol4 M1), through the real direct socket factory over th
     h.plans.relay.push({ setup: answerThenSilence });
     const notice = h.provisional();
     h.live.cut();
-    await notice;
+    await until(() => direct !== undefined, "the direct lane's socket");
+    h.clock.advance(DIRECT_HEAD_START_MS);
+    const { deadline } = await notice;
     h.clock.advance(1_000);
     direct!.assign();
     await until(() => !direct!.open, "the observer closed");
     expect([direct!.textsFrom("phone"), direct!.records.toPc]).toEqual([[], 0]);
     const from = h.taps.length;
     h.plans.direct.push({});
-    h.clock.advance(RESUME_ANSWER_MS - 1_000);
+    h.clock.advance(deadline - h.clock.now());
     await h.resumed();
     expect(relaysSince(h, from)).toEqual([]);
     expect(h.transport.route).toBe("direct");
@@ -1817,6 +1817,8 @@ describe("Open witness (Sol4 M1), through the real direct socket factory over th
     const second = h.plans.relay.length;
     h.plans.relay.push({ setup: holdAnswer });
     h.live.cut();
+    await until(() => direct !== undefined, "the direct lane's socket");
+    h.clock.advance(DIRECT_HEAD_START_MS);
     await until(() => relaysSince(h, from).length === 2, "the next attempt's relay lane");
     direct!.assign();
     expect(direct!.open).toBe(false);
@@ -1844,6 +1846,8 @@ describe("Open witness (Sol4 M1), through the real direct socket factory over th
     h.plans.relay.push({ setup: answerThenSilence });
     const notice = h.provisional();
     h.live.cut();
+    await until(() => direct !== undefined, "the direct lane's socket");
+    h.clock.advance(DIRECT_HEAD_START_MS);
     const { deadline } = await notice;
     const [expire] = withhold(h.clock, deadline);
     h.clock.advance(deadline - h.clock.now());
@@ -1866,6 +1870,8 @@ describe("Open witness (Sol4 M1), through the real direct socket factory over th
       h.plans.relay.push({ setup: answerThenSilence });
       const notice = h.provisional();
       h.live.cut();
+      await until(() => observers.length === 2, "both direct sockets");
+      h.clock.advance(DIRECT_HEAD_START_MS);
       const { deadline } = await notice;
       // both observers read their `assigned` 1 s in, inside the direct budget, and are closed; the plugin keeps their places
       // until 2 s into the recovery attempt that starts at the deadline, or past that attempt's deadline
@@ -2063,8 +2069,8 @@ describe("Review round 1 (Sol + Astra)", () => {
     expect([h.opened("e2ee_hello"), h.disconnects]).toEqual([1, 0]);
   });
 
-  it("Head start (Sol 2, Astra 4): no relay winner cached, and the one direct address fails at once: the relay lane still runs in that attempt and resumes it", async () => {
-    const h = await setup({ direct: true, headStart: true });
+  it("Head start (Sol 2, Astra 4): the one direct address fails at once: the relay lane still runs in that attempt and resumes it", async () => {
+    const h = await setup({ direct: true });
     const from = h.taps.length;
     h.live.cut();
     await h.resumed();

@@ -153,7 +153,7 @@ export type SessionSnapshot = Omit<HerdrSnapshot, "panes" | "workspaces"> & {
 };
 export type { WorkspaceMoved } from "./workspace-lifecycle.ts";
 
-export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, PairingIntent, RelayPairingRequest, RelayPairingsEvent, RemotePairingRequest, RemotePairingsEvent, PendingKey, PendingRedemptionsEvent, Machine, MachineEvent, MachineRoster, PaneTarget, SetupJob, SetupRequest, SetupAction, BridgeIdentity, BridgeHealth } from "./machines.ts";
+export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Machine, MachineEvent, MachineRoster, PaneTarget, SetupJob, SetupRequest, SetupAction, BridgeIdentity, BridgeHealth } from "./machines.ts";
 
 /** Machine API (same token gate; mutations require X-Herdr-Machine: 1 + same origin)
  * GET /api/health?scope=bridge -> BridgeHealth, never waits for herdr (a driving owner is told herdr_runtime too)
@@ -720,8 +720,6 @@ export interface RelayStatus {
   readonly sessions: number;
   readonly blocked: null | "serve_only" | "identity_unreadable";
   readonly error: string | null;
-  /** GET /api/relay opt-in to the sidebar's automatic account-PC linking. Absent means manual only. */
-  readonly sidebar_auto_link_account_pcs?: true;
   /** why, as a fixed code, whenever `error` says something (null otherwise); absent from an older server */
   readonly error_code?: RelayErrorCode | null;
   /**
@@ -732,6 +730,10 @@ export interface RelayStatus {
   readonly account_named?: boolean;
   /** This PC's relay ID (null before it has one), to this PC's own window and CLI only; absent elsewhere and from an older server. */
   readonly server_id?: string | null;
+  /** This PC's relay public key (null before it has one), to this PC's own window and CLI only; absent elsewhere and from an older server. */
+  readonly public_key?: string | null;
+  /** This PC's display name for account listing (null when absent), to this PC's own window and CLI only; absent elsewhere and from an older server. */
+  readonly name?: string | null;
   /** The account named for this PC (`account_named`), to its own window and CLI only, as `server_id`. */
   readonly relay_account?: string | null;
   /**
