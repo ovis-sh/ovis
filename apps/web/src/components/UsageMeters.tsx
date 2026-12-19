@@ -137,13 +137,13 @@ function rowClasses(compact: boolean, stale: boolean, severity: WindowSeverity) 
   const warn = severity === "warn";
   const over = severity === "over";
   const row = compact
-    ? "grid grid-cols-[minmax(0,1fr)_auto_auto] [@media(max-width:340px)]:grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-1.5 gap-y-[2.5px] text-[11px] leading-[1.25]"
+    ? "grid grid-cols-[minmax(0,1fr)_auto_auto] [@media(max-width:340px)]:grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-1.5 gap-y-[3px] text-[11.5px] leading-[1.3]"
     : "grid grid-cols-[minmax(0,1fr)_auto_auto] [@media(max-width:480px)]:grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1 text-xs";
   const label = compact
     ? `col-start-1 row-start-1 min-w-0 truncate ${stale ? "text-text-dim" : "text-text"}`
     : `min-w-0 [overflow-wrap:break-word] [@media(max-width:480px)]:col-start-1 [@media(max-width:480px)]:row-start-1 ${stale ? "text-text-dim" : "text-text"}`;
   const reset = compact
-    ? "col-start-2 row-start-1 min-w-0 text-right text-text-dim text-[10px] leading-none whitespace-nowrap [@media(max-width:340px)]:col-span-full [@media(max-width:340px)]:row-start-auto [@media(max-width:340px)]:order-2 [@media(max-width:340px)]:justify-self-start [@media(max-width:340px)]:text-left [@media(max-width:340px)]:whitespace-normal"
+    ? "col-start-2 row-start-1 min-w-0 text-right text-text-dim text-[10.5px] leading-none whitespace-nowrap [@media(max-width:340px)]:col-span-full [@media(max-width:340px)]:row-start-auto [@media(max-width:340px)]:order-2 [@media(max-width:340px)]:justify-self-start [@media(max-width:340px)]:text-left [@media(max-width:340px)]:whitespace-normal"
     : "text-text-dim whitespace-nowrap [@media(max-width:480px)]:col-span-full [@media(max-width:480px)]:order-2 [@media(max-width:480px)]:justify-self-start [@media(max-width:480px)]:text-2xs [@media(max-width:480px)]:leading-[var(--lh-tight)] [@media(max-width:480px)]:whitespace-normal [@media(max-width:480px)]:[overflow-wrap:break-word]";
   const valueColor = stale || over ? "text-text-dim" : high ? "text-status-blocked" : warn ? "text-notice" : "text-text-strong";
   const value = compact
@@ -256,7 +256,7 @@ export function UsageWindowRows({ usage, now, count, compact = false }: { usage:
     .join(" · ");
   return (
     <div
-      className={`usage-rows flex flex-col [--usage-value-min:5.5em] data-[usage-count=left]:[--usage-value-min:7em] ${compact ? "gap-[5px]" : "gap-[var(--space-1-5)] [@media(max-width:480px)]:gap-[var(--space-2-5)]"}`}
+      className={`usage-rows flex flex-col [--usage-value-min:5.5em] data-[usage-count=left]:[--usage-value-min:7em] ${compact ? "gap-1.5" : "gap-[var(--space-1-5)] [@media(max-width:480px)]:gap-[var(--space-2-5)]"}`}
       data-usage-count={count}
     >
       {primary.map((window, index) => (
@@ -269,13 +269,13 @@ export function UsageWindowRows({ usage, now, count, compact = false }: { usage:
             aria-expanded={showSecondary}
             aria-label={t("Model limits")}
             onClick={() => setShowSecondary((open) => !open)}
-            className="usage-secondary-toggle flex items-center gap-0.5 min-w-0 w-full px-0 py-0 border-0 bg-transparent text-left text-[10px] leading-tight text-text-dim hover:text-text cursor-pointer"
+            className="usage-secondary-toggle flex items-center gap-0.5 min-w-0 w-full px-0 py-0 border-0 bg-transparent text-left text-[10.5px] leading-tight text-text-dim hover:text-text cursor-pointer"
           >
             {showSecondary ? <ChevronDown size={11} aria-hidden="true" className="shrink-0 opacity-75" /> : <ChevronRight size={11} aria-hidden="true" className="shrink-0 opacity-75" />}
             <span className="truncate">{showSecondary ? t("Model limits") : secondarySummary}</span>
           </button>
           {showSecondary && (
-            <div className="usage-secondary-rows flex flex-col gap-[5px] pl-2 border-l border-border/80">
+            <div className="usage-secondary-rows flex flex-col gap-1.5 pl-2 border-l border-border/80">
               {secondary.map((window, index) => (
                 <WindowRow key={`s-${index}`} window={window} now={now} count={count} compact={compact} stale={stale} shortLabel={secondaryScopeName(window, t)} />
               ))}
@@ -307,7 +307,6 @@ function Provider({
   usage,
   now,
   count,
-  grouped,
   onLocalLogin,
   onFollow,
   watching,
@@ -316,7 +315,6 @@ function Provider({
   usage: ShownUsage;
   now: number;
   count: UsageCount;
-  grouped: boolean;
   onLocalLogin: ((paneId: string) => void) | undefined;
   onFollow: (request: Extract<UsageLoginRequest, { provider: "claude" | "codex" }>) => void;
   watching: boolean;
@@ -324,7 +322,6 @@ function Provider({
 }) {
   const t = useT();
   const statusline = useStatuslineSwitch(false);
-  const name = PROVIDER_NAME[usage.id];
   const offered = onLocalLogin !== undefined && canSignInAgain(usage);
   const problem = problemText(t, usage, offered);
   const recorded = recordedNote(usage, now);
@@ -333,44 +330,33 @@ function Provider({
     : usage.mergedSources === "local+hub"
       ? `${remoteOriginName ?? t("This PC")} · ${t("Hub")}`
       : isHubAccount(usage) ? t("Hub") : null;
+  const hasHeader = usage.account !== null || usage.plan !== null || sourceLabel !== null;
   return (
     <section
-      className={`usage-provider${usage.recorded?.stale ? " is-stale" : ""} flex flex-col gap-1 ${
-        grouped
-          ? "px-2 py-1.5"
-          : "pt-1.5 first:pt-0 border-t first:border-t-0 border-border/60"
-      }`}
+      className={`usage-provider${usage.recorded?.stale ? " is-stale" : ""} flex flex-col gap-1.5 rounded-lg border border-border/65 bg-bg/50 px-2.5 py-2`}
       aria-label={usageName(usage)}
     >
-      <header className="usage-provider-head flex items-center gap-1 min-w-0">
-        {grouped ? (
-          <>
-            <span className="usage-account min-w-0 flex-1 overflow-hidden text-text-strong text-[11px] font-medium leading-tight text-ellipsis whitespace-nowrap" title={usage.account ?? undefined}>{usage.account ?? name}</span>
-            {usage.plan && <span className="usage-plan inline-flex items-center h-[15px] px-1 border border-border rounded-pill text-text-dim font-mono text-[9.5px] leading-none capitalize shrink-0">{usage.plan}</span>}
-            {sourceLabel && <span className="usage-source inline-flex items-center h-[15px] px-1 border border-border rounded-pill text-text-dim font-mono text-[9.5px] leading-none whitespace-nowrap shrink-0">{sourceLabel}</span>}
-          </>
-        ) : (
-          <>
-            <AgentMark agent={PROVIDER_MARK[usage.id]} size={13} />
-            <span className="usage-provider-name text-text-strong text-[11px] font-semibold leading-tight shrink-0">{name}</span>
-            {usage.plan && <span className="usage-plan inline-flex items-center h-[15px] px-1 border border-border rounded-pill text-text-dim font-mono text-[9.5px] leading-none capitalize shrink-0">{usage.plan}</span>}
-            {sourceLabel && <span className="usage-source inline-flex items-center h-[15px] px-1 border border-border rounded-pill text-text-dim font-mono text-[9.5px] leading-none whitespace-nowrap shrink-0">{sourceLabel}</span>}
-            {usage.account && <span className="usage-account flex-auto min-w-0 overflow-hidden text-text-dim text-[10px] leading-tight text-right text-ellipsis whitespace-nowrap" title={usage.account}>{usage.account}</span>}
-          </>
-        )}
-      </header>
-      {recorded && <p className="usage-note usage-recorded m-0 text-text-dim text-[10px] leading-tight [&>span]:block">{recorded.map((line) => <span key={line}>{line}</span>)}</p>}
+      {hasHeader && (
+        <header className="usage-provider-head flex items-center gap-1.5 min-w-0">
+          {usage.account !== null && (
+            <span className="usage-account min-w-0 flex-1 overflow-hidden text-text-strong text-[11.5px] font-medium leading-tight text-ellipsis whitespace-nowrap" title={usage.account}>{usage.account}</span>
+          )}
+          {usage.plan && <span className="usage-plan inline-flex items-center h-[16px] px-1.5 border border-border rounded-pill text-text-dim font-mono text-[10px] leading-none capitalize shrink-0">{usage.plan}</span>}
+          {sourceLabel && <span className="usage-source inline-flex items-center h-[16px] px-1.5 border border-border rounded-pill text-text-dim font-mono text-[10px] leading-none whitespace-nowrap shrink-0">{sourceLabel}</span>}
+        </header>
+      )}
+      {recorded && <p className="usage-note usage-recorded m-0 text-text-dim text-[10.5px] leading-tight [&>span]:block">{recorded.map((line) => <span key={line}>{line}</span>)}</p>}
       <UsageProblemNote usage={usage} offered={offered} />
       {offered && <UsageSignInAgain usage={usage} onStarted={onLocalLogin} onFollow={onFollow} />}
       {/* Claude's endpoint refused (a 403 to a token that has not expired), limited or failed: the status line can stand in */}
       {usage.statusline_offer && !watching && <button type="button" className="btn btn-ghost usage-offer justify-self-start text-xs" disabled={statusline.busy} onClick={() => void statusline.set(true)}>
         {t("Read from Claude's status line instead")}
       </button>}
-      {statusline.error && <p className="usage-note is-problem m-0 text-status-blocked text-[11px]" role="alert">{statusline.error}</p>}
+      {statusline.error && <p className="usage-note is-problem m-0 text-status-blocked text-[11.5px]" role="alert">{statusline.error}</p>}
       {/* turned on here, the numbers come once Claude next draws its line: say so instead of leaving "expired" alone */}
-      {statusline.state?.installed && usage.problem !== null && !usage.statusline_offer && <p className="usage-note m-0 text-text-dim text-[11px]" role="status">{t("On. Claude's limits show once Claude Code next draws its status line.")}</p>}
+      {statusline.state?.installed && usage.problem !== null && !usage.statusline_offer && <p className="usage-note m-0 text-text-dim text-[11.5px]" role="status">{t("On. Claude's limits show once Claude Code next draws its status line.")}</p>}
       <UsageWindowRows usage={usage} now={now} count={count} compact />
-      {usage.windows.length === 0 && !usage.credits && !usage.resets && !problem && <p className="usage-note m-0 text-text-dim text-[11px]">{t("No limits reported")}</p>}
+      {usage.windows.length === 0 && !usage.credits && !usage.resets && !problem && <p className="usage-note m-0 text-text-dim text-[11.5px]">{t("No limits reported")}</p>}
     </section>
   );
 }
@@ -517,10 +503,10 @@ export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a si
           aria-label={t("Subscription usage")}
           initialFocus={false}
           finalFocus={stripRef}
-          className="usage-popover flex flex-col gap-1.5 w-[min(360px,calc(100vw-24px))] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-[5px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border-strong max-h-[min(calc(var(--app-height,100dvh)-160px),var(--available-height))] overflow-y-auto overscroll-contain pt-2 px-2.5 pb-2 [background:var(--bg-panel)]"
+          className="usage-popover flex flex-col gap-2 w-[min(372px,calc(100vw-24px))] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-[5px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border-strong max-h-[min(calc(var(--app-height,100dvh)-160px),var(--available-height))] overflow-y-auto overscroll-contain pt-2.5 px-2.5 pb-2.5 [background:var(--bg-panel)]"
         >
           <header className="usage-popover-head flex items-center gap-1 min-w-0">
-            <span className="shrink-0 text-text-strong text-[11px] font-semibold">{t("Subscription usage")}</span>
+            <span className="shrink-0 text-text-strong text-xs font-semibold">{t("Subscription usage")}</span>
             {selectable && (
               <UiMenu>
                 <UiMenuTrigger
@@ -589,22 +575,21 @@ export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a si
           ) : groups.length === 0 ? (
             <p className="usage-note m-0 py-2.5 text-center text-text-dim text-xs" role="status">{t("No accounts yet.")}</p>
           ) : (
-            <div className="usage-list flex flex-col gap-1.5">
-              {groups.map((group) => group.accounts.length > 1 ? (
-                <div key={group.id} className="usage-group flex flex-col gap-1 pt-1.5 first:pt-0 border-t first:border-t-0 border-border/60">
-                  <div className="usage-group-head flex items-center gap-1 text-text-strong text-[11px] font-semibold leading-tight">
-                    <AgentMark agent={PROVIDER_MARK[group.id]} size={13} />
+            <div className="usage-list flex flex-col gap-2.5">
+              {groups.map((group) => (
+                <div key={group.id} className="usage-group flex flex-col gap-1.5 pt-2.5 first:pt-0 border-t first:border-t-0 border-border/60">
+                  <div className="usage-group-head flex items-center gap-1.5 text-text-strong text-xs font-semibold leading-tight">
+                    <AgentMark agent={PROVIDER_MARK[group.id]} size={14} />
                     <span>{PROVIDER_NAME[group.id]}</span>
-                    <span className="ml-auto font-mono text-[10px] font-normal text-text-dim tabular-nums">{group.accounts.length}</span>
+                    {group.accounts.length > 1 && <span className="ml-auto font-mono text-2xs font-normal text-text-dim tabular-nums">{group.accounts.length}</span>}
                   </div>
-                  <div className="flex flex-col rounded-md border border-border/65 bg-bg/45 divide-y divide-border/55 overflow-hidden">
+                  <div className="flex flex-col gap-2">
                     {group.accounts.map((usage) => (
                       <Provider
                         key={usage.key}
                         usage={usage}
                         now={now}
                         count={count}
-                        grouped
                         watching={watching || remoteSource}
                         remoteOriginName={sourceStatus?.kind === "remote" ? sourceStatus.name : undefined}
                         onLocalLogin={remoteSource ? undefined : onLocalLogin && ((paneId) => { setOpen(false); onLocalLogin(paneId); })}
@@ -613,18 +598,6 @@ export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a si
                     ))}
                   </div>
                 </div>
-              ) : (
-                <Provider
-                  key={group.accounts[0]!.key}
-                  usage={group.accounts[0]!}
-                  now={now}
-                  count={count}
-                  grouped={false}
-                  watching={watching || remoteSource}
-                  remoteOriginName={sourceStatus?.kind === "remote" ? sourceStatus.name : undefined}
-                  onLocalLogin={remoteSource ? undefined : onLocalLogin && ((paneId) => { setOpen(false); onLocalLogin(paneId); })}
-                  onFollow={(request) => { setOpen(false); setFollowing(request); }}
-                />
               ))}
             </div>
           )}
