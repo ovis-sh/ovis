@@ -28,7 +28,7 @@ interface WatchedConversation {
   observed?: string;
   nextResolve: number;
   resolving: boolean;
-  checking?: boolean;
+  activeReads: number;
   readingScreen?: boolean;
   preview?: { target: ClaudePreviewTarget; snapshot?: ClaudePreview; sent: number; next: number };
   codex?: CodexPreview;
@@ -85,8 +85,8 @@ export class ConversationMonitor {
       && kept.socket === herdrSocketPath()
       && !forgottenSince(paneId, kept.forgetsAt);
     this.panes.set(paneId, reusable
-      ? { transcript: kept.transcript, nextResolve: now + RESOLVE_INTERVAL_MS, resolving: false }
-      : { transcript: null, nextResolve: 0, resolving: false });
+      ? { transcript: kept.transcript, nextResolve: now + RESOLVE_INTERVAL_MS, resolving: false, activeReads: 0 }
+      : { transcript: null, nextResolve: 0, resolving: false, activeReads: 0 });
     if (!this.timer) {
       this.timer = setInterval(() => this.poll(), STAT_INTERVAL_MS);
       this.timer.unref();
@@ -191,8 +191,9 @@ export class ConversationMonitor {
       const screen = await paneRead({ paneId, source: "detection", format: "text", timeoutMs: 1000 });
       const snapshot = claudePreviewSnapshot(screen.text, preview.snapshot);
       if (snapshot && (await foregroundChoice(paneId))?.selection !== target.selection) return;
+      const currentFile = await this.fileIdentity(path);
       if (this.panes.get(paneId) !== state || state.preview !== preview || herdrSocketPath() !== socket
-        || !guard.current() || rebound(paneId, transcript) || (await this.fileIdentity(path)) !== file
+        || !guard.current() || rebound(paneId, transcript) || currentFile !== file
         || claudePreviewTarget(paneId, path, file) !== target) return;
       const now = Date.now();
       if (/\besc to interrupt\b/iu.test(screen.text)) preview.next = now;
@@ -207,9 +208,18 @@ export class ConversationMonitor {
     void sample().catch(() => {}).finally(() => { state.readingScreen = false; });
   }
 
+  private async readCoalesced(paneId: string, state: WatchedConversation): Promise<boolean> {
+    state.activeReads += 1;
+    try {
+      return await this.read(paneId, state);
+    } finally {
+      state.activeReads -= 1;
+    }
+  }
+
   private async check(paneId: string, state: WatchedConversation): Promise<void> {
-    if (state.checking) return;
-    state.checking = true;
+    if (state.activeReads > 0) return;
+    state.activeReads += 1;
     try {
       await this.read(paneId, state);
       if (this.panes.get(paneId) !== state) return;
@@ -217,7 +227,7 @@ export class ConversationMonitor {
         const target = codexPreviewTarget(paneId);
         if (target) {
           const identity = await this.fileIdentity(target.path);
-          if (this.panes.get(paneId) !== state) return;
+          if (this.panes.get(paneId) !== state || codexPreviewTarget(paneId) !== target) return;
           state.codexFile = { path: target.path, identity };
         } else {
           delete state.codexFile;
@@ -233,7 +243,9 @@ export class ConversationMonitor {
               this.emitPreview,
               async () => {
                 const identity = await this.fileIdentity(target.path);
-                if (this.panes.get(paneId) === state) state.codexFile = { path: target.path, identity };
+                if (this.panes.get(paneId) === state && state.codex?.target === target) {
+                  state.codexFile = { path: target.path, identity };
+                }
                 return identity === target.file;
               },
             );
@@ -242,7 +254,7 @@ export class ConversationMonitor {
         state.codex?.poll();
       }
     } finally {
-      state.checking = false;
+      state.activeReads -= 1;
     }
   }
 
@@ -269,14 +281,14 @@ export class ConversationMonitor {
       if (this.panes.get(paneId) !== state) return;
       state.transcript = transcript;
       delete state.unavailable;
-      present = await this.read(paneId, state);
+      present = await this.readCoalesced(paneId, state);
     } catch (error) {
       if (this.panes.get(paneId) !== state) return;
       if (error instanceof ConversationUnavailable) {
         state.transcript = null;
         const pending = error instanceof ConversationNotStarted ? `:${error.sessionId}` : "";
         state.unavailable = `unavailable:${error.message}${pending}`;
-        await this.read(paneId, state);
+        await this.readCoalesced(paneId, state);
       } else {
         // A transient herdr failure must not replace a known native file with scrollback.
         present = state.transcript !== null;

@@ -217,9 +217,10 @@ describe("ConversationMonitor transcript LRU", () => {
     process.env["CLAUDE_CONFIG_DIR"] = configDir;
 
     const gate: { release: (() => void) | null } = { release: null };
+    const releaseGate = () => { const fn = gate.release; gate.release = null; fn?.(); };
     let slowStatCalls = 0;
     let fastStatCalls = 0;
-    let blockSlow = false;
+    let blockSlow = true;
     const events: string[] = [];
     const monitor = new ConversationMonitor(
       (paneId) => events.push(paneId),
@@ -233,7 +234,7 @@ describe("ConversationMonitor transcript LRU", () => {
           slowStatCalls += 1;
           if (blockSlow) {
             await new Promise<void>((resolve) => { gate.release = resolve; });
-            return "1:1:200:2:2";
+            return slowStatCalls === 1 ? "1:1:100:1:1" : "1:1:200:2:2";
           }
           return "1:1:100:1:1";
         }
@@ -241,15 +242,24 @@ describe("ConversationMonitor transcript LRU", () => {
       },
     );
     try {
+      // Block even the initial resolution stat: overlapping 250 ms ticks must coalesce without blocking the fast pane.
       monitor.watch("pane-slow");
       monitor.watch("pane-fast");
-      const deadline = Date.now() + 3_000;
-      while ((!events.includes("pane-slow") || !events.includes("pane-fast")) && Date.now() < deadline) await Bun.sleep(5);
-      expect(events).toContain("pane-slow");
+      const deadline = Date.now() + 4_000;
+      while (!events.includes("pane-fast") && Date.now() < deadline) await Bun.sleep(5);
       expect(events).toContain("pane-fast");
+      const fastDuringResolve = fastStatCalls;
+      while (fastStatCalls < fastDuringResolve + 3) {
+        if (Date.now() > deadline) throw new Error("timed out waiting for fast pane ticks during initial resolve");
+        await Bun.sleep(10);
+      }
+      expect(slowStatCalls).toBe(1);
+      expect(gate.release).not.toBeNull();
+      releaseGate();
+      while (!events.includes("pane-slow") && Date.now() < deadline) await Bun.sleep(5);
+      expect(events).toContain("pane-slow");
 
-      // Hold the slow pane's next stat while multiple 250 ms ticks complete for the fast pane:
-      // slow pane ticks must coalesce (1 in-flight stat) without blocking the fast pane.
+      // Hold the slow pane's next steady-state poll stat while multiple 250 ms ticks complete for the fast pane.
       blockSlow = true;
       const slowBefore = slowStatCalls;
       const fastBefore = fastStatCalls;
@@ -260,14 +270,14 @@ describe("ConversationMonitor transcript LRU", () => {
       expect(slowStatCalls - slowBefore).toBe(1);
       expect(gate.release).not.toBeNull();
       const eventsBeforeRelease = events.length;
-      gate.release?.();
+      releaseGate();
       while (events.slice(eventsBeforeRelease).filter((id) => id === "pane-slow").length === 0) {
         if (Date.now() > deadline) throw new Error("timed out waiting for slow pane publish after release");
         await Bun.sleep(5);
       }
       expect(events.slice(eventsBeforeRelease)).toContain("pane-slow");
     } finally {
-      gate.release?.();
+      releaseGate();
       monitor.stop();
       snapshot.mockRestore();
       rpc.mockRestore();
