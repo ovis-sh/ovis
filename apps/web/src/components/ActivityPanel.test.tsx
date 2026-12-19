@@ -1,12 +1,14 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import type { BrowserPanel } from "../../../../packages/protocol/browser-panel.ts";
 import type { ControlState } from "../../../../packages/protocol/browser-control.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { browserPanels } from "../lib/browserPanels.ts";
+import { docPanels } from "../lib/docPanels.ts";
 import { host } from "../lib/host.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { useActivitySelection } from "../lib/useActivitySelection.ts";
 import { ActivityPanel } from "./ActivityPanel.tsx";
 
 let page: Page;
@@ -106,4 +108,40 @@ it("displays only the verified page, hides URL details, and refuses navigation a
   expect(page.one('[role="alert"]').textContent).toContain("moved or closed");
   expect(input).not.toHaveBeenCalled();
   expect(handBack).not.toHaveBeenCalled();
+});
+
+it("activates the precise document when two pages share a terminal, unless the owner changed", async () => {
+  page = openPage();
+  const second = { ...panel, id: "other-page", url: "https://news.test/" };
+  spyOn(browserPanels, "list").mockReturnValue([panel, second]);
+  spyOn(host.http, "getJson").mockResolvedValue(read("worker", "terminal"));
+  spyOn(host.browser, "controlState").mockImplementation(async id => ({
+    ...state, control: { ...state.control!, panel_id: id, target_id: id, url: id === panel.id ? panel.url : second.url },
+  }));
+  spyOn(docPanels, "of").mockReturnValue({
+    tabs: [panel, second].map(p => ({ id: "tab-" + p.id, doc: { kind: "web", url: p.url, panelId: p.id }, reused: false })),
+    active: "tab-" + second.id, ratio: 0.5, tabId: address.tab_id, terminalId: address.terminal_id,
+  });
+  const activate = spyOn(docPanels, "activate").mockImplementation(() => {});
+  const selections: [string, string, boolean][] = [];
+  let replacement = false;
+  function Workspace() {
+    const [owner, setOwner] = useState<typeof address | null>(null);
+    const onSelect = useActivitySelection("lab", owner, (...args) => {
+      selections.push(args);
+      setOwner(replacement ? { ...address, terminal_id: "replacement" } : address);
+    });
+    return <ActivityPanel snapshot={snapshot} current={owner?.pane_id ?? null} workspace="lab" dock wide onClose={() => {}} onSelect={onSelect} />;
+  }
+  await page.render(<SettingsProvider><Workspace /></SettingsProvider>);
+  const tiles = page.container.querySelectorAll<HTMLButtonElement>("[data-pane-preview]");
+  expect(tiles).toHaveLength(2);
+  await act(async () => tiles[0]!.click());
+  expect(selections).toEqual([["local", "worker", false]]);
+  expect(activate).toHaveBeenCalledWith("local", address, "tab-" + panel.id);
+  await act(async () => tiles[1]!.click());
+  expect(activate).toHaveBeenCalledWith("local", address, "tab-" + second.id);
+  replacement = true;
+  await act(async () => tiles[0]!.click());
+  expect(activate).toHaveBeenCalledTimes(2);
 });

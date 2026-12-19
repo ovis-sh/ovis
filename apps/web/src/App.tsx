@@ -117,6 +117,7 @@ import { useCommandPalette } from "./lib/useCommandPalette.ts";
 import { useRenameRequest } from "./lib/useRenameRequest.ts";
 import { useSearchRequest } from "./lib/useSearchRequest.ts";
 import { fileViewerKey, useFilePanels } from "./lib/useFilePanels.ts";
+import { useActivitySelection } from "./lib/useActivitySelection.ts";
 import { usePaneCoverage } from "./lib/usePaneCoverage.ts";
 import { useT } from "./lib/i18n.ts";
 import { useConnectionChip, useServerMessageHandler } from "./lib/useConnectionChip.ts";
@@ -739,6 +740,7 @@ export function App() {
   }, [selectTarget]);
   const machineIds = useMemo(() => machines.map((machine) => machine.id), [machines]);
   const onRosterOpen = useCallback((machineId: string, paneId: string | null, focusInput = true): void => { selectTarget(machineId, paneId, undefined, false, focusInput); }, [selectTarget]);
+  const selectActivity = useActivitySelection(filePanelAvailable ? monitorScope : null, selectedPane, onRosterOpen);
   const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
   const onSidebarUsageLogin = useCallback((paneId: string): void => { selectTarget("local", paneId, "terminal"); void load(); }, [selectTarget, load]);
   const onSidebarSetup = useCallback((machine: Machine, update = false): void => { setUpdateRemote(update); setMachineDialog(machine); }, []);
@@ -915,7 +917,7 @@ export function App() {
           <LazySurface mode={monitorDock ? "pane" : "sheet"} onClose={closeMonitor} resetKey={monitorScope}>
             <ActivityPanel key={monitorScope} snapshot={localSnapshot} workspace={selectedWorkspace.workspace_id}
               wide={wideScreen} dock={monitorDock} current={selectedPaneId} onClose={closeMonitor}
-              onSelect={id => onRosterOpen(LOCAL_MACHINE, id, false)} />
+              onSelect={selectActivity} />
           </LazySurface>}
       </div>
       </PanePressContext.Provider>

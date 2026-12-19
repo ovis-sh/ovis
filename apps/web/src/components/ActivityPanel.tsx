@@ -27,7 +27,7 @@ export interface ActivityPanelProps {
   dock: boolean;
   wide: boolean;
   onClose: () => void;
-  onSelect: (paneId: string) => void;
+  onSelect: (paneId: string, page?: ActivityPage) => void;
 }
 
 function stateName(row: ActivityPane, t: Translate) {
@@ -162,7 +162,7 @@ function Contents({ snapshot, workspace, current, onSelect, onClose, wide, grid,
     }
     setStale(false);
     if (modal || page) onClose();
-    onSelect(target.pane.pane_id);
+    onSelect(target.pane.pane_id, page);
   };
   const label = t("Workspace activity");
   const expand = grid ? t("Show as sidebar") : t("Show as grid");
