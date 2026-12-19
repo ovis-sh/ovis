@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HistoryChanged } from "../common/conversation-shared.ts";
+import { qwenForeground } from "../../panes/transcript-paths.ts";
 import { transcriptPage } from "../../panes/transcript-pages.ts";
 import { parseQwenTranscript, qwenTranscript, type QwenProcess } from "./qwen.ts";
 
@@ -123,4 +124,19 @@ test("pending calls update on append and expanded output follows the visible bra
   expect(transcriptToolOutput("qwen-transcript", path, part.output_ref)).toBe(output);
   appendFileSync(path, jsonl({ uuid: "r", type: "system", subtype: "rewind", parentUuid: "u" }));
   expect(transcriptToolOutput("qwen-transcript", path, part.output_ref)).toBeNull();
+});
+
+test("selects Qwen's CLI child before checking its launcher and runtime sidecar", () => {
+  const launcher = { pid: 41, name: "node", argv: ["node", "/bin/qwen", "--yolo"], cwd: "/repo" };
+  const cli = "/lib/node_modules/@qwen-code/qwen-code/cli.js";
+  const child = { ...launcher, pid: 42, argv: ["/bin/node", "--expose-gc", cli, "--yolo"] };
+  expect(qwenForeground([launcher])?.pid).toBe(41);
+  expect(qwenForeground([{ ...child, argv: ["node", cli] }])?.pid).toBe(42);
+  for (const pair of [[launcher, child], [child, launcher]]) {
+    expect(qwenForeground(pair)).toEqual({ pid: 42, cwd: "/repo", parentPid: 41 });
+  }
+  expect(qwenForeground([launcher, child, { ...child, pid: 43 }])).toBeNull();
+  expect(qwenForeground([launcher, child, { ...launcher, pid: 44 }])).toBeNull();
+  expect(qwenForeground([{ ...child, argv: ["node", "other.js", cli] }])).toBeNull();
+  expect(qwenForeground([{ ...child, argv: ["node", "--expose-gc", "/other/cli.js"] }])).toBeNull();
 });

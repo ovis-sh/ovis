@@ -26,7 +26,7 @@ export interface QwenProcess {
   namespace: number;
 }
 
-function localQwenProcess(pid: number, cwd: string): QwenProcess | null {
+function localQwenProcess(pid: number, cwd: string, parentPid?: number): QwenProcess | null {
   if (process.platform !== "linux" || !Number.isSafeInteger(pid) || pid <= 0) return null;
   try {
     const root = `/proc/${pid}`;
@@ -38,6 +38,8 @@ function localQwenProcess(pid: number, cwd: string): QwenProcess | null {
     if (runtime === null || !isAbsolute(runtime)) return null;
     const stat = readFileSync(join(root, "stat"), "utf8");
     const fields = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/u);
+    // Check the launcher relationship in the same stat read as the start token.
+    if (parentPid !== undefined && fields[1] !== String(parentPid)) return null;
     const ticks = fields[19] ?? "";
     const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
     const namespace = readlinkSync(join(root, "ns/pid"));
@@ -104,8 +106,8 @@ export function qwenTranscript(process: QwenProcess): QwenBinding | null {
   finally { directory?.closeSync(); }
 }
 
-export function qwenTranscriptForProcess(pid: number, cwd: string): QwenBinding | null {
-  const process = localQwenProcess(pid, cwd);
+export function qwenTranscriptForProcess(pid: number, cwd: string, parentPid?: number): QwenBinding | null {
+  const process = localQwenProcess(pid, cwd, parentPid);
   return process === null ? null : qwenTranscript(process);
 }
 

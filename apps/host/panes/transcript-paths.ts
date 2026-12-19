@@ -104,6 +104,23 @@ export function agentProcesses<T extends { argv?: readonly string[] | null; argv
   return [...native, ...interpreted.filter((entry) => !native.includes(entry))];
 }
 
+// Qwen can relaunch itself under Node with --expose-gc. The CLI child owns
+// the session. Only accept the package entry in script position, never an argument.
+export function qwenForeground(processes: NonNullable<ProcessInfo["foreground_processes"]>) {
+  const launchers = agentProcesses(processes, "qwen");
+  const entries = processes.filter(({ argv }) => {
+    if (!argv || programName(argv[0] ?? "") !== "node") return false;
+    const script = argv[argv[1] === "--expose-gc" ? 2 : 1];
+    return script !== undefined && script.startsWith("/") && script.endsWith("/node_modules/@qwen-code/qwen-code/cli.js");
+  });
+  if (launchers.length > 1 || entries.length > 1) return null;
+  const owner = entries[0] ?? launchers[0];
+  if (typeof owner?.pid !== "number") return null;
+  const parent = entries.length ? launchers[0] : undefined;
+  if (parent && (typeof parent.pid !== "number" || parent.pid <= 0)) return null;
+  return { pid: owner.pid, cwd: owner.cwd, parentPid: parent?.pid };
+}
+
 const JOB_DEPTH = 6;
 const JOB_PROCESSES = 256;
 
@@ -670,9 +687,8 @@ export async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?
     if (agent === "qwen" && pane.agent === "qwen") {
       const info = known === undefined ? await paneProcessInfo(paneId).catch(() => undefined) : known;
       if (info?.other_machine) throw new ConversationUnavailable("no_session_path");
-      const candidates = agentProcesses(info?.foreground_processes ?? [], "qwen");
-      const process = candidates.length === 1 ? candidates[0] : undefined;
-      const found = typeof process?.pid === "number" ? qwenTranscriptForProcess(process.pid, process.cwd || sessionCwd) : null;
+      const owner = qwenForeground(info?.foreground_processes ?? []);
+      const found = owner ? qwenTranscriptForProcess(owner.pid, owner.cwd || sessionCwd, owner.parentPid) : null;
       if (found === null) throw new ConversationUnavailable("no_session_path");
       return { source: "qwen-transcript", path: found.path, qwen: found };
     }
