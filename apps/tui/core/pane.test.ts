@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FRAME_CLOSE, FRAME_CREDIT, FRAME_DATA } from "../../../packages/hc/connection.ts";
-import { CREDIT_WINDOW, type FakeCoreOptions, FakeHcCore, FEATURES_0_1_17 } from "../../../packages/hc/core.fake.ts";
+import { CREDIT_WINDOW, type FakeCoreOptions, FakeHcCore, NO_AUTOMATIC_INPUT } from "../../../packages/hc/core.fake.ts";
 import { createEmulator } from "../emulator/ghostty.ts";
 import { PAINT_QUIET_MS, PANE_REOPEN_LIMIT, REATTACH_SETTLE_MS } from "../model/deadlines.ts";
 import { PASS_BUDGET, picture, type Screen, Stage } from "../testing/pane-harness.ts";
@@ -31,7 +31,6 @@ async function scene(options: FakeCoreOptions & { terminals?: number } = {}) {
   return { core, stage, screen, t: terminals[0]!, terminals };
 }
 
-const OLD = { version: "0.1.17", features: FEATURES_0_1_17 } as const;
 const sentOf = (results: InputResult[]) => results.map((result) => result.sent);
 const noticesOf = (results: InputResult[]) => results.filter((result) => !result.sent && result.notice).length;
 const attachesOf = (core: FakeHcCore, terminal: string) => core.calls().filter((call) => call.method === "terminal.attach" && call.params["terminal"] === terminal).map((call) => call.params);
@@ -313,7 +312,7 @@ describe("the pane attach machine", () => {
     expect(confirmed.screen.sent(confirmed.t)).toEqual(["AUTOMATIC_INPUT 1b5b306e"]);
 
     // a core without automatic input: a reply is DATA, which is typing to the core, so only the pane the user drives sends it
-    const { core, stage, screen, terminals: [driven, other] } = await scene({ ...OLD, terminals: 2 });
+    const { core, stage, screen, terminals: [driven, other] } = await scene({ ...NO_AUTOMATIC_INPUT, terminals: 2 });
     await stage.live(screen, [driven!, 80, 24], [other!, 80, 24]);
     core.program(driven!).output("\x1b[5n");
     core.program(other!).output("\x1b[5n");
