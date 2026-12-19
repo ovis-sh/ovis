@@ -12,6 +12,7 @@ import type { RelayDevice, RelayDeviceStore } from "../../../../../packages/mux/
 import { exportPublicKey, generateKeyPair, openDaemonCarrier } from "../../../../../packages/mux/relay-e2ee.ts";
 import type { Transport as CarrierTransport } from "../../../../../packages/mux/relay-e2ee.ts";
 import { MUX_FLIGHT, type WsStream } from "../../../../../packages/mux/relay-mux-engine.ts";
+import { RESUME_WINDOW_MS } from "../../../../../packages/mux/relay-resume.ts";
 import { E2EE_RESUME } from "../../../../../packages/mux/relay-mux.ts";
 import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { ResumeTable } from "../../../../host/relay/resume.ts";
@@ -844,7 +845,7 @@ describe("E-02 through the web's RelayTransport", () => {
       h.network.down = true;
       h.live.cut();
       await until(() => paused(h), "the first attempt's pause");
-      h.clock.advance(61_000);
+      h.clock.advance(RESUME_WINDOW_MS + 1_000);
       await until(() => h.disconnects === 1, "the window's end");
       expect(h.transport.unreached).toBe("relay");
       h.network.down = false;
@@ -872,12 +873,12 @@ describe("E-02 through the web's RelayTransport", () => {
       expect([h.transport.route, h.transport.unreached, h.opened("e2ee_hello")]).toEqual([undefined, undefined, 1]);
     });
 
-    /** 61 s offline end the resume window (cause relay), and the network is back for the fresh hello's race. */
+    /** Past the resume window offline ends the window (cause relay), and the network is back for the fresh hello's race. */
     const windowEnded = async (h: Harness): Promise<void> => {
       h.network.down = true;
       h.live.cut();
       await until(() => paused(h), "the first attempt's pause");
-      h.clock.advance(61_000);
+      h.clock.advance(RESUME_WINDOW_MS + 1_000);
       await until(() => h.disconnects === 1, "the window's end");
       expect(h.transport.unreached).toBe("relay");
       h.network.down = false;
