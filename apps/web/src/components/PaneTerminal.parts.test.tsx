@@ -317,10 +317,12 @@ describe("PaneTerminal parts (characterisation)", () => {
     const stylesCss = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
     expect(stylesCss).toMatch(/body\s*\{[^}]*-moz-osx-font-smoothing:\s*grayscale;/);
-    expect(paneTerminalCss).toMatch(/\.pane-terminal\s+\.xterm\s*\{[^}]*padding:\s*var\(--space-3\)\s+var\(--space-4\)\s+var\(--space-2-5\);/);
-    expect(paneTerminalCss).toMatch(/\.terminal-fold\s*\{[^}]*padding:\s*var\(--space-3\)\s+var\(--space-4\)\s+var\(--space-2-5\);/);
-    expect(paneTerminalCss).toMatch(/@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.pane-terminal\s+\.xterm\s*\{[^}]*padding:\s*var\(--space-2\)\s+var\(--space-2-5\)\s+var\(--space-1-5\);/);
+    expect(paneTerminalCss).toMatch(/\.pane-terminal\s+\.xterm\s*\{[^}]*padding:\s*var\(--space-4\)\s+var\(--space-5\)\s+calc\(var\(--space-3\)\s*\+\s*var\(--space-half\)\);/);
+    expect(paneTerminalCss).toMatch(/\.terminal-fold\s*\{[^}]*padding:\s*var\(--space-4\)\s+var\(--space-5\)\s+calc\(var\(--space-3\)\s*\+\s*var\(--space-half\)\);/);
+    expect(paneTerminalCss).toMatch(/@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.pane-terminal\s+\.xterm\s*\{[^}]*padding:\s*calc\(var\(--space-2\)\s*\+\s*var\(--space-half\)\)\s+var\(--space-3\)\s+var\(--space-2\);/);
 
+    expect(paneTerminalCss).toContain("font-variant-ligatures: none;");
+    expect(paneTerminalCss).toContain('font-feature-settings: "calt" 0, "liga" 0;');
     expect(paneTerminalCss).toContain("font-kerning: none;");
     expect(paneTerminalCss).toContain("text-underline-offset: 2px;");
     expect(paneTerminalCss).toContain("text-decoration-thickness: 1px;");
@@ -334,6 +336,7 @@ describe("PaneTerminal parts (characterisation)", () => {
     expect(paneTerminalCss).toContain('.ghostty-cursor[data-style="hollow"]');
     expect(paneTerminalCss).toContain(".terminal.xterm:not(.focus) .ghostty-cursor");
     expect(paneTerminalCss).toContain('.terminal.xterm.focus .ghostty-cursor[data-blink="true"]');
+    expect(paneTerminalCss).toContain("color-mix(in srgb, var(--ghostty-cursor-color, var(--term-cursor)) 28%, transparent)");
 
     expect(paneTerminalCss).toMatch(/\.terminal-stack\s*>\s*\.find-bar\s*\{[^}]*position:\s*absolute;[^}]*background:\s*var\(--card-glass\);[^}]*backdrop-filter:\s*var\(--glass-blur\);/);
     expect(paneTerminalCss).toMatch(/\.terminal-banner\s*\{[^}]*background:\s*var\(--card-glass\);[^}]*backdrop-filter:\s*var\(--glass-blur\);/);
