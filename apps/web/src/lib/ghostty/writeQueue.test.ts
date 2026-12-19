@@ -60,7 +60,7 @@ describe("WriteQueue DEC 2026 synchronized output hold", () => {
     let now = 1000;
     const origSetTimeout = globalThis.setTimeout;
     const origClearTimeout = globalThis.clearTimeout;
-    const origNow = performance.now;
+    const origNow = performance.now.bind(performance);
     globalThis.setTimeout = ((fn: () => void, delay = 0) => {
       const id = nextId++;
       timers.push({ id, fn, delay });
