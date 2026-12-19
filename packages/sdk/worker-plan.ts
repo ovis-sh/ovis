@@ -9,6 +9,8 @@ type Expected = NonNullable<BackgroundTaskStart["expected"]>;
 export interface WorkerDestination extends Expected {
   readonly client: Pick<OvisClient, "agents" | "usage" | "tasks" | "fapLink" | "fapMode">;
   readonly from: string;
+  /** Return an independently verified current Ovis subscription key for this exact method, or undefined. */
+  readonly activeQuotaKey?: (choice: WorkerChoice) => string | undefined;
 }
 
 export interface WorkerStep {
@@ -74,11 +76,12 @@ function observe(step: WorkerStep, pc: WorkerDestination, choice: WorkerChoice, 
     || task.permission !== step.permission || task.from !== pc.from || (task.workspaceId !== undefined && task.workspaceId !== pc.workspaceId)
     || (task.hostId !== undefined && task.hostId !== pc.hostId) || (previous && (task.id !== previous.id ||
       (previous.threadId && previous.threadId !== task.threadId) || (previous.turnId && previous.turnId !== task.turnId)))) {
-    return { ...base, status: "unknown", reason: "task_target_changed" };
+    return { ...base, ...(previous && { task: previous }), status: "unknown", reason: "task_target_changed" };
   }
   if (task.state === "done" && task.report?.outcome === "completed" && task.hostId === pc.hostId && task.workspaceId === pc.workspaceId
     && task.threadId && task.turnId && !task.waiting) return { ...base, task, status: "completed" };
-  if (["failed", "released", "cancelled"].includes(task.state)) return { ...base, task, status: "failed" };
+  if (task.state === "released") return { ...base, task, status: "unknown", reason: "tracking_released" };
+  if (["failed", "cancelled"].includes(task.state)) return { ...base, task, status: "failed" };
   if (task.waiting || task.state === "needs_terminal") return { ...base, task, status: "waiting" };
   if (["opening", "sent", "accepted", "working"].includes(task.state)) return { ...base, task, status: "running" };
   return { ...base, task, status: "unknown" };
@@ -119,11 +122,11 @@ export function createWorkerPlan(runId: string, input: readonly WorkerStep[], de
           progress.set(step.id, { ...base, status: "unavailable", reason: "fap_host_unverified" });
           return;
         }
-        const usage = step.choices.length > 1 ? await client.usage.quotas({ signal }).catch(() => undefined) : undefined;
+        const usage = pc.activeQuotaKey && step.choices.length > 1 ? await client.usage.quotas({ signal }).catch(() => undefined) : undefined;
         for (const candidate of step.choices) {
           // Probing an account can start its CLI. Only query explicitly approved candidates, in order.
           const catalog = await client.agents.harnesses({ harness: candidate.agent, account: true, signal });
-          choice = chooseWorker([candidate], step.permission, catalog, usage, Date.now());
+          choice = chooseWorker([candidate], step.permission, catalog, usage, Date.now(), pc.activeQuotaKey);
           if (choice) break;
         }
         if (!choice) {
@@ -174,7 +177,7 @@ export function createWorkerPlan(runId: string, input: readonly WorkerStep[], de
           const ready: WorkerStep[] = [];
           for (const step of steps) {
             const row = progress.get(step.id)!;
-            if (tried.has(step.id) || ["completed", "failed"].includes(row.status) || (row.status === "unknown" && !row.task)) continue;
+            if (tried.has(step.id) || ["completed", "failed"].includes(row.status) || (row.status === "unknown" && (!row.task || row.task.state === "released"))) continue;
             if (!(step.after ?? []).every(id => progress.get(id)?.status === "completed")) continue;
             if (!row.task && room <= 0) continue;
             if (!row.task) room--;

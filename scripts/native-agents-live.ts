@@ -79,6 +79,7 @@ async function runPair(pc: Host, { caller, worker }: Pair, root: string) {
   const cwd = mkdtempSync(join(root, `${caller}-${worker}-`));
   const challenge = crypto.randomUUID();
   writeFileSync(join(cwd, "challenge.txt"), challenge + "\n");
+  const deadline = Date.now() + 180_000;
   const signal = AbortSignal.timeout(180_000);
   const source = await pc.workspaces.create({ cwd, label: `QA ${caller} to ${worker}`, agent: { kind: caller }, signal });
   const identity = { caller, worker, workspace: source.workspace_id, pane: source.pane_id };
@@ -108,7 +109,7 @@ async function runPair(pc: Host, { caller, worker }: Pair, root: string) {
   }
   if (!terminal) return fail("unverified_caller");
   let task: NativeTask | undefined;
-  while (!signal.aborted) {
+  while (!signal.aborted && Date.now() < deadline) {
     const rows = (await pc.tasks.list({ signal })).filter(row => row.from === identity.pane);
     const next = rows[0];
     if (rows.length > 1 || (task && next?.id !== task.id)
@@ -121,13 +122,12 @@ async function runPair(pc: Host, { caller, worker }: Pair, root: string) {
     const agents = (await pc.sessions.list({ signal })).filter(row => row.workspaceId === identity.workspace);
     const callers = agents.filter(row => row.paneId === identity.pane);
     const active = callers[0];
-    if (!active || callers.length !== 1 || active.terminalId !== terminal || active.agent !== caller) return fail("unverified_caller");
+    if (!active || callers.length !== 1 || active.terminalId !== terminal || active.agent !== caller || !verified(active)) return fail("unverified_caller");
     if (agents.some(row => row.status === "blocked")) return fail("needs_terminal");
     if (task?.report) {
       if (task.report.outcome !== "completed" || task.report.summary.trim() !== challenge) return fail("wrong_report");
       const value = received(cwd);
       if (value !== undefined) {
-        if (!verified(active)) return fail("unverified_caller");
         const other = agents.find(row => row.paneId === task?.to);
         if (task.workspaceId !== identity.workspace || !other || agents.length !== 2 || other.terminalId === terminal || other.agent !== worker || !verified(other)) return fail("unverified_worker");
         if (value !== challenge) return fail("wrong_result");

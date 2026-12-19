@@ -124,3 +124,23 @@ it("keeps waiting workers in the concurrency limit, then schedules the remaining
   expect((await plan.advance()).every(row => row.status === "completed")).toBe(true);
   expect(launches).toHaveLength(5);
 });
+
+it("keeps the last verified task ID when a read changes identity and can confirm it later", async () => {
+  const { destinations, launches, state, seen } = fixture();
+  state.changed = true;
+  const plan = createWorkerPlan("original", [step], destinations);
+  expect((await plan.advance())[0]).toMatchObject({ status: "unknown", task: { id: "original:read" } });
+  state.changed = false;
+  expect((await plan.advance())[0]?.status).toBe("completed");
+  expect(seen[0]).toEqual(seen[1]!);
+  expect(launches).toHaveLength(1);
+});
+
+it("does not let a released turn admit a fifth worker", async () => {
+  const { destinations, launches, state } = fixture();
+  state.outcome = "released";
+  const plan = createWorkerPlan("released", Array.from({ length: 5 }, (_, i) => ({ ...step, id: "s" + i })), destinations);
+  await plan.advance();
+  expect((await plan.advance()).map(row => row.status)).toEqual(["unknown", "unknown", "unknown", "unknown", "pending"]);
+  expect(launches).toHaveLength(4);
+});

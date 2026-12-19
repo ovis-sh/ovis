@@ -20,8 +20,8 @@ address. It sends no requests, verifies no sign-in and starts no agent.
 
 Sign in to each selected harness on the test PC, install the current Ovis workspace
 skill, and configure the agents' Ovis tools to use the dedicated host. Its terminal
-roster and task journal must both start empty. Use its loopback HTTP or HTTPS origin
-with an explicit non-default port. Supply `OVIS_MATRIX_TOKEN` in the environment only
+roster and task journal must both start empty. Use the literal host `127.0.0.1` over HTTP or HTTPS
+with an explicit non-default port. The runner rejects `localhost` and other aliases. Supply `OVIS_MATRIX_TOKEN` in the environment only
 when the host requires it. Keep credentials out of the URL.
 
 ```sh
@@ -37,8 +37,8 @@ must match the fresh challenge in that workspace. A pending approval, unverified
 or failed launch stops the run. Inspect the workspace in Terminal before deciding
 what to do. The runner never answers a question or retries a write.
 
-The JSON output includes preflight details, each attempted pair, and a final live summary
-with counts of passed, failed and skipped pairs. A failed preflight for a requested live
+Preflight always prints JSON. Once live setup begins the runner also prints each attempted
+pair and a summary with counts of passed, failed and skipped pairs. A failed preflight for a requested live
 run starts zero pairs. Exit 0 means preflight completed or all selected live pairs passed.
 Exit 1 means a live prerequisite or pair failed. Invalid arguments exit 2. Dispose of the
 isolated test host when finished.

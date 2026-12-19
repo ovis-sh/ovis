@@ -56,6 +56,7 @@ function fixture(root: string, mode = "") {
             if (mode === "caller_blocked") return [{ ...caller, status: "blocked" }];
             if (!sent) return [caller];
             if (mode === "worker_blocked") return [caller, { ...worker, status: "blocked" }];
+            if (mode === "unbound_caller") return [{ ...caller, target: null }, worker];
             if (mode === "lost_caller") return [{ ...caller, terminalId: "changed" }, worker];
             if (mode === "lost_worker") return [caller, { ...worker, target: null }];
             return [caller, worker];
@@ -77,6 +78,7 @@ function fixture(root: string, mode = "") {
           }),
         },
         tasks: { async list() {
+          if (mode === "unbound_caller") return [];
           if (!sent) return mode === "dirty" ? [task] : [];
           const result: NativeTask = {
             ...task, agent: worker.agent!, waiting: mode === "waiting", ...(mode === "fap" && { backend: "fap" }),
@@ -149,7 +151,7 @@ it("can exercise the nine ordered pairs without any network, agent or account", 
 
 it("holds unverified targets and approvals even when a simulated result appears valid", () =>
   withTempDir("matrix-hold-", async root => {
-    for (const mode of ["wrong_target", "ambiguous", "caller_blocked", "worker_blocked", "waiting", "lost_caller", "lost_worker",
+    for (const mode of ["wrong_target", "ambiguous", "caller_blocked", "worker_blocked", "waiting", "lost_caller", "unbound_caller", "lost_worker",
       "lost_send", "wrong_result", "wrong_report", "multiple", "failed", "fap", ...(process.platform === "win32" ? [] : ["link"])]) {
       const { run, rows, events } = fixture(root, mode);
       expect(await run(["--live", ...pair]), mode).toBe(1);

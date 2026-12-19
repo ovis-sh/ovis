@@ -29,20 +29,26 @@ const PROVIDERS = new Map<string, UsageProviderId>([
 // Same freshness interval as the host's usage reader. An old snapshot cannot rule a worker out.
 const FRESH_MS = 5 * 60_000;
 
-function exhausted(agent: string, harness: JsonObject, usage: UsageReport | undefined, now: number): boolean {
+function exhausted(agent: string, harness: JsonObject, surface: JsonObject, usage: UsageReport | undefined, now: number, activeKey: string | undefined): boolean {
   const provider = PROVIDERS.get(agent);
-  if (!provider || !usage || !Array.isArray(usage.providers) || harness["origin"] === "external") return false;
+  if (!activeKey || !provider || !usage || !Array.isArray(usage.providers) || harness["origin"] === "external") return false;
   // A hidden account may still be the one the harness uses for its next turn.
   if (usage.removed?.some(row => row.id === provider)) return false;
-  const account = harness["account"];
-  const kind = object(account) ? account["kind"] : undefined;
-  // A login via a key, gateway or custom provider may draw from an entirely different pool.
-  if (kind !== undefined && kind !== (provider === "codex" ? "chatgpt" : "oauth")) return false;
+  // A provider name, plan or login kind alone cannot identify the account a method will use.
+  for (const account of [surface["account"], harness["account"]]) {
+    if (!object(account)) continue;
+    if (account["kind"] !== undefined && account["kind"] !== (provider === "codex" ? "chatgpt" : "oauth")) return false;
+  }
   const rows = usage.providers.filter(row => row.id === provider);
   const row = rows[0];
   if (!row || rows.length !== 1 || row.problem !== null || row.read_on !== undefined || row.recorded
-    || typeof row.key !== "string" || !row.key || row.key.startsWith(provider + ":cliproxy:")
+    || typeof row.key !== "string" || row.key !== activeKey || row.key.startsWith(provider + ":cliproxy:")
     || !row.checked_at || !Array.isArray(row.windows)) return false;
+  // Enabled extra usage may still fund a turn. An unknown balance is inconclusive, too.
+  const credits = row.credits;
+  if (credits?.kind === "balance" && (credits.unlimited || credits.balance === null || credits.balance !== 0)) return false;
+  if (credits?.kind === "spend" && (credits.used === null || credits.limit === null
+    || !Number.isFinite(credits.used) || !Number.isFinite(credits.limit) || credits.used < credits.limit)) return false;
   const checked = Date.parse(row.checked_at);
   const observed = usage.server_time === undefined ? now : Date.parse(usage.server_time);
   const fresh = (at: number) => at <= observed && observed - at < FRESH_MS && at <= now && now - at < FRESH_MS;
@@ -65,6 +71,7 @@ export function chooseWorker(
   catalog: JsonObject,
   usage: UsageReport | undefined,
   now: number,
+  activeQuotaKey?: (choice: WorkerChoice) => string | undefined,
 ): WorkerChoice | undefined {
   if (catalog["device"] !== "local" || (catalog["kind"] !== undefined && catalog["kind"] !== "ok")
     || !BACKGROUND_PERMISSIONS.includes(permission)) return undefined;
@@ -74,8 +81,8 @@ export function chooseWorker(
     if (!harness || harness["route"] !== "local") return false;
     const surface = available(harness["surfaces"], choice.surface);
     const capabilities = surface?.["capabilities"];
-    return object(capabilities) && capabilities["placement"] === "local"
+    return !!surface && object(capabilities) && capabilities["placement"] === "local"
       && capabilities["interactive_terminal"] !== true && Array.isArray(capabilities["presets"])
-      && capabilities["presets"].includes(permission) && !exhausted(choice.agent, harness, usage, now);
+      && capabilities["presets"].includes(permission) && !exhausted(choice.agent, harness, surface, usage, now, activeQuotaKey?.(choice));
   });
 }

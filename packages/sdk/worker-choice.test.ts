@@ -16,7 +16,7 @@ const catalog = { device: "local", harnesses: [local, second, { ...local, id: "a
 const limit: UsageWindow = { kind: "session", scope: null, used_percent: 100, starts_at: at(-600), resets_at: at(600) };
 const account: ProviderUsage = { id: "codex", key: "codex:one__ws", account: "person", plan: "Pro", windows: [limit], problem: null, checked_at: at(-30) };
 const exhausted: UsageReport = { providers: [account], server_time: at(0) };
-const choose = (source: JsonObject, usage?: UsageReport) => chooseWorker([codex, claude], "read-only", source, usage, now);
+const choose = (source: JsonObject, usage?: UsageReport) => chooseWorker([codex, claude], "read-only", source, usage, now, () => account.key);
 
 it("selects an original choice by preference, preserving model, method and permissions", () => {
   expect(choose(catalog)).toBe(codex);
@@ -53,10 +53,10 @@ it("rejects unconfirmed or ambiguous methods, unavailable accounts, remote place
 
 it("uses only a fresh exhausted local plan to skip the first eligible choice", () => {
   expect(choose(catalog, exhausted)).toBe(claude);
-  expect(chooseWorker([codex], "read-only", catalog, exhausted, now)).toBeUndefined();
+  expect(chooseWorker([codex], "read-only", catalog, exhausted, now, () => account.key)).toBeUndefined();
   expect(chooseWorker([agy, claude], "read-only", catalog, {
     providers: [{ ...account, id: "antigravity", key: "antigravity:one" }],
-  }, now)).toBe(claude);
+  }, now, () => "antigravity:one")).toBe(claude);
   expect(choose(catalog, { providers: [{ ...account, windows: [{ ...limit, resets_at: null }] }] })).toBe(claude);
   expect(choose(catalog, { providers: [account, { ...account, key: "codex:two__ws" }] })).toBe(codex);
   expect(choose(catalog, { ...exhausted, removed: [{ ...account, key: "codex:two__ws" }] })).toBe(codex);
@@ -82,4 +82,17 @@ it("ignores partial, failed, stale, peer, hub and model-scoped reports", () => {
   ]) {
     expect(choose(catalog, { providers: [{ ...account, windows: [{ ...limit, ...patch }] }] })).toBe(codex);
   }
+});
+
+it("requires the same active subscription and no remaining extra usage", () => {
+  expect(chooseWorker([codex, claude], "read-only", catalog, exhausted, now)).toBe(codex);
+  expect(chooseWorker([codex, claude], "read-only", catalog, exhausted, now, () => "codex:other__ws")).toBe(codex);
+  for (const credits of [
+    { kind: "spend", currency: "USD", used: 9, limit: 10, used_percent: 90 },
+    { kind: "spend", currency: "USD", used: 10, limit: null, used_percent: null },
+    { kind: "balance", balance: 15, unlimited: false }, { kind: "balance", balance: null, unlimited: true },
+  ] as const) expect(choose(catalog, { providers: [{ ...account, credits }] })).toBe(codex);
+  const other = { ...local, surfaces: [{ ...method, account: { signed_in: true, kind: "api_key" } }] };
+  expect(choose({ ...catalog, harnesses: [other, second] }, exhausted)).toBe(codex);
+  expect(choose(catalog, { providers: [{ ...account, credits: { kind: "balance", balance: 0, unlimited: false } }] })).toBe(claude);
 });

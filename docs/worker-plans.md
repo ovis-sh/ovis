@@ -61,9 +61,12 @@ PC. For a visible remote launch over an existing PC connection, use
 - `choices` is ordered. A choice can specify an exact model. Omit it to use the selected
   method's default. Only listed, available, local background methods with the requested
   permission are eligible. The host also enforces its own permission ceiling.
-- With alternatives, a fresh exhausted plan-wide quota for one unambiguous local subscription
-  can rule out a candidate before launch. Missing, stale and model-specific observations
-  cannot prove the account is exhausted. A quota report never changes a running assignment.
+- To enable quota-based selection, supply `activeQuotaKey(choice)` on that destination. Return
+  the Ovis usage key only when you can independently identify the subscription used by that
+  exact method. Return `undefined` when unsure. The public host reports sign-in kind but does
+  not promise account identity. A fresh exhausted plan-wide quota can rule out a candidate
+  only for a matching subscription with no reported extra capacity. Missing, stale and model-specific
+  observations cannot prove the account is exhausted. A quota report never changes a running assignment.
 - `after` waits for a successful report on the original host, thread and turn for every
   prerequisite. Only `reportsFrom` forwards summaries. It must be a subset of `after`.
   Explicit sharing can send data across PCs. Keep secrets out of reports. No file is opened.
