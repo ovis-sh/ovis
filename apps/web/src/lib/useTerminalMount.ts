@@ -730,13 +730,19 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         noteInputReady();
       };
       const offSocketOpen = socket.onBeforeReplay(syncSocketState);
+      const offSocketDisconnect = socket.onDisconnect(syncSocketState);
       const offCarrierSync = socket.onCarrier(syncSocketState);
       const offCarrierLostSync = socket.onCarrierLost(syncSocketState);
+      const onOffline = (): void => syncSocketState();
+      const onVisibilitySync = (): void => {
+        if (document.visibilityState !== "hidden") syncSocketState();
+      };
+      window.addEventListener("offline", onOffline);
+      document.addEventListener("visibilitychange", onVisibilitySync);
       const messages = createSessionListeners(m);
       messages.attach();
       session.connect();
       syncSocketState();
-      const poll = window.setInterval(syncSocketState, 1000);
 
       const typing = createTyping(m);
       typing.attach();
@@ -850,10 +856,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         settled.dispose();
         term.options.disableStdin = true;
         pendingScopeRef.current = null;
-        window.clearInterval(poll);
         offSocketOpen();
+        offSocketDisconnect();
         offCarrierSync();
         offCarrierLostSync();
+        window.removeEventListener("offline", onOffline);
+        document.removeEventListener("visibilitychange", onVisibilitySync);
         observer.disconnect();
         detachKeyboard();
         offLayoutResize();
