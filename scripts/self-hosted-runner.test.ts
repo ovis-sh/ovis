@@ -3892,7 +3892,8 @@ describe("self-hosted runner image", () => {
     expect([own, ...more!.map((pin) => pin.split(":")[0])]).toContain(asked);
   });
 
-  describe("ci-preinstalled-tools.sh's Bun", () => {
+  // a bash script, with POSIX executables for its fake Bun, as on the Linux runners it serves
+  describe.skipIf(process.platform === "win32")("ci-preinstalled-tools.sh's Bun", () => {
     const script = fileURLToPath(new URL("./ci-preinstalled-tools.sh", import.meta.url));
     const fakeBun = (dir: string, version: string) => {
       mkdirSync(dir, { recursive: true });
