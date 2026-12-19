@@ -45,7 +45,7 @@ import { OMO_FORM_RE, omoAskOf, omoAsksFor } from "../agents/omo/omo-questions.t
 import type { AnswerClock } from "./answer-time.ts";
 import { codexQueuedPrompt, queuedQuestionCount, queueSources } from "../agents/codex/codex-queue.ts";
 import { rolloutHeader } from "../agents/codex/codex-rollout-paths.ts";
-import { agySelection } from "./agy-selection.ts";
+import { agySelection, agyTrustTarget } from "./agy-selection.ts";
 import { selectionCurrent } from "./selection-current.ts";
 import { claudePaneTarget, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
@@ -115,12 +115,19 @@ export async function readPrompt(paneId: string, codexHome?: string, openCodeSta
   const occurrence = claudeRead === 0 ? undefined : askings.get(paneId)?.n;
   // A pane read addresses the terminal, not a conversation. Bracket the entire read, including fallback parsing.
   const beforeAgy = agent === "agy" ? await agySelection(paneId) : undefined;
+  const beforeTrust = beforeAgy === null ? await agyTrustTarget(raw) : null;
   const pane = agent === "claude" ? await selectedClaudePane(raw) : raw;
   const known = await readKnownPrompt(paneId, pane, agent, codexHome, panes, openCodeStateDir, openCodeState, signal, true);
   if (epoch !== promptEpoch || known.stale) return { agent, status, prompt: null, pane, panes, snapshot, stale: true };
   const fallback = await fallbackCard(paneId, agent, status, known);
-  const agyTarget = (fallback ?? known).prompt ? beforeAgy : undefined;
-  if (agyTarget === null || (agyTarget !== undefined && await agySelection(paneId) !== agyTarget)) {
+  const card = (fallback ?? known).prompt;
+  const trust = beforeAgy === null && card && parsedByPublicPrompt.get(card)?.responder === "agy-trust";
+  if (trust && (!beforeTrust || card.body?.split("\n")[0] !== (raw.foreground_cwd || raw.cwd))) {
+    // A folder cannot authorize any other path. Leave unverified prompts in Terminal.
+    return { agent, status, prompt: null, pane, panes, snapshot, inputUnverified: true };
+  }
+  const agyTarget = card ? trust ? beforeTrust : beforeAgy : undefined;
+  if (agyTarget === null || (agyTarget !== undefined && (trust ? await agyTrustTarget(raw) : await agySelection(paneId)) !== agyTarget)) {
     return { agent, status, prompt: null, pane, panes, snapshot, stale: true };
   }
   const drawn = fallback ? fallback.prompt : known.prompt;

@@ -32,7 +32,7 @@ import { gjcCustomEditorMatches, parseFallbackPrompt } from "../dialogs/fallback
 import { withRecord } from "../dialogs/record.ts";
 import { recordFor, recordRequest, recordSettled, type RecordOutcome } from "./record-cards.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
-import { agySelection } from "./agy-selection.ts";
+import { agySelection, agyTrustTarget } from "./agy-selection.ts";
 import { selectionCurrent } from "./selection-current.ts";
 import { answerOmoPending } from "../agents/omo/omo-answer.ts";
 import { answerTime } from "./answer-time.ts";
@@ -783,10 +783,12 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
             } : agyTarget === undefined ? undefined : async () => {
               const signal = AbortSignal.any([look, deadline]);
               // Even within one conversation the question (or its cursor) may change while connecting.
-              confirmationRefused = !asked() || agyTarget !== await untilAborted(agySelection(body.pane_id), signal)
+              const currentAgy = () => parsed.responder === "agy-trust" && agyTarget.startsWith("trust:agy:")
+                ? agyTrustTarget(pane) : agySelection(body.pane_id);
+              confirmationRefused = !asked() || agyTarget !== await untilAborted(currentAgy(), signal)
                 || (verifiedScreen !== undefined && (!verifiedScreen
                   || verifiedScreen !== await untilAborted(liveScreen(body.pane_id), signal)
-                  || agyTarget !== await untilAborted(agySelection(body.pane_id), signal)));
+                  || agyTarget !== await untilAborted(currentAgy(), signal)));
               return !confirmationRefused && asked();
             };
             try {
