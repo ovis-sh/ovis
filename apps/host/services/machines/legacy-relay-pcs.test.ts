@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportPublicKey, generateKeyPair } from "../../../../packages/mux/relay-e2ee.ts";
@@ -114,6 +114,35 @@ describe("legacy host-stored relay PCs migration", () => {
     const deleted = await handleMachineRequest(delReq(), manager, { owner: true, ownWindow: true });
     expect(deleted.status).toBe(200);
     expect(await deleted.json()).toEqual({ removed: true, remaining: 0 });
+    expect(existsSync(join(dir, "relay-pcs.json"))).toBe(false);
+  });
+
+  it("reports cleanup failure with HTTP 500 and preserves legacy files when unlinking fails, then cleans up on retry", async () => {
+    const dir = tempStateDir();
+    const seeded = await seedLegacyPc(dir, "legacy-locked", "Locked PC");
+    const manager = new MachineManager(dir, {} as PushService, {} as CompletionTracker, async () => { throw new Error("isolated local offline"); });
+    cleanup.push(() => manager.stop());
+    const keyDir = join(dir, "relay-pcs");
+    const delReq = () => new Request(`http://127.0.0.1:7317/api/machines/legacy-relay/${seeded.id}`, {
+      method: "DELETE",
+      headers: { origin: "http://127.0.0.1:7317", "x-herdr-machine": "1", "x-herdr-update": "1" },
+    });
+    // Removing write permission on relay-pcs/ causes unlinkSync to throw EACCES (skipped if running as root).
+    chmodSync(keyDir, 0o500);
+    try {
+      if (process.getuid?.() !== 0) {
+        const failed = await handleMachineRequest(delReq(), manager, { owner: true, ownWindow: true });
+        expect(failed.status).toBe(500);
+        expect(await failed.json()).toMatchObject({ removed: false, remaining: 1, failed: true, error: { code: "delete_failed" } });
+        expect(existsSync(join(keyDir, `${seeded.id}.json`))).toBe(true);
+        expect(existsSync(join(dir, "relay-pcs.json"))).toBe(true);
+      }
+    } finally {
+      chmodSync(keyDir, 0o700);
+    }
+    const retried = await handleMachineRequest(delReq(), manager, { owner: true, ownWindow: true });
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toEqual({ removed: true, remaining: 0 });
     expect(existsSync(join(dir, "relay-pcs.json"))).toBe(false);
   });
 });

@@ -523,7 +523,7 @@ export class MachineManager {
   job(id: string): SetupJob | undefined { return this.jobs.get(id)?.public; }
   /** Legacy host-stored relay PCs waiting to migrate to the browser's IndexedDB device store. */
   legacyRelayPcs(): LegacyRelayPc[] { return readLegacyRelayPcs(this.stateDir); }
-  deleteLegacyRelayPc(id?: string): { readonly removed: boolean; readonly remaining: number } { return deleteLegacyRelayPc(this.stateDir, id); }
+  deleteLegacyRelayPc(id?: string): { readonly removed: boolean; readonly remaining: number; readonly failed?: true } { return deleteLegacyRelayPc(this.stateDir, id); }
   settings(): MachineSettings { return { ...this.preferences, ...(this.setAside.length > 0 ? { set_aside: [...this.setAside] } : {}) }; }
   updateSettings(patch: Record<string, unknown>): MachineSettings { return this.updates.updateSettings(patch); }
   updateBridge(id: string, scheduled = false, expectedRevision?: string): SetupJob { return this.updates.updateBridge(id, scheduled, expectedRevision); }

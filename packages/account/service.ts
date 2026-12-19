@@ -220,6 +220,14 @@ export class AccountService {
     return pcs.map(parsePc).filter((pc): pc is DirectoryPc => pc !== null && pc.unconfirmed === true);
   }
 
+  /** One consistent snapshot containing both confirmed and unconfirmed listings for the account. */
+  async listAllPcs(signal?: AbortSignal): Promise<DirectoryPc[]> {
+    const body = await this.call("GET", "/v1/pcs?include=unconfirmed", undefined, signal);
+    const pcs = isRecord(body) && Array.isArray(body.pcs) ? body.pcs : null;
+    if (pcs === null) throw new AccountServiceError(502, "invalid_answer", "The account service sent no PC list");
+    return pcs.map(parsePc).filter((pc): pc is DirectoryPc => pc !== null);
+  }
+
   /**
    * PCL-1/PCL-4: this own sign-in says the PC is the account's, with the key and relay its listing gave. The service refuses
    * a device code's sign-in (`own_sign_in_required`), one older than ten minutes (`session_not_fresh`) and one without

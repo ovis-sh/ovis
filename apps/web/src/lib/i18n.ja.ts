@@ -634,6 +634,7 @@ const BASE: Record<string, string> = {
   "To add it in one press, turn on two-step sign-in with your sign-in provider and sign in again.": "ワンクリックで追加するには、サインインに使うアカウントで 2 段階認証を有効にしてから、もう一度サインインしてください。",
   "This PC was not added in one press.": "この PC をワンクリックで追加できませんでした。",
   "This PC stopped waiting after 30 minutes.": "30分が過ぎたため、このPCは待機を終了しました。",
+  "This PC stopped waiting after 1 minute.": "1分が過ぎたため、このPCは待機を終了しました。",
   "This PC stopped waiting after {minutes} minutes.": "{minutes}分が過ぎたため、このPCは待機を終了しました。",
   "This PC's add request expired. Start again to keep waiting.": "このPCの追加リクエストは期限切れです。待機を続けるにはもう一度開始してください。",
   "Keep waiting": "待機を続ける",

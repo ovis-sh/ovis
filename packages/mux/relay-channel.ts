@@ -1078,18 +1078,23 @@ export async function openRelayChannelWithFallback<O extends Pick<RelayChannelOp
   for (let index = 0; index < candidates.length; index++) {
     const relay = candidates[index]!;
     const more = index < candidates.length - 1;
-    const willRecheckFirst = offer.code !== undefined && index > 0 && !more && leftFirstOffline;
+    // QR offers leave the final fallback early if it reports offline so they can recheck the advertised start relay.
+    // Saved/account opens keep the final fallback waiting on pc_online: false (reading Off immediately), while still
+    // rechecking `start` if that final fallback fails (e.g. unreachable or offline throw).
+    const leaveFinalFallback = offer.code !== undefined && index > 0 && !more && leftFirstOffline;
     try {
       const channel = await attempt(relay, {
         ...options,
-        leavePcOffline: () => mayFallBack() && (more || willRecheckFirst),
+        leavePcOffline: () => mayFallBack() && (more || leaveFinalFallback),
       });
       return { channel, relay, candidates, ...(missed === undefined ? {} : { missed }) };
     } catch (error) {
       if (!(error instanceof RelayUnreachableError || error instanceof RelayPcOfflineError) || !mayFallBack()) throw error;
       if (index === 0 && error instanceof RelayPcOfflineError && more) leftFirstOffline = true;
       if (more) { missed ??= relay; continue; }
-      if (willRecheckFirst && (error instanceof RelayPcOfflineError || error instanceof RelayUnreachableError)) {
+      const shouldRecheckStart = index > 0 && leftFirstOffline
+        && (error instanceof RelayUnreachableError || (leaveFinalFallback && error instanceof RelayPcOfflineError));
+      if (shouldRecheckStart) {
         const channel = await attempt(start, {
           ...options,
           leavePcOffline: () => false,

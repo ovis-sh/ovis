@@ -323,6 +323,35 @@ describe("direct carriers in the relay transport", () => {
     expect(relayStarts).toBe(0);
   });
 
+  it.each(["key_approval_declined", "key_approval_expired"] as const)("treats %s after direct KEY_PENDING as terminal without prompting again over the relay", async (reason) => {
+    const pc = await pcFixture();
+    const store = new MemoryStore();
+    const timers = new TestClock();
+    const shown = deferred<string>();
+    const outcome = deferred<void>();
+    let relayStarts = 0;
+    const openChannel = async (_channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) { relayStarts++; throw new Error("relay must not start after KEY_PENDING outcome"); }
+      options.keyProof?.("DENY-9999");
+      await outcome.promise;
+      throw new MuxProtocolError("auth_failed", reason);
+    };
+    const transport = new RelayTransport(pc.offer, {
+      store, openChannel, directSocket: pc.directSocket, clock: timers,
+      keyProof: (fp) => shown.resolve(fp),
+    });
+    cleanup.push(() => transport.close());
+    const opening = transport.connect().catch((caught: unknown) => caught);
+    expect(await bounded(shown.promise)).toBe("DENY-9999");
+    outcome.resolve();
+    const error = await bounded(opening);
+    expect(error).toBeInstanceOf(MuxProtocolError);
+    expect((error as MuxProtocolError).code).toBe("auth_failed");
+    expect((error as MuxProtocolError).message).toBe(reason);
+    timers.advance(DIRECT_HEAD_START_MS + 50);
+    expect(relayStarts).toBe(0);
+  });
+
   it("is told the PC's Tailscale carrier only once the app's socket says it opens one", async () => {
     const pc = await pcFixture(["ws://100.64.0.7:7319"]);
     const store = new MemoryStore();

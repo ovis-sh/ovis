@@ -193,7 +193,11 @@ export function createShellFailure(p: ShellPorts) {
     let superseded = false;
     try {
       await p.store.update(older.server_id, (current) => {
-        if (current === undefined || attempt.row == null || current.device_id !== attempt.row) { superseded = true; throw new DOMException("The refused pairing was replaced", "AbortError"); }
+        if (current === undefined || attempt.row == null || current.device_id !== attempt.row
+          || (attempt.rowKey !== undefined && current.public_spki !== attempt.rowKey)) {
+          superseded = true;
+          throw new DOMException("The refused pairing was replaced", "AbortError");
+        }
         return older;
       });
     } catch (error) {

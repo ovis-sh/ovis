@@ -632,6 +632,7 @@ const BASE: Record<string, string> = {
   "To add it in one press, turn on two-step sign-in with your sign-in provider and sign in again.": "한 번에 추가하려면 로그인에 쓰는 계정에서 2단계 인증을 켠 뒤 다시 로그인하세요.",
   "This PC was not added in one press.": "이 PC를 한 번에 추가하지 못했어요.",
   "This PC stopped waiting after 30 minutes.": "30분이 지나 이 PC가 기다리기를 멈췄습니다.",
+  "This PC stopped waiting after 1 minute.": "1분이 지나 이 PC가 기다리기를 멈췄습니다.",
   "This PC stopped waiting after {minutes} minutes.": "{minutes}분이 지나 이 PC가 기다리기를 멈췄습니다.",
   "This PC's add request expired. Start again to keep waiting.": "이 PC의 추가 요청이 만료되었습니다. 계속 기다리려면 다시 시작하세요.",
   "Keep waiting": "계속 기다리기",

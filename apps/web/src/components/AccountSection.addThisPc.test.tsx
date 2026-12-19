@@ -65,12 +65,16 @@ describe("AddThisPc", () => {
   let putReturn: { unconfirmed?: boolean; added_at?: string; asking_until?: string | null } | null;
   /** the PCs the account lists, as GET /v1/pcs answers; null: none (the default, which no wait reads as a decline) */
   let listedNow: string[] | null;
+  /** unconfirmed PCs in the same directory snapshot (used by listAllPcs when non-empty) */
+  let unconfirmedNow: string[];
   let held: { listPcs: Promise<void> | null; putPc: Promise<void> | null; session: Promise<void> | null; relay: Promise<void> | null; start: Promise<void> | null; press: Promise<void> | null; health: Promise<void> | null };
   /** the account service; `bound` is the account of the one sign-in it acts for (forSignIn), which refuses once another is stored */
   const service = (bound?: string, boundSignIn?: string): AccountService => {
     const mine = (): void => { if (bound !== undefined && (signedIn !== bound || (boundSignIn !== undefined && boundSignIn !== `r-${signInNo}`))) throw new SignedOutError(); };
+    const rowOf = (id: string, unconfirmed?: boolean) => ({ server_id: id, label: "desk", added_at: new Date(Date.now()).toISOString(), last_seen_at: null, public_key: null, relay: null, new_until: null, admitted_at: null, ...(unconfirmed ? { unconfirmed: true } : {}) });
     return {
-      listPcs: async () => { mine(); await held.listPcs; return (listedNow ?? []).map((id) => ({ server_id: id, label: "desk", added_at: new Date(at).toISOString(), last_seen_at: null, public_key: null, relay: null, new_until: null, admitted_at: null })); },
+      listPcs: async () => { mine(); await held.listPcs; return (listedNow ?? []).map((id) => rowOf(id)); },
+      listAllPcs: async () => { mine(); await held.listPcs; return [...(listedNow ?? []).map((id) => rowOf(id)), ...unconfirmedNow.map((id) => rowOf(id, true))]; },
       putPc: async (id: string) => {
         mine(); directory.push("putPc"); puts.push(`${signedIn}/${id}`); await held.putPc;
         if (putRefusal !== null) throw putRefusal;
@@ -113,6 +117,7 @@ describe("AddThisPc", () => {
     putRefusal = null;
     putReturn = null;
     listedNow = null;
+    unconfirmedNow = [];
     held = { listPcs: null, putPc: null, session: null, relay: null, start: null, press: null, health: null };
     page = openPage();
     tab = page.window.sessionStorage;
@@ -1927,7 +1932,8 @@ describe("AddThisPc", () => {
     expect(pc.account).toBeNull();
   });
 
-  test("device-code sign-in caps waiting at the unconfirmed listing's 10-minute approval window and rejects already-expired listings", async () => {
+  test("device-code sign-in caps waiting at the unconfirmed listing's 10-minute approval window and handles 1-minute, sub-minute, and expired listings", async () => {
+    listedNow = [SERVER];
     putReturn = { unconfirmed: true, added_at: new Date(at).toISOString(), asking_until: new Date(at + 10 * 60_000).toISOString() };
     const renderer = await mount();
     await press(renderer, "Add this PC to my account");
@@ -1939,14 +1945,69 @@ describe("AddThisPc", () => {
     expect(tab.getItem(MARKER)).toBeNull();
     await remove(renderer);
 
+    // Singular 1-minute approval window renders singular "1 minute", never "1 minutes".
+    const now1 = Date.now();
+    putReturn = { unconfirmed: true, added_at: new Date(now1).toISOString(), asking_until: new Date(now1 + 60_000).toISOString() };
+    const oneMinute = await mount();
+    await press(oneMinute, "Add this PC to my account");
+    await advance(60_000);
+    expect(words(oneMinute)).toContain("This PC stopped waiting after 1 minute.");
+    expect(words(oneMinute)).not.toContain("1 minutes");
+    await remove(oneMinute);
+
+    // Sub-minute positive window (e.g. 30 seconds left) expires with accurate expired copy instead of "1 minutes".
+    const now2 = Date.now();
+    putReturn = { unconfirmed: true, added_at: new Date(now2).toISOString(), asking_until: new Date(now2 + 30_000).toISOString() };
+    const subMinute = await mount();
+    await press(subMinute, "Add this PC to my account");
+    await advance(30_000);
+    expect(words(subMinute)).toContain("This PC's add request expired. Start again to keep waiting.");
+    expect(words(subMinute)).not.toContain("1 minutes");
+    await remove(subMinute);
+
     // Already-expired unconfirmed listing exits immediately without entering a wait.
-    putReturn = { unconfirmed: true, added_at: new Date(at - 15 * 60_000).toISOString(), asking_until: new Date(at - 5 * 60_000).toISOString() };
+    const now3 = Date.now();
+    putReturn = { unconfirmed: true, added_at: new Date(now3 - 15 * 60_000).toISOString(), asking_until: new Date(now3 - 5 * 60_000).toISOString() };
     const expired = await mount();
     await press(expired, "Add this PC to my account");
     expect(buttons(expired)).not.toContain("Stop waiting");
     expect(words(expired)).toContain("This PC's add request expired. Start again to keep waiting.");
     expect(words(expired)).not.toContain("after 30 minutes");
     expect(tab.getItem(MARKER)).toBeNull();
+  });
+
+  test("detects an immediate decline before the first 30-second check and never mistakes an unconfirmed-to-confirmed approval transition for a decline", async () => {
+    // Immediate decline right after PUT returned the unconfirmed listing: first 30s check detects it and 9m relist never recreates it.
+    const now1 = Date.now();
+    putReturn = { unconfirmed: true, added_at: new Date(now1).toISOString(), asking_until: new Date(now1 + 10 * 60_000).toISOString() };
+    unconfirmedNow = [];
+    listedNow = [];
+    const declined = await mount();
+    await press(declined, "Add this PC to my account");
+    expect(directory).toEqual(["putPc"]);
+    await advance(REOPEN_MS);
+    expect(words(declined)).toContain("Another device of your account declined adding this PC.");
+    expect(buttons(declined)).toEqual(["Add this PC to my account"]);
+    await advance(RELIST_MS);
+    expect(directory).toEqual(["putPc"]);
+    await remove(declined);
+
+    // Consistent snapshot via listAllPcs: PC moves from unconfirmed -> confirmed cleanly without ever triggering a false decline.
+    const now2 = Date.now();
+    putReturn = { unconfirmed: true, added_at: new Date(now2).toISOString(), asking_until: new Date(now2 + 10 * 60_000).toISOString() };
+    directory = [];
+    unconfirmedNow = [SERVER];
+    listedNow = [];
+    const approved = await mount();
+    await press(approved, "Add this PC to my account");
+    await advance(REOPEN_MS);
+    expect(buttons(approved)).toEqual(["Stop waiting"]);
+    // Approval moves the listing from unconfirmed to confirmed in the single snapshot.
+    unconfirmedNow = [];
+    listedNow = [SERVER];
+    await advance(REOPEN_MS);
+    expect(buttons(approved)).toEqual(["Stop waiting"]);
+    expect(words(approved)).not.toContain("declined");
   });
 
 });

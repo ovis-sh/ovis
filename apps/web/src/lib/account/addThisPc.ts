@@ -112,6 +112,7 @@ export interface AddPcWaiting {
   readonly account: string;
   readonly listedAt: number;
   readonly waitMinutes?: number;
+  readonly listed?: true;
   readonly token: AddPcWaitToken;
 }
 
@@ -147,13 +148,13 @@ export function readAddPcWaiting(): AddPcWaiting | null {
     if (tab === null) return null;
     const kept = JSON.parse(tab.getItem(WAITING_KEY) ?? "null") as Partial<Record<keyof AddPcWaiting, unknown>> | null;
     if (kept === null || typeof kept !== "object") return null;
-    const { name, until, serverId, account, listedAt, waitMinutes } = kept;
+    const { name, until, serverId, account, listedAt, waitMinutes, listed } = kept;
     if (typeof name !== "string" || !time(until) || !text(serverId) || !text(account) || !time(listedAt)) return null;
     const current = waitingInTab.get(tab);
     const token = current?.until === until && current.serverId === serverId && current.account === account
       ? current.token : new AddPcWaitToken();
-    const capped = typeof waitMinutes === "number" && Number.isSafeInteger(waitMinutes) && waitMinutes > 0 && waitMinutes < 30 ? waitMinutes : undefined;
-    const waiting: AddPcWaiting = { name: name.slice(0, 48), until, serverId, account, listedAt, ...(capped === undefined ? {} : { waitMinutes: capped }), token };
+    const capped = typeof waitMinutes === "number" && Number.isSafeInteger(waitMinutes) && waitMinutes >= 0 && waitMinutes < 30 ? waitMinutes : undefined;
+    const waiting: AddPcWaiting = { name: name.slice(0, 48), until, serverId, account, listedAt, ...(capped === undefined ? {} : { waitMinutes: capped }), ...(listed === true ? { listed: true as const } : {}), token };
     waitingInTab.set(tab, waiting);
     return waiting;
   } catch { return null; }
@@ -266,9 +267,12 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
   const directory = session === undefined ? service : service.forSignIn(session);
   const runs = (): boolean => (wait === undefined || wait.running()) && (as === undefined || as.running());
   const running = (): void => { if (!runs()) throw new AddPcWaitOver("ended"); as?.writing?.(); };
-  const listing = await directory.listPcs();
-  const hasUnconfirmedList = typeof directory.listUnconfirmedPcs === "function";
-  const unconfirmedListing = hasUnconfirmedList ? await directory.listUnconfirmedPcs().catch(() => [] as DirectoryPc[]) : [];
+  const hasAllPcs = typeof directory.listAllPcs === "function";
+  const allListing = hasAllPcs ? await directory.listAllPcs() : await directory.listPcs();
+  const listing = allListing.filter((pc) => pc.unconfirmed !== true);
+  const unconfirmedListing = hasAllPcs
+    ? allListing.filter((pc) => pc.unconfirmed === true)
+    : typeof directory.listUnconfirmedPcs === "function" ? await directory.listUnconfirmedPcs().catch(() => [] as DirectoryPc[]) : [];
   const listed = listing.find((pc) => pc.server_id === offer.server_id);
   const listedUnconfirmed = listed === undefined ? unconfirmedListing.find((pc) => pc.server_id === offer.server_id) : undefined;
   const existing = listed ?? listedUnconfirmed;
@@ -314,7 +318,7 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
     running();
     putRow = await directory.putPc(offer.server_id, { label: name, public_key: publicKey, relay: offer.relay, ...listingOs(), ...proof }, undefined, undefined, { prove: true }) ?? null;
   }
-  const listingRow = putRow ?? (refreshed || hasUnconfirmedList ? existing : undefined);
+  const listingRow = putRow ?? (refreshed ? existing : undefined);
   const unconfirmed = listingRow === undefined ? undefined : listingRow.unconfirmed === true;
   const waitUntil = unconfirmed === true && listingRow !== undefined ? approvalUntilOf(listingRow) : undefined;
   // The person adds this PC from its own window (the page is on the PC's own address): kept in this device's own
@@ -417,6 +421,9 @@ export async function listedInAccount(service: AccountService, serverId: string,
   if (session?.account !== account) return null;
   const directory = service.forSignIn(session);
   try {
+    // Prefer a single consistent snapshot covering both confirmed and unconfirmed listings so an approval
+    // transitioning the PC from unconfirmed to confirmed can never fall between two separate reads.
+    if (typeof directory.listAllPcs === "function") return (await directory.listAllPcs()).some((pc) => pc.server_id === serverId);
     if ((await directory.listPcs()).some((pc) => pc.server_id === serverId)) return true;
     if (typeof directory.listUnconfirmedPcs === "function" && (await directory.listUnconfirmedPcs()).some((pc) => pc.server_id === serverId)) return true;
     return false;

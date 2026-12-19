@@ -545,7 +545,8 @@ export class RelayTransport implements Transport {
       }, (error: unknown) => {
         directDone = true;
         // During a single-use code race, auth_failed on direct may mean the relay already spent the code (or an older PC refuses direct pairing): let the relay settle before failing.
-        if (codeRaceAuthFailed(error)) {
+        // Once KEY_PENDING already began on this direct carrier, an explicit decline/expiry from the PC screen is terminal and must not prompt again over the relay.
+        if (codeRaceAuthFailed(error) && !approvalPending) {
           directFailure = { error };
           if (relayFailure) fail(isFatalRelayError(relayFailure.error, this.options) ? relayFailure.error : error);
           else { cancelHeadStart?.(); startRelay(); }

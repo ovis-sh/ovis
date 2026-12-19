@@ -245,7 +245,9 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         return jsonResponse({ pcs: manager.legacyRelayPcs() }, 200, { "cache-control": "no-store" });
       }
       if (request.method === "DELETE") {
-        return jsonResponse(manager.deleteLegacyRelayPc(parts[1]), 200, { "cache-control": "no-store" });
+        const result = manager.deleteLegacyRelayPc(parts[1]);
+        if (result.failed) return jsonResponse({ error: { code: "delete_failed", message: "Could not remove legacy relay PC from disk" }, ...result }, 500, { "cache-control": "no-store" });
+        return jsonResponse(result, 200, { "cache-control": "no-store" });
       }
       return fail("method_not_allowed", "Use GET or DELETE", 405);
     }

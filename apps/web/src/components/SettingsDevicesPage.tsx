@@ -483,7 +483,7 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
           if (removing.savedServerId !== undefined) {
             const { indexedDeviceStore } = await import("../lib/relay/device.ts");
             await indexedDeviceStore.remove(removing.savedServerId);
-            window.dispatchEvent(new Event(SAVED_PCS_CHANGED_EVENT));
+            window.dispatchEvent(new window.Event(SAVED_PCS_CHANGED_EVENT));
           } else {
             await machineRequest(`/${encodeURIComponent(removing.machine.id)}`, "DELETE");
           }

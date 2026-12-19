@@ -72,6 +72,7 @@ function boundedRun(ms: number, run: (timedOut: () => boolean) => Promise<void>)
 }
 
 function expiredStateOf(mark: AddPcWaiting | null): Extract<AddThisPcState, { kind: "expired" }> {
+  if (mark?.waitMinutes === 0) return { kind: "expired", lapsed: true };
   if (mark?.waitMinutes !== undefined) return { kind: "expired", minutes: mark.waitMinutes };
   return { kind: "expired" };
 }
@@ -305,7 +306,9 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
      * The listing this wait made, gone from the account once it was seen there: a device of the account denied the
      * request (No on its notice). The wait ends rather than list the PC again, which would ask once more.
      */
-    let seenListed = false;
+    // If the server confirmed the listing on PUT (mark.listed === true), start seenListed=true so an immediate
+    // decline before the first 30s check is detected right away instead of being recreated by the 9-minute relist.
+    let seenListed = mark?.listed === true;
     const deniedElsewhere = async (): Promise<boolean> => {
       if (mark === null) return false;
       const isListed = await listedInAccount(accountService(), mark.serverId, mark.account);
@@ -536,9 +539,17 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
         const from = allowSignInAgain && signInAgain !== undefined ? await accountService().session() : undefined;
         if (!current()) return null;
         const deadline = waitUntil !== undefined ? Math.min(now + WAITING_MS, waitUntil) : now + WAITING_MS;
-        const waitMinutes = deadline < now + WAITING_MS - 30_000 ? Math.max(1, Math.round((deadline - now) / 60_000)) : undefined;
+        const remainingMs = deadline - now;
+        const waitMinutes = remainingMs < 60_000 ? 0
+          : deadline < now + WAITING_MS - 30_000 ? Math.round(remainingMs / 60_000)
+          : undefined;
         const token = new AddPcWaitToken();
-        const mark = account === null ? null : { name, until: deadline, serverId, account, listedAt: now, ...(waitMinutes === undefined ? {} : { waitMinutes }), token };
+        const mark = account === null ? null : {
+          name, until: deadline, serverId, account, listedAt: now,
+          ...(waitMinutes === undefined ? {} : { waitMinutes }),
+          ...(listedUnconfirmed !== undefined ? { listed: true as const } : {}),
+          token,
+        };
         pressedWait.current = token;
         keepAddPcWaiting(mark);
         if (from !== undefined && mark !== null && from.account === account) setAgain({ until: mark.until, step: "offered", from, mark, shared: readAddPcWaiting()?.token === token });
@@ -812,6 +823,7 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
         <>
           <p className="settings-description" role="status">
             {state.lapsed ? t("This PC's add request expired. Start again to keep waiting.")
+              : state.minutes === 1 ? t("This PC stopped waiting after 1 minute.")
               : state.minutes !== undefined ? t("This PC stopped waiting after {minutes} minutes.", { minutes: state.minutes })
               : t("This PC stopped waiting after 30 minutes.")}
           </p>

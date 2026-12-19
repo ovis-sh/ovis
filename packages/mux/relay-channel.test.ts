@@ -309,9 +309,13 @@ it("redeems ordinary QR offers from account-bound v0.5.17 Linux hosts requiring 
   } finally { expired.close(); }
 });
 
-it.each(["offline", "unreachable"] as const)("rechecks the advertised QR relay once when fallback reports %s (startup race)", async (fallbackFailure) => {
+it.each([
+  { kind: "QR", code: "123456" as string | undefined, fallbackFailure: "offline" as const, fallbackLeave: true },
+  { kind: "QR", code: "123456" as string | undefined, fallbackFailure: "unreachable" as const, fallbackLeave: true },
+  { kind: "saved/account", code: undefined, fallbackFailure: "unreachable" as const, fallbackLeave: false },
+])("rechecks the advertised $kind relay once when fallback reports $fallbackFailure (startup race)", async ({ code, fallbackFailure, fallbackLeave }) => {
   const keys = generateKeyPair();
-  const offer: RelayOffer = { v: 1, server_id: "ef".repeat(16), server_public_key: exportPublicKey(keys.publicKey), relay: GLOBAL_RELAY, code: "123456" };
+  const offer: RelayOffer = { v: 1, server_id: "ef".repeat(16), server_public_key: exportPublicKey(keys.publicKey), relay: GLOBAL_RELAY, ...(code === undefined ? {} : { code }) };
   const calls: Array<{ relay: string; leaveOffline: boolean }> = [];
   const fakeChannel = { close: () => {} } as unknown as RelayChannel;
   const result = await openRelayChannelWithFallback<RelayChannelOptions>(offer, { store: memoryDeviceStore() }, async (candidate, options) => {
@@ -324,7 +328,7 @@ it.each(["offline", "unreachable"] as const)("rechecks the advertised QR relay o
   expect(result).toMatchObject({ channel: fakeChannel, relay: GLOBAL_RELAY });
   expect(calls).toEqual([
     { relay: GLOBAL_RELAY, leaveOffline: true },
-    { relay: SEOUL_RELAY, leaveOffline: true },
+    { relay: SEOUL_RELAY, leaveOffline: fallbackLeave },
     { relay: GLOBAL_RELAY, leaveOffline: false },
   ]);
 });

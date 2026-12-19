@@ -122,22 +122,33 @@ export function readLegacyRelayPcs(stateDir: string): LegacyRelayPc[] {
  * Deletes one legacy relay PC (`id`) or all of them (when `id` is omitted) from disk, cleaning up `relay-pcs.json`
  * and removing the empty `relay-pcs/` directory once no legacy entries remain.
  */
-export function deleteLegacyRelayPc(stateDir: string, id?: string): { readonly removed: boolean; readonly remaining: number } {
+export function deleteLegacyRelayPc(stateDir: string, id?: string): { readonly removed: boolean; readonly remaining: number; readonly failed?: true } {
   if (id !== undefined && !SAFE_LEGACY_ID.test(id)) return { removed: false, remaining: readLegacyRelayPcs(stateDir).length };
   const keyDir = join(stateDir, "relay-pcs");
   const indexPath = join(stateDir, "relay-pcs.json");
   let removed = false;
+  let failed = false;
   const unlinkIfRegular = (path: string): boolean => {
+    let stat;
+    try { stat = lstatSync(path); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return false;
+      failed = true;
+      return false;
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) return false;
     try {
-      const stat = lstatSync(path);
-      if (!stat.isFile() || stat.isSymbolicLink()) return false;
       unlinkSync(path);
       return true;
-    } catch { return false; }
+    } catch {
+      failed = true;
+      return false;
+    }
   };
 
   if (id !== undefined) {
     if (unlinkIfRegular(join(keyDir, `${id}.json`))) removed = true;
+    if (failed) return { removed: false, remaining: readLegacyRelayPcs(stateDir).length, failed: true };
     if (isRegularOwnFile(indexPath)) {
       try {
         const raw: unknown = JSON.parse(readFileSync(indexPath, "utf8"));
@@ -147,7 +158,7 @@ export function deleteLegacyRelayPc(stateDir: string, id?: string): { readonly r
           if (next.length === 0) unlinkIfRegular(indexPath);
           else if (next.length !== raw.length) writePrivateState(indexPath, next);
         }
-      } catch { /* ignore unreadable index */ }
+      } catch { failed = true; }
     }
   } else {
     try {
@@ -159,8 +170,10 @@ export function deleteLegacyRelayPc(stateDir: string, id?: string): { readonly r
           if (SAFE_LEGACY_ID.test(entryId) && unlinkIfRegular(join(keyDir, entry))) removed = true;
         }
       }
-    } catch { /* no legacy directory */ }
-    if (unlinkIfRegular(indexPath)) removed = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") failed = true;
+    }
+    if (!failed && unlinkIfRegular(indexPath)) removed = true;
   }
 
   try {
@@ -168,5 +181,5 @@ export function deleteLegacyRelayPc(stateDir: string, id?: string): { readonly r
     if (dirStat.isDirectory() && !dirStat.isSymbolicLink() && readdirSync(keyDir).length === 0) rmdirSync(keyDir);
   } catch { /* non-empty or absent */ }
 
-  return { removed, remaining: readLegacyRelayPcs(stateDir).length };
+  return { removed: failed ? false : removed, remaining: readLegacyRelayPcs(stateDir).length, ...(failed ? { failed: true as const } : {}) };
 }
