@@ -23,8 +23,10 @@ export const SHORTCUTS = [
   { id: "new-session", label: "New workspace", keys: ["Mod", "Shift", "O"] },
   { id: "new-tab", label: "New tab", keys: [] },
   { id: "rename-tab", label: "Rename tab", keys: [] },
+  { id: "split-pane", label: "Split pane", keys: [] },
   { id: "split-right", label: "Split pane right", keys: [] },
   { id: "split-down", label: "Split pane down", keys: [] },
+  { id: "even-out-panes", label: "Even out panes", keys: [] },
   { id: "zoom-pane", label: "Zoom or unzoom pane", keys: [] },
   // no default key: ⌘W and Ctrl+W, a terminal app's close, are the browser's own tab close
   { id: "close-pane", label: "Close pane", keys: [] },
@@ -280,7 +282,7 @@ export function isRecordingShortcut(): boolean {
 }
 
 const SHORTCUT_ACTIONS: Partial<Record<ShortcutId, TelemetryAction>> = {
-  "toggle-sidebar": "sidebar", "new-session": "new_workspace", "new-tab": "new_tab", "split-right": "split", "split-down": "split", "close-pane": "close_pane", settings: "settings",
+  "toggle-sidebar": "sidebar", "new-session": "new_workspace", "new-tab": "new_tab", "split-pane": "split", "split-right": "split", "split-down": "split", "close-pane": "close_pane", settings: "settings",
 };
 
 const SETTINGS_MENU_EVENT = "ovis:open-settings";
@@ -299,7 +301,7 @@ export function useShortcuts(actions: AppActions, enabled: boolean): void {
       const closeStep = shortcut === "close-pane" || shortcut === "close-tab" ? closePaneKeyStep(event, modalOpenBesides(null)) : null;
       if (closeStep === "pass") return;
       event.preventDefault();
-      if (event.repeat && (shortcut === "new-tab" || shortcut === "rename-tab" || shortcut === "split-right" || shortcut === "split-down" || shortcut === "zoom-pane" || shortcut === "reopen-panel")) return;
+      if (event.repeat && (shortcut === "new-tab" || shortcut === "rename-tab" || shortcut === "split-pane" || shortcut === "split-right" || shortcut === "split-down" || shortcut === "even-out-panes" || shortcut === "zoom-pane" || shortcut === "reopen-panel")) return;
       if (closeStep === "ignore") return;
       const counted = SHORTCUT_ACTIONS[shortcut];
       if (counted) tally(() => actions.counted?.(counted, "shortcut"));
@@ -334,11 +336,17 @@ export function useShortcuts(actions: AppActions, enabled: boolean): void {
         case "rename-tab":
           actions.renameTab();
           break;
+        case "split-pane":
+          actions.splitPane?.("auto");
+          break;
         case "split-right":
           actions.splitPane?.("right");
           break;
         case "split-down":
           actions.splitPane?.("down");
+          break;
+        case "even-out-panes":
+          actions.evenOutPanes?.();
           break;
         case "zoom-pane":
           actions.toggleZoom?.();

@@ -253,6 +253,7 @@ export const SETTINGS_KO: Record<string, string> = {
   "create tab add": "만들기 탭 추가",
   "edit tab name title": "편집 탭 이름 제목",
   "divide pane layout side": "나누기 패널 레이아웃 옆",
+  "equalize balance same size resize panes": "균등 맞추기 같은 크기 조절 패널",
   "divide pane layout below": "나누기 패널 레이아웃 아래",
   "maximize fullscreen full screen focus": "최대화 전체 화면 집중",
   "kill stop end remove pane split": "종료 중지 끝내기 제거 패널 분할",

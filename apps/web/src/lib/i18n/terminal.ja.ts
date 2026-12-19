@@ -125,6 +125,7 @@ export const TERMINAL_JA: Record<string, string> = {
   "Unpin tab": "タブの固定を解除",
   "Bring pane here…": "ここにペインを移動…",
   "Bring a pane right of {name}": "{name} の右に移すペイン",
+  "Bring a pane below {name}": "{name} の下に移すペイン",
   "Tab order did not refresh. Try again.": "タブの順序が更新されませんでした。もう一度お試しください。",
   "Jump to bottom": "一番下へ移動",
   "Scroll failed: {reason}": "スクロールに失敗しました: {reason}",

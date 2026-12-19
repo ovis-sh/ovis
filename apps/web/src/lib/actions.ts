@@ -58,13 +58,16 @@ export interface AppActions {
   openLocalPage: ((url: string) => void) | null;
   searchConversation: (() => void) | null;
   /**
-   * herdr's split beside the selected pane (its prefix+v and prefix+-), null without a pane. The
-   * selection stays on this pane, as herdr's --no-focus keeps its focus, unless `focus` asks for
+   * herdr's split beside the selected pane (its prefix+v and prefix+-), null without a pane. "auto"
+   * splits right only when both halves stay wide enough (lib/splitDirection.ts), and down otherwise.
+   * The selection stays on this pane, as herdr's --no-focus keeps its focus, unless `focus` asks for
    * the new pane: then herdr focuses it and the app opens it.
    */
-  splitPane: ((direction: SplitPaneDirection, focus?: boolean) => void) | null;
+  splitPane: ((direction: SplitPaneDirection | "auto", focus?: boolean) => void) | null;
   zoomPane: ((mode: ZoomMode) => void) | null;
   toggleZoom: (() => void) | null;
+  /** gives every pane in the selected pane's tab an equal share of its run (lib/evenOut.ts); null where herdr resizes no split */
+  evenOutPanes: (() => void) | null;
   /**
    * The Close pane shortcut and palette row: the selected pane's own menu's Close (PaneCanvas), with
    * its confirmation for a busy pane or a workspace's last one, and nothing for a locked pane. null

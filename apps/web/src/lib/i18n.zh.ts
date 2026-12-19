@@ -559,6 +559,8 @@ const BASE: Record<string, string> = {
   "The pane moved below instead.": "窗格改为移到了下方。",
   "A pane is no longer available.": "窗格已不可用。",
   "There is no pane on that side.": "该方向没有窗格。",
+  "Even out panes": "均分窗格",
+  "Split pane": "拆分窗格",
   "Split pane right": "向右拆分窗格",
   "Split pane down": "向下拆分窗格",
   "Zoom or unzoom pane": "放大或取消放大窗格",

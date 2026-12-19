@@ -348,7 +348,7 @@ it("pages the selected pane with fixed Mod+Shift bindings, remapping and disabli
 
 describe("new tab and split pane", () => {
   it("have no key until one is chosen in Settings, and then work like any other binding", () => {
-    for (const id of ["new-tab", "rename-tab", "split-right", "split-down", "zoom-pane"] as const) {
+    for (const id of ["new-tab", "rename-tab", "split-pane", "split-right", "split-down", "even-out-panes", "zoom-pane"] as const) {
       expect(shortcutKeys(id, {})).toEqual([]);
       expect(shortcutDisplayKeys(id, {})).toEqual([]);
     }
@@ -363,6 +363,7 @@ describe("new tab and split pane", () => {
     expect(matchShortcut(keyEvent("h", { ctrlKey: true }), false, overrides)).toBe("split-down");
     expect(shortcutDisplayKeys("new-tab", overrides)).toEqual(["Mod", "Shift", "Y"]);
     expect(shortcutConflict("split-down", ["y"], overrides)).toBe(true);
+    expect(matchShortcut(keyEvent("s", { ctrlKey: true, altKey: true, shiftKey: false, code: "KeyS" }), false, sanitizeShortcutOverrides({ "split-pane": "ctrl+alt+s" }))).toBe("split-pane");
     expect(shortcutConflict("new-tab", ["k"], {})).toBe(true);
   });
 });

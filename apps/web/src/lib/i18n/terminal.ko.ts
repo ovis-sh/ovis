@@ -125,6 +125,7 @@ export const TERMINAL_KO: Record<string, string> = {
   "Unpin tab": "탭 고정 해제",
   "Bring pane here…": "여기로 패널 가져오기…",
   "Bring a pane right of {name}": "{name} 오른쪽으로 가져올 패널",
+  "Bring a pane below {name}": "{name} 아래로 가져올 패널",
   "Tab order did not refresh. Try again.": "탭 순서가 갱신되지 않았습니다. 다시 시도해 주세요.",
   "Jump to bottom": "맨 아래로 이동",
   "Scroll failed: {reason}": "스크롤 실패: {reason}",

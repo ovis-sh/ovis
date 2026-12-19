@@ -253,6 +253,7 @@ export const SETTINGS_JA: Record<string, string> = {
   "create tab add": "作成 タブ 追加",
   "edit tab name title": "編集 タブ 名前 タイトル",
   "divide pane layout side": "分割 ペイン レイアウト 横",
+  "equalize balance same size resize panes": "均等 揃える 同じ サイズ リサイズ ペイン",
   "divide pane layout below": "分割 ペイン レイアウト 下",
   "maximize fullscreen full screen focus": "最大化 フルスクリーン 全画面 フォーカス",
   "kill stop end remove pane split": "終了 停止 削除 ペイン 分割",

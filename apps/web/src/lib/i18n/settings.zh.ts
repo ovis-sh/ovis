@@ -253,6 +253,7 @@ export const SETTINGS_ZH: Record<string, string> = {
   "create tab add": "创建 标签页 添加",
   "edit tab name title": "编辑 标签页 名称 标题",
   "divide pane layout side": "拆分 窗格 布局 侧边",
+  "equalize balance same size resize panes": "均分 平衡 相同 大小 调整 窗格",
   "divide pane layout below": "拆分 窗格 布局 下方",
   "maximize fullscreen full screen focus": "最大化 全屏 专注",
   "kill stop end remove pane split": "结束 停止 关闭 移除 窗格 面板 拆分",

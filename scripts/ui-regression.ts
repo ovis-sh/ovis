@@ -17,6 +17,7 @@ import { checkTerminalFileInput } from "./terminal-file-input-regression.ts";
 import { checkPaletteKeys } from "./palette-keys-regression.ts";
 import { checkFollowHerdrFocus } from "./follow-focus-regression.ts";
 import { checkClosedPaneKeyboard } from "./closed-pane-keyboard-regression.ts";
+import { checkPaneArrange } from "./pane-arrange-regression.ts";
 import { UsageService } from "../apps/host/services/usage/usage.ts";
 import { systemUsageContext } from "../apps/host/services/usage/usage-system.ts";
 import { watchCsp, assertCspClean } from "./csp-violations.ts";
@@ -420,6 +421,7 @@ async function uiMainA(s: UiSetup, a: UiDesktopPage) {
     await checkPaletteKeys(page, { workspaceId: workspaces[1]! });
     await checkFollowHerdrFocus(page, { workspaceId: workspaces[1]! });
     await checkClosedPaneKeyboard(page);
+    await checkPaneArrange(page);
 
     const badge = page.locator(".pane-item.is-selected .badge");
     await herdrRpc("pane.report_agent", { pane_id: paneA, source: "manual", agent: "claude", state: "blocked" });

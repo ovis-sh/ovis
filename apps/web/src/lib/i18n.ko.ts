@@ -552,6 +552,8 @@ const BASE: Record<string, string> = {
   "The pane moved below instead.": "패널이 대신 아래쪽으로 옮겨졌습니다.",
   "A pane is no longer available.": "패널을 더 이상 사용할 수 없습니다.",
   "There is no pane on that side.": "해당 방향에 패널이 없습니다.",
+  "Even out panes": "패널 크기 균등하게",
+  "Split pane": "패널 분할",
   "Split pane right": "패널을 오른쪽으로 분할",
   "Split pane down": "패널을 아래로 분할",
   "Zoom or unzoom pane": "패널 확대 또는 해제",

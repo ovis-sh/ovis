@@ -32,7 +32,7 @@ const snapshot: SessionSnapshot = {
 };
 const machines: Machine[] = [{ id: "local", name: "Host", kind: "local", enabled: true, state: "connected", error: null, snapshot }];
 const actionsOf = (offer: LayoutOffer, own: Partial<AppActions> = {}) => new Proxy({ splitPane: offer.split ? () => {} : null, zoomPane: offer.arrange ? () => {} : null, enableNotifications: null, openFiles: null, reopenPanel: null, lock: null, openLocalPage: null, closeTab: null, ...own }, { get: (own, key) => key in own ? own[key as keyof typeof own] : () => {} }) as unknown as AppActions;
-const LAYOUT_ROWS = ["Rename tab", "Split pane right", "Split pane down", "Split pane right and open it", "Split pane down and open it", "Zoom pane"];
+const LAYOUT_ROWS = ["Rename tab", "Split pane", "Split pane right", "Split pane down", "Split pane right and open it", "Split pane down and open it", "Zoom pane"];
 
 describe("the command palette on a PC the Herdr app lays out", () => {
   let page: Page;
@@ -78,6 +78,22 @@ describe("the command palette on a PC the Herdr app lays out", () => {
     const listed = await rows(TUI, "p1", ">");
     for (const row of LAYOUT_ROWS) expect(listed).toContain(row);
     expect(await rows(TUI, "p3", ">move tab")).toEqual(["Move tab to w1"]);
+  });
+
+  it("splits the selected pane on the side its width allows", async () => {
+    const asked: unknown[] = [];
+    await rows(TUI, "p1", ">split pane", actionsOf(TUI, { splitPane: (direction) => { asked.push(direction); } }));
+    const row = [...document.querySelectorAll('[class="menu-item-main"]')].find((node) => node.textContent === "Split pane");
+    await act(async () => { row!.closest("button")!.click(); });
+    expect(asked).toEqual(["auto"]);
+  });
+
+  it("evens out the selected pane's tab where herdr resizes its splits", async () => {
+    let evened = 0;
+    expect(await rows(TUI, "p1", ">even out", actionsOf(TUI, { evenOutPanes: () => { evened += 1; } }))).toEqual(["Even out panes"]);
+    await act(async () => { oneInDoc<HTMLElement>('[class="menu-item-main"]').closest("button")!.click(); });
+    expect(evened).toBe(1);
+    expect(await rows(APP_CORE, "p1", ">even out", actionsOf(APP_CORE, { evenOutPanes: null }))).toEqual([]);
   });
 
   it("keeps the footer's path line when a settings action replaces a pane under the pointer", async () => {

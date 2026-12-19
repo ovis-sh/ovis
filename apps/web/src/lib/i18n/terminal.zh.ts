@@ -125,6 +125,7 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Unpin tab": "取消固定标签页",
   "Bring pane here…": "将面板移到此处…",
   "Bring a pane right of {name}": "移到 {name} 右侧的面板",
+  "Bring a pane below {name}": "移到 {name} 下方的面板",
   "Tab order did not refresh. Try again.": "标签页顺序未更新，请重试。",
   "Jump to bottom": "跳转到底部",
   "Scroll failed: {reason}": "滚动失败：{reason}",

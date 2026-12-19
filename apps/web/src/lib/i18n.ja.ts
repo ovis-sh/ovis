@@ -554,6 +554,8 @@ const BASE: Record<string, string> = {
   "The pane moved below instead.": "ペインは代わりに下側へ移動しました。",
   "A pane is no longer available.": "ペインは利用できなくなりました。",
   "There is no pane on that side.": "その方向にペインはありません。",
+  "Even out panes": "ペインを均等にする",
+  "Split pane": "ペインを分割",
   "Split pane right": "ペインを右に分割",
   "Split pane down": "ペインを下に分割",
   "Zoom or unzoom pane": "ペインのズームまたは解除",

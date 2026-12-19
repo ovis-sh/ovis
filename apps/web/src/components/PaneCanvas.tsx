@@ -3,6 +3,7 @@ import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useStat
 import { ArchiveRestore, Bot, Columns2, Ellipsis, Eraser, Folder, FolderInput, Import, LockOpen, Maximize2, Minimize2, MoveHorizontal, Pencil, Plus, Rows2, ArrowLeftRight, Terminal, TextSearch, TextWrap, X } from "lucide-react";
 import type { HerdrPane, HerdrTab, PaneLayoutSnapshot, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { MAX_LABEL_CHARS } from "../../../../packages/protocol/labels.ts";
+import type { SplitPaneDirection } from "../../../../packages/protocol/pane-layout.ts";
 import { customTabLabel, tabLabel } from "../lib/tabName.ts";
 import { focusWorkspaceListToggle } from "../lib/focus.ts";
 import { moveDestinations } from "../lib/layoutTargets.ts";
@@ -18,6 +19,7 @@ import { clampDocRatio, DOC_RATIO_STEP, docPanels, MAX_DOC_RATIO, MIN_DOC_RATIO,
 import { beginLayoutResize } from "../lib/resizeHold.ts";
 import { CRAMPED_QUERY, layoutTopology, paneContextPress, paneFieldTarget, paneInput, SOLO_PANE_QUERY, soloPane, splitPath, splitRatioAt, tabRowHidden } from "../lib/paneCanvas.ts";
 import { RosterPane, useRosterSnapshot, useRosterStore } from "../lib/rosterStore.ts";
+import { paneSplitDirection } from "../lib/splitDirection.ts";
 import { rosterPanes } from "../lib/dagPane.ts";
 import { useT } from "../lib/i18n.ts";
 import { terminalWrapsWide, useSettings } from "../lib/settings.ts";
@@ -222,7 +224,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const [renamingTab, setRenamingTab] = useState<HerdrTab | null>(null);
   const renameDrafts = useRef(new Map<string, string>());
   const [movingTab, setMovingTab] = useState<{ tab: HerdrTab; anchor: HTMLElement } | null>(null);
-  const [bringing, setBringing] = useState<{ target: HerdrPane; anchor: HTMLElement; point?: { x: number; y: number } | undefined } | null>(null);
+  const [bringing, setBringing] = useState<{ target: HerdrPane; side: SplitPaneDirection; anchor: HTMLElement; point?: { x: number; y: number } | undefined } | null>(null);
   const [closingTab, setClosingTab] = useState<HerdrTab | null>(null);
   const store = useRosterStore();
   const rawSnapshot = useRosterSnapshot(machineId, snapshot, menu !== null || bringing !== null || closingTab !== null);
@@ -479,21 +481,22 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     const workspace = snapshot?.workspaces.find((candidate) => candidate.workspace_id === item.workspace_id)?.label ?? "";
     return tabs.length === 1 ? workspace : `${workspace} · ${tab}`;
   };
-  // herdr's pane.move into the target's tab, right of it as Split right puts a new pane: the pane keeps its terminal
-  // and process, and a tab it leaves empty closes (apps/host/herdr/client.ts `paneMoveBeside`); a drag of its title then
-  // puts it on another side
-  const bring = (moving: HerdrPane, target: HerdrPane): void => {
+  // herdr's pane.move into the target's tab, on the side Split pane would put a new pane (lib/splitDirection.ts): the
+  // pane keeps its terminal and process, and a tab it leaves empty closes (apps/host/herdr/client.ts `paneMoveBeside`);
+  // a drag of its title then puts it on another side
+  const bring = (moving: HerdrPane, target: HerdrPane, side: SplitPaneDirection): void => {
     const tabId = latest.current.tabId;
     setError(null);
-    void api.movePaneBeside(moving.pane_id, target.pane_id, "right").then((moved) => {
+    void api.movePaneBeside(moving.pane_id, target.pane_id, side).then((moved) => {
       if (!alive.current) return;
       onChanged();
       // a bridge from before panes moved between tabs answers cross_tab
-      const notice = !moved.changed && moved.reason === "cross_tab" ? t("This PC's bridge does not offer this yet") : paneMoveNotice(moved, "right", t);
+      const notice = !moved.changed && moved.reason === "cross_tab" ? t("This PC's bridge does not offer this yet") : paneMoveNotice(moved, side, t);
       if (notice !== null && latest.current.tabId === tabId) setError({ message: notice, detail: null });
     }, (reason: unknown) => { if (latest.current.tabId === tabId) fail(reason); });
   };
   const target = menu ? snapshot?.panes.find((item) => item.pane_id === menu.paneId) : null;
+  const bringingTitle = bringing === null ? "" : t(bringing.side === "down" ? "Bring a pane below {name}" : "Bring a pane right of {name}", { name: displayPaneTitle(bringing.target) });
   type MenuUse = (name: "split_by_menu" | "close_pane_by_menu") => void;
   const layoutItems = (target: HerdrPane, use: MenuUse): RowMenuItem[] => [
     // herdr-core names no pane, and swaps, zooms and resizes none (lib/machineContext.tsx `arrange`)
@@ -508,7 +511,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     // a running pane of another tab joins this one beside the target, as tmux's join-pane brings one in
     ...(!appLayout.split || !appLayout.move || target.own_tab || broughtFrom(target).length === 0 ? [] : [{ id: "bring-pane", label: t("Bring pane here…"), icon: Import, run: () => {
       const anchor = menu?.anchor ?? document.querySelector<HTMLElement>(".header-more-button") ?? canvas.current;
-      if (anchor) setBringing({ target, anchor, point: menu?.point });
+      if (anchor) setBringing({ target, side: paneSplitDirection(target.pane_id, canvas.current ?? document), anchor, point: menu?.point });
     } }]),
     ...(!appLayout.arrange ? [] : [{ id: "zoom", label: t(layout && zoomMode(layout, target.pane_id) === "off" ? "Unzoom pane" : "Zoom pane"), icon: Maximize2,
       run: () => zoom(target) }]),
@@ -926,11 +929,11 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
           });
         },
       }))} />}
-    {bringing && <RowMenu anchor={bringing.anchor} point={bringing.point} title={t("Bring a pane right of {name}", { name: displayPaneTitle(bringing.target) })} align="start" onClose={() => setBringing(null)}
-      header={<span className={MENU_TARGET}>{t("Bring a pane right of {name}", { name: displayPaneTitle(bringing.target) })}</span>}
+    {bringing && <RowMenu anchor={bringing.anchor} point={bringing.point} title={bringingTitle} align="start" onClose={() => setBringing(null)}
+      header={<span className={MENU_TARGET}>{bringingTitle}</span>}
       items={broughtFrom(bringing.target).map((item): RowMenuItem => ({
         id: `bring:${item.pane_id}`, label: displayPaneTitle(item), hint: placeOf(item, bringing.target), icon: Terminal,
-        glyph: item.agent ? <AgentMark agent={item.agent} size={16} /> : undefined, run: () => bring(item, bringing.target),
+        glyph: item.agent ? <AgentMark agent={item.agent} size={16} /> : undefined, run: () => bring(item, bringing.target, bringing.side),
       }))} />}
     {closingTab && shownClosingTab && <ConfirmDialog title={t("Close tab {name}?", { name: tabLabel(shownClosingTab, t, 1) })}
       body={t("Closes {name}. It is the last tab of {workspace}: the workspace closes with it, and the agents and shells in it stop.", { name: closingTabWhat, workspace: snapshot?.workspaces.find((entry) => entry.workspace_id === shownClosingTab.workspace_id)?.label ?? "" })}
