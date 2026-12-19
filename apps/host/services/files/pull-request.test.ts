@@ -234,6 +234,20 @@ describe("the PC's GitHub sign-in, for Settings → GitHub", () => {
       { host: "github.com", login: "octo", active: false },
     ]);
     expect(signedInAccounts("You are not logged into any GitHub hosts. To log in, run: gh auth login")).toEqual([]);
+    // an entry gh failed with keeps its own "Active account" line: the healthy entry above it stays inactive
+    expect(signedInAccounts([
+      "github.com",
+      "  ✓ Logged in to github.com account octo (keyring)",
+      "  - Active account: true",
+      "  ✓ Logged in to github.com account octo-work (keyring)",
+      "  - Active account: false",
+      "ghe.example.com",
+      "  X Timeout trying to log in to ghe.example.com account octo-ent (keyring)",
+      "  - Active account: true",
+    ].join("\n"))).toEqual([
+      { host: "github.com", login: "octo", active: true },
+      { host: "github.com", login: "octo-work", active: false },
+    ]);
     expect(signedInAccounts("  ✓ Logged in to bad_host! account octo (keyring)")).toEqual([]);
   });
 
@@ -244,6 +258,18 @@ describe("the PC's GitHub sign-in, for Settings → GitHub", () => {
     const signedIn = fakeGh({ "auth status": { stdout: "github.com\n  ✓ Logged in to github.com account octo (keyring)\n  - Active account: true\n" } });
     expect(await githubCliStatus({ gh: signedIn.gh })).toEqual({ gh: "found", accounts: [{ host: "github.com", login: "octo", active: true }] });
     expect(signedIn.calls()).toEqual([["auth", "status"]]);
+    // one account's expired token makes gh exit 1 with its sign-in advice: the healthy account still shows
+    const partly = fakeGh({ "auth status": { code: 1, stderr: [
+      "github.com",
+      "  ✓ Logged in to github.com account octo (keyring)",
+      "  - Active account: true",
+      "ghe.example.com",
+      "  X Failed to log in to ghe.example.com account octo-ent (keyring)",
+      "  - Active account: true",
+      "  - The token in keyring is invalid.",
+      "  - To re-authenticate, run: gh auth login -h ghe.example.com",
+    ].join("\n") } });
+    expect(await githubCliStatus({ gh: partly.gh })).toEqual({ gh: "found", accounts: [{ host: "github.com", login: "octo", active: true }] });
   });
 });
 

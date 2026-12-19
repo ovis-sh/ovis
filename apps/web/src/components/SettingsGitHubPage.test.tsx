@@ -82,6 +82,28 @@ describe("Settings → GitHub's PC rows", () => {
     expect(row()!.querySelector("button")).toBeNull();
   });
 
+  it("leaves navigation alone when a sign-in answers after its row went", async () => {
+    let answerSignIn: (response: Response) => void = () => {};
+    setTransport({
+      ...nativeTransport,
+      fetch: async (input, init) => {
+        const url = urlOf(input);
+        asked.push({ method: init?.method ?? "GET", url, body: null });
+        if (url.includes("/workspace/github/sign-in")) return await new Promise<Response>((done) => { answerSignIn = done; });
+        return Response.json({ gh: "found", accounts: [] } satisfies GitHubCliStatus);
+      },
+    });
+    const opened: string[] = [];
+    await render({ machines: [{ id: "local", name: "workstation", state: "connected" }], onOpenPane: (_machine, pane) => opened.push(pane) });
+    await settle(() => row()?.textContent?.includes("Not signed in to GitHub.") === true);
+    await act(async () => { row()!.querySelector("button")!.click(); });
+    await settle(() => asked.some((request) => request.url.includes("/workspace/github/sign-in")));
+    await page.render(createElement("div"));
+    await act(async () => { answerSignIn(Response.json({ pane_id: "w9:p1", workspace_id: "w9" })); await Promise.resolve(); });
+    await settle(() => true);
+    expect(opened).toEqual([]);
+  });
+
   it("shows a device that can only watch no accounts and asks the PC nothing", async () => {
     answer({ gh: "found", accounts: [{ host: "github.com", login: "octo", active: true }] });
     // a row would ask in its effect, which has run once the render is in: nothing to wait for

@@ -16,7 +16,7 @@ import { agentFault, type AgentPayload } from "../panes/agent-launch.ts";
 import { createDirectory, expandedDirectory, listDirectories } from "../services/files/directories.ts";
 import { scopeToPolicy, type FileSafetyScope } from "../services/files/file-view.ts";
 import { FileSafetyError } from "../services/files/fs-safety.ts";
-import { HerdrError, sessionSnapshot, tabCreate, tabMove, tabRename, workspaceCreate, workspaceMove, workspaceRename, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
+import { HerdrError, paneClose, sessionSnapshot, tabCreate, tabMove, tabRename, workspaceCreate, workspaceMove, workspaceRename, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
 import { badRequest, conflictResponse, isJsonObject, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
 import { errorResponse, wordedHeaders } from "../herdr/worded-errors.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
@@ -304,11 +304,17 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       const created = workspaceId === null ? await workspaceCreate(options) : await tabCreate({ ...options, workspaceId });
       const paneId = created.root_pane.pane_id;
       broadcastAll({ type: "session-changed" });
-      if (process.platform === "win32") {
-        await inputController.sendText(ovisWriter("agent"), paneId, GITHUB_SIGN_IN_COMMAND);
-        await inputController.sendKeys(ovisWriter("agent"), paneId, ["Enter"]);
-      } else {
-        await inputController.sendText(ovisWriter("agent"), paneId, `${GITHUB_SIGN_IN_COMMAND}\r`);
+      try {
+        if (process.platform === "win32") {
+          await inputController.sendText(ovisWriter("agent"), paneId, GITHUB_SIGN_IN_COMMAND);
+          await inputController.sendKeys(ovisWriter("agent"), paneId, ["Enter"]);
+        } else {
+          await inputController.sendText(ovisWriter("agent"), paneId, `${GITHUB_SIGN_IN_COMMAND}\r`);
+        }
+      } catch (error) {
+        // a tab the command never reached is no sign-in: it goes, so a retry does not leave one more behind
+        await paneClose(paneId).catch((closeError: unknown) => console.warn("Could not close a GitHub sign-in tab whose command was not typed", closeError));
+        throw error;
       }
       return jsonResponse({ pane_id: paneId, workspace_id: created.tab.workspace_id } satisfies GitHubSignInStarted);
     } catch (error) {

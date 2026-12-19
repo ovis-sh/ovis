@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GitPullRequest, Monitor } from "lucide-react";
 
 import type { Machine } from "../../../../packages/protocol/machines.ts";
@@ -45,14 +45,20 @@ function GitHubPcRow({ machine, watching, onOpenPane }: { machine: { id: string;
   const read = useGitHubCliStatus(machine.id);
   const [starting, setStarting] = useState(false);
   const [startFailed, setStartFailed] = useState(false);
+  // a sign-in answered after its row went (Settings closed, or opened again) leaves the tab on the PC and moves nothing here
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
 
   const signIn = (): void => {
     setStarting(true);
     setStartFailed(false);
     startGitHubSignIn(machine.id).then(
-      (paneId) => onOpenPane?.(machine.id, paneId),
-      () => setStartFailed(true),
-    ).finally(() => setStarting(false));
+      (paneId) => { if (shown.current) onOpenPane?.(machine.id, paneId); },
+      () => { if (shown.current) setStartFailed(true); },
+    ).finally(() => { if (shown.current) setStarting(false); });
   };
 
   const status = read.kind === "read" ? read.status : null;
