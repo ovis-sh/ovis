@@ -201,8 +201,18 @@ A run routed in the five minutes before the heartbeat aged still waits for the s
 
 ```sh
 # after the heartbeat has aged (five minutes)
-gh run cancel <run id> && gh run watch <run id> >/dev/null && gh run rerun <run id>
+gh run cancel <run id>
+# Wait for the cancel without polling: every check suite of the pull request
+# sends an event when it completes, so read the run after each one.
+until [ "$(gh run view <run id> --json status --jq .status)" = completed ]; do
+  gh event listen --resource <pull request URL> \
+    --event com.github.pull_request.check_suite.status.changed.v1 --timeout 10m >/dev/null || break
+done
+gh run rerun <run id>
 ```
+
+`gh event listen` covers pull requests only. A run on main has no pull request to listen to: read
+`gh run view <run id> --json status` until it says `completed` (a cancel takes seconds), then rerun it.
 
 ## Per-host limits
 
