@@ -346,9 +346,9 @@ await withDemoBrowser({
     await page.evaluate(() => window.ovisRendererTest!.clearAtlas());
     // enough new glyphs to be written over the atlas places the marker's glyphs had: a stale place then shows another glyph
     const fresh = Array.from({ length: 75 }, (_, i) => String.fromCharCode(48 + i)).join("");
-    await print(page, `${fresh}\r\n`, "ATLAS-NEW");
+    await print(page, `${fresh.slice(0, 40)}\r\n${fresh.slice(40)}\r\n`, "ATLAS-NEW");
     const after3 = await markerRow();
-    assert.equal(after3, now - 2, "atlas: the marked row moved up two more");
+    assert.equal(after3, now - 3, "atlas: the marked row moved up three more");
     assert.ok(sameGlyph(await cellPixels(page, 2, after3), glyphWas), "atlas: after the atlas started over, the marker's glyph is still its own");
     console.log(`PASS WebGL2 scroll: one line encoded ${encoded} and mirrored ${mirrored} of ${rows} rows; a red cell moved up three rows on the canvas and in the mirror`);
     await page.context().close();
