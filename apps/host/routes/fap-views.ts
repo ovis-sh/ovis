@@ -2,6 +2,7 @@ import { FAP_WHOLE_THREAD } from "../../../packages/protocol/fap-terminal.ts";
 import { FAP_VIEWS_PATH, type ViewSnapshot, type WorkerViews } from "../../../packages/protocol/fap-views.ts";
 import { personInput } from "../../../packages/protocol/browser-control.ts";
 import { heldCoreEndpoint } from "../herdr-core/runtime.ts";
+import { untilAborted } from "../panes/prompt-answer-keys.ts";
 import { hostBridge } from "../services/fap/bridge.ts";
 import { isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { verifiedTerminal } from "./fap-terminal.ts";
@@ -69,8 +70,9 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
   const allowed = () => !signal.aborted && current() && heldCoreEndpoint() === endpoint && stillDrives(route);
   try {
     if (action === "connect") {
-      const hello = await hostBridge().hello();
-      return allowed() && "host_id" in hello && hello.host_id ? reply({ hostId: hello.host_id }) : missing();
+      if (!allowed()) return missing();
+      const hello = await untilAborted(hostBridge().hello(), signal);
+      return hello && allowed() && "host_id" in hello && hello.host_id ? reply({ hostId: hello.host_id }) : missing();
     }
     if (typeof action !== "string" || !actions.has(action)) return reply({}, 400);
     if (typeof hostId !== "string" || !hostId || hostId.length > 256 ||
@@ -84,6 +86,9 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
     }
     if (action !== "read" && action !== "frame" && !personCaller(route, { device: false })) return denied();
     if (action !== "read" && action !== "frame" && action !== "input" && action !== "handBack") {
+      const desktop = broker.desktop(hostId, thread);
+      if (action !== "stop" && action !== "leave" &&
+        !consistent(view, desktop ? { desktop_ref: desktop } : {}, "desktop_ref")) return missing();
       const answer = broker.signal(hostId, thread, data, local);
       return answer ? reply(answer) : missing();
     }
@@ -108,7 +113,8 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
     if (action === "input") {
       const input = personInput(data.input);
       if (!input) return reply({}, 400);
-      await controls.input(ref.panel_id, input);
+      await controls.input(ref.panel_id, input, () => allowed() &&
+        controls.forTerminal(terminal.terminalId)?.controlId === ref.control_id);
     } else if (action === "handBack") controls.handBack(ref.panel_id);
     const state = await controls.state(ref.panel_id);
     if (!allowed() || !state.control || controls.forTerminal(terminal.terminalId)?.controlId !== ref.control_id) return missing();

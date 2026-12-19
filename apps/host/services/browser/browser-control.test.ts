@@ -226,6 +226,23 @@ describe("a stale address", () => {
 });
 
 describe("the person takes over", () => {
+  it("rechecks the grant after waiting in the input queue and between mouse move and press", () =>
+    withTempDir("ovis-control-", async dir => {
+      const fake = pages();
+      const { controls, panelId } = await setup(dir, fake.open);
+      await controls.start(panelId, "w1:p1");
+      let allowed = true;
+      const move = fake.hold("move");
+      const click = controls.input(panelId, { kind: "click", x: 10, y: 20 }, () => allowed);
+      await move.began;
+      const press = controls.input(panelId, { kind: "press", key: "Enter" }, () => allowed);
+      allowed = false;
+      move.release();
+      await Promise.all([refused(click, "browser_control_ended"), refused(press, "browser_control_ended")]);
+      expect(fake.sent).toEqual([]);
+      controls.stop();
+    }));
+
   it("mid-type: the agent sends nothing after the person's input, which goes to the page next", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panelId } = await setup(dir, fake.open);

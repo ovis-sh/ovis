@@ -46,6 +46,12 @@ export function displayPeer(call: ViewCall, identity: ViewIdentity, video: HTMLV
   let connected: ReturnType<typeof setTimeout> | undefined;
   const request = <T>(action: string, fields: object = {}) =>
     call<T>({ ...identity, ...registration, action, ...fields }, signal);
+  const release = () => {
+    if (!registration) return;
+    const action = registration.publisher ? "stop" : "leave";
+    void call({ ...identity, ...registration, action }).catch(() => undefined);
+    registration = undefined;
+  };
   const finish = (failed: boolean) => {
     if (signal.aborted) return;
     stop.abort();
@@ -57,7 +63,7 @@ export function displayPeer(call: ViewCall, identity: ViewIdentity, video: HTMLV
     if (typeof source !== "string") for (const track of source.getTracks()) track.stop();
     video.srcObject = null;
     window.removeEventListener("pagehide", close);
-    if (registration) void call({ ...identity, ...registration, action: registration.publisher ? "stop" : "leave" }).catch(() => undefined);
+    release();
     onEnd(failed);
   };
   const close = () => finish(false);
@@ -74,7 +80,10 @@ export function displayPeer(call: ViewCall, identity: ViewIdentity, video: HTMLV
       if (!track || track.readyState !== "live") throw new Error("No screen selected");
       track.addEventListener("ended", close, { once: true });
       video.srcObject = source;
-      registration = await request("publish", { preview: !!preview });
+      // Leave the bounded registration request alive so a late grant can be released on close.
+      const { shareId, publisher } = await call<{ shareId: string; publisher: string }>({ ...identity, action: "publish", preview: !!preview });
+      registration = { shareId, publisher };
+      if (signal.aborted) { release(); return; }
       if (preview) {
         const canvas = document.createElement("canvas");
         const context = canvas.getContext("2d", { alpha: false });
@@ -98,6 +107,23 @@ export function displayPeer(call: ViewCall, identity: ViewIdentity, video: HTMLV
         await picture();
         return;
       }
+      // One in-flight negotiation per peer. Never hold lease renewal behind ICE or an answer.
+      const negotiate = async (peer: string, sdp: string) => {
+        const conn = new RTCPeerConnection({ iceServers: [] });
+        connections.set(peer, conn);
+        try {
+          await conn.setRemoteDescription({ type: "offer", sdp });
+          const transceiver = conn.getTransceivers()[0];
+          if (!transceiver || conn.getTransceivers().length !== 1 || transceiver.receiver.track.kind !== "video") throw new Error("Invalid offer");
+          transceiver.direction = "sendonly";
+          await transceiver.sender.replaceTrack(track);
+          const answer = await gather(conn, await conn.createAnswer());
+          if (!signal.aborted && connections.get(peer) === conn) await request("answer", { peer, sdp: answer });
+        } catch {
+          conn.close();
+          if (connections.get(peer) === conn) connections.delete(peer);
+        }
+      };
       const poll = async () => {
         const { peers } = await request<{ peers: Partial<DisplayMessage>[] }>("heartbeat");
         if (signal.aborted) return;
@@ -106,17 +132,7 @@ export function displayPeer(call: ViewCall, identity: ViewIdentity, video: HTMLV
         }
         for (const { peer, sdp } of peers) {
           if (!peer || !sdp || connections.has(peer) || signal.aborted) continue;
-          const conn = new RTCPeerConnection({ iceServers: [] });
-          connections.set(peer, conn);
-          try {
-            await conn.setRemoteDescription({ type: "offer", sdp });
-            const transceiver = conn.getTransceivers()[0];
-            if (!transceiver || conn.getTransceivers().length !== 1 || transceiver.receiver.track.kind !== "video") throw new Error("Invalid offer");
-            transceiver.direction = "sendonly";
-            await transceiver.sender.replaceTrack(track);
-            const answer = await gather(conn, await conn.createAnswer());
-            await request("answer", { peer, sdp: answer });
-          } catch { conn.close(); }
+          void negotiate(peer, sdp).catch(() => finish(true));
         }
         next(poll, 1800);
       };
@@ -147,8 +163,10 @@ export function displayPeer(call: ViewCall, identity: ViewIdentity, video: HTMLV
         if (conn.connectionState === "failed") finish(true);
       };
       const offer = await gather(conn, await conn.createOffer());
-      const { peer } = await request<{ peer: string }>("offer", { shareId: source, sdp: offer });
+      if (signal.aborted) return;
+      const { peer } = await call<{ peer: string }>({ ...identity, action: "offer", shareId: source, sdp: offer });
       registration = { peer, shareId: source };
+      if (signal.aborted) { release(); return; }
       const poll = async () => {
         const { sdp } = await request<{ sdp?: string }>("receive");
         if (sdp && !conn.remoteDescription) await conn.setRemoteDescription({ sdp, type: "answer" });

@@ -46,6 +46,7 @@ function Page({ call, identity, snapshot }: Source & { snapshot: ViewSnapshot })
   const visible = usePageVisible();
   const [frame, setFrame] = useState<BrowserSnapshot | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const ref = snapshot.browser_ref!;
   const lifetime = snapshot.terminal!.lifetime;
   const target = useMemo(() => ({ ...identity, panelId: ref.panel_id, instanceId: ref.instance_id,
@@ -65,12 +66,13 @@ function Page({ call, identity, snapshot }: Source & { snapshot: ViewSnapshot })
         const value = await call<BrowserSnapshot>({ ...target, action: "frame" }, abort.signal);
         if (abort.signal.aborted) return;
         show(value);
+        setFailed(false);
         timer = setTimeout(() => void next(), 650);
       } catch { if (!abort.signal.aborted) { setFailed(true); abort.abort(); } }
     };
     void next();
     return () => { clearTimeout(timer); abort.abort(); live.current = null; setFrame(null); };
-  }, [call, target, visible, show]);
+  }, [call, target, visible, show, attempt]);
   const send = (input?: PersonInput) => {
     const abort = live.current;
     if (!abort || abort.signal.aborted) return;
@@ -80,7 +82,9 @@ function Page({ call, identity, snapshot }: Source & { snapshot: ViewSnapshot })
       if (!abort.signal.aborted) show(value);
     }).catch(() => { if (!abort.signal.aborted) { setFailed(true); abort.abort(); } });
   };
-  if (failed) return <p className={info} role="alert">{t("Worker view unavailable")}</p>;
+  if (failed) return <div className={info} role="alert">{t("Worker view unavailable")}{" "}
+    <button type="button" className={button} onClick={() => setAttempt(n => n + 1)}>{t("Check again")}</button>
+  </div>;
   if (!frame || !visible) return <p className={info}>{t("Starting the agent's browser…")}</p>;
   return <BrowserControlView state={frame.state} onInput={send} onHandBack={() => send()} />;
 }

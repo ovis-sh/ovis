@@ -57,19 +57,24 @@ export class ViewBroker {
   }
 
   refs(host: string, thread: string, terminal?: { terminal_id: string; instance_id: string }): WorkerViews {
-    this.sweep();
     const browser = terminal && this.lookup.browser(terminal.terminal_id);
-    const share = this.shares.get(key(host, thread));
+    const desktop = this.desktop(host, thread);
     const task = this.report(host, thread);
     return {
       ...(browser && terminal && { browser_ref: { provider: "ovis", panel_id: browser.panelId,
         instance_id: terminal.instance_id, control_id: browser.controlId } }),
-      ...(share && { desktop_ref: { provider: "ovis", share_id: share.id } }),
+      ...(desktop && { desktop_ref: desktop }),
       ...(task && { artifact_ref: { provider: "ovis", task_id: task.id } }),
     };
   }
 
   drop(host: string, thread: string) { this.shares.delete(key(host, thread)); }
+
+  desktop(host: string, thread: string): WorkerViews["desktop_ref"] {
+    this.sweep();
+    const share = this.shares.get(key(host, thread));
+    return share && { provider: "ovis", share_id: share.id };
+  }
 
   preview(host: string, thread: string) {
     this.sweep();

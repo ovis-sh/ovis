@@ -10,20 +10,21 @@ afterEach(() => mock.restore());
 
 function fixture() {
   const thread = crypto.randomUUID();
-  const hostId = crypto.randomUUID();
+  const hostId: string = crypto.randomUUID();
   const instanceId = crypto.randomUUID();
   const anchor = { bootId: "boot", hostId, thread };
   const state = { owner: true, readOnly: false, bridge: false, kind: "socket", here: true, drive: true, local: true,
     socket: "/own", live: true, instance: instanceId as string, controlId: "control-id", panelId: "bp_1234567",
-    origin: true, reads: 0, acts: 0, off: false, lost: false, wrongThread: false, status: "running" };
+    origin: true, reads: 0, acts: 0, off: false, lost: false, wrongThread: false, status: "running",
+    hints: {} as Record<string, unknown>, hello: async () => ({ host_id: hostId }) };
   const view = () => ({ paneId: "p", panelId: state.panelId, controlId: state.controlId });
   const broker = new ViewBroker({ browser: view, tasks: () => [] });
   const ref = { provider: "herdr-core", terminal_id: "t1", instance_id: instanceId, ownership: "owned" };
   spyOn(fap, "hostBridge").mockReturnValue({
-    async hello() { return { host_id: hostId }; },
+    hello: () => state.hello(),
     async callOnHost(host: string) {
       if (host !== hostId) return { kind: "error" };
-      return { kind: "ok", thread: { thread: state.wrongThread ? "other" : thread, terminal_ref: ref, status: state.status } };
+      return { kind: "ok", thread: { thread: state.wrongThread ? "other" : thread, terminal_ref: ref, status: state.status, ...state.hints } };
     },
   } as never);
   spyOn(runtime, "heldCoreEndpoint").mockImplementation(() => state.socket || null);
@@ -38,9 +39,9 @@ function fixture() {
     input() { state.acts++; },
     handBack() { state.acts++; },
   };
-  const query = async (patch: object) => {
+  const query = async (patch: object, signal?: AbortSignal) => {
     const request = new Request("http://localhost" + FAP_VIEWS_PATH, {
-      method: "POST", headers: state.origin ? { origin: "http://localhost" } : {}, body: JSON.stringify({ ...anchor, ...patch }),
+      method: "POST", ...(signal && { signal }), headers: state.origin ? { origin: "http://localhost" } : {}, body: JSON.stringify({ ...anchor, ...patch }),
     });
     const res = await workerViewRoute({
       request, pathname: FAP_VIEWS_PATH, loopback: state.here, ownWindow: state.here, bridgeAuthorized: state.bridge,
@@ -64,6 +65,39 @@ it("limits the received bytes even when a request has no declared length", async
   const { query, state } = fixture();
   expect((await query({ action: "read", padding: "가".repeat(70_000) })).status).toBe(413);
   expect(state.reads).toBe(0);
+});
+
+it("stops waiting for a cold link when the requester leaves", async () => {
+  const { state, query } = fixture();
+  const started = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<{ host_id: string }>();
+  state.hello = () => { started.resolve(); return pending.promise; };
+  const controller = new AbortController();
+  const result = query({ action: "connect" }, controller.signal);
+  await started.promise;
+  controller.abort();
+  expect((await result).status).toBe(409);
+  pending.resolve({ host_id: "late" });
+});
+
+it("blocks stale desktop reads and offers but permits cleanup of the original share", async () => {
+  const { state, query } = fixture();
+  const start = (await query({ action: "publish", preview: true })).body as { shareId: string; publisher: string };
+  const frame = "data:image/jpeg;base64,/9j/AA==";
+  expect((await query({ action: "picture", ...start, frame })).status).toBe(200);
+  expect((await query({ action: "preview", shareId: start.shareId })).body).toEqual({ frame });
+  state.hints = { desktop_ref: { provider: "ovis", share_id: "replacement" } };
+  expect((await query({ action: "preview", shareId: start.shareId })).status).toBe(409);
+  expect((await query({ action: "stop", ...start })).status).toBe(200);
+  state.hints = {};
+  const direct = (await query({ action: "publish" })).body as typeof start;
+  const offer = { action: "offer", shareId: direct.shareId, sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n" };
+  const peer = (await query(offer)).body as { peer: string };
+  state.hints = { desktop_ref: { provider: "ovis", share_id: start.shareId } };
+  expect((await query(offer)).status).toBe(409);
+  expect((await query({ action: "receive", shareId: direct.shareId, ...peer })).status).toBe(409);
+  expect((await query({ action: "leave", shareId: direct.shareId, ...peer })).status).toBe(200);
+  expect((await query({ action: "stop", ...direct })).status).toBe(200);
 });
 
 it("requires direct owner access, a current host and a live matching terminal for every frame and input", async () => {

@@ -358,9 +358,13 @@ export class BrowserControls {
    * The person's input in the panel. The page is theirs from this call on, before anything is sent: an agent action
    * still running sends nothing after this, and the input goes to the page once that action has stopped.
    */
-  async input(panelId: string, input: PersonInput): Promise<BrowserControl> {
+  async input(panelId: string, input: PersonInput, allowed?: () => boolean): Promise<BrowserControl> {
     const control = this.controls.get(panelId);
     if (control === undefined || control.page === null) throw new BrowserPanelRefused("browser_control_ended");
+    const check = () => {
+      if (control.ended || (allowed && !allowed())) throw new BrowserPanelRefused("browser_control_ended");
+    };
+    check();
     const page = control.page;
     const took = control.holder !== "person" || this.now() >= control.personUntil;
     control.holder = "person";
@@ -375,15 +379,16 @@ export class BrowserControls {
     this.changed(panelId);
     try {
       await this.turn(control, async () => {
-        if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
+        check();
         try {
           switch (input.kind) {
-            case "click": await page.click(input.x, input.y); break;
+            case "click": await page.click(input.x, input.y, check); break;
             case "scroll": await page.scroll(input.dx, input.dy); break;
             case "press": await page.press(input.key); break;
             case "text": await page.type(input.text); break;
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof BrowserPanelRefused) throw error;
           throw control.ended ? new BrowserPanelRefused("browser_control_ended") : new ActionFailed("The page did not take the input.");
         }
       });
