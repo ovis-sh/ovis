@@ -71,7 +71,7 @@ export interface GhosttyTerminalOptions {
 }
 
 const DEFAULT_OPTIONS: GhosttyTerminalOptions = {
-  fontFamily: "monospace", fontSize: 13, lineHeight: 1, letterSpacing: 0, theme: {}, scrollback: 0, minimumContrastRatio: 1,
+  fontFamily: "monospace", fontSize: 14, lineHeight: 1, letterSpacing: 0, theme: {}, scrollback: 0, minimumContrastRatio: 1,
   disableStdin: false, wordSeparator: " ()[]{}',\"`", macOptionClickForcesSelection: false,
 };
 

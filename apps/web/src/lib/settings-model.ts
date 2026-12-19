@@ -123,7 +123,7 @@ export interface Settings {
   customThemes: CustomThemes;
   markdownStyle: MarkdownStyle;
   terminalFontSize: number;
-  /** vertical line-height multiplier for terminal rows on this device (1.0–1.6, default 1.1); kept in its own key (TERMINAL_LINE_HEIGHT_STORAGE_KEY) */
+  /** vertical line-height multiplier for terminal rows on this device (1.0–1.6, default 1.2); kept in its own key (TERMINAL_LINE_HEIGHT_STORAGE_KEY) */
   terminalLineHeight: number;
   /** mouse reports sent to herdr per wheel event in the terminal: 1 is what xterm sends by itself */
   terminalWheelSpeed: number;
@@ -312,8 +312,8 @@ export const DEFAULT_SETTINGS: Settings = {
   lightTheme: DEFAULT_THEME,
   customThemes: NO_CUSTOM_THEMES,
   markdownStyle: DEFAULT_MARKDOWN_STYLE,
-  terminalFontSize: 13,
-  terminalLineHeight: 1.1,
+  terminalFontSize: 14,
+  terminalLineHeight: 1.2,
   terminalWheelSpeed: 1,
   terminalFontFamily: "",
   paneClipboard: true,

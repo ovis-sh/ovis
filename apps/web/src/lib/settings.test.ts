@@ -1266,8 +1266,8 @@ it("drops the folder grouping an older version stored", () => {
 describe("interface and terminal font minimums", () => {
   it("accepts 9 and 10 without changing defaults or ceilings", () => {
     expect(DEFAULT_SETTINGS.uiFontSize).toBeNull();
-    expect(DEFAULT_SETTINGS.terminalFontSize).toBe(13);
-    for (const size of [9, 10, 13, 22]) expect(sanitizeSettings({ terminalFontSize: size }).terminalFontSize).toBe(size);
+    expect(DEFAULT_SETTINGS.terminalFontSize).toBe(14);
+    for (const size of [9, 10, 13, 14, 22]) expect(sanitizeSettings({ terminalFontSize: size }).terminalFontSize).toBe(size);
     expect(sanitizeSettings({ terminalFontSize: 1 }).terminalFontSize).toBe(9);
     expect(sanitizeSettings({ terminalFontSize: 99 }).terminalFontSize).toBe(22);
     for (const size of [9, 10, 14, 20]) expect(sanitizeSettings({ uiFontSize: size }).uiFontSize).toBe(size);
@@ -2007,9 +2007,9 @@ describe("shared settings", () => {
     }
   });
 
-  it("defaults terminalLineHeight to 1.1, clamps/rounds to 0.05 steps in [1.0, 1.6], and persists in its own key", () => {
-    expect(DEFAULT_SETTINGS.terminalLineHeight).toBe(1.1);
-    expect(DEFAULT_SETTINGS.terminalFontSize).toBe(13);
+  it("defaults terminalLineHeight to 1.2, clamps/rounds to 0.05 steps in [1.0, 1.6], and persists in its own key", () => {
+    expect(DEFAULT_SETTINGS.terminalLineHeight).toBe(1.2);
+    expect(DEFAULT_SETTINGS.terminalFontSize).toBe(14);
     expect(SETTING_SCOPE.terminalLineHeight).toBe("device");
     expect([TERMINAL_LINE_HEIGHT_MIN, TERMINAL_LINE_HEIGHT_MAX, TERMINAL_LINE_HEIGHT_STEP]).toEqual([1.0, 1.6, 0.05]);
     expect(telemetrySettingsSnapshot(DEFAULT_SETTINGS)).not.toHaveProperty("terminalLineHeight");
@@ -2025,7 +2025,7 @@ describe("shared settings", () => {
     expect(sanitizeSettings({ terminalLineHeight: 1.13 }).terminalLineHeight).toBe(1.15);
     expect(sanitizeSettings({ terminalLineHeight: 1.125 }).terminalLineHeight).toBe(1.15);
     for (const bad of [null, undefined, "", "1.2", true, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-      expect(sanitizeSettings({ terminalLineHeight: bad }).terminalLineHeight).toBe(1.1);
+      expect(sanitizeSettings({ terminalLineHeight: bad }).terminalLineHeight).toBe(1.2);
     }
 
     const records = new Map<string, string>();
@@ -2042,7 +2042,7 @@ describe("shared settings", () => {
       },
     });
     try {
-      expect(loadSettings().terminalLineHeight).toBe(1.1);
+      expect(loadSettings().terminalLineHeight).toBe(1.2);
       saveSettings(sanitizeSettings({ terminalLineHeight: 1.25 }));
       expect(JSON.parse(records.get("ovis:settings") ?? "{}")).not.toHaveProperty("terminalLineHeight");
       expect(JSON.parse(records.get(TERMINAL_LINE_HEIGHT_STORAGE_KEY) ?? "null")).toBe(1.25);
@@ -2053,7 +2053,7 @@ describe("shared settings", () => {
       expect(loadSettings().terminalFontSize).toBe(16);
       // Recovers cleanly from corrupted storage JSON
       records.set(TERMINAL_LINE_HEIGHT_STORAGE_KEY, "not json");
-      expect(loadSettings().terminalLineHeight).toBe(1.1);
+      expect(loadSettings().terminalLineHeight).toBe(1.2);
     } finally {
       if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
       else Reflect.deleteProperty(globalThis, "window");

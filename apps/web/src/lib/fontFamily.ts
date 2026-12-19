@@ -156,7 +156,7 @@ export function measurableFontStack(stack: string, widths: FontWidths | null = b
  */
 export function openingFontStack(stack: string, fonts: Pick<FontFaceSet, "check"> | undefined = typeof document === "undefined" ? undefined : document.fonts): string {
   if (!fonts || !stack.includes(MONO_FONT)) return stack;
-  return fonts.check(`13px ${MONO_FONT}`, "M") ? stack : stack.split(",").map((name) => name.trim()).filter((name) => name !== MONO_FONT).join(", ");
+  return fonts.check(`14px ${MONO_FONT}`, "M") ? stack : stack.split(",").map((name) => name.trim()).filter((name) => name !== MONO_FONT).join(", ");
 }
 
 export interface FontSettled {

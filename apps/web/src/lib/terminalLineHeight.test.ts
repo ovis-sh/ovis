@@ -52,6 +52,14 @@ describe("terminalLineHeight", () => {
   });
 
   it("snaps scaled rows to whole CSS pixels across 1x/2x/3x DPR without cellDimensions drift", () => {
+    // 14px JetBrains Mono (19px charHeight): default 1.2x yields exact 23px CSS rows at 1x (23 dev), 2x (46 dev), and 3x (69 dev)
+    for (const ratio of [1, 2, 3]) {
+      const lh14 = terminalLineHeight(19, 14, ratio, 1.2);
+      expect(row(19, lh14, ratio)).toBe(23);
+      const dims14 = cellDimensions({ width: 8.4, height: 19 }, 80, 41, { lineHeight: lh14, letterSpacing: 0, dpr: ratio });
+      expect(dims14.cell.height).toBe(23);
+      expect(dims14.device.height).toBe(23 * ratio);
+    }
     // 13px JetBrains Mono (17px charHeight): 1.1x yields exact 19px CSS rows at 1x (19 dev), 2x (38 dev), and 3x (57 dev)
     expect(row(17, terminalLineHeight(17, 13, 1, 1.1), 1)).toBe(19);
     expect(row(17, terminalLineHeight(17, 13, 2, 1.1), 2)).toBe(19);
@@ -62,21 +70,23 @@ describe("terminalLineHeight", () => {
     expect(row(15, terminalLineHeight(15, 13, 1, 1.1), 1)).toBe(18);
     expect(row(15, terminalLineHeight(15, 13, 2, 1.1), 2)).toBe(18);
     expect(row(15, terminalLineHeight(15, 13, 3, 1.1), 3)).toBe(18);
-    for (const ratio of [1, 1.5, 2, 3]) {
-      let prev = 0;
-      for (const scale of [1.0, 1.05, 1.1, 1.15, 1.2, 1.3, 1.4, 1.5, 1.6]) {
-        const lh = terminalLineHeight(17, 13, ratio, scale);
-        const drawn = row(17, lh, ratio);
-        expect(drawn).toBeGreaterThanOrEqual(prev);
-        expect(Math.round(drawn * ratio)).toBeCloseTo(drawn * ratio, 9);
-        if (Number.isInteger(ratio) && scale > 1) {
-          expect(Number.isInteger(drawn)).toBe(true);
-          // Even for odd row counts (e.g. 41 rows on a 2x phone), cellDimensions must stay exact integer CSS px
-          const dims = cellDimensions({ width: 7.8, height: 17 }, 80, 41, { lineHeight: lh, letterSpacing: 0, dpr: ratio });
-          expect(dims.cell.height).toBe(drawn);
-          expect(dims.device.height).toBe(drawn * ratio);
+    for (const [fontSize, charHeight, charWidth] of [[13, 17, 7.8], [14, 19, 8.4]] as const) {
+      for (const ratio of [1, 1.5, 2, 3]) {
+        let prev = 0;
+        for (const scale of [1.0, 1.05, 1.1, 1.15, 1.2, 1.3, 1.4, 1.5, 1.6]) {
+          const lh = terminalLineHeight(charHeight, fontSize, ratio, scale);
+          const drawn = row(charHeight, lh, ratio);
+          expect(drawn).toBeGreaterThanOrEqual(prev);
+          expect(Math.round(drawn * ratio)).toBeCloseTo(drawn * ratio, 9);
+          if (Number.isInteger(ratio) && scale > 1) {
+            expect(Number.isInteger(drawn)).toBe(true);
+            // Even for odd row counts (e.g. 41 rows on a 2x phone), cellDimensions must stay exact integer CSS px
+            const dims = cellDimensions({ width: charWidth, height: charHeight }, 80, 41, { lineHeight: lh, letterSpacing: 0, dpr: ratio });
+            expect(dims.cell.height).toBe(drawn);
+            expect(dims.device.height).toBe(drawn * ratio);
+          }
+          prev = drawn;
         }
-        prev = drawn;
       }
     }
   });
