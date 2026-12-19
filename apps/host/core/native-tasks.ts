@@ -26,6 +26,20 @@ export class NativeTaskError extends Error {
 }
 
 const live = (task: NativeTask) => task.state !== "needs_terminal" && (task.state === "opening" || !DELEGATION_ENDED.has(task.state));
+const background = (row: RecordEntry) => row.task.backend === "fap";
+const unresolved = (task: NativeTask) => task.backend === "fap" && task.state === "unknown"
+  && !task.report && !!task.hostId && !!task.threadId && !!task.turnId;
+
+function readTasks(path: string | undefined): RecordEntry[] {
+  const stored = path ? readJsonOrUndefined(path) : undefined;
+  if (stored === undefined) return [];
+  if (!Array.isArray(stored) || !stored.every(row =>
+    row && typeof row.key === "string" && typeof row.request === "string" && typeof row.task?.id === "string"
+      && Number.isSafeInteger(row.task.updatedAt) && (row.task.backend === undefined || row.task.backend === "fap"))) {
+    throw new Error("Unreadable task journal");
+  }
+  return stored;
+}
 
 /**
  * Keep the launch key before opening a tab. A previous process's unfinished writes are unknown,
@@ -37,13 +51,19 @@ export class NativeTasks {
   private readers = 0;
   private readonly interrupting = new Set<string>();
   private readonly file: string | undefined;
+  private readonly backgroundFile: string | undefined;
+  private readonly dirty = new Set<"native" | "fap">();
+  private splitOnSave = false;
   private readonly temporary = new Map<string, readonly WorkerArtifact[]>();
   /** An Agy that creates its conversation on the first send can prove that turn only on this host run. */
   private readonly agyRequests = new WeakMap<RecordEntry, string>();
   private stopped = false;
   private pending = false;
   constructor(stateDir?: string, private readonly now = Date.now) {
-    if (stateDir) this.file = join(stateDir, "native-tasks-v1.json");
+    if (stateDir) {
+      this.file = join(stateDir, "native-tasks-v1.json");
+      this.backgroundFile = join(stateDir, "background-tasks-v1.json");
+    }
   }
 
   stop(): void {
@@ -86,11 +106,15 @@ export class NativeTasks {
 
   private load(): RecordEntry[] {
     if (!this.records) {
-      const stored = this.file ? readJsonOrUndefined(this.file) : undefined;
-      if (stored !== undefined && (!Array.isArray(stored) || !stored.every(row =>
-        row && typeof row.key === "string" && typeof row.request === "string" && typeof row.task?.id === "string"
-          && Number.isSafeInteger(row.task.updatedAt)))) throw new Error("Unreadable native task journal");
-      const rows: RecordEntry[] = stored ?? [];
+      const previous = readTasks(this.file);
+      const separate = readTasks(this.backgroundFile);
+      if (!separate.every(background)) throw new Error("Unexpected background task format");
+      // An early development build used one file. Read both without rewriting on a read.
+      // A loss between the two saves leaves the new file as the authority for a duplicated ID.
+      this.splitOnSave = previous.some(background);
+      const moved = new Set(separate.map(row => row.task.id));
+      const rows = [...previous.filter(row => !moved.has(row.task.id)), ...separate]
+        .sort((a, b) => a.task.createdAt - b.task.createdAt);
       for (const row of rows) {
         if (live(row.task)) row.task = { ...row.task, state: "unknown", waiting: false, reason: "host_restarted" };
       }
@@ -99,15 +123,27 @@ export class NativeTasks {
     }
     const cutoff = this.now() - RETENTION;
     this.records = this.records.filter(({ task }) => {
-      if (live(task) || task.updatedAt > cutoff) return true;
-      this.discardArtifacts(task.id);
+      if (live(task) || unresolved(task) || task.updatedAt > cutoff) return true;
+      if (task.backend !== "fap") this.discardArtifacts(task.id);
+      this.dirty.add(task.backend ?? "native");
       return false;
     });
     return this.records;
   }
 
-  private save(): void {
-    if (this.file) writePrivateState(this.file, this.records);
+  private save(changed?: NativeTask): void {
+    if (!this.file || !this.backgroundFile || !this.records) return;
+    if (changed) this.dirty.add(changed.backend ?? "native");
+    // Older hosts may show the native file to non-owners. They never see new FAP receipts or reports.
+    if (this.splitOnSave || this.dirty.has("fap")) {
+      writePrivateState(this.backgroundFile, this.records.filter(background));
+      this.dirty.delete("fap");
+    }
+    if (this.splitOnSave || this.dirty.has("native")) {
+      writePrivateState(this.file, this.records.filter(row => !background(row)));
+      this.dirty.delete("native");
+    }
+    this.splitOnSave = false;
   }
 
   private changed(): void {
@@ -163,13 +199,17 @@ export class NativeTasks {
       if (old.request !== request) throw new NativeTaskError("task_key_reused", "Use a new key for a different native task.");
       return old.task;
     }
-    if (rows.length >= MAX_RECORDS) throw new NativeTaskError("task_limit", "This PC's native task journal is full.", 429);
+    if (rows.filter(row => background(row) === (input.backend === "fap")).length >= MAX_RECORDS) {
+      throw new NativeTaskError("task_limit", input.backend === "fap"
+        ? "This PC's background task journal is full. Check outstanding turns before starting another worker."
+        : "This PC's native task journal is full.", 429);
+    }
     const time = this.now();
     const task: NativeTask = { id: crypto.randomUUID(), agent: input.agent, from: input.from, ...("to" in input && { to: input.to }),
       ...(input.backend === "fap" && { backend: "fap", surface: input.surface, permission: input.permission }),
       state: "opening", createdAt: time, updatedAt: time };
     rows.push({ task, key, request });
-    try { this.save(); } catch (error) { rows.pop(); throw error; }
+    try { this.save(task); } catch (error) { rows.pop(); throw error; }
     void run(task.id).catch(error => {
       this.opening(task.id, { state: "unknown", reason: error instanceof NativeTaskError ? error.code : "launch_unconfirmed" });
     });
@@ -178,6 +218,7 @@ export class NativeTasks {
 
   private update(row: RecordEntry, patch: Partial<NativeTask>): NativeTask {
     row.task = { ...row.task, ...patch, updatedAt: Math.max(this.now(), row.task.updatedAt + 1) };
+    this.dirty.add(row.task.backend ?? "native");
     this.changed();
     return row.task;
   }
@@ -225,10 +266,11 @@ export class NativeTasks {
   backgroundUpdate(before: NativeTask, change: FapTaskUpdate): NativeTask {
     const row = this.row(before.id);
     const current = row.task;
-    if (this.stopped || current.backend !== "fap" || current.report ||
-      (current !== before && (!live(current) || !["done", "failed", "cancelled"].includes(change.state)
-        || current.hostId !== before.hostId || current.threadId !== before.threadId || current.turnId !== before.turnId))) return current;
-    if (before.state === change.state && before.reason === change.reason && !!before.waiting === change.waiting && !change.report) return before;
+    if (this.stopped || current.backend !== "fap" || current.report || (!live(current) && current.state !== "unknown")) return current;
+    if (current !== before && (!["done", "failed", "cancelled"].includes(change.state)
+      || !current.hostId || !current.threadId || !current.turnId || current.hostId !== before.hostId
+      || current.threadId !== before.threadId || current.turnId !== before.turnId)) return current;
+    if (current.state === change.state && current.reason === change.reason && !!current.waiting === change.waiting && !change.report) return current;
     const { reason: _previous, ...kept } = row.task;
     row.task = kept;
     const next = this.update(row, change);

@@ -121,7 +121,8 @@ describe("background task lifecycle", () => {
       expect((await restored.client.tasks.read(one.id)).reason).toBeUndefined();
       expect(read).toHaveBeenCalledTimes(2);
       expect(start).toHaveBeenCalledTimes(1);
-      expect(readFileSync(join(dir, "native-tasks-v1.json"), "utf8")).not.toContain(input.prompt);
+      expect(readFileSync(join(dir, "background-tasks-v1.json"), "utf8")).not.toContain(input.prompt);
+      expect(existsSync(join(dir, "native-tasks-v1.json"))).toBe(false);
       restored.nativeTasks.stop();
     }));
 
@@ -204,6 +205,76 @@ describe("background task lifecycle", () => {
     expect(await client.tasks.wait(refused.id, { waitMs: 500 })).toMatchObject({ state: "failed", reason: "task_parent_unconfirmed" });
     expect(start).toHaveBeenCalledTimes(1);
     expect(state.creates).toBe(1);
+  });
+
+  it("accepts a confirmed result after a racing read went unknown only for the original turn", () => {
+    const book = new NativeTasks();
+    const { id } = book.start("local", request, async () => {});
+    book.backgroundStarted(id, ref);
+    const before = book.get(id);
+    const unknown = book.backgroundUpdate(before, { state: "unknown", waiting: false, reason: "fap_unavailable" });
+    expect(book.backgroundUpdate({ ...before, turnId: "t0002" }, finished)).toBe(unknown);
+    expect(book.backgroundUpdate(before, { state: "working", waiting: false })).toBe(unknown);
+    const confirmed = book.backgroundUpdate(before, finished);
+    expect(confirmed).toMatchObject(finished);
+    expect(confirmed.reason).toBeUndefined();
+    expect(book.backgroundUpdate(unknown, { state: "failed", waiting: false })).toBe(confirmed);
+    book.stop();
+  });
+
+  it("keeps unresolved remote-owned turns across restarts and starts retention when their end is confirmed", () =>
+    withTempDir("fap-retention-", dir => {
+      const day = 86_400_000;
+      let now = 1;
+      const initial = new NativeTasks(dir, () => now);
+      const { id } = initial.start("owner", request, async () => {});
+      initial.backgroundStarted(id, ref);
+      initial.stop();
+      now += 3 * day;
+      const restored = new NativeTasks(dir, () => now);
+      expect(restored.start("owner", request, async () => { throw new Error("unexpected replay"); })).toMatchObject({ id, ...ref, state: "unknown" });
+      restored.backgroundUpdate(restored.get(id), { state: "unknown", reason: "fap_unavailable", waiting: false });
+      restored.stop();
+      now += 2 * day;
+      const again = new NativeTasks(dir, () => now);
+      expect(again.get(id)).toMatchObject({ ...ref, state: "unknown" });
+      again.backgroundUpdate(again.get(id), finished);
+      now += day - 1;
+      expect(again.get(id)).toMatchObject(finished);
+      now += 2;
+      expect(again.list()).toEqual([]);
+      again.stop();
+    }));
+
+  it("separates a mixed development journal on the next write without exposing new reports on rollback", () =>
+    withTempDir("fap-split-", dir => {
+      const native = join(dir, "native-tasks-v1.json");
+      const backgroundFile = join(dir, "background-tasks-v1.json");
+      const first = new NativeTasks(dir);
+      const { id } = first.start("owner", request, async () => {});
+      first.backgroundStarted(id, ref);
+      first.backgroundUpdate(first.get(id), finished);
+      first.stop();
+      const legacy = readFileSync(backgroundFile, "utf8");
+      writeFileSync(native, legacy);
+      // Both copies can be present after a crash between the two commits.
+      const recovered = new NativeTasks(dir);
+      expect(recovered.list()).toHaveLength(1);
+      expect(readFileSync(native, "utf8")).toBe(legacy);
+      const local = recovered.start("owner", { ...input, key: "local" }, async () => {});
+      recovered.stop();
+      const rolledBack = readFileSync(native, "utf8");
+      expect(rolledBack).toContain(local.id);
+      for (const field of [id, ref.threadId, ref.hostId, finished.report.summary]) expect(rolledBack).not.toContain(field);
+      expect(new NativeTasks(dir).get(id)).toMatchObject(finished);
+    }));
+
+  it("allows a native assignment even when a full background journal is still awaiting reconciliation", () => {
+    const book = new NativeTasks();
+    for (let i = 0; i < 256; i++) book.start("owner", { ...request, key: String(i) }, async () => {});
+    expect(() => book.start("owner", request, async () => {})).toThrow("background task journal is full");
+    expect(book.start("owner", input, async () => {}).state).toBe("opening");
+    book.stop();
   });
 
   it("preserves a final report across racing reads and keeps an interrupt slot free for a busy host", () => {
