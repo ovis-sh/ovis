@@ -552,6 +552,11 @@ async function startBridge(c: PrepareContext): Promise<void> {
           const identity = c.runtime.remoteIdentity;
           c.descriptor = [...strict, ...await legacyRegistrations(c.ssh, c.host, strict, [c.expectedSocket], (socket) => identity === undefined || c.manager.bridgePinned(remotePin(identity, socket)))]
             .find((d) => d.socket_path === c.expectedSocket && d.pid !== c.stalePid);
+          // A fresh bridge writes ~/.ovis/bridges before the legacy folder; re-read strict once if it raced between the two calls.
+          if (c.descriptor?.legacy) {
+            const retry = (await c.host.descriptors(c.ssh)).find((d) => d.socket_path === c.expectedSocket && d.pid !== c.stalePid);
+            if (retry) c.descriptor = retry;
+          }
           // a PC's own Ovis that registered there meanwhile is not the bridge started here: a preview leaves it alone
           if (c.descriptor && c.manager.previewProfile && !c.descriptor.managed_remote) throw new MachineActionRequired(PREVIEW_LEAVES_OWN_OVIS, "setup");
           if (c.descriptor) break;
