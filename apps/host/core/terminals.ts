@@ -8,7 +8,7 @@ import { type SightingFacts, sightingFacts } from "../terminal/input-guard.ts";
 import { OUTPUT_HARD_BYTES, OUTPUT_HIGH_BYTES, OUTPUT_LOW_BYTES, OUTPUT_STALL_MS, OutputWindow, ReplayBuffer, wireBytes } from "../terminal/output-window.ts";
 import { OutputZstd } from "../terminal/output-zstd.ts";
 import { offersZstd, TERMINAL_ZSTD_MIN_BYTES } from "../../../packages/protocol/terminal-zstd.ts";
-import { backlog, broadcastMessage, type Client, connectionOf, send } from "./connections.ts";
+import { backlog, broadcastMessage, type Client, connectionOf, send, sendEncoded } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE, ATTACH_READ_RACE_RE, ATTACH_RETRY_MAX_MS, ATTACH_RETRY_MS, createSpawnAttachment, hasOpenMirrorViewer, type MirrorAttachment, type PaneAttachment, type PtyAttachment } from "./terminal-process.ts";
 import { WindowsControl } from "../terminal/windows-control.ts";
 import { inputLedger, type Read, typingOf } from "../terminal/input-ledger.ts";
@@ -207,6 +207,20 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       return;
     }
     const zstd = window?.zstd && bytes >= TERMINAL_ZSTD_MIN_BYTES ? window.zstd.compressBase64(data) : undefined;
+    if (zstd === undefined && window && precomputedWire === undefined && data.length >= 128) {
+      // Serialize `data` once to obtain exact JSON wire length and build the envelope without a 2nd JSON.stringify.
+      const encodedData = JSON.stringify(data);
+      const offset = window.write(bytes, Buffer.byteLength(encodedData));
+      const parts = [
+        `{"type":"pty-data","pane_id":${JSON.stringify(paneId)},"data":${encodedData},"flow":{"stream_id":${JSON.stringify(window.id)},"offset":${offset}}`,
+      ];
+      if (replay) parts.push(`,"replay":true`);
+      if (read === "paint") parts.push(`,"paint":true`);
+      if (writes) parts.push(`,"writes":${JSON.stringify(writes)}`);
+      parts.push("}");
+      sendEncoded(client, parts.join(""));
+      return;
+    }
     send(client, {
       type: "pty-data", pane_id: paneId, data: zstd === undefined ? data : "", ...(zstd === undefined ? {} : { zstd }),
       ...(window ? { flow: { stream_id: window.id, offset: window.write(bytes, zstd === undefined ? (precomputedWire ?? wireBytes(data)) : zstd.length) } } : {}),
