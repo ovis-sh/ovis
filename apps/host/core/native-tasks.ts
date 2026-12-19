@@ -269,12 +269,17 @@ export class NativeTasks {
     const started = run(task.id);
     if ("borrow" in input && input.borrow) this.borrows.set(task.id, started);
     void started.catch(error => {
+      if (task.surface === "terminal-borrowed" && error instanceof NativeTaskError && error.code === "borrow_unconfirmed") {
+        this.update(this.row(task.id), { state: "unknown", waiting: false, reason: "borrow_unconfirmed" });
+        return;
+      }
       this.opening(task.id, { state: "unknown", reason: error instanceof NativeTaskError ? error.code : "launch_unconfirmed" });
     }).finally(() => this.borrows.delete(task.id));
     return task;
   }
 
   async awaitReturn(id: string): Promise<void> {
+    if (this.get(id).reason === "borrow_unconfirmed") throw new NativeTaskError("borrow_unconfirmed", "Check the terminal before sending again.");
     const active = this.borrows.get(id);
     if (!active) return;
     const expired = Promise.withResolvers<void>();
@@ -380,7 +385,7 @@ export class NativeTasks {
     if (!this.records?.length) return;
     for (const row of this.records) {
       const task = row.task;
-      if (!task.delegationId) continue;
+      if (!task.delegationId || (task.surface === "terminal-borrowed" && task.reason === "borrow_unconfirmed")) continue;
       const d = changes.find(item => item.id === task.delegationId);
       if (!d || (d.state === task.state && d.from === task.from && d.to === task.to && !!d.waiting === !!task.waiting
         && d.turn_id === task.turnId && d.refused?.code === task.reason)) continue;
