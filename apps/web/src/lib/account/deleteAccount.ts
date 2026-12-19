@@ -44,7 +44,8 @@ export function holdingSessionStore(store: AccountStore): AccountStore {
     set: (name, value) => name === "session" ? Promise.resolve() : store.set(name, value),
     updateMany: (names, change) => store.updateMany(names, (current) => {
       const next = change(current);
-      return { ...next, session: "session" in current ? current.session : undefined };
+      return { ...next, session: "session" in current ? current.session : undefined,
+        ...("browser_pairs" in current ? { browser_pairs: current.browser_pairs } : {}) };
     }),
   };
 }

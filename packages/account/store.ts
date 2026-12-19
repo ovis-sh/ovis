@@ -100,7 +100,16 @@ export interface PairingHandoff {
 
 const KEEP_ON_CLEAR = ["leaving", "declined_links", "admitted_pcs", "last_pc", "pairing_subjects"] as const;
 
+/** A PC the owner approved for one browser sign-in. This key has no standing on another PC. */
+export interface BrowserPair {
+  readonly server_public_key: string;
+  readonly added_at: string;
+  readonly device_id: string;
+  readonly key: AccountKey;
+}
+
 interface Records {
+  browser_pairs: LinkSignIn & { readonly devices: Readonly<Record<string, BrowserPair>> };
   launch_commands: Readonly<Record<string, string>>;
   pairing_handoffs: Readonly<Record<string, PairingHandoff>>;
   pairing_subjects: Readonly<Record<string, { readonly server_id: string; readonly sign_in_id: string | null }>>;
