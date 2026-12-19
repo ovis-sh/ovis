@@ -2,6 +2,7 @@ import { afterEach, expect, it } from "bun:test";
 import { act, createElement } from "react";
 import type { NativeTask } from "../../../../packages/protocol/native-task.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { fapSocketPath } from "../lib/fap/link.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import type { Transport, WebSocketLike } from "../lib/transport.ts";
 import { FapTaskTree, type FapTaskTreeProps } from "./FapTaskTree.tsx";
@@ -88,7 +89,7 @@ it("groups verified workspace assignments, reports paths as text, and opens the 
   expect(navigated).toEqual([{ paneId: "worker" }]);
   await click(`button[title="${thread}"]`);
   expect(navigated).toEqual([{ paneId: "worker" }, { id: thread, agent: "codex" }]);
-  expect(frames).toEqual(["/ws/fap?mode=read", "hello"]);
+  expect(frames).toEqual([fapSocketPath(undefined, "read"), "hello"]);
 });
 
 it("does not send a request as a watcher, with an unverified workspace, or before a boot ID is known", async () => {

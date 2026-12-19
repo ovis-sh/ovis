@@ -1,4 +1,4 @@
-import { FAP_TERMINAL_PATH, FAP_WHOLE_THREAD, type FapTerminalResult } from "../../../packages/protocol/fap-terminal.ts";
+import { FAP_TERMINAL_PATH, FAP_WHOLE_THREAD, HC_REFERENCE_PROVIDER, type FapTerminalResult } from "../../../packages/protocol/fap-terminal.ts";
 import { coreConnection, hcMachine, heldCoreEndpoint } from "../herdr-core/runtime.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { capabilities } from "../runtime/capabilities.ts";
@@ -49,7 +49,7 @@ export async function fapTerminalRoute(route: RouteRequest): Promise<RouteAnswer
     }
     const terminalId = ref["terminal_id"];
     const instanceId = ref["instance_id"];
-    if (ref["provider"] !== "herdr-core" || (ref["ownership"] !== "owned" && ref["ownership"] !== "borrowed")
+    if (ref["provider"] !== HC_REFERENCE_PROVIDER || (ref["ownership"] !== "owned" && ref["ownership"] !== "borrowed")
       || typeof terminalId !== "string" || !/^t[a-z0-9]{1,64}$/.test(terminalId)
       || typeof instanceId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(instanceId)) return absent();
     const roster = await core.passiveSnapshot();

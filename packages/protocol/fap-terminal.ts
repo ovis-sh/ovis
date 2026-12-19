@@ -2,6 +2,9 @@
 export const FAP_TERMINAL_PATH = "/api/fap/terminal";
 export const FAP_WHOLE_THREAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The provider discriminator in a thread's optional terminal_ref, independent of the active Ovis runtime. */
+export const HC_REFERENCE_PROVIDER = "herdr-core";
+
 export interface FapTerminalQuery {
   readonly bootId: string;
   readonly hostId: string;
