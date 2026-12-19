@@ -596,7 +596,6 @@ export async function route(url: URL, method: string, init: RequestInit | undefi
     if (USAGE_STATE === "multi-pc" && sharedMatch) {
       const targetId = decodeURIComponent(sharedMatch[1]!);
       if (targetId === "home-server") {
-        await new Promise((resolve) => setTimeout(resolve, 260));
         return noStore(usageReport("home-server"));
       }
       return error("machine_offline", "Machine is offline", 503);
