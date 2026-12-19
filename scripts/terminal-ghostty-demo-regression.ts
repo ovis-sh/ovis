@@ -5,6 +5,7 @@ import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { appContext } from "./app-context.ts";
 import { installGhosttyFixture } from "./ghostty-demo-fixture.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
+import { DEFAULT_DARK_ANSI } from "../apps/web/src/lib/ghostty/ansiPalette.ts";
 import { readableColor } from "../apps/web/src/lib/terminalFold.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { checkGhosttySixel, ghosttyPicture as picture, squarePng } from "./terminal-demo-pictures.ts";
@@ -144,7 +145,7 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
 
     await print(page, "\x1b[31mRED-TEXT\x1b[0m\r\n", "COLOURED");
     // read off the screen, whichever renderer drew it: the ink of the first letter against the row's blank background
-    const letter = await page.evaluate(() => {
+    const letter = await page.evaluate((defaultRed) => {
       const row = [...document.querySelectorAll<HTMLElement>(".pane-frame.is-current .ghostty-text > .ghostty-row")].find((r) => r.textContent?.includes("RED-TEXT"))!;
       const text = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
       for (let node = text.nextNode(); node; node = text.nextNode()) {
@@ -154,10 +155,10 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
         range.setStart(node, at);
         range.setEnd(node, at + 1);
         const box = range.getBoundingClientRect();
-        return { x: box.left, y: box.top, width: box.width, height: box.height, token: getComputedStyle(document.documentElement).getPropertyValue("--term-red").trim() || "#cc0000" };
+        return { x: box.left, y: box.top, width: box.width, height: box.height, token: getComputedStyle(document.documentElement).getPropertyValue("--term-red").trim() || defaultRed };
       }
       throw new Error("no RED-TEXT in the rows");
-    });
+    }, DEFAULT_DARK_ANSI[1]);
     const shot = async (x: number): Promise<number[][]> => {
       const png = (await page.screenshot({ clip: { x, y: letter.y, width: letter.width, height: letter.height } })).toString("base64");
       return page.evaluate(async (data) => {

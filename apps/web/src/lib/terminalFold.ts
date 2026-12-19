@@ -1,3 +1,4 @@
+import { DEFAULT_DARK_ANSI } from "./ghostty/ansiPalette.ts";
 import type { GhosttyTerminal } from "./ghostty/terminal.ts";
 import type { RendererTheme } from "./ghostty/renderer.ts";
 import { fromLab, lab } from "./colorMath.ts";
@@ -41,9 +42,6 @@ export const wideGrids = {
 
 const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
   "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] as const;
-// xterm's own sixteen, for the ones a theme leaves out (a dark theme here names none of them)
-const XTERM_ANSI = ["#2e3436", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#d3d7cf",
-  "#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec"];
 const CUBE = [0, 95, 135, 175, 215, 255];
 const HEX_BYTE = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
 const hex = (value: number): string => HEX_BYTE[value & 255]!;
@@ -58,9 +56,9 @@ let readableCacheSize = 0;
 const dimmedCache = new Map<number, Map<string, Map<string, string>>>();
 let dimmedCacheSize = 0;
 
-/** A 256-colour palette index as CSS: the theme's sixteen colours (xterm's where it names none), then xterm's 6x6x6 cube and grey ramp. */
+/** A 256-colour palette index as CSS: the theme's sixteen colours (DEFAULT_DARK_ANSI where it names none), then xterm's 6x6x6 cube and grey ramp. */
 export function paletteColor(index: number, theme: RendererTheme): string {
-  if (index < 16) return theme[ANSI[index]!] ?? XTERM_ANSI[index]!;
+  if (index < 16) return theme[ANSI[index]!] ?? DEFAULT_DARK_ANSI[index]!;
   if (index < 232) {
     const cube = index - 16;
     return `#${hex(CUBE[Math.floor(cube / 36)]!)}${hex(CUBE[Math.floor(cube / 6) % 6]!)}${hex(CUBE[cube % 6]!)}`;
@@ -471,7 +469,7 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     const theme = term.options.theme ?? {};
     const grid = screen();
     view.style.fontFamily = term.options.fontFamily ?? "";
-    view.style.fontSize = `${term.options.fontSize ?? 13}px`;
+    view.style.fontSize = `${term.options.fontSize ?? 14}px`;
     if (grid && term.rows > 0) view.style.setProperty("--fold-line", `${grid.offsetHeight / term.rows}px`);
     view.style.color = theme.foreground ?? "";
     view.style.background = theme.background ?? "";

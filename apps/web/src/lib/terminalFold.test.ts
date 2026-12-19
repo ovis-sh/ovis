@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { lab, rgb } from "./colorMath.ts";
 import type { ScreenCell, ScreenLine } from "./terminalScreen.ts";
+import { DEFAULT_DARK_ANSI } from "./ghostty/ansiPalette.ts";
 import { cellStyle, columnAt, contrastRatio, dimmedColor, paletteColor, readableColor, rowHtml, webLinkAt, wideGridKey, wideGrids } from "./terminalFold.ts";
 
 interface Cell { chars: string; width?: number; fg?: number; bg?: number; bgRgb?: number; bold?: boolean; dim?: boolean; inverse?: boolean }
@@ -28,7 +29,7 @@ const plain = (text: string): Cell[] => [...text].map((chars) => ({ chars }));
 describe("the folded view of a mirrored grid", () => {
   test("a palette index draws as the theme's colour, xterm's own where the theme names none, then the cube and the grey ramp", () => {
     expect(paletteColor(1, { red: "#ff5555" })).toBe("#ff5555");
-    expect(paletteColor(1, {})).toBe("#cc0000");
+    expect(paletteColor(1, {})).toBe(DEFAULT_DARK_ANSI[1]);
     expect(paletteColor(16, {})).toBe("#000000");
     expect(paletteColor(196, {})).toBe("#ff0000");
     expect(paletteColor(231, {})).toBe("#ffffff");
@@ -60,7 +61,7 @@ describe("the folded view of a mirrored grid", () => {
 
   test("dim text fades its colour, not its background, and meets >= 4.5:1 contrast on light and dark terminal backgrounds", () => {
     expect(rowHtml(line([{ chars: "d", fg: 2, bg: 0, dim: true }], 1), 1, {}, scratch))
-      .toBe('<span style="color:color-mix(in srgb, #4e9a06 50%, transparent);background:#2e3436;">d</span>');
+      .toBe(`<span style="color:color-mix(in srgb, ${DEFAULT_DARK_ANSI[2]} 50%, transparent);background:${DEFAULT_DARK_ANSI[0]};">d</span>`);
     const dimCell = line([{ chars: "d", dim: true }], 1).getCell(0, scratch)!;
     const darkStyle = cellStyle(dimCell, { foreground: "#d8d0c3", background: "#181613" }, 4.5);
     const darkHex = /color:(#[0-9a-f]{6});/i.exec(darkStyle)?.[1];
@@ -123,13 +124,13 @@ describe("the folded view of a mirrored grid", () => {
 
   test("inverse swaps the colours before bold brightens the foreground, as xterm draws them", () => {
     expect(rowHtml(line([{ chars: "x", fg: 1, bg: 4, bold: true, inverse: true }], 1), 1, {}, scratch))
-      .toBe('<span style="color:#729fcf;background:#cc0000;font-weight:bold;">x</span>');
+      .toBe(`<span style="color:${DEFAULT_DARK_ANSI[12]};background:${DEFAULT_DARK_ANSI[1]};font-weight:bold;">x</span>`);
     expect(rowHtml(line([{ chars: "x", inverse: true }], 1), 1, { foreground: "#eeeeee", background: "#111111" }, scratch))
       .toBe('<span style="color:#111111;background:#eeeeee;">x</span>');
   });
 
   test("bold text of the first eight colours draws in their bright forms", () => {
-    expect(rowHtml(line([{ chars: "x", fg: 1, bold: true }], 1), 1, {}, scratch)).toBe('<span style="color:#ef2929;font-weight:bold;">x</span>');
+    expect(rowHtml(line([{ chars: "x", fg: 1, bold: true }], 1), 1, {}, scratch)).toBe(`<span style="color:${DEFAULT_DARK_ANSI[9]};font-weight:bold;">x</span>`);
   });
 
   test("the cursor's cell is drawn on its own in the cursor's shape, the blank cells up to it included", () => {
