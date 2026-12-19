@@ -797,10 +797,10 @@ describe("verify", () => {
     }
     for (const version of ["0.9.3", "0.9.10", "0.10.0", "1.0.0"]) {
       answer = identity({ herdr: { protocol: 22, version } });
-      expect((await verify()).identity.herdr.version).toBe(version);
+      expect(await verify()).toMatchObject({ identity: { herdr: { version } } });
     }
     answer = identity({ herdr: { protocol: 22, version: "0.1.23", runtime: "herdr-core" } });
-    expect((await verify()).identity.herdr.runtime).toBe("herdr-core");
+    expect(await verify()).toMatchObject({ identity: { herdr: { runtime: "herdr-core" } } });
     answer = identity({ herdr: { protocol: 21, version: "0.1.23", runtime: "herdr-core" } });
     await expect(verify()).rejects.toThrow("protocol 22");
   });

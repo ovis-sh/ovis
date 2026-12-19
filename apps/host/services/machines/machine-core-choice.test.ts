@@ -187,7 +187,8 @@ it.each(["connect", "default bridge", "default herdr", "default herdr chosen", "
         }
         if (selected && outcome === "wrong token") return new Response(null, { status: 401 });
         if (selected && outcome === "redirect") return Response.redirect("http://127.0.0.1:1/");
-        return Response.json({ ...descriptor, pid: selected && outcome === "wrong pid" ? process.pid + 1 : process.pid, managed_remote: selected && outcome === "managed", socket_id: selected && outcome === "other socket id" ? "1:2" : socketId(), herdr: { protocol: 22, version: "0.1.17", runtime: selected && outcome === "wrong runtime" ? "herdr" : "herdr-core" }, ...(older ? {} : { found_herdr_sessions: sessions }),
+        const runtime = selected && outcome === "wrong runtime" ? "herdr" : "herdr-core";
+        return Response.json({ ...descriptor, pid: selected && outcome === "wrong pid" ? process.pid + 1 : process.pid, managed_remote: selected && outcome === "managed", socket_id: selected && outcome === "other socket id" ? "1:2" : socketId(), herdr: { protocol: 22, version: runtime === "herdr" ? "0.9.3" : "0.1.23", runtime }, ...(older ? {} : { found_herdr_sessions: sessions }),
           ...(selected && outcome === "newer bundle" && !discovering ? { bundle_version: String(Number(REMOTE_BUNDLE_VERSION) + 1) } : {}) });
       }
       if (path === "/api/session") return Response.json({ snapshot: { panes: [], agents: [], workspaces: [{ id: "core-work", name: "Existing core work" }] } });
