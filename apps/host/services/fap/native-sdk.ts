@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Delivered, FapError, Hello, Json, JsonObject, Result, StopSignal, SubscribeParams } from "../../../../packages/fap-link/link.ts";
 import { AGENT_HELLO_MS } from "../../../../packages/protocol/agent-link.ts";
@@ -17,18 +17,26 @@ export interface LocalSdk {
   subscribe(params: SubscribeParams): AsyncIterable<Delivered>;
   close(): Promise<void>;
 }
-export type NativeConnect = (options: { workspace: string; env: ReturnType<typeof childEnv>; handed_env: Record<string, never> }) => LocalSdk;
+export type NativeConnect = (options: { workspace: string; home?: string; env: ReturnType<typeof childEnv>; handed_env: Record<string, never> }) => LocalSdk;
+
+/** The lab selects a separate skill and SDK configuration. Native terminals still use the person's HOME. */
+function labHome(): string | undefined {
+  const home = process.env["OVIS_FAP_LAB_HOME"];
+  if (home !== undefined && !isAbsolute(home)) throw new Error("OVIS_FAP_LAB_HOME must be an absolute path");
+  return home;
+}
 
 /** The three external entry points are fixed by the host. Requests never supply module paths. */
 export async function loadNativeModule(file: "sdk" | "borrow" | "hc"): Promise<unknown> {
   if (!nativeEnabled() || !["sdk", "borrow", "hc"].includes(file)) throw new Error("Native SDK unavailable");
-  const root = join(homedir(), ".agents", "skills", "fap-drivers", "scripts");
+  const root = join(labHome() ?? homedir(), ".agents", "skills", "fap-drivers", "scripts");
   return import(pathToFileURL(join(root, file + ".ts")).href);
 }
 
 export async function localSdk(workspace = process.env["FAP_DRIVERS_WORKSPACE"] || process.env["PI_SESSION_CWD"] || homedir()) {
   const mod = await loadNativeModule("sdk") as { connect: NativeConnect };
-  return mod.connect({ workspace, env: childEnv(), handed_env: {} });
+  const home = labHome();
+  return mod.connect({ workspace, ...(home && { home }), env: childEnv(), handed_env: {} });
 }
 
 const failure = (reason: string, sent = false): FapError => ({

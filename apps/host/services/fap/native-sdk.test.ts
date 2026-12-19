@@ -1,5 +1,8 @@
 import { expect, it } from "bun:test";
-import { nativeBridge, nativeEnabled, type LocalSdk } from "./native-sdk.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { withEnv, withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
+import { loadNativeModule, localSdk, nativeBridge, nativeEnabled, type LocalSdk } from "./native-sdk.ts";
 import { runBorrowedTask, type BorrowSelection } from "./borrowed-worker.ts";
 
 const hello = {
@@ -20,6 +23,23 @@ it("requires explicit native SDK access and respects an existing command", () =>
   expect(nativeEnabled({ OVIS_FAP_NATIVE: "1" })).toBe(true);
   expect(nativeEnabled({ OVIS_FAP_NATIVE: "1", OVIS_FAP_LINK_COMMAND: "[]" })).toBe(false);
 });
+
+it("isolates the lab driver and its SDK settings without changing the native login home", () =>
+  withTempDir("ovis-lab-driver-", dir => withEnv({
+    OVIS_FAP_LAB_HOME: dir, OVIS_FAP_NATIVE: "1", OVIS_FAP_LINK_COMMAND: undefined,
+  }, async () => {
+    const scripts = join(dir, ".agents", "skills", "fap-drivers", "scripts");
+    mkdirSync(scripts, { recursive: true });
+    writeFileSync(join(scripts, "sdk.ts"), "export const connect = ({ home, env }) => ({ home, login: env.HOME });");
+    expect(await localSdk(dir)).toMatchObject({ home: dir, login: process.env["HOME"] });
+    for (const entry of ["borrow", "hc"] as const) {
+      writeFileSync(join(scripts, entry + ".ts"), 'export const source = "lab";');
+      expect(await loadNativeModule(entry)).toMatchObject({ source: "lab" });
+    }
+    await withEnv({ OVIS_FAP_LAB_HOME: "relative" }, async () => {
+      await expect(localSdk(dir)).rejects.toThrow("absolute path");
+    });
+  })));
 
 it("checks the current agent host and caller just before dispatch and never retries a lost write", async () => {
   const writes: string[] = [];
