@@ -186,21 +186,23 @@ describe("the pane attach machine", () => {
     }
 
     // the core is stopped, and another core comes up where it was: its terminals are not this pane's
-    const old = await scene();
-    await old.stage.live(old.screen, [old.t, 80, 24]);
-    old.core.stop();
-    await old.stage.settle();
-    expect([old.screen.link.state.kind, old.screen.state(old.t)]).toEqual(["Offline", "Waiting(offline)"]);
-    expect(sentOf([...old.screen.type("make deploy"), old.screen.key("ENTER")])).toEqual(Array(12).fill(false));
-    const next = new FakeHcCore();
-    const reused = next.spawn().address;
-    old.stage.core = next;
-    await reconnect(old.stage, old.screen);
-    await old.stage.pass();
-    expect(reused).toBe(old.t);
-    expect(old.screen.link.state).toEqual({ kind: "Online", epoch: 2 });
-    expect(old.screen.state(old.t)).toBe("Live");
-    expect([old.core.program(old.t).receivedHex(), next.program(reused).receivedHex(), next.sentOn(reused)]).toEqual(["", "", []]);
+    for (const order of ["finished-first", "close-first"] as const) {
+      const old = await scene();
+      await old.stage.live(old.screen, [old.t, 80, 24]);
+      old.core.stop(order);
+      await old.stage.settle();
+      expect([old.screen.link.state.kind, old.screen.state(old.t)]).toEqual(["Offline", "Waiting(offline)"]);
+      expect(sentOf([...old.screen.type("make deploy"), old.screen.key("ENTER")])).toEqual(Array(12).fill(false));
+      const next = new FakeHcCore();
+      const reused = next.spawn().address;
+      old.stage.core = next;
+      await reconnect(old.stage, old.screen);
+      await old.stage.pass();
+      expect(reused).toBe(old.t);
+      expect(old.screen.link.state).toEqual({ kind: "Online", epoch: 2 });
+      expect(old.screen.state(old.t)).toBe("Live");
+      expect([old.core.program(old.t).receivedHex(), next.program(reused).receivedHex(), next.sentOn(reused)]).toEqual(["", "", []]);
+    }
   });
 
   it("stale generation", async () => {

@@ -783,7 +783,7 @@ async function sequence(seed: number, totals: Totals, deep: boolean): Promise<vo
       await reconnect();
       await turns(2);
       const heard = stage.core.program(pane).receivedHex();
-      const report = options.features ? "" : "1b5b49";
+      const report = options === NO_AUTOMATIC_INPUT ? "" : "1b5b49";
       if (!livePane(pane) || heard !== report) broken.push(`I6 a new core: the pane is ${screen.state(pane)} and its program heard "${heard}", the focus contract says "${report}"`);
       check("a new core");
 

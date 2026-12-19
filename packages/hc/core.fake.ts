@@ -30,7 +30,7 @@
  *   the credit; a program's CLOSE waits behind its output; a viewer's own CLOSE is answered at once.
  * - A core that is stopped (`hc server stop`): each live terminal finishes with reason `server_stop`
  *   (signal 1). The terminal's `finished` event and stream CLOSE can arrive in either order.
- *   The fake sends the event first. Every line then ends without a separate event stream CLOSE.
+ *   The fake sends the event first by default. Every line ends without a separate event stream CLOSE.
  * - Calls and errors in hc's shapes (codes, `data.kind`, `hint`), as an isolated core answered them.
  *
  * Not modelled: plain mode past hello, observers' `resize_notifications` repaints, the 4 MiB
@@ -354,10 +354,10 @@ export class FakeHcCore {
     this.seq = 0;
   }
 
-  /** Finish every terminal before ending the connections. */
-  stop(): void {
+  /** The shipped hc can deliver a stream's CLOSE on either side of the finished event. */
+  stop(order: "finished-first" | "close-first" = "finished-first"): void {
     for (const held of this.terminals.values()) {
-      if (held.terminal.state === "live") this.finish(held, { exit_code: null, reason: "server_stop", signal: 1 });
+      if (held.terminal.state === "live") this.finish(held, { exit_code: null, reason: "server_stop", signal: 1 }, order === "close-first");
     }
     this.restart();
   }
@@ -843,12 +843,13 @@ export class FakeHcCore {
     announce(() => this.emit("size", held.terminal.address, { cols, rows }));
   }
 
-  /** A terminal ends with the `finished` event followed by its streams' CLOSE. */
-  private finish(held: Held, end: { exit_code: number | null; reason: string; signal: number | null }): void {
+  private finish(held: Held, end: { exit_code: number | null; reason: string; signal: number | null }, closeFirst = false): void {
     const payload = { exit_code: end.exit_code, finished_ms: Date.now(), reason: end.reason, signal: end.signal };
     Object.assign(held.terminal, payload, { state: "finished" });
+    const close = () => { for (const viewer of held.viewers.splice(0)) viewer.stream.end(payload); };
+    if (closeFirst) close();
     this.emit("finished", held.terminal.address, payload);
-    for (const viewer of held.viewers.splice(0)) viewer.stream.end(payload);
+    if (!closeFirst) close();
   }
 
   private setDoc(params: DocSetParams): { version: number } {
