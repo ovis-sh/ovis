@@ -2068,7 +2068,7 @@ describe("herdr-core adapter, agents", () => {
   const codexJob = ["/usr/bin/codex", "--no-daemon"];
   const owner = { pid: shellPid, argv: ["/bin/bash"] };
   const idle = { pid: shellPid, name: "bash", argv: owner.argv };
-  function jobInProc(argv: string[], { direct = false, tty = 34840, session = shellPid, stale = false, state = "S", wrapped = false } = {}) {
+  function jobInProc(argv: readonly string[], { direct = false, tty = 34840, session = shellPid, stale = false, state = "S", wrapped = false } = {}) {
     const pid = direct ? shellPid : jobPid;
     let ownerReads = 0;
     const stat = (p: number, name: string, parent: number, group: number, sid: number, birth: number, s: string) =>
