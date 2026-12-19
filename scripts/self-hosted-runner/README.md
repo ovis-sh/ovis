@@ -31,7 +31,15 @@ The image `herdr-ci-runner:local` is built when missing or with `--build`. The l
 
 ## Prepared tools and caches
 
-Self-hosted jobs use the image's tools instead of downloading them. Rebuild with `--build` after changing a tool pin or Playwright in `bun.lock`. The image's pins must match CI: `BUN_VERSION` the default in `.github/actions/setup-ci/action.yml`, `RUST_VERSION` `EXPECTED_RUST_VERSION` in `scripts/ci-preinstalled-tools.sh`, and `PLAYWRIGHT_VERSIONS` must include the lockfile's playwright-core ([Playwright bump](#playwright-bump)).
+Self-hosted jobs use the image's tools instead of downloading them. Rebuild with `--build` after changing a tool pin or Playwright in `bun.lock`. The image's pins must match CI: `BUN_VERSION` or one of `BUN_MORE_VERSIONS` the default in `.github/actions/setup-ci/action.yml` ([Bun bump](#bun-bump)), `RUST_VERSION` `EXPECTED_RUST_VERSION` in `scripts/ci-preinstalled-tools.sh`, and `PLAYWRIGHT_VERSIONS` must include the lockfile's playwright-core ([Playwright bump](#playwright-bump)).
+
+### Bun bump
+
+Self-hosted jobs never download Bun: `scripts/ci-preinstalled-tools.sh` refuses a job whose setup-ci `bun-version` the image lacks. The image's own Bun is `BUN_VERSION`; `BUN_MORE_VERSIONS` lists other releases (`<version>:<SHA-256 of bun-linux-x64.zip>`, from the release's `SHASUMS256.txt`) under `/opt/bun/<version>`, and the script puts the one a job asks for first on its `PATH`. A bump goes in three merges, so no pull request's job ever asks for a Bun its runner's image lacks:
+
+1. Add the new release to `BUN_MORE_VERSIONS` and merge it. Wait until every runner runs the new image (see below).
+2. Move every pin to the new release: setup-ci's default and each workflow's `bun-version`, `packageManager` in `package.json`, the desktop app's `apps/desktop/scripts/runtimes.ts`, `install.ps1`, `hook-test.Dockerfile`, and here `BUN_VERSION` and `BUN_SHA256`, with the old release moved to `BUN_MORE_VERSIONS` for the pull requests and queued runs built before the bump.
+3. Drop the old release from `BUN_MORE_VERSIONS` once no queued or running job and no supported release tag asks for it.
 
 ### Playwright bump
 
