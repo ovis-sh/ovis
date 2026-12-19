@@ -56,6 +56,7 @@ async function checkedPage(paneId: string, page: ConversationPage, live: () => b
   if (now.editor && page.before === undefined && page.from === undefined && page.since === undefined
     && statusContradicts(now.editor, answer.turns)) return null;
   const after = await stat(now.path);
+  if (!live()) return null;
   return after.dev === file.dev && after.ino === file.ino && after.size === file.size && after.ctimeMs === file.ctimeMs ? answer : null;
 }
 

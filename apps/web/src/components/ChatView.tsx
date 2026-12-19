@@ -30,7 +30,7 @@ import type { GalleryImage } from "../lib/imageViewer.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
 import { endedOnAnswer, isLiveWorkTurn, isWaitingWorkTurn, splitTurn, visibleWorkParts } from "../lib/workBlocks.ts";
 import { publishSessionStats, sessionStats } from "../lib/sessionStats.ts";
-import { HISTORY_PROMPTS, useSettingsRef } from "../lib/settings.ts";
+import { HISTORY_PROMPTS } from "../lib/settings.ts";
 import { shallowEqual, useSettingsSelector } from "../lib/settingsSelectors.ts";
 import { PAGE_OVERLAP_ROWS, pageScrollDistance } from "../lib/pageScroll.ts";
 import { dropPendingListScroll, listEndPadded } from "../lib/followScroll.ts";
@@ -176,14 +176,13 @@ const NO_ROWS: readonly Pick<PendingMessage, "id" | "state">[] = [];
 export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, backgroundWaitLine = false, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, onCloseSearch }: ChatViewProps) {
   const t = useT();
   const { fetchPaneConversation, peekPaneConversation, fetchPanePromptState, fetchPaneTranscript } = useMachineApi();
-  const settingsRef = useSettingsRef();
-  const { showThinking, expandThinking, foldWork } = useSettingsSelector(
-    (s) => ({ showThinking: s.showThinking, expandThinking: s.expandThinking, foldWork: s.foldWork }),
+  const { showThinking, expandThinking, foldWork, autoTabNames: autoTabNamesSetting } = useSettingsSelector(
+    (s) => ({ showThinking: s.showThinking, expandThinking: s.expandThinking, foldWork: s.foldWork, autoTabNames: s.autoTabNames }),
     shallowEqual,
   );
   const pagePrompts = HISTORY_PROMPTS;
-  const autoTabNames = useRef(settingsRef.current.autoTabNames);
-  autoTabNames.current = settingsRef.current.autoTabNames;
+  const autoTabNames = useRef(autoTabNamesSetting);
+  autoTabNames.current = autoTabNamesSetting;
   const machineId = useMachineId();
   useEffect(() => {
     pinPaneConversation(paneId, machineId);
