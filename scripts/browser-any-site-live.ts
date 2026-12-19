@@ -142,7 +142,10 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     assert.ok(tab.tabId !== scene.tabA && tab.tabId !== scene.tabB);
     assert.equal(new URL((await third.driver.read()).url).host, new URL(SITE).host);
     await page.locator(`[role="tab"][data-tab-id="${tab.tabId}"]`).click();
-    await page.locator(".doc-panel .browser-control-page img").first().waitFor({ timeout: 30_000 });
+    await page.locator(".browser-tab-host .browser-control-page img").waitFor({ timeout: 30_000 });
+    assert.equal(await page.locator(".pane-frame:visible").count(), 0);
+    assert.ok(await page.locator(".browser-tab-host").evaluate(host =>
+      host.querySelector(".web-panel")!.getBoundingClientRect().width >= host.getBoundingClientRect().width - 1));
     await shot("b3-tab-desktop.png");
   });
 
