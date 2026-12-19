@@ -65,13 +65,16 @@ export function useRosterState(desktopDrive = false) {
   const optimisticVersion = useSyncExternalStore(optimisticRoster.subscribe, optimisticRoster.version, optimisticRoster.version);
   const { own, desktopAccountVisible } = useDesktopRoster(roster, desktopDrive);
   const machines = useMemo<Machine[]>(() => {
-    // a PC the page's PC only lets this device watch is listed once, as the tree this device opens itself
-    const base = others.length === 0
-      ? withOtherPcs(own, others, pagePc)
-      : (() => {
-        const trees = new Set(others.map((pc) => pc.server_id));
-        return withOtherPcs(own.filter((pc) => !(pc.view_only === true && trees.has(pc.relay?.server_id ?? pc.server_id ?? ""))), others, pagePc);
-      })();
+    // Keep a saved watch link's position when this device can open the same PC itself.
+    const trees = new Map(others.map(pc => [pc.server_id, pc]));
+    const listed = others.length === 0 ? own : own.map(pc => {
+      const id = pc.relay?.server_id ?? pc.server_id;
+      const tree = pc.view_only && id ? trees.get(id) : undefined;
+      if (!tree) return pc;
+      trees.delete(id);
+      return tree;
+    });
+    const base = withOtherPcs(listed, [...trees.values()], pagePc);
     return optimisticRoster.applyToMachines(base);
   }, [own, others, pagePc, optimisticVersion]);
   const [machineRosterLoaded, setMachineRosterLoaded] = useState(false);

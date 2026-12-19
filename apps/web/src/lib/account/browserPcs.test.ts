@@ -68,19 +68,20 @@ it.each(["drive", "watch"] as const)("shows the browser's %s tree once and resto
   installOtherPcs(others);
   function Roster() {
     const { machines, setMachines } = useRosterState();
-    useEffect(() => setMachines([saved]), []);
+    // A second registration following the watch link makes a move to the bottom visible.
+    useEffect(() => setMachines([saved, { kind: "ssh", id: "other", name: "Other", enabled: true, state: "connected", error: null, snapshot: null }]), []);
     return machines.map(machine => machine.id + (machine.view_only ? " watch" : " drive")).join(",");
   }
   try {
     await page.render(createElement(Roster));
-    expect(page.container.textContent).toBe("saved watch");
+    expect(page.container.textContent).toBe("saved watch,other drive");
     await act(async () => {
       others.setCandidates(candidates([saved]));
       others.setFolded(otherPcId(id), false);
     });
-    expect(page.container.textContent).toBe(`${otherPcId(id)} ${role}`);
+    expect(page.container.textContent).toBe(`${otherPcId(id)} ${role},other drive`);
     await act(async () => { others.setCandidates([]); });
-    expect(page.container.textContent).toBe("saved watch");
+    expect(page.container.textContent).toBe("saved watch,other drive");
     expect(saved.view_only).toBe(true);
   } finally {
     installOtherPcs(null);

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { SERVER_ID_PATTERN } from "../../../../packages/protocol/relay-id.ts";
 import { isWindowPc, pcServerId, windowPcId, type Machine } from "../../../../packages/protocol/machines.ts";
 import { usePageAccountCheck, type ListedAccountPc, type AccountPcsSource } from "../lib/account/useAccountPcs.ts";
 import { useBrowserTrees } from "../lib/account/browserPcs.ts";
@@ -249,6 +250,15 @@ function useSessionLossCheck(others: OtherPcs | null, check: (serverId: string) 
 }
 
 export const usePagePcs = () => useContext(PageContext);
+
+/** A code sign-in cannot register a browser key. Send only the verified PC id to the configured Ovis app. */
+export function hostedPcHref(page: PagePcsView, id: string | undefined): string | undefined {
+  const app = page.accountCheck?.hostedApp;
+  if (!app || !id || !SERVER_ID_PATTERN.test(id) || page.watching || page.removed(id)) return undefined;
+  const pc = page.directoryRows.get(id)?.pc;
+  if (!pc || !("joined" in pc) || !pc.joined || !pc.join) return undefined;
+  return app + serverScopePath(id);
+}
 
 /** Register a surface only while its PC state is visible (several menus or a map may coexist). */
 export function usePagePcDemand(shown: boolean): void {
