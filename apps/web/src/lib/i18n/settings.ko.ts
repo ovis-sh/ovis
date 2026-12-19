@@ -373,5 +373,4 @@ export const SETTINGS_KO: Record<string, string> = {
   "Text to type": "입력할 글",
   "Keep the last screen": "마지막 화면 남기기",
   "When a crash stops the terminals, each comes back as a shell under what it showed. The Herdr app's setting too.": "터미널이 갑자기 멈추면 새 셸 위에 직전 화면을 남겨 둡니다. Herdr 앱에도 적용됩니다.",
-  "Browser": "브라우저",
 };

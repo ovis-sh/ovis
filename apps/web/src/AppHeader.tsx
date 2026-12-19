@@ -1,5 +1,5 @@
 import type { ReactNode, RefObject } from "react";
-import { ChevronDown, Ellipsis, Eye, FolderOpen, GitPullRequest, Menu, MessageCircle, PanelLeft, Plus, Search, SquareTerminal, Target, X } from "lucide-react";
+import { ChevronDown, Ellipsis, Eye, FolderOpen, GitPullRequest, Menu, MessageCircle, PanelLeft, PanelRight, Plus, Search, SquareTerminal, Target, X } from "lucide-react";
 import { cn } from "./components/ui/cn.ts";
 import { AgentMark } from "./components/AgentMark.tsx";
 import { agentName } from "./lib/runtimeMove.ts";
@@ -229,6 +229,8 @@ export interface AppHeaderProps {
   moreCrumbGoal: string | null;
   filesBeside: boolean;
   toggleFiles: () => void;
+  activityOpen?: boolean;
+  onToggleActivity?: (() => void) | undefined;
   onOpenPullRequests?: (() => void) | undefined;
 }
 
@@ -240,7 +242,7 @@ export function AppHeader({
   selectedWorkspace, targetHerdr, shownHerdr, selectedAgent, terminalAttach, view, pressPane, setView, alertsOffDot, headerConnection, chipConnected,
   connWord, session, sessionLines, sessionShort, position, actions, herdrPrefixWaiting, pcSwitch, shortcutTitle, isSheetWidth, tabsInHeader, tabSheet,
   toggleTabSheet, closeTabSheet, more, toggleMore, closeMore, moreGroup, closeMoreGroup, groupItems, moreItems, chatShown, preloadFiles, phoneTabRow,
-  workspaceTabCount, stripInHeader, statusBarShown, showWaiting, moreBase, moreCrumbGoal, filesBeside, toggleFiles, onOpenPullRequests,
+  workspaceTabCount, stripInHeader, statusBarShown, showWaiting, moreBase, moreCrumbGoal, filesBeside, toggleFiles, activityOpen, onToggleActivity, onOpenPullRequests,
 }: AppHeaderProps) {
   const t = useT();
   const moreButton = <SessionSummaryContext.Consumer>{({ waiting }) => {
@@ -409,6 +411,13 @@ export function AppHeader({
         {selectedPane && wideScreen && (
           <button type="button" className={`${HEADER_TEXT_BTN_CLS} header-files-button is-icon w-[var(--bar-control-h)] p-0 justify-center`} aria-label={t("Browse files")} title={t("Files")} aria-pressed={filesDocked ? filesBeside : undefined} onPointerEnter={preloadFiles} onFocus={preloadFiles} onClick={toggleFiles}>
             <FolderOpen aria-hidden="true" />
+          </button>
+        )}
+        {wideScreen && onToggleActivity && (
+          <button type="button" className={`${HEADER_TEXT_BTN_CLS} is-icon w-[var(--bar-control-h)] p-0 justify-center aria-pressed:bg-accent-tint aria-pressed:text-accent`}
+            aria-label={t("Workspace activity")} title={t("Workspace activity")} data-testid="activity-toggle"
+            aria-pressed={activityOpen} aria-controls={activityOpen ? "activity-panel" : undefined} onClick={onToggleActivity}>
+            <PanelRight aria-hidden="true" />
           </button>
         )}
         <div className="header-meta inline-flex items-center gap-[var(--space-2)] flex-none ml-auto text-xs [:root[data-fold-rail]_&]:ml-0 [:root[data-fold-rail=left]_&]:flex-col [:root[data-fold-rail=right]_&]:flex-col">

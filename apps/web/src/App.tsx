@@ -2,7 +2,7 @@ import { RosterContext, useRosterMachines } from "./lib/rosterStore.ts";
 import { cn } from "./components/ui/cn.ts";
 import { PagePcs } from "./components/PagePcs.tsx";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Bell, CircleHelp, FolderOpen, GitPullRequest, Link, PanelsTopLeft, Search, TextSearch } from "lucide-react";
+import { Bell, CircleHelp, FolderOpen, GitPullRequest, Link, PanelRight, PanelsTopLeft, Search, TextSearch } from "lucide-react";
 
 import type { HerdrPane, PaneDirection } from "../../../packages/protocol/protocol.ts";
 import { authenticate, declinePendingKey, fetchAgentKinds, movePaneBeside, shareSeen, swapPaneWith } from "./lib/api.ts";
@@ -149,7 +149,7 @@ import { linkSelects, useLinkLanding, useMachineGone, useNotificationTargets, us
 import { useAddressBar } from "./lib/useAddressBar.ts";
 import { sessionMenuLines, sizeWords, useSessionStats, workedWords } from "./lib/sessionStats.ts";
 import { LazyFilesHost, LazySurface } from "./components/LazySurface.tsx";
-import { FilesDialog, SettingsDialog, SetupGuide } from "./components/lazySurfaces.ts";
+import { ActivityPanel, FilesDialog, SettingsDialog, SetupGuide } from "./components/lazySurfaces.ts";
 import { FileViewer } from "./components/lazyViewers.ts";
 
 import { AppHeader, AppStarting } from "./AppHeader.tsx";
@@ -432,6 +432,18 @@ export function App() {
   const { selectedPane } = useSelectedPane({ store, selectedMachineId, snapshot, selectedPaneId });
   useScreenWakeLock(settings.keepScreenOn && locked === false && selectedPane !== null);
   const { selectedWorkspace, presentedPaneId } = useSelectedLayout({ selectedPane, snapshot, drawerOpen, selectedMachineId, selectedPaneId, setSelectedPaneId, setAutoSelected });
+  // Keep previews within the local workspace that opened them, even on reconnect or a runtime move.
+  const [monitor, setMonitor] = useState<string | null>(null);
+  const roomForMonitor = useMediaQuery("(min-width: 1160px)");
+  const monitorScope = selectedMachineId === LOCAL_MACHINE && locked === false && linkLanded && selectedWorkspace
+    && selectedMachine?.state === "connected" && !viewOnly(LOCAL_MACHINE) && health?.web_ui?.boot_id
+    && localSnapshot?.herdr_lifetime && !guideShown && auth?.authenticated && auth.role === "drive"
+    && auth.via !== undefined && auth.via !== "open" && auth.via !== "portal"
+    ? JSON.stringify([noticeScope, health.web_ui.boot_id, selectedWorkspace.workspace_id, localSnapshot.herdr_lifetime]) : null;
+  const monitorOpen = monitorScope !== null && monitor === monitorScope;
+  const monitorDock = roomForMonitor && !webPage && !(filesOpen && filesDocked) && !(viewing && fileDocked);
+  const closeMonitor = useCallback(() => setMonitor(null), []);
+  useEffect(() => { if (monitor && monitor !== monitorScope) setMonitor(null); }, [monitor, monitorScope]);
   const tabStripMounted = selectedPane !== null && selectedWorkspace !== null;
   const targetHerdr = selectedMachineId === "local" ? health?.herdr : selectedMachine?.herdr;
   const appLayout = appLayoutOf(targetHerdr);
@@ -600,6 +612,7 @@ export function App() {
     { id: "palette", label: t("Search panes and actions"), icon: Search, ...(paletteKeys ? { hint: paletteKeys } : {}), run: () => openPalette() },
     ...(foldFind && more ? [{ id: "find-group", label: t("Find…"), icon: TextSearch, run: () => openMoreGroup("find", more.anchor) }] : findInTerminal),
     ...(selectedPane && !wideScreen ? [{ id: "files", label: t("Browse files"), icon: FolderOpen, run: moreFilesRun(actions.counted, () => setFilesOpen(true)) }] : []),
+    ...(!wideScreen && monitorScope ? [{ id: "workspace-activity", label: t("Workspace activity"), icon: PanelRight, run: () => setMonitor(monitorScope) }] : []),
     ...(!wideScreen && settings.showPullRequests && selectedMachine?.state === "connected" ? [{ id: "pull-requests", label: t("Pull requests"), icon: GitPullRequest, run: () => setPrOverviewOpen(true) }] : []),
     { id: "copy-link", label: t("Copy link"), icon: Link, run: () => void copyText(window.location.href).then((ok) => { if (ok) setHeaderNote("copied"); }) },
     { id: "alerts", label: t("Alerts"), hint: bell.state, checked: bell.on, title: bell.title, icon: Bell, run: () => void bell.run() },
@@ -788,6 +801,7 @@ export function App() {
         moreItems={moreItems} chatShown={chatShown} preloadFiles={preloadFiles} phoneTabRow={phoneTabRow} workspaceTabCount={workspaceTabCount}
         stripInHeader={stripInHeader} statusBarShown={statusBarShown} showWaiting={showWaiting} moreBase={moreBase}
         moreCrumbGoal={moreCrumbGoal} filesBeside={filesBeside} toggleFiles={toggleFiles}
+        activityOpen={monitorOpen} onToggleActivity={monitorScope ? () => setMonitor(monitorOpen ? null : monitorScope) : undefined}
         onOpenPullRequests={settings.showPullRequests && selectedMachine?.state === "connected" ? () => setPrOverviewOpen(true) : undefined} />
 
       <PanePressContext.Provider value={pressPane}>
@@ -897,6 +911,12 @@ export function App() {
         <BrowserPanelSlot page={webPage} hidden={viewing !== null && fileDocked} docked={filePanelAvailable} covered={webDialogCover} watching={auth?.role === "watch"} live={connected}
           machines={machines} machineId={selectedMachineId} pane={selectedPane} open={showWebPage} close={closeWebPage} place={placeBrowserPanel}
           panelStart={filePanelAvailable ? <FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} /> : undefined} />
+        {monitorOpen && selectedWorkspace && localSnapshot &&
+          <LazySurface mode={monitorDock ? "pane" : "sheet"} onClose={closeMonitor} resetKey={monitorScope}>
+            <ActivityPanel key={monitorScope} snapshot={localSnapshot} workspace={selectedWorkspace.workspace_id}
+              wide={wideScreen} dock={monitorDock} current={selectedPaneId} onClose={closeMonitor}
+              onSelect={id => onRosterOpen(LOCAL_MACHINE, id, false)} />
+          </LazySurface>}
       </div>
       </PanePressContext.Provider>
 
