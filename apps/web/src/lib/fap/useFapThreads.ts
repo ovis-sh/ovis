@@ -222,7 +222,8 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
   const [error, setError] = useState<string | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
 
-  const agentsRef = useRef<AgentsApi | undefined>(undefined);
+  // The caller may share client.agents across retries. Each successful setup gets a fresh identity.
+  const setupRef = useRef<{ api: AgentsApi } | undefined>(undefined);
   const offeredOpsRef = useRef<readonly string[]>([]);
   const catalogRef = useRef<FapLaunchCatalog>(EMPTY_CATALOG);
   const refreshCatalogRef = useRef<(() => Promise<void>) | undefined>(undefined);
@@ -238,7 +239,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
     const controller = new AbortController();
     let ownedLink: FapLink | undefined;
 
-    agentsRef.current = undefined;
+    setupRef.current = undefined;
     offeredOpsRef.current = [];
     // each connection offers its own harnesses: none carried from a previous host or attempt
     catalogRef.current = EMPTY_CATALOG;
@@ -343,14 +344,15 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
       }
 
       if (cancelled || controller.signal.aborted) return;
-      agentsRef.current = agentsApi;
+      const setup = { api: agentsApi };
+      setupRef.current = setup;
       offeredOpsRef.current = offeredOps;
       setCanCreate(!isReadOnly && offeredOps.includes("thread_create"));
       setConnectionStatus("connected");
 
       void activeLink.ended.then((why) => {
         if (cancelled || controller.signal.aborted) return;
-        agentsRef.current = undefined;
+        setupRef.current = undefined;
         setCanCreate(false);
         setUnavailable(why);
         setConnectionStatus("unavailable");
@@ -378,11 +380,11 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
         const discover = async (refresh = false) => {
           try {
             const result = await agentsApi.harnesses({ signal: controller.signal, ...(refresh && { refresh: true }) });
-            if (cancelled || agentsRef.current !== agentsApi) return;
+            if (cancelled || setupRef.current !== setup) return;
             catalogRef.current = parseFapLaunchCatalog(result, ceiling);
             setCatalog(catalogRef.current);
           } catch {
-            if (cancelled || agentsRef.current !== agentsApi) return;
+            if (cancelled || setupRef.current !== setup) return;
             catalogRef.current = EMPTY_CATALOG;
             setCatalog(EMPTY_CATALOG);
             setError(t("Could not check available agents on this PC. Refresh to try again."));
@@ -402,7 +404,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
     return () => {
       cancelled = true;
       controller.abort();
-      agentsRef.current = undefined;
+      setupRef.current = undefined;
       if (ownedLink !== undefined) {
         void ownedLink.close();
       }
@@ -410,22 +412,22 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
   }, [bootId, transport, support, client, attempt]);
 
   const refresh = useCallback(async (): Promise<void> => {
-    const api = agentsRef.current;
-    if (api === undefined || loadingRef.current || creatingRef.current) return;
+    const setup = setupRef.current;
+    if (setup === undefined || loadingRef.current || creatingRef.current) return;
     loadingRef.current = true;
     setLoading(true);
     setError(undefined);
     try {
       const [result] = await Promise.allSettled([
-        offeredOpsRef.current.includes("thread_list") ? api.list(readOnlyRef.current ? {} : { all_scope: true }) : undefined,
+        offeredOpsRef.current.includes("thread_list") ? setup.api.list(readOnlyRef.current ? {} : { all_scope: true }) : undefined,
         refreshCatalogRef.current?.(),
       ]);
       if (result.status === "rejected") throw result.reason;
-      if (api === agentsRef.current && result.value) setThreads(parseFapThreadList(result.value));
+      if (setup === setupRef.current && result.value) setThreads(parseFapThreadList(result.value));
     } catch (err) {
-      if (api === agentsRef.current) setError(err instanceof Error && err.message.length > 0 ? err.message : "Failed to refresh threads.");
+      if (setup === setupRef.current) setError(err instanceof Error && err.message.length > 0 ? err.message : "Failed to refresh threads.");
     } finally {
-      if (api === agentsRef.current) {
+      if (setup === setupRef.current) {
         loadingRef.current = false;
         setLoading(false);
       }
@@ -434,8 +436,8 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
 
   const createThread = useCallback(
     async (input?: CreateFapThreadInput): Promise<CreatedThread | undefined> => {
-      const api = agentsRef.current;
-      if (api === undefined || loadingRef.current || readOnlyRef.current || creatingRef.current || !offeredOpsRef.current.includes("thread_create")) return undefined;
+      const setup = setupRef.current;
+      if (setup === undefined || loadingRef.current || readOnlyRef.current || creatingRef.current || !offeredOpsRef.current.includes("thread_create")) return undefined;
       const harness = catalogRef.current.choices.find(row => row.id === (input?.harness ?? preferredHarness));
       const surface = harness?.surfaces.find(row => row.id === input?.surface);
       if (!harness || !surface) {
@@ -454,22 +456,22 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
       try {
         const cwdChoice = nonEmptyString(input?.cwd);
         const nameChoice = nonEmptyString(input?.name);
-        const created = await api.create({
+        const created = await setup.api.create({
           harness: harness.id, permission_preset: permission, requests: backgroundRequests(surface.id, permission), handover: "none", parent: "none",
           ...(surface.id !== undefined ? { surface: surface.id } : {}),
           ...(cwdChoice !== undefined ? { cwd: cwdChoice } : {}),
           ...(nameChoice !== undefined ? { name: nameChoice } : {}),
         });
-        if (api !== agentsRef.current) return undefined;
+        if (setup !== setupRef.current) return undefined;
         const details = created.result["thread"];
         const view = isRecord(details) ? details : created.result;
         return { threadId: created.thread.id, harness: nonEmptyString(view["harness"]) ?? harness.id,
           title: nonEmptyString(view["name"]) ?? nameChoice };
       } catch (err) {
-        if (api === agentsRef.current) setError(err instanceof Error && err.message.length > 0 ? err.message : "Failed to create thread.");
+        if (setup === setupRef.current) setError(err instanceof Error && err.message.length > 0 ? err.message : "Failed to create thread.");
         return undefined;
       } finally {
-        if (api === agentsRef.current) {
+        if (setup === setupRef.current) {
           creatingRef.current = false;
           setCreating(false);
         }

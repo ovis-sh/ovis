@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { act, createElement, useEffect } from "react";
 import { openPage, type Page } from "../page.fixture.ts";
 import type { Transport, WebSocketLike } from "../transport.ts";
+import type { OvisClient } from "./link.ts";
 import { linkSupport, type LinkSupportHandle } from "./support.ts";
 import { parseFapHarnessList, parseFapLaunchCatalog, parseOfferedHarnesses, useFapThreads, type UseFapThreadsOptions, type UseFapThreadsResult } from "./useFapThreads.ts";
 
@@ -561,6 +562,61 @@ describe("useFapThreads hook", () => {
     expect(latest().canCreate).toBe(true);
     expect(latest().harnesses).toEqual(["agy", "claude", "codex"]);
     expect(latest().catalog.choices.map(row => row.id)).toEqual(["codex"]);
+  });
+
+  it("ignores late refresh and create results when a new setup reuses the same client", async () => {
+    const staleList = Promise.withResolvers<{ threads: string[] }>();
+    const freshCatalog = Promise.withResolvers<{ harnesses: string[] }>();
+    const staleCreate = Promise.withResolvers<{ thread: { id: string }; result: object }>();
+    const freshCreate = Promise.withResolvers<{ thread: { id: string }; result: object }>();
+    let lists = 0;
+    let catalogs = 0;
+    let creates = 0;
+    const link = {
+      hello: async () => ({ ...HELLO_BASE, access: "operate" }),
+      ended: new Promise<never>(() => {}),
+    };
+    const client = {
+      fapLink: () => link,
+      agents: {
+        list: async () => ++lists === 2 ? staleList.promise : { threads: ["setup-" + lists] },
+        harnesses: async () => ++catalogs === 3 ? freshCatalog.promise : { harnesses: ["agy"] },
+        create: () => ++creates === 1 ? staleCreate.promise : freshCreate.promise,
+      },
+    } as unknown as OvisClient;
+    const { latest, waitForState } = await mountHook({ bootId: "shared-client", client });
+    await waitForState(state => !state.loading && state.canCreate, "first setup");
+    let refresh!: Promise<void>;
+    await act(async () => { refresh = latest().refresh(); });
+    await act(async () => { latest().retry(); });
+    expect(latest().threads[0]?.id).toBe("setup-3");
+    await act(async () => {
+      staleList.resolve({ threads: ["stale"] });
+      await refresh;
+      await latest().refresh();
+    });
+    expect(lists).toBe(3);
+    expect(latest().threads[0]?.id).toBe("setup-3");
+    expect(latest().loading).toBe(true);
+    expect(latest().canCreate).toBe(false);
+    await act(async () => { freshCatalog.resolve({ harnesses: ["agy"] }); });
+    await waitForState(state => !state.loading && state.canCreate, "new catalog");
+    let first!: ReturnType<UseFapThreadsResult["createThread"]>;
+    let second!: ReturnType<UseFapThreadsResult["createThread"]>;
+    await act(async () => { first = latest().createThread({ harness: "agy" }); });
+    await act(async () => { latest().retry(); });
+    await waitForState(state => !state.loading && state.canCreate, "last setup");
+    await act(async () => { second = latest().createThread({ harness: "agy" }); });
+    await act(async () => {
+      staleCreate.resolve({ thread: { id: "old" }, result: {} });
+      expect(await first).toBeUndefined();
+    });
+    expect(latest().creating).toBe(true);
+    await act(async () => {
+      freshCreate.resolve({ thread: { id: "current" }, result: {} });
+      expect(await second).toMatchObject({ threadId: "current" });
+    });
+    expect(latest().creating).toBe(false);
   });
 
   it("asks whether this PC's terminal socket is up when the probe needs it, not when the view last rendered", async () => {

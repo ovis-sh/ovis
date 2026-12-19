@@ -699,6 +699,54 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
     }
   });
 
+  it.each(["failed", "settled", "superseded"])("reconciles a split write %s behind the background panel", async outcome => {
+    const pending = Promise.withResolvers<Response>();
+    let posts = 0;
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign((url: string | URL | Request) => {
+      const path = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      if (!path.endsWith("/layout/ratio")) return Promise.resolve(Response.json({}));
+      posts++;
+      return pending.promise;
+    }, { preconnect: globalThis.fetch.preconnect }));
+    const store = new RosterStore();
+    let changes = 0;
+    const show = (hidden: boolean, ratio = 0.5) => {
+      const original = snapshot.layouts[0]!;
+      const drawn = { ...snapshot, layouts: [{ ...original, splits: [{ ...original.splits[0]!, ratio }] }] };
+      return page.render(
+        <RosterContext.Provider value={store}><SettingsProvider><AppLayoutContext.Provider value={TUI}>
+          <Activity mode={hidden ? "hidden" : "visible"}>
+            <PaneCanvas snapshot={drawn} pane={drawn.panes[0]!} selectedPaneId="p1" onSelect={() => {}}
+              onChanged={() => { changes++; }} renderPane={() => null} />
+          </Activity>
+        </AppLayoutContext.Provider></SettingsProvider></RosterContext.Provider>,
+      );
+    };
+    const divider = () => page.one<HTMLDivElement>('[role="separator"]');
+    const adjust = () => act(() => {
+      divider().dispatchEvent(new page.window.KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }) as unknown as Event);
+    });
+    try {
+      await show(false);
+      adjust();
+      expect(divider().getAttribute("aria-valuenow")).toBe("55");
+      if (outcome === "superseded") {
+        // No matching tab in the store while covered. The queue must withdraw the second preview.
+        adjust();
+        expect(divider().getAttribute("aria-valuenow")).toBe("60");
+      }
+      await show(true);
+      await act(async () => { pending.resolve(outcome === "failed" ? Response.json({}, { status: 409 }) : Response.json({ ok: true })); });
+      expect(posts).toBe(1);
+      expect(changes).toBe(0);
+      await show(false);
+      expect(divider().getAttribute("aria-valuenow")).toBe(outcome === "settled" ? "55" : "50");
+      // A later authoritative update supersedes a completed preview even if the ack came while hidden.
+      await show(false, 0.4);
+      expect(divider().getAttribute("aria-valuenow")).toBe("40");
+    } finally { fetchSpy.mockRestore(); }
+  });
+
   it("serializes rapid commits to the same divider, coalesces intermediate drags, and ignores stale snapshots", async () => {
     const makePair = (ratio: number): SessionSnapshot => {
       const leftW = Math.round(1000 * ratio);
