@@ -230,7 +230,8 @@ function agyPastedDraft(rows: string[], pasted: string): boolean {
     if (!pasted.startsWith(part, at)) return false;
     at += part.length;
   }
-  return at === pasted.length;
+  // A terminal text read drops trailing spaces, including the one closeMention adds.
+  return /^ *$/u.test(pasted.slice(at));
 }
 
 /**

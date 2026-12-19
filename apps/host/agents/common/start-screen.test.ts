@@ -148,6 +148,10 @@ describe("startScreenMetadata", () => {
     expect(agyStartScreenUnused(screen.replace("  port.", "  port.\n  more"), paste)).toBeFalse();
     expect(agyStartScreenUnused(screen.replace("  port.", "  port.\n"), paste)).toBeFalse();
     expect(agyStartScreenUnused(screen + "? for shortcuts", "some other message")).toBeFalse();
+    const mention = ["Antigravity CLI 1.6.1", rule, "> Read @README.md", rule].join("\n");
+    expect(agyStartScreenUnused(mention, "Read @README.md ")).toBeTrue();
+    expect(agyStartScreenUnused(mention, "Read @README.md extra")).toBeFalse();
+    expect(agyStartScreenUnused(mention, "Read @README.md\n")).toBeFalse();
   });
 
   it("tells an Agy start screen with nothing said yet from one with a conversation or an open panel", () => {
