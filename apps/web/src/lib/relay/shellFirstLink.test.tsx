@@ -62,8 +62,6 @@ describe("the admission before a first link", () => {
     readonly member?: boolean;
     /** the PC's own page opens the saved pairing: no offer, no code, no confirm */
     readonly reopen?: boolean;
-    /** the offer carries no code: a local pairing by comparing digits */
-    readonly codeless?: boolean;
     /** the PC is in the account already, with this device's new row not linked yet */
     readonly pcIn?: boolean;
     /** the account service never answers the admission, and ends it only when its signal aborts */
@@ -108,15 +106,13 @@ describe("the admission before a first link", () => {
     readonly holdMarkedRead?: boolean;
     /** the first link waits until the test releases it */
     readonly holdFirstLink?: boolean;
-    /** the code was typed on this device and compared there (codeMatch), not scanned */
-    readonly typedCode?: boolean;
     /** another tab signs in to another account the moment the PC admits the pairing */
     readonly switchAtPair?: boolean;
   }
 
   async function pairing(options: Options = {}) {
     const identity = generateKeyPair();
-    const offer = { v: 1 as const, server_id: deriveServerId(identity.publicKey), server_public_key: exportPublicKey(identity.publicKey), relay: "wss://relay.ovis.sh", name: "Desk", ...(options.codeless ? {} : { code: "123456" }), ...(options.mark ? { admission: 1 as const } : {}) };
+    const offer = { v: 1 as const, server_id: deriveServerId(identity.publicKey), server_public_key: exportPublicKey(identity.publicKey), relay: "wss://relay.ovis.sh", name: "Desk", code: "123456", ...(options.mark ? { admission: 1 as const } : {}) };
     const accountStore = memoryAccountStore();
     const sessionOf = (account: string) => ({ service: "https://account.ovis.sh", account, provider: "github" as const, access_token: `access-${account}`, refresh_token: `refresh-${account}`, expires_at: Date.now() + 3_600_000 });
     if (!options.signedOut) await accountStore.set("session", sessionOf("acct-test"));
@@ -225,7 +221,7 @@ describe("the admission before a first link", () => {
     };
     const current = (): RelayShellProps => { if (!props) throw new TypeError("Shell not rendered"); return props; };
     const listedPc = { server_id: offer.server_id, label: "Desk", added_at: "2026-11-01T00:00:00Z", last_seen_at: null };
-    if (options.typedConfirmed || options.typedCode) setShellRoute({ handoff: await prepareHandoff(accountStore, offer, { ...(options.typedConfirmed ? { confirmed: true } : {}), ...(options.typedCode ? { codeTyped: true } : {}) }) });
+    if (options.typedConfirmed) setShellRoute({ handoff: await prepareHandoff(accountStore, offer, { confirmed: true }) });
     // the tab's memory of the reloads it made for a newer PC (skew.ts reloadOnce)
     if (options.pcVersion !== undefined) (window as unknown as { sessionStorage: Storage }).sessionStorage = sessionStorage;
     await mountRelayShell({
@@ -276,11 +272,6 @@ describe("the admission before a first link", () => {
         opens++;
         // as a transport does, an attempt that ended opens nothing
         transportOptions.signal?.throwIfAborted();
-        if (options.codeless && !devices.has(offer.server_id) && transportOptions.compare) {
-          await transportOptions.compare("123456");
-          events.push("pair");
-          devices.set(offer.server_id, { ...older, device_id: NEWER_ID });
-        }
         if (opening.code !== undefined) { events.push("pair"); devices.set(offer.server_id, { ...older, device_id: NEWER_ID }); if (options.switchAtPair) await accountStore.set("session", sessionOf("acct-other")); }
         else if (ended !== undefined && devices.get(offer.server_id)?.device_id === ended) throw new MuxProtocolError("auth_failed", "the PC ended this row");
         else devices.set(offer.server_id, devices.get(offer.server_id) ?? older);
@@ -351,14 +342,6 @@ describe("the admission before a first link", () => {
       expect(readSeenPcs("acct-test").pcs[endpointOf(run.offer)]?.how).toBe("paired");
     });
 
-    it("a code typed on this device and compared here: paired, never added", async () => {
-      const run = await pairing({ mark: true, listed: true, typedConfirmed: true, typedCode: true });
-      run.admissionGate.resolve();
-      await until(() => run.apps() === 1 && run.sent.length === 1);
-      await until(() => readSeenPcs("acct-test").pcs[endpointOf(run.offer)] !== undefined);
-      expect(readSeenPcs("acct-test").pcs[endpointOf(run.offer)]?.how).toBe("paired");
-    });
-
     it("goes to the account the pairing was confirmed for, though another tab signed in as someone else since", async () => {
       const run = await pairing({ mark: true, listed: true, switchAtPair: true });
       run.admissionGate.resolve();
@@ -407,17 +390,6 @@ describe("the admission before a first link", () => {
       expect(run.pcEvents()).toEqual(["pair", "link"]);
     });
   }
-
-  it("without a code, compares digits on the PC and links without asking other devices to approve", async () => {
-    const run = await pairing({ codeless: true, listed: true });
-    await until(() => run.current().state.kind === "compare");
-    expect(run.current().state).toMatchObject({ kind: "compare", digits: "123456", confirmed: false });
-    expect(run.pcEvents()).toEqual([]);
-    run.current().onMatch();
-    await until(() => run.apps() === 1 && run.sent.length === 1);
-    expect(run.posted).toEqual([]);
-    expect(run.pcEvents()).toEqual(["pair", "link"]);
-  });
 
   it("with the mark, stops when the stored sign-in changed since the press: nothing is posted under the other", async () => {
     const run = await pairing({ mark: true, listed: true, hold: true });

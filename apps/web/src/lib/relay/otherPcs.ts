@@ -68,7 +68,9 @@ export interface OtherPcCandidate {
   /** the last finished check's finding object: a failed open is tried again only after a newer one that answered */
   readonly check?: { readonly kind: string } | undefined;
   /** On a PC-served page only this browser sign-in and this verified directory route can open the row. */
-  readonly browser?: { readonly account: string; readonly signInId: string; readonly serverPublicKey: string; readonly pairedAt?: string; readonly deviceId?: string };
+  readonly browser?: { readonly account: string; readonly signInId: string; readonly serverPublicKey: string };
+  /** A browser-saved pairing in IndexedDB (migrated from legacy host relay-pcs or paired directly), opened without an account. */
+  readonly saved?: { readonly serverPublicKey: string; readonly direct?: readonly string[] | undefined };
 }
 
 /**
@@ -362,8 +364,7 @@ export class OtherPcs {
       if (!prior.browser) continue;
       const next = candidates.find(pc => pc.server_id === prior.server_id);
       if (next?.browser?.signInId === prior.browser.signInId && next.browser.account === prior.browser.account
-        && next.browser.serverPublicKey === prior.browser.serverPublicKey && next.browser.pairedAt === prior.browser.pairedAt
-        && next.browser.deviceId === prior.browser.deviceId && next.relay === prior.relay) continue;
+        && next.browser.serverPublicKey === prior.browser.serverPublicKey && next.relay === prior.relay) continue;
       const id = otherPcId(prior.server_id);
       this.lastSelf.delete(id);
       this.herdrOf.delete(id);
@@ -475,7 +476,7 @@ export class OtherPcs {
       // a changed security offer is final, never tried again by a timer (DESIGN 2.3, the guard on 4012)
       // a refusal for a changed offer is recorded for every opener, whoever's open said it (pcRefusals)
       if (error instanceof SecurityOfferChangedError) refusePc(serverId, error);
-      const wait = fatal || pcRefusal(serverId) !== undefined ? undefined : pcRetryDelay("page", retry.count);
+      const wait = fatal || pcRefusal(serverId) !== undefined ? undefined : pcRetryDelay(retry.count);
       if (wait !== undefined) {
         retry.count += 1;
         retry.cancel = this.deps.setTimeout(() => { retry.cancel = null; this.reconcile(); }, wait);
@@ -626,7 +627,7 @@ export class OtherPcs {
 
   /** a newer answer offers a failed PC again, but not one only a kept removal failed: nothing opens that by itself */
   private reoffers(serverId: string, newer: boolean): boolean {
-    return !this.kept.has(serverId) && pcRefusal(serverId) === undefined && reofferOnEvidence("page", this.failedWhy.get(serverId), newer);
+    return !this.kept.has(serverId) && pcRefusal(serverId) === undefined && reofferOnEvidence(this.failedWhy.get(serverId), newer);
   }
 
   /** Forgets that `serverId` failed (a newer check answered, the account was read again, Check again): whether it had. */
@@ -863,7 +864,6 @@ export function routedTransport(base: Transport, pcs: Pick<OtherPcs, "transportO
     get route() { return base.route; },
     get unreached() { return base.unreached; },
     get security() { return base.security; },
-    ...(base.acknowledgeNotice ? { acknowledgeNotice: (security: Transport["security"]) => base.acknowledgeNotice!(security) } : {}),
     ...(base.onRouteChange ? { onRouteChange: (listener: () => void) => base.onRouteChange!(listener) } : {}),
     ...(base.reconnectNow ? { reconnectNow: () => base.reconnectNow?.() } : {}),
     fetch(input, init) {

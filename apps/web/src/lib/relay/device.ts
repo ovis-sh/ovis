@@ -1,7 +1,6 @@
 import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { getDevice as getSharedDevice, type RelayDevice, type RelayDeviceStore as SharedRelayDeviceStore } from "../../../../../packages/mux/relay-device.ts";
 import type { PendingPush, PendingPushStore } from "../push.ts";
-import { indexedSuiteHistory } from "./suiteHistory.ts";
 
 export { base64url, ServerIdentityChangedError, sign } from "../../../../../packages/mux/relay-device.ts";
 export type { RelayDevice } from "../../../../../packages/mux/relay-device.ts";
@@ -14,7 +13,7 @@ export interface PendingConsent {
   readonly id: string;
   readonly owner: { readonly account: string; readonly sign_in_id: string } | null;
 }
-export type SavedDevice = RelayDevice & { readonly pending_consent?: PendingConsent; readonly relay_hint?: string; readonly observed_version?: ObservedVersion; readonly account_enrollment?: { readonly account: string; readonly state: EnrollmentState } };
+export type SavedDevice = RelayDevice & { readonly pending_consent?: PendingConsent; readonly observed_version?: ObservedVersion; readonly account_enrollment?: { readonly account: string; readonly state: EnrollmentState } };
 
 export interface RelayDeviceStore extends SharedRelayDeviceStore {
   /** Reads and checks `source` in the target's write transaction before applying `change`. */
@@ -25,11 +24,11 @@ export interface RelayDeviceStore extends SharedRelayDeviceStore {
 export interface ShellDeviceStore extends RelayDeviceStore {
   get(serverId: string): Promise<SavedDevice | undefined>;
   /**
-   * Forgets a PC only while its saved record is still the row `deviceId`, read and deleted in one write transaction:
-   * a Forget or a newer pairing made since (another tab) stands. `null`: a pairing that never finished, and only while
-   * it still has not. True when it forgot it.
+   * Forgets a PC only while its saved record is still the row `deviceId` (and, when given, still holds `publicSpki`),
+   * read and deleted in one write transaction: a Forget, pending-key promotion, or newer pairing made since stands.
+   * `null` for `deviceId`: a pairing that never finished, and only while it still has not. True when it forgot it.
    */
-  removeRow(serverId: string, deviceId: string | null): Promise<boolean>;
+  removeRow(serverId: string, deviceId: string | null, publicSpki?: string | null): Promise<boolean>;
 }
 
 export function enrollmentOf(device: RelayDevice, account?: string): EnrollmentState | undefined {
@@ -48,7 +47,6 @@ export function observedVersionOf(device: RelayDevice): ObservedVersion | undefi
 }
 
 export const indexedDeviceStore: ShellDeviceStore = {
-  suites: indexedSuiteHistory,
   async get(serverId) {
     const db = await openDatabase();
     try {
@@ -83,7 +81,7 @@ export const indexedDeviceStore: ShellDeviceStore = {
       });
     } finally { db.close(); }
   },
-  async removeRow(serverId, deviceId) {
+  async removeRow(serverId, deviceId, publicSpki) {
     const db = await openDatabase();
     try {
       return await new Promise<boolean>((resolve, reject) => {
@@ -93,6 +91,7 @@ export const indexedDeviceStore: ShellDeviceStore = {
         const request: IDBRequest<RelayDevice | undefined> = devices.get(serverId);
         request.onsuccess = () => {
           if (request.result?.device_id !== deviceId) return;
+          if (publicSpki != null && request.result.public_spki !== publicSpki) return;
           devices.delete(serverId);
           tx.objectStore("pending-push").delete(serverId);
           removed = true;

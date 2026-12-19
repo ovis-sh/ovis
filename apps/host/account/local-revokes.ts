@@ -1,4 +1,8 @@
-/** One-time transition from the PC's old account policy to a snapshot cache plus local Revokes. */
+/**
+ * Local Revoke persistence (`account-tombstones.json`), crash recovery for pending removals
+ * (`account-tombstones.pending.json`), and one-time transition from pre-0.5.16 account state
+ * (`account-removed.json`, `device-journal.json`) so upgrades never lose local Revokes.
+ */
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -9,13 +13,21 @@ import { isJsonObject } from "../platform/http.ts";
 import { privateStateRefusal, writePrivateState } from "../platform/private-state.ts";
 import { realStateDirectory } from "../platform/state-folder.ts";
 
-// Keep this conversion until a release after 0.5.16 is the floor every updater passes through: a 0.5.7-0.5.15 PC jumps to the newest tag and must keep its local Revokes.
-const RETIRED = ["account-log.json", "account-log-overflowed.json", "account-order.json", "account-held.json",
-  "account-enrolling.json", "account-removed.json", "device-journal.json", "account-handed-lifts.json", "account-approval.json", "restamp.json", "restamp-rollback.json",
-  "restamp-participant.json", "restamp-folder-id.json", "restamp-done.json", "restamp-refused.json"];
+// Keep this conversion until a release after 0.5.16 is the floor every updater passes through:
+// a 0.5.7-0.5.15 PC jumps straight to the newest tag and must keep its local Revokes.
+const RETIRED = [
+  "account-log.json", "account-log-overflowed.json", "account-order.json", "account-held.json",
+  "account-enrolling.json", "account-removed.json", "device-journal.json", "account-handed-lifts.json",
+  "account-approval.json", "restamp.json", "restamp-rollback.json", "restamp-participant.json",
+  "restamp-folder-id.json", "restamp-done.json", "restamp-refused.json",
+];
 
-/** A row drop an older release recorded in `account-removed.json`: the admission of the row it ended, and why. */
-interface RowDrop { readonly row: string; readonly admit_no: number; readonly how: "remove" | "block" | "revoke" | "revoke_all"; readonly journalled?: number }
+interface RowDrop {
+  readonly row: string;
+  readonly admit_no: number;
+  readonly how: "remove" | "block" | "revoke" | "revoke_all";
+  readonly journalled?: number;
+}
 
 function isRowDrop(value: unknown): value is RowDrop {
   return typeof value === "object" && value !== null &&
@@ -25,19 +37,16 @@ function isRowDrop(value: unknown): value is RowDrop {
     (!("journalled" in value) || (typeof value.journalled === "number" && Number.isSafeInteger(value.journalled) && value.journalled > 0));
 }
 
-/** Removals an older release kept per marker of `account-removed.json`, before it cut the rest off. */
 const MARKER_REMOVALS_MAX = 8;
 
 interface Removal { readonly id: string; readonly over: readonly string[]; readonly tomb: string; readonly at: string; readonly records?: readonly unknown[]; readonly tailnet_nodes?: readonly string[] }
 interface Marker { readonly key: string; readonly account: string; readonly removals: readonly Removal[] }
 interface Revoke { readonly id: string; readonly key: string; readonly account: string | null; readonly at: string; readonly untrusted_time?: true; readonly legacy_time?: true }
 interface Unrevoke { readonly id: string; readonly revoke: string; readonly at: string; readonly by: string }
-/** An older release's `account-removed.json`: account removals by (key, account), and this PC's Revokes apart. */
 interface RemovalEvidence { v: 1; markers: Marker[]; revokes: Revoke[]; unrevokes: Unrevoke[]; row_drops?: readonly RowDrop[] }
 
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
-/** The removal evidence `value` holds, or null when it is not an older release's form of it. */
 function parseEvidence(value: unknown): RemovalEvidence | null {
   if (typeof value !== "object" || value === null) return null;
   const doc = value as Partial<RemovalEvidence>;
@@ -111,22 +120,6 @@ export function saveLocalRevokes(dir: string, rows: readonly AccountTombstone[],
   writePrivateState(join(dir, "account-tombstones.json"), { v: 2, tombstones: rows, restored: [...ended] });
 }
 
-/** This is independent of devices.json: even a damaged sibling registry must not mask a sound local Revoke. */
-export function mergeLocalRevokes(active: string, sibling: string): string | null {
-  try {
-    const mine = saved(active, "account-tombstones.json"), other = saved(sibling, "account-tombstones.json");
-    const ended = new Set([...restored(mine), ...restored(other)]);
-    const rows = new Map<string, AccountTombstone>();
-    for (const row of [...tombs(mine), ...tombs(other)]) {
-      if (row.record_id !== "local") continue;
-      const id = stamp(row);
-      if (!ended.has(id)) rows.set(id, row);
-    }
-    if (rows.size || ended.size) writePrivateState(join(active, "account-tombstones.json"), { v: 2, tombstones: [...rows.values()], restored: [...ended] });
-    return null;
-  } catch (error) { return `Cannot merge local Revokes: ${error instanceof Error ? error.message : String(error)}`; }
-}
-
 function cleanup(dir: string, preserveEvidence = false): void {
   for (const name of RETIRED) {
     if (preserveEvidence && name === "account-removed.json") continue;
@@ -134,8 +127,12 @@ function cleanup(dir: string, preserveEvidence = false): void {
   }
 }
 
-/** Never delete the sole copy of a local revocation. On failure the caller can start, but not grant from this folder. */
-export function migrateAccountState(dir: string): string | null {
+/**
+ * Validates `account-tombstones.json` / `account-tombstones.pending.json` permissions & integrity at startup,
+ * migrates pre-0.5.16 local revoke evidence (`account-removed.json`, `device-journal.json`), and finishes
+ * any interrupted removal recorded in `account-tombstones.pending.json` before `DeviceStore` opens.
+ */
+export function reconcilePendingRevokes(dir: string): string | null {
   try {
     if (!realStateDirectory(dir)) throw new Error(`Not a real state directory: ${dir}`);
     if (!["account-tombstones.json", "account-tombstones.pending.json", "account-devices.json", ...RETIRED].some(name => existsSync(join(dir, name)))) return null;
@@ -144,9 +141,11 @@ export function migrateAccountState(dir: string): string | null {
     const pending = saved(dir, "account-tombstones.pending.json");
     if (migrated && pending === undefined && !existsSync(join(dir, "account-removed.json"))
       && tombs(canonical).every(row => row.record_id !== "local" || isIsoTime(row.removed_at))) {
-      cleanup(dir); return null;
+      cleanup(dir);
+      return null;
     }
-    const projected = [...tombs(canonical), ...tombs(pending, "account-tombstones.pending.json")];
+    const pendingRows = tombs(pending, "account-tombstones.pending.json");
+    const projected = [...tombs(canonical), ...pendingRows];
     let old: unknown;
     let preserveEvidence = false;
     try { old = saved(dir, "account-removed.json"); }
@@ -170,7 +169,9 @@ export function migrateAccountState(dir: string): string | null {
     for (const item of projected) {
       if (item.record_id === "local") {
         if (!ended.has(localRevokeId(item.key, item.account, item.removed_at))) local.set(item.key, isIsoTime(item.removed_at) ? item : { ...item, removed_at: new Date().toISOString() });
-      } else if (!blockMade(item.records)) remove(item.account, item.key);
+      } else if (!blockMade(item.records)) {
+        remove(item.account, item.key);
+      }
     }
     // An account tombstone shadowed the PC's local one. The latter still stands until a re-pair names that Revoke.
     for (const record of localHistory?.revokes ?? []) if (!ended.has(record.id)) {
@@ -216,15 +217,15 @@ export function migrateAccountState(dir: string): string | null {
       // An incomplete Revoke all still needs the original identifiers, even for an old held/expired row.
       if (existsSync(join(dir, "revoke-all.json"))) {
         // A signed remove is written before the cache replacement. A later Revoke all did not include that detached key.
-        const prior = new Set(tombs(pending).filter(row => row.record_id !== "local" && row.account === file.account).map(row => row.key));
+        const prior = new Set(pendingRows.filter(row => row.record_id !== "local" && row.account === file.account).map(row => row.key));
         if (file.devices.some(row => prior.has(row.key))) writePrivateState(join(dir, "account-devices.json"), { ...file, v: 1,
           devices: file.devices.filter(row => !prior.has(row.key)) });
+      } else if (file.v === 1 || awaiting || devices.length !== file.devices.length) {
+        // Do not turn a legacy held row into an offline credential. A complete read of the same service version may grant it.
+        writePrivateState(join(dir, "account-devices.json"), { ...file, v: 1,
+          devices: file.devices.filter(row => !endedRow(row.id) && !local.has(row.key) && !(file.account && removed.get(file.account)?.has(row.key))) });
       } else {
-        if (file.v === 1 || awaiting || devices.length !== file.devices.length) {
-          // Do not turn a legacy held row into an offline credential. A complete read of the same service version may grant it.
-          writePrivateState(join(dir, "account-devices.json"), { ...file, v: 1,
-            devices: file.devices.filter(row => !endedRow(row.id) && !local.has(row.key) && !(file.account && removed.get(file.account)?.has(row.key))) });
-        } else writePrivateState(join(dir, "account-devices.json"), { ...file, v: 2,
+        writePrivateState(join(dir, "account-devices.json"), { ...file, v: 2,
           devices: devices.map(({ state: _s, hold_until: _h, approval: _a, ...row }) => row) });
       }
     }
@@ -236,4 +237,20 @@ export function migrateAccountState(dir: string): string | null {
   } catch (error) {
     return `Local Revoke migration in ${dir} did not finish: ${error instanceof Error ? error.message : String(error)}`;
   }
+}
+
+/** This is independent of devices.json: even a damaged sibling registry must not mask a sound local Revoke. */
+export function mergeLocalRevokes(active: string, sibling: string): string | null {
+  try {
+    const mine = saved(active, "account-tombstones.json"), other = saved(sibling, "account-tombstones.json");
+    const ended = new Set([...restored(mine), ...restored(other)]);
+    const rows = new Map<string, AccountTombstone>();
+    for (const row of [...tombs(mine), ...tombs(other)]) {
+      if (row.record_id !== "local") continue;
+      const id = stamp(row);
+      if (!ended.has(id)) rows.set(id, row);
+    }
+    if (rows.size || ended.size) writePrivateState(join(active, "account-tombstones.json"), { v: 2, tombstones: [...rows.values()], restored: [...ended] });
+    return null;
+  } catch (error) { return `Cannot merge local Revokes: ${error instanceof Error ? error.message : String(error)}`; }
 }
