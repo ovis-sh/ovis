@@ -4,7 +4,8 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { nativeTransport, setTransport } from "../lib/transport.ts";
 import type { GitHubCliStatus } from "../../../../packages/protocol/pull-request.ts";
-import { GitHubPage, shownAccounts, type GitHubPageProps } from "./SettingsGitHubPage.tsx";
+import { shownAccounts } from "../lib/githubCli.ts";
+import { GitHubPage, type GitHubPageProps } from "./SettingsGitHubPage.tsx";
 
 const urlOf = (input: RequestInfo | URL): string => input instanceof Request ? input.url : String(input);
 
@@ -37,10 +38,11 @@ describe("Settings → GitHub's PC rows", () => {
 
   const settle = async (check: () => boolean): Promise<void> => {
     const deadline = Date.now() + 2_000;
-    while (!check()) {
-      if (Date.now() > deadline) throw new Error(`Timed out: ${document.body.textContent}`);
-      await act(async () => { await new Promise((done) => setTimeout(done, 5)); });
+    while (!check() && Date.now() < deadline) {
+      await Bun.sleep(5);
+      await act(async () => { await Promise.resolve(); });
     }
+    if (!check()) throw new Error(`Timed out: ${document.body.textContent}`);
   };
 
   const render = (props: GitHubPageProps) => page.render(createElement(SettingsProvider, null, createElement(GitHubPage, props)));
@@ -82,8 +84,8 @@ describe("Settings → GitHub's PC rows", () => {
 
   it("shows a device that can only watch no accounts and asks the PC nothing", async () => {
     answer({ gh: "found", accounts: [{ host: "github.com", login: "octo", active: true }] });
+    // a row would ask in its effect, which has run once the render is in: nothing to wait for
     await render({ machines: [{ id: "local", name: "workstation", state: "connected" }], watching: true });
-    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
     expect(row()).toBeNull();
     expect(asked).toEqual([]);
   });

@@ -49,9 +49,10 @@ it.skipIf(process.platform === "win32")("opens a tab that runs gh auth login in 
   const snapshot = await sessionSnapshot(herdr.socket);
   expect(snapshot.workspaces.find((workspace) => workspace.workspace_id === started.body.workspace_id)?.label).toBe("GitHub sign-in");
   let text = "";
-  for (const deadline = Date.now() + 30_000; Date.now() < deadline && !text.includes("stand-in gh ran:"); await Bun.sleep(200)) {
-    text = (await paneRead({ paneId: started.body.pane_id, source: "recent", lines: 50 }, herdr.socket)).text;
-  }
+  const deadline = Date.now() + 30_000;
+  const socket = herdr.socket;
+  const read = async () => { text = (await paneRead({ paneId: started.body.pane_id, source: "recent", lines: 50 }, socket)).text; return text.includes("stand-in gh ran:"); };
+  while (!(await read()) && Date.now() < deadline) await Bun.sleep(25);
   expect(text).toContain(GITHUB_SIGN_IN_COMMAND);
   expect(text).toContain("stand-in gh ran: auth login --hostname github.com --git-protocol https --web");
 }, TEST_MS);

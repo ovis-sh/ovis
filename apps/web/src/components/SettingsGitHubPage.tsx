@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { GitPullRequest, Monitor } from "lucide-react";
 
-import type { GitHubCliAccount, GitHubCliStatus } from "../../../../packages/protocol/pull-request.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
-import { host } from "../lib/host.ts";
+import { ExternalLink } from "../lib/externalLink.ts";
+import { githubCliPcs, shownAccounts, startGitHubSignIn, useGitHubCliStatus } from "../lib/githubCli.ts";
 import { useSettings } from "../lib/settings.ts";
 import { useT } from "../lib/i18n.ts";
 import { SettingsBare, SettingsGroup, SettingsRow, Toggle } from "./SettingsControls.tsx";
@@ -21,7 +21,7 @@ export interface GitHubPageProps {
 export function GitHubPage({ machines = [], watching = false, onOpenPane }: GitHubPageProps) {
   const { settings, update } = useSettings();
   const t = useT();
-  const connected = machines.filter((machine) => machine.state === "connected");
+  const connected = githubCliPcs(machines);
   return (
     <SettingsBare.Provider value={true}>
       <SettingsGroup section="github">
@@ -40,34 +40,17 @@ export function GitHubPage({ machines = [], watching = false, onOpenPane }: GitH
   );
 }
 
-type Read = { kind: "loading" } | { kind: "failed" } | { kind: "read"; status: GitHubCliStatus };
-
-/** the accounts gh uses: the active one of each host, or every one an older gh lists without saying */
-export function shownAccounts(accounts: readonly GitHubCliAccount[]): GitHubCliAccount[] {
-  const active = accounts.filter((account) => account.active);
-  return active.length > 0 ? active : [...accounts];
-}
-
-function GitHubPcRow({ machine, watching, onOpenPane }: { machine: Pick<Machine, "id" | "name">; watching: boolean; onOpenPane: ((machineId: string, paneId: string) => void) | undefined }) {
+function GitHubPcRow({ machine, watching, onOpenPane }: { machine: { id: string; name: string }; watching: boolean; onOpenPane: ((machineId: string, paneId: string) => void) | undefined }) {
   const t = useT();
-  const [read, setRead] = useState<Read>({ kind: "loading" });
+  const read = useGitHubCliStatus(machine.id);
   const [starting, setStarting] = useState(false);
   const [startFailed, setStartFailed] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    setRead({ kind: "loading" });
-    host.files.fetchGitHubStatus(machine.id, controller.signal).then(
-      (status) => { if (!controller.signal.aborted) setRead({ kind: "read", status }); },
-      () => { if (!controller.signal.aborted) setRead({ kind: "failed" }); },
-    );
-    return () => controller.abort();
-  }, [machine.id]);
 
   const signIn = (): void => {
     setStarting(true);
     setStartFailed(false);
-    host.files.startGitHubSignIn({}, machine.id).then(
-      (started) => onOpenPane?.(machine.id, started.pane_id),
+    startGitHubSignIn(machine.id).then(
+      (paneId) => onOpenPane?.(machine.id, paneId),
       () => setStartFailed(true),
     ).finally(() => setStarting(false));
   };
@@ -85,7 +68,7 @@ function GitHubPcRow({ machine, watching, onOpenPane }: { machine: Pick<Machine,
       description={t("Sign in opens a terminal tab on this PC that runs gh auth login. Follow its steps there: it shows a code to enter at github.com/login/device.")}
       condition={<span className="settings-condition" role="status">{startFailed ? t("Couldn't open the sign-in tab.") : state}</span>}>
       {status?.gh === "missing"
-        ? <a className="btn" href={GH_INSTALL_URL} target="_blank" rel="noreferrer">{t("Install gh")}</a>
+        ? <ExternalLink kind="link" className="btn" href={GH_INSTALL_URL}>{t("Install gh")}</ExternalLink>
         : canSignIn && <button type="button" className="btn" disabled={starting} aria-busy={starting} onClick={signIn}>{accounts.length === 0 ? t("Sign in") : t("Sign in again")}</button>}
     </SettingsRow>
   );
