@@ -1,6 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { generateKeyPair, exportPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
-import { encodeOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
 import { importPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
 import { nativeTransport, setTransport } from "../transport.ts";
@@ -10,6 +9,10 @@ import { readSeenPcs } from "./seenPcs.ts";
 import { AccountService } from "../../../../../packages/account/service.ts";
 import { AccountServiceError } from "../../../../../packages/account/service-wire.ts";
 import { memoryAccountStore, memoryLock } from "../../../../../packages/account/store.ts";
+
+const relayOk = (serverId: string, publicKey: string, name = "desk") => Response.json({
+  phase: "online", blocked: null, server_id: serverId, public_key: publicKey, relay: "wss://relay.ovis.sh", name,
+});
 
 afterEach(() => setTransport(nativeTransport));
 
@@ -28,7 +31,7 @@ test("Add this PC is kept in the device's record of its PCs only from the PC's o
       const answer = async (input: RequestInfo | URL): Promise<Response> => {
         const path = new URL(String(input), "http://localhost").pathname;
         if (path === "/api/account/status") return Response.json({ account: null });
-        if (path === "/api/relay/link") return Response.json({ url: encodeOffer({ v: 1, server_id: serverId, server_public_key: publicKey, relay: "wss://relay.ovis.sh", name: "desk" }, "https://app.ovis.sh") });
+        if (path === "/api/relay") return relayOk(serverId, publicKey);
         return Response.json({});
       };
       setTransport({ ...nativeTransport, fetch: answer });
@@ -55,7 +58,7 @@ test("a failure of the relay pass setup never keeps Add this PC from its pairing
     const path = new URL(String(input), "http://localhost").pathname;
     asked.push(path);
     if (path === "/api/account/status") return Response.json({ account: null });
-    if (path === "/api/relay/link") return Response.json({ url: encodeOffer({ v: 1, server_id: serverId, server_public_key: publicKey, relay: "wss://relay.ovis.sh", name: "desk" }, "https://app.ovis.sh") });
+    if (path === "/api/relay") return relayOk(serverId, publicKey);
     return Response.json({ error: { code: "internal", message: "relay/account.json is not writable" } }, { status: 500 });
   };
   setTransport({ ...nativeTransport, fetch: answer });
@@ -75,7 +78,7 @@ test("Add this PC lists it with the system this browser runs, which a device of 
   const answer = async (input: RequestInfo | URL): Promise<Response> => {
     const path = new URL(String(input), "http://localhost").pathname;
     if (path === "/api/account/status") return Response.json({ account: null });
-    if (path === "/api/relay/link") return Response.json({ url: encodeOffer({ v: 1, server_id: serverId, server_public_key: publicKey, relay: "wss://relay.ovis.sh", name: "desk" }, "https://app.ovis.sh") });
+    if (path === "/api/relay") return relayOk(serverId, publicKey);
     if (path === "/api/account/pc-proof") return Response.json({ error: { code: "not_found" } }, { status: 404 });
     return new Response(null, { status: 204 });
   };
@@ -105,7 +108,7 @@ test("a pass setup that never answers does not hold Add this PC either", async (
     const path = new URL(String(input), "http://localhost").pathname;
     asked.push(path);
     if (path === "/api/account/status") return Response.json({ account: null });
-    if (path === "/api/relay/link") return Response.json({ url: encodeOffer({ v: 1, server_id: serverId, server_public_key: publicKey, relay: "wss://relay.ovis.sh", name: "desk" }, "https://app.ovis.sh") });
+    if (path === "/api/relay") return relayOk(serverId, publicKey);
     if (path === "/api/account/pc-proof") return Response.json({ error: { code: "not_found" } }, { status: 404 });
     return new Promise<Response>(() => {});
   };
@@ -116,22 +119,22 @@ test("a pass setup that never answers does not hold Add this PC either", async (
   expect(asked).toContain("/api/account/relay-account");
 });
 
-test("reopening the add window asks the link route alone, for an approve-here window", async () => {
-  const asked: { path: string; localOnly: string | null }[] = [];
-  const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    asked.push({ path: new URL(String(input), "http://localhost").pathname, localOnly: new Headers(init?.headers).get("x-ovis-local-only") });
-    return Response.json({ url: "https://app.ovis.sh/#not-read" });
+test("reopening the add window reads GET /api/relay and returns null when server_id is absent", async () => {
+  const asked: string[] = [];
+  const answer = async (input: RequestInfo | URL): Promise<Response> => {
+    asked.push(new URL(String(input), "http://localhost").pathname);
+    return Response.json({ phase: "online", blocked: null, server_id: null, public_key: null, relay: "wss://relay.ovis.sh" });
   };
   setTransport({ ...nativeTransport, fetch: answer });
   using _fetchSpy = spyOn(globalThis, "fetch").mockImplementation(answer as typeof fetch);
   expect((await reopenAddWindow()).serverId).toBeNull();
-  expect(asked).toEqual([{ path: "/api/relay/link", localOnly: "1" }]);
+  expect(asked).toEqual(["/api/relay"]);
 });
 
 test("reopening the add window says which PC opened it", async () => {
   const publicKey = exportPublicKey(generateKeyPair().publicKey);
   const serverId = deriveServerId(importPublicKey(publicKey));
-  const answer = async (_input: RequestInfo | URL): Promise<Response> => Response.json({ url: encodeOffer({ v: 1, server_id: serverId, server_public_key: publicKey, relay: "wss://relay.ovis.sh", name: "desk" }, "https://app.ovis.sh") });
+  const answer = async (_input: RequestInfo | URL): Promise<Response> => relayOk(serverId, publicKey);
   setTransport({ ...nativeTransport, fetch: answer });
   using _fetchSpy = spyOn(globalThis, "fetch").mockImplementation(answer as typeof fetch);
   expect((await reopenAddWindow()).serverId).toBe(serverId);
@@ -145,9 +148,7 @@ function listing(signedIn: { account: string | null }) {
     const path = new URL(String(input), "http://localhost").pathname;
     asked.push(path);
     if (path === "/api/health") return Response.json({ web_ui: { boot_id: "boot", revision: null, server_id: serverId } });
-    return path === "/api/relay/link"
-      ? Response.json({ url: encodeOffer({ v: 1, server_id: serverId, server_public_key: publicKey, relay: "wss://relay.ovis.sh", name: "desk" }, "https://app.ovis.sh") })
-      : Response.json({});
+    return path === "/api/relay" ? relayOk(serverId, publicKey) : Response.json({});
   };
   setTransport({ ...nativeTransport, fetch: answer });
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(answer as typeof fetch);
@@ -211,8 +212,8 @@ test("a listing for a wait that was stopped opens no window, and reads nothing o
     expect(await why(() => false)).toBe("ended");
     expect(pc.asked).toEqual(["/api/health"]);
     pc.asked.length = 0;
-    expect(await why(() => !pc.asked.includes("/api/relay/link"))).toBe("ended");
-    expect(pc.asked).toEqual(["/api/health", "/api/relay/link"]);
+    expect(await why(() => !pc.asked.includes("/api/relay"))).toBe("ended");
+    expect(pc.asked).toEqual(["/api/health", "/api/relay"]);
     expect(sessions).toBe(0);
     expect(pc.calls).toEqual([]);
   } finally { pc.restore(); }
@@ -396,7 +397,7 @@ test("Add this PC in one press from a sign-in made just now: as before, nothing 
   const pcSide = async (input: RequestInfo | URL): Promise<Response> => {
     const path = new URL(String(input instanceof Request ? input.url : input), "http://localhost").pathname;
     if (path === "/api/account/status") return Response.json({ account: null });
-    if (path === "/api/relay/link") return Response.json({ url: encodeOffer({ v: 1, server_id: signedIn.serverId, server_public_key: signedIn.publicKey, relay: "wss://relay.ovis.sh", name: "desk" }, "https://app.ovis.sh") });
+    if (path === "/api/relay") return relayOk(signedIn.serverId, signedIn.publicKey);
     if (path === "/api/account/pc-proof") return Response.json({ error: { code: "not_found" } }, { status: 404 });
     if (path === "/api/account/one-press") return Response.json({ account: "acct_1" });
     return new Response(null, { status: 204 });
@@ -434,7 +435,7 @@ async function namedListing(others: (serverId: string) => readonly { readonly se
   const answer = async (input: RequestInfo | URL): Promise<Response> => {
     const path = new URL(String(input), "http://localhost").pathname;
     if (path === "/api/account/status") return Response.json({ account: null });
-    if (path === "/api/relay/link") return Response.json({ url: encodeOffer({ v: 1, server_id: serverId, server_public_key: publicKey, relay: "wss://relay.ovis.sh", name: "desk" }, "https://app.ovis.sh") });
+    if (path === "/api/relay") return relayOk(serverId, publicKey);
     if (path === "/api/account/pc-proof") return Response.json({ error: { code: "not_found" } }, { status: 404 });
     return new Response(null, { status: 204 });
   };

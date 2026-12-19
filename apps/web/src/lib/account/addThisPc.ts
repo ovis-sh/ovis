@@ -6,13 +6,14 @@
  */
 import { accountLabel, type AccountOs } from "../../../../../packages/protocol/account-asker.ts";
 import { importPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
-import { decodeOffer, type RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
-import { closeRelayLink, fetchHealth, requestRelayLink } from "../api.ts";
+import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
+import { ApiError } from "@ovis/sdk/host";
+import { fetchHealth, fetchRelay } from "../api.ts";
 import { apiFetch } from "../host.ts";
 import { tailedName } from "../pcNames.ts";
 import { deviceOs, isLoopbackHost } from "../phone.ts";
 import { serverIdOfPath } from "../shellMode.ts";
-import { pcAccountStatus, within } from "./join.ts";
+import { pcAccountStatus } from "./join.ts";
 import { noteAct } from "./seenPcs.ts";
 import { ownPcProof } from "../../../../../packages/account/pcProof.ts";
 import type { AccountService } from "../../../../../packages/account/service.ts";
@@ -47,28 +48,39 @@ export async function thisPcInNoAccount(): Promise<boolean> {
 }
 
 /**
- * Opens this PC's approve-here pairing window again and nothing else: no directory call, so nothing is listed
- * and no device of the account is rung. Returns the PC's ID for wait resumption and the window ID for cleanup.
+ * Reads this PC's relay identity from GET /api/relay (`publicFields`) and returns it as a RelayOffer.
+ * Throws ApiError("relay_off") when the relay is off so AddThisPc can offer turning it on.
  */
-export async function reopenAddWindow(windows?: AddPcWindows): Promise<{ readonly serverId: string | null; readonly windowId: string | undefined }> {
-  const { url, windowId } = await openAddWindow(windows);
-  try { return { serverId: decodeOffer(url)?.server_id ?? null, windowId }; }
-  catch { return { serverId: null, windowId }; }
+async function readThisPcRelay(): Promise<RelayOffer> {
+  const status = await fetchRelay();
+  if (status.phase === "off") throw new ApiError("/api/relay", 409, "Relay is off", "relay_off");
+  const serverId = status.server_id;
+  const publicKey = status.public_key;
+  if (typeof serverId !== "string" || serverId === "" || typeof publicKey !== "string" || publicKey === "" || typeof status.relay !== "string" || status.relay === "") {
+    throw new Error("This PC's relay identity is unavailable");
+  }
+  return {
+    v: 1,
+    server_id: serverId,
+    server_public_key: publicKey,
+    relay: status.relay,
+    ...(typeof status.name === "string" && status.name !== "" ? { name: status.name } : {}),
+  };
+}
+
+/**
+ * Reads this PC's current relay server ID for wait resumption without opening any SAS pairing window.
+ */
+export async function reopenAddWindow(_windows?: AddPcWindows): Promise<{ readonly serverId: string | null; readonly windowId: string | undefined }> {
+  const status = await fetchRelay();
+  return { serverId: typeof status.server_id === "string" && status.server_id !== "" ? status.server_id : null, windowId: undefined };
 }
 
 export const CLOSE_ANSWER_MS = 60_000;
 
-let closing: Promise<unknown> = Promise.resolve();
-
-/**
- * Only an explicit Stop waiting closes the current window without an ID. Serialize later Add opens
- * after that close; automatic cleanup names its own generation and cannot affect a later open.
- */
-export function closeAddWindow(windowId?: string): Promise<{ readonly ok: true }> {
-  const sent = closeRelayLink(windowId);
-  if (windowId !== undefined) return sent;
-  closing = Promise.allSettled([closing, within(CLOSE_ANSWER_MS, sent)]);
-  return sent;
+/** No-op: SAS approve-here pairing windows were removed; listing lives in the account directory alone. */
+export function closeAddWindow(_windowId?: string): Promise<{ readonly ok: true }> {
+  return Promise.resolve({ ok: true });
 }
 
 export class AddPcWindows {
@@ -78,19 +90,6 @@ export class AddPcWindows {
   constructor(first?: string) {
     if (first !== undefined) this.ids.add(first);
   }
-}
-
-async function openAddWindow(windows?: AddPcWindows): Promise<{ readonly url: string; readonly windowId: string | undefined }> {
-  for (let seen: Promise<unknown> | null = null; seen !== closing;) { seen = closing; await seen; }
-  // Only windows known before dispatch are certainly older. Overlapping requests can reach the host in either order.
-  const knownBeforeDispatch = windows ? [...windows.ids] : [];
-  const { url, window_id } = await requestRelayLink({ localOnly: true });
-  const windowId = typeof window_id === "string" && /^[0-9a-f]{32}$/.test(window_id) ? window_id : undefined;
-  if (windows && windowId !== undefined) {
-    for (const id of knownBeforeDispatch) windows.ids.delete(id);
-    windows.ids.add(windowId);
-  }
-  return { url, windowId };
 }
 
 /**
@@ -257,14 +256,10 @@ export function labelTaken(label: string, serverId: string, listed: readonly { r
 export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor | undefined; as?: ListedAs; windows?: AddPcWindows; opened?: (windowId: string) => void; name?: string }): Promise<ListedPc> {
   const wait = options.for;
   const as = options.as;
-  // asked before the window: one is never opened on another PC than the wait's
+  // asked before reading relay: never lists for another PC than the wait's
   if (wait !== undefined && !await pcAnswers(wait.serverId)) throw new AddPcWaitOver("pc");
-  // stopped while that was asked: no window is asked for after Stop waiting closed it
   if (wait !== undefined && !wait.running()) throw new AddPcWaitOver("ended");
-  const { url, windowId } = await openAddWindow(options.windows);
-  if (windowId !== undefined) options.opened?.(windowId);
-  const offer = decodeOffer(url);
-  if (offer === null) throw new Error("This PC's pairing link did not parse");
+  const offer = await readThisPcRelay();
   if (wait !== undefined && offer.server_id !== wait.serverId) throw new AddPcWaitOver("pc");
   // given up while the window was being opened: nothing more is read or written for it
   // (a stopped wait's listing is over at once, so whoever began it closes the late window without waiting for the directory)

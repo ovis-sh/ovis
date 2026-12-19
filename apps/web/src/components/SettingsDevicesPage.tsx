@@ -1,6 +1,6 @@
 import { isRemoteRosterPc } from "../lib/relay/pcSession.ts";
 import { rowOnline, rowSessionUp, type PcRow } from "../lib/relay/pcRow.ts";
-import { CheckOpenAgain, AddBack, keepRemovedHere, useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
+import { CheckOpenAgain, AddBack, useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
 import { pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
@@ -455,7 +455,6 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
       {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing.machine) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
         onConfirm={async () => {
           await machineRequest(`/${encodeURIComponent(removing.machine.id)}`, "DELETE");
-          keepRemovedHere(page.desktop, removing.machine);
           setRemoving(null);
         }} onClose={() => setRemoving(null)} />}
     </>

@@ -92,7 +92,10 @@ export function contentSecurityPolicy(origin?: string, options?: { allowFrameAnc
     console.warn("Ignoring invalid OVIS_FRAME_ANCESTORS; keeping frame-ancestors 'none'. Expected whitespace-separated https:// origins with no wildcards or paths.");
   }
   const policy = CSP_DIRECTIVES.map((directive) => {
-    if (directive === "frame-src 'self'" && frameable) return `frame-src 'self' http://${host}:* https://${host}:*`;
+    if (directive === "frame-src 'self'") {
+      const extras = [frameable ? `http://${host}:* https://${host}:*` : "", account !== null ? "blob:" : ""].filter(Boolean);
+      return extras.length > 0 ? `frame-src 'self' ${extras.join(" ")}` : directive;
+    }
     if (directive === "connect-src 'self'" && account !== null) return `connect-src 'self' ${account} ${relays}`;
     if (directive === "media-src 'self'" && account !== null) return "media-src 'self' blob:";
     if (directive === "frame-ancestors 'none'" && ancestors.origins.length > 0) return `frame-ancestors 'self' ${ancestors.origins.join(" ")}`;

@@ -11,6 +11,9 @@ import { SettingsProvider } from "../lib/settings.ts";
 import { DEVICES_CHANGED_EVENT } from "../lib/useRelay.ts";
 import { DevicesPanel } from "./DevicesPanel.tsx";
 import { memoryAccountStore } from "../../../../packages/account/store.ts";
+import type { AccountPcsSource } from "../lib/account/useAccountPcs.ts";
+import { installOtherPcs, OtherPcs } from "../lib/relay/otherPcs.ts";
+import { readRemovals } from "../lib/relay/removedPcs.ts";
 import { PagePcs } from "./PagePcs.tsx";
 import { MyPcRow, MyPcRows } from "./SettingsDevicesPage.tsx";
 
@@ -95,11 +98,11 @@ it("tells this PC, a PC it reaches and the account's PCs of one name apart by th
   const reached = { ...ssh, name: "Desk", server_id: `29c6${"b".repeat(28)}` } as Machine;
   const listed = (server_id: string, name: string): MyPc => ({ server_id, name, offline: false, outdated: false, last_seen_at: null, added_at: null, listed: true, joined: true, paired: false, linked: false });
   const pcs = [listed(`77ab${"c".repeat(28)}`, "desk"), listed("d".repeat(32), "Laptop")];
-  const source = { store: memoryAccountStore(), account: async () => "acct", list: async () => ({ account: "acct", pcs: pcs.map(pc => ({ ...pc, server_public_key: "key", relay: "wss://relay.example" })) }), admit: async () => {} };
+  const source: AccountPcsSource = { store: memoryAccountStore(), account: async () => "acct", list: async () => ({ account: "acct", pcs }) };
   const savedFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async () => Response.json({ account: "acct", phase: "online", blocked: null, pcs: [] }), { preconnect: savedFetch.preconnect });
   try {
-    await page.render(<SettingsProvider><PagePcs shown machines={[here, reached]} onAdded={() => {}} accountSource={source}>
+    await page.render(<SettingsProvider><PagePcs shown machines={[here, reached]} accountSource={source}>
       <MyPcRows machines={[here, reached]} accountPcs={pcs} accountReachable={false} onAccountChanged={() => {}} relayKey="" watching={false} onSetup={() => {}} />
     </PagePcs></SettingsProvider>);
   } finally { globalThis.fetch = savedFetch; }
@@ -111,24 +114,38 @@ it("tells this PC, a PC it reaches and the account's PCs of one name apart by th
   machines.mockRestore();
 });
 
-it("keeps the remaining twin's name tail when the other twin becomes a removed desktop link", async () => {
+it("keeps the remaining twin's name tail when the other twin is removed here", async () => {
   const twins = ["ecf4", "e3ec"].map(tail => ({ ...ssh, id: `account-${tail.padEnd(32, "a")}`, kind: "relay" as const, name: "Twin", server_id: tail.padEnd(32, "a") }));
   const [first, second] = twins;
   if (!first || !second) throw new Error("Missing fixture twins");
   const current = [first];
   const fetched = spyOn(Api, "fetchMachines").mockResolvedValue(current);
   const noop = () => {};
-  const desktop = { account: "acct", pcs: twins, status: new Map(), failures: new Map(), accountOff: new Set<string>(), signInAgain: null, recheck: noop, restore: noop, remove: noop, fallbackFor: () => false };
+  const directory: MyPc[] = twins.map((twin) => ({
+    server_id: twin.server_id, name: twin.name, offline: false, outdated: false, last_seen_at: null, added_at: null,
+    listed: true, joined: true, paired: false, linked: false, accountOpen: true, join: { server_public_key: "key", relay: "wss://relay.example" },
+  }));
+  const source: AccountPcsSource = { store: memoryAccountStore(), account: async () => "acct", list: async () => ({ account: "acct", pcs: directory, browserSignInId: "signin-1" }) };
+  const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: (key) => key, open: async () => { throw Error("not opened"); }, events: () => noop });
+  Object.assign(page.window, { ovisAccount: { service: "https://account.test", start: noop, open: noop } });
+  installOtherPcs(others);
   try {
     page.window.localStorage.setItem("ovis:removed-pcs", JSON.stringify([{ server_id: second.server_id, why: "here", account: "acct", at: 1 }]));
-    await page.render(<SettingsProvider><PagePcs shown machines={current} desktop={desktop}>
+    await page.render(<SettingsProvider><PagePcs shown browserDrive machines={current} accountSource={source}>
       <MyPcRows machines={current} accountPcs={null} accountReachable={false} onAccountChanged={noop} relayKey="" watching={false} onSetup={noop} />
     </PagePcs></SettingsProvider>);
     const rows = [...page.container.querySelectorAll(".my-pcs .devices-row")];
     expect(rows.map(row => [row.querySelector(".settings-label")?.firstChild?.textContent,
       row.querySelector(".relay-shell-pc-tail")?.textContent])).toEqual([["Twin", " · ecf4"], ["Twin", " · e3ec"]]);
     expect(page.one(".my-pcs [data-pc-state='removed'] .relay-shell-pc-tail").textContent).toBe(" · e3ec");
-  } finally { fetched.mockRestore(); }
+  } finally {
+    await page.render(null);
+    installOtherPcs(null);
+    Reflect.deleteProperty(page.window, "ovisAccount");
+    fetched.mockRestore();
+    page.window.localStorage.removeItem("ovis:removed-pcs");
+    readRemovals();
+  }
 });
 
 it("puts the device list's Check now at the end of this PC's own row, on the line of its name, and on no line of its own", async () => {
