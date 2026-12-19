@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { AGENT_SKILL_NAMES, installAgentSkills, removeAgentSkills, renderAgentSkill, agentSkillsStatus, type AgentSkillPlaces } from "./agent-skills.ts";
+import * as exchange from "../platform/exchange-files.ts";
 
 let root: string;
 let places: AgentSkillPlaces;
@@ -121,6 +122,49 @@ describe("installAgentSkills", () => {
     expect(readFileSync(file, "utf8")).toBe(old);
     expect(installAgentSkills(at("0.5.18"), { automatic: true }).outdated).toBe(false);
     expect(readFileSync(file, "utf8")).toBe(renderAgentSkill("ovis-workspace", "0.5.18"));
+  });
+
+  it("does not let another preview restore an earlier bundle under the same version", () => {
+    installAgentSkills(places, { automatic: true });
+    const path = agentsCopy("ovis-workspace");
+    const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+    const installed = readFileSync(path, "utf8");
+    const next = installed + "\nLater preview\n";
+    writeFileSync(path, next);
+    const marker = join(dirname(path), ".ovis-skill.json");
+    for (const past of [{ replaces: hash(installed) }, { replaces: hash("other"), superseded: [hash(installed)] }]) {
+      writeFileSync(marker, JSON.stringify({ version: places.version, sha256: hash(next), ...past }));
+      expect(agentSkillsStatus(places).outdated).toBe(false);
+      installAgentSkills(places, { automatic: true });
+      expect(readFileSync(path, "utf8")).toBe(next);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("preserves concurrent editor saves at publication, including a second save", () => {
+    installAgentSkills(places, { automatic: true });
+    const path = agentsCopy("ovis-workspace");
+    const folder = dirname(path);
+    const previous = "previous managed preview";
+    const hash = createHash("sha256").update(previous).digest("hex");
+    const swap = exchange.exchangeFiles;
+    for (const twice of [false, true]) {
+      writeFileSync(path, previous);
+      writeFileSync(join(folder, ".ovis-skill.json"), JSON.stringify({ version: places.version, sha256: hash, replaces: null }));
+      const race = spyOn(exchange, "exchangeFiles").mockImplementationOnce((left, right) => {
+        writeFileSync(path, "first edit");
+        swap(left, right);
+        if (twice) writeFileSync(path, "second edit");
+      });
+      try {
+        if (twice) expect(() => installAgentSkills(places, { automatic: true })).toThrow("Concurrent edit retained");
+        else installAgentSkills(places, { automatic: true });
+      } finally { race.mockRestore(); }
+      expect(readFileSync(path, "utf8")).toBe(twice ? "second edit" : "first edit");
+      expect(copies(agentSkillsStatus(places)).find(copy => copy.path === path)?.state).toBe("customized");
+      const saved = readdirSync(folder).filter(entry => entry.endsWith(".bak"));
+      expect(saved).toHaveLength(twice ? 1 : 0);
+      if (twice) expect(readFileSync(join(folder, saved[0]!), "utf8")).toBe("first edit");
+    }
   });
 
   it("never writes an older version over a newer copy another Ovis on this PC wrote, asked or not", () => {
