@@ -1,4 +1,6 @@
-import { memo, useMemo, type ReactNode, type RefObject } from "react";
+import { memo, useMemo, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { browserPanels } from "./lib/browserPanels.ts";
+import { browserTab } from "./lib/browserTabs.ts";
 import { MessageSquare, SquareTerminal, X } from "lucide-react";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { paneSessionKey } from "../../../packages/protocol/live-session.ts";
@@ -149,6 +151,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
 }: AppPaneSlotsProps) {
   const t = useT();
   const machineIds = useMemo(() => machines.map((item) => item.id), [machines]);
+  useSyncExternalStore(browserPanels.subscribe, browserPanels.snapshot, browserPanels.snapshot);
   return (
     <div ref={paneAreaRef} className={cn("pane-split relative flex flex-auto min-w-0 min-h-0 bg-surface-canvas", paneSplit && "is-split")} onDragEnterCapture={paneDragOver} onDragOverCapture={paneDragOver} onDragLeave={paneDragLeave} onDropCapture={paneDrop}>
       {shownSlots.map((slot) => {
@@ -162,6 +165,8 @@ export const AppPaneSlots = memo(function AppPaneSlots({
         const pane = other ? other.pane : selectedPane;
         const workspace = other ? other.workspace : selectedWorkspace;
         const slotSnapshot = other ? other.machine?.snapshot ?? null : snapshot;
+        const dedicated = pane && slotSnapshot ? browserTab(browserPanels.list(), slotSnapshot.panes.filter(p => p.tab_id === pane.tab_id), machineId) : undefined;
+        const tabPage = dedicated && keptPage(dedicated.url, machineId, window.location);
         const attach = other ? other.attach : terminalAttach;
         const rect = rects?.get(slot);
         const side = paneSplit ? slotSide(split!, slot) : null;
@@ -231,7 +236,11 @@ export const AppPaneSlots = memo(function AppPaneSlots({
             )}
             <main className={cn("terminal-host relative flex-auto min-w-0 min-h-0 overflow-hidden bg-[var(--term-bg)] pt-0 pr-[env(safe-area-inset-right,0px)] pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] [&.has-composer]:pb-0 [@media(pointer:coarse),(max-width:768px)]:[&.has-key-bar]:pb-0 [:root[data-fold-rail=right]_&]:pr-0 [:root[data-fold-rail=left]_&]:pl-0", paneSplit && !active && "opacity-[0.88]")}>
               <div id={slotPanelId} className="terminal-tabpanel contents" role={slotPanelLabel === null ? undefined : "tabpanel"} aria-label={slotPanelLabel ?? undefined}>
-              <PaneCanvas key={machineId} snapshot={slotSnapshot} pane={pane} selectedPaneId={paneId} onSelect={onSelect} onChanged={actions.refresh} actionsRef={active ? paneActionsRef : undefined} watching={viewOnly(machineId)}
+              {dedicated && tabPage && pane ? <div className="browser-tab-host absolute inset-0 flex min-w-0 min-h-0">
+                <BrowserPanelSlot key={dedicated.id} placed panelId={dedicated.id} page={tabPage} hidden={false} docked covered={false}
+                  watching={auth?.role === "watch"} live={machine?.state === "connected"} machines={machines} machineId={machineId} pane={pane}
+                  open={opensNothing} close={() => browserPanels.letGo(dedicated.id, pane.tab_id)} />
+              </div> : <PaneCanvas key={machineId} snapshot={slotSnapshot} pane={pane} selectedPaneId={paneId} onSelect={onSelect} onChanged={actions.refresh} actionsRef={active ? paneActionsRef : undefined} watching={viewOnly(machineId)}
                 mirrored={herdr?.terminal_attach === false || herdr?.terminal_mirror === true}
                 onOpenInHalf={wideScreen ? (id, side) => dockSide({ machineId, paneId: id }, side) : undefined}
                 onRecoverUnsent={(target) => openUnsent({ machineId, pane: target })}
@@ -296,7 +305,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                     onConnectionChange={active && itemActive ? (next, before) => { setConnected(next); setConnectedBefore(before); setReportedBy(`${slot}:${machineId}`); if (next) setOutputStopped(false); } : undefined}
                     onServerMessage={active && itemActive ? handleServerMessage : undefined}
                   />
-                </PaneOpenFile>} />
+                </PaneOpenFile>} />}
               </div>
             </main>
             </RenderBoundary>

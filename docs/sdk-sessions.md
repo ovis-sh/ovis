@@ -247,8 +247,9 @@ arguments. On a new tab, check `agent_started` and `error`. Resume leaves the or
 
 `browser.open` shows any http(s) address as a browser panel, beside the agent's pane by default. `place` puts it
 beside a new pane split off that pane (`"split"`), in a new tab of its workspace (`"tab"`), or beside a pane or the
-focused pane of a tab it names (`{ "paneId" }`, `{ "tabId" }`). The answer names the panel and the tab and pane it
-stands beside, in that pane's own panel. Each window frames a page on a PC's `localhost`. A local SDK call
+focused pane of a tab it names (`{ "paneId" }`, `{ "tabId" }`). The answer names the panel and its tab and pane.
+On this PC a new browser tab shows the whole page. Closing the view reveals its terminal. Splitting that tab
+or starting an agent there also makes the terminal visible. Each window frames a page on a PC's `localhost`. A local SDK call
 displays an external site in this PC's agent browser. To show someone a site, leave the panel open after
 `browser.open`. Reopening a live panel preserves its page and the person's input.
 

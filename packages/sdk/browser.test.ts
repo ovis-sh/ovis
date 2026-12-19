@@ -75,7 +75,7 @@ describe("client.browser", () => {
       `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p2","url":"${SITE}","placement":"pane"}`,
       "GET /api/session/passive null",
       'POST /api/tab/create {"workspace_id":"w1"}',
-      `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p3","url":"${SITE}","placement":"pane"}`,
+      `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p3","url":"${SITE}","placement":"tab"}`,
       "GET /api/session/passive null",
       `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p5","url":"${SITE}","placement":"pane"}`,
       `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p4","url":"${SITE}","placement":"pane"}`,

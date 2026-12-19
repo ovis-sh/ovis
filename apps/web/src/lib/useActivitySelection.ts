@@ -22,9 +22,9 @@ export function useActivitySelection(documentScope: string | null, selected: Own
     if (tab) docPanels.activate(LOCAL_MACHINE, selected, tab.id);
   }, [picked, documentScope, selected]);
   return (pane: string, page?: ActivityPage) => {
-    // Narrow windows have no document tabs. A pane made just to host a page would
-    // show an empty shell there, so follow the agent that the card names.
-    select(LOCAL_MACHINE, page && !documentScope ? page.source.pane.pane_id : pane, false);
+    // A dedicated tab always shows the page. On narrow windows a side panel
+    // has no room, so follow the agent named by the card there.
+    select(LOCAL_MACHINE, page && !documentScope && !page.dedicated ? page.source.pane.pane_id : pane, false);
     setPicked(page && documentScope ? { scope: documentScope, panelId: page.id, owner: page.owner.pane } : null);
   };
 }

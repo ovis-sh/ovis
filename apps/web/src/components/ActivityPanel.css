@@ -94,6 +94,26 @@
   color: var(--text-strong);
 }
 .activity-filters button:hover { color: var(--text-strong); }
+.activity-filters button.activity-screen-filter { flex: 0 0 var(--control-h); display: grid; place-items: center; padding: 0; }
+.activity-screen { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.activity-screen .btn { gap: var(--space-2); justify-content: center; }
+.activity-screen label, .activity-display-note { font-size: var(--fs-xs); color: var(--text-dim); line-height: var(--lh-base); }
+.activity-screen input { vertical-align: middle; }
+.activity-display-note { grid-column: 1 / -1; text-align: center; }
+.activity-display { background: var(--surface-canvas); border-radius: var(--radius-md); overflow: hidden; }
+.activity-display:not([hidden]) { display: grid; place-items: center; }
+.activity-display :is(video, img) { width: 100%; max-height: 55dvh; object-fit: contain; pointer-events: none; }
+.activity-display:fullscreen :is(video, img) { max-height: 100dvh; height: 100%; }
+.activity-tab-card { position: relative; min-width: 0; }
+.activity-tab-card .activity-jump { display: none; }
+.activity-tab-card > .icon-button {
+  position: absolute;
+  right: var(--space-1-5);
+  bottom: var(--space-1-5);
+  background: var(--bg-elevated);
+  border: var(--hairline) solid var(--border);
+  color: var(--text-strong);
+}
 .activity-tiles {
   flex: 1 1 auto;
   display: grid;

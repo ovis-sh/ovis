@@ -97,7 +97,7 @@ export interface BrowserPanelState {
 }
 
 /** Whether `tabId` holds the panel beside a pane of its own, as an agent placed it (packages/protocol/browser-panel.ts). */
-const besidePane = (panel: BrowserPanel, tabId: string): boolean => panel.owners.some((owner) => owner.tab_id === tabId && owner.placement === "pane");
+const besidePane = (panel: BrowserPanel, tabId: string): boolean => panel.owners.some((owner) => owner.tab_id === tabId && owner.placement !== undefined);
 
 /** What the server said of where another PC's page is framed, for the page and the try it was asked for. */
 type Answer = { page: string; tries: number } & ({ frame: string } | { failure: PanelFailure });

@@ -93,9 +93,8 @@ export interface CloseBrowserPanelOptions extends BrowserPanelOptions {
 export interface BrowserApi {
   list(options?: BrowserPanelOptions): Promise<BrowserPanel[]>;
   /**
-   * Opens `url`, any http(s) address (a site opens on this PC alone), as a panel standing in the own panel of the pane
-   * `place` names, beside `paneId` by default. `split` and `tab` make that pane first, as `workspaces.split` and
-   * `workspaces.createTab` do.
+   * Opens `url` beside `paneId` by default. `split` places the page beside a new pane. On this PC
+   * `tab` shows the page across the whole new tab while its single terminal is free.
    */
   open(paneId: string, url: string, options?: OpenBrowserPanelOptions): Promise<BrowserPanelPlaced>;
   get(panelId: string, options?: BrowserPanelOptions): Promise<BrowserPanel>;
@@ -220,7 +219,8 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
       let panel: BrowserPanel;
       try {
         const showFor = pc === "local" && !isLocalhostPage(url) ? paneId : undefined;
-        panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement: "pane", ...(profile !== undefined ? { profile } : {}) }, signal, showFor);
+        const placement = where === "tab" && pc === "local" ? "tab" : "pane";
+        panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement, ...(profile !== undefined ? { profile } : {}) }, signal, showFor);
       } catch (error) {
         // the split or tab made for a page the server refused is no one's: it goes, and the refusal is told
         if (made) await sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: beside }).catch(() => undefined);

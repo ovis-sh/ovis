@@ -14,7 +14,8 @@
  * - `profile`: whose cookies and sign-ins the page uses. `viewer`: that window's own browser profile. `agent`: the
  *   agent browser's own profile on that PC (browser-control.ts), never the person's browser profile.
  * - `owners`: the tabs that hold it open, each by the pane it stands beside. `placement: "pane"`: in that pane's own
- *   panel, as an agent placed it; without it, where the window's Open files setting puts a page. Closing it for a tab
+ *   panel. With `placement: "tab"` a dedicated tab gives the page the entire terminal area. Without a placement,
+ *   the window's Open files setting determines where the page goes. Closing it for a tab
  *   lets go of that tab alone; once no tab holds it, the panel is gone and so is what the server kept open for it (an
  *   SSH PC's port forward). Nothing else is ended: the server the page comes from and the tab's panes run on.
  */
@@ -48,8 +49,8 @@ export type BrowserPanelProfile = "viewer" | "agent";
 export const VIEWER_PROFILE = "viewer" satisfies BrowserPanelProfile;
 export const AGENT_PROFILE = "agent" satisfies BrowserPanelProfile;
 
-/** Where a tab shows a page: `pane`, in the own panel of the pane it stands beside, as an agent placed it. */
-export type BrowserPanelPlacement = "pane";
+/** A document beside its pane or the full area of a newly created tab. */
+export type BrowserPanelPlacement = "pane" | "tab";
 
 /** A tab that holds a panel open, by the pane the page stands beside; `terminal_id` tells that pane from a later one of the same ID. */
 export interface BrowserPanelOwner {
@@ -75,7 +76,7 @@ export interface BrowserPanelList { panels: BrowserPanel[] }
 
 /**
  * POST /api/browser-panels: `url` opened for the tab of `pane_id`, a pane of the PC `machine_id` (this PC when left
- * out), standing beside that pane; `placement: "pane"` puts it in that pane's own panel whatever the window's settings.
+ * out). The placement can select a panel beside the pane or a dedicated browser tab.
  * For an external site, a local SDK request can name the originating agent's pane in the `show_for` query
  * to display it without issuing control credentials.
  */
@@ -85,6 +86,8 @@ export interface OpenBrowserPanelRequest {
   url: string;
   profile?: string;
   placement?: BrowserPanelPlacement;
+  /** Only add a view if this exact panel still holds the URL. */
+  existing_panel_id?: string | undefined;
 }
 export interface BrowserPanelOpened { panel: BrowserPanel }
 
@@ -177,7 +180,9 @@ export function ownersLeft(owners: readonly BrowserPanelOwner[], lifetime: strin
     const own = known ? roster.panes.find((pane) => pane.terminal_id === owner.terminal_id) : roster.panes.find((pane) => pane.pane_id === owner.pane_id && pane.tab_id === owner.tab_id);
     const heir = own ?? (known && !sameHerdr ? undefined : roster.panes.find((pane) => pane.tab_id === owner.tab_id));
     if (heir === undefined || left.some((kept) => kept.tab_id === heir.tab_id)) continue;
-    left.push({ tab_id: heir.tab_id, pane_id: heir.pane_id, ...(heir.terminal_id === "" ? {} : { terminal_id: heir.terminal_id }), ...(owner.placement === undefined ? {} : { placement: owner.placement }) });
+    // A page may follow its original terminal. Never cover a replacement shell in the same tab.
+    const placement = owner.placement === "tab" && (!known || !own || heir.tab_id !== owner.tab_id) ? "pane" : owner.placement;
+    left.push({ tab_id: heir.tab_id, pane_id: heir.pane_id, ...(heir.terminal_id === "" ? {} : { terminal_id: heir.terminal_id }), ...(placement === undefined ? {} : { placement }) });
   }
   return left;
 }

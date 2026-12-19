@@ -158,7 +158,7 @@ it("shows a site beside the agent, in a split and in a new tab, all opened by th
     const onPane = await sdk.browser.open("t1", "https://example.com/pane", { place: { paneId: split.paneId } });
     expect([onPane.tabId, onPane.paneId]).toEqual(["original", split.paneId]);
     for (const opened of [beside, split, tab, there, onPane]) {
-      expect(opened.panel.owners).toEqual([expect.objectContaining({ tab_id: opened.tabId, pane_id: opened.paneId, placement: "pane" })]);
+      expect(opened.panel.owners).toEqual([expect.objectContaining({ tab_id: opened.tabId, pane_id: opened.paneId, placement: opened === tab ? "tab" : "pane" })]);
       expect((await sdk.browser.controlState(opened.panel.id)).control?.agent.pane_id).toBe("t1");
     }
     expect(visits).toHaveLength(5);

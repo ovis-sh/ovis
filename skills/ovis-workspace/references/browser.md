@@ -16,6 +16,9 @@ Identify your own pane with the workspace skill first.
    closes it). The answer's `panel.id`, `tabId` and `paneId` say where it stands. A site opens on this PC, never
    on another PC; another PC's own `localhost` page opens there.
 
+   For a separate browser tab, pass `"place":"tab"`. On this PC it uses the full new tab, including in a narrow
+   window. The browser still belongs to the originating agent. Closing this view reveals its underlying terminal.
+
    For an external site, a local `browser.open` shows the page in the agent browser. If the person only asked
    to see the site, leave the panel open and stop here. Do not sign in or interact with the page.
    Reopening a live panel keeps its current page and whoever is using it. A localhost page uses the viewer.

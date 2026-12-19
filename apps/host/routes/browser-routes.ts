@@ -24,7 +24,7 @@ import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./ro
 
 const NO_STORE = { "cache-control": "no-store" };
 const fail = (code: string, message: string, status: number): Response => jsonResponse({ error: { code, message } }, status, NO_STORE);
-const OPEN_FIELDS = new Set(["machine_id", "pane_id", "url", "profile", "placement"]);
+const OPEN_FIELDS = new Set(["machine_id", "pane_id", "url", "profile", "placement", "existing_panel_id"]);
 const agentHere = ({ loopback, forwarded, ctx }: RouteRequest) => loopback && !forwarded && ctx.peer.kind !== "relay";
 
 /**
@@ -112,7 +112,8 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
     const body: unknown = await request.json().catch(() => null);
     if (!isJsonObject(body) || Object.keys(body).some((key) => !OPEN_FIELDS.has(key)) || typeof body["pane_id"] !== "string" || body["pane_id"] === ""
       || typeof body["url"] !== "string" || (body["machine_id"] !== undefined && (typeof body["machine_id"] !== "string" || body["machine_id"] === ""))
-      || (body["profile"] !== undefined && typeof body["profile"] !== "string") || (body["placement"] !== undefined && body["placement"] !== "pane")) {
+      || (body["existing_panel_id"] !== undefined && (typeof body["existing_panel_id"] !== "string" || !BROWSER_PANEL_ID.test(body["existing_panel_id"])))
+      || (body["profile"] !== undefined && typeof body["profile"] !== "string") || (body["placement"] !== undefined && body["placement"] !== "pane" && body["placement"] !== "tab")) {
       return fail("invalid_body", "Expected { pane_id, url } and, optionally, machine_id, profile and placement", 400);
     }
     // Only the SDK on this PC can start a browser. Opening a link in the web UI, a
@@ -123,9 +124,10 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
     const legacy = requested === null && route.actor?.tool === "browser.open" && ctx.services.core.machines?.list()
       .find(pc => pc.id === LOCAL_MACHINE)?.snapshot?.panes.some(pane => pane.pane_id === body["pane_id"] && pane.agent);
     const showFor = requested ?? (legacy ? body["pane_id"] : null);
-    const display = showFor && body["placement"] === "pane" && fromSdkCaller(request.headers)
+    const display = showFor && body["placement"] && fromSdkCaller(request.headers)
       && agentHere(route) && !route.bridgeAuthorized && !route.pairedDevice && !route.readOnly;
     const panel = await panels.open({
+      existing: body["existing_panel_id"],
       machineId: body["machine_id"] ?? LOCAL_MACHINE, paneId: body["pane_id"], url: body["url"], profile: body["profile"], placement: body["placement"],
       showSite: display ? async id => {
         if (!controls || !stillDrives(route)) throw new BrowserPanelRefused("browser_control_unavailable");

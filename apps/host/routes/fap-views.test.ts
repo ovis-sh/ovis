@@ -50,7 +50,8 @@ function fixture() {
         workerViews: state.off ? undefined : broker, browserControls, bootId: "boot", options: { localFiles: state.local },
         devices: { canDrive: () => state.drive },
         core: { sessions: { captureLifetime: () => () => true }, passiveSnapshot: () => ({
-          panes: [{ terminal_id: "t1", pane_id: "p" }], herdr_lifetime: "lifetime",
+          workspaces: [{ workspace_id: "w" }, { workspace_id: "other" }],
+          panes: [{ terminal_id: "t1", pane_id: "p", workspace_id: "w", tab_id: "a" }], herdr_lifetime: "lifetime",
         }) },
       } },
     } as never);
@@ -60,6 +61,39 @@ function fixture() {
   const proof = { instanceId, lifetime: "lifetime", panelId: state.panelId, controlId: state.controlId };
   return { state, query, proof };
 }
+
+it("scopes selected screen shares to one workspace, boot, runtime and terminal with no page input or thread dependency", async () => {
+  const { state, query } = fixture();
+  const scope = { scope: "workspace-screen", workspaceId: "w", lifetime: "lifetime" };
+  const identity = { ...scope, tabId: "a", paneId: "p", terminalId: "t1" };
+  const read = { ...scope, action: "screens" };
+  state.wrongThread = true;
+  state.here = false;
+  expect((await query({ ...identity, action: "publish" })).status).toBe(403);
+  state.here = true;
+  const start = (await query({ ...identity, action: "publish", preview: true })).body as { shareId: string; publisher: string };
+  const frame = "data:image/jpeg;base64,/9j/AA==";
+  expect((await query({ ...identity, ...start, action: "picture", frame })).status).toBe(200);
+  state.here = false;
+  expect((await query(read)).body).toEqual({ local: false, screens: [{ ...identity, bootId: "boot", preview: true, shareId: start.shareId }] });
+  expect((await query({ ...read, workspaceId: "other" })).body).toEqual({ local: false, screens: [] });
+  const watch = { ...identity, action: "preview", shareId: start.shareId };
+  expect((await query(watch)).body).toEqual({ frame });
+  for (const patch of [{ bootId: "old" }, { terminalId: "other" }, { tabId: "old" }, { workspaceId: "other" }, { lifetime: "old" }]) {
+    expect((await query({ ...watch, ...patch })).status).toBe(409);
+  }
+  expect((await query({ ...watch, action: "input" })).status).toBe(400);
+  expect(state.acts).toBe(0);
+  state.readOnly = true;
+  expect((await query(watch)).status).toBe(403);
+  state.readOnly = false;
+  state.kind = "relay";
+  expect((await query(watch)).status).toBe(403);
+  state.kind = "socket";
+  state.here = true;
+  expect((await query({ ...identity, ...start, action: "stop" })).status).toBe(200);
+  expect((await query(watch)).status).toBe(409);
+});
 
 it("limits the received bytes even when a request has no declared length", async () => {
   const { query, state } = fixture();

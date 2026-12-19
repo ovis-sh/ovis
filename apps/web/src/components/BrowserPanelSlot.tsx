@@ -69,7 +69,8 @@ export function BrowserPanelSlot({ covered, panelStart, inView = true, ...option
     const disabled = options.watching || !options.live || !inView;
     return <WebPanel key={page} url={site || pcPage ? panel.address : page} {...named} docked={docked} covered={covered} onClose={() => close()} panelStart={panelStart} frame={null}
       controls={<BrowserControlBar state={driven.state} onInput={driven.input} onHandBack={driven.handBack} disabled={disabled}
-        agent={agent} facts={{ ...facts, agent: true }} modal={!docked} />}
+        agent={agent} facts={{ ...facts, agent: true }} modal={!docked} canOpenTab={!!held && servedBy === "local" &&
+          !browserPanels.forTab(servedBy, held.tabId).some(p => p.id === held.panelId && p.owners.some(o => o.tab_id === held.tabId && o.placement === "tab"))} />}
       notice={<BrowserControlView state={driven.state} onInput={driven.input} disabled={disabled} />} />;
   }
   if (site) {

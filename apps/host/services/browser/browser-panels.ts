@@ -68,6 +68,7 @@ export interface PanelViewer {
 }
 
 export interface OpenPanel {
+  existing?: string | undefined;
   machineId: string;
   paneId: string;
   url: string;
@@ -91,6 +92,25 @@ export interface BrowserPanelsOptions {
 /** An owner with the herdr its pane was read under (`herdr_lifetime`): under another one its IDs name other tabs. */
 type KeptOwner = BrowserPanelOwner & { herdr_lifetime?: string };
 type KeptPanel = Omit<BrowserPanel, "owners"> & { owners: KeptOwner[] };
+interface DisplayPin {
+  id: string; opened: number; lifetime: string; workspace: string; tab: string; pane: string; terminal: string; agent: string;
+}
+
+function displayPin(value: unknown): DisplayPin | null {
+  if (!isJsonObject(value)) return null;
+  const { id, opened, lifetime, workspace, tab, pane, terminal, agent } = value;
+  return text(id) && typeof opened === "number" && text(lifetime) && text(workspace) && text(tab)
+    && text(pane) && text(terminal) && text(agent)
+    ? { id, opened, lifetime, workspace, tab, pane, terminal, agent } : null;
+}
+
+// Only return to the registered landing address. A redirect, a signed link,
+// a form, input history or a control credential is never a recovery record.
+function landing(panel: KeptPanel): boolean {
+  if (panel.machine_id !== LOCAL_MACHINE || panel.runs_in !== "pc") return false;
+  const url = new URL(panel.url);
+  return url.protocol === "https:" && url.pathname === "/" && !url.search && !url.hash;
+}
 
 const text = (value: unknown): value is string => typeof value === "string" && value !== "";
 
@@ -99,7 +119,7 @@ function ownerOf(value: unknown): KeptOwner | null {
   return {
     tab_id: value["tab_id"], pane_id: value["pane_id"],
     ...(text(value["terminal_id"]) ? { terminal_id: value["terminal_id"] } : {}), ...(text(value["herdr_lifetime"]) ? { herdr_lifetime: value["herdr_lifetime"] } : {}),
-    ...(value["placement"] === "pane" ? { placement: "pane" } : {}),
+    ...(value["placement"] === "pane" || value["placement"] === "tab" ? { placement: value["placement"] } : {}),
   };
 }
 
@@ -125,6 +145,7 @@ const sameOwner = (a: KeptOwner, b: KeptOwner): boolean =>
 
 export class BrowserPanels {
   private readonly panels = new Map<string, KeptPanel>();
+  private readonly displays = new Map<string, DisplayPin>();
   /** the owners read ahead of this PC's kept roster, by panel and tab, each with when it was read (ROSTER_LAG_MS) */
   private readonly ahead = new Map<string, number>();
   /** set while an owner is held for having been read ahead: the rosters are asked again then, whether or not one changes */
@@ -173,6 +194,11 @@ export class BrowserPanels {
       if (panel === null || this.panels.has(panel.id)) this.damaged = true;
       else this.panels.set(panel.id, panel);
     }
+    if (!this.damaged && Array.isArray(document?.["displays"])) for (const entry of document["displays"]) {
+      const pin = displayPin(entry);
+      const site = pin && this.panels.get(pin.id);
+      if (site && pin.opened === site.opened_at && landing(site)) this.displays.set(pin.id, pin);
+    }
     if (this.damaged) console.error(`${this.path} is not a list of browser panels; the next change keeps it as ${damagedCopy(this.path)}`);
   }
 
@@ -187,7 +213,8 @@ export class BrowserPanels {
     try {
       const panels = [...this.panels.values()];
       const newer = panels.some((panel) => panel.runs_in === "pc" || panel.owners.some((owner) => owner.placement !== undefined));
-      writeStateDocument(this.path, JSON.stringify({ v: newer ? FILE_VERSION : PLAIN_VERSION, panels }), this.damaged);
+      const displays = [...this.displays.values()];
+      writeStateDocument(this.path, JSON.stringify({ v: newer ? FILE_VERSION : PLAIN_VERSION, panels, ...(displays.length && { displays }) }), this.damaged);
       this.damaged = false;
       this.unsaved = false;
     } catch (error) {
@@ -198,6 +225,37 @@ export class BrowserPanels {
 
   list(machineId?: string): BrowserPanel[] {
     return [...this.panels.values()].filter((panel) => machineId === undefined || panel.machine_id === machineId).map(shown);
+  }
+
+  rememberDisplay(id: string, source: { pane_id: string; tab_id: string; terminal_id?: string }, snapshot: SessionSnapshot): void {
+    const panel = this.panels.get(id);
+    if (!panel || !landing(panel) || !snapshot.herdr_lifetime || !source.terminal_id) return;
+    const pane = snapshot.panes.find(p => p.pane_id === source.pane_id && p.tab_id === source.tab_id && p.terminal_id === source.terminal_id);
+    if (!pane?.agent || !panel.owners.some(owner => owner.herdr_lifetime === snapshot.herdr_lifetime
+      && snapshot.panes.some(p => p.workspace_id === pane.workspace_id && p.terminal_id === owner.terminal_id && p.tab_id === owner.tab_id))) return;
+    this.displays.set(id, { id, opened: panel.opened_at, lifetime: snapshot.herdr_lifetime, workspace: pane.workspace_id,
+      tab: pane.tab_id, pane: pane.pane_id, terminal: pane.terminal_id, agent: pane.agent });
+    this.save();
+  }
+
+  forgetDisplay(id: string) {
+    if (this.displays.delete(id)) this.save();
+  }
+
+  /** Consumed once by a new host. A changed runtime, owner, workspace or agent invalidates the hint. */
+  takeDisplays(snapshot: SessionSnapshot): DisplayPin[] {
+    if (!this.displays.size) return [];
+    const pending = [...this.displays.values()];
+    this.displays.clear();
+    this.save();
+    return pending.filter(pin => {
+      const panel = this.panels.get(pin.id);
+      return panel && panel.opened_at === pin.opened && landing(panel) && pin.lifetime === snapshot.herdr_lifetime
+        && snapshot.panes.some(p => p.workspace_id === pin.workspace && p.pane_id === pin.pane && p.tab_id === pin.tab
+          && p.terminal_id === pin.terminal && p.agent === pin.agent && !p.restore_error)
+        && panel.owners.some(o => o.herdr_lifetime === pin.lifetime && snapshot.panes.some(p =>
+          p.workspace_id === pin.workspace && p.tab_id === o.tab_id && p.pane_id === o.pane_id && p.terminal_id === o.terminal_id));
+    });
   }
 
   /** Calls `listener` after each change of what is kept, until the function it returns is called. */
@@ -257,7 +315,7 @@ export class BrowserPanels {
    * a new one. A localhost page is the pane's own PC's; a site opens on this PC alone, whose agent browser draws it.
    * Every refusal leaves what is kept as it was.
    */
-  async open({ machineId, paneId, url: given, profile, placement, showSite }: OpenPanel): Promise<BrowserPanel> {
+  async open({ machineId, paneId, url: given, profile, placement, showSite, existing }: OpenPanel): Promise<BrowserPanel> {
     const url = browserPanelUrl(given);
     if (url === null) throw new BrowserPanelRefused("browser_not_web");
     const drawn = drawnBy(url);
@@ -271,6 +329,7 @@ export class BrowserPanels {
     const { ahead } = found;
     const owner: KeptOwner = { ...found.owner, ...(placement === undefined ? {} : { placement }) };
     let panel = [...this.panels.values()].find((kept) => kept.machine_id === machineId && kept.url === url);
+    if (existing !== undefined && panel?.id !== existing) throw new BrowserPanelRefused("browser_panel_closed");
     if (panel === undefined) {
       if (this.list(machineId).length >= MAX_PANELS_PER_PC) throw new BrowserPanelRefused("browser_panels_full");
       panel = { id: this.newId(), machine_id: machineId, url, ...drawn, owners: [], opened_at: this.now() };
@@ -347,6 +406,7 @@ export class BrowserPanels {
     for (const owner of panel.owners) if (!owners.some((kept) => kept.tab_id === owner.tab_id)) this.ahead.delete(`${panel.id}\n${owner.tab_id}`);
     panel.owners = owners;
     if (owners.length > 0) return true;
+    this.displays.delete(panel.id);
     this.panels.delete(panel.id);
     return false;
   }
@@ -372,6 +432,12 @@ export class BrowserPanels {
     const [left] = ownersLeft([owner], owner.herdr_lifetime, { lifetime: snapshot.herdr_lifetime, panes: snapshot.panes });
     if (left !== undefined) {
       this.ahead.delete(key);
+      if (left.placement === "tab") {
+        const panes = snapshot.panes.filter(p => p.tab_id === left.tab_id);
+        // A real terminal may start work or split while a page is in front.
+        // Its contents take priority. The page can still stand beside it.
+        if (panes.length !== 1 || panes[0]?.agent || panes[0]?.restore_error) left.placement = "pane";
+      }
       return { ...left, ...(owner.herdr_lifetime === undefined ? {} : { herdr_lifetime: owner.herdr_lifetime }) };
     }
     const read = this.ahead.get(key);

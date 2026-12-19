@@ -41,6 +41,47 @@ async function refused(run: Promise<unknown> | (() => unknown), code: PanelRefus
 const here = () => [pc("local", "local", roster([pane("w1:p1", "w1:t1", "term-a"), pane("w1:p2", "w1:t2", "term-b")]))];
 const withDesk = () => [...here(), pc("desk", "ssh", roster([pane("w1:p1", "w1:t1", "desk-a"), pane("w1:p2", "w1:t2", "desk-b")], "desk-life"))];
 
+it("keeps a dedicated page on its exact terminal, returns the pane to an agent and rejects a stale new view", () =>
+  withTempDir("ovis-tab-", async dir => {
+    const machines = here();
+    const { panels } = registry(dir, machines);
+    const request = { machineId: "local", paneId: "w1:p1", url: "https://example.com/" };
+    const page = await panels.open({ ...request, placement: "tab" });
+    expect(registry(dir, machines).panels.get(page.id).owners[0]?.placement).toBe("tab");
+    await refused(panels.open({ ...request, paneId: "w1:p2", existing: "previous-panel", placement: "tab" }), "browser_panel_closed");
+    expect(panels.get(page.id).owners).toHaveLength(1);
+    panels.observe([pc("local", "local", roster([{ ...pane("w1:p1", "w1:t1", "term-a"), agent: "agy" }]))]);
+    expect(panels.get(page.id).owners[0]?.placement).toBe("pane");
+  }));
+
+it("restores only a verified site's original terminal and never a changed session, unsafe address or ended view", () =>
+  withTempDir("ovis-display-", async dir => {
+    const source = { ...pane("w1:p1", "w1:t1", "term-a"), agent: "claude" };
+    const original = roster([source]);
+    const machines = [pc("local", "local", original)];
+    const { panels } = registry(dir, machines);
+    const open = async (url: string) => {
+      const panel = await panels.open({ machineId: "local", paneId: source.pane_id, url });
+      panels.rememberDisplay(panel.id, source, original);
+      return panel;
+    };
+    const site = await open("https://example.com/");
+    await open("http://localhost:5173/");
+    await open("https://example.com/?code=abc");
+    await open("https://example.com/some-action");
+    await open("http://example.com/");
+    const restore = registry(dir, machines).panels;
+    expect(restore.takeDisplays(original).map(pin => pin.id)).toEqual([site.id]);
+    expect(restore.takeDisplays(original)).toEqual([]);
+    for (const snapshot of [roster([source], "replacement"), roster([{ ...source, terminal_id: "new" }]),
+      roster([{ ...source, tab_id: "new" }]), roster([{ ...source, agent: "codex" }]), roster([{ ...source, workspace_id: "new" }])]) {
+      panels.rememberDisplay(site.id, source, original);
+      expect(registry(dir, machines).panels.takeDisplays(snapshot)).toEqual([]);
+    }
+    panels.forgetDisplay(site.id);
+    expect(registry(dir, machines).panels.takeDisplays(original)).toEqual([]);
+  }));
+
 let silenced: { mockRestore(): void } | undefined;
 afterEach(() => { silenced?.mockRestore(); silenced = undefined; });
 

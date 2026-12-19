@@ -7,8 +7,9 @@
  * them, once each. The field and the page keep their keys: the panel's own Escape and Tab handling skip them
  * (`data-remote-keys`).
  */
-import { useRef, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
-import { Bot, MousePointer2, Undo2 } from "lucide-react";
+import { useContext, useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
+import { Bot, MousePointer2, PanelsTopLeft, Undo2 } from "lucide-react";
+import { BrowserTabContext } from "../lib/browserTabs.ts";
 
 import { agentDisplayName } from "../../../../packages/protocol/agent-names.ts";
 import { CONTROL_VIEWPORT, MAX_TYPED_TEXT, NAMED_KEYS, type ControlAction, type ControlState, type PersonInput } from "../../../../packages/protocol/browser-control.ts";
@@ -41,11 +42,26 @@ function said(t: Translate, action: ControlAction): string {
 
 const KEYS: ReadonlySet<string> = new Set(NAMED_KEYS);
 
+function OpenAsTab({ panelId }: { panelId: string }) {
+  const t = useT();
+  const open = useContext(BrowserTabContext);
+  const [state, setState] = useState<"ready" | "opening" | "failed">("ready");
+  if (!open) return null;
+  return <>
+    <button type="button" className="btn self-start gap-[var(--space-2)]" disabled={state === "opening"} onClick={() => {
+      setState("opening");
+      void open(panelId).then(() => setState("ready"), () => setState("failed"));
+    }}><PanelsTopLeft aria-hidden="true" size={14} />{t("View in separate tab")}</button>
+    {state === "failed" && <span role="alert">{t("The page could not be opened.")}</span>}
+  </>;
+}
+
 const TOOL = "icon-button inline-flex flex-none items-center justify-center w-[var(--bar-control-h)] h-[var(--bar-control-h)] rounded-sm pointer-coarse:w-[var(--touch-target)] pointer-coarse:h-[var(--touch-target)]";
 
 /** One indicator for the agent behind the page and one action for the person. */
-export function BrowserControlBar({ state, onInput, onHandBack, disabled, agent, facts, modal = false }: BrowserControlViewProps & {
+export function BrowserControlBar({ state, onInput, onHandBack, disabled, agent, facts, modal = false, canOpenTab }: BrowserControlViewProps & {
   onHandBack: () => void; agent?: string | null | undefined; facts?: PanelFacts; modal?: boolean;
+  canOpenTab?: boolean;
 }) {
   const t = useT();
   const { control, frame } = state;
@@ -69,6 +85,7 @@ export function BrowserControlBar({ state, onInput, onHandBack, disabled, agent,
           <span className="text-text-strong">{status}</span>
           {done && <span className="browser-control-action truncate text-text-dim" title={done}>{done}</span>}
         </div>
+        {canOpenTab && !disabled && <OpenAsTab key={control.panel_id} panelId={control.panel_id} />}
       </BrowserPanelDetails> : <span className="browser-control-holder inline-flex items-center" title={status}>{icon}</span>}
       <button type="button" className={cn(TOOL, "browser-control-toggle", person && "browser-control-back bg-accent-tint text-accent")}
         disabled={disabled || !control.target_id || (!person && !frame)} aria-label={action} title={action} onClick={toggle}>

@@ -60,6 +60,7 @@ export function pageOwner(panes: ActivityPane[], panel: BrowserPanel): ActivityP
 
 export interface ActivityPage {
   id: string;
+  dedicated?: boolean;
   source: ActivityPane;
   owner: ActivityPane;
   holder: BrowserControl["holder"];
@@ -75,14 +76,18 @@ export function activityPage(panes: ActivityPane[], panel: BrowserPanel, state: 
   if (!control || control.machine_id !== LOCAL_MACHINE || control.panel_id !== panel.id || !control.target_id) return null;
   const source = matches(panes, control.agent);
   if (!source) return null;
-  const owner = panel.owners.some(item => matches(panes, item) === source) ? source : pageOwner(panes, panel);
+  const dedicated = panel.owners.flatMap(item => {
+    const row = item.placement === "tab" ? matches(panes, item) : undefined;
+    return row && !row.part && !row.pane.agent ? [row] : [];
+  })[0];
+  const owner = dedicated ?? (panel.owners.some(item => matches(panes, item) === source) ? source : pageOwner(panes, panel));
   if (!owner || panel.machine_id !== LOCAL_MACHINE) return null;
   let site = "";
   try {
     const url = new URL(control.url);
     if (url.protocol === "https:" || url.protocol === "http:") site = url.host;
   } catch { /* An about:blank or malformed address is never shown. */ }
-  return { id: panel.id, source, owner, holder: control.holder, site, target: control.target_id, started: control.started_at,
+  return { id: panel.id, source, owner, dedicated: !!dedicated, holder: control.holder, site, target: control.target_id, started: control.started_at,
     frame: frame?.data?.startsWith("data:image/jpeg;base64,") ? frame.data : undefined };
 }
 

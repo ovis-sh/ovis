@@ -34,3 +34,24 @@ export interface DisplayMessage {
   peer: string;
   sdp: string;
 }
+
+/** A screen belongs to an explicit, local terminal selection without requiring a FAP thread. */
+export interface ScreenScope {
+  scope: "workspace-screen";
+  bootId: string;
+  workspaceId: string;
+  lifetime: string;
+}
+
+export interface ScreenIdentity extends ScreenScope {
+  paneId: string;
+  tabId: string;
+  terminalId: string;
+}
+
+export interface SharedScreen extends ScreenIdentity {
+  shareId: string;
+  preview: boolean;
+}
+
+export interface ScreenList { local: boolean; screens: SharedScreen[] }

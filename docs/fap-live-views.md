@@ -1,5 +1,25 @@
 # Live worker views · local experiment
 
+## Workspace activity in the experiment
+
+The lab exposes screen sharing from **Workspace activity → Shared screens**. On the source PC, open the
+local Ovis address in a trusted browser, select a pane, choose **Share a window or screen**, and use the
+browser picker. A second direct owner viewing the same workspace can choose **Watch shared screen**.
+Only the selected video is shared. The viewer has no desktop input channel. A screen capture is never
+started by discovering an agent or opening the activity monitor.
+
+WebRTC sends video directly. For networks that cannot establish the connection, the person sharing can
+choose **Preview via host** before selecting the window. The host keeps only the newest bounded JPEG in
+memory. Stopping capture, leaving the screen view, changing workspaces, or losing the verified terminal ends
+the share. Screen grants and media expire with the host. The source requires a local secure context, which
+includes loopback. The lab's owner-only HTTP address on the tailnet is for viewing.
+
+The workspace uses the same local view broker as the thread experiment. Every request verifies the server
+boot, runtime lifetime, workspace, tab, pane and terminal. The browser passes no FAP thread ID for this view.
+The thread UI described below belongs to the earlier experiment and is disabled in the lab.
+
+## Earlier thread experiment
+
 Enable **Live views** in **Agents** with the private socket described below. Open one or more local
 threads, then select **Live views**. The current thread and up to three other open
 threads appear together. Select a title to resume reading a thread. The Terminal

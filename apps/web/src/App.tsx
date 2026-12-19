@@ -118,6 +118,7 @@ import { useRenameRequest } from "./lib/useRenameRequest.ts";
 import { useSearchRequest } from "./lib/useSearchRequest.ts";
 import { fileViewerKey, useFilePanels } from "./lib/useFilePanels.ts";
 import { useActivitySelection } from "./lib/useActivitySelection.ts";
+import { BrowserTabContext, useOpenBrowserTab } from "./lib/browserTabs.ts";
 import { usePaneCoverage } from "./lib/usePaneCoverage.ts";
 import { useT } from "./lib/i18n.ts";
 import { useConnectionChip, useServerMessageHandler } from "./lib/useConnectionChip.ts";
@@ -741,6 +742,7 @@ export function App() {
   const machineIds = useMemo(() => machines.map((machine) => machine.id), [machines]);
   const onRosterOpen = useCallback((machineId: string, paneId: string | null, focusInput = true): void => { selectTarget(machineId, paneId, undefined, false, focusInput); }, [selectTarget]);
   const selectActivity = useActivitySelection(filePanelAvailable ? monitorScope : null, selectedPane, onRosterOpen);
+  const openBrowserTab = useOpenBrowserTab(monitorScope, selectedWorkspace?.workspace_id, localSnapshot, load, onRosterOpen);
   const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
   const onSidebarUsageLogin = useCallback((paneId: string): void => { selectTarget("local", paneId, "terminal"); void load(); }, [selectTarget, load]);
   const onSidebarSetup = useCallback((machine: Machine, update = false): void => { setUpdateRemote(update); setMachineDialog(machine); }, []);
@@ -839,6 +841,7 @@ export function App() {
 
         <StoppedSessionsContext.Provider value={stoppedApi}>
         <OpenFileContext.Provider value={selectedPaneId !== null ? viewFile : null}>
+        <BrowserTabContext.Provider value={openBrowserTab}>
         <WebPanelContext.Provider value={openWebPage}>
         <div ref={paneColumnRef} className={cn("pane-column flex flex-auto flex-col min-w-0 min-h-0", chatShown && "is-chat", hasTabMenu && "has-tab-menu")} inert={drawerModal || undefined}>
         {/* Actionable PC and pairing requests always render directly, never folded into NoticeSlot. */}
@@ -904,6 +907,7 @@ export function App() {
           connectionWord={headerConnection === "reconnecting" || headerConnection === "failed" ? connectionWord(headerConnection, t) : chipConnected ? t("Connected") : connWord} />}</SessionSummaryContext.Consumer>}
         </div>
         </WebPanelContext.Provider>
+        </BrowserTabContext.Provider>
         </OpenFileContext.Provider>
         </StoppedSessionsContext.Provider>
         {viewing !== null && fileDocked && <MachineContext.Provider value={viewing.machineId}><LazySurface mode="docked" onClose={closeFile} resetKey={fileViewerKey(viewing)}>
@@ -915,9 +919,9 @@ export function App() {
           panelStart={filePanelAvailable ? <FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} /> : undefined} />
         {monitorOpen && selectedWorkspace && localSnapshot &&
           <LazySurface mode={monitorDock ? "pane" : "sheet"} onClose={closeMonitor} resetKey={monitorScope}>
-            <ActivityPanel key={monitorScope} snapshot={localSnapshot} workspace={selectedWorkspace.workspace_id}
+            <ActivityPanel key={monitorScope} snapshot={localSnapshot} workspace={selectedWorkspace.workspace_id} bootId={health?.web_ui?.boot_id ?? undefined}
               wide={wideScreen} dock={monitorDock} current={selectedPaneId} onClose={closeMonitor}
-              onSelect={selectActivity} />
+              onSelect={selectActivity} openTab={openBrowserTab} />
           </LazySurface>}
       </div>
       </PanePressContext.Provider>

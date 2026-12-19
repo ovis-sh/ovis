@@ -5,6 +5,7 @@ import type { PaneReadResult, SessionSnapshot } from "../../../../packages/proto
 import { activityPage, activityPanes, currentActivityPane, pageOwner, visibleExcerpt } from "./activityPreview.ts";
 import { previewQueue, readActivityPage, readVisiblePane, watchPreview } from "./activityReads.ts";
 import { host } from "./host.ts";
+import { browserTab } from "./browserTabs.ts";
 
 afterEach(() => mock.restore());
 
@@ -53,6 +54,21 @@ it("keeps six visible lines without control characters, scrollback or another pa
   expect(visibleExcerpt(first.pane, { ...screen, text: "before\n1\n2\n  3\n\n4\n5\n6\u0007\u202e\n───\n" })).toBe("1\n2\n  3\n4\n5\n6");
   for (const changes of [{ source: "recent" as const }, { pane_id: "other" }, { tab_id: "b" }, { workspace_id: "away" }]) {
     expect(visibleExcerpt(first.pane, { ...screen, ...changes })).toBeNull();
+  }
+});
+
+it("uses the dedicated tab while preserving the controller and never covers an agent or a replacement terminal", () => {
+  const dedicated: BrowserPanel = { ...panel, owners: [state.control!.agent, { ...owner, placement: "tab" }] };
+  const row = rows.find(p => p.pane.pane_id === "p2")!;
+  const page = activityPage(rows, dedicated, state)!;
+  expect(page.dedicated).toBe(true);
+  expect(page.owner.key).toBe(row.key);
+  expect(page.source.key).toBe(first.key);
+  expect(browserTab([dedicated], [row.pane], "local")).toBe(dedicated);
+  expect(browserTab([dedicated], [row.pane, first.pane], "local")).toBeUndefined();
+  expect(browserTab([dedicated], [row.pane], "different")).toBeUndefined();
+  for (const change of [{ agent: "agy" }, { terminal_id: "replacement" }, { tab_id: "moved" }]) {
+    expect(browserTab([dedicated], [{ ...row.pane, ...change }], "local")).toBeUndefined();
   }
 });
 

@@ -43,6 +43,8 @@ export interface BrowserControlsOptions {
   newKey?: (() => string) | undefined;
   /** agents' own DevTools Protocol connections to their pages, on a loopback listener that runs while a control is left */
   cdp?: boolean | undefined;
+  /** Only the local experiment opts into resuming untouched display-only landing pages. */
+  recoverDisplays?: boolean | undefined;
 }
 
 interface Control {
@@ -87,6 +89,7 @@ export class BrowserControls {
   private changes = 0;
   /** the server is stopping: a start that resumes after it opens no browser */
   private stopped = false;
+  private checkedDisplays = false;
   private readonly now: () => number;
   private readonly newKey: () => string;
   private readonly cdp: AgentCdpServer | null;
@@ -150,6 +153,30 @@ export class BrowserControls {
     const control = this.controls.get(panelId) ?? this.begin(panelId, agent, false, null);
     await control.ready;
     if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
+    this.remember(control);
+  }
+
+  private remember(control: Control) {
+    if (!this.options.recoverDisplays || control.ended || control.keyHash !== null || control.fresh || control.turn !== 0) return;
+    const snapshot = this.local()?.snapshot;
+    if (snapshot) this.options.panels.rememberDisplay(control.panelId, control.agent, snapshot);
+  }
+
+  /** The first connected roster supplies the authoritative runtime. No window or
+   * viewer request can bring a page back, and no previous driver can act on it. */
+  private resumeDisplays() {
+    if (!this.options.recoverDisplays || this.checkedDisplays || this.stopped) return;
+    const machine = this.local();
+    if (machine?.state !== "connected" || !machine.snapshot?.herdr_lifetime || !machine.snapshot.panes.length) return;
+    this.checkedDisplays = true;
+    for (const pin of this.options.panels.takeDisplays(machine.snapshot)) {
+      const live = this.controls.get(pin.id);
+      if (live) { this.remember(live); continue; }
+      const control = this.begin(pin.id, { pane_id: pin.pane, tab_id: pin.tab, terminal_id: pin.terminal }, false, null);
+      void control.ready.then(() => this.remember(control)).catch(() => {
+        // A browser missing at startup must leave HC and the host usable.
+      });
+    }
   }
 
   /** A first control can use the displayed page without navigating again. A second explicit
@@ -167,6 +194,7 @@ export class BrowserControls {
         if (held.keyHash !== null) throw new BrowserPanelRefused("browser_control_held");
         const key = this.newKey();
         held.keyHash = hash(key);
+        this.options.panels.forgetDisplay(panelId);
         return this.started(held, key);
       }
       this.lapse(held);
@@ -406,6 +434,7 @@ export class BrowserControls {
       throw new BrowserPanelRefused("browser_control_ended");
     }
     const took = control.holder !== "person" || this.now() >= control.personUntil;
+    if (control.turn === 0) this.options.panels.forgetDisplay(panelId);
     control.holder = "person";
     control.personUntil = this.now() + PERSON_HOLD_MS;
     control.turn += 1;
@@ -489,6 +518,7 @@ export class BrowserControls {
 
   private end(control: Control): void {
     if (control.ended) return;
+    if (!this.stopped) this.options.panels.forgetDisplay(control.panelId);
     control.ended = true;
     clearTimeout(control.release);
     if (this.controls.get(control.panelId) === control) this.controls.delete(control.panelId);
@@ -526,6 +556,7 @@ export class BrowserControls {
   /** Ends each control whose panel or agent pane is gone. */
   observe(): void {
     for (const control of [...this.controls.values()]) if (this.agentLeft(control)) this.end(control);
+    this.resumeDisplays();
   }
 
   stop(): void {

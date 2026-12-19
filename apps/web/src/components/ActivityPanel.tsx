@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowUpRight, Globe, LayoutGrid, PanelRight, SquareTerminal, X } from "lucide-react";
+import { ArrowUpRight, Globe, LayoutGrid, MonitorPlay, PanelRight, PanelsTopLeft, SquareTerminal, X } from "lucide-react";
+import type { OpenBrowserTab } from "../lib/browserTabs.ts";
+import { ActivityScreens, useScreenAccess } from "./ActivityScreens.tsx";
 import { agentDisplayName } from "../../../../packages/protocol/agent-names.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
@@ -19,8 +21,9 @@ import { UiTooltip, UiTooltipContent, UiTooltipTrigger } from "./ui/Tooltip.tsx"
 import { cn } from "./ui/cn.ts";
 import "./ActivityPanel.css";
 
-type Filter = "agents" | "browser" | "all";
+type Filter = "agents" | "browser" | "all" | "screens";
 export interface ActivityPanelProps {
+  bootId?: string | undefined;
   snapshot: SessionSnapshot;
   workspace: string;
   current: string | null;
@@ -28,6 +31,7 @@ export interface ActivityPanelProps {
   wide: boolean;
   onClose: () => void;
   onSelect: (paneId: string, page?: ActivityPage) => void;
+  openTab?: OpenBrowserTab | null;
 }
 
 function stateName(row: ActivityPane, t: Translate) {
@@ -115,7 +119,7 @@ function Tile({ row, page, queue, current, open, peek }: TileProps) {
   );
 }
 
-function Contents({ snapshot, workspace, current, onSelect, onClose, wide, grid, toggleGrid, filter, setFilter, modal }: ActivityPanelProps & {
+function Contents({ snapshot, workspace, current, onSelect, onClose, wide, grid, toggleGrid, filter, setFilter, modal, bootId, openTab }: ActivityPanelProps & {
   grid: boolean; toggleGrid: () => void; filter: Filter; setFilter: (value: Filter) => void; modal: boolean;
 }) {
   const t = useT();
@@ -124,23 +128,25 @@ function Contents({ snapshot, workspace, current, onSelect, onClose, wide, grid,
   const store = useRosterStore();
   const live = useRosterSnapshot(LOCAL_MACHINE, snapshot, visible);
   const [queue] = useState(() => previewQueue());
+  const screenCall = useScreenAccess(bootId);
+  const screens = filter === "screens";
   const [stale, setStale] = useState(false);
   const checking = useRef<AbortController | null>(null);
   useEffect(() => () => { checking.current?.abort(); }, [filter, visible]);
-  const panes = visible && live.herdr_lifetime === snapshot.herdr_lifetime ? activityPanes(live, workspace) : [];
+  const panes = (visible || screens) && live.herdr_lifetime === snapshot.herdr_lifetime ? activityPanes(live, workspace) : [];
   useSyncExternalStore(browserPanels.subscribe, browserPanels.snapshot, browserPanels.snapshot);
-  const panels = browserPanels.list().filter(panel => pageOwner(panes, panel));
+  const panels = screens ? [] : browserPanels.list().filter(panel => pageOwner(panes, panel));
   const pages = useActivityPages(queue, panes, panels);
   const tiles: { row: ActivityPane; page?: ActivityPage }[] = [];
   for (const row of panes) {
     const served = pages.filter(page => page.source.key === row.key);
     if (served.length) {
       for (const page of served) tiles.push({ row, page });
-    } else if (filter === "all" || (filter === "agents" && (row.kind || row.name))) {
+    } else if ((filter === "all" && !pages.some(page => page.dedicated && page.owner.key === row.key)) || (filter === "agents" && (row.kind || row.name))) {
       tiles.push({ row });
     }
   }
-  const open = async (row: ActivityPane, page?: ActivityPage) => {
+  const open = async (row: ActivityPane, page?: ActivityPage, separate = false) => {
     checking.current?.abort();
     if (page) {
       // A click on a still frame may arrive after a page changed hands or was replaced.
@@ -161,6 +167,11 @@ function Contents({ snapshot, workspace, current, onSelect, onClose, wide, grid,
       setStale(true); return;
     }
     setStale(false);
+    if (separate && page && openTab) {
+      try { await openTab(page.id); onClose(); }
+      catch { setStale(true); }
+      return;
+    }
     if (modal || page) onClose();
     onSelect(target.pane.pane_id, page);
   };
@@ -181,16 +192,30 @@ function Contents({ snapshot, workspace, current, onSelect, onClose, wide, grid,
       <div className="activity-filters" role="group" aria-label={t("Preview source")}>
         {options.map(([key, name]) => <button key={key} type="button" aria-pressed={key === filter} data-preview-filter={key}
           onClick={() => { setStale(false); setFilter(key); }}>{name}</button>)}
+        {screenCall && <button type="button" className="activity-screen-filter" data-preview-filter="screens"
+          aria-label={t("Shared screens")} title={t("Shared screens")} aria-pressed={filter === "screens"}
+          onClick={() => { setStale(false); setFilter("screens"); }}><MonitorPlay size={15} aria-hidden="true" /></button>}
       </div>
       {stale && <p className="activity-warning" role="alert">{t("This pane moved or closed. Check the workspace.")}</p>}
+      {screens && screenCall && bootId && live.herdr_lifetime ? <ActivityScreens call={screenCall} bootId={bootId}
+        lifetime={live.herdr_lifetime} workspace={workspace} panes={panes} current={current} queue={queue} /> :
       <div className="activity-tiles" key={filter}>
-        {tiles.map(item => <Tile key={JSON.stringify([item.row.key, item.page?.id, item.page?.target, item.page?.started])}
-          {...item} current={current} queue={queue} peek={fine && wide && !grid} open={(row, page) => void open(row, page)} />)}
+        {tiles.map(item => {
+          const key = JSON.stringify([item.row.key, item.page?.id, item.page?.target, item.page?.started]);
+          const tile = <Tile key={key} {...item} current={current} queue={queue} peek={fine && wide && !grid}
+            open={(row, page) => void open(row, page)} />;
+          if (!openTab || !item.page || item.page.dedicated || filter !== "browser") return tile;
+          return <div className="activity-tab-card" key={key}>
+            {tile}
+            <button type="button" className="icon-button" aria-label={t("View in separate tab")} title={t("View in separate tab")}
+              onClick={() => void open(item.row, item.page, true)}><PanelsTopLeft size={15} aria-hidden="true" /></button>
+          </div>;
+        })}
         {visible && !tiles.length && <div role="status" className="activity-empty">
           {filter === "browser" ? <Globe size={22} aria-hidden="true" /> : <SquareTerminal size={22} aria-hidden="true" />}
           <span>{filter === "browser" ? t("No agent is browsing here.") : filter === "agents" ? t("No agents in this workspace.") : t("No panes to preview.")}</span>
         </div>}
-      </div>
+      </div>}
     </>
   );
 }

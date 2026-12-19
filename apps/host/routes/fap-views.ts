@@ -1,6 +1,7 @@
 import { FAP_WHOLE_THREAD } from "../../../packages/protocol/fap-terminal.ts";
-import { FAP_VIEWS_PATH, type ViewSnapshot, type WorkerViews } from "../../../packages/protocol/fap-views.ts";
+import { FAP_VIEWS_PATH, type ScreenIdentity, type ScreenList, type SharedScreen, type ViewSnapshot, type WorkerViews } from "../../../packages/protocol/fap-views.ts";
 import { personInput } from "../../../packages/protocol/browser-control.ts";
+import { fromSdkCaller } from "../../../packages/protocol/delegation.ts";
 import { heldCoreEndpoint } from "../herdr-core/runtime.ts";
 import { untilAborted } from "../panes/prompt-answer-keys.ts";
 import { hostBridge } from "../services/fap/bridge.ts";
@@ -13,6 +14,7 @@ const reply = (body: object, code = 200) => jsonResponse(body, code, { "cache-co
 const missing = () => reply({ error: { code: "view_unavailable", message: "This worker view is no longer available." } }, 409);
 const denied = () => reply({ error: { code: "owner_only", message: "Use a direct owner connection for worker views." } }, 403);
 const actions = new Set(["read", "frame", "input", "handBack", "publish", "stop", "heartbeat", "offer", "answer", "receive", "leave", "picture", "preview"]);
+const screenActions = new Set(["publish", "stop", "heartbeat", "offer", "answer", "receive", "leave", "picture", "preview"]);
 const MAX_BODY = 200_000;
 
 /** The preview limit also applies to uploads without a Content-Length header. */
@@ -69,6 +71,34 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]);
   const allowed = () => !signal.aborted && current() && heldCoreEndpoint() === endpoint && stillDrives(route);
   try {
+    if (data.scope === "workspace-screen") {
+      if (!personCaller(route, { device: false }) || !allowed() || fromSdkCaller(request.headers)) return denied();
+      if (action !== "screens" && (typeof action !== "string" || !screenActions.has(action))) return reply({}, 400);
+      // Resolve the workspace and all three terminal identifiers again before giving
+      // out even a preview. A relay, a watcher or the SDK cannot publish here.
+      if (action === "publish" && !local) return denied();
+      const snapshot = await untilAborted(Promise.resolve(core.passiveSnapshot()), signal);
+      if (!allowed() || !snapshot?.herdr_lifetime || snapshot.herdr_lifetime !== data.lifetime ||
+        !snapshot.workspaces.some(w => w.workspace_id === data.workspaceId)) return missing();
+      const host = JSON.stringify(["workspace-screen", bootId, snapshot.herdr_lifetime]);
+      const screens: SharedScreen[] = [];
+      for (const pane of snapshot.panes) {
+        if (pane.workspace_id !== data.workspaceId || !pane.terminal_id || pane.restore_error) continue;
+        const identity: ScreenIdentity = { scope: "workspace-screen", bootId, lifetime: snapshot.herdr_lifetime,
+          workspaceId: pane.workspace_id, paneId: pane.pane_id, tabId: pane.tab_id, terminalId: pane.terminal_id };
+        // This address can never match a whole FAP thread ID on the driver socket.
+        const address = JSON.stringify([identity.workspaceId, identity.tabId, identity.paneId, identity.terminalId]);
+        if (action === "screens") {
+          const share = broker.desktop(host, address);
+          if (share) screens.push({ ...identity, shareId: share.share_id, preview: broker.preview(host, address) });
+          continue;
+        }
+        if (identity.paneId !== data.paneId || identity.tabId !== data.tabId || identity.terminalId !== data.terminalId) continue;
+        const answer = broker.signal(host, address, data, local);
+        return answer ? reply(answer) : missing();
+      }
+      return action === "screens" ? reply({ local, screens } satisfies ScreenList) : missing();
+    }
     if (action === "connect") {
       if (!allowed()) return missing();
       const hello = await untilAborted(hostBridge().hello(), signal);
