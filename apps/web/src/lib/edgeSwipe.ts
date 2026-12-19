@@ -265,8 +265,13 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
       const rect = active.drawer.getBoundingClientRect();
       const width = rect.width > 0 ? rect.width : active.width;
       const shown = width > 0 ? Math.min(width, Math.max(0, width + rect.left)) : (active.targetOpen ? width : 0);
-      active.abort("hold");
-      caught = { drawer: active.drawer, scrim: active.scrim, width, shown, targetOpen: active.targetOpen };
+      const remaining = active.targetOpen ? width - shown : shown;
+      if (remaining <= 1) {
+        active.abort("finish");
+      } else {
+        active.abort("hold");
+        caught = { drawer: active.drawer, scrim: active.scrim, width, shown, targetOpen: active.targetOpen };
+      }
     } else if (caughtSettle !== null) {
       caught = caughtSettle;
       caughtSettle = null;
