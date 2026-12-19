@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { linuxCodexStartup } from "../agents/codex/codex-processes.ts";
+import { linuxCodexStartup } from "./codex-startup.ts";
 import { descendantProcesses, windowsProcessTable } from "../platform/windows-processes.ts";
 import { jobProcessesBelow, linuxForegroundJob } from "../platform/foreground-job.ts";
 import { PAINT_END } from "./attach-session.ts";
