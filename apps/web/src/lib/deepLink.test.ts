@@ -3,6 +3,15 @@ import { describe, expect, it } from "bun:test";
 import { fileFromLink, isNavigation, linkSearch, linksSomewhere, readLink, resolveLink, slugOf, workspacePane } from "./deepLink.ts";
 
 describe("deep links", () => {
+  it("drops retired agent controls without discarding the selected pane or unrelated query fields", () => {
+    const old = "?pane=t3&view=terminal&fap=tasks&fap=1&fap_thread=xyz&fap_cwd=%2Fdir&fap_harness=agy&keep=fap%3D1";
+    const current = new URLSearchParams(linkSearch(readLink(old), old));
+    expect(current.get("pane")).toBe("t3");
+    expect(current.get("view")).toBe("terminal");
+    expect(current.get("keep")).toBe("fap=1");
+    expect([...current.keys()].filter(key => key.startsWith("fap"))).toEqual([]);
+  });
+
   it("keeps an absolute file on its PC without requiring a live pane", () => {
     for (const file of ["/tmp/한글 #1 & notes.MD", "C:\\docs\\notes.markdown"]) {
       const link = { machine: "remote-box", workspace: null, pane: null, view: null, file, settings: null };

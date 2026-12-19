@@ -1,5 +1,5 @@
 import type { ReactNode, RefObject } from "react";
-import { ChevronDown, Ellipsis, Eye, FolderOpen, GitPullRequest, Menu, MessageCircle, MessagesSquare, PanelLeft, Plus, Search, SquareTerminal, Target, X } from "lucide-react";
+import { ChevronDown, Ellipsis, Eye, FolderOpen, GitPullRequest, Menu, MessageCircle, PanelLeft, Plus, Search, SquareTerminal, Target, X } from "lucide-react";
 import { cn } from "./components/ui/cn.ts";
 import { AgentMark } from "./components/AgentMark.tsx";
 import { agentName } from "./lib/runtimeMove.ts";
@@ -229,9 +229,6 @@ export interface AppHeaderProps {
   moreCrumbGoal: string | null;
   filesBeside: boolean;
   toggleFiles: () => void;
-  fapAvailable?: boolean;
-  fapOpen?: boolean;
-  onToggleFap?: () => void;
   onOpenPullRequests?: (() => void) | undefined;
 }
 
@@ -243,8 +240,7 @@ export function AppHeader({
   selectedWorkspace, targetHerdr, shownHerdr, selectedAgent, terminalAttach, view, pressPane, setView, alertsOffDot, headerConnection, chipConnected,
   connWord, session, sessionLines, sessionShort, position, actions, herdrPrefixWaiting, pcSwitch, shortcutTitle, isSheetWidth, tabsInHeader, tabSheet,
   toggleTabSheet, closeTabSheet, more, toggleMore, closeMore, moreGroup, closeMoreGroup, groupItems, moreItems, chatShown, preloadFiles, phoneTabRow,
-  workspaceTabCount, stripInHeader, statusBarShown, showWaiting, moreBase, moreCrumbGoal, filesBeside, toggleFiles,
-  fapAvailable = false, fapOpen = false, onToggleFap, onOpenPullRequests
+  workspaceTabCount, stripInHeader, statusBarShown, showWaiting, moreBase, moreCrumbGoal, filesBeside, toggleFiles, onOpenPullRequests,
 }: AppHeaderProps) {
   const t = useT();
   const moreButton = <SessionSummaryContext.Consumer>{({ waiting }) => {
@@ -404,19 +400,6 @@ export function AppHeader({
             </button>
             <span className={cn("lens-thumb absolute top-[var(--space-half)] bottom-[var(--space-half)] left-[var(--space-half)] w-[calc(50%-var(--space-px-3))] bg-[var(--tab-open-bg)] rounded-sm shadow-thumb [transition:transform_var(--dur-base)_var(--ease-spring)] motion-reduce:transition-none [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:right-[var(--space-half)] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:w-auto [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:h-[calc(50%-var(--space-px-3))] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:bottom-auto", view === "terminal" && "[transform:translateX(calc(100%+var(--space-half)))] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:[transform:translateY(calc(100%+var(--space-half)))]")} aria-hidden="true" />
           </div>
-        )}
-        {fapAvailable && onToggleFap && (
-          <button
-            type="button"
-            className={`${HEADER_TEXT_BTN_CLS} is-icon w-[var(--bar-control-h)] p-0 justify-center aria-pressed:bg-accent-tint aria-pressed:text-accent`}
-            title={t("Agents")}
-            aria-label={t("Agents")}
-            data-testid="fap-toggle-btn"
-            aria-pressed={fapOpen}
-            onClick={onToggleFap}
-          >
-            <MessagesSquare aria-hidden="true" />
-          </button>
         )}
         {onOpenPullRequests && wideScreen && (
           <button type="button" className={`${HEADER_TEXT_BTN_CLS} is-icon w-[var(--bar-control-h)] p-0 justify-center`} aria-label={t("Pull requests")} title={t("Pull requests")} onClick={onOpenPullRequests}>
