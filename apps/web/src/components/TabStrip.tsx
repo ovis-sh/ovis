@@ -866,7 +866,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                   ? cn(
                       "items-center flex-none min-w-0 h-[var(--touch-target)] mb-0 bg-transparent border-0 rounded-sm",
                       active
-                        ? "is-active max-w-[min(10rem,100%)] before:content-[''] before:absolute before:inset-y-[var(--space-1-5)] before:inset-x-0 before:bg-[var(--tab-open-bg)] before:border-[length:var(--hairline)] before:border-solid before:border-[var(--tab-open-border)] before:shadow-[var(--tab-open-shadow)] before:rounded-sm before:pointer-events-none"
+                        ? "is-active max-w-[min(7rem,100%)] before:content-[''] before:absolute before:inset-y-[var(--space-1-5)] before:inset-x-0 before:bg-[var(--tab-open-bg)] before:border-[length:var(--hairline)] before:border-solid before:border-[var(--tab-open-border)] before:shadow-[var(--tab-open-shadow)] before:rounded-sm before:pointer-events-none"
                         : "max-w-[6rem]",
                     )
                   : browserTabs
