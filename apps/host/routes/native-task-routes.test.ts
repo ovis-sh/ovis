@@ -406,7 +406,7 @@ describe("borrowed worker lifecycle", () => {
   });
 
   it("tracks one verified assignment through the native task report, keeping its key and worker", async () => {
-    const { client, orders, accepted, nativeTasks } = host(undefined, "codex", "agy");
+    const { client, state, orders, accepted, nativeTasks } = host(undefined, "codex", "agy");
     spyOn(caps, "capabilities").mockReturnValue(caps.HERDR_CORE);
     spyOn(runtime, "heldCoreEndpoint").mockReturnValue("/isolated");
     spyOn(runtime, "hcMachine").mockReturnValue(null);
@@ -416,19 +416,32 @@ describe("borrowed worker lifecycle", () => {
       call: async () => ({ address: "terminal-B", pid: 456, created_ms: 1, state: "live", labels: {}, cwd: "/work" }),
     } as never);
     const report = Promise.withResolvers<string>();
+    const selection = Promise.withResolvers<() => Promise<borrower.BorrowSelection | undefined>>();
     const thread = crypto.randomUUID();
     spyOn(borrower, "runBorrowedTask").mockImplementation(async (_id, message, owner) => {
       const target = await owner.inspect();
       if (!target) throw new Error("missing target");
+      selection.resolve(owner.inspect);
       report.resolve(owner.dispatch({ ...target, message, thread, turn_id: "t0001", signal: new AbortController().signal }));
+      await report.promise;
     });
     const request = { ...assignment, borrow: "full-access" as const };
     const task = await invokeSurface(client, "tasks.assign", request) as NativeTask;
     await accepted;
     expect(await client.tasks.assign(request)).toMatchObject({ id: task.id, surface: "terminal-borrowed", threadId: thread });
     await expect(client.tasks.assign(assignment)).rejects.toMatchObject({ code: "task_key_reused" });
+    const inspect = await selection.promise;
+    state.session = "written";
+    const proof = spyOn(agy, "agyFirstTask").mockResolvedValue({ request: "unrelated", bindings: [assignment.target.binding] });
+    expect(await inspect()).toBeUndefined();
+    proof.mockResolvedValue({ request: orders[0]!, bindings: [assignment.target.binding] });
+    expect((await inspect())?.conversation).toBe(assignment.target.binding);
     await client.tasks.report(task.id, { by: "B", outcome: "completed", summary: "reviewed" });
     expect(await report.promise).toBe("reviewed");
+    await nativeTasks.awaitReturn(task.id);
+    expect((await inspect())?.conversation).toBe(assignment.target.binding);
+    state.session = "replacement";
+    expect(await inspect()).toBeUndefined();
     expect(orders).toHaveLength(1);
     nativeTasks.stop();
   });

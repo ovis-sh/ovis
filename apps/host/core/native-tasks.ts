@@ -406,13 +406,18 @@ export class NativeTasks {
     return this.agyRequests.has(row) && row.targetHash !== digest(binding);
   }
 
+  matchesTarget(id: string, by: string, binding: string,
+    first?: { request: string; bindings: (string | null)[] } | null): boolean {
+    const row = this.row(id);
+    return row.task.to === by && !!(row.targetHash === digest(binding) || (first && this.agyRequests.get(row) === digest(first.request)
+      && first.bindings.some(original => original && digest(original) === row.targetHash)));
+  }
+
   report(id: string, by: string, binding: string, report: TaskReport, uploads: readonly WorkerArtifact[] = [],
     first?: { request: string; bindings: (string | null)[] } | null): NativeTask {
     const row = this.row(id);
     const task = row.task;
-    const matches = row.targetHash === digest(binding) || (first && this.agyRequests.get(row) === digest(first.request)
-      && first.bindings.some(original => original && digest(original) === row.targetHash));
-    if (task.to !== by || !matches || !["accepted", "working", "done", "unknown"].includes(task.state)) {
+    if (!this.matchesTarget(id, by, binding, first) || !["accepted", "working", "done", "unknown"].includes(task.state)) {
       throw new NativeTaskError("task_target_changed", "Only the originally selected conversation can report this task.");
     }
     if (task.report) {

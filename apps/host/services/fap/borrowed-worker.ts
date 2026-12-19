@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 import type { Terminal } from "../../../../packages/hc/hc-api.generated.ts";
 import { FAP_WHOLE_THREAD } from "../../../../packages/protocol/fap-terminal.ts";
-import { localSdk, nativeEnabled, sdkModule, type LocalSdk } from "./native-sdk.ts";
+import { localSdk, nativeEnabled, loadNativeModule, type LocalSdk } from "./native-sdk.ts";
 
 export interface BorrowSelection {
   core_id: string;
@@ -20,7 +20,7 @@ interface Modules { open: (cwd: string) => Promise<LocalSdk>; borrow: Borrow }
 
 async function load(): Promise<Modules> {
   if (!nativeEnabled()) throw new Error("Native agent SDK disabled");
-  const mod = await import(sdkModule("borrow")) as { borrowTerminal: Borrow };
+  const mod = await loadNativeModule("borrow") as { borrowTerminal: Borrow };
   return { open: localSdk, borrow: mod.borrowTerminal };
 }
 

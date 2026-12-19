@@ -1,6 +1,6 @@
 import { HcConnection, HcError, HcReplyError, type Channel, type ChannelHandlers, type HcStreamMethod, type HcTransport } from "../../../../packages/hc/connection.ts";
-import type { AttachResult, HcMethod, HcMethods, SubscribeResult, TerminalAttachParams } from "../../../../packages/hc/hc-api.generated.ts";
-import { nativeEnabled, sdkModule } from "./native-sdk.ts";
+import type { AttachResult, EventsSubscribeParams, HcMethod, HcMethods, SubscribeResult, TerminalAttachParams } from "../../../../packages/hc/hc-api.generated.ts";
+import { nativeEnabled, loadNativeModule } from "./native-sdk.ts";
 
 type Frame = { kind: "data"; bytes: Uint8Array } | { kind: "resize"; cols: number; rows: number };
 interface Stream {
@@ -20,13 +20,13 @@ interface LocalCore {
   hello: { core: { id: string }; features: string[] };
   call<M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs?: number): Promise<HcMethods[M]["result"]>;
   attach(params: TerminalAttachParams): Promise<Attached>;
-  subscribe(filter: HcMethods["events.subscribe"]["params"]): Promise<Stream & { snapshot: SubscribeResult; events: AsyncIterable<unknown> }>;
+  subscribe(filter: EventsSubscribeParams): Promise<Stream & { snapshot: SubscribeResult; events: AsyncIterable<unknown> }>;
   close(): void;
 }
 type Connect = (endpoint: string) => Promise<LocalCore>;
 
 const connect: Connect = async endpoint => {
-  const mod = await import(sdkModule("hc")) as { connectHc: Connect };
+  const mod = await loadNativeModule("hc") as { connectHc: Connect };
   return mod.connectHc(endpoint);
 };
 
@@ -153,7 +153,7 @@ export class NativeHcConnection extends HcConnection {
         const view = await client.attach({ ...params, observe: params.observe === true });
         return { result: view.result, channel: streamChannel(client, view, view.frames, handlers, view.result.channel, view) };
       }
-      const feed = await client.subscribe(params as HcMethods["events.subscribe"]["params"]);
+      const feed = await client.subscribe(params as EventsSubscribeParams);
       if (!feed.snapshot.channel) throw new Error("Missing event channel");
       return { result: feed.snapshot, channel: streamChannel(client, feed, eventsOf(feed.events), handlers, feed.snapshot.channel) };
     } catch (error) { return this.fail(error, client); }

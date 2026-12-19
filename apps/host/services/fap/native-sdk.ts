@@ -19,12 +19,15 @@ export interface LocalSdk {
 }
 export type NativeConnect = (options: { workspace: string; env: ReturnType<typeof childEnv>; handed_env: Record<string, never> }) => LocalSdk;
 
-export function sdkModule(file: "sdk" | "borrow" | "hc", home = homedir()): string {
-  return pathToFileURL(join(home, ".agents", "skills", "fap-drivers", "scripts", file + ".ts")).href;
+/** The three external entry points are fixed by the host. Requests never supply module paths. */
+export async function loadNativeModule(file: "sdk" | "borrow" | "hc"): Promise<unknown> {
+  if (!nativeEnabled() || !["sdk", "borrow", "hc"].includes(file)) throw new Error("Native SDK unavailable");
+  const root = join(homedir(), ".agents", "skills", "fap-drivers", "scripts");
+  return import(pathToFileURL(join(root, file + ".ts")).href);
 }
 
 export async function localSdk(workspace = process.env["FAP_DRIVERS_WORKSPACE"] || process.env["PI_SESSION_CWD"] || homedir()) {
-  const mod = await import(sdkModule("sdk")) as { connect: NativeConnect };
+  const mod = await loadNativeModule("sdk") as { connect: NativeConnect };
   return mod.connect({ workspace, env: childEnv(), handed_env: {} });
 }
 

@@ -2,6 +2,7 @@ import { DELEGATION_ENDED } from "../../../packages/protocol/delegation.ts";
 import type { TaskAssignRequest } from "../../../packages/protocol/native-task.ts";
 import { agentOf, NativeTaskError, pinTarget } from "../core/index.ts";
 import { coreConnection, hcMachine, heldCoreEndpoint } from "../herdr-core/runtime.ts";
+import { agyFirstTask } from "../panes/agy-selection.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { runBorrowedTask, type BorrowSelection } from "../services/fap/borrowed-worker.ts";
 import { nativeEnabled } from "../services/fap/native-sdk.ts";
@@ -20,6 +21,7 @@ export async function borrowedAssignment(route: RouteRequest, input: TaskAssignR
   const { agent, target, to } = input;
   const live = () => current() && endpoint !== null && endpoint === heldCoreEndpoint() && canBorrow(route);
   const fail = () => new NativeTaskError("task_target_changed", "Check the original terminal before assigning this task.");
+  let confirmed = target;
   const inspect = async () => {
     if (!live() || agent === "pi") return;
     const roster = await passiveSnapshot();
@@ -29,8 +31,18 @@ export async function borrowedAssignment(route: RouteRequest, input: TaskAssignR
     const hc = coreConnection();
     const [worker, terminal, hello] = await Promise.all([pinTarget(roster, to),
       hc.call("terminal.get", { terminal: pane.terminal_id }, 3000), hc.hello()]);
-    if (!worker || worker.pin.binding !== target || worker.pin.terminal !== terminal.address || worker.agent !== agent
+    if (!worker || worker.pin.terminal !== terminal.address || worker.agent !== agent
       || terminal.address !== pane.terminal_id || !live()) return;
+    // After the first send, agy may replace its empty visit with a saved ledger.
+    // Only the original task's exact first request can prove that transition.
+    const binding = worker.pin.binding;
+    if (binding !== confirmed) {
+      if (agent !== "agy" || confirmed !== target || !roster.herdr_lifetime || !tasks.get(id).delegationId) return;
+      const proof = tasks.needsFirstRequest(id, binding)
+        ? await agyFirstTask(pane, roster.herdr_lifetime, binding).catch(() => null) : null;
+      if (!live() || !tasks.matchesTarget(id, to, binding, proof)) return;
+      confirmed = binding;
+    }
     const selection: BorrowSelection = { conversation: target, terminal, core_id: hello.core.id, harness: agent };
     return { selection, worker, parent, roster };
   };
