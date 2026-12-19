@@ -157,3 +157,25 @@ export function UiMenuItem({
     />
   );
 }
+
+export const UiMenuRadioGroup = Menu.RadioGroup;
+
+export interface UiMenuRadioItemProps extends Omit<Menu.RadioItem.Props, "className"> {
+  className?: string | undefined;
+}
+
+export function UiMenuRadioItem({
+  render = renderMenuButton,
+  nativeButton = true,
+  className,
+  ...props
+}: UiMenuRadioItemProps) {
+  return (
+    <Menu.RadioItem
+      render={render}
+      nativeButton={nativeButton}
+      className={cn(ITEM_CLASS, className)}
+      {...props}
+    />
+  );
+}
