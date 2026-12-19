@@ -51,6 +51,17 @@ export function createShellFailure(p: ShellPorts) {
     // change 8: a finished pairing here that its PC turns down tries the account key once, when the one rule opens the PC by it
     if (attempt.paired && attempt.accountOpen === undefined && attempt.code === false && attempt.fresh !== true && attempt.accountTried !== true
       && attempt.accountless !== true && attempt.signIn === undefined && keyRefused(error)) {
+      if (!attempt.retriedPending && p.refusedLinks.get(attempt.offer.server_id) === undefined && failureOf(error, attempt) === "revoked") {
+        const saved = await p.store.get(attempt.offer.server_id);
+        if (p.last !== attempt) return;
+        if (saved?.pending_key) {
+          const { pending_key: pending, ...rest } = saved;
+          await p.store.update(saved.server_id, () => ({ ...rest, private_key: pending.private_key, public_spki: pending.public_spki }));
+          if (p.last !== attempt) return;
+          await p.connect({ ...attempt, retriedPending: true });
+          return;
+        }
+      }
       const byKey = await accountAfterRefusal(attempt.offer.server_id);
       if (p.last !== attempt) return;
       if (byKey !== null) {
