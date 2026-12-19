@@ -4,7 +4,7 @@ import type { PcProbe, RelaySocket } from "../../../../../packages/mux/relay-cha
 import type { RelayDevice } from "../../../../../packages/mux/relay-device.ts";
 import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { isTailnetCarrier } from "../../../../../packages/mux/relay-mux.ts";
-import { relayFallback } from "../../../../../packages/protocol/relay-regions.ts";
+import { relayFallbacks } from "../../../../../packages/protocol/relay-regions.ts";
 import { keyIdOf } from "./shellState.ts";
 
 export type PcStatus =
@@ -21,10 +21,9 @@ export type PcStatus =
 /** What a check needs of a PC: a saved pairing, or an account PC's directory row (its verified key and relay). */
 export type ProbeTarget = Pick<RelayDevice, "server_id" | "server_public_key" | "relay" | "direct" | "name">;
 
-/** Primary relay plus optional global fallback when the primary is a regional relay. */
+/** Primary relay plus Ovis-owned fallback relays (global <-> regional); self-hosted stays single-relay. */
 export function probeRelays(relay: string): readonly string[] {
-  const fallback = relayFallback(relay);
-  return fallback === null ? [relay] : [relay, fallback];
+  return [relay, ...relayFallbacks(relay)];
 }
 
 /** Where a check of `device` goes (its key and every carrier): a check of another route says nothing of this one. */

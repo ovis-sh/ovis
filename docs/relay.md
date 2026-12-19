@@ -1131,12 +1131,13 @@ the same unified `RELAY_PASS` policy) closer to them; the list is `REGIONAL_RELA
   account directory listing. If a non-pinned regional relay hits three consecutive
   `relay_unreachable` failures, the PC fails over its single link to `relay.ovis.sh`. Setting
   `OVIS_RELAY_URL` pins the PC to that relay alone (no measuring, and no failover).
-- **The client connects to the PC's relay with global fallback.** A client (phone app, desktop app, or
+- **The client discovers Ovis relays in both directions.** A client (phone app, desktop app, or
   browser) tries Direct first when supported, then opens the PC's advertised relay (`offer.relay`).
   If that relay is unreachable or reports the PC offline (`RelayUnreachableError` or
   `RelayPcOfflineError`, before the PC answers), `openRelayChannelWithFallback` in
-  [`packages/mux/relay-channel.ts`](../packages/mux/relay-channel.ts) tries `relayFallback(offer.relay)`
-  (`wss://relay.ovis.sh` for a regional relay) once. A client never falls back from a self-hosted
+  [`packages/mux/relay-channel.ts`](../packages/mux/relay-channel.ts) tries the remaining Ovis-owned
+  relays from `relayFallbacks(offer.relay)` (global <-> regional) in order and persists the working
+  Ovis relay on the saved pairing after `AUTH_OK`. A client never falls back from a self-hosted
   relay, so a self-hosted one is never traded for Ovis's.
 - **Single app origin.** Every hosted-app link uses `https://app.ovis.sh` regardless of which relay
   carries the session.

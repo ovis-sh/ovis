@@ -1,10 +1,12 @@
 import { expect, it } from "bun:test";
-import { GLOBAL_APP, GLOBAL_RELAY, REGIONAL_RELAYS, relayFallback, SEOUL_RELAY } from "./relay-regions.ts";
+import { GLOBAL_APP, GLOBAL_RELAY, REGIONAL_RELAYS, relayFallbacks, SEOUL_RELAY } from "./relay-regions.ts";
 
-it("falls back from regional relays to the global relay and leaves others alone", () => {
+it("discovers Ovis-owned relays in both directions and leaves self-hosted relays alone", () => {
   expect(GLOBAL_APP).toBe("https://app.ovis.sh");
   expect(REGIONAL_RELAYS).toEqual([SEOUL_RELAY]);
-  expect(relayFallback(SEOUL_RELAY)).toBe(GLOBAL_RELAY);
-  expect(relayFallback(GLOBAL_RELAY)).toBeNull();
-  expect(relayFallback("wss://relay.example")).toBeNull();
+  expect(relayFallbacks(SEOUL_RELAY)).toEqual([GLOBAL_RELAY]);
+  expect(relayFallbacks(GLOBAL_RELAY)).toEqual([SEOUL_RELAY]);
+  expect(relayFallbacks(SEOUL_RELAY, [SEOUL_RELAY, "wss://relay-eu.ovis.sh"])).toEqual([GLOBAL_RELAY, "wss://relay-eu.ovis.sh"]);
+  expect(relayFallbacks(GLOBAL_RELAY, [SEOUL_RELAY, "wss://relay-eu.ovis.sh"])).toEqual([SEOUL_RELAY, "wss://relay-eu.ovis.sh"]);
+  expect(relayFallbacks("wss://relay.example")).toEqual([]);
 });

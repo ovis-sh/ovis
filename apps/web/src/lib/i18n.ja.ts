@@ -630,7 +630,7 @@ const BASE: Record<string, string> = {
   "On another device of your account, choose Add on {name}.": "アカウントの別のデバイスで {name} の「追加」を選んでください。",
   "Sign in again now to add it right away.": "今サインインし直すと、すぐ追加できます。",
   "This sign-in has no two-step sign-in.": "このサインインには 2 段階認証がありません。",
-  "Add this PC from another device of your account and approve the number it shows here, or scan this PC's QR code with your phone.": "アカウントの別のデバイスでこの PC の「追加」を選び、そのデバイスに表示される番号をここで承認するか、スマートフォンでこの PC の QR コードを読み取ってください。",
+  "Scan this PC's QR code with your phone to add it.": "スマートフォンでこの PC の QR コードを読み取って追加してください。",
   "To add it in one press, turn on two-step sign-in with your sign-in provider and sign in again.": "ワンクリックで追加するには、サインインに使うアカウントで 2 段階認証を有効にしてから、もう一度サインインしてください。",
   "This PC was not added in one press.": "この PC をワンクリックで追加できませんでした。",
   "This PC stopped waiting after 30 minutes.": "30分が過ぎたため、このPCは待機を終了しました。",

@@ -50,6 +50,7 @@ describe("signing in on the PC's own window", () => {
 
   beforeEach(() => {
     fake = new FakeAccountService();
+    fake.opensAll = true;
     fake.offerLinkPage(["google"]);
     popupBlocked = false;
     sent = Promise.withResolvers<string>();
@@ -74,6 +75,12 @@ describe("signing in on the PC's own window", () => {
       if (url.origin !== SERVICE) {
         if (url.pathname === "/api/health") return Response.json({ ok: true, bridge_protocol: 1, own_window: { port: PORT }, auth: { required: false, authenticated: true, via: "local", role: "drive" } });
         if (url.pathname === "/api/relay") return Response.json({ phase: relayPhase, relay: "wss://relay.ovis.example", app: "https://app.ovis.example", sessions: 0, blocked: null, error: null, server_id: SERVER, public_key: publicKey, name: "desk" });
+        if (url.pathname === "/api/account/relay-account") return new Response(null, { status: 204 });
+        if (url.pathname === "/api/account/one-press") {
+          const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { account?: string };
+          pcAccount = body.account ?? "acct_1";
+          return Response.json({ account: pcAccount });
+        }
         if (url.pathname === "/api/account/status") return Response.json({ account: pcAccount, enrolling, unlinked: [], removals: [], adds: [], blocked: [] });
         return Response.json({ error: { code: "not_found", message: "no such route" } }, { status: 404 });
       }
@@ -111,8 +118,8 @@ describe("signing in on the PC's own window", () => {
   };
   const back = async (start: string): Promise<string> => new URL((await fake.fetch(start)).headers.get("location") ?? "").search;
 
-  it("offers the providers, says it adds this PC, and lists the PC once the return comes back", async () => {
-    await page.render(<SettingsProvider><AccountSection /></SettingsProvider>);
+  it("offers the providers, says it adds this PC, and adds the PC once the return comes back", async () => {
+    await page.render(<SettingsProvider><AccountSection opensAll={() => true} /></SettingsProvider>);
     await until(() => words(page).includes("Signing in adds this PC to your account."));
     expect(buttons()).toContain("Continue with Google");
     expect(buttons()).not.toContain("Sign in and add this PC");
@@ -120,7 +127,7 @@ describe("signing in on the PC's own window", () => {
     const start = await sent.promise;
     expect(new URL(start).searchParams.get("redirect_uri")).toBe(`http://127.0.0.1:${PORT}/callback`);
     const stop = handOverReturn(await back(start), () => undefined);
-    await until(() => buttons().includes("Stop waiting"));
+    await until(() => words(page).includes("Added"));
     stop();
     expect((await indexedAccountStore.get("session"))?.provider).toBe("google");
     expect(pcPuts).toBeGreaterThan(0);
@@ -265,24 +272,30 @@ describe("the relay tab reopened already signed in", () => {
   });
 
   it("offers the one press again when the relay's switch turns it off, and that press adds the PC", async () => {
+    opensAll = true;
     state.relay = "online";
-    await mount("online");
-    await until(() => button("Add this PC to my account").length === 1);
-    state.relay = "off";
-    await page.render(tabAt("off"));
-    await until(() => relayButton().length === 1);
-    await act(async () => { page.one('button[data-relay="off"]').click(); });
-    await until(() => button("Stop waiting").length === 1);
+    try {
+      await mount("online");
+      await until(() => button("Add this PC to my account").length === 1);
+      state.relay = "off";
+      await page.render(tabAt("off"));
+      await until(() => relayButton().length === 1);
+      await act(async () => { page.one('button[data-relay="off"]').click(); });
+      await until(() => words(page).includes("Added"));
+    } finally { opensAll = false; }
   });
 
   it("goes on with a press of the add that turns the relay on while the relay's state is read again", async () => {
-    await mount("off");
-    await until(() => relayButton().length === 1);
-    relayGate = Promise.withResolvers<void>();
-    await act(async () => { page.one('button[data-relay="off"]').click(); });
-    await page.render(tabAt("online"));
-    relayGate.resolve();
-    await until(() => button("Stop waiting").length === 1);
+    opensAll = true;
+    try {
+      await mount("off");
+      await until(() => relayButton().length === 1);
+      relayGate = Promise.withResolvers<void>();
+      await act(async () => { page.one('button[data-relay="off"]').click(); });
+      await page.render(tabAt("online"));
+      relayGate.resolve();
+      await until(() => words(page).includes("Added"));
+    } finally { opensAll = false; }
   });
 
   it("adds the PC in one press from the relay tab where the PC's step-2 switch is on, as Settings does", async () => {

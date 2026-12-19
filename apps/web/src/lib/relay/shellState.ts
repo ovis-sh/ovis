@@ -284,6 +284,8 @@ export interface Attempt {
    * forgotten or replaced for it, so a Forget or a newer pairing made since (another tab) stands. null: none was saved
    */
   row?: string | null;
+  /** the saved pairing's public_spki when this attempt opened: validated inside the write transaction before promoting pending_key */
+  rowKey?: string | null;
   /** the account the pairing was prepared under, which the confirm named when it named one: what the device's record of this act goes to */
   recordFor?: string;
 }

@@ -74,9 +74,11 @@ export function createShellConnect(p: ShellPorts) {
     p.show({ kind: "connecting", name: attempt.offer.name ?? null, ...(attempt.paired && attempt.fresh !== true ? {} : { pairing: true as const }) }, attempt);
     let opened: RelayTransport;
     try {
-      // a saved pairing signs in with the row its record names: that row is the one this attempt may forget
+      // a saved pairing signs in with the row its record names: that row is the one this attempt may forget or promote
       if (attempt.paired && attempt.accountOpen === undefined && attempt.row === undefined) {
-        attempt.row = (await p.store.get(attempt.offer.server_id))?.device_id ?? null;
+        const existing = await p.store.get(attempt.offer.server_id);
+        attempt.row = existing?.device_id ?? null;
+        attempt.rowKey = existing?.public_spki ?? null;
         if (controller.signal.aborted) return;
       }
       const accountOpen = attempt.accountOpen;

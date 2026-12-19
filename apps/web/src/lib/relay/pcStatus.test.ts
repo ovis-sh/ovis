@@ -56,11 +56,16 @@ describe("checking a saved PC", () => {
     expect(await checkPc(device({ relay: "wss://relay.example" }), { relay: socket }, probes({ "wss://relay.example": { kind: "refused" } }).probe)).toEqual({ kind: "offline", reason: "refused", at: expect.any(Number) });
   });
 
-  it("probes only the saved relay when it is global or self-hosted", async () => {
-    const globalOnly = probes({ "wss://relay.ovis.sh": { kind: "silent" } });
-    expect(await checkPc(device({ relay: "wss://relay.ovis.sh" }), { relay: socket }, globalOnly.probe))
+  it("discovers a PC across Ovis relays in both directions and probes only the saved relay when self-hosted", async () => {
+    const globalToRegional = probes({ "wss://relay.ovis.sh": { kind: "silent" }, "wss://relay-ap.ovis.sh": { kind: "answered", ms: 25 } });
+    expect(await checkPc(device({ relay: "wss://relay.ovis.sh" }), { relay: socket }, globalToRegional.probe))
+      .toEqual({ kind: "answered", route: "relay", relay: "wss://relay-ap.ovis.sh", rttMs: 25 });
+    expect(globalToRegional.asked).toEqual(["wss://relay.ovis.sh", "wss://relay-ap.ovis.sh"]);
+
+    const globalOffline = probes({ "wss://relay.ovis.sh": { kind: "silent" }, "wss://relay-ap.ovis.sh": { kind: "silent" } });
+    expect(await checkPc(device({ relay: "wss://relay.ovis.sh" }), { relay: socket }, globalOffline.probe))
       .toEqual({ kind: "offline", reason: "pc", at: expect.any(Number) });
-    expect(globalOnly.asked).toEqual(["wss://relay.ovis.sh"]);
+    expect(globalOffline.asked).toEqual(["wss://relay.ovis.sh", "wss://relay-ap.ovis.sh"]);
 
     const selfHosted = probes({ "wss://relay.example": { kind: "silent" } });
     expect(await checkPc(device({ relay: "wss://relay.example" }), { relay: socket }, selfHosted.probe))
