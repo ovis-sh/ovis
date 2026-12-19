@@ -18,6 +18,8 @@ export type MergedUsage = ProviderUsage & {
   readonly problemFromHub?: true;
   /** Remote PC name when this entry came from a connected PC in `All PCs` unified mode. */
   readonly originPc?: string;
+  /** True when the account exists only on remote PC(s) and has no local PC membership. */
+  readonly remoteOnly?: true;
 };
 
 export interface UsageSourceSnapshot {
@@ -279,23 +281,41 @@ export function mergeUsageReports(
       }
     }
 
-    // Merge any strictly fresher individual windows from sibling readings of the same account.
-    let windows = winner.usage.windows;
+    // Merge any strictly fresher individual windows across all sibling readings of the same account,
+    // retaining each window's effective timestamp across every comparison before serializing checked_at.
     const winnerAt = winner.deviceAt ?? -Infinity;
+    const winKey = (window: UsageWindow) => `${window.kind}|${window.scope ?? ""}`;
+    const bestWindows = new Map<string, { readonly window: UsageWindow; readonly at: number }>();
+    const windowOrder: string[] = [];
+    for (const window of winner.usage.windows) {
+      const key = winKey(window);
+      bestWindows.set(key, { window, at: windowObservedAt(window, winnerAt) });
+      windowOrder.push(key);
+    }
     for (const sibling of group) {
       if (sibling === winner || sibling.usage.windows.length === 0) continue;
       const siblingAt = sibling.deviceAt ?? -Infinity;
       if (!Number.isFinite(siblingAt) && !Number.isFinite(winnerAt)) continue;
-      const merged = mergeUsageWindows(
-        windows,
-        Number.isFinite(winnerAt) ? winnerAt : -Infinity,
-        sibling.usage.windows,
-        Number.isFinite(siblingAt) ? siblingAt : -Infinity,
-        now,
-        (ms) => new Date(ms).toISOString(),
-      );
-      if (merged.changed) windows = merged.windows;
+      for (const window of sibling.usage.windows) {
+        const key = winKey(window);
+        const at = windowObservedAt(window, siblingAt);
+        const current = bestWindows.get(key);
+        if (current === undefined) {
+          if (window.resets_at !== null && Date.parse(window.resets_at) <= now) continue;
+          bestWindows.set(key, { window, at });
+          windowOrder.push(key);
+        } else if (at > current.at) {
+          bestWindows.set(key, { window, at });
+        }
+      }
     }
+    const windows = windowOrder.map((key): UsageWindow => {
+      const entry = bestWindows.get(key)!;
+      const { checked_at: _old, ...plain } = entry.window;
+      return Number.isFinite(winnerAt) && Number.isFinite(entry.at) && entry.at < winnerAt
+        ? { ...plain, checked_at: new Date(entry.at).toISOString() }
+        : plain;
+    });
 
     const localPcRows = group.filter((entry) => entry.isLocalPc);
     const localCliRows = localPcRows.filter((entry) => !isHubUsageKey(entry.usage));
@@ -316,6 +336,7 @@ export function mergeUsageReports(
     const resets = winner.usage.resets ?? group.find((entry) => entry.usage.resets !== undefined)?.usage.resets;
     const credits = winner.usage.credits ?? group.find((entry) => entry.usage.credits !== undefined)?.usage.credits;
     const originPc = !winner.isLocalPc ? winner.machineName : undefined;
+    const remoteOnly = localPcRows.length === 0 ? true as const : undefined;
 
     return {
       ...winner.usage,
@@ -329,6 +350,7 @@ export function mergeUsageReports(
       ...(localExpiredFallback ? { localExpiredFallback: true as const } : {}),
       ...(problemFromHub ? { problemFromHub: true as const } : {}),
       ...(originPc !== undefined ? { originPc } : {}),
+      ...(remoteOnly !== undefined ? { remoteOnly } : {}),
     };
   });
 

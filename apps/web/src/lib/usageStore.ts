@@ -177,10 +177,16 @@ export function resolveUsageSource(
     };
   }
   const localSid = pc?.id ?? localMachineServerId(machines);
-  if (localSid !== null && (normalized === localSid || source === localSid)) {
+  // Look up a saved roster ID in the full roster first so an offline duplicate alias still resolves
+  // through its global `server_id` to the preferred connected alias (or back to this PC).
+  const rawMatch = machines.find((machine) => machine.id === source);
+  const rawSid = rawMatch ? usageMachineServerId(rawMatch) : null;
+  const lookupSid = rawSid ?? normalized;
+  if (localSid !== null && (lookupSid === localSid || normalized === localSid || source === localSid)) {
     return { mode: "local", slotKey: "" };
   }
-  const matched = remotes.find((machine) => machine.id === source || usageMachineServerId(machine) === normalized);
+  const matched = (rawSid !== null ? remotes.find((machine) => usageMachineServerId(machine) === rawSid) : undefined)
+    ?? remotes.find((machine) => machine.id === source || usageMachineServerId(machine) === normalized);
   if (matched) {
     const canonicalId = canonicalUsageSourceValue(matched);
     return {
@@ -192,10 +198,9 @@ export function resolveUsageSource(
       offline: matched.state !== "connected",
     };
   }
-  const rawMatch = machines.find((machine) => machine.id === source);
   const offline = rawMatch !== undefined && rawMatch.state !== "connected";
-  const name = rawMatch?.name ?? normalized;
-  return { mode: "remote", slotKey: normalized, machineId: source, canonicalId: normalized, name, offline };
+  const name = rawMatch?.name ?? lookupSid;
+  return { mode: "remote", slotKey: lookupSid, machineId: source, canonicalId: lookupSid, name, offline };
 }
 
 /** Whether a pane on `machineId` should display composer usage under the active `usageSource`. */
@@ -207,11 +212,13 @@ export function matchesUsageSource(
 ): boolean {
   if (machineId === LOCAL_MACHINE) return true;
   const resolved = resolveUsageSource(source, pc, machines);
-  if (resolved.mode === "all") return true;
+  const paneMachine = machines.find((machine) => machine.id === machineId);
+  const paneSid = paneMachine ? usageMachineServerId(paneMachine) : null;
+  if (resolved.mode === "all") {
+    return resolved.connected.some((machine) => machine.id === machineId || (paneSid !== null && usageMachineServerId(machine) === paneSid));
+  }
   if (resolved.mode === "remote") {
     if (resolved.machineId === machineId) return true;
-    const paneMachine = machines.find((machine) => machine.id === machineId);
-    const paneSid = paneMachine ? usageMachineServerId(paneMachine) : null;
     return paneSid !== null && paneSid === resolved.canonicalId;
   }
   return false;
@@ -310,9 +317,18 @@ interface UsageSlot {
   silence: SilenceState;
   storageVersion: number;
   generation: number;
+  localSeq: number;
   controller: AbortController | null;
   connectivitySig: string;
   snapshot: UsageSlotSnapshot;
+}
+
+interface PendingLocalFetch {
+  readonly seq: number;
+  readonly refresh: boolean;
+  readonly controller: AbortController;
+  consumers: number;
+  readonly promise: Promise<UsageReport>;
 }
 
 const READINGS_STORAGE_KEY = "ovis.usage.readings";
@@ -321,7 +337,8 @@ const pendingSnapshots = new Map<string, { readonly sig: string; readonly nameSi
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let attachedWindow: Window | null = null;
 let attachedDocument: Document | null = null;
-let pendingLocalFetch: { readonly refresh: boolean; readonly promise: Promise<UsageReport> } | null = null;
+let localFetchSeq = 0;
+let pendingLocalFetch: PendingLocalFetch | null = null;
 let localPersistHook: ((held: HeldReport, pc: UsagePc) => void) | null = null;
 
 export function registerLocalPersistHook(hook: (held: HeldReport, pc: UsagePc) => void): void {
@@ -373,24 +390,68 @@ function isDocumentVisible(): boolean {
   return typeof document === "undefined" || document.visibilityState !== "hidden";
 }
 
-function coalescedFetchLocal(refresh: boolean, signal: AbortSignal): Promise<UsageReport> {
-  if (pendingLocalFetch !== null && (!refresh || pendingLocalFetch.refresh)) {
-    return pendingLocalFetch.promise;
-  }
-  const promise = fetchUsage(refresh, signal);
-  const entry = { refresh, promise };
-  pendingLocalFetch = entry;
-  const clear = (): void => { if (pendingLocalFetch === entry) pendingLocalFetch = null; };
-  void promise.then(clear, clear);
-  return promise;
+function abortError(): Error {
+  return typeof DOMException !== "undefined" ? new DOMException("The operation was aborted.", "AbortError") : Object.assign(new Error("Aborted"), { name: "AbortError" });
 }
 
-function feedLocalSlot(next: UsageReport, heardAt: DeviceTime): void {
+function coalescedFetchLocal(refresh: boolean, callerSignal: AbortSignal): { readonly seq: number; readonly promise: Promise<UsageReport> } {
+  if (callerSignal.aborted) {
+    return { seq: ++localFetchSeq, promise: Promise.reject(abortError()) };
+  }
+  let entry = pendingLocalFetch !== null && (!refresh || pendingLocalFetch.refresh) ? pendingLocalFetch : null;
+  if (entry === null) {
+    const controller = new AbortController();
+    const seq = ++localFetchSeq;
+    const raw = fetchUsage(refresh, controller.signal);
+    entry = { seq, refresh, controller, consumers: 0, promise: raw };
+    pendingLocalFetch = entry;
+    const created = entry;
+    const clear = (): void => { if (pendingLocalFetch === created) pendingLocalFetch = null; };
+    void raw.then(clear, clear);
+  }
+  const shared = entry;
+  shared.consumers += 1;
+  const promise = new Promise<UsageReport>((resolve, reject) => {
+    let settled = false;
+    const release = (abortedByCaller: boolean): void => {
+      if (settled) return;
+      settled = true;
+      callerSignal.removeEventListener("abort", onAbort);
+      shared.consumers = Math.max(0, shared.consumers - 1);
+      if (abortedByCaller && shared.consumers === 0) {
+        if (pendingLocalFetch === shared) pendingLocalFetch = null;
+        shared.controller.abort();
+      }
+    };
+    const onAbort = (): void => {
+      release(true);
+      reject(abortError());
+    };
+    callerSignal.addEventListener("abort", onAbort, { once: true });
+    shared.promise.then(
+      (report) => {
+        if (settled) return;
+        release(false);
+        resolve(report);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        release(false);
+        reject(error);
+      },
+    );
+  });
+  return { seq: shared.seq, promise };
+}
+
+function feedLocalSlot(next: UsageReport, heardAt: DeviceTime, seq: number): void {
+  const localSlot = slots.get("");
+  if (localSlot && seq < localSlot.localSeq) return;
   if (usagePc !== null && localPersistHook !== null) {
     localPersistHook(heldReport(null, next, heardAt), usagePc);
   }
-  const localSlot = slots.get("");
   if (!localSlot || localSlot.listeners.size === 0) return;
+  localSlot.localSeq = seq;
   localSlot.held = heldReport(localSlot.held, next, heardAt);
   localSlot.status = { kind: "local" };
   localSlot.silence = { since: 0, at: heardAt, from: heardAt };
@@ -418,7 +479,7 @@ async function loadSlot(slot: UsageSlot, refresh: boolean): Promise<void> {
   try {
     if (resolved.mode === "all") {
       const localName = localMachineName(usagePc, usageMachines);
-      const localPromise = coalescedFetchLocal(refresh, controller.signal);
+      const localReq = coalescedFetchLocal(refresh, controller.signal);
       const remotePromises = resolved.connected.map(async (machine) => {
         try {
           const report = await fetchSharedUsage(machine.id, refresh, controller.signal);
@@ -430,9 +491,13 @@ async function loadSlot(slot: UsageSlot, refresh: boolean): Promise<void> {
       });
 
       const [localResult, remoteResults] = await Promise.all([
-        localPromise.then(
-          (report) => ({ ok: true as const, report, heardAt: deviceTime() }),
-          () => ({ ok: false as const }),
+        localReq.promise.then(
+          (report) => {
+            const heardAt = deviceTime();
+            if (!controller.signal.aborted) feedLocalSlot(report, heardAt, localReq.seq);
+            return { ok: true as const, report, heardAt };
+          },
+          (error: unknown) => ({ ok: false as const, aborted: isAbortError(error), reason: usageSourceFallbackReason(error) }),
         ),
         Promise.all(remotePromises),
       ]);
@@ -447,7 +512,6 @@ async function loadSlot(slot: UsageSlot, refresh: boolean): Promise<void> {
       }));
 
       if (localResult.ok) {
-        feedLocalSlot(localResult.report, localResult.heardAt);
         snapshots.push({
           machineId: "",
           machineName: localName,
@@ -457,6 +521,8 @@ async function loadSlot(slot: UsageSlot, refresh: boolean): Promise<void> {
           heardAtMs: localResult.heardAt.wall,
         });
         included.push(localName);
+      } else if (!localResult.aborted) {
+        skipped.unshift({ machineId: LOCAL_MACHINE, name: localName, reason: localResult.reason });
       }
       for (const remote of remoteResults) {
         if (remote.ok) {
@@ -507,7 +573,8 @@ async function loadSlot(slot: UsageSlot, refresh: boolean): Promise<void> {
         reason: fallbackReason,
       };
       try {
-        const localNext = await coalescedFetchLocal(refresh, controller.signal);
+        const localReq = coalescedFetchLocal(refresh, controller.signal);
+        const localNext = await localReq.promise;
         if (current !== slot.generation || controller.signal.aborted) return;
         const heardAt = deviceTime();
         slot.held = heldReport(slot.status.kind !== "remote" ? slot.held : null, localNext, heardAt);
@@ -524,9 +591,12 @@ async function loadSlot(slot: UsageSlot, refresh: boolean): Promise<void> {
     }
 
     // Local mode
-    const next = await coalescedFetchLocal(refresh, controller.signal);
+    const localReq = coalescedFetchLocal(refresh, controller.signal);
+    const next = await localReq.promise;
     if (current !== slot.generation || controller.signal.aborted) return;
+    if (localReq.seq < slot.localSeq) return;
     const heardAt = deviceTime();
+    slot.localSeq = localReq.seq;
     slot.held = heldReport(slot.status.kind !== "remote" ? slot.held : null, next, heardAt);
     slot.status = { kind: "local" };
     slot.silence = { since: 0, at: heardAt, from: heardAt };
@@ -639,6 +709,7 @@ function getOrCreateSlot(key: string): UsageSlot {
     silence,
     storageVersion: 0,
     generation: 0,
+    localSeq: 0,
     controller: null,
     connectivitySig: connectivitySignature(key),
     snapshot: { held: null, status, loading, silence, storageVersion: 0 },

@@ -452,7 +452,7 @@ export function visibleUsageAccounts(
   glance: UsageGlance,
   now: number,
 ): { readonly groups: readonly UsageProviderGroup[]; readonly accounts: readonly ShownUsage[] } {
-  const ordered = orderProviders(providers, order).filter((usage) => usage.originPc !== undefined || !hidden.includes(usage.key));
+  const ordered = orderProviders(providers, order).filter((usage) => usage.remoteOnly === true || !hidden.includes(usage.key));
   const merged = mergeDuplicateUsage(ordered);
   const groups = groupUsageByProvider(merged, sort, glance, now);
   return { groups, accounts: groups.flatMap((group) => group.accounts) };

@@ -80,21 +80,45 @@ describe("mergeUsageReports", () => {
     expect(claudeWork.windows[0]?.used_percent).toBe(22);
     expect(claudeWork.credits?.kind).toBe("spend");
     expect(claudeWork.originPc).toBe("Home Server");
+    expect(claudeWork.remoteOnly).toBeUndefined();
 
     const claudeTeam = rows.find((row) => row.account === "team@ovis.sh")!;
     expect(claudeTeam.originPc).toBe("Home Server");
+    expect(claudeTeam.remoteOnly).toBe(true);
 
     const codexRows = rows.filter((row) => row.id === "codex");
     expect(codexRows).toHaveLength(2);
     expect(codexRows.find((row) => row.key === "codex:u1__ws-work")?.windows[0]?.used_percent).toBe(55);
     expect(codexRows.find((row) => row.key === "codex:u1__ws-personal")?.originPc).toBe("Home Server");
+    expect(codexRows.find((row) => row.key === "codex:u1__ws-personal")?.remoteOnly).toBe(true);
 
     const agyRows = rows.filter((row) => row.id === "antigravity");
     expect(agyRows).toHaveLength(1);
     expect(agyRows[0]!.windows[0]?.used_percent).toBe(42);
     expect(agyRows[0]!.originPc).toBe("Home Server");
+    expect(agyRows[0]!.remoteOnly).toBeUndefined();
 
     const cursorRow = rows.find((row) => row.id === "cursor")!;
     expect(cursorRow.originPc).toBeUndefined();
+    expect(cursorRow.remoteOnly).toBeUndefined();
+  });
+
+  it("keeps the freshest window across three or more siblings regardless of sibling order", () => {
+    const t10 = new Date(NOW - 30 * MINUTE).toISOString();
+    const t20 = new Date(NOW - 20 * MINUTE).toISOString();
+    const t30 = new Date(NOW - 10 * MINUTE).toISOString();
+    const resets = new Date(NOW + 2 * HOUR).toISOString();
+    const makeRow = (checked_at: string, problem: ProviderUsage["problem"], used_percent: number): ProviderUsage => ({
+      id: "claude", key: "claude:uuid-work", account: "hako@work.dev", plan: "max", problem, checked_at,
+      windows: [{ kind: "session", scope: null, used_percent, resets_at: resets, starts_at: null }],
+    });
+    const healthy10 = { machineId: "", machineName: "Mac", isLocal: true, report: { server_time: new Date(NOW).toISOString(), providers: [makeRow(t10, null, 10)] }, serverTime: new Date(NOW).toISOString(), heardAtMs: NOW };
+    const failed30 = { machineId: "pc-a", machineName: "PC A", isLocal: false, report: { server_time: new Date(NOW).toISOString(), providers: [makeRow(t30, "rate_limited", 30)] }, serverTime: new Date(NOW).toISOString(), heardAtMs: NOW };
+    const failed20 = { machineId: "pc-b", machineName: "PC B", isLocal: false, report: { server_time: new Date(NOW).toISOString(), providers: [makeRow(t20, "rate_limited", 20)] }, serverTime: new Date(NOW).toISOString(), heardAtMs: NOW };
+
+    const orderA = mergeUsageReports([healthy10, failed30, failed20], NOW);
+    const orderB = mergeUsageReports([healthy10, failed20, failed30], NOW);
+    expect(orderA.providers[0]?.windows[0]?.used_percent).toBe(30);
+    expect(orderB.providers[0]?.windows[0]?.used_percent).toBe(30);
   });
 });

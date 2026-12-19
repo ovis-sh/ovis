@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime, spyOn
 import { act, createElement } from "react";
 import type { UsageRecorded, UsageReport } from "../../../../packages/protocol/protocol.ts";
 import { openPage, type Page } from "./page.fixture.ts";
-import { ALL_USAGE_MACHINES, canReadUsageFromMachine, canonicalUsageSourceValue, isSignIn, matchesUsageSource, resolveUsageSource, setUsageMachines, setUsagePc, type ShownUsage, useUsage } from "./usage.ts";
+import { ALL_USAGE_MACHINES, canReadUsageFromMachine, canonicalUsageSourceValue, isSignIn, matchesUsageSource, resolveUsageSource, setUsageMachines, setUsagePc, type ShownUsage, useUsage, visibleUsageAccounts } from "./usage.ts";
 
 const START = Date.parse("2026-09-29T12:00:00Z");
 const MINUTE = 60_000;
@@ -425,8 +425,17 @@ describe("useUsage remote source PC", () => {
     expect(canonicalUsageSourceValue({ id: `account-${serverSid}`, name: "Home Server", kind: "relay", relay: { server_id: serverSid }, state: "connected" })).toBe(serverSid);
     expect(resolveUsageSource(`shell-pc-${localSid}`, { id: localSid, name: "MacBook" }, []).mode).toBe("local");
     expect(matchesUsageSource(ALL_USAGE_MACHINES, `account-${serverSid}`)).toBe(true);
+    expect(matchesUsageSource(ALL_USAGE_MACHINES, "hc-child")).toBe(false);
+    expect(matchesUsageSource(ALL_USAGE_MACHINES, "winvm")).toBe(false);
     expect(matchesUsageSource(serverSid, `account-${serverSid}`)).toBe(true);
     expect(matchesUsageSource("", `account-${serverSid}`)).toBe(false);
+
+    // Offline duplicate roster alias resolves via its server_id to the connected alias
+    const resolvedAlias = resolveUsageSource("ssh-home-offline", { id: localSid, name: "MacBook" }, [
+      { id: "ssh-home-offline", name: "Home Server", kind: "ssh", server_id: serverSid, state: "disconnected" },
+      { id: `account-${serverSid}`, name: "Home Server", kind: "relay", relay: { server_id: serverSid }, state: "connected" },
+    ]);
+    expect(resolvedAlias).toMatchObject({ mode: "remote", machineId: `account-${serverSid}`, canonicalId: serverSid, offline: false });
 
     const asked: string[] = [];
     let resolvedCount = 0;
@@ -479,5 +488,80 @@ describe("useUsage remote source PC", () => {
     expect(providers.find((p) => p.key === "claude:u1")?.windows[0]?.used_percent).toBe(15);
     expect(providers.find((p) => p.account === "hub@ovis.sh")?.originPc).toBe("Home Server");
     expect(providers.find((p) => p.id === "cursor")?.originPc).toBeUndefined();
+
+    // Hiding a local account keeps it hidden even when its fresher reading came from a remote PC,
+    // while truly remote-only accounts remain visible.
+    const filtered = visibleUsageAccounts(providers, [], ["claude:u1"], "manual", "session", now);
+    expect(filtered.accounts.map((p) => p.key)).toEqual(["cursor:local", "claude:cliproxy:hub.json"]);
+  });
+
+  it("isolates shared local fetch cancellation, preserves newer local reports over slow All PCs remotes, and reports failed local reads in All PCs skipped", async () => {
+    const now = Date.now();
+    setUsagePc({ id: "mac-local", name: "MacBook" });
+    setUsageMachines([{ id: "home-server", name: "Home Server", kind: "ssh", state: "connected" }]);
+
+    const localFirst = Promise.withResolvers<Response>();
+    const remoteReady = Promise.withResolvers<void>();
+    let localFetchAborted = false;
+    let localCall = 0;
+    let failLocal = false;
+
+    spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+      const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const url = new URL(rawUrl, "http://localhost");
+      if (url.pathname === "/api/usage") {
+        localCall++;
+        if (localCall === 1) {
+          init?.signal?.addEventListener("abort", () => { localFetchAborted = true; });
+          return localFirst.promise;
+        }
+        if (failLocal) return Response.json({ error: { code: "internal", message: "boom" } }, { status: 500 });
+        return Response.json({
+          server_time: new Date(now).toISOString(),
+          providers: [{ id: "claude", key: "claude:cliproxy:local.json", account: "newer@work.dev", plan: "max", problem: null, checked_at: new Date(now).toISOString(), windows: [{ kind: "session", scope: null, used_percent: 77, resets_at: null, starts_at: null }] }],
+        } satisfies UsageReport);
+      }
+      if (url.pathname === "/api/machines/home-server/usage/shared") {
+        await remoteReady.promise;
+        return Response.json({
+          server_time: new Date(now).toISOString(),
+          providers: [{ id: "codex", key: "codex:remote", account: "r@work.dev", plan: "pro", problem: null, checked_at: new Date(now).toISOString(), windows: [{ kind: "session", scope: null, used_percent: 22, resets_at: null, starts_at: null }] }],
+        } satisfies UsageReport);
+      }
+      throw new Error(`Unexpected URL: ${url.pathname}`);
+    }, { preconnect: globalThis.fetch.preconnect }));
+
+    const hooks: { all: ReturnType<typeof useUsage> | null; local: ReturnType<typeof useUsage> | null } = { all: null, local: null };
+    function Both({ showAll }: { showAll: boolean }) {
+      hooks.all = useUsage(showAll, ALL_USAGE_MACHINES);
+      hooks.local = useUsage(true, "");
+      return null;
+    }
+
+    // Mount both All PCs and local slots sharing localFirst; then unmount All PCs while local still waits
+    await page.render(createElement(Both, { showAll: true }));
+    expect(localCall).toBe(1);
+    await page.render(createElement(Both, { showAll: false }));
+    expect(localFetchAborted).toBe(false);
+
+    // Resolving localFirst still delivers the report to the local slot
+    await act(async () => {
+      localFirst.resolve(Response.json({
+        server_time: new Date(now).toISOString(),
+        providers: [{ id: "claude", key: "claude:cliproxy:local.json", account: "first@work.dev", plan: "max", problem: null, checked_at: new Date(now).toISOString(), windows: [{ kind: "session", scope: null, used_percent: 11, resets_at: null, starts_at: null }] }],
+      } satisfies UsageReport));
+    });
+    expect(hooks.local?.report?.providers[0]?.windows[0]?.used_percent).toBe(11);
+
+    // Mount All PCs while local fails and remote succeeds -> local PC is reported in skipped
+    failLocal = true;
+    await page.render(createElement(Both, { showAll: true }));
+    await act(async () => { remoteReady.resolve(); });
+    expect(hooks.all?.sourceStatus).toEqual({
+      kind: "all",
+      included: ["Home Server"],
+      skipped: [{ machineId: "local", name: "MacBook", reason: "unreachable" }],
+    });
+    expect(hooks.all?.report?.providers[0]?.windows[0]?.used_percent).toBe(22);
   });
 });
