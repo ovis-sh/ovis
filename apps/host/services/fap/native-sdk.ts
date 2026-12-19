@@ -36,7 +36,10 @@ export async function loadNativeModule(file: "sdk" | "borrow" | "hc"): Promise<u
 export async function localSdk(workspace = process.env["FAP_DRIVERS_WORKSPACE"] || process.env["PI_SESSION_CWD"] || homedir()) {
   const mod = await loadNativeModule("sdk") as { connect: NativeConnect };
   const home = labHome();
-  return mod.connect({ workspace, ...(home && { home }), env: childEnv(), handed_env: {} });
+  const env = childEnv();
+  // Only the experimental host opts in. Native HC and borrowed turns stay in this process.
+  if (home) env["FAP_DRIVERS_ISOLATE_ROSTER"] = "1";
+  return mod.connect({ workspace, ...(home && { home }), env, handed_env: {} });
 }
 
 const failure = (reason: string, sent = false): FapError => ({

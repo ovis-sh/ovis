@@ -30,8 +30,8 @@ it("isolates the lab driver and its SDK settings without changing the native log
   }, async () => {
     const scripts = join(dir, ".agents", "skills", "fap-drivers", "scripts");
     mkdirSync(scripts, { recursive: true });
-    writeFileSync(join(scripts, "sdk.ts"), "export const connect = ({ home, env }) => ({ home, login: env.HOME });");
-    expect(await localSdk(dir)).toMatchObject({ home: dir, login: process.env["HOME"] });
+    writeFileSync(join(scripts, "sdk.ts"), "export const connect = ({ home, env }) => ({ home, login: env.HOME, isolated: env.FAP_DRIVERS_ISOLATE_ROSTER });");
+    expect(await localSdk(dir)).toMatchObject({ home: dir, login: process.env["HOME"], isolated: "1" });
     for (const entry of ["borrow", "hc"] as const) {
       writeFileSync(join(scripts, entry + ".ts"), 'export const source = "lab";');
       expect(await loadNativeModule(entry)).toMatchObject({ source: "lab" });
