@@ -39,3 +39,13 @@ test("tags as the default the runtime the server says it picks by itself on this
 test("tags no runtime as the default for an older server that does not say which it picks", async () => {
   expect(await defaultsShown(facts({}))).toEqual([]);
 });
+
+test("an older installed core shows the required version without a switch action", async () => {
+  await page.render(
+    <SettingsProvider>
+      <RuntimeFacts version="0.9.3" runtime="herdr" core={{ version: "0.1.22", session: "test", running: true }} facts={facts({ switch_to: null })} bootId={null} onOpenPane={() => {}} />
+    </SettingsProvider>,
+  );
+  expect(page.container.textContent).toContain("Update herdr-core to 0.1.23 or newer before switching.");
+  expect(page.container.textContent).not.toContain("Use this");
+});

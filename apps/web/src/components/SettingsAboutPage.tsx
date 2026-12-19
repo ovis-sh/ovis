@@ -9,6 +9,7 @@ import { SharedSessionRow } from "./SharedSessionRow.tsx";
 import { SettingsBare, SettingsGroup, SettingsQuery, SettingsRow, Toggle } from "./SettingsControls.tsx";
 import { useSettings } from "../lib/settings.ts";
 import type { UpdatesModel } from "../lib/updates.ts";
+import { MIN_HC_VERSION, supportedHcVersion } from "../../../../packages/protocol/hc-version.ts";
 import { LOCAL_MACHINE, type HerdrCoreFacts, type HerdrRuntimeFacts, type RuntimeName } from "../../../../packages/protocol/machines.ts";
 import { switchRuntime, fetchBridgeHealth } from "../lib/api.ts";
 import type { PluginActions } from "../../../../packages/protocol/protocol.ts";
@@ -87,8 +88,10 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   }
   if (served === null || (known === null && facts === null)) return null;
   const onCore = served === "herdr-core";
-  const target = facts?.switch_to ?? null;
-  const hint = facts?.fallback === "no_herdr_core" ? t("The Herdr app was chosen here, but no herdr-core answered, so herdr TUI is shown.")
+  const needsUpdate = !onCore && core?.version != null && !supportedHcVersion(core.version);
+  const target = needsUpdate ? null : facts?.switch_to ?? null;
+  const hint = needsUpdate ? t("Update herdr-core to {version} or newer before switching.", { version: MIN_HC_VERSION })
+    : facts?.fallback === "no_herdr_core" ? t("The Herdr app was chosen here, but no herdr-core answered, so herdr TUI is shown.")
     : facts?.fallback === "herdr_core_failed" ? t("Ovis could not start herdr-core, so herdr TUI is shown for this run. Ovis's log says why.")
     : facts?.locked === "desktop" ? (facts.tui.running ? t("herdr TUI's terminals keep running on this PC. To see them, open Ovis in your browser (the herdr plugin).")
       : facts.tui.installed ? t("herdr TUI is installed on this PC but not running. To see its terminals, start herdr and run Ovis as a herdr plugin.")
@@ -110,7 +113,7 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   // while herdr is served and the move (or the install before it) is offered, herdr-core's row offers the move instead,
   // whose plan still offers the plain switch
   // until the move's answer comes, a forward step to herdr-core waits on it: it may be the move, never the plain switch
-  const moves = !onCore && move.action !== null && (!move.pending || target === "herdr-core");
+  const moves = !onCore && (!needsUpdate || !move.offered) && move.action !== null && (!move.pending || target === "herdr-core");
   // the desktop app on herdr-core: herdr TUI's row brings its work in, once the server says it is an import
   const imports = onCore && move.importing && move.action !== null;
   return (
