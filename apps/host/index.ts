@@ -335,10 +335,11 @@ export function createServer(
   const serverIdNow = () => ovisRelay.currentIdentity()?.server_id ?? null;
   const pcAccount = checkedAccount(stateDir);
   const damage = pcAccount.strict ?? (sibling ? checkedAccount(sibling).strict : null);
-  const activeMigration = damage ?? migrateAccountState(stateDir);
+  const activeMigration = damage ? null : migrateAccountState(stateDir);
   const siblingMigration = sibling && !damage ? migrateAccountState(sibling) : null;
-  const sharedRevokes = sibling && !activeMigration ? mergeLocalRevokes(stateDir, sibling) : null;
-  const migrationError = activeMigration ?? sharedRevokes ?? siblingMigration;
+  // Local Revokes apply even while the numbered rows must stay untouched.
+  const sharedRevokes = sibling && !activeMigration ? mergeLocalRevokes(stateDir, sibling, { migrationDeferred: damage !== null }) : null;
+  const migrationError = damage ?? activeMigration ?? sharedRevokes ?? siblingMigration;
   if (sibling && migrationError === null) pcAccount.takeSibling(sibling);
   const blocked = migrationError ?? pcAccount.strict;
   const untouched = blocked !== null;
@@ -363,8 +364,8 @@ export function createServer(
     ...(moved.length ? { moved: (row: StoredDevice) => moved.reduce(markBeforeMove, row) } : {}) } : {}) : null;
   const siblingLegacyCredential = merge ? merge.legacyCredential : !untouched ? recordedLegacyCredential(stateDir) : undefined;
   const accountBlocked = siblingBlocked ?? migrationError ?? accountMerge;
-  // the tailnet nodes the owner removed stay removed in both folders, as their tombstones do (tailnet-nodes.ts)
-  let tailnetMerge: string | null = null;
+  // A skipped merge leaves this folder without the sibling's saved or pending node denials.
+  let tailnetMerge = sibling ? blocked : null;
   if (sibling && !untouched) {
     try { tailnetMerge = mergeTailnetNodes(stateDir, sibling); }
     catch (error) { tailnetMerge = `cannot merge the tailnet nodes of ${sibling}: ${error instanceof Error ? error.message : String(error)}`; }
