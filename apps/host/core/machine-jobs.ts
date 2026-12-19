@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import type { HcConnection } from "../../../packages/hc/connection.ts";
+import { HcReplyError, type HcConnection } from "../../../packages/hc/connection.ts";
 import type { Terminal } from "../../../packages/hc/hc-api.generated.ts";
 import type { JobResult, JobStart, JobStatus } from "../../../packages/protocol/machine-jobs.ts";
 import { readJsonOrUndefined } from "../platform/fs-json.ts";
@@ -45,6 +45,7 @@ export class MachineJobs {
   private readonly file: string | undefined;
   private readonly opening = new Set<string>();
   private readonly cancelling = new Set<string>();
+  private readonly retired = new Set<string>();
   private readers = 0;
   private stopped = false;
 
@@ -76,8 +77,10 @@ export class MachineJobs {
     return this.rows;
   }
 
-  private save(): void {
-    if (!this.stopped && this.file) writePrivateState(this.file, this.rows);
+  private save(): boolean {
+    if (this.stopped) return false;
+    if (!this.file) return true;
+    return writePrivateState(this.file, this.rows).directorySynced || process.platform === "win32";
   }
 
   list(): JobStatus[] {
@@ -106,6 +109,21 @@ export class MachineJobs {
     return row.result;
   }
 
+  // Reclaim one slot only after a read on the original core proved its terminal gone.
+  // Persist a key-only marker first. A crash at any point leaves either the old row or
+  // the marker (or both), so a delayed retry can never launch an uncertain command.
+  private reclaim(rows: Entry[]): void {
+    const index = rows.findIndex(row => row.result.state === "unknown" && row.result.reason === "terminal_missing"
+      && !this.opening.has(row.result.id) && !this.cancelling.has(row.result.id));
+    if (index < 0) throw new JobError("job_limit", "The job journal is full. Read unconfirmed jobs before starting more.", 429);
+    const key = rows[index]!.key;
+    if (this.file) {
+      const saved = writePrivateState(this.file + ".retired-" + hash(key), true);
+      if (!saved.directorySynced && process.platform !== "win32") throw new JobError("job_unavailable", "Could not retain the old request key.", 503);
+    } else this.retired.add(key);
+    rows.splice(index, 1);
+  }
+
   async start(connection: JobConnection, input: JobStart): Promise<JobStatus> {
     const { hc, core, check } = connection;
     const rows = this.records();
@@ -116,12 +134,25 @@ export class MachineJobs {
       if (prior.request !== request || prior.core !== core) throw new JobError("job_key_reused", "That key already names a different command or core.");
       return statusOf(prior.result);
     }
-    if (rows.length >= LIMIT) throw new JobError("job_limit", "The job journal is full. Check running jobs before starting more.", 429);
+    if (this.file ? readJsonOrUndefined(this.file + ".retired-" + hash(key)) !== undefined : this.retired.has(key)) {
+      throw new JobError("job_key_reused", "This key belongs to a job whose terminal was lost. Nothing started.");
+    }
     check();
+    if (rows.length >= LIMIT) this.reclaim(rows);
     const id = crypto.randomUUID();
     const row: Entry = { key, request, core, result: { id, state: "starting", startedAt: this.now() } };
     rows.push(row);
-    try { this.save(); } catch (error) { rows.pop(); throw error; }
+    try {
+      if (!this.save()) {
+        // Rename succeeded, but the directory entry was not flushed. No command ran.
+        rows.pop();
+        this.save();
+        throw new JobError("job_unavailable", "Could not confirm durable storage for this job. Nothing started.", 503);
+      }
+    } catch (error) {
+      if (rows.at(-1) === row) rows.pop();
+      throw error;
+    }
     this.opening.add(id);
     try {
       const term = await hc.call("terminal.run", {
@@ -142,7 +173,7 @@ export class MachineJobs {
     if (row.result.state === "running" && row.result.terminalId === term.address) return;
     row.created = term.created_ms;
     if (term.identity) row.identity = term.identity;
-    row.result = { ...row.result, state: "running", terminalId: term.address };
+    row.result = { id: row.result.id, startedAt: row.result.startedAt, state: "running", terminalId: term.address };
     this.save();
   }
 
@@ -151,12 +182,20 @@ export class MachineJobs {
     const { id } = row.result;
     check();
     if (row.core !== core) return { id, startedAt: row.result.startedAt, state: "unknown" };
-    if (row.result.state === "finished" || this.opening.has(id)) return row.result;
+    if (this.opening.has(id) || (row.result.state === "finished" && (row.result.output !== undefined || cancel))) return row.result;
     const get = () => hc.call("terminal.get", { terminal: row.result.terminalId ?? nameOf(id) }, undefined, undefined, check);
-    const before = await get().catch(() => null);
+    const before = await get().catch((error: unknown) => {
+      check();
+      if (error instanceof HcReplyError && error.kind === "not_found" && row.result.state !== "finished") {
+        row.result = { ...row.result, state: "unknown", reason: "terminal_missing" };
+        this.save();
+      }
+      return null;
+    });
     if (!before || !this.matches(row, before)) return this.unknown(row);
     this.remember(row, before);
     let term = before;
+    if (row.result.state === "finished" && before.state === "live") return row.result;
     if (cancel && before.state === "live") {
       // Use only the name generated for this run. A recycled numeric address can name a person's new tab.
       await hc.call("terminal.kill", { terminal: nameOf(id) }, undefined, undefined, check);
@@ -178,10 +217,11 @@ export class MachineJobs {
     const finished: JobResult = { ...row.result, ...tail, state: "finished", finishedAt: term.finished_ms ?? this.now(),
       code: term.exit_code ?? null, signal: term.signal ?? null, ...(term.reason && { reason: term.reason }) };
     // Another reader may have reached the end while we awaited the output.
-    if (this.row(id).result.state === "finished") return row.result;
-    row.result = finished;
+    const current = this.row(id).result;
+    if (current.state === "finished" && (current.output !== undefined || !view)) return current;
+    row.result = current.state === "finished" ? { ...current, ...tail } : finished;
     this.save();
-    return finished;
+    return row.result;
   }
 
   async read(connection: JobConnection, id: string, waitMs: number, cancel: boolean, signal: AbortSignal): Promise<JobResult> {

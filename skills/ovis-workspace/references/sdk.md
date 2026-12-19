@@ -11,7 +11,7 @@ import { createOvisClient } from "@ovis/sdk"
 
 await using client = createOvisClient({
   url: process.env.OVIS_URL!,
-  token: process.env.OVIS_TOKEN,
+  ...(process.env.OVIS_TOKEN ? { token: process.env.OVIS_TOKEN } : { deviceToken: process.env.OVIS_DEVICE_TOKEN }),
 })
 const me = await client.sessions.self({
   terminalId: process.env.HC_TERMINAL_ID || undefined,

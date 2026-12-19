@@ -68,6 +68,18 @@ describe("skill evals", () => {
     expect((await evaluate("skills/demo/evals/evals.json", dir)).some(result => result.problem?.includes("--missing"))).toBe(true);
   });
 
+  test("resolves links in nested guides relative to the guide file", async () => {
+    const topic = "skills/demo/references/topic.md";
+    const dir = repo({ ...GOOD, guides: [topic] });
+    mkdirSync(join(dir, "skills/demo/references"));
+    writeFileSync(join(dir, topic), "Read [the guide](../../../GUIDE.md).");
+    const check = async () => (await evaluate("skills/demo/evals/evals.json", dir)).filter(r => r.problem);
+    expect(await check()).toEqual([]);
+    writeFileSync(join(dir, topic), "Read [the guide](../../GUIDE.md).");
+    expect(await check()).toEqual([{ name: "covers skills/GUIDE.md",
+      problem: "skills/demo/references/topic.md links ../../GUIDE.md, which skills/demo/evals/evals.json has no file eval for" }]);
+  });
+
   test("pass when every named command answers its help and every file and fact holds", async () => {
     expect(await problems(GOOD)).toEqual([]);
   });

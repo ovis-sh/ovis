@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 import type { NativeTask } from "../../../packages/protocol/native-task.ts";
@@ -155,6 +156,26 @@ describe("native task lifecycle", () => {
       await expect(client.tasks.artifact(task.id, "a.bin")).rejects.toMatchObject({ code: "task_access" });
       nativeTasks.stop();
       expect(new NativeTasks(dir).artifact(task.id, "a.bin")).toEqual(data);
+    }));
+
+  it("prunes uploads even when the host lost the report or the entire task record", () =>
+    withTempDir("task-orphans-", dir => {
+      const file = join(dir, "native-tasks-v1.json");
+      const upload = (id: string) => file + "." + createHash("sha256").update(JSON.stringify(id)).digest("hex") + ".artifacts";
+      const record = (id: string) => ({ key: id, request: id, task: { id, updatedAt: 1, state: "done" } });
+      writeFileSync(file, JSON.stringify([record("expired"), record("blocked")]));
+      for (const id of ["expired", "orphan"]) writeFileSync(upload(id), "[]");
+      mkdirSync(upload("blocked"));
+      writeFileSync(file + ".unrelated.artifacts", "mine");
+      const book = new NativeTasks(dir);
+      expect(book.list()).toEqual([]);
+      expect(existsSync(upload("expired"))).toBe(false);
+      expect(existsSync(upload("orphan"))).toBe(false);
+      expect(existsSync(upload("blocked"))).toBe(true);
+      expect(readFileSync(file + ".unrelated.artifacts", "utf8")).toBe("mine");
+      const task = book.start("owner", input, async () => {});
+      expect(book.get(task.id)).toEqual(task);
+      book.stop();
     }));
 
   it("recovers an interrupted launch as unknown and never resends a lost reply", () => withTempDir("task-restart-", async dir => {

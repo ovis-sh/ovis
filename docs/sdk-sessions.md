@@ -426,8 +426,10 @@ output tail on observation. A host restart marks unfinished jobs unknown until t
 read can confirm their core and terminal identity. Ovis never relaunches them automatically.
 
 The journal holds up to 128 jobs. Finished results expire from lookups after 24 hours.
-Use `jobs.read` to refresh running entries. If a terminal has disappeared or its identity
-changed, check Terminal before acting. Cancellation ends only a matching job process.
+Use `jobs.read` to refresh running entries or retry a missing final output. If a terminal has
+disappeared or its identity changed, check Terminal before acting. When the original core
+confirms a terminal is missing, its row can be reclaimed at capacity. A private marker
+reserves the old key so a late retry cannot run the job again. Cancellation ends only a matching job process.
 The underlying terminal history follows herdr-core's own retention policy.
 
 ### Agent guides and verification
