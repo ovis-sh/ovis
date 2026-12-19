@@ -45,6 +45,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
+import { servedCoreSession } from "./herdr-core/served-session.ts";
 import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
@@ -1045,6 +1046,9 @@ async function startServing(): Promise<void> {
       serverRuntime?.up?.();
     }
   });
+  // before the runtime starts: startRuntime points HERDR_SOCKET at its adapter, and every hc it runs reads HC_SESSION
+  const herdrCoreSession = profile ? undefined : servedCoreSession(process.env, stateDir, Number(process.env["PORT"] || DEFAULT_PORT));
+  if (herdrCoreSession) process.env["HC_SESSION"] = herdrCoreSession;
   const startEnv = { ...process.env };
   let herdrCore: Awaited<ReturnType<typeof startRuntime>>;
   let choice: RuntimeChoice;
