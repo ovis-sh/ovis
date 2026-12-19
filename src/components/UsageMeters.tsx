@@ -24,7 +24,7 @@ function problemText(t: Translate, usage: ProviderUsage, offered: boolean): stri
   if (usage.recorded && (usage.problem === "failed" || usage.problem === "rate_limited")) return null;
   return usage.problem === "expired" ? offered ? t("Sign-in expired.") : t("Sign-in expired. Open {name} to renew it.", { name })
     : usage.problem === "rate_limited" ? t("{name} asked to slow down. These are the last numbers.", { name })
-    : usage.problem === "failed" ? t("{name} could not be reached.", { name })
+    : usage.problem === "failed" ? t("Could not read {name}'s usage.", { name })
     : usage.problem === "locked" ? t("The server cannot open the keychain holding this sign-in.")
     : null;
 }

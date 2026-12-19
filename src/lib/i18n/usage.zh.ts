@@ -60,7 +60,7 @@ export const USAGE_ZH: Record<string, string> = {
   "Sign-in expired.": "登录已过期。",
   "Sign in again to {name}": "重新登录 {name}",
   "{name} asked to slow down. These are the last numbers.": "{name} 要求降低请求频率。显示的是上次读取的数值。",
-  "{name} could not be reached.": "无法连接 {name}。",
+  "Could not read {name}'s usage.": "无法读取 {name} 的用量。",
   "The server cannot open the keychain holding this sign-in.": "服务器无法打开保存此登录信息的钥匙串。",
   "Read from Claude's status line instead": "改为从 Claude 状态栏读取",
   "Could not change Claude's status line": "无法更改 Claude 状态栏",

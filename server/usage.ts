@@ -1205,13 +1205,17 @@ export class UsageService {
       if (error instanceof UsageHttpError && error.status === 429) this.backoffs.set(backoff, now + wait);
       if (fallback) return fromLocal(fallback);
       if (error instanceof UsageHttpError && (error.status === 401 || error.status === 403)) {
-        const expired = keep("expired", signIn.plan ?? null, RETRY_MS);
+        // a 403 for a token that has not expired is a refusal, not an expiry: report it as a failed read
+        // and let the status line stand in where it can
         const refused = provider.id === "claude" && error.status === 403 && (signIn.expiresAt === null || signIn.expiresAt > now);
+        // a refused read is tried again at most when the token expires, not after the full retry wait
+        const retry = refused && signIn.expiresAt !== null ? Math.min(RETRY_MS, signIn.expiresAt - now) : RETRY_MS;
+        const failed = keep(refused ? "failed" : "expired", signIn.plan ?? null, retry);
         const statusline = this.statusline();
-        if (refused && expired.usage && statusline.supported && !statusline.installed && this.switchesConfigOf(found.source)) {
-          expired.usage = { ...expired.usage, statusline_offer: true };
+        if (refused && failed.usage && statusline.supported && !statusline.installed && this.switchesConfigOf(found.source)) {
+          failed.usage = { ...failed.usage, statusline_offer: true };
         }
-        return expired;
+        return failed;
       }
       if (error instanceof UsageHttpError && error.status === 429) return keep("rate_limited", signIn.plan ?? null, wait);
       console.warn(`usage: ${provider.id} could not be read: ${error instanceof Error ? error.message : String(error)}`);

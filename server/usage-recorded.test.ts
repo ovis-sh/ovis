@@ -187,8 +187,8 @@ describe("an account this PC is signed in to and another tool recorded", () => {
 
   it("still offers Claude's status line for a sign-in the network refuses while a record stands in", async () => {
     const refused = () => new UsageHttpError(403, null);
-    expect((await listed(ownSignIn(null, refused)))[0]).toMatchObject({ problem: "expired", statusline_offer: true });
-    expect((await listed(ownSignIn(recordedBy(() => [record(NOW - 4 * MINUTE)]), refused)))[0]).toMatchObject({ problem: "expired", statusline_offer: true, recorded: { signed_in: true } });
+    expect((await listed(ownSignIn(null, refused)))[0]).toMatchObject({ problem: "failed", statusline_offer: true });
+    expect((await listed(ownSignIn(recordedBy(() => [record(NOW - 4 * MINUTE)]), refused)))[0]).toMatchObject({ problem: "failed", statusline_offer: true, recorded: { signed_in: true } });
   });
 
   it("keeps the name this PC's sign-in gives the account, and takes the record's where it gives none", async () => {

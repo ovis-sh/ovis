@@ -60,7 +60,7 @@ export const USAGE_KO: Record<string, string> = {
   "Sign-in expired.": "로그인이 만료되었습니다.",
   "Sign in again to {name}": "{name}에 다시 로그인",
   "{name} asked to slow down. These are the last numbers.": "{name}에서 요청 속도 제한을 걸었습니다. 마지막으로 읽은 값입니다.",
-  "{name} could not be reached.": "{name}에 연결하지 못했습니다.",
+  "Could not read {name}'s usage.": "{name}의 사용량을 읽지 못했습니다.",
   "The server cannot open the keychain holding this sign-in.": "서버가 이 로그인 정보가 든 키체인을 열 수 없습니다.",
   "Read from Claude's status line instead": "대신 Claude 상태 줄에서 읽기",
   "Could not change Claude's status line": "Claude 상태 줄을 바꾸지 못했어요",
