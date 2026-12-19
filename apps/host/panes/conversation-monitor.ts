@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { PREVIEW_REPLAY_MS } from "../../../packages/protocol/conversation.ts";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "./conversation.ts";
@@ -28,9 +28,11 @@ interface WatchedConversation {
   observed?: string;
   nextResolve: number;
   resolving: boolean;
+  checking?: boolean;
   readingScreen?: boolean;
   preview?: { target: ClaudePreviewTarget; snapshot?: ClaudePreview; sent: number; next: number };
   codex?: CodexPreview;
+  codexFile?: { path: string; identity: string };
 }
 
 interface RetainedTranscript {
@@ -40,10 +42,12 @@ interface RetainedTranscript {
   socket: string;
 }
 
-function fileIdentity(path: string): string {
+export type StatIdentity = (path: string) => Promise<string>;
+
+async function defaultFileIdentity(path: string): Promise<string> {
   try {
-    const stat = statSync(path);
-    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    const info = await stat(path);
+    return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
   } catch { return "missing"; }
 }
 
@@ -65,6 +69,7 @@ export class ConversationMonitor {
     private readonly grokHome?: string,
     private readonly museData?: string,
     private readonly emitPreview?: (frame: ConversationDeltaMessage) => void,
+    private readonly fileIdentity: StatIdentity = defaultFileIdentity,
   ) {}
 
   get size(): number { return this.panes.size; }
@@ -126,25 +131,33 @@ export class ConversationMonitor {
     this.changed(paneId, signature);
   }
 
-  private read(paneId: string, state: WatchedConversation): boolean {
+  private async read(paneId: string, state: WatchedConversation): Promise<boolean> {
     const transcript = state.transcript;
+    const unavailable = state.unavailable;
     if (transcript === null) {
       // Codex can switch modes while its chat still shows the greeting, before it writes a rollout.
-      if (state.unavailable !== undefined) {
+      if (unavailable !== undefined) {
         const settings = servedStatus(paneId)?.settings;
         const display = codexPreviewTarget(paneId);
-        const revision = display && display.socket === herdrSocketPath() ? fileIdentity(display.path) : "";
-        this.publish(paneId, state, `${state.unavailable}\0${settings === undefined ? "" : JSON.stringify(settings)}\0${revision}`);
+        const revision = display && display.socket === herdrSocketPath() ? await this.fileIdentity(display.path) : "";
+        if (this.panes.get(paneId) !== state || state.transcript !== null || state.unavailable !== unavailable) return false;
+        this.publish(paneId, state, `${unavailable}\0${settings === undefined ? "" : JSON.stringify(settings)}\0${revision}`);
       }
       return false;
     }
-    const identity = fileIdentity(transcript.path);
     const database = transcript.source === "devin-transcript" || transcript.source === "opencode-transcript" || transcript.source === "hermes-transcript";
-    const wal = database || (transcript.source === "grok-transcript" && transcript.grokDatabase) ? fileIdentity(`${transcript.path}-wal`) : "";
+    const needsWal = database || (transcript.source === "grok-transcript" && transcript.grokDatabase);
+    const catalog = transcript.source === "agy-transcript" ? agyDatabasePath(transcript.path) : null;
+    const [identity, wal, catalogMain, catalogWal] = await Promise.all([
+      this.fileIdentity(transcript.path),
+      needsWal ? this.fileIdentity(`${transcript.path}-wal`) : Promise.resolve(""),
+      catalog === null ? Promise.resolve("") : this.fileIdentity(catalog),
+      catalog === null ? Promise.resolve("") : this.fileIdentity(`${catalog}-wal`),
+    ]);
+    if (this.panes.get(paneId) !== state || state.transcript !== transcript) return false;
     const session = transcript.source === "hermes-transcript" ? transcript.sessionId : database ? transcript.session : "";
     const cwd = transcript.source === "devin-transcript" ? transcript.cwd : "";
-    const catalog = transcript.source === "agy-transcript" ? agyDatabasePath(transcript.path) : null;
-    const catalogIdentity = catalog === null ? "" : `${fileIdentity(catalog)}:${fileIdentity(`${catalog}-wal`)}`;
+    const catalogIdentity = catalog === null ? "" : `${catalogMain}:${catalogWal}`;
     // Settings-only changes do not touch the file. They still need to wake a chat using push
     // updates, but only for the thread this chat reads and not for every token-usage notification.
     const served = transcript.source === "codex-transcript" ? servedStatus(paneId) : null;
@@ -179,7 +192,7 @@ export class ConversationMonitor {
       const snapshot = claudePreviewSnapshot(screen.text, preview.snapshot);
       if (snapshot && (await foregroundChoice(paneId))?.selection !== target.selection) return;
       if (this.panes.get(paneId) !== state || state.preview !== preview || herdrSocketPath() !== socket
-        || !guard.current() || rebound(paneId, transcript) || fileIdentity(path) !== file
+        || !guard.current() || rebound(paneId, transcript) || (await this.fileIdentity(path)) !== file
         || claudePreviewTarget(paneId, path, file) !== target) return;
       const now = Date.now();
       if (/\besc to interrupt\b/iu.test(screen.text)) preview.next = now;
@@ -194,19 +207,49 @@ export class ConversationMonitor {
     void sample().catch(() => {}).finally(() => { state.readingScreen = false; });
   }
 
-  private poll(): void {
-    const now = Date.now();
-    for (const [paneId, state] of this.panes) {
-      this.read(paneId, state);
+  private async check(paneId: string, state: WatchedConversation): Promise<void> {
+    if (state.checking) return;
+    state.checking = true;
+    try {
+      await this.read(paneId, state);
+      if (this.panes.get(paneId) !== state) return;
       if (this.emitPreview) {
         const target = codexPreviewTarget(paneId);
+        if (target) {
+          const identity = await this.fileIdentity(target.path);
+          if (this.panes.get(paneId) !== state) return;
+          state.codexFile = { path: target.path, identity };
+        } else {
+          delete state.codexFile;
+        }
         if (state.codex?.target !== target) {
           state.codex?.close();
           delete state.codex;
-          if (target) state.codex = new CodexPreview(paneId, target, () => fileIdentity(target.path) === target.file, this.emitPreview);
+          if (target) {
+            state.codex = new CodexPreview(
+              paneId,
+              target,
+              () => state.codexFile?.path === target.path && state.codexFile.identity === target.file,
+              this.emitPreview,
+              async () => {
+                const identity = await this.fileIdentity(target.path);
+                if (this.panes.get(paneId) === state) state.codexFile = { path: target.path, identity };
+                return identity === target.file;
+              },
+            );
+          }
         }
         state.codex?.poll();
       }
+    } finally {
+      state.checking = false;
+    }
+  }
+
+  private poll(): void {
+    const now = Date.now();
+    for (const [paneId, state] of this.panes) {
+      void this.check(paneId, state);
       if (!state.resolving && state.nextResolve <= now) void this.resolve(paneId, state);
     }
   }
@@ -226,14 +269,14 @@ export class ConversationMonitor {
       if (this.panes.get(paneId) !== state) return;
       state.transcript = transcript;
       delete state.unavailable;
-      present = this.read(paneId, state);
+      present = await this.read(paneId, state);
     } catch (error) {
       if (this.panes.get(paneId) !== state) return;
       if (error instanceof ConversationUnavailable) {
         state.transcript = null;
         const pending = error instanceof ConversationNotStarted ? `:${error.sessionId}` : "";
         state.unavailable = `unavailable:${error.message}${pending}`;
-        this.read(paneId, state);
+        await this.read(paneId, state);
       } else {
         // A transient herdr failure must not replace a known native file with scrollback.
         present = state.transcript !== null;

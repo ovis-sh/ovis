@@ -149,8 +149,8 @@ describe("ConversationMonitor transcript LRU", () => {
       const eventsBefore = events.length;
       const snapshotsBefore = snapshotCalls;
       monitor.watch("pane-0");
+      await waitEvent("pane-0", eventsBefore);
       expect(events.slice(eventsBefore).some((e) => e.paneId === "pane-0")).toBe(true);
-      await Promise.resolve();
       expect(snapshotCalls).toBe(snapshotsBefore);
 
       // Forgetting a pane invalidates its retained transcript on next watch.
@@ -173,6 +173,101 @@ describe("ConversationMonitor transcript LRU", () => {
       }
       expect(monitor.retainedSize).toBe(16);
     } finally {
+      monitor.stop();
+      snapshot.mockRestore();
+      rpc.mockRestore();
+      if (prevHome === undefined) delete process.env["HOME"]; else process.env["HOME"] = prevHome;
+      if (prevConfig === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = prevConfig;
+    }
+  });
+
+  it("coalesces overlapping poll ticks while an async stat is still in flight", async () => {
+    const home = tempDir("ovis-mon-async-");
+    const prevHome = process.env["HOME"];
+    const prevConfig = process.env["CLAUDE_CONFIG_DIR"];
+    const configDir = join(home, ".claude");
+    const cwd = join(home, "work");
+    const project = join(configDir, "projects", claudeProjectDir(cwd));
+    mkdirSync(project, { recursive: true });
+    const session1 = "1a2b3c4d-5e6f-4789-abcd-000000000098";
+    const session2 = "1a2b3c4d-5e6f-4789-abcd-000000000099";
+    const slowPath = join(project, `${session1}.jsonl`);
+    const fastPath = join(project, `${session2}.jsonl`);
+    writeFileSync(slowPath, `${JSON.stringify({ type: "user", uuid: "u1", message: { role: "user", content: "hi" } })}\n`);
+    writeFileSync(fastPath, `${JSON.stringify({ type: "user", uuid: "u2", message: { role: "user", content: "hi" } })}\n`);
+    const makePane = (paneId: string, session: string) => ({
+      pane_id: paneId,
+      terminal_id: paneId,
+      workspace_id: "w1",
+      tab_id: `t-${paneId}`,
+      cwd,
+      foreground_cwd: cwd,
+      agent: "claude",
+      agent_status: "idle",
+      agent_session: { agent: "claude", source: "herdr:claude", kind: "id", value: session },
+      focused: false,
+    }) as HerdrPane;
+
+    const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({
+      panes: [makePane("pane-slow", session1), makePane("pane-fast", session2)],
+      agents: [],
+    } as unknown as SessionSnapshot);
+    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
+    process.env["HOME"] = home;
+    process.env["CLAUDE_CONFIG_DIR"] = configDir;
+
+    const gate: { release: (() => void) | null } = { release: null };
+    let slowStatCalls = 0;
+    let fastStatCalls = 0;
+    let blockSlow = false;
+    const events: string[] = [];
+    const monitor = new ConversationMonitor(
+      (paneId) => events.push(paneId),
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      async (path) => {
+        if (path === fastPath) {
+          fastStatCalls += 1;
+          return "1:2:100:1:1";
+        }
+        if (path === slowPath) {
+          slowStatCalls += 1;
+          if (blockSlow) {
+            await new Promise<void>((resolve) => { gate.release = resolve; });
+            return "1:1:200:2:2";
+          }
+          return "1:1:100:1:1";
+        }
+        return "missing";
+      },
+    );
+    try {
+      monitor.watch("pane-slow");
+      monitor.watch("pane-fast");
+      const deadline = Date.now() + 3_000;
+      while ((!events.includes("pane-slow") || !events.includes("pane-fast")) && Date.now() < deadline) await Bun.sleep(5);
+      expect(events).toContain("pane-slow");
+      expect(events).toContain("pane-fast");
+
+      // Hold the slow pane's next stat while multiple 250 ms ticks complete for the fast pane:
+      // slow pane ticks must coalesce (1 in-flight stat) without blocking the fast pane.
+      blockSlow = true;
+      const slowBefore = slowStatCalls;
+      const fastBefore = fastStatCalls;
+      while (fastStatCalls < fastBefore + 3) {
+        if (Date.now() > deadline) throw new Error("timed out waiting for fast pane poll ticks");
+        await Bun.sleep(10);
+      }
+      expect(slowStatCalls - slowBefore).toBe(1);
+      expect(gate.release).not.toBeNull();
+      const eventsBeforeRelease = events.length;
+      gate.release?.();
+      while (events.slice(eventsBeforeRelease).filter((id) => id === "pane-slow").length === 0) {
+        if (Date.now() > deadline) throw new Error("timed out waiting for slow pane publish after release");
+        await Bun.sleep(5);
+      }
+      expect(events.slice(eventsBeforeRelease)).toContain("pane-slow");
+    } finally {
+      gate.release?.();
       monitor.stop();
       snapshot.mockRestore();
       rpc.mockRestore();

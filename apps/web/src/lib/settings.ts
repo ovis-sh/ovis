@@ -6,7 +6,7 @@
 import type { TelemetrySettings } from "../../../../packages/protocol/telemetry.ts";
 import { SHARED_SETTING_KEYS, type SharedSettingKey } from "../../../../packages/protocol/preferences.ts";
 import { TERMINAL_SCROLLBACK_BYTES } from "../../../../packages/protocol/terminal-flow.ts";
-import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { terminalColors, themeColor as themeTableColor, type DrawnTheme } from "./themes.ts";
 import { bootRows, drawnTheme, sanitizeCustomThemes, type CustomThemes } from "./customThemes.ts";
 import { resolveLanguage, type Language } from "./i18n/language.ts";
@@ -653,20 +653,25 @@ export function applyToDocument(settings: Settings, entry: DrawnTheme, language:
   else root.style.setProperty("--font-chat", chatFont);
 }
 
-interface SettingsContextValue {
+export interface SettingsStore {
+  /** this tab's settings as of now, a change React has not drawn yet included: what runs outside a render (a document from the server, a save's answer) judges against this, never against the last render */
+  readonly own: () => Settings;
+  /** `changed` is called at once after each change to this tab's settings, before React draws it; the result stops it */
+  readonly watch: (changed: () => void) => () => void;
+  /** a function is handed what is stored now (another tab's saved change included) */
+  readonly update: (patch: Partial<Settings> | ((current: Settings) => Partial<Settings>)) => void;
+}
+
+interface SettingsContextValue extends SettingsStore {
   settings: Settings;
   resolvedTheme: ResolvedTheme;
   resolvedEntry: DrawnTheme;
   resolvedLanguage: Language;
-  /** this tab's settings as of now, a change React has not drawn yet included: what runs outside a render (a document from the server, a save's answer) judges against this, never against the last render */
-  own: () => Settings;
-  /** `changed` is called at once after each change to this tab's settings, before React draws it; the result stops it */
-  watch: (changed: () => void) => () => void;
-  /** a function is handed what is stored now (another tab's saved change included) */
-  update: (patch: Partial<Settings> | ((current: Settings) => Partial<Settings>)) => void;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
+const SettingsStoreContext = createContext<SettingsStore | null>(null);
+const ResolvedLanguageContext = createContext<Language | null>(null);
 const SettingsRefContext = createContext<Readonly<{ current: Settings }> | null>(null);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
@@ -784,14 +789,59 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return () => { watchers.current.delete(changed); };
   }, []);
 
+  const store = useMemo<SettingsStore>(() => ({ own, watch, update }), [own, watch, update]);
   const value = useMemo(() => ({ settings, resolvedTheme, resolvedEntry, resolvedLanguage, own, watch, update }), [settings, resolvedTheme, resolvedEntry, resolvedLanguage, own, watch, update]);
-  return createElement(SettingsRefContext.Provider, { value: held }, createElement(SettingsContext.Provider, { value }, children));
+  return createElement(
+    SettingsStoreContext.Provider,
+    { value: store },
+    createElement(
+      ResolvedLanguageContext.Provider,
+      { value: resolvedLanguage },
+      createElement(SettingsRefContext.Provider, { value: held }, createElement(SettingsContext.Provider, { value }, children)),
+    ),
+  );
 }
 
 export function useSettings(): SettingsContextValue {
   const value = useContext(SettingsContext);
   if (value === null) throw new Error("useSettings needs a SettingsProvider above it");
   return value;
+}
+
+/** Stable store handle (`own`, `watch`, `update`) that never changes reference when settings update. */
+export function useSettingsStore(): SettingsStore {
+  const store = useContext(SettingsStoreContext);
+  if (store === null) throw new Error("useSettingsStore needs a SettingsProvider above it");
+  return store;
+}
+
+/** Narrow language subscription: re-renders only when the active UI language changes, not on unrelated settings updates. */
+export function useResolvedLanguage(): Language {
+  const language = useContext(ResolvedLanguageContext);
+  if (language === null) throw new Error("useResolvedLanguage needs a SettingsProvider above it");
+  return language;
+}
+
+/** Subscribes to a selected slice of Settings via `useSyncExternalStore`, skipping re-renders when unrelated fields change. */
+export function useSettingsSelector<T>(
+  selector: (settings: Settings) => T,
+  equals: (a: T, b: T) => boolean = Object.is,
+): T {
+  const store = useSettingsStore();
+  const selectorRef = useRef(selector);
+  const equalsRef = useRef(equals);
+  selectorRef.current = selector;
+  equalsRef.current = equals;
+  const cacheRef = useRef<{ has: boolean; value: T }>({ has: false, value: undefined as T });
+  const getSnapshot = useCallback((): T => {
+    const next = selectorRef.current(store.own());
+    if (cacheRef.current.has && equalsRef.current(cacheRef.current.value, next)) {
+      return cacheRef.current.value;
+    }
+    cacheRef.current = { has: true, value: next };
+    return next;
+  }, [store]);
+  return useSyncExternalStore(store.watch, getSnapshot, getSnapshot);
 }
 
 const DEFAULT_SETTINGS_REF: Readonly<{ current: Settings }> = { current: DEFAULT_SETTINGS };
