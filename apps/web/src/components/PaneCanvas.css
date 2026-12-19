@@ -88,8 +88,8 @@
 @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
   .pane-frame-menu { opacity: 0; pointer-events: none; }
   .pane-frame-menu:focus-visible,
-  .pane-frame:not(.is-single) .pane-frame-head:hover .pane-frame-menu,
-  .pane-frame:not(.is-single) .pane-frame-head:focus-within .pane-frame-menu { opacity: 1; pointer-events: auto; }
+  .pane-frame-menu[aria-expanded="true"],
+  .pane-frame:not(.is-single) .pane-frame-head:hover .pane-frame-menu { opacity: 1; pointer-events: auto; }
 }
 @media (hover: none), (pointer: coarse), (pointer: none), (any-pointer: coarse) {
   .pane-column:not(.has-tab-menu) .pane-frame.is-single.has-frame-head:not(.has-find-bar) > .pane-frame-body .terminal-banners {
