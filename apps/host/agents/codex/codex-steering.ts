@@ -1,5 +1,3 @@
-import { stripVTControlCharacters } from "node:util";
-
 export interface CodexSteeringContext { agent: string | null; working: boolean; screen: string }
 interface SteeringIO {
   read: () => Promise<CodexSteeringContext>;
@@ -35,7 +33,7 @@ export const FOOTER = new RegExp(`${MODEL_ROW.source}|^(?:\\d+% context left\\b|
  */
 export function codexSteeringPending(screen: string, text: string, beforeEnter = false): boolean {
   // the indent is kept beside the trimmed text: Codex tells an entry from its continuation rows by it
-  const rows = stripVTControlCharacters(screen).split(/\r?\n/).map((raw) => {
+  const rows = Bun.stripANSI(screen).split(/\r?\n/).map((raw) => {
     const line = raw.replace(/^│/, "").replace(/\s*│\s*$/, "").trimEnd();
     return { indent: line.length - line.trimStart().length, text: line.trim() };
   }).filter((row) => row.text);
@@ -70,7 +68,7 @@ export function codexSteeringPending(screen: string, text: string, beforeEnter =
  * its input box, one row per message cut with "..." on a narrow pane, the hint on the last one only.
  */
 export function agySteeringPending(screen: string, text: string): boolean {
-  const lines = stripVTControlCharacters(screen).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const lines = Bun.stripANSI(screen).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const composer = lastLine(lines, (line) => /^>(?:\s|$)/.test(line));
   // the box empty between its rules: alt+m is agy's "send with the opposite Queued Messages setting", which sends a draft too
   const empty = lines[composer] === ">" && /^─+$/.test(lines[composer + 1] ?? "");
