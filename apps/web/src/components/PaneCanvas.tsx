@@ -345,7 +345,14 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     window.addEventListener("keydown", onEscape, true);
     return () => window.removeEventListener("keydown", onEscape, true);
   }, [draggingSplit]);
-  useEffect(() => { setMenu(null); setRenaming(null); setRenamingTab(null); setMovingTab(null); setBringing(null); setClosingTab(null); setClosing(null); setError(null); renameDrafts.current.clear(); }, [presented?.tab_id]);
+  const draftScope = JSON.stringify([machineId, snapshot?.herdr_lifetime, presented?.tab_id, watching]);
+  const lastDraftScope = useRef(draftScope);
+  useEffect(() => {
+    setMenu(null); setRenaming(null); setRenamingTab(null); setMovingTab(null); setBringing(null); setClosingTab(null); setClosing(null); setError(null);
+    // React restarts effects when uncovering the same tab. Preserve only its drafts, never a pending dialog.
+    if (lastDraftScope.current !== draftScope) renameDrafts.current.clear();
+    lastDraftScope.current = draftScope;
+  }, [draftScope]);
   useLayoutEffect(() => {
     if (renameRequest === null || !loneRowHidden || !appLayout.rename || !presented) return;
     const tab = snapshot?.tabs.find((entry) => entry.tab_id === presented.tab_id);

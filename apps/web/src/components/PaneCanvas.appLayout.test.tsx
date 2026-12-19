@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { act, createElement } from "react";
+import { Activity, act, createElement } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
@@ -100,6 +100,33 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
     return (target) => actionsRef.current!(target).map((item) => item.id);
   }
   const dividers = () => page.container.querySelectorAll('[role="separator"]').length;
+
+  it("retains a rename draft across background panel coverage and discards it after the device loses drive", async () => {
+    const pane = snapshot.panes[0]!;
+    const target = { current: null } as typeof actionsRef;
+    const show = (hidden: boolean, watching = false) => page.render(
+      <SettingsProvider><AppLayoutContext.Provider value={TUI}>
+        <Activity mode={hidden ? "hidden" : "visible"}>
+          <PaneCanvas snapshot={snapshot} pane={pane} selectedPaneId={pane.pane_id} onSelect={() => {}} onChanged={() => {}}
+            renderPane={() => null} actionsRef={target} watching={watching} />
+        </Activity>
+      </AppLayoutContext.Provider></SettingsProvider>,
+    );
+    const rename = async () => {
+      await act(async () => { target.current!(pane).find(item => item.id === "rename")!.run(); });
+      return document.querySelector<HTMLInputElement>(".pane-rename-form input")!;
+    };
+    await show(false);
+    await page.type(await rename(), "Review draft");
+    await show(true);
+    await show(false);
+    expect((await rename()).value).toBe("Review draft");
+    await show(true);
+    await show(false, true);
+    expect(document.querySelector(".pane-rename-form")).toBeNull();
+    await show(false);
+    expect((await rename()).value).toBe("named");
+  });
 
   it("offers a TUI PC's panes their name, swap, split and zoom items, and a divider to drag", async () => {
     const itemsOf = await draw(TUI);

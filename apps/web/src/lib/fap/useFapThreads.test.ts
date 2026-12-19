@@ -3,7 +3,7 @@ import { act, createElement, useEffect } from "react";
 import { openPage, type Page } from "../page.fixture.ts";
 import type { Transport, WebSocketLike } from "../transport.ts";
 import { linkSupport, type LinkSupportHandle } from "./support.ts";
-import { parseFapHarnessList, parseFapLaunchCatalog, useFapThreads, type UseFapThreadsOptions, type UseFapThreadsResult } from "./useFapThreads.ts";
+import { parseFapHarnessList, parseFapLaunchCatalog, parseOfferedHarnesses, useFapThreads, type UseFapThreadsOptions, type UseFapThreadsResult } from "./useFapThreads.ts";
 
 function fakeSocket() {
   const sent: Record<string, unknown>[] = [];
@@ -88,6 +88,8 @@ describe("FAP launch catalog", () => {
     ]);
     expect(catalog.unavailable).toContainEqual({ id: "agy / default", reason: "binary missing" });
     expect(catalog.unavailable).toContainEqual({ id: "codex / app-server", reason: "probe failed" });
+    expect(parseOfferedHarnesses(result)).toEqual(["agy", "codex", "claude", "agy-acp"]);
+    expect(catalog.recognized).toEqual(parseOfferedHarnesses(result));
     expect(parseFapHarnessList(result)).toEqual(["codex", "agy-acp"]);
   });
 
@@ -515,6 +517,50 @@ describe("useFapThreads hook", () => {
     await act(async () => {
       expect(await latest().createThread({ ...selected, permission: "full-access", confirmFullAccess: true })).toBeUndefined();
     });
+  });
+
+  it("blocks another refresh and launch after a list error until fresh harnesses arrive", async () => {
+    const fake = fakeSocket();
+    const support = linkSupport(() => {
+      queueMicrotask(() => fake.open());
+      return fake.socket;
+    }, async () => 426, () => true);
+    const { latest, waitForState } = await mountHook({ bootId: "refresh-pending", support });
+    const hello = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: hello["id"], result: { ...HELLO_BASE, access: "operate" } });
+    });
+    const list = await fake.next();
+    const discovery = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: list["id"], result: { kind: "ok", threads: [] } });
+      fake.answer({ jsonrpc: "2.0", id: discovery["id"], result: { kind: "ok", harnesses: ["agy"] } });
+    });
+    await waitForState(state => !state.loading && state.canCreate, "ready to create");
+    let pending!: Promise<void>;
+    await act(async () => { pending = latest().refresh(); });
+    const failed = await fake.next();
+    const refreshing = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: failed["id"], result: { kind: "error", error: { code: "unsupported", message: "List failed" } } });
+    });
+    expect(latest().loading).toBe(true);
+    expect(latest().canCreate).toBe(false);
+    await act(async () => {
+      await latest().refresh();
+      expect(await latest().createThread({ harness: "agy" })).toBeUndefined();
+      fake.answer({ jsonrpc: "2.0", id: refreshing["id"], result: { kind: "ok", harnesses: [
+        { id: "agy", available: false },
+        { id: "claude", available: true, capabilities: { presets: ["full-access"] } },
+        "codex",
+      ] } });
+      await pending;
+    });
+    expect(latest().error).toBeTruthy();
+    expect(latest().loading).toBe(false);
+    expect(latest().canCreate).toBe(true);
+    expect(latest().harnesses).toEqual(["agy", "claude", "codex"]);
+    expect(latest().catalog.choices.map(row => row.id)).toEqual(["codex"]);
   });
 
   it("asks whether this PC's terminal socket is up when the probe needs it, not when the view last rendered", async () => {

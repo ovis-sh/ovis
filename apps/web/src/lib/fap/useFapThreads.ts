@@ -33,6 +33,8 @@ export interface FapLaunchSurface {
 }
 
 export interface FapLaunchCatalog {
+  /** An existing thread may still query its harness even when this PC cannot start another. */
+  readonly recognized: readonly string[];
   readonly choices: readonly { readonly id: string; readonly surfaces: readonly FapLaunchSurface[] }[];
   readonly unavailable: readonly { readonly id: string; readonly reason: string }[];
 }
@@ -131,7 +133,7 @@ export function parseFapThreadList(result: JsonObject): FapThreadSummary[] {
 }
 
 const PRESETS: readonly PresetCeiling[] = ["read-only", "accept-edits", "auto", "full-access"];
-const EMPTY_CATALOG: FapLaunchCatalog = { choices: [], unavailable: [] };
+const EMPTY_CATALOG: FapLaunchCatalog = { recognized: [], choices: [], unavailable: [] };
 
 /** An advertised surface is usable only within the PC's ceiling. A missing preset must never
  * reach thread_create: providers may interpret the omission as consent to full access. */
@@ -182,14 +184,16 @@ export function parseFapLaunchCatalog(result: JsonObject, ceiling: PresetCeiling
     if (surfaces.length) choices.push({ id, surfaces });
     else if (options.length === 0) unavailable.push({ id, reason: t("No available execution method") });
   }
-  return { choices, unavailable };
+  return { recognized: [...seen], choices, unavailable };
 }
 
-export function parseOfferedHarnesses(result: JsonObject): string[] {
+export function parseOfferedHarnesses(result: JsonObject): readonly string[] {
+  return parseFapLaunchCatalog(result, "full-access").recognized;
+}
+
+export function parseFapHarnessList(result: JsonObject): string[] {
   return parseFapLaunchCatalog(result, "full-access").choices.map(choice => choice.id);
 }
-
-export const parseFapHarnessList = parseOfferedHarnesses;
 
 const connectedAlways = (): boolean => true;
 
@@ -222,6 +226,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
   const offeredOpsRef = useRef<readonly string[]>([]);
   const catalogRef = useRef<FapLaunchCatalog>(EMPTY_CATALOG);
   const refreshCatalogRef = useRef<(() => Promise<void>) | undefined>(undefined);
+  const loadingRef = useRef(true);
   const creatingRef = useRef(false);
   const activeSupportRef = useRef<LinkSupportHandle | undefined>(undefined);
   const readOnlyRef = useRef(true);
@@ -238,6 +243,7 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
     // each connection offers its own harnesses: none carried from a previous host or attempt
     catalogRef.current = EMPTY_CATALOG;
     refreshCatalogRef.current = undefined;
+    loadingRef.current = true;
     creatingRef.current = false;
     setCreating(false);
     setThreads([]);
@@ -387,7 +393,10 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
       }
 
       await Promise.all(tasks);
-      if (!cancelled && !controller.signal.aborted) setLoading(false);
+      if (!cancelled && !controller.signal.aborted) {
+        loadingRef.current = false;
+        setLoading(false);
+      }
     })();
 
     return () => {
@@ -402,26 +411,31 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
 
   const refresh = useCallback(async (): Promise<void> => {
     const api = agentsRef.current;
-    if (api === undefined || creatingRef.current) return;
+    if (api === undefined || loadingRef.current || creatingRef.current) return;
+    loadingRef.current = true;
     setLoading(true);
     setError(undefined);
     try {
-      const [result] = await Promise.all([
+      const [result] = await Promise.allSettled([
         offeredOpsRef.current.includes("thread_list") ? api.list(readOnlyRef.current ? {} : { all_scope: true }) : undefined,
         refreshCatalogRef.current?.(),
       ]);
-      if (api === agentsRef.current && result) setThreads(parseFapThreadList(result));
+      if (result.status === "rejected") throw result.reason;
+      if (api === agentsRef.current && result.value) setThreads(parseFapThreadList(result.value));
     } catch (err) {
       if (api === agentsRef.current) setError(err instanceof Error && err.message.length > 0 ? err.message : "Failed to refresh threads.");
     } finally {
-      if (api === agentsRef.current) setLoading(false);
+      if (api === agentsRef.current) {
+        loadingRef.current = false;
+        setLoading(false);
+      }
     }
   }, []);
 
   const createThread = useCallback(
     async (input?: CreateFapThreadInput): Promise<CreatedThread | undefined> => {
       const api = agentsRef.current;
-      if (api === undefined || readOnlyRef.current || creatingRef.current || !offeredOpsRef.current.includes("thread_create")) return undefined;
+      if (api === undefined || loadingRef.current || readOnlyRef.current || creatingRef.current || !offeredOpsRef.current.includes("thread_create")) return undefined;
       const harness = catalogRef.current.choices.find(row => row.id === (input?.harness ?? preferredHarness));
       const surface = harness?.surfaces.find(row => row.id === input?.surface);
       if (!harness || !surface) {
@@ -479,8 +493,8 @@ export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResul
     readOnly,
     threads,
     catalog,
-    canCreate,
-    harnesses: catalog.choices.map(choice => choice.id),
+    canCreate: canCreate && !loading,
+    harnesses: catalog.recognized,
     loading,
     creating,
     error,

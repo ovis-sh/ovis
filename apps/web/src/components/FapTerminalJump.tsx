@@ -17,7 +17,7 @@ export function FapTerminalJump({ thread, bootId, hostId, turn, client, transpor
   const t = useT();
   const latest = useRef(show);
   latest.current = show;
-  const [offer, setOffer] = useState<{ follow(): Promise<void> } | null>(null);
+  const [offer, setOffer] = useState<{ kind: "show" | "retry"; follow(): Promise<void> } | null>(null);
   const [checking, setChecking] = useState(false);
   const [changed, setChanged] = useState(false);
   useEffect(() => {
@@ -62,8 +62,19 @@ export function FapTerminalJump({ thread, bootId, hostId, turn, client, transpor
       const result = await read();
       if (!result || signal.aborted) return;
       const target = result.terminal;
-      if (target) setOffer({ follow: () => follow(target) });
-      else if (result.starting && remaining) retry = setTimeout(() => void inspect(remaining - 1), 2_000);
+      if (target) setOffer({ kind: "show", follow: () => follow(target) });
+      else if (result.starting !== true) setOffer(null);
+      else if (remaining) retry = setTimeout(() => void inspect(remaining - 1), 2_000);
+      // A slow launch can publish its terminal later in this same turn. Keep manual
+      // discovery separate from navigation, and do one lookup per click.
+      else setOffer({ kind: "retry", follow: async () => {
+        if (signal.aborted || busy) return;
+        busy = true;
+        setChecking(true);
+        await inspect(0);
+        busy = false;
+        if (!signal.aborted) setChecking(false);
+      } });
     };
     void inspect(3);
     return () => { controller.abort(); clearTimeout(retry); };
@@ -71,7 +82,7 @@ export function FapTerminalJump({ thread, bootId, hostId, turn, client, transpor
   if (changed) return <span role="status">{t("Worker terminal unavailable")}</span>;
   return offer && (
     <button type="button" className={className} disabled={checking} onClick={() => void offer.follow()}>
-      {checking ? t("Checking terminal…") : t("Show worker terminal")}
+      {checking ? t("Checking terminal…") : offer.kind === "retry" ? `${t("Terminal")} · ${t("Check again")}` : t("Show worker terminal")}
     </button>
   );
 }
