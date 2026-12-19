@@ -12,8 +12,7 @@ import { foreignLayout, OVIS_LAYOUT_DOC, type PaneDirection } from "../../../pac
 import { AGENT_LABELS, isCmdProcess, isHermesInstalledLauncher, SHELL_AGENT_KINDS } from "../../../packages/hc/agent-identity.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { isRecord } from "../../../packages/hc/record.ts";
-import { agentInfoOf, agyPlanReview, coreHost, effectiveStatus, type FirstTurn, type SessionOf, type HcTerminal, hcKeyName, HERDR_PROTOCOL, keyBytes, LAYOUT_DOC, onOtherMachine, OTHER_WORKSPACE_ID, paneOf as buildPane, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, terminalPlatform, windowsForegroundSupported, WORKSPACE_NAME_LABEL } from "../../../packages/hc/snapshot.ts";
-import { MachineScopedConnection } from "./machine-scope.ts";
+import { agentInfoOf, agyPlanReview, coreHost, effectiveStatus, type FirstTurn, type SessionOf, type HcTerminal, hcKeyName, HERDR_PROTOCOL, keyBytes, LAYOUT_DOC, onOtherMachine, OTHER_WORKSPACE_ID, paneOf as buildPane, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, terminalPlatform, WORKSPACE_NAME_LABEL } from "../../../packages/hc/snapshot.ts";
 import { AdapterError } from "../../../packages/hc/errors.ts";
 import { decided, type HandOff, handOverAs, handOverHeld, HerdrError, UNNAMED } from "../herdr/channel.ts";
 import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, ratioEdit, readCore, RESIZE_STEP, resizeEdit, swapEdit, zoomEdit } from "../../../packages/hc/layout-ops.ts";
@@ -452,12 +451,10 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
    * shows Windows. Its programs are in no table of this PC's, and a Windows core names the program its shell runs only
    * from hc 0.1.21 (`inFront`): null for an older one, or one whose version machine.list no longer tells.
    */
-  const programPlatform = async (record: HcTerminal): Promise<NodeJS.Platform | null> => {
-    if (!options.otherMachine) return platform;
-    if (terminalPlatform(record.foreground?.cwd || record.cwd, "elsewhere") !== "windows") return "linux";
-    const version = hc instanceof MachineScopedConnection ? await hc.machineVersion().catch(() => null) : null;
-    return version !== null && windowsForegroundSupported(version) ? "win32" : null;
-  };
+  // Every supported remote core is >= 0.1.23 (MachineScopedConnection enforces that floor before calls run), so
+  // remote Windows cores already report foreground children (herdr-core a0f3347).
+  const programPlatform = (record: HcTerminal): NodeJS.Platform =>
+    !options.otherMachine ? platform : terminalPlatform(record.foreground?.cwd || record.cwd, "elsewhere") === "windows" ? "win32" : "linux";
 
   /** A remote Linux hc can omit the foreground for Codex 0.176+. Read only the native process's argv[0]:
    * Linux also gives a shell script named codex the command name "codex". */
@@ -689,9 +686,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       let on: NodeJS.Platform = platform;
       await inTurn(paneId, () => decided(hand, async () => {
         const ready = await terminal(paneId);
-        const where = await programPlatform(ready);
-        if (where === null) throw new AdapterError("agent_pane_unsupported", `pane ${paneId} is on another machine whose herdr-core names no program its shell runs (Windows needs hc 0.1.21 or later)`);
-        on = where;
+        on = programPlatform(ready);
         if (on === "win32" && kind === "cmd") throw new AdapterError("invalid_params", "Command Code's command is cmd.exe on Windows");
         // the terminal's own program must be a plain shell: one the app started as a program (`claude`)
         // is in front of itself too, and `sh -c claude` (a template, a line) runs it under dash's pid.
@@ -724,7 +719,8 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       // command-not-found handler runs in front too, and then the shell is back
       const deadline = Date.now() + AGENT_START_MS;
       const runName = basename(run);
-      const remoteCodex = options.otherMachine && on !== "win32" && kind === "codex";
+      const remotePoll = Boolean(options.otherMachine);
+      const remoteCodex = remotePoll && on !== "win32" && kind === "codex";
       const failed = () => new AdapterError("agent_start_failed", `${kind} did not come up in pane ${paneId}`);
       // A shorter hc transport timeout can drop every attach. Cancel just this read and do not wait for the cancellation reply.
       const beforeDeadline = async <T>(read: (signal: AbortSignal) => Promise<T>): Promise<T> => {
@@ -739,7 +735,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
           return value;
         } finally { clearTimeout(timer); }
       };
-      const poll = () => remoteCodex ? beforeDeadline((signal) => terminal(paneId, "agent_start_failed", signal)) : terminal(paneId);
+      const poll = () => remotePoll ? beforeDeadline((signal) => terminal(paneId, "agent_start_failed", signal)) : terminal(paneId);
       const sameLaunch = (t: Awaited<ReturnType<typeof terminal>>) => launching?.address === t.address
         && launching.pid === t.pid && launching.created_ms === t.created_ms && launching.identity === t.identity;
       let left = false;
@@ -783,7 +779,10 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
           const started = kind === "cmd"
             ? !!front && isCmdProcess(front.argv?.length ? front.argv : [front.name])
             : installedHermes || namesAgent(programs.flat(), kind);
-          if (started) return { type: "agent_started", pane_id: paneId };
+          if (started) {
+            if (remotePoll && Date.now() >= deadline) throw failed();
+            return { type: "agent_started", pane_id: paneId };
+          }
           // a shell still reading its rc files puts programs of its own in front (conda, brew, a prompt's git) before
           // it reads the typed line (#5061): only one the line ran, or a command-not-found handler named for it
           // (`… -- amp`, `command not found: amp`), ends the start. A word naming the kind whole (`claude`,

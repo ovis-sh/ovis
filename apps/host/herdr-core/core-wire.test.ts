@@ -2730,7 +2730,7 @@ describe("herdr-core adapter, agents on Windows", () => {
     expect(fallbackPolls).toBe(2);
   });
 
-  it("offers and starts agents on another machine from Windows when its core reports foreground, and refuses Windows cores before 0.1.21", async () => {
+  it("offers and starts agents on another machine from Windows when its core is supported, and refuses remote cores below 0.1.23", async () => {
     let reads = 0;
     // remote POSIX machine reached from a Windows host: uses POSIX quoting and remote foreground, never this PC's table
     {
@@ -2748,13 +2748,13 @@ describe("herdr-core adapter, agents on Windows", () => {
       await agentStart({ name: "x", kind: "claude", paneId: "t1" }, socket);
       expect(cores[0]!.typed.map((w) => w.text).join("")).toBe("\u0015'claude'\r");
     }
-    // remote Windows machine on hc >= 0.1.21: uses PowerShell quoting and remote foreground, never this PC's table
+    // remote Windows machine on hc >= 0.1.23: uses PowerShell quoting and remote foreground, never this PC's table
     {
       const shell = { pid: 41, name: "powershell.exe", argv: [POWERSHELL, ...HC_SHELL.slice(1)] };
       const record = terminal("lab/t1", { cwd: "C:\\work", pid: 41, argv: HC_SHELL, foreground: shell });
       const holder: { cores: FakeCore[] } = { cores: [] };
       const { socket, cores } = await setup([record], {
-        "machine.list": () => ({ machines: [{ name: "lab", id: "lab-id", host: "lab", state: "connected", target: "lab", version: "0.1.21" }] }),
+        "machine.list": () => ({ machines: [{ name: "lab", id: "lab-id", host: "lab", state: "connected", target: "lab", version: "0.1.23" }] }),
         "terminal.get": () => ({ ...record, foreground: holder.cores[0]?.typed.length ? { pid: 42, name: "Claude.exe", argv: ["C:\\bin\\Claude.exe"] } : shell }),
       }, undefined, "lab", { platform: "win32", processTable: async () => { reads += 1; return idle; } });
       holder.cores = cores;
@@ -2762,15 +2762,14 @@ describe("herdr-core adapter, agents on Windows", () => {
       await agentStart({ name: "x", kind: "claude", paneId: "t1" }, socket);
       expect(cores[0]!.typed.map((w) => w.text).join("")).toBe("& 'claude'\r");
     }
-    // remote Windows machine before hc 0.1.21: refused cleanly without typing or scanning this PC's table
+    // remote Windows machine below the hc 0.1.23 floor: refused at the remote core check without typing or scanning this PC's table
     {
       const shell = { pid: 41, name: "powershell.exe", argv: [POWERSHELL, ...HC_SHELL.slice(1)] };
       const record = terminal("lab/t1", { cwd: "C:\\work", pid: 41, argv: HC_SHELL, foreground: shell });
       const { socket, cores } = await setup([record], {
-        "machine.list": () => ({ machines: [{ name: "lab", id: "lab-id", host: "lab", state: "connected", target: "lab", version: "0.1.20" }] }),
+        "machine.list": () => ({ machines: [{ name: "lab", id: "lab-id", host: "lab", state: "connected", target: "lab", version: "0.1.22" }] }),
       }, undefined, "lab", { platform: "win32", processTable: async () => { reads += 1; return idle; } });
-      await expect(agentStart({ name: "x", kind: "claude", paneId: "t1" }, socket)).rejects.toMatchObject({ code: "agent_pane_unsupported" });
-      await expect(agentStart({ name: "x", kind: "claude", paneId: "t9" }, socket)).rejects.toMatchObject({ code: "pane_not_found" });
+      await expect(agentStart({ name: "x", kind: "claude", paneId: "t1" }, socket)).rejects.toThrow("herdr-core 0.1.23 or newer");
       expect(cores.flatMap((core) => core.typed)).toEqual([]);
     }
     expect(reads).toBe(0);

@@ -98,8 +98,15 @@ function scriptOf(argv: readonly string[]): string | null {
 const HERMES_PREFIX = `os.environ.pop('PYTHONHOME', None)
 os.environ.pop('PYTHONPATH', None)
 sys.path.insert(0, '`;
-/** How the launcher ends: the interactive entry point. */
-const HERMES_ENTRY = String.raw`from hermes_cli.main import main
+/** How the launcher ends: `--run-module` dispatch followed by the interactive entry point. */
+const HERMES_MODULE_AND_CLI = String.raw`if sys.argv[1:2] == ['--run-module']:
+    import runpy
+    if len(sys.argv) < 3: sys.exit('hermes: --run-module needs a module')
+    module = sys.argv.pop(2)
+    del sys.argv[1]
+    runpy.run_module(module, run_name='__main__', alter_sys=True)
+    sys.exit(0)
+from hermes_cli.main import main
 sys.argv[0] = re.sub(r'(-script\.pyw|\.exe)?$', '', sys.argv[0])
 sys.exit(main())
 `;
@@ -114,20 +121,14 @@ if sys.argv[1:2] == ['--print-runtime-command']:
 const HERMES_SUFFIX = `'), sys.argv[2:])
     sys.exit(0)
 import hermes_bootstrap
-if sys.argv[1:2] == ['--run-module']:
-    import runpy
-    if len(sys.argv) < 3: sys.exit('hermes: --run-module needs a module')
-    module = sys.argv.pop(2)
-    del sys.argv[1]
-    runpy.run_module(module, run_name='__main__', alter_sys=True)
-    sys.exit(0)
-${HERMES_ENTRY}`;
+${HERMES_MODULE_AND_CLI}`;
 
 /**
  * The POSIX installer's inline CLI entry point, not Python running a helper module or printing the runtime command,
  * read by its structure as herdr reads it (detect/mod.rs `hermes_installer_agent_name`, 43b36b6): the short launcher
  * whole, its install root aside; a longer one (a second import line, interrupted-update recovery) by how it begins, the
- * bootstrap it imports and the entry point it ends on, as its recovery helpers change on their own.
+ * bootstrap it imports and the entry point it ends on, rejecting extra top-level `sys.argv` branches or early exits
+ * before `hermes_cli.main`.
  */
 export function isHermesInstalledLauncher(argv: readonly string[]): boolean {
   const [program, isolate, inline, source, flag] = argv;
@@ -150,7 +151,18 @@ export function isHermesInstalledLauncher(argv: readonly string[]): boolean {
   const root = rooted.slice(0, close);
   const rest = rooted.slice(close + 3);
   if (!root.startsWith("/") || /['\\\n]/u.test(root)) return false;
-  if (expanded) return rest.endsWith(HERMES_ENTRY) && rest.split("\n").some((line) => line === "import hermes_bootstrap" || line === "    import hermes_bootstrap");
+  if (expanded) {
+    if (!rest.endsWith(HERMES_MODULE_AND_CLI)) return false;
+    const lines = rest.slice(0, -HERMES_MODULE_AND_CLI.length).split("\n");
+    if (!lines.some((line) => line === "import hermes_bootstrap" || line === "    import hermes_bootstrap")) return false;
+    // Only `--print-runtime-command` (already excluded via `flag`) may inspect `sys.argv` or exit before `main()`.
+    for (const line of lines) {
+      if (line.length === 0 || line.startsWith(" ") || line.startsWith("\t") || line.startsWith("#")) continue;
+      if (/\bsys\.argv\b/u.test(line) && !line.startsWith("if sys.argv[1:2] == ['--print-runtime-command']:")) return false;
+      if (/\b(?:sys\.exit|os\._exit)\s*\(/u.test(line)) return false;
+    }
+    return true;
+  }
   return rest === `${HERMES_MIDDLE}${root}${HERMES_SUFFIX}`;
 }
 

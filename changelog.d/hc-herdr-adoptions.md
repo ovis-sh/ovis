@@ -5,7 +5,7 @@
   and upcoming releases instead of only 0.9.3 and 0.9.5.
 - Ovis TUI now updates its light or dark theme when the outer terminal's colour scheme changes at
   runtime, and keeps the last known grid size across transient zero-sized resize events.
-- Remote Windows PCs running herdr-core 0.1.21 or newer can now detect foreground programs and
+- Remote Windows PCs running herdr-core 0.1.23 or newer can now detect foreground programs and
   start agents, and blocked child status records show as blocked even before a root status report.
 - Unreachable herdr-core network members (`blocked`, `inbound_only`, or pre-connect `net:` keys) no
   longer appear as failed PCs in the sidebar or fail state folder creation on Windows.

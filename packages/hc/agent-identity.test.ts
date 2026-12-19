@@ -48,6 +48,11 @@ describe("which agent a pane runs", () => {
     const [program, isolate, inline, source] = hermesLauncherArgv;
     const diagnostic = source.replace("import os, re, sys\n", "import os, re, sys\nif '--check-python' in sys.argv:\n    print(sys.version)\n    sys.exit(0)\n");
     expect(paneAgent({ foreground: [program, isolate, inline, diagnostic, "--check-python"] }, "linux")).toBeNull();
+    const afterInsert = source.replace(
+      "sys.path.insert(0, '/home/u/.hermes/hermes-agent')\n",
+      "sys.path.insert(0, '/home/u/.hermes/hermes-agent')\nif '--check-python' in sys.argv:\n    print(sys.version)\n    sys.exit(0)\n",
+    );
+    expect(paneAgent({ foreground: [program, isolate, inline, afterInsert, "--check-python"] }, "linux")).toBeNull();
   });
 
   // herdr 43b36b6 (detect/mod.rs `hermes_installer_agent_name`): structural match survives launcher recovery edits

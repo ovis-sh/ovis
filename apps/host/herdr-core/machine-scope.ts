@@ -56,12 +56,6 @@ export class MachineScopedConnection extends HcConnection {
     }
   }
 
-  /** that machine's own core version, as this PC's core lists it; null once it lists this machine no more */
-  async machineVersion(timeoutMs?: number): Promise<string | null> {
-    const { machines } = await super.call("machine.list", {}, timeoutMs);
-    return machines.find((machine) => machine.name === this.machine && machine.id === this.id)?.version ?? null;
-  }
-
   address(local: string): string {
     return `${this.id}/${local}`;
   }

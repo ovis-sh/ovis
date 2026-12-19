@@ -139,11 +139,6 @@ describe("MachineScopedConnection", () => {
       expect(result.terminals.map((t) => [t.address, t.parent])).toEqual([["t2", "t1"]]);
       const listCall = transport.calls.find((call) => call.method === "terminal.list");
       expect(listCall?.params).toEqual({ on: "lab-id" });
-      expect(await hc.machineVersion()).toBe("0.1.23");
-
-      // returns null when the machine is renamed or removed from machine.list
-      machines.splice(0, 1, machineView({ id: "lab-id", name: "lab-renamed", version: "0.1.23" }));
-      expect(await hc.machineVersion()).toBeNull();
     } finally {
       hc.close();
     }

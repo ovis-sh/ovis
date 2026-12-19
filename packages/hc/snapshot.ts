@@ -97,11 +97,6 @@ export function effectiveStatus(status: HcStatus | null | undefined, records: un
 export function agentStatusOf(status: HcStatus | null | undefined): AgentStatus {
   return agyPlanReview(status) ? "done" : reportedStatus(status?.state);
 }
-
-/** The first core whose foreground on Windows names the program a shell runs, not the shell (herdr-core a0f3347). */
-export function windowsForegroundSupported(version: string): boolean {
-  return Bun.semver.satisfies(version, ">=0.1.21");
-}
 export function coreStatusTime(status: HcStatus | null | undefined, ms: unknown): CoreStatusTime | undefined {
   // Agy can move between a prompt and plan review without changing hc's raw state or its timestamp.
   if (status?.app === "antigravity" && status.state === "blocked") return undefined;

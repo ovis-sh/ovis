@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { HerdrPane } from "../protocol/protocol.ts";
 import type { ProgramPlatform } from "./agent-identity.ts";
-import { agentOf, buildSnapshot, effectiveStatus, type HcTerminal, keyBytes, opencodeRecords, OTHER_WORKSPACE_ID, terminalPlatform, windowsForegroundSupported } from "./snapshot.ts";
+import { agentOf, buildSnapshot, effectiveStatus, type HcTerminal, keyBytes, opencodeRecords, OTHER_WORKSPACE_ID, terminalPlatform } from "./snapshot.ts";
 
 function terminal(address: string, extra: Partial<HcTerminal> = {}): HcTerminal {
   return { address, cols: 120, rows: 40, cwd: "/home/u", state: "live", ...extra };
@@ -554,9 +554,6 @@ describe("a blocked child record with no root report", () => {
     expect(effectiveStatus(null, null)).toBeNull();
     expect(effectiveStatus(undefined, [{ state: "blocked" }])).toBeNull();
     expect(effectiveStatus(undefined, "blocked")).toBeNull();
-    expect(windowsForegroundSupported("0.1.20")).toBe(false);
-    expect(windowsForegroundSupported("0.1.21")).toBe(true);
-    expect(windowsForegroundSupported("0.1.23")).toBe(true);
   });
 
   it("shows a pane blocked with the child's kind, message and agent, and no time a 0.1.23 core dates by the root alone", () => {
