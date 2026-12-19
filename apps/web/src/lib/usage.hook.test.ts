@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime, spyOn
 import { act, createElement } from "react";
 import type { UsageRecorded, UsageReport } from "../../../../packages/protocol/protocol.ts";
 import { openPage, type Page } from "./page.fixture.ts";
-import { isSignIn, setUsageMachines, setUsagePc, type ShownUsage, useUsage } from "./usage.ts";
+import { ALL_USAGE_MACHINES, canReadUsageFromMachine, canonicalUsageSourceValue, isSignIn, matchesUsageSource, resolveUsageSource, setUsageMachines, setUsagePc, type ShownUsage, useUsage } from "./usage.ts";
 
 const START = Date.parse("2026-09-29T12:00:00Z");
 const MINUTE = 60_000;
@@ -288,6 +288,22 @@ describe("useUsage remote source PC", () => {
     jest.restoreAllMocks();
   });
 
+  it("clears the previous PC's readings while the newly selected PC is loading", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const report = { server_time: new Date().toISOString(), providers: [] };
+    const request = async () => Response.json(report);
+    const fetcher = spyOn(globalThis, "fetch").mockImplementation(Object.assign(request, { preconnect: globalThis.fetch.preconnect }));
+    function Probe({ source }: { source: string }) { hook = useUsage(true, source); return null; }
+    await page.render(createElement(Probe, { source: "" }));
+    expect(hook?.report).not.toBeNull();
+    fetcher.mockImplementation(Object.assign(() => pending.promise, { preconnect: globalThis.fetch.preconnect }));
+    await page.render(createElement(Probe, { source: "home-server" }));
+    expect(hook?.report).toBeNull();
+    await act(async () => { pending.resolve(Response.json(report)); });
+    expect(hook?.sourceStatus.kind).toBe("remote");
+    expect(hook?.report).not.toBeNull();
+  });
+
   it("reads from the selected source PC without writing to or overriding from localStorage, and falls back to local when offline/disabled/unsupported", async () => {
     const now = Date.now();
     // Pre-seed localStorage with a newer local reading to verify remote source is never overridden by localStorage
@@ -390,5 +406,78 @@ describe("useUsage remote source PC", () => {
     });
     expect(hook?.sourceStatus).toEqual({ kind: "remote", machineId: "home-server", name: "Home Server" });
     expect(hook?.report?.providers[0]?.windows[0]?.used_percent).toBe(61);
+  });
+
+  it("shares a single fetch across multiple simultaneous useUsage mounts and merges All PCs while skipping offline PCs", async () => {
+    const now = Date.now();
+    const serverSid = "11111111111111111111111111111111";
+    const localSid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    setUsagePc({ id: localSid, name: "MacBook" });
+    setUsageMachines([
+      { id: "local", name: "MacBook", kind: "local", server_id: localSid, state: "connected" },
+      { id: `account-${serverSid}`, name: "Home Server", kind: "relay", relay: { server_id: serverSid }, state: "connected" },
+      { id: "winvm", name: "WinVM", kind: "ssh", state: "disconnected" },
+      { id: "hc-child", name: "HC Child", kind: "hc", state: "connected" },
+    ]);
+
+    // hc bridges are excluded; client-scoped account-<sid> canonicalizes to global server_id; self-resolution resolves localSid -> local
+    expect(canReadUsageFromMachine({ id: "hc-child", name: "HC Child", kind: "hc", state: "connected" })).toBe(false);
+    expect(canonicalUsageSourceValue({ id: `account-${serverSid}`, name: "Home Server", kind: "relay", relay: { server_id: serverSid }, state: "connected" })).toBe(serverSid);
+    expect(resolveUsageSource(`shell-pc-${localSid}`, { id: localSid, name: "MacBook" }, []).mode).toBe("local");
+    expect(matchesUsageSource(ALL_USAGE_MACHINES, `account-${serverSid}`)).toBe(true);
+    expect(matchesUsageSource(serverSid, `account-${serverSid}`)).toBe(true);
+    expect(matchesUsageSource("", `account-${serverSid}`)).toBe(false);
+
+    const asked: string[] = [];
+    let resolvedCount = 0;
+    const done = Promise.withResolvers<void>();
+    spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
+      const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const url = new URL(rawUrl, "http://localhost");
+      asked.push(url.pathname);
+      queueMicrotask(() => { if (++resolvedCount >= 2) done.resolve(); });
+      if (url.pathname === "/api/usage") {
+        return Response.json({
+          server_time: new Date(now).toISOString(),
+          providers: [
+            { id: "claude", key: "claude:u1", account: "me@work.dev", plan: "max", problem: null, checked_at: new Date(now - 5 * MINUTE).toISOString(), windows: [{ kind: "session", scope: null, used_percent: 40, resets_at: null, starts_at: null }] },
+            { id: "cursor", key: "cursor:local", account: "me@work.dev", plan: "pro", problem: null, checked_at: new Date(now).toISOString(), windows: [{ kind: "month", scope: null, used_percent: 20, resets_at: null, starts_at: null }] },
+          ],
+        } satisfies UsageReport);
+      }
+      if (url.pathname === `/api/machines/account-${serverSid}/usage/shared`) {
+        return Response.json({
+          server_time: new Date(now).toISOString(),
+          providers: [
+            { id: "claude", key: "claude:u1", account: "me@work.dev", plan: "max", problem: null, checked_at: new Date(now - MINUTE).toISOString(), windows: [{ kind: "session", scope: null, used_percent: 15, resets_at: null, starts_at: null }] },
+            { id: "claude", key: "claude:cliproxy:hub.json", account: "hub@ovis.sh", plan: "pro", problem: null, checked_at: new Date(now - MINUTE).toISOString(), windows: [{ kind: "session", scope: null, used_percent: 5, resets_at: null, starts_at: null }] },
+          ],
+        } satisfies UsageReport);
+      }
+      throw new Error(`Unexpected URL: ${url.pathname}`);
+    }, { preconnect: globalThis.fetch.preconnect }));
+
+    const hooks: { first: ReturnType<typeof useUsage> | null; second: ReturnType<typeof useUsage> | null } = { first: null, second: null };
+    function DualProbe() {
+      hooks.first = useUsage(true, ALL_USAGE_MACHINES);
+      hooks.second = useUsage(true, ALL_USAGE_MACHINES);
+      return null;
+    }
+    await page.render(createElement(DualProbe));
+    await act(async () => { await done.promise; });
+
+    // Two concurrent hook mounts trigger only 1 local + 1 remote fetch (not 4), and hc-child is never queried
+    expect(asked.sort()).toEqual([`/api/machines/account-${serverSid}/usage/shared`, "/api/usage"]);
+    expect(hooks.first?.report).toBe(hooks.second?.report);
+    expect(hooks.first?.sourceStatus).toEqual({
+      kind: "all",
+      included: ["MacBook", "Home Server"],
+      skipped: [{ machineId: "winvm", name: "WinVM", reason: "offline" }],
+    });
+    const providers = (hooks.first?.report?.providers ?? []) as readonly ShownUsage[];
+    expect(providers).toHaveLength(3);
+    expect(providers.find((p) => p.key === "claude:u1")?.windows[0]?.used_percent).toBe(15);
+    expect(providers.find((p) => p.account === "hub@ovis.sh")?.originPc).toBe("Home Server");
+    expect(providers.find((p) => p.id === "cursor")?.originPc).toBeUndefined();
   });
 });
