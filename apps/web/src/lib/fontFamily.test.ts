@@ -1,67 +1,13 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { brotliDecompressSync } from "node:zlib";
 
 import { chatFontStack, clearSettledFonts, fontSettled, type FontWidths, HANGUL_FAMILY, isFontSettled, loadFontStack, markFontSettled, measurableFontStack, MONO_FAMILY, openingFontStack, TERMINAL_FONT_STACK, terminalFontStack } from "./fontFamily.ts";
 
-// woff2's known table tags, by the index its table directory writes for them
-const WOFF2_TAGS = ["cmap", "head", "hhea", "hmtx", "maxp", "name", "OS/2", "post", "cvt ", "fpgm", "glyf", "loca", "prep", "CFF ", "VORG", "EBDT", "EBLC", "gasp", "hdmx", "kern", "LTSH", "PCLT", "VDMX", "vhea", "vmtx", "BASE", "GDEF", "GPOS", "GSUB"];
-
-/** The code points a woff2 file maps to a glyph (its format 4 cmaps), as inclusive ranges. */
-function cmapRanges(file: Buffer): [number, number][] {
-  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
-  expect(view.getUint32(0)).toBe(0x774f4632); // "wOF2"
-  let at = 48;
-  const base128 = (): number => {
-    let value = 0;
-    for (;;) {
-      const byte = file[at++]!;
-      value = value * 128 + (byte & 0x7f);
-      if (!(byte & 0x80)) return value;
-    }
-  };
-  const tables: { tag: string; length: number }[] = [];
-  for (let index = view.getUint16(12); index > 0; index -= 1) {
-    const flags = file[at++]!;
-    const tag = (flags & 0x3f) === 0x3f ? file.toString("latin1", at, (at += 4)) : WOFF2_TAGS[flags & 0x3f] ?? "?";
-    const length = base128();
-    // glyf and loca are transformed unless their version says not; another table only when it says so
-    const transformed = tag === "glyf" || tag === "loca" ? flags >> 6 === 0 : flags >> 6 !== 0;
-    tables.push({ tag, length: transformed ? base128() : length });
-  }
-  const data = brotliDecompressSync(file.subarray(at, at + view.getUint32(20)));
-  let offset = 0;
-  for (const table of tables) {
-    if (table.tag === "cmap") break;
-    offset += table.length;
-  }
-  const cmap = new DataView(data.buffer, data.byteOffset + offset);
-  const points = new Set<number>();
-  for (let index = 0; index < cmap.getUint16(2); index += 1) {
-    const sub = cmap.getUint32(8 + index * 8);
-    expect(cmap.getUint16(sub)).toBe(4);
-    const segments = cmap.getUint16(sub + 6) / 2;
-    for (let segment = 0; segment < segments; segment += 1) {
-      const end = cmap.getUint16(sub + 14 + segment * 2);
-      const start = cmap.getUint16(sub + 16 + segments * 2 + segment * 2);
-      const delta = cmap.getInt16(sub + 16 + segments * 4 + segment * 2);
-      const rangeAt = sub + 16 + segments * 6 + segment * 2;
-      const rangeOffset = cmap.getUint16(rangeAt);
-      for (let point = start; point <= end && point !== 0xffff; point += 1) {
-        const entry = rangeOffset === 0 ? point : cmap.getUint16(rangeAt + rangeOffset + (point - start) * 2);
-        // a glyph array's 0 is the missing glyph as it stands; any other entry takes the delta too
-        const glyph = rangeOffset !== 0 && entry === 0 ? 0 : (entry + delta) & 0xffff;
-        if (glyph !== 0) points.add(point);
-      }
-    }
-  }
-  const ranges: [number, number][] = [];
-  for (const point of [...points].sort((a, b) => a - b)) {
-    const last = ranges.at(-1);
-    if (last && last[1] === point - 1) last[1] = point;
-    else ranges.push([point, point]);
-  }
-  return ranges;
+function parseUnicodeRanges(spec: string): [number, number][] {
+  return spec.split(",").map((token) => {
+    const [low = "", high = low] = token.trim().replace(/^u\+/i, "").split("-");
+    return [Number.parseInt(low.replace(/\?/g, "0"), 16), Number.parseInt(high.replace(/\?/g, "f"), 16)];
+  });
 }
 
 describe("terminal font stack", () => {
@@ -93,26 +39,56 @@ describe("terminal font stack", () => {
     }
     const mono = /--font-mono:\s*([^;]+);/.exec(readFileSync(new URL("../styles.css", import.meta.url), "utf8"))![1]!;
     expect(mono.startsWith('"Symbols Nerd Font Mono", "JetBrains Mono Web", ')).toBe(true);
+    const monoNamed = mono.split(",").map((name) => name.trim().replace(/["']/g, ""));
+    expect(monoNamed.indexOf(HANGUL_FAMILY)).toBeGreaterThan(-1);
+    expect(monoNamed.indexOf(HANGUL_FAMILY)).toBeLessThan(monoNamed.indexOf("D2Coding"));
   });
 
-  it("draws Hangul in the bundled coding face ahead of Noto Sans Mono CJK KR and generic monospace, while still letting a user-chosen font win", () => {
+  it("draws Hangul in the bundled Chat-matched face ahead of Noto Sans Mono CJK KR, D2Coding and generic monospace, while still letting a user-chosen font win", () => {
     const named = TERMINAL_FONT_STACK.split(",").map((name) => name.trim().replace(/["']/g, ""));
-    expect(named.indexOf(HANGUL_FAMILY)).toBeGreaterThan(named.indexOf("D2Coding"));
+    expect(named.indexOf(HANGUL_FAMILY)).toBeGreaterThan(-1);
     expect(named.indexOf(HANGUL_FAMILY)).toBeLessThan(named.indexOf("Noto Sans Mono CJK KR"));
+    expect(named.indexOf(HANGUL_FAMILY)).toBeLessThan(named.indexOf("D2Coding"));
     expect(named.indexOf(HANGUL_FAMILY)).toBeLessThan(named.indexOf("monospace"));
-    const chosen = terminalFontStack("Noto Sans Mono CJK KR").split(",").map((name) => name.trim().replace(/["']/g, ""));
-    expect(chosen.indexOf("Noto Sans Mono CJK KR")).toBeLessThan(chosen.indexOf(HANGUL_FAMILY));
+    for (const userFont of ["D2Coding", "Noto Sans Mono CJK KR"]) {
+      const chosen = terminalFontStack(userFont).split(",").map((name) => name.trim().replace(/["']/g, ""));
+      expect(chosen.indexOf(userFont)).toBeLessThan(chosen.indexOf(HANGUL_FAMILY));
+    }
   });
 
-  it("bundles the Hangul face with no Latin in its range, so it never sizes a cell", () => {
-    const css = readFileSync(new URL("../components/PaneTerminal.css", import.meta.url), "utf8");
-    const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((match) => match[1]!).filter((face) => face.includes(`"${HANGUL_FAMILY}"`));
-    expect(faces.map((face) => /font-weight:\s*(\d+)/.exec(face)?.[1])).toEqual(["400", "700"]);
+  it("bundles the Hangul face from Pretendard's 86 Hangul chunks with strictly Hangul unicode-ranges and zero Latin or box-drawing leakage", () => {
+    const fontsCss = readFileSync(new URL("../fonts/fonts.css", import.meta.url), "utf8");
+    expect(fontsCss).toContain('@import "./pretendard/pretendard-hangul.css";');
+    const paneTerminalCss = readFileSync(new URL("../components/PaneTerminal.css", import.meta.url), "utf8");
+    expect(paneTerminalCss).not.toContain(`"${HANGUL_FAMILY}"`);
+
+    const css = readFileSync(new URL("../fonts/pretendard/pretendard-hangul.css", import.meta.url), "utf8");
+    const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((match) => match[1]!);
+    expect(faces).toHaveLength(86);
+
+    const covered = new Set<number>();
     for (const face of faces) {
+      expect(/font-family:\s*"([^"]+)"/.exec(face)?.[1]).toBe(HANGUL_FAMILY);
+      expect(/font-weight:\s*([^;]+);/.exec(face)?.[1]?.trim()).toBe("45 920");
+      expect(/font-display:\s*([^;]+);/.exec(face)?.[1]?.trim()).toBe("block");
+      expect(face).not.toContain("local(");
       const file = /url\("([^"]+)"\)/.exec(face)![1]!;
-      expect(existsSync(new URL(file, new URL("../components/", import.meta.url)))).toBe(true);
-      expect(/unicode-range:\s*([^;]+);/.exec(face)![1]!.trim()).toBe("U+3131-318E, U+AC00-D7A3");
-      expect(cmapRanges(readFileSync(new URL(file, new URL("../components/", import.meta.url))))).toEqual([[0x3131, 0x318e], [0xac00, 0xd7a3]]);
+      expect(file).toMatch(/^\.\/woff2-dynamic-subset\/PretendardVariable\.subset\.\d+\.woff2$/);
+      expect(existsSync(new URL(file, new URL("../fonts/pretendard/", import.meta.url)))).toBe(true);
+      const ranges = parseUnicodeRanges(/unicode-range:\s*([^;]+);/.exec(face)![1]!.trim());
+      expect(ranges.length).toBeGreaterThan(0);
+      for (const [low, high] of ranges) {
+        expect(low).toBeLessThanOrEqual(high);
+        const isJamo = low >= 0x3131 && high <= 0x318e;
+        const isSyllable = low >= 0xac00 && high <= 0xd7a3;
+        expect(isJamo || isSyllable).toBe(true);
+        for (let cp = low; cp <= high; cp += 1) covered.add(cp);
+      }
+    }
+    // Complete coverage of compatibility jamo (94) + Hangul syllables (11,172) and nothing outside
+    expect(covered.size).toBe(94 + 11172);
+    for (const leaked of [0x20, 0x41, 0x57, 0x7a, 0x2500, 0x2502, 0x2588, 0x3000, 0xf900]) {
+      expect(covered.has(leaked)).toBe(false);
     }
   });
 

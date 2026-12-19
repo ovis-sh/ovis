@@ -215,7 +215,7 @@ The values are the ones in `apps/web/src/styles.css`. Every `--fs-*` token but `
 |-------|-------|-------|
 | `--ui-scale` | `1`; Settings → Appearance → Interface font size over the density's body size, written on `<html>` | Multiplies every `--fs-*` token but `--fs-input` |
 | `--font-ui` | `"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif`; Settings → Appearance → Interface font writes the token on `<html>`: a typed list in front of this stack, a preset as a whole stack (`apps/web/src/lib/typography.ts` keeps this one verbatim) | Chrome and chat prose |
-| `--font-mono` | `"Symbols Nerd Font Mono", "JetBrains Mono Web", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "D2Coding", monospace` | Code, paths, keys, terminal-adjacent metadata |
+| `--font-mono` | `"Symbols Nerd Font Mono", "JetBrains Mono Web", "Ovis Hangul Mono", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "D2Coding", monospace` | Code, paths, keys, terminal-adjacent metadata |
 | `--lh-tight` | `1.2` | Titles |
 | `--lh-heading` | `1.25` | Markdown and section headings |
 | `--lh-base` | `1.5` comfortable / `1.45` compact | Body copy |
@@ -234,7 +234,7 @@ The values are the ones in `apps/web/src/styles.css`. Every `--fs-*` token but `
 
 ### Faces
 - The app ships its typefaces (`apps/web/src/fonts/`, licenses in `THIRD_PARTY_NOTICES.md`) and loads none from another host or as a `local()` copy: it is served from the user's PC, often with no internet route, and the terminal's canvas cannot measure a `local()` face. It ships no Japanese or Chinese face.
-- Ovis Hangul Mono, the terminal's Hangul, is D2Coding renamed, because D2Coding's license reserves its name.
+- Ovis Hangul Mono, the terminal's and `--font-mono`'s Hangul, aliases the 86 Hangul-bearing dynamic subsets of Pretendard Variable (`apps/web/src/fonts/pretendard/pretendard-hangul.css`) restricted strictly to `U+3131-318E` and `U+AC00-D7A3` so terminal Korean matches Chat prose with zero extra font payload.
 
 ### Line breaking
 - `apps/web/src/styles.css` sets line breaking on `body` by `<html lang>`: Korean is `word-break: keep-all`, Japanese and Chinese are `line-break: strict`, and English keeps the browser's defaults. Code, keys, the terminal and the text boxes reset it (`pre`, `code`, `kbd`, `samp`, `.xterm`, `.composer-text`, `.composer-measure`, `.terminal-input-text`), and a few rules set it again for their own text: the Korean message box and its placeholder in `apps/web/src/styles.css`, and rules in `PaneTerminal.css`, `Composer.css`, `BackgroundTasks.css`, `SettingsControls.css`, `PushHealthNotice.css` and `AddPcSheet.css`.

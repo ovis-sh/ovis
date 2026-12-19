@@ -35,15 +35,16 @@
 const MIN_SPACING_PX = 1;
 /**
  * A glyph filling this much of its cells is left as drawn (a 1em CJK glyph on Linux fills
- * 93%); a narrower one is centered, and a two-cell one enlarged to fill this much.
+ * 93%); a narrower one is centered, and a two-cell one uniformly enlarged up to MAX_SCALE
+ * to fill this much without horizontal distortion.
  */
-const FILL = 0.9;
-const MAX_SCALE = 1.2;
+const FILL = 0.86;
+const MAX_SCALE = 1.08;
 /**
- * The most a wide glyph is widened alone (horizontal scaling, 장평 in Korean typesetting, where
- * 90-110% is common); a glyph that needs more is enlarged for the rest.
+ * Uniform scaling only (1.0): horizontal scaleX stretching flattens round Hangul bowls (`ㅇ`)
+ * and places vertical stems on fractional pixels in DOM and WebGL2.
  */
-const MAX_STRETCH = 1.1;
+const MAX_STRETCH = 1.0;
 const VIEW_FIT_CACHE_MAX = 4096;
 
 export interface GlyphFit {

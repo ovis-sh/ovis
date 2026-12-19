@@ -6,24 +6,34 @@ const IOS_CELL = 7.8367;
 const IOS_HANGUL = 11.245;
 
 describe("glyphFit", () => {
-  it("widens an iPhone Hangul syllable as far as a stretch goes, enlarges it for the rest, capped, and centers what is left", () => {
+  it("uniformly scales a narrow Hangul syllable up to MAX_SCALE without horizontal stretch, and centers what is left", () => {
     const fit = glyphFit(2 * IOS_CELL - IOS_HANGUL, IOS_HANGUL, IOS_CELL);
-    expect(fit?.stretch).toBe(1.1);
-    expect(fit!.scale * fit!.stretch).toBeCloseTo(1.2, 6);
+    expect(fit?.stretch).toBe(1);
+    expect(fit?.scale).toBeCloseTo(1.08, 6);
     expect(IOS_HANGUL * fit!.scale * fit!.stretch + fit!.spacing).toBeCloseTo(2 * IOS_CELL, 6);
     expect(fit!.spacing).toBeGreaterThan(0);
   });
 
-  it("widens a 1em Hangul or Han glyph until it fills 90% of its cells, keeping its height", () => {
-    const fit = glyphFit(2 * IOS_CELL - 13, 13, IOS_CELL);
-    // D2Coding's syllable beside Menlo: enlarged it grew as tall as the row, and Korean lines touched
-    expect(fit!.scale).toBe(1);
-    expect(13 * fit!.stretch).toBeCloseTo(0.9 * 2 * IOS_CELL, 6);
-    expect(fit!.spacing).toBeCloseTo(0.1 * 2 * IOS_CELL, 6);
+  it("uniformly scales a Pretendard syllable at 14px beside JetBrains Mono Web with zero horizontal distortion", () => {
+    // Pretendard Hangul advance is 0.864258em = 12.1px at 14px inside a 16px (2 * 8px) slot
+    const pretendard = 14 * 0.864258;
+    const fit = glyphFit(16 - pretendard, pretendard, 8);
+    expect(fit?.stretch).toBe(1);
+    expect(fit?.scale).toBeCloseTo(1.08, 6);
+    expect(pretendard * fit!.scale + fit!.spacing).toBeCloseTo(16, 6);
   });
 
-  it("leaves a glyph that nearly fills its cells as drawn (CJK on Linux)", () => {
+  it("uniformly enlarges a 1em glyph in wide Menlo cells until it reaches 86% fill without stretching", () => {
+    const fit = glyphFit(2 * IOS_CELL - 13, 13, IOS_CELL);
+    expect(fit!.stretch).toBe(1);
+    expect(13 * fit!.scale).toBeCloseTo(0.86 * 2 * IOS_CELL, 6);
+    expect(fit!.spacing).toBeCloseTo(0.14 * 2 * IOS_CELL, 6);
+  });
+
+  it("leaves a glyph that fills at least 86% of its cells as drawn (CJK on Linux)", () => {
     expect(glyphFit(1.04, 13, 7.02)).toBeNull();
+    // 14px 1em glyph in 16px slot = 87.5% fill >= 86%: left crisp without scaling
+    expect(glyphFit(2, 14, 8)).toBeNull();
   });
 
   it("only centers a narrow glyph in one cell, never enlarges it", () => {
