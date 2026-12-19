@@ -140,7 +140,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
 
   {
     ...TASK_WRITE, name: "tasks.start",
-    description: "Open a new tab using native agent defaults. To keep an existing tab's permissions, use tasks.assign. Delegate once verified, reuse the same key on a lost response and follow the ID with tasks.wait.",
+    description: "Open a new tab using native agent defaults and delegate once its conversation is verified. To keep an existing tab's permissions, use tasks.assign. Reuse the same key on a lost response. Follow the ID with tasks.wait.",
     inputSchema: { type: "object", additionalProperties: false, required: ["from", "agent", "key", "prompt"], properties: {
       ...TASK_FIELDS, label: TASK_LABEL,
     } },
@@ -158,7 +158,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
   },
   {
     ...TASK_WRITE, name: "tasks.assign",
-    description: "Reuse the person's chosen idle agent in this workspace with its current permissions. Verify the same terminal and get to and target from sessions.list for each new assignment. Never opens a tab. Follow the ID with tasks.wait.",
+    description: "Reuse the person's chosen idle agent with its current permissions. For each new assignment verify the workspace, terminal and intended conversation using sessions.list. A first agy turn can change the binding. If unsure, stop. Use the verified row's paneId as to and copy its full target. Follow the ID with tasks.wait.",
     inputSchema: { type: "object", additionalProperties: false, required: ["from", "agent", "key", "prompt", "to", "target"], properties: {
       ...TASK_FIELDS, to: { type: "string", minLength: 1, description: "The selected worker pane ID." }, target: DELEGATE_TARGET,
     } },
