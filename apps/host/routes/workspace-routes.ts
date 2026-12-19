@@ -4,6 +4,7 @@
  * and the disk; the dispatcher in index.ts runs the access gate first.
  */
 import type { ServerContext } from "./dispatch.ts";
+import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { MAX_LABEL_CHARS } from "../../../packages/protocol/labels.ts";
 import { MAX_INVENTORY_WORKSPACES, type WorktreeInventoryEntry } from "../../../packages/protocol/workspace-lifecycle.ts";
@@ -21,7 +22,9 @@ import { errorResponse, wordedHeaders } from "../herdr/worded-errors.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { GitStartError, cloneRepository, fetchRefInRepo, listOpenPullRequests, resolveGitTarget, type OpenWorkspaceContext } from "../services/files/git-start.ts";
 import { readWorkspaceSessionPrRefs, type SessionConversationReader } from "../services/files/session-prs.ts";
-import { PullRequestError, isValidPullRequestRepo, mergeInputOf, mergePullRequest, pullRequestLog, pullRequestView } from "../services/files/pull-request.ts";
+import { PullRequestError, githubCliStatus, isValidPullRequestRepo, mergeInputOf, mergePullRequest, pullRequestLog, pullRequestView } from "../services/files/pull-request.ts";
+import { GITHUB_SIGN_IN_COMMAND, type GitHubSignInStarted } from "../../../packages/protocol/pull-request.ts";
+import { inputController, ovisWriter } from "../terminal/input-ledger.ts";
 import { repoDiffResponse } from "../services/files/repo-diff.ts";
 import { repoLogResponse } from "../services/files/repo-log.ts";
 
@@ -261,6 +264,46 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         ? await pullRequestLog(cwd, url.searchParams.get("job_id") ?? "", url.searchParams.get("host") ?? "github.com", prOptions)
         : await pullRequestView(cwd, prOptions);
       return jsonResponse(body, 200, { "cache-control": "private, no-store" });
+    } catch (error) {
+      if (error instanceof PullRequestError) return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
+      return errorResponse(error);
+    }
+  }
+
+  // Settings → GitHub: whether this PC has gh and which accounts it is signed in to, never a token
+  if (pathname === "/api/workspace/github/status") {
+    setRequestRoute(pathname);
+    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
+    if (request.headers.get("sec-fetch-site") === "cross-site") return jsonResponse({ error: { code: "cross_site", message: "GitHub's sign-in is read from this app" } }, 403);
+    try {
+      return jsonResponse(await githubCliStatus(), 200, { "cache-control": "private, no-store" });
+    } catch (error) {
+      if (error instanceof PullRequestError) return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
+      return errorResponse(error);
+    }
+  }
+
+  // A sign-in is gh's own, in a terminal tab the person answers: this server holds no GitHub token (terminal first)
+  if (pathname === "/api/workspace/github/sign-in") {
+    setRequestRoute(pathname);
+    if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
+    if (request.headers.get("sec-fetch-site") === "cross-site") return jsonResponse({ error: { code: "cross_site", message: "A GitHub sign-in starts from this app" } }, 403);
+    const payload = await readJsonObject<{ workspace_id?: unknown }>(request);
+    if (payload instanceof Response) return payload;
+    const workspaceId = payload.workspace_id ?? null;
+    if (workspaceId !== null && (typeof workspaceId !== "string" || workspaceId.trim() === "")) return badRequest("invalid_workspace_id", "workspace_id must be a workspace's id");
+    try {
+      const status = await githubCliStatus();
+      if (status.gh === "missing") return conflictResponse("gh_missing", "GitHub CLI (gh) is not installed on this PC");
+      const created = await agents.open({ ...(workspaceId === null ? {} : { workspaceId }), cwd: homedir(), label: "GitHub sign-in" });
+      broadcastAll({ type: "session-changed" });
+      if (process.platform === "win32") {
+        await inputController.sendText(ovisWriter("agent"), created.pane_id, GITHUB_SIGN_IN_COMMAND);
+        await inputController.sendKeys(ovisWriter("agent"), created.pane_id, ["Enter"]);
+      } else {
+        await inputController.sendText(ovisWriter("agent"), created.pane_id, `${GITHUB_SIGN_IN_COMMAND}\r`);
+      }
+      return jsonResponse({ pane_id: created.pane_id, workspace_id: created.workspace_id } satisfies GitHubSignInStarted);
     } catch (error) {
       if (error instanceof PullRequestError) return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
       return errorResponse(error);

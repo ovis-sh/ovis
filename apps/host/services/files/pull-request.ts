@@ -3,8 +3,9 @@
  * signed in: nothing new to sign in to, and no token passes through this server. gh runs in the
  * workspace's folder, so it finds the branch's pull request and the repository itself.
  */
+import { homedir } from "node:os";
 import { PULL_REQUEST_LOG_CHARS, PULL_REQUEST_LOG_LINES, PULL_REQUEST_MAX_COMMENT_CHARS, PULL_REQUEST_MAX_THREADS,
-  type PullRequestCheck, type PullRequestCheckLog, type PullRequestCheckState, type PullRequestMergeMethod, type PullRequestThread, type PullRequestView } from "../../../../packages/protocol/pull-request.ts";
+  type GitHubCliAccount, type GitHubCliStatus, type PullRequestCheck, type PullRequestCheckLog, type PullRequestCheckState, type PullRequestMergeMethod, type PullRequestThread, type PullRequestView } from "../../../../packages/protocol/pull-request.ts";
 import { fastGitInfo, lruPut } from "./git-fast.ts";
 
 export interface PullRequestOptions {
@@ -105,6 +106,41 @@ async function runGh(cwd: string, args: string[], options: PullRequestOptions, k
     return { code, stdout: out.text, stderr: err.text, overflow: out.overflow };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+const SIGNED_IN = /Logged in to (\S+) (?:account|as) ([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\b/;
+
+/**
+ * The accounts `gh auth status` says it is signed in to, from its words: gh 2.40 and later write
+ * "Logged in to <host> account <login>" with an "Active account: true" line under the one in use, older
+ * releases "Logged in to <host> as <login>". A token line is never read, whatever it shows.
+ */
+export function signedInAccounts(text: string): GitHubCliAccount[] {
+  const accounts: GitHubCliAccount[] = [];
+  let last: GitHubCliAccount | null = null;
+  for (const line of text.split("\n")) {
+    const found = SIGNED_IN.exec(line);
+    if (found && HOST.test(found[1]!)) {
+      last = { host: found[1]!, login: found[2]!, active: false };
+      accounts.push(last);
+    } else if (last !== null && /Active account:\s*true/i.test(line)) {
+      last.active = true;
+    }
+  }
+  return accounts.slice(0, 20);
+}
+
+/** What Settings → GitHub shows for this PC: whether gh is here, and the accounts it is signed in to */
+export async function githubCliStatus(options: PullRequestOptions = {}): Promise<GitHubCliStatus> {
+  try {
+    // gh writes its report on stdout, or on stderr when an account has a problem: both are read
+    const run = await runGh(homedir(), ["auth", "status"], options);
+    return { gh: "found", accounts: signedInAccounts(`${run.stdout}\n${run.stderr}`) };
+  } catch (error) {
+    if (error instanceof PullRequestError && error.code === "gh_missing") return { gh: "missing" };
+    if (error instanceof PullRequestError && error.code === "gh_signed_out") return { gh: "found", accounts: [] };
+    throw error;
   }
 }
 
