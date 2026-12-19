@@ -152,9 +152,13 @@ function find(name: AgentSkillName, { place, dir, base }: Root): Found {
 
 const found = (places: AgentSkillPlaces) => AGENT_SKILL_NAMES.map((name) => ({ name, copies: roots(places).map((root) => find(name, root)) }));
 
-/** An Ovis copy a start of this version would write: one of an older version, or of a write that stopped. */
-const updatable = (copy: AgentSkillCopy, version: string): boolean =>
-  copy.state === "installed" && copy.version !== version && (copy.version === null || !laterVersion(copy.version, version));
+/** Preview builds can ship different skills under one version. Compare the installed bytes only after
+ * find() has confirmed Ovis owns them. Keep a later release's copy even if a write was interrupted. */
+function updatable(name: AgentSkillName, { copy, hash, marker }: Found, version: string): boolean {
+  if (copy.state !== "installed" || !marker || laterVersion(marker.version, version)) return false;
+  if (copy.version !== version) return true;
+  return hash !== sha256(renderAgentSkill(name, version));
+}
 
 function writeAtomic(path: string, text: string): void {
   const temporary = `${path}.${process.pid}.tmp`;
@@ -164,12 +168,12 @@ function writeAtomic(path: string, text: string): void {
 }
 
 export function agentSkillsStatus(places: AgentSkillPlaces): AgentSkillsResponse {
-  const skills = found(places).map(({ name, copies }) => ({ name, copies: copies.map(({ copy }) => copy) }));
+  const bundled = found(places);
   return {
     app_version: places.version,
     removed: readRecord(places).removed,
-    outdated: skills.some((skill) => skill.copies.some((copy) => updatable(copy, places.version))),
-    skills,
+    outdated: bundled.some(({ name, copies }) => copies.some(item => updatable(name, item, places.version))),
+    skills: bundled.map(({ name, copies }) => ({ name, copies: copies.map(({ copy }) => copy) })),
   };
 }
 
@@ -253,16 +257,18 @@ export function installAgentSkills(places: AgentSkillPlaces, { automatic }: { au
   const record = readRecord(places);
   if (automatic && record.removed) return agentSkillsStatus(places);
   const created = new Set<string>();
-  const stays = (copy: AgentSkillCopy) => copy.state === "customized" || (copy.state === "installed" && !updatable(copy, places.version));
+  const stays = (name: AgentSkillName, item: Found) => item.copy.state === "customized"
+    || (item.copy.state === "installed" && !updatable(name, item, places.version));
   try {
-    eachCopy(places, (name, root, { copy }) => {
-      if (stays(copy)) return;
-      const folder = dirname(copy.path);
+    eachCopy(places, (name, root, item) => {
+      if (stays(name, item)) return;
+      const folder = dirname(item.copy.path);
       const made = mkdirSync(folder, { recursive: true });
       if (made !== undefined) created.add(made);
-      underLock(folder, name, root, { wait: false }, ({ copy: now, marker, hash }) => {
+      underLock(folder, name, root, { wait: false }, current => {
         // a removal recorded since this start began wins: Remove records it before it takes any copy, each under its lock
-        if (stays(now) || (automatic && readRecord(places).removed)) return;
+        if (stays(name, current) || (automatic && readRecord(places).removed)) return;
+        const { copy: now, marker, hash } = current;
         const text = renderAgentSkill(name, places.version);
         // the record first: a stop before the skill leaves the old copy, which the record still names (replaces)
         writeAtomic(join(folder, MARKER), `${JSON.stringify({ version: places.version, sha256: sha256(text), replaces: hash ?? marker?.sha256 ?? null } satisfies Marker)}\n`);

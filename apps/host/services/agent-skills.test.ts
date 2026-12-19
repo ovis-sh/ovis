@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { AGENT_SKILL_NAMES, installAgentSkills, removeAgentSkills, renderAgentSkill, agentSkillsStatus, type AgentSkillPlaces } from "./agent-skills.ts";
 
@@ -77,6 +78,49 @@ describe("installAgentSkills", () => {
       expect(readFileSync(claudeCopy(name), "utf8")).toBe(renderAgentSkill(name, "0.5.17"));
     }
     expect(copies(status).every((copy) => copy.state === "installed" && copy.version === "0.5.17")).toBe(true);
+  });
+
+  it("refreshes only stale managed bytes at the same version across the three harness locations", () => {
+    mkdirSync(join(home(), ".gemini", "config"), { recursive: true });
+    const installed = installAgentSkills(places, { automatic: true });
+    const files = copies(installed).filter(copy => copy.name === "ovis-workspace");
+    expect(files).toHaveLength(3);
+    const expected = renderAgentSkill("ovis-workspace", places.version);
+    const previous = expected.replaceAll("tasks.background", "old-action");
+    expect(previous).not.toBe(expected);
+    const previousHash = createHash("sha256").update(previous).digest("hex");
+    for (const { path } of files) {
+      writeFileSync(path, previous);
+      writeFileSync(join(dirname(path), ".ovis-skill.json"), JSON.stringify({ version: places.version, sha256: previousHash, replaces: null }));
+    }
+    const current = lstatSync(agentsCopy("ovis-setup")).ino;
+    expect(agentSkillsStatus(places).outdated).toBe(true);
+    expect(installAgentSkills(places, { automatic: true }).outdated).toBe(false);
+    for (const { path } of files) {
+      expect(readFileSync(path, "utf8")).toBe(expected);
+      expect(JSON.parse(readFileSync(join(dirname(path), ".ovis-skill.json"), "utf8")).replaces).toBe(previousHash);
+    }
+    expect(lstatSync(agentsCopy("ovis-setup")).ino).toBe(current);
+    const inode = lstatSync(agentsCopy("ovis-workspace")).ino;
+    installAgentSkills(places, { automatic: false });
+    expect(lstatSync(agentsCopy("ovis-workspace")).ino).toBe(inode);
+    const edited = previous + "\nMy changes\n";
+    writeFileSync(claudeCopy("ovis-workspace"), edited);
+    expect(agentSkillsStatus(places).outdated).toBe(false);
+    installAgentSkills(places, { automatic: false });
+    expect(readFileSync(claudeCopy("ovis-workspace"), "utf8")).toBe(edited);
+  });
+
+  it("leaves a newer interrupted update for its own installer to finish", () => {
+    installAgentSkills(at("0.5.16"), { automatic: true });
+    const file = agentsCopy("ovis-workspace");
+    const old = readFileSync(file, "utf8");
+    installAgentSkills(at("0.5.18"), { automatic: true });
+    writeFileSync(file, old);
+    expect(installAgentSkills(places, { automatic: true }).outdated).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(old);
+    expect(installAgentSkills(at("0.5.18"), { automatic: true }).outdated).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(renderAgentSkill("ovis-workspace", "0.5.18"));
   });
 
   it("never writes an older version over a newer copy another Ovis on this PC wrote, asked or not", () => {
