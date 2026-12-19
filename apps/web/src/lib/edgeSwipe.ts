@@ -383,13 +383,8 @@ export function watchDrawerSwipe(isOpen: () => boolean, setOpen: (open: boolean)
           lockScroll(start.scrolls);
           claimTouchStroke(start.path);
         }
-        // Only trigger React state mid-drag when no DOM drawer is available to track directly;
-        // otherwise defer setOpen to onEnd so a heavy React rerender never stalls the drag.
-        const hasDrawer = (document.getElementById?.("workspace-drawer") ?? null) !== null;
-        if (!hasDrawer) {
-          state = verdict === "open";
-          setOpen(state);
-        }
+        state = verdict === "open";
+        setOpen(state);
         done = true;
       }
       track(touch.clientX - start.x, touch.clientX, event.timeStamp);
