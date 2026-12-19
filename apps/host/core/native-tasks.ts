@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { DELEGATION_ENDED, type Delegation } from "../../../packages/protocol/delegation.ts";
-import { taskNeedsAttention, type NativeTask, type TaskReport, type TaskStart } from "../../../packages/protocol/native-task.ts";
+import { taskNeedsAttention, type NativeTask, type TaskReport, type TaskStart, type WorkerArtifact } from "../../../packages/protocol/native-task.ts";
 import { readJsonOrUndefined } from "../platform/fs-json.ts";
 import { writePrivateState } from "../platform/private-state.ts";
 
@@ -32,6 +33,7 @@ export class NativeTasks {
   private records: RecordEntry[] | undefined;
   private readonly waiters = new Set<() => void>();
   private readonly file: string | undefined;
+  private readonly temporary = new Map<string, readonly WorkerArtifact[]>();
   private stopped = false;
   private pending = false;
   constructor(stateDir?: string, private readonly now = Date.now) {
@@ -47,6 +49,15 @@ export class NativeTasks {
     }
   }
 
+  private artifactPath(id: string): string {
+    return this.file + "." + digest(id) + ".artifacts";
+  }
+
+  private discardArtifacts(id: string): void {
+    this.temporary.delete(id);
+    if (this.file) rmSync(this.artifactPath(id), { force: true });
+  }
+
   private load(): RecordEntry[] {
     if (!this.records) {
       const stored = this.file ? readJsonOrUndefined(this.file) : undefined;
@@ -60,7 +71,11 @@ export class NativeTasks {
       this.records = rows;
     }
     const cutoff = this.now() - RETENTION;
-    this.records = this.records.filter(row => live(row.task) || row.task.updatedAt > cutoff);
+    this.records = this.records.filter(({ task }) => {
+      if (live(task) || task.updatedAt > cutoff) return true;
+      if (task.report?.uploads?.length) this.discardArtifacts(task.id);
+      return false;
+    });
     return this.records;
   }
 
@@ -159,7 +174,19 @@ export class NativeTasks {
     }
   }
 
-  report(id: string, by: string, binding: string, report: TaskReport): NativeTask {
+  artifact(id: string, path: string): WorkerArtifact {
+    const entry = this.get(id).report?.uploads?.find(item => item.path === path);
+    if (entry) {
+      const uploads = this.file ? readJsonOrUndefined(this.artifactPath(id)) : this.temporary.get(id);
+      const item = Array.isArray(uploads) ? uploads.find(upload => upload?.path === path) : null;
+      if (typeof item?.base64 === "string" && createHash("sha256").update(Buffer.from(item.base64, "base64")).digest("hex") === entry.sha256) {
+        return { path, base64: item.base64 };
+      }
+    }
+    throw new NativeTaskError("artifact_missing", "The worker did not publish this artifact or it is unavailable.", 404);
+  }
+
+  report(id: string, by: string, binding: string, report: TaskReport, uploads: readonly WorkerArtifact[] = []): NativeTask {
     const row = this.row(id);
     const task = row.task;
     if (task.to !== by || row.targetHash !== digest(binding) || !["accepted", "working", "done", "unknown"].includes(task.state)) {
@@ -169,8 +196,16 @@ export class NativeTasks {
       if (digest(task.report) !== digest(report)) throw new NativeTaskError("task_reported", "The task already has a report.");
       return task;
     }
+    if (uploads.length) {
+      if (this.file) writePrivateState(this.artifactPath(id), uploads);
+      else this.temporary.set(id, uploads);
+    }
     const updated = this.update(row, { report });
-    try { this.save(); } catch (error) { row.task = task; throw error; }
+    try { this.save(); } catch (error) {
+      row.task = task;
+      if (uploads.length) this.discardArtifacts(id);
+      throw error;
+    }
     return updated;
   }
 }

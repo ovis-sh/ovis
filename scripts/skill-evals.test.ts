@@ -62,6 +62,12 @@ describe("skill evals", () => {
     ]));
   });
 
+  test("checks commands in the offline guides as well as in the main skill", async () => {
+    const dir = repo({ ...GOOD, guides: ["skills/demo/topic.md"] });
+    writeFileSync(join(dir, "skills/demo/topic.md"), "Run `ovis status --missing`.");
+    expect((await evaluate("skills/demo/evals/evals.json", dir)).some(result => result.problem?.includes("--missing"))).toBe(true);
+  });
+
   test("pass when every named command answers its help and every file and fact holds", async () => {
     expect(await problems(GOOD)).toEqual([]);
   });

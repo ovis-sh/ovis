@@ -12,6 +12,7 @@ import { dirname, join, normalize, relative } from "node:path";
 
 export interface Evals {
   skill: string;
+  guides?: string[];
   commands: { name: string; help: string[]; expect?: string[] }[];
   system?: string[];
   files?: string[];
@@ -102,7 +103,7 @@ async function help(command: string[], cwd: string): Promise<{ code: number; tex
 
 export async function evaluate(evalsFile: string, root: string): Promise<Result[]> {
   const evals = JSON.parse(readFileSync(join(root, evalsFile), "utf8")) as Evals;
-  const skill = readFileSync(join(root, evals.skill), "utf8");
+  const skill = [evals.skill, ...evals.guides ?? []].map(path => readFileSync(join(root, path), "utf8")).join("\n");
   const results: Result[] = [];
   const check = (name: string, problem: string | null) => results.push({ name, problem });
 
