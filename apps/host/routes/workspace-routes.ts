@@ -275,6 +275,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     if (request.headers.get("sec-fetch-site") === "cross-site") return jsonResponse({ error: { code: "cross_site", message: "GitHub's sign-in is read from this app" } }, 403);
+    // gh checks each token with GitHub, which can outlast Bun's default idle timeout; gh itself stops at 20 s
+    bunServer.timeout(request, 30);
     try {
       return jsonResponse(await githubCliStatus(), 200, { "cache-control": "private, no-store" });
     } catch (error) {
@@ -292,6 +294,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (payload instanceof Response) return payload;
     const workspaceId = payload.workspace_id ?? null;
     if (workspaceId !== null && (typeof workspaceId !== "string" || workspaceId.trim() === "")) return badRequest("invalid_workspace_id", "workspace_id must be a workspace's id");
+    // gh's check (up to 20 s) and then herdr's new tab
+    bunServer.timeout(request, 45);
     try {
       const status = await githubCliStatus();
       if (status.gh === "missing") return conflictResponse("gh_missing", "GitHub CLI (gh) is not installed on this PC");
