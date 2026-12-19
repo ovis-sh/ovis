@@ -322,7 +322,10 @@ when the agent cannot prove the turn ended. It is a claim to verify. Ovis checks
 worker's conversation again and treats `by` as a cooperative caller identifier. It never
 opens or uploads reported paths. Review files with the existing workspace-scoped file tools.
 
-The host keeps up to 256 task records. Finished tasks expire from lookups after 24 hours.
+The host keeps up to 256 native task records and 256 background task records in separate files.
+Finished tasks expire from lookups 24 hours after their last update. After a restart, a background
+turn with a confirmed host, thread and turn ID keeps its reservation until Ovis can confirm the
+outcome. Read the task to refresh its state. A full background journal leaves native capacity available.
 The private journal in the host state folder stores request digests, pane IDs, state and
 worker reports. Keep credentials out of reports. After a host restart, unfinished native work
 is `unknown`. Check Terminal before taking another action. Recovery does not start workers.
@@ -370,15 +373,15 @@ and the selected surface again. A refusal leaves the backend and permissions unc
 
 ```ts
 const key = crypto.randomUUID()
-const task = await client.tasks.start({
+const task = await pc.tasks.start({
     from: own.paneId, key, agent: "agy-acp", backend: "fap", surface: "acp-v1",
     permission: "read-only", prompt: "Review the current diff without editing. Give file and line for each finding.",
 })
-const result = await client.tasks.wait(task.id, { waitMs: 60000 })
+const result = await pc.tasks.wait(task.id, { waitMs: 60000 })
 console.log(result.state, result.threadId, result.turnId, result.report?.summary)
 ```
 
-The CLI and MCP use a separate tool for this opt-in. The TypeScript client accepts
+The CLI and MCP use a separate tool for this opt-in. The full `createOvisClient` accepts
 `fapMode: "operate"` for writes. An explicit `fapMode: "read"` blocks background writes.
 
 ```sh
@@ -402,7 +405,7 @@ uploads. When the original turn cannot be confirmed, inspect its thread before p
 An `unknown` state can mean that the host lost the receipt after dispatch.
 
 To stop the selected background turn, use
-`client.tasks.cancel(task.id, { by: own.paneId, backend: "fap" })` or
+`pc.tasks.cancel(task.id, { by: own.paneId, backend: "fap" })` or
 `ovis sdk call tasks.interrupt --input '{"id":"TASK_ID","by":"YOUR_PANE"}'`. Check the
 returned state. The operation leaves the thread open.
 
@@ -650,7 +653,7 @@ ovis mcp --stdio --only 'sessions.list,sessions.read,sessions.prompt,sessions.an
 Grant `sessions.answer` only to clients you trust to submit approvals. A prompt ID
 identifies the displayed card. It cannot tell the host who made the choice.
 
-For a [tracked background task](#run-a-tracked-background-review), use `client.tasks.start`
+For a [tracked background task](#run-a-tracked-background-review), use `pc.tasks.start`
 with `backend: "fap"`. For direct thread operations use `client.agents` and the `agents.*` tools. An orchestrator
 that uses the FAP Link interface can opt into the SDK's Ovis extensions on a host with FAP enabled.
 
