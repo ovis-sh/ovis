@@ -36,6 +36,8 @@ function restoreClasses(snapshot: Snapshot): void {
 
 export interface Page {
   readonly window: Window;
+  /** Restore the original descriptors on close, even for globals replaced several times by this page. */
+  setGlobals(values: Record<string, unknown>): void;
   /** Where the root renders. */
   readonly container: HTMLElement;
   /** Renders `node` into the root, mounting it on the first call. */
@@ -87,7 +89,13 @@ export function reactProps(element: Element): Record<string, unknown> {
 }
 
 export function openPage(url = "http://localhost/"): Page {
-  const saved = new Map(GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const saved = new Map<string, PropertyDescriptor | undefined>(GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  function setGlobals(values: Record<string, unknown>) {
+    for (const [name, value] of Object.entries(values)) {
+      if (!saved.has(name)) saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+      Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    }
+  }
   const language = currentLanguage();
   // by default happy-dom catches an error thrown in a listener and only reports it as the window's error event:
   // here it fails the dispatch, so the test that caused it fails
@@ -150,12 +158,13 @@ export function openPage(url = "http://localhost/"): Page {
     cancelAnimationFrame: (id: Parameters<Window["cancelAnimationFrame"]>[0]) => window.cancelAnimationFrame(id),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
-  for (const name of GLOBALS) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: values[name] });
+  setGlobals(values);
   const container = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.appendChild(container as never);
   let root: Root | null = null;
   return {
     window,
+    setGlobals,
     container,
     async render(node) {
       await act(async () => {

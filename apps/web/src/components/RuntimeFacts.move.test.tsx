@@ -45,7 +45,6 @@ const readOne = () => {
   readWaiters = readWaiters.filter((waiter) => { if (reads < waiter.count) return true; waiter.resolve(); return false; });
 };
 
-const descriptors = new Map<string, PropertyDescriptor | undefined>();
 beforeEach(() => {
   page = openPage();
   requests = [];
@@ -54,21 +53,13 @@ beforeEach(() => {
   readWaiters = [];
   requestWaiters = [];
   // the dialogs' focus trap and sheet code read these as globals
-  for (const [key, value] of Object.entries({ HTMLElement: page.window.HTMLElement, Event: page.window.Event, matchMedia: page.window.matchMedia.bind(page.window) })) {
-    descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    Object.defineProperty(globalThis, key, { configurable: true, value });
-  }
+  page.setGlobals({ Event: page.window.Event, matchMedia: page.window.matchMedia.bind(page.window) });
 });
 afterEach(async () => {
   // the page unmounts on real timers: a test that faked them must not hold the next test's
   jest.useRealTimers();
   try { await page.close(); } finally {
     fetch.mockRestore();
-    for (const [key, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    descriptors.clear();
   }
 });
 

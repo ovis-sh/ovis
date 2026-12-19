@@ -5,7 +5,6 @@ import { openPage, type Page } from "./page.fixture.ts";
 import { usePageFocusGuard } from "./usePageFocusGuard.ts";
 
 let page: Page;
-let savedHTMLElement: PropertyDescriptor | undefined;
 let grabs = 0;
 let shield = false;
 
@@ -21,8 +20,6 @@ function Guard() {
 
 beforeEach(async () => {
   page = openPage();
-  savedHTMLElement = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
-  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: page.window.HTMLElement });
   Object.defineProperty(page.window.document, "hasFocus", { configurable: true, value: () => true });
   grabs = 0;
   jest.useFakeTimers();
@@ -35,8 +32,6 @@ afterEach(async () => {
   jest.runOnlyPendingTimers();
   jest.useRealTimers();
   await page.close();
-  if (savedHTMLElement) Object.defineProperty(globalThis, "HTMLElement", savedHTMLElement);
-  else Reflect.deleteProperty(globalThis, "HTMLElement");
 });
 
 const field = () => page.one<HTMLInputElement>("input");
