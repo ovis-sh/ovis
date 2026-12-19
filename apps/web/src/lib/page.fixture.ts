@@ -7,6 +7,7 @@
 import { BrowserErrorCaptureEnum, Window } from "happy-dom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { stubGlobals } from "./test-helpers.ts";
 import { currentLanguage, setCurrentLanguage } from "./i18n/current.ts";
 
 const GLOBALS = ["window", "document", "navigator", "getComputedStyle", "Node", "Element", "HTMLElement", "SVGElement", "DOMRect", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -89,13 +90,6 @@ export function reactProps(element: Element): Record<string, unknown> {
 }
 
 export function openPage(url = "http://localhost/"): Page {
-  const saved = new Map<string, PropertyDescriptor | undefined>(GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-  function setGlobals(values: Record<string, unknown>) {
-    for (const [name, value] of Object.entries(values)) {
-      if (!saved.has(name)) saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-      Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
-    }
-  }
   const language = currentLanguage();
   // by default happy-dom catches an error thrown in a listener and only reports it as the window's error event:
   // here it fails the dispatch, so the test that caused it fails
@@ -158,13 +152,13 @@ export function openPage(url = "http://localhost/"): Page {
     cancelAnimationFrame: (id: Parameters<Window["cancelAnimationFrame"]>[0]) => window.cancelAnimationFrame(id),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
-  setGlobals(values);
+  const restoreGlobals = [stubGlobals(values)];
   const container = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.appendChild(container as never);
   let root: Root | null = null;
   return {
     window,
-    setGlobals,
+    setGlobals(overrides) { restoreGlobals.push(stubGlobals(overrides)); },
     container,
     async render(node) {
       await act(async () => {
@@ -198,10 +192,7 @@ export function openPage(url = "http://localhost/"): Page {
         } finally {
           restoreClasses(classes);
           setCurrentLanguage(language);
-          for (const [name, descriptor] of saved) {
-            if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-            else Reflect.deleteProperty(globalThis, name);
-          }
+          for (const restore of restoreGlobals.reverse()) restore();
         }
       }
     },

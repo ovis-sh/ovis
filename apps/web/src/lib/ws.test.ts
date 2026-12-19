@@ -1,5 +1,6 @@
+import { stubGlobals, stubProperties } from "./test-helpers.ts";
 import { SocketListeners } from "./socketListeners.fixture.ts";
-import { afterAll, afterEach, beforeAll, expect, it, jest } from "bun:test";
+import { afterAll, beforeAll, expect, it, jest } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { backoffDelay, HerdrSocket, markTyped } from "./ws.ts";
@@ -51,10 +52,9 @@ function reconnectSocket(client: HerdrSocket, previous: FakeSocket): FakeSocket 
   return replacement;
 }
 
-const globals = globalThis as unknown as { WebSocket?: unknown; window?: unknown };
-const before = { WebSocket: globals.WebSocket, window: globals.window };
-beforeAll(() => { globals.WebSocket = FakeSocket; globals.window = globalThis; });
-afterAll(() => { globals.WebSocket = before.WebSocket; globals.window = before.window; });
+let restoreSocket: () => void;
+beforeAll(() => { restoreSocket = stubGlobals({ WebSocket: FakeSocket, window: globalThis }); });
+afterAll(() => restoreSocket());
 
 const snapshot = (features: string[]) => ({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [] }, features });
 const secrets = (socket: FakeSocket) => socket.sent.filter((frame) => frame.type === "secret");
@@ -2102,14 +2102,17 @@ function liveClient(features: string[]): { client: HerdrSocket; socket: FakeSock
 }
 const pings = (socket: FakeSocket) => socket.sent.filter((frame) => frame.type === "ping");
 
-const networkClient = () => ({ network: networkSwitch(), ...liveClient(["submit", "ping"]) });
-const pageClient = (features: string[]) => ({ page: fakePage(), ...liveClient(features) });
-
-interface TimedClient {
-  client: HerdrSocket;
-  network?: ReturnType<typeof networkSwitch>;
-  page?: ReturnType<typeof fakePage>;
+function networkClient() {
+  const network = networkSwitch();
+  return { network, ...liveClient(["submit", "ping"]), restore: network.restore };
 }
+
+function pageClient(features: string[]) {
+  const page = fakePage();
+  return { page, ...liveClient(features), restore: page.restore };
+}
+
+type TimedClient = { client: HerdrSocket; restore?: () => void };
 
 async function withTimedClient<T extends TimedClient>(
   open: () => T, check: (fixture: T) => void | Promise<void>,
@@ -2121,9 +2124,7 @@ async function withTimedClient<T extends TimedClient>(
       const result = check(fixture);
       if (result) await result;
     } finally {
-      fixture.client.close();
-      fixture.network?.restore();
-      fixture.page?.restore();
+      try { fixture.client.close(); } finally { fixture.restore?.(); }
     }
   } finally { jest.useRealTimers(); }
 }
@@ -2221,8 +2222,8 @@ it("keeps typing out of the socket while a probe waits, and takes it again only 
 /** The browser's network state as navigator.onLine reads it, until restored. */
 function networkSwitch(): { set: (online: boolean) => void; restore: () => void } {
   let online = true;
-  Object.defineProperty(navigator, "onLine", { configurable: true, get: () => online });
-  return { set: (next) => { online = next; }, restore: () => { Reflect.deleteProperty(navigator, "onLine"); } };
+  const restore = stubProperties(navigator, { get onLine() { return online; } });
+  return { set: (next) => { online = next; }, restore };
 }
 
 it("keeps what is typed while the network is gone out of the socket, which would deliver it after the reconnect", () => {
@@ -3194,11 +3195,9 @@ it("never reconnects from a backoff retry left pending once the server stopped o
 function fakePage(): { hide(): void; show(): void; restore(): void } {
   const listeners = new Map<string, () => void>();
   const page = { visibilityState: "visible", addEventListener: (type: string, listener: () => void) => { listeners.set(type, listener); }, removeEventListener: () => {} };
-  const globalDocument = globalThis as unknown as { document?: unknown };
-  const previous = globalDocument.document;
-  globalDocument.document = page;
+  const restore = stubGlobals({ document: page });
   const change = (state: string) => { page.visibilityState = state; listeners.get("visibilitychange")?.(); };
-  return { hide: () => change("hidden"), show: () => change("visible"), restore: () => { globalDocument.document = previous; } };
+  return { hide: () => change("hidden"), show: () => change("visible"), restore };
 }
 
 it("marks a 4008 that came while the page was hidden, and an attach after it is shown reconnects and replays every attach", () => {
@@ -3302,17 +3301,18 @@ it("ends the connection when the page is left, and connects again only when it i
   }
 });
 
-const traceGlobals = globalThis as unknown as { document?: unknown; fetch?: unknown };
-const traceBefore = { document: traceGlobals.document, fetch: traceGlobals.fetch };
-afterEach(() => { traceGlobals.document = traceBefore.document; traceGlobals.fetch = traceBefore.fetch; });
-
 function tracedClient(features: string[]) {
   const reports: ClientConnectionTrace[] = [];
-  traceGlobals.document = { createElement() {}, visibilityState: "visible", addEventListener() {}, removeEventListener() {} };
-  traceGlobals.fetch = async (_url: string, init: RequestInit) => { reports.push(JSON.parse(init.body as string)); return new Response(null, { status: 204 }); };
+  const restore = stubGlobals({
+    document: { createElement() {}, visibilityState: "visible", addEventListener() {}, removeEventListener() {} },
+    fetch: async (_url: string, init: RequestInit) => {
+      reports.push(JSON.parse(init.body as string));
+      return new Response(null, { status: 204 });
+    },
+  });
   const client = new HerdrSocket("ws://test/ws?machine_id=local");
   const socket = openSocket(client); socket.receive(snapshot(features));
-  return { client, socket, reports };
+  return { client, socket, reports, restore };
 }
 
 it("records the missed-heartbeat path and distinguishes a late old-socket close, without replaying input", () => {
@@ -3651,7 +3651,7 @@ it("refuses an agent-only message on a bridge without agent-only, and names it w
 
 it("runs on a transport's socket where the page has no global WebSocket", () => {
   setTransport({ ...nativeTransport, kind: "relay", openSocket: (url) => new FakeSocket(url) as unknown as WebSocketLike });
-  globals.WebSocket = undefined;
+  const restore = stubGlobals({ WebSocket: undefined });
   const client = new HerdrSocket("ws://test/ws");
   try {
     client.connect();
@@ -3662,7 +3662,7 @@ it("runs on a transport's socket where the page has no global WebSocket", () => 
     expect(client.connected).toBe(true);
   } finally {
     client.close();
-    globals.WebSocket = FakeSocket;
+    restore();
     setTransport(nativeTransport);
   }
 });
