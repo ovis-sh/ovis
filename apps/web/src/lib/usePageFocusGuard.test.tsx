@@ -59,13 +59,6 @@ test("a page that takes the focus by itself loses its scripts, and the focus goe
   expect(document.activeElement).toBe(field());
 });
 
-test("a Tab from the control before the page puts the focus in it", async () => {
-  await tab();
-  await intoPage();
-  expect(grabs).toBe(0);
-  expect(shield).toBe(false);
-});
-
 test("a Tab the terminal kept for itself does not let the page take the focus", async () => {
   await act(async () => {
     const input = page.window.document.querySelector("input");
@@ -90,9 +83,11 @@ test("a Tab that moved the focus inside the app does not let the page take it ne
   expect(grabs).toBe(1);
 });
 
-test("one Tab lets the focus in once", async () => {
+test("a Tab from the preceding control lets the page take focus only once", async () => {
   await tab();
   await intoPage();
+  expect(grabs).toBe(0);
+  expect(shield).toBe(false);
   await focusField();
   await intoPage();
   expect(grabs).toBe(1);

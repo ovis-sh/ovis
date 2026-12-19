@@ -72,17 +72,13 @@ const kept = (over: Partial<BrowserPanel> = {}): BrowserPanel => ({
   owners: [{ tab_id: "t1", pane_id: "p1", terminal_id: "p1:term" }], ...over,
 });
 
-it("puts a file opened from the pane beside it, with no viewer over the app and no history entry", async () => {
+it("opens a pane's files beside it in one reusable tab and gives Files and changes their own tabs", async () => {
   await mount();
   await act(async () => { panels.openPaneFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
   expect(tabs()).toEqual(["file docs/guide.md (reused)"]);
   expect(panels.viewing).toBeNull();
   expect(fileEntries()).toBe(0);
-});
 
-it("reuses that tab for the pane's next file, and gives a file from Files and a change tabs of their own", async () => {
-  await mount();
-  await act(async () => { panels.openPaneFile({ path: "docs/guide.md", paneId: "p1", machineId: "local" }); });
   await act(async () => { panels.openPaneFile({ path: "src/app.ts:7", paneId: "p1", machineId: "local" }); });
   await act(async () => { panels.viewFile("notes.txt"); });
   await act(async () => { panels.openDiff(DIFF); });

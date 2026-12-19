@@ -488,22 +488,13 @@ it("follows the copy of repeated words the caret typed in", async () => {
   expect(draft()).toBe(`go go go @${path("shot")} now`);
 });
 
-it("never puts the path into a draft another tab replaced, whatever the two share", async () => {
+it("keeps another tab's replacement draft and announces the detached upload without blocking Send", async () => {
   await open();
   await type("hello world");
   await paste(11, "shot");
   await writeElsewhere("hello other");
   await finish("shot");
   expect(box().value).toBe("hello other");
-  expect(tiles().length).toBe(0);
-});
-
-it("detaches a file whose draft was replaced elsewhere, in one line for assistive tech, and holds no Send", async () => {
-  await open();
-  await type("hello world");
-  await paste(11, "shot");
-  await writeElsewhere("hello other");
-  await finish("shot");
   expect(tiles().length).toBe(0);
   // only detached from this message, said in one line for assistive tech, with nothing new on screen
   expect(announced()).toBe("shot.png detached from the message");

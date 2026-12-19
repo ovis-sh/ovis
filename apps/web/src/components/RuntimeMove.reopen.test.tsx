@@ -77,26 +77,17 @@ async function openResult(opener: string): Promise<void> {
   await until(() => result() !== null);
 }
 
-test("lists an interrupted move's agents by what the server found, the unchecked ones as unknown, and offers only those it may reopen", async () => {
+test("shows an interrupted move's confirmed, unchecked and unconfirmed agents and reopens only the offered ones", async () => {
   answer = interrupted;
   await openResult("Move…");
   expect({ reopenable: group("reopenable"), ended: group("ended"), running: group("running"), unknown: group("unknown"), reopened: group("reopened") })
     .toEqual({ reopenable: ["Claude Code"], ended: ["OpenCode"], running: ["Codex"], unknown: ["pi", "Oh My Pi"], reopened: ["Gajae Code"] });
   expect(button("Reopen 1 agent in herdr")).not.toBeNull();
-});
-
-test("lists a reopen whose start was never confirmed apart, telling the person to look at its herdr pane first", async () => {
-  answer = interrupted;
-  await openResult("Move…");
   expect(group("unconfirmed")).toEqual(["Hermes"]);
   expect(group("other")).toEqual([]);
   const heading = document.body.querySelector('.runtime-move-group[data-group="unconfirmed"] > .runtime-move-note')?.textContent;
   expect(heading).toBe("Ovis began reopening these in herdr and could not confirm it. Check each one's herdr pane before you start it yourself:");
-});
 
-test("sends the move and the agents it shows with the click", async () => {
-  answer = interrupted;
-  await openResult("Move…");
   await act(async () => { button("Reopen 1 agent in herdr")!.click(); });
   await until(() => posted.length === 1);
   expect(posted).toEqual([{ move: "m1", panes: ["b"] }]);

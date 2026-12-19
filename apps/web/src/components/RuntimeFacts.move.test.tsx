@@ -126,17 +126,12 @@ const moveDialog = () => page.window.document.querySelector('[role="dialog"].run
 const switchConfirm = () => page.window.document.querySelector('[role="alertdialog"]');
 
 describe("Settings → Runtime on a PC serving herdr TUI", () => {
-  it("opens the move from the herdr-core row when the move is offered, and draws no second row for it", async () => {
+  it("offers a move on the herdr-core row and the plain switch inside the move plan", async () => {
     await mount(servingHerdr("herdr-core"), CORE, MOVE_OFFERED);
     await act(async () => { coreRowButton().click(); });
     expect(moveDialog()).not.toBeNull();
     expect(switchConfirm()).toBeNull();
     expect(page.container.querySelectorAll(".settings-row")).toHaveLength(2);
-  });
-
-  it("still offers the plain switch from inside the move's plan", async () => {
-    await mount(servingHerdr("herdr-core"), CORE, MOVE_OFFERED);
-    await act(async () => { coreRowButton().click(); });
     await act(async () => { document.querySelector<HTMLButtonElement>(".runtime-move-switch-only")!.click(); });
     expect(moveDialog()).toBeNull();
     expect(switchConfirm()).not.toBeNull();
