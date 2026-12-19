@@ -131,6 +131,12 @@ export function memberBindingProblem(path: string, bound: string | null, account
   return other === undefined ? null : `this PC's devices name ${other}, and ${path} binds it to ${bound ?? "no account"}`;
 }
 
+export function rowNumberProblem(path: string, next: number | null, rows: readonly { readonly origin?: RowOrigin | undefined }[]): string | null {
+  const highest = Math.max(0, ...rows.flatMap(row => !row.origin || row.origin.from === "legacy" ? [] : [row.origin.admit_no]));
+  return highest === 0 ? null : next === null ? `${path} is missing beside rows this PC numbered`
+    : highest >= next ? `${path} is behind the number ${highest} a row here carries` : null;
+}
+
 type Member = { readonly account?: string | undefined; readonly relay_public_key?: string | undefined };
 
 function settleLink(binding: AccountBinding | null, firstKey: string | null, rows: readonly Member[]): AccountBinding | null {
@@ -382,6 +388,16 @@ export class PcAccountState {
       state.doc = doc;
     }
     return state;
+  }
+
+  /**
+   * This folder's own rows as they are on disk before a sibling merge can remove any (P21, S29): a missing file beside
+   * a row it numbered, or one at or behind such a number, is damage. Run before the merge.
+   */
+  checkRows(rows: readonly { readonly origin?: RowOrigin | undefined }[]): void {
+    if (this.problem !== null) return;
+    this.problem = rowNumberProblem(this.path, this.fresh ? null : this.doc.next_admit, rows);
+    if (this.problem !== null) this.fresh = false;
   }
 
   /**
