@@ -2061,10 +2061,11 @@ describe("herdr-core adapter, agents", () => {
 
   const shellPid = 1258420;
   const jobPid = shellPid + 1;
+  const childPid = shellPid + 2;
   const codexJob = ["/usr/bin/codex", "--no-daemon"];
   const owner = { pid: shellPid, argv: ["/bin/bash"] };
   const idle = { pid: shellPid, name: "bash", argv: owner.argv };
-  function jobInProc(argv: string[], { direct = false, tty = 34840, session = shellPid, stale = false, state = "S" } = {}) {
+  function jobInProc(argv: string[], { direct = false, tty = 34840, session = shellPid, stale = false, state = "S", wrapped = false } = {}) {
     const pid = direct ? shellPid : jobPid;
     let ownerReads = 0;
     const stat = (p: number, name: string, parent: number, group: number, sid: number, birth: number, s: string) =>
@@ -2072,11 +2073,26 @@ describe("herdr-core adapter, agents", () => {
     const original = fs.readFileSync;
     const read = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof original>) => {
       if (args[0] === `/proc/${shellPid}/stat`) return stat(shellPid, direct ? "codex" : "bash", 100, shellPid, shellPid, 123 + (stale ? ownerReads++ : 0), "S");
-      if (args[0] === `/proc/${pid}/stat`) return stat(pid, "codex", shellPid, pid, session, 124, state);
-      if (args[0] === `/proc/${pid}/cmdline`) return argv.join("\0") + "\0";
+      if (args[0] === `/proc/${pid}/stat`) return stat(pid, wrapped ? "sh" : "codex", shellPid, pid, session, 124, state);
+      if (args[0] === `/proc/${pid}/cmdline`) return (wrapped ? ["sh", "-c", "launcher"] : argv).join("\0") + "\0";
+      if (wrapped) {
+        if (args[0] === `/proc/${childPid}/stat`) return stat(childPid, "codex", pid, pid, session, 125, state);
+        if (args[0] === `/proc/${childPid}/cmdline`) return argv.join("\0") + "\0";
+        if (args[0] === `/proc/${pid}/task/${pid}/children`) return `${childPid} `;
+        if (typeof args[0] === "string" && args[0].endsWith("/children")) return "";
+      }
       return original(...args);
     }) as typeof original);
     cleanups.push(() => { read.mockRestore(); });
+    if (wrapped) {
+      const readdir = fs.readdirSync;
+      const tasks = spyOn(fs, "readdirSync").mockImplementation(((...args: Parameters<typeof readdir>) => {
+        const match = /^\/proc\/(\d+)\/task$/u.exec(String(args[0]));
+        return match ? [match[1]!] : readdir(...args);
+      }) as typeof readdir);
+      cleanups.push(() => { tasks.mockRestore(); });
+    }
+    return read;
   }
 
   it("confirms a local launch before Codex reports anything and refreshes the roster", async () => {
@@ -2110,29 +2126,56 @@ describe("herdr-core adapter, agents", () => {
     expect(cores[0]!.typed.map((write) => write.text)).toEqual(["\u0015'codex'\r"]);
   });
 
-  it.each([false, true])("shows unreported foreground Codex without authorizing writes or session binding (direct: %s)", async (direct) => {
-    jobInProc(codexJob, { direct });
+  it("does not confirm the launch when hc replaces the terminal during foreground verification", async () => {
+    jobInProc(codexJob);
+    const ready = { ...terminal("t1", { ...owner, foreground: idle }), created_ms: 1, identity: "first" };
+    let looks = 0;
+    const { socket, cores } = await posix([ready], {
+      "terminal.get": () => {
+        if (!cores[0]?.typed.length) return ready;
+        if (++looks === 3) setSystemTime(new Date(Date.now() + 10_001));
+        return { ...ready, foreground: null, ...(looks > 1 ? { created_ms: 2, identity: "replacement" } : {}) };
+      },
+    });
+    cleanups.push(() => { setSystemTime(); });
+    await expect(agentStart({ name: "codex-1", kind: "codex", paneId: "t1" }, socket)).rejects.toMatchObject({ code: "agent_start_failed" });
+    expect(looks).toBe(2);
+  });
+
+  it.each(["shell", "direct", "wrapped"])("shows unreported foreground Codex without authorizing writes or session binding (%s)", async (launch) => {
+    const direct = launch === "direct";
+    const read = jobInProc(codexJob, { direct, wrapped: launch === "wrapped" });
     const { socket, cores } = await posix([terminal("t1", direct ? { ...owner, argv: codexJob } : owner)]);
     const snapshot = await sessionSnapshot(socket);
     expect(sidebarAgents(snapshot).map((row) => [row.pane.pane_id, row.canonicalAgent, row.agent?.agent_status])).toEqual([["t1", "codex", "unknown"]]);
-    expect(await paneGet("t1", socket)).toMatchObject({ agent: "codex", agent_status: "unknown" });
-    const agent = await agentGet("t1", socket);
-    expect(agent).toMatchObject({ agent: "codex", agent_status: "unknown" });
-    expect(agent.agent_session).toBeUndefined();
+    expect(snapshot.agents[0]?.agent_session).toBeUndefined();
+    // The display-only agent is not an addressable conversation on the agent RPCs.
+    await expect(agentGet("t1", socket)).rejects.toMatchObject({ code: "agent_not_found" });
     expect((await paneProcessInfo("t1", socket))?.foreground_processes).toEqual([]);
     await expect(agentPrompt("t1", "first message", socket)).rejects.toMatchObject({ code: "agent_not_found" });
     expect(cores.flatMap((core) => core.typed)).toEqual([]);
     expect(cores.flatMap((core) => core.calls).some((call) => call.method === "terminal.send")).toBe(false);
+    read.mockRestore();
+    expect(sidebarAgents(await sessionSnapshot(socket))).toEqual([]);
+  });
+
+  it.each(["darwin", "win32"] as const)("does not read the local Linux job for %s", async (platform) => {
+    const read = jobInProc(codexJob);
+    const { socket } = await posix([terminal("t1", owner)], {}, platform);
+    expect(sidebarAgents(await sessionSnapshot(socket))).toEqual([]);
+    expect(read.mock.calls.some(([path]) => String(path).startsWith(`/proc/${shellPid}/`))).toBe(false);
   });
 
   it.each([
     { argv: ["codex", "exec", "task"] },
+    { argv: ["codex", "exec", "task"], wrapped: true },
     { argv: ["codex", "app-server"] },
     { argv: ["codex", "--remote=unix:///tmp/codex.sock"] },
     { argv: ["codex", "resume", "--remote", "unix:///tmp/codex.sock"] },
     { argv: ["codex", "proto"] },
     { argv: ["codex", "responses-api-proxy"] },
     { argv: ["codex", "--help"] },
+    { argv: ["codex", "resume", "--help"] },
     { argv: ["bash"], direct: true },
     { argv: ["echo", "codex"] },
     { argv: codexJob, tty: 0 },

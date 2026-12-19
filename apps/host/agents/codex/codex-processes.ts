@@ -1,7 +1,9 @@
 /** A pane's Codex processes, and the rollouts they hold open or their own app server runs. */
 import { readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import nodePath, { join } from "node:path";
+import { linuxForegroundJob } from "../../platform/foreground-job.ts";
 import { processStartIdentity } from "../../platform/process-start.ts";
+import { plainPosixShell } from "../../platform/shell-quote.ts";
 import type { AgentInfo } from "../../../../packages/protocol/runtime-api.ts";
 import { agentGet, HerdrError, paneGet, paneProcessInfo, type ProcessInfo } from "../../herdr/client.ts";
 import { kiroCodexProcess, kiroNested, kiroWrapper } from "./kiro-terminal.ts";
@@ -15,7 +17,7 @@ import { descriptorTargets, sameDescriptors, socketInodes } from "../../platform
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { descendantProcesses, windowsProcessStarted, type ProcessRow } from "../../platform/windows-processes.ts";
 import { heldThreadIds, WRITER_LOCK } from "./codex-held-threads.ts";
-import { localCodexCommand, windowsCodexCommand } from "./codex-resume-argv.ts";
+import { isLocalCodexStartup, localCodexCommand, windowsCodexCommand } from "./codex-resume-argv.ts";
 import { ROLLOUT_NAME, codexRolloutPath } from "./codex-rollout-paths.ts";
 
 export interface LinuxProcReader {
@@ -153,6 +155,10 @@ export function linuxShellCodex(
   shellPid: number,
   proc: LinuxProcReader = defaultLinuxProc,
 ): { pid: number; argv: string[] }[] {
+  return linuxCodexInJob(shellPid, proc).map(({ pid, argv }) => ({ pid, argv }));
+}
+
+function linuxCodexInJob(shellPid: number, proc: LinuxProcReader, startup = false): { pid: number; argv: string[]; identity: string }[] {
   if (!Number.isSafeInteger(shellPid) || shellPid <= 1) return [];
   const owner = readLinuxStat(shellPid, proc);
   if (owner === null || owner.state === "Z" || owner.tty === 0 || owner.birth <= 0 || owner.session !== shellPid) return [];
@@ -175,8 +181,9 @@ export function linuxShellCodex(
   if (tpgid === shellPid) {
     if (owner.group !== shellPid) return [];
     const argv = readLinuxCmdline(shellPid, proc);
-    if (argv === null || !isCodexForegroundCandidate(argv)) return [];
-    candidates.push({ pid: shellPid, argv, stat: owner });
+    if (argv === null) return [];
+    if (isCodexForegroundCandidate(argv)) candidates.push({ pid: shellPid, argv, stat: owner });
+    else if (!startup) return [];
   } else {
     const leader = readLinuxStat(tpgid, proc);
     if (leader !== null) {
@@ -213,10 +220,27 @@ export function linuxShellCodex(
   }
 
   const resolved = resolveUniqueLinuxCodex(candidates);
-  if (resolved === null) return [];
+  if (resolved === null || (startup && !resolved.verify.every(({ argv }) => isLocalCodexStartup(argv)))) return [];
   if (!resolved.verify.every((entry) => sameLinuxProcess(entry.stat, readLinuxStat(entry.pid, proc)))
     || !sameLinuxShell(owner, readLinuxStat(shellPid, proc))) return [];
-  return [{ pid: resolved.primary.pid, argv: resolved.primary.argv }];
+  const { pid, argv } = resolved.primary;
+  return [{ pid, argv, identity: resolved.verify.map((entry) => `${entry.pid}:${entry.stat.birth}`).join("/") }];
+}
+
+/** Display/startup evidence only: never a conversation or input target. */
+export function linuxCodexStartup(shellPid: number): string | null {
+  const front = linuxForegroundJob(shellPid);
+  if (!front) return null;
+  const codex = isCodexExecutable(front.argv);
+  if (codex && !isLocalCodexStartup(front.argv)) return null;
+  if (!isCodexInterpreter(front.argv[0] ?? "")) return codex ? front.identity : null;
+  // Only look below a launcher/interpreter, not an idle shell or an unrelated foreground job.
+  if (!codex && plainPosixShell(front.argv)) return null;
+  const child = linuxCodexInJob(shellPid, defaultLinuxProc, true)[0];
+  if (!child) return null;
+  const after = linuxForegroundJob(shellPid);
+  if (after?.identity !== front.identity || after.argv.join("\0") !== front.argv.join("\0")) return null;
+  return `${front.identity}/${child.identity}`;
 }
 
 type CodexProcess = { pid: number; argv?: string[]; argvState?: CodexConversationMode; started?: number };

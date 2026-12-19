@@ -18,6 +18,7 @@ const OTHER_COMMANDS = new Set([
   "completion", "update", "doctor", "sandbox", "debug", "queue", "archive", "delete", "unarchive",
   "migrate-rollouts", "migrate-nfs-db", "exec-server", "features", "help", "apply", "a", "cloud",
 ]);
+const NOT_STARTUP_TUI = new Set(["agents", "proto", "responses-api-proxy", "stdio-to-uds", "generate-ts"]);
 
 /** Advance past one known Codex CLI option at `argv[i]`, or null on an unknown/terminator flag. */
 function skipCodexOption(argv: readonly string[], i: number, inResume: boolean): number | null {
@@ -45,10 +46,11 @@ function skipCodexOption(argv: readonly string[], i: number, inResume: boolean):
 }
 
 /** A root prompt can precede a command, but "exec" after resume can itself be the prompt. */
-export function localCodexCommand(argv: readonly string[] | undefined): "interactive" | "app-server" | "exec" | null {
+export function localCodexCommand(argv: readonly string[] | undefined, startupOnly = false): "interactive" | "app-server" | "exec" | null {
   if (!argv || codexConversationMode(argv) !== "local") return null;
   for (let i = codexArgsAt(argv)!; i < argv.length;) {
     const arg = argv[i]!;
+    if (startupOnly && NOT_STARTUP_TUI.has(arg)) return null;
     if (arg === "--" || arg === "resume" || arg === "fork" || arg === "agents") return "interactive";
     if (arg === "exec" || arg === "e") return "exec";
     if (arg === "app-server") return "app-server";
@@ -62,6 +64,14 @@ export function localCodexCommand(argv: readonly string[] | undefined): "interac
     i = next;
   }
   return "interactive";
+}
+
+/** The local conversation TUI, not its utilities, overview, or a help page. */
+export function isLocalCodexStartup(argv: readonly string[]): boolean {
+  const end = argv.indexOf("--");
+  const options = end === -1 ? argv : argv.slice(0, end);
+  return !options.some((arg) => /^(?:-[hV]$|--(?:help|version)$|--remote-auth-token-env(?:=|$))/u.test(arg))
+    && localCodexCommand(argv, true) === "interactive";
 }
 
 /** A Windows executable path alone cannot distinguish a TUI from a remote client or batch run. */
