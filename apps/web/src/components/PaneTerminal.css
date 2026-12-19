@@ -31,6 +31,7 @@
 }
 
 .terminal-stack {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -67,6 +68,34 @@
   overflow-y: auto;
 }
 
+.pane-terminal[data-adopted-grid],
+.pane-terminal[data-folded] {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+.pane-terminal[data-adopted-grid]::-webkit-scrollbar,
+.pane-terminal[data-folded]::-webkit-scrollbar {
+  width: var(--space-1-5);
+  height: var(--space-1-5);
+}
+
+.pane-terminal[data-adopted-grid]::-webkit-scrollbar-track,
+.pane-terminal[data-folded]::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+.pane-terminal[data-adopted-grid]::-webkit-scrollbar-thumb,
+.pane-terminal[data-folded]::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--scrollbar-thumb) 75%, transparent);
+}
+
+.pane-terminal[data-adopted-grid]::-webkit-scrollbar-thumb:hover,
+.pane-terminal[data-folded]::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb);
+}
+
 .pane-terminal[data-folded] > .xterm {
   overflow: hidden;
 }
@@ -80,7 +109,7 @@
   inset: 0 0 auto;
   min-height: 100%;
   box-sizing: border-box;
-  padding: var(--space-2) var(--space-2) 0;
+  padding: var(--space-3) var(--space-4) var(--space-2-5);
   line-height: var(--fold-line);
   white-space: pre-wrap;
   word-break: keep-all;
@@ -110,9 +139,16 @@
   position: relative;
   user-select: none;
   -webkit-user-select: none;
-  padding: var(--space-2) var(--space-2) 0;
+  padding: var(--space-3) var(--space-4) var(--space-2-5);
   text-spacing-trim: space-all;
   text-autospace: no-autospace;
+}
+
+@media (max-width: 768px) {
+  .terminal-fold,
+  .pane-terminal .xterm {
+    padding: var(--space-2) var(--space-2-5) var(--space-1-5);
+  }
 }
 
 /* Input helpers adapted from xterm.js; the MIT notice ships with the client. */
@@ -181,18 +217,138 @@
   left: 50%;
   z-index: var(--z-banner);
   transform: translateX(-50%);
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-2-5);
   border: var(--hairline) solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
+  background: var(--card-glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   color: var(--text-strong);
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
   line-height: var(--lh-base);
   white-space: nowrap;
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-card), var(--surface-highlight);
   pointer-events: none;
+}
+
+/* Floating frosted-glass terminal FindBar: overlays top-right without shrinking the grid or resizing the PTY. */
+.terminal-stack > .find-bar {
+  position: absolute;
+  top: calc(var(--space-2) + var(--header-over, 0px));
+  right: var(--space-3);
+  z-index: calc(var(--z-banner) + 2);
+  width: min(var(--popover-w), calc(100% - 2 * var(--space-3)));
+  padding: var(--space-1-5) var(--space-2);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--card-glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-card), var(--surface-highlight);
+}
+
+.terminal-stack > .find-bar .find-bar-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.terminal-stack > .find-bar .find-bar-query {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline-start: var(--space-1);
+  color: var(--text-dim);
+}
+
+.terminal-stack > .find-bar .find-bar-query > svg {
+  flex: none;
+}
+
+.terminal-stack > .find-bar .find-bar-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--bar-control-h);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-input) 78%, transparent);
+}
+
+.terminal-stack > .find-bar .find-bar-count {
+  flex: none;
+  padding-inline: var(--space-1);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-variant-numeric: var(--font-numeric);
+  white-space: nowrap;
+}
+
+.terminal-stack > .find-bar .find-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+  flex: none;
+}
+
+.terminal-stack > .find-bar .find-bar-btn {
+  width: var(--bar-control-h);
+  height: var(--bar-control-h);
+  border-radius: var(--radius-sm);
+}
+
+.terminal-stack > .find-bar .find-bar-error {
+  margin: var(--space-1-5) 0 0;
+  padding-inline: var(--space-1);
+  color: var(--status-blocked);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+}
+
+.pane-frame.has-find-bar .terminal-banners {
+  top: calc(var(--space-2) + var(--header-over, 0px) + var(--bar-control-h) + var(--space-5));
+}
+
+@media (max-width: 768px) {
+  .terminal-stack > .find-bar {
+    left: var(--space-2);
+    right: var(--space-2);
+    width: auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .terminal-stack > .find-bar .find-bar-controls {
+    flex-wrap: wrap;
+  }
+
+  .terminal-stack > .find-bar .find-bar-query {
+    flex-basis: 100%;
+  }
+
+  .terminal-stack > .find-bar .find-bar-count {
+    margin-inline-end: auto;
+  }
+}
+
+@media (pointer: coarse) {
+  .terminal-stack > .find-bar .find-bar-input {
+    height: var(--touch-target);
+  }
+
+  .terminal-stack > .find-bar .find-bar-btn {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+
+  .pane-frame.has-find-bar .terminal-banners {
+    top: calc(var(--space-2) + var(--header-over, 0px) + var(--touch-target) + var(--space-5));
+  }
 }
 
 .terminal-stack.is-chat > .terminal-surface {
@@ -227,8 +383,9 @@
   z-index: var(--z-banner);
   display: grid;
   place-items: center;
+  padding: var(--space-4);
   color: var(--text-dim);
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   pointer-events: none;
 }
 
@@ -236,17 +393,37 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  max-width: 36rem;
+  text-align: center;
+}
+
+.terminal-placeholder-badge {
+  display: grid;
+  place-items: center;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  border: var(--hairline) solid var(--border-hairline-active);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-elevated) 84%, transparent);
+  box-shadow: var(--shadow-card), var(--surface-highlight);
+  color: var(--text);
 }
 
 .terminal-placeholder svg {
-  width: var(--space-6);
-  height: var(--space-6);
+  width: var(--mark-size);
+  height: var(--mark-size);
 }
 
 .terminal-placeholder.is-restore-error {
   padding: 0 var(--space-4);
   text-align: center;
+}
+
+.terminal-placeholder.is-restore-error .terminal-placeholder-badge {
+  border-color: color-mix(in srgb, var(--status-blocked) 35%, transparent);
+  background: var(--status-blocked-tint);
+  color: var(--status-blocked);
 }
 
 .terminal-placeholder.is-restore-error svg {
@@ -255,7 +432,10 @@
 
 .terminal-placeholder-detail {
   max-width: 36rem;
-  font-size: var(--fs-sm);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-base);
 }
 
 .terminal-banners {
@@ -281,10 +461,13 @@
   align-items: center;
   gap: var(--space-1);
   min-height: var(--chip-h);
-  padding: 0 var(--space-2);
-  border: var(--hairline) solid var(--border);
+  padding: var(--space-half) var(--space-2-5);
+  border: var(--hairline) solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
+  background: var(--card-glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-card), var(--surface-highlight);
   font-size: var(--fs-xs);
   color: var(--text-dim);
   white-space: normal;
@@ -340,7 +523,7 @@
 .terminal-banner-soon {
   border-color: var(--accent);
   color: var(--text);
-  background: linear-gradient(var(--accent-tint), var(--accent-tint)) var(--bg-elevated);
+  background: linear-gradient(var(--accent-tint), var(--accent-tint)) var(--card-glass);
 }
 
 .terminal-banner-output-error {
@@ -502,8 +685,34 @@
 .pane-terminal[data-folded] .ghostty-layer { visibility: hidden; }
 .pane-terminal .ghostty-layer { position: absolute; inset: 0 auto auto 0; pointer-events: none; overflow: hidden; z-index: 1; }
 .pane-terminal .ghostty-layer > * { position: absolute; inset: 0; }
-.pane-terminal :is(.ghostty-row, .ghostty-row-buffer, .ghostty-edge) { position: relative; height: var(--ghostty-ch); line-height: var(--ghostty-ch); white-space: pre; font-variant-ligatures: none; contain: layout style; }
-.pane-terminal :is(.ghostty-row, .ghostty-row-buffer, .ghostty-edge) > span { position: absolute; top: 0; height: 100%; }
+.pane-terminal :is(.ghostty-row, .ghostty-row-buffer, .ghostty-edge) {
+  position: relative;
+  height: var(--ghostty-ch);
+  line-height: var(--ghostty-ch);
+  white-space: pre;
+  font-variant-ligatures: none;
+  font-kerning: none;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  text-decoration-skip-ink: auto;
+  contain: layout style;
+}
+.pane-terminal :is(.ghostty-row, .ghostty-row-buffer, .ghostty-edge) > span {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  text-decoration-skip-ink: auto;
+}
+.pane-terminal .ghostty-link-line {
+  position: absolute;
+  height: var(--hairline);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 72%, var(--term-fg));
+  opacity: 0.85;
+  pointer-events: none;
+}
 /* typing drawn before the PC echoed it (lib/terminalInput/predict.ts): a faint line under it until the echo comes */
 .pane-terminal .ghostty-predicted { text-decoration: underline 1px color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 2px; }
 /* the row over the view's first, shown a strip of while the view is scrolled part of a row (terminal.ts subRow) */
@@ -560,7 +769,57 @@
 /* clipped to its cell, it would sit on its bottom edge as on a baseline: it takes the row's top and height instead, as xterm's fitted icons do */
 .pane-terminal .ghostty-icon { display: inline-block; width: var(--ghostty-cw); height: var(--ghostty-ch); vertical-align: top; overflow: hidden; text-align: center; letter-spacing: 0; text-decoration: inherit; }
 .pane-terminal .ghostty-image { position: absolute; image-rendering: auto; }
-.pane-terminal .ghostty-cursor { inset: auto; opacity: 0.6; z-index: 2; }
+.pane-terminal .ghostty-cursor {
+  inset: auto;
+  z-index: 2;
+  --cursor-opacity: 0.78;
+  background: var(--ghostty-cursor-color, var(--term-cursor, currentColor));
+  opacity: var(--cursor-opacity);
+  border-radius: 2px;
+  box-sizing: border-box;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.pane-terminal .ghostty-cursor[data-style="bar"] {
+  --cursor-opacity: 0.9;
+  opacity: var(--cursor-opacity);
+  border-radius: 1px;
+}
+.pane-terminal .ghostty-cursor[data-style="block"] {
+  --cursor-opacity: 0.78;
+  opacity: var(--cursor-opacity);
+  border-radius: 2px;
+}
+.pane-terminal .ghostty-cursor[data-style="underline"] {
+  height: 2px;
+  --cursor-opacity: 0.9;
+  opacity: var(--cursor-opacity);
+  border-radius: 1px;
+}
+.pane-terminal .terminal.xterm:not(.focus) .ghostty-cursor,
+.pane-terminal .ghostty-cursor[data-style="hollow"] {
+  background: transparent;
+  opacity: 0.88;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1.5px var(--ghostty-cursor-color, var(--term-cursor, currentColor));
+}
+.pane-terminal .terminal.xterm:not(.focus) .ghostty-cursor:is([data-style="bar"], [data-style="underline"]) {
+  border-radius: 1px;
+  opacity: 0.65;
+}
+@keyframes ghostty-cursor-blink {
+  0%, 48% { opacity: var(--cursor-opacity, 0.78); }
+  58%, 90% { opacity: 0.18; }
+  100% { opacity: var(--cursor-opacity, 0.78); }
+}
+.pane-terminal .terminal.xterm.focus .ghostty-cursor[data-blink="true"] {
+  animation: ghostty-cursor-blink 1.15s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pane-terminal .ghostty-cursor {
+    animation: none;
+    transition: none;
+  }
+}
 
 /* Browser-style draggable start/end teardrops for mobile touch selections */
 .terminal-selection-handle {
@@ -614,8 +873,10 @@
   overflow-x: auto;
   border: var(--hairline) solid var(--border-strong);
   border-radius: var(--radius-lg);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-menu);
+  background: var(--card-glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-menu), var(--surface-highlight);
   scrollbar-width: none;
 }
 
@@ -625,12 +886,52 @@
   flex: none;
   border: 0;
   border-radius: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
   padding: 0 var(--space-3);
   font-size: var(--fs-sm);
 }
 
+@media (hover: hover) {
+  .terminal-selection-menu .terminal-quote:hover {
+    background: var(--tab-hover-bg);
+  }
+}
+
 .terminal-selection-menu .terminal-quote:active {
   background: var(--accent-tint);
+}
+
+@media (prefers-contrast: more) {
+  .terminal-stack > .find-bar,
+  .terminal-font-size,
+  .terminal-banner,
+  .terminal-selection-menu {
+    background: var(--bg-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--border-contrast);
+  }
+
+  .terminal-stack > .find-bar .find-bar-input {
+    background: var(--bg-input);
+  }
+
+  .terminal-banner-soon {
+    background: linear-gradient(var(--accent-tint), var(--accent-tint)) var(--bg-elevated);
+    border-color: var(--accent);
+  }
+
+  .terminal-banner-warning {
+    border-color: var(--status-working);
+  }
+
+  .terminal-selection-menu .terminal-quote {
+    background: transparent;
+    border-color: transparent;
+  }
 }
 
 .terminal-banner-row {

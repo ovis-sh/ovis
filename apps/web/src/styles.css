@@ -1753,6 +1753,7 @@ body {
   font-weight: var(--fw-regular);
   line-height: var(--lh-base);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 /* Its words are drawn, not only read out, under the ring, in a generic family no
