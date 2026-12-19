@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { useSettingsSelector } from "./settings.ts";
+import { useSettingsSelector } from "./settingsSelectors.ts";
 import { currentSidebarPins, sidebarPinKey, subscribeSidebarPins } from "./sidebarPins.ts";
 
 export function lockedPinKeys(locks: readonly string[], pins: readonly string[], enabled = true): ReadonlySet<string> {

@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 
 import { SHEET_QUERY } from "./sheets.ts";
-import { useSettingsSelector } from "./settings.ts";
+import { useSettingsSelector } from "./settingsSelectors.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 
 export function useTabSheet(owner: string | null): { tabsInHeader: boolean; sheet: HTMLElement | null; toggle: (anchor: HTMLElement) => void; close: () => void } {

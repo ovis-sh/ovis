@@ -1,6 +1,7 @@
 import { useLayoutEffect, type RefObject } from "react";
 
-import { chatLaneLength, useSettingsSelector } from "./settings.ts";
+import { chatLaneLength } from "./settings.ts";
+import { useSettingsSelector } from "./settingsSelectors.ts";
 
 /**
  * A percentage would resolve against each column's own box and leave them a gutter apart. The lane's

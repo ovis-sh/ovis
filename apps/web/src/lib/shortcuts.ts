@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useSettingsSelector } from "./settings.ts";
+import { useSettingsSelector } from "./settingsSelectors.ts";
 import { bindingChord, FIXED_SHORTCUT_IDS, formatExactChord, isMacPlatform, parseExactChord, type ExactChord, type ShortcutOverrides } from "./shortcutBindings.ts";
 import { physicalKey } from "./keys.ts";
 import { inDesktopApp, inMacApp } from "./nativeApp.ts";

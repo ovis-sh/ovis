@@ -11,7 +11,7 @@ import type { AppActions } from "./actions.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { herdrKeys, loadHerdrUi } from "./herdrUi.ts";
 import { useT } from "./i18n.ts";
-import { useSettingsSelector } from "./settings.ts";
+import { useSettingsSelector } from "./settingsSelectors.ts";
 import { isAppShortcut, isRecordingShortcut, shortcutEventKey, type ShortcutEventLike } from "./shortcuts.ts";
 
 /**

@@ -7,7 +7,7 @@ import { ACCOUNT_SIGN_OUT_EVENT, indexedAccountService, type AccountService } fr
 import { AccountServiceError, SignedOutError, type DirectoryPc } from "../../../../packages/account/service-wire.ts";
 import type { AccountProvider, AccountSession } from "../../../../packages/account/store.ts";
 import { useT } from "../lib/i18n.ts";
-import { useResolvedLanguage } from "../lib/settings.ts";
+import { useResolvedLanguage } from "../lib/settingsSelectors.ts";
 import { refusal, type Problem } from "./pcAddRefusals.ts";
 import { usePcRemoval } from "./usePcRemoval.tsx";
 
