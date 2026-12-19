@@ -2102,10 +2102,34 @@ function liveClient(features: string[]): { client: HerdrSocket; socket: FakeSock
 }
 const pings = (socket: FakeSocket) => socket.sent.filter((frame) => frame.type === "ping");
 
-it("drops an open socket that answers no ping, reconnects at once and replays the attach", async () => {
+const networkClient = () => ({ network: networkSwitch(), ...liveClient(["submit", "ping"]) });
+const pageClient = (features: string[]) => ({ page: fakePage(), ...liveClient(features) });
+
+interface TimedClient {
+  client: HerdrSocket;
+  network?: ReturnType<typeof networkSwitch>;
+  page?: ReturnType<typeof fakePage>;
+}
+
+async function withTimedClient<T extends TimedClient>(
+  open: () => T, check: (fixture: T) => void | Promise<void>,
+) {
   jest.useFakeTimers();
-  const { client, socket } = liveClient(["submit", "ping"]);
   try {
+    const fixture = open();
+    try {
+      const result = check(fixture);
+      if (result) await result;
+    } finally {
+      fixture.client.close();
+      fixture.network?.restore();
+      fixture.page?.restore();
+    }
+  } finally { jest.useRealTimers(); }
+}
+
+it("drops an open socket that answers no ping, reconnects at once and replays the attach", () => {
+  return withTimedClient(() => liveClient(["submit", "ping"]), async ({ client, socket }) => {
     let disconnects = 0;
     client.onDisconnect(() => { disconnects++; });
     const result = client.submit("w1:p1", "sent before the wake", "sent before the wake");
@@ -2134,10 +2158,7 @@ it("drops an open socket that answers no ping, reconnects at once and replays th
     socket.disconnect();
     expect(disconnects).toBe(1);
     expect(client.connected).toBe(true);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("gives up the reads still in flight when a connection found dead is replaced", async () => {
@@ -2172,9 +2193,7 @@ it("gives up the reads still in flight when a connection found dead is replaced"
 });
 
 it("keeps typing out of the socket while a probe waits, and takes it again only when its pong comes back", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+  return withTimedClient(() => liveClient(["submit", "ping"]), ({ client, socket }) => {
     expect(client.sendInput("w1:p1", "a")).toBe(true);
     expect(pings(socket)).toEqual([{ type: "ping", id: 1 }]);
     client.wake();
@@ -2196,10 +2215,7 @@ it("keeps typing out of the socket while a probe waits, and takes it again only 
     jest.advanceTimersByTime(10_000);
     expect(FakeSocket.last).toBe(socket);
     expect(socket.readyState).toBe(FakeSocket.OPEN);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 /** The browser's network state as navigator.onLine reads it, until restored. */
@@ -2209,11 +2225,8 @@ function networkSwitch(): { set: (online: boolean) => void; restore: () => void 
   return { set: (next) => { online = next; }, restore: () => { Reflect.deleteProperty(navigator, "onLine"); } };
 }
 
-it("keeps what is typed while the network is gone out of the socket, which would deliver it after the reconnect", async () => {
-  jest.useFakeTimers();
-  const network = networkSwitch();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+it("keeps what is typed while the network is gone out of the socket, which would deliver it after the reconnect", () => {
+  return withTimedClient(networkClient, async ({ client, socket, network }) => {
     expect(client.sendInput("w1:p1", "once")).toBe(true);
     socket.receive({ type: "pong", id: 1 });
     // the socket still reads OPEN, and what it takes now waits in the browser until the network is back;
@@ -2234,11 +2247,7 @@ it("keeps what is typed while the network is gone out of the socket, which would
     await settle();
     expect(client.canInput("w1:p1")).toBe(true);
     expect(submissions(socket)).toEqual([{ type: "input", pane_id: "w1:p1", text: "once" }, expect.objectContaining({ type: "submit", text: "message" })]);
-  } finally {
-    client.close();
-    network.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("never queues typing refused while the socket is closed: the connection that replaces it carries none of it", () => {
@@ -2320,10 +2329,7 @@ it("takes no typing while the network is gone over a remote connection until it 
 });
 
 it("reopens input after the network is back only on the pong of a ping sent once it went, not of a probe begun before", () => {
-  jest.useFakeTimers();
-  const network = networkSwitch();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+  return withTimedClient(networkClient, ({ client, socket, network }) => {
     // a probe in flight while still online (a wake, the idle check, the network's last flap)
     client.wake();
     expect(pings(socket)).toEqual([{ type: "ping", id: 1 }]);
@@ -2339,18 +2345,11 @@ it("reopens input after the network is back only on the pong of a ping sent once
     socket.receive({ type: "pong", id: 2 });
     expect(client.canInput("w1:p1")).toBe(true);
     expect(submissions(socket)).toEqual([]);
-  } finally {
-    client.close();
-    network.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("lets a probe answer only for the outage it was sent in, when the network goes again before its pong", () => {
-  jest.useFakeTimers();
-  const network = networkSwitch();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+  return withTimedClient(networkClient, ({ client, socket, network }) => {
     network.set(false);
     globalThis.dispatchEvent(new Event("offline"));
     expect(pings(socket)).toEqual([{ type: "ping", id: 1 }]);
@@ -2369,11 +2368,7 @@ it("lets a probe answer only for the outage it was sent in, when the network goe
     socket.receive({ type: "pong", id: 2 });
     expect(client.canInput("w1:p1")).toBe(true);
     expect(submissions(socket)).toEqual([]);
-  } finally {
-    client.close();
-    network.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("holds a key the socket took just before the network went, and sends it on no new connection by itself", () => {
@@ -2421,10 +2416,7 @@ function outage(client: HerdrSocket, socket: FakeSocket, network: ReturnType<typ
 }
 
 it("sends keys typed while connected at once, in order, each once, a probe answered meanwhile too", () => {
-  jest.useFakeTimers();
-  const network = networkSwitch();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+  return withTimedClient(networkClient, ({ client, socket }) => {
     expect(client.sendInput("w1:p1", "a", false, false, false, markTyped())).toBe(true);
     expect(client.sendKeys("w1:p1", ["Left"], markTyped())).toBe(true);
     // queued for an attach (an idle pane taken back) while a routine probe asks: the link was never lost
@@ -2439,18 +2431,11 @@ it("sends keys typed while connected at once, in order, each once, a probe answe
       { type: "input", pane_id: "w1:p1", text: "b" },
       { type: "input", pane_id: "w1:p1", text: "c" },
     ]);
-  } finally {
-    client.close();
-    network.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("holds keys an idle pane queued for its attach while the network was gone, after the same socket recovers", () => {
-  jest.useFakeTimers();
-  const network = networkSwitch();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+  return withTimedClient(networkClient, ({ client, socket, network }) => {
     // useTerminalMount's resume queue: captured, then sent once the attach takes input
     const before = markTyped();
     let typed = 0;
@@ -2461,11 +2446,7 @@ it("holds keys an idle pane queued for its attach while the network was gone, af
     expect(client.sendInput("w1:p1", "ls", false, false, false, before)).toBe(false);
     expect(submissions(socket)).toEqual([]);
     expect(client.sendInput("w1:p1", "pwd", false, false, false, markTyped())).toBe(true);
-  } finally {
-    client.close();
-    network.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("takes typing once a pong answers while the browser says offline all along, as a Galaxy Z Flip6's WebView did on Wi-Fi", () => {
@@ -2494,10 +2475,7 @@ it("takes typing once a pong answers while the browser says offline all along, a
 });
 
 it("holds typing on a socket that replaced a dropped one while the network is gone, until it answers once the network is back", () => {
-  jest.useFakeTimers();
-  const network = networkSwitch();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+  return withTimedClient(networkClient, ({ client, socket, network }) => {
     network.set(false);
     expect(client.canInput("w1:p1")).toBe(false);
     // no pong through the dead path: the probe drops the socket, and a replacement opens on what is left of the network
@@ -2517,18 +2495,11 @@ it("holds typing on a socket that replaced a dropped one while the network is go
     expect(client.canInput("w1:p1")).toBe(true);
     expect(client.sendInput("w1:p1", "echo demo", false, false, false, offline)).toBe(false);
     expect(submissions(next)).toEqual([]);
-  } finally {
-    client.close();
-    network.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("holds keys caught for a new terminal when the network went and came back before its tab took them", () => {
-  jest.useFakeTimers();
-  const network = networkSwitch();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+  return withTimedClient(networkClient, ({ client, socket, network }) => {
     // typeAhead's catch is marked as New terminal is chosen; its keys go to the new tab once it attaches
     const caught = markTyped();
     outage(client, socket, network);
@@ -2537,18 +2508,11 @@ it("holds keys caught for a new terminal when the network went and came back bef
     expect(submissions(socket)).toEqual([]);
     // a catch begun with the link up takes its keys at once
     expect(client.sendInput("w1:p1", "echo demo", false, false, false, markTyped())).toBe(true);
-  } finally {
-    client.close();
-    network.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("sends a key typed before a silent stall can be known, and holds keys from before the probe found it (a known limit)", () => {
-  jest.useFakeTimers();
-  const network = networkSwitch();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+  return withTimedClient(networkClient, ({ client, socket }) => {
     // the path stalls: the browser still reports a network and the socket reads OPEN, so nothing says it is down yet
     expect(client.sendInput("w1:p1", "silent-path-key", false, false, false, markTyped())).toBe(true);
     // 20 s of silence: the idle check pings, and typing waits for its answer
@@ -2566,11 +2530,7 @@ it("sends a key typed before a silent stall can be known, and holds keys from be
     expect(client.sendInput("w1:p1", "typed-while-probing", false, false, false, waiting)).toBe(false);
     expect(submissions(socket)).toEqual([{ type: "input", pane_id: "w1:p1", text: "silent-path-key" }]);
     expect(submissions(next)).toEqual([]);
-  } finally {
-    client.close();
-    network.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("holds an Enter queued behind a key held for review, though the link was back when it was pressed", () => {
@@ -2856,27 +2816,20 @@ it("holds nothing the server confirmed, a probe's pong included, nor anything ty
 });
 
 it("drops a socket whose only frames during a probe are stale ones", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["ping"]);
-  try {
+  return withTimedClient(() => liveClient(["ping"]), ({ client, socket }) => {
     client.wake();
     for (let step = 0; step < 6; step++) {
       socket.receive({ type: "pane-status", pane_id: "w1:p1", agent_status: "idle" });
       jest.advanceTimersByTime(1_000);
     }
     expect(FakeSocket.last).not.toBe(socket);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 const settle = async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); };
 
-it("holds a submit, a pending action and a secret until the probe's pong, then sends each once", async () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["submit", "pending-input", "secret-input", "ping"]);
-  try {
+it("holds a submit, a pending action and a secret until the probe's pong, then sends each once", () => {
+  return withTimedClient(() => liveClient(["submit", "pending-input", "secret-input", "ping"]), async ({ client, socket }) => {
     client.wake();
     const submit = client.submit("w1:p1", "later", "later");
     const steer = client.pendingAction("w1:p1", "pending-1", "steer");
@@ -2890,16 +2843,11 @@ it("holds a submit, a pending action and a secret until the probe's pong, then s
     socket.receive({ type: "pong", id: 1 });
     await settle();
     expect(requests().map((frame) => frame.type)).toEqual(["submit", "pending-action", "secret"]);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
-it("settles a submit that waited on a probe as not transmitted when the socket is dropped, having sent nothing", async () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["submit", "secret-input", "ping"]);
-  try {
+it("settles a submit that waited on a probe as not transmitted when the socket is dropped, having sent nothing", () => {
+  return withTimedClient(() => liveClient(["submit", "secret-input", "ping"]), async ({ client, socket }) => {
     const submit = client.submit("w1:p1", "later", "later");
     client.wake();
     const secret = client.sendSecret("w1:p1", "Password:", "hunter2", () => true);
@@ -2909,32 +2857,21 @@ it("settles a submit that waited on a probe as not transmitted when the socket i
     expect(await submit).toMatchObject({ ok: false, code: "not_transmitted" });
     expect(await secret).toMatchObject({ ok: false, code: "disconnected" });
     expect(socket.sent.filter((frame) => ["submit", "secret"].includes(frame.type))).toEqual([]);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
-it("probes a socket that has said nothing since a submit left, without waiting for the idle check", async () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+it("probes a socket that has said nothing since a submit left, without waiting for the idle check", () => {
+  return withTimedClient(() => liveClient(["submit", "ping"]), async ({ client, socket }) => {
     void client.submit("w1:p1", "hello", "hello");
     await settle();
     expect(socket.sent.filter((frame) => frame.type === "submit")).toHaveLength(1);
     jest.advanceTimersByTime(3_000);
     expect(pings(socket)).toHaveLength(1);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
-it("leaves a silent submit to the page being shown again when it was hidden meanwhile", async () => {
-  jest.useFakeTimers();
-  const page = fakePage();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+it("leaves a silent submit to the page being shown again when it was hidden meanwhile", () => {
+  return withTimedClient(() => pageClient(["submit", "ping"]), async ({ client, socket, page }) => {
     void client.submit("w1:p1", "hello", "hello");
     await settle();
     page.hide();
@@ -2942,33 +2879,22 @@ it("leaves a silent submit to the page being shown again when it was hidden mean
     expect(pings(socket)).toEqual([]);
     page.show();
     expect(pings(socket)).toHaveLength(1);
-  } finally {
-    client.close();
-    page.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
-it("does not probe after a submit when the socket has answered meanwhile", async () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+it("does not probe after a submit when the socket has answered meanwhile", () => {
+  return withTimedClient(() => liveClient(["submit", "ping"]), async ({ client, socket }) => {
     void client.submit("w1:p1", "hello", "hello");
     await settle();
     jest.advanceTimersByTime(1_000);
     socket.receive({ type: "pane-status", pane_id: "w1:p1", agent_status: "working" });
     jest.advanceTimersByTime(2_000);
     expect(pings(socket)).toEqual([]);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("still stops output on a 4008 close that comes after a probe dropped the socket", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["ping"]);
-  try {
+  return withTimedClient(() => liveClient(["ping"]), ({ client, socket }) => {
     const errors: string[] = [];
     client.on((message) => { if (message.type === "error") errors.push(message.code); });
     client.wake();
@@ -2981,16 +2907,11 @@ it("still stops output on a 4008 close that comes after a probe dropped the sock
     expect(client.state).toBe("stopped");
     expect(fresh.readyState).toBe(3);
     expect(client.connected).toBe(false);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("does not drop a connection over a probe deadline that ran out while the page was frozen", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["ping"]);
-  try {
+  return withTimedClient(() => liveClient(["ping"]), ({ client, socket }) => {
     client.wake();
     // the page froze for a minute: the timers fire at once on resume, before the queued pong is read
     jest.setSystemTime(Date.now() + 60_000);
@@ -3001,17 +2922,11 @@ it("does not drop a connection over a probe deadline that ran out while the page
     expect(client.state).toBe("probing");
     socket.receive({ type: "pong", id: 2 });
     expect(client.state).toBe("open");
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("pauses a probe when the page is hidden and pings again when it is shown", () => {
-  jest.useFakeTimers();
-  const page = fakePage();
-  const { client, socket } = liveClient(["ping"]);
-  try {
+  return withTimedClient(() => pageClient(["ping"]), ({ client, socket, page }) => {
     client.wake();
     page.hide();
     expect(client.state).toBe("probing");
@@ -3022,17 +2937,11 @@ it("pauses a probe when the page is hidden and pings again when it is shown", ()
     expect(pings(socket)).toEqual([{ type: "ping", id: 1 }, { type: "ping", id: 2 }]);
     socket.receive({ type: "pong", id: 2 });
     expect(client.state).toBe("open");
-  } finally {
-    client.close();
-    page.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("probes a reconnected socket whose snapshot never came, on a bridge that listed ping before", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["ping"]);
-  try {
+  return withTimedClient(() => liveClient(["ping"]), ({ client, socket }) => {
     socket.disconnect();
     jest.advanceTimersByTime(250);
     const fresh = FakeSocket.last;
@@ -3042,16 +2951,11 @@ it("probes a reconnected socket whose snapshot never came, on a bridge that list
     expect(pings(fresh)).toHaveLength(1);
     jest.advanceTimersByTime(6_000);
     expect(FakeSocket.last).not.toBe(fresh);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("tells its handlers the probe's pong, so a view that read input as refused during the probe reads it again", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["ping"]);
-  try {
+  return withTimedClient(() => liveClient(["ping"]), ({ client, socket }) => {
     const seen: boolean[] = [];
     client.on((message) => { seen.push(message.type === "pong" && client.canInput("w1:p1")); });
     client.wake();
@@ -3059,16 +2963,11 @@ it("tells its handlers the probe's pong, so a view that read input as refused du
     expect(seen).toEqual([false]);
     socket.receive({ type: "pong", id: 1 });
     expect(seen).toEqual([false, true]);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
-it("ends a probe sent before the snapshot when the reconnected bridge does not list ping, and keeps its connection", async () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+it("ends a probe sent before the snapshot when the reconnected bridge does not list ping, and keeps its connection", () => {
+  return withTimedClient(() => liveClient(["submit", "ping"]), async ({ client, socket }) => {
     socket.disconnect();
     jest.advanceTimersByTime(250);
     const older = FakeSocket.last;
@@ -3087,17 +2986,11 @@ it("ends a probe sent before the snapshot when the reconnected bridge does not l
     expect(FakeSocket.last).toBe(older);
     expect(older.readyState).toBe(FakeSocket.OPEN);
     expect(pings(older)).toHaveLength(1);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
-it("ends a probe the hidden page paused when the reconnected bridge's snapshot does not list ping", async () => {
-  jest.useFakeTimers();
-  const page = fakePage();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+it("ends a probe the hidden page paused when the reconnected bridge's snapshot does not list ping", () => {
+  return withTimedClient(() => pageClient(["submit", "ping"]), async ({ client, socket, page }) => {
     socket.disconnect();
     jest.advanceTimersByTime(250);
     const older = FakeSocket.last;
@@ -3114,17 +3007,11 @@ it("ends a probe the hidden page paused when the reconnected bridge's snapshot d
     expect(older.sent.filter((frame) => frame.type === "submit").map((frame) => frame.text)).toEqual(["later"]);
     older.receive({ type: "submit-result", id: older.sent.find((frame) => frame.type === "submit")!.id, pane_id: "w1:p1", ok: true });
     expect(await submit).toEqual({ ok: true });
-  } finally {
-    client.close();
-    page.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("waits the backoff's first step when the connection a probe drop opened at once fails too", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["ping"]);
-  try {
+  return withTimedClient(() => liveClient(["ping"]), ({ client, socket }) => {
     client.wake();
     jest.advanceTimersByTime(6_000);
     const replacement = FakeSocket.last;
@@ -3134,16 +3021,11 @@ it("waits the backoff's first step when the connection a probe drop opened at on
     expect(FakeSocket.last).toBe(replacement);
     jest.advanceTimersByTime(1);
     expect(FakeSocket.last).not.toBe(replacement);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("doubles the probe deadline after a probe drop, and starts over once a pong comes back", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["ping"]);
-  try {
+  return withTimedClient(() => liveClient(["ping"]), ({ client, socket }) => {
     client.wake();
     jest.advanceTimersByTime(6_000);
     const second = FakeSocket.last;
@@ -3160,16 +3042,11 @@ it("doubles the probe deadline after a probe drop, and starts over once a pong c
     client.wake();
     jest.advanceTimersByTime(6_000);
     expect(FakeSocket.last).not.toBe(second);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("pings a connection silent for 20s while visible, and not one that keeps receiving", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["ping"]);
-  try {
+  return withTimedClient(() => liveClient(["ping"]), ({ socket }) => {
     for (let second = 0; second < 60; second += 5) {
       jest.advanceTimersByTime(5_000);
       socket.receive({ type: "pane-status", pane_id: "w1:p1", agent_status: "working" });
@@ -3181,32 +3058,22 @@ it("pings a connection silent for 20s while visible, and not one that keeps rece
     expect(pings(socket)).toEqual([{ type: "ping", id: 1 }]);
     jest.advanceTimersByTime(6_000);
     expect(FakeSocket.last).not.toBe(socket);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("never pings a bridge whose snapshot does not list ping, and trusts its connection as before", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["submit"]);
-  try {
+  return withTimedClient(() => liveClient(["submit"]), ({ client, socket }) => {
     client.wake();
     jest.advanceTimersByTime(120_000);
     expect(pings(socket)).toEqual([]);
     expect(FakeSocket.last).toBe(socket);
     expect(client.state).toBe("open");
     expect(client.sendInput("w1:p1", "x")).toBe(true);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("leaves a socket the server is closing to its close event when a probe times out, so a 4008 still stops output", () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["ping"]);
-  try {
+  return withTimedClient(() => liveClient(["ping"]), ({ client, socket }) => {
     const errors: string[] = [];
     client.on((message) => { if (message.type === "error") errors.push(message.code); });
     client.wake();
@@ -3218,17 +3085,11 @@ it("leaves a socket the server is closing to its close event when a probe times 
     expect(client.state).toBe("stopped");
     jest.advanceTimersByTime(10_000);
     expect(FakeSocket.last).toBe(socket);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
-it("keeps a submit and a secret waiting when the page hides during a probe, and sends them after the next pong", async () => {
-  jest.useFakeTimers();
-  const page = fakePage();
-  const { client, socket } = liveClient(["submit", "secret-input", "ping"]);
-  try {
+it("keeps a submit and a secret waiting when the page hides during a probe, and sends them after the next pong", () => {
+  return withTimedClient(() => pageClient(["submit", "secret-input", "ping"]), async ({ client, socket, page }) => {
     client.wake();
     const submit = client.submit("w1:p1", "later", "later");
     const secret = client.sendSecret("w1:p1", "Password:", "hunter2", () => true);
@@ -3246,17 +3107,11 @@ it("keeps a submit and a secret waiting when the page hides during a probe, and 
     expect(requests().map((frame) => frame.type)).toEqual(["submit", "secret"]);
     expect(submit).not.toBeNull();
     expect(secret).not.toBeNull();
-  } finally {
-    client.close();
-    page.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
-it("settles a submit waiting on a probe when a CLOSING socket is replaced, and takes input on the new one", async () => {
-  jest.useFakeTimers();
-  const { client, socket } = liveClient(["submit", "ping"]);
-  try {
+it("settles a submit waiting on a probe when a CLOSING socket is replaced, and takes input on the new one", () => {
+  return withTimedClient(() => liveClient(["submit", "ping"]), async ({ client, socket }) => {
     let disconnects = 0;
     client.onDisconnect(() => { disconnects++; });
     client.wake();
@@ -3280,10 +3135,7 @@ it("settles a submit waiting on a probe when a CLOSING socket is replaced, and t
     socket.closeEvent(1000);
     expect(disconnects).toBe(1);
     expect(client.connected).toBe(true);
-  } finally {
-    client.close();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("gives up an attempt with a grown deadline on wake and starts a fresh one with the shortest", () => {
@@ -3366,7 +3218,7 @@ it("marks a 4008 that came while the page was hidden, and an attach after it is 
     const reconnected = FakeSocket.last;
     expect(reconnected).not.toBe(socket);
     reconnected.open();
-    expect(reconnected.sent.filter((frame) => frame.type === "attach").map((frame) => frame.pane_id).sort()).toEqual(["w1:p1", "w1:p2"]);
+    expect(reconnected.sent.filter((frame) => frame.type === "attach").map((frame) => frame.pane_id).sort((a, b) => String(a).localeCompare(String(b)))).toEqual(["w1:p1", "w1:p2"]);
   } finally {
     client.close();
     page.restore();
@@ -3374,10 +3226,7 @@ it("marks a 4008 that came while the page was hidden, and an attach after it is 
 });
 
 it("counts a 4008 read just after the page is shown again as the hidden page's, once", () => {
-  jest.useFakeTimers();
-  const page = fakePage();
-  const { client, socket } = liveClient([]);
-  try {
+  return withTimedClient(() => pageClient([]), ({ client, socket, page }) => {
     page.hide();
     page.show();
     // the frozen page reads the server's close only after it resumed
@@ -3390,18 +3239,11 @@ it("counts a 4008 read just after the page is shown again as the hidden page's, 
     reconnected.closeEvent(OUTPUT_STALLED_CLOSE_CODE);
     expect(client.outputStopped).toBe(true);
     expect(client.stoppedWhileHidden).toBe(false);
-  } finally {
-    client.close();
-    page.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("keeps a 4008 while the page is in use final: no reconnect on its own, on wake or later", () => {
-  jest.useFakeTimers();
-  const page = fakePage();
-  const { client, socket } = liveClient([]);
-  try {
+  return withTimedClient(() => pageClient([]), ({ client, socket, page }) => {
     page.hide();
     page.show();
     jest.advanceTimersByTime(60_000);
@@ -3414,11 +3256,7 @@ it("keeps a 4008 while the page is in use final: no reconnect on its own, on wak
     jest.advanceTimersByTime(60_000);
     expect(FakeSocket.last).toBe(socket);
     expect(client.state).toBe("stopped");
-  } finally {
-    client.close();
-    page.restore();
-    jest.useRealTimers();
-  }
+  });
 });
 
 it("counts a page that connected while hidden as put away until it is first shown", () => {
@@ -3477,10 +3315,8 @@ function tracedClient(features: string[]) {
   return { client, socket, reports };
 }
 
-it("records the missed-heartbeat path and distinguishes a late old-socket close, without replaying input", async () => {
-  jest.useFakeTimers();
-  const { client, socket, reports } = tracedClient(["ping", "submit"]);
-  try {
+it("records the missed-heartbeat path and distinguishes a late old-socket close, without replaying input", () => {
+  return withTimedClient(() => tracedClient(["ping", "submit"]), async ({ client, socket, reports }) => {
     client.wake();
     jest.advanceTimersByTime(3000);
     expect(reports[0]!.events.map((event) => event.kind)).toContain("probe_retry");
@@ -3494,13 +3330,11 @@ it("records the missed-heartbeat path and distinguishes a late old-socket close,
     expect(reports.at(-1)!.events.at(-1)).toMatchObject({ kind: "close", connection: 1, socket_state: 3, code: 1005 });
     expect(reports.at(-1)!.events.map((event) => event.kind)).toContain("probe_drop");
     expect(submissions(fresh)).toEqual([]);
-  } finally { client.close(); jest.useRealTimers(); }
+  });
 });
 
-it("records pagehide versus a send receipt interruption without retaining the message or resending it", async () => {
-  jest.useFakeTimers();
-  const { client, socket, reports } = tracedClient(["submit"]);
-  try {
+it("records pagehide versus a send receipt interruption without retaining the message or resending it", () => {
+  return withTimedClient(() => tracedClient(["submit"]), async ({ client, socket, reports }) => {
     const frame = socket.nextSubmission();
     const pending = client.submit("private-pane", "private-message", "private-payload")!;
     await frame;
@@ -3512,25 +3346,21 @@ it("records pagehide versus a send receipt interruption without retaining the me
     (client as unknown as { onWake(event: Event): void }).onWake(new Event("pageshow"));
     const fresh = FakeSocket.last; fresh.open(); fresh.receive(snapshot(["submit"]));
     expect(submissions(fresh)).toEqual([]);
-  } finally { client.close(); jest.useRealTimers(); }
+  });
 });
 
 it("records a socket stuck closing without forcing a new connection or bypassing authority", () => {
-  jest.useFakeTimers();
-  const { client, socket, reports } = tracedClient(["ping"]);
-  try {
+  return withTimedClient(() => tracedClient(["ping"]), ({ client, socket, reports }) => {
     socket.closing();
     jest.advanceTimersByTime(5000);
     expect(reports[0]!.events.at(-1)).toMatchObject({ kind: "closing_wait", socket_state: 2 });
     expect(FakeSocket.last).toBe(socket);
     expect(client.sendInput("w1:p1", "private-draft")).toBe(false);
-  } finally { client.close(); jest.useRealTimers(); }
+  });
 });
 
-it("records an unanswered submit deadline without its input or an automatic retry", async () => {
-  jest.useFakeTimers();
-  const { client, socket, reports } = tracedClient(["submit"]);
-  try {
+it("records an unanswered submit deadline without its input or an automatic retry", () => {
+  return withTimedClient(() => tracedClient(["submit"]), async ({ client, socket, reports }) => {
     const frame = socket.nextSubmission();
     const result = client.submit("private-pane", "private-message", "private-payload")!;
     const sent = await frame;
@@ -3539,13 +3369,11 @@ it("records an unanswered submit deadline without its input or an automatic retr
     expect(reports[0]!.events.at(-1)).toMatchObject({ kind: "submit_timeout", request_id: sent.id });
     expect(JSON.stringify(reports)).not.toContain("private-");
     expect(submissions(socket)).toHaveLength(1);
-  } finally { client.close(); jest.useRealTimers(); }
+  });
 });
 
 it("records actual probe-blocked input once, not readiness polling or the text/chord", () => {
-  jest.useFakeTimers();
-  const { client, socket, reports } = tracedClient(["ping", "input-ready"]);
-  try {
+  return withTimedClient(() => tracedClient(["ping", "input-ready"]), ({ client, socket, reports }) => {
     client.attach("w1:p1", 80, 24);
     socket.receive({ type: "input-ready", pane_id: "w1:p1", ready: true });
     expect(client.canInput("w1:p1")).toBe(true);
@@ -3560,7 +3388,7 @@ it("records actual probe-blocked input once, not readiness polling or the text/c
     expect(submissions(socket)).toEqual([]);
     socket.receive({ type: "pong", id: pings(socket).at(-1)!.id });
     expect(client.canInput("w1:p1")).toBe(true);
-  } finally { client.close(); jest.useRealTimers(); }
+  });
 });
 
 const inputs = (socket: FakeSocket) => socket.sent.filter((frame) => ["insert", "submit", "input", "keys"].includes(frame.type));
