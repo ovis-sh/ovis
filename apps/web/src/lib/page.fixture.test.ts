@@ -35,17 +35,22 @@ describe("a page", () => {
 
   it("cancels pending window timers when it closes so callbacks never reach the next page", async () => {
     const fired: string[] = [];
-    const first = openPage();
-    first.window.setTimeout(() => { fired.push("timeout"); }, 20);
-    first.window.setInterval(() => { fired.push("interval"); }, 10);
-    await first.close();
-
-    const second = openPage();
+    jest.useFakeTimers();
     try {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(fired).toEqual([]);
+      const first = openPage();
+      first.window.setTimeout(() => { fired.push("timeout"); }, 20);
+      first.window.setInterval(() => { fired.push("interval"); }, 10);
+      await first.close();
+
+      const second = openPage();
+      try {
+        jest.advanceTimersByTime(60);
+        expect(fired).toEqual([]);
+      } finally {
+        await second.close();
+      }
     } finally {
-      await second.close();
+      jest.useRealTimers();
     }
   });
 
