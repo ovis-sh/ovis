@@ -386,14 +386,14 @@ async function runtimeInUse(browser: import("playwright-core").Browser, url: str
       const use = core.getByRole("button", { name: "Use this", exact: true });
       await use.waitFor();
       assert.equal((await core.locator(".settings-fact").innerText()).trim(), "Default · 0.1.17", `${width}px: herdr-core installed, its version beside Use this`);
-      assert.equal((await tui.locator(".settings-fact").innerText()).trim(), "In use · 0.9.0", `${width}px: the runtime served is the one in use`);
+      assert.equal((await tui.locator(".settings-fact").innerText()).trim(), "In use · 0.9.3", `${width}px: the runtime served is the one in use`);
       assert.equal(await tui.getByRole("button", { name: "Use this", exact: true }).count(), 0, `${width}px: the runtime in use offers no switch to itself`);
       await use.click();
       const confirm = page.getByRole("alertdialog", { name: "Show the Herdr app's terminals?" });
       await confirm.waitFor();
       await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
       await confirm.waitFor({ state: "detached" });
-      assert.equal((await tui.locator(".settings-fact").innerText()).trim(), "In use · 0.9.0", `${width}px: cancelled, nothing switched`);
+      assert.equal((await tui.locator(".settings-fact").innerText()).trim(), "In use · 0.9.3", `${width}px: cancelled, nothing switched`);
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
