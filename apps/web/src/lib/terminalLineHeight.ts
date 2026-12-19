@@ -19,32 +19,51 @@ const ROUNDING = 0.001;
  * xterm's lineHeight for a font whose line (as xterm measures it) is `charHeight` px at
  * `fontSize`, on a screen of `ratio` device pixels per CSS pixel: the smallest that makes a row
  * as tall as Hangul's ink and its gap (to the nearest device pixel), and 1 when the font's line
- * already is.
+ * already is. When `scale > 1`, scales that baseline row height cleanly to the nearest whole
+ * device pixel so airy vertical rhythm stays sharp on integer device pixels.
  */
-export function terminalLineHeight(charHeight: number, fontSize: number, ratio: number): number {
-  if (!(charHeight > 0) || !(fontSize > 0) || !(ratio > 0)) return 1;
+export function terminalLineHeight(charHeight: number, fontSize: number, ratio: number, scale = 1): number {
+  const factor = Number.isFinite(scale) && scale > 1 ? scale : 1;
+  if (!(charHeight > 0) || !(fontSize > 0) || !(ratio > 0)) return factor;
   // xterm's own rounding (DomRenderer): the line up to whole device pixels, the row down; the row
   // wanted is the nearest whole device pixel, so a 1x screen gives no more than a 2x one
   const line = Math.ceil(charHeight * ratio);
-  const wanted = Math.round((HANGUL_INK_EM + HANGUL_GAP_EM) * fontSize * ratio);
+  const hangul = Math.round((HANGUL_INK_EM + HANGUL_GAP_EM) * fontSize * ratio);
+  const wanted = factor === 1 ? hangul : Math.round(Math.max(line, hangul) * factor);
   return wanted <= line ? 1 : (wanted + ROUNDING) / line;
 }
 
 let measure: CanvasRenderingContext2D | null | undefined;
+let measureDoc: Document | undefined;
+const termScales = new WeakMap<GhosttyTerminal, number>();
 
 /**
  * Sets the terminal's lineHeight for its current font, measured as xterm measures it (a canvas's
- * font bounding box of "W"). Called after every change of the font's family or size; a browser
- * without font metrics keeps the font's own line.
+ * font bounding box of "W"). Called after every change of the font's family, size or line-height
+ * scale; callers that omit `scale` reuse the last scale applied to that terminal. Returns whether
+ * `term.options.lineHeight` changed.
  */
-export function fitLineHeight(term: GhosttyTerminal): void {
+export function fitLineHeight(term: GhosttyTerminal, scale?: number): boolean {
+  const effectiveScale = scale !== undefined
+    ? (Number.isFinite(scale) && scale > 1 ? scale : 1)
+    : (termScales.get(term) ?? 1);
+  if (scale !== undefined) termScales.set(term, effectiveScale);
   const { fontFamily, fontSize } = term.options;
-  if (fontSize === undefined || typeof document === "undefined") return;
-  if (measure === undefined) measure = document.createElement("canvas").getContext("2d");
-  if (!measure) return;
+  if (fontSize === undefined || typeof document === "undefined") return false;
+  if (measureDoc !== document) {
+    measureDoc = document;
+    measure = document.createElement("canvas").getContext("2d");
+  }
+  if (!measure) {
+    if (term.options.lineHeight === effectiveScale) return false;
+    term.options.lineHeight = effectiveScale;
+    return true;
+  }
   measure.font = `${fontSize}px ${fontFamily}`;
   const metrics = measure.measureText("W");
   const charHeight = metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent;
-  const lineHeight = terminalLineHeight(charHeight, fontSize, window.devicePixelRatio || 1);
-  if (term.options.lineHeight !== lineHeight) term.options.lineHeight = lineHeight;
+  const lineHeight = terminalLineHeight(charHeight, fontSize, window.devicePixelRatio || 1, effectiveScale);
+  if (term.options.lineHeight === lineHeight) return false;
+  term.options.lineHeight = lineHeight;
+  return true;
 }

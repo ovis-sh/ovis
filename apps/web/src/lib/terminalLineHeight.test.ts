@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
-import { terminalLineHeight } from "./terminalLineHeight.ts";
+import type { GhosttyTerminal } from "./ghostty/terminal.ts";
+import { fitLineHeight, terminalLineHeight } from "./terminalLineHeight.ts";
 
 const row = (charHeight: number, lineHeight: number, ratio: number): number =>
   Math.floor(Math.ceil(charHeight * ratio) * lineHeight) / ratio;
@@ -37,5 +38,76 @@ describe("terminalLineHeight", () => {
     expect(terminalLineHeight(0, 13, 2)).toBe(1);
     expect(terminalLineHeight(Number.NaN, 13, 2)).toBe(1);
     expect(terminalLineHeight(15, 13, 0)).toBe(1);
+  });
+
+  it("matches 3-arg calls when scale is 1 or invalid, and falls back to scale when nothing was measured", () => {
+    expect(terminalLineHeight(15, 13, 2, 1)).toBe(terminalLineHeight(15, 13, 2));
+    expect(terminalLineHeight(17, 13, 1, 1)).toBe(1);
+    expect(terminalLineHeight(17, 13, 1, 0.8)).toBe(1);
+    expect(terminalLineHeight(17, 13, 1, Number.NaN)).toBe(1);
+    expect(terminalLineHeight(17, 13, 1, Number.POSITIVE_INFINITY)).toBe(1);
+    expect(terminalLineHeight(0, 13, 1, 1.1)).toBe(1.1);
+    expect(terminalLineHeight(Number.NaN, 13, 2, 1.25)).toBe(1.25);
+  });
+
+  it("scales row height to crisp whole device pixels when scale > 1", () => {
+    // 13px JetBrains Mono (17px charHeight): 1.1x yields 19px on 1x and 18.5px (37 device px) on 2x
+    expect(row(17, terminalLineHeight(17, 13, 1, 1.1), 1)).toBe(19);
+    expect(row(17, terminalLineHeight(17, 13, 2, 1.1), 2)).toBe(18.5);
+    expect(row(17, terminalLineHeight(17, 13, 1, 1.6), 1)).toBe(27);
+    // Menlo (15px charHeight at 13px) scales from its Hangul-safe baseline (16px on 1x, 16.5px on 2x)
+    expect(row(15, terminalLineHeight(15, 13, 1, 1.1), 1)).toBe(18);
+    expect(row(15, terminalLineHeight(15, 13, 2, 1.1), 2)).toBe(18);
+    for (const ratio of [1, 1.5, 2, 3]) {
+      let prev = 0;
+      for (const scale of [1.0, 1.05, 1.1, 1.15, 1.2, 1.3, 1.4, 1.5, 1.6]) {
+        const lh = terminalLineHeight(17, 13, ratio, scale);
+        const drawn = row(17, lh, ratio);
+        expect(drawn).toBeGreaterThanOrEqual(prev);
+        expect(Math.round(drawn * ratio)).toBe(drawn * ratio);
+        prev = drawn;
+      }
+    }
+  });
+});
+
+describe("fitLineHeight", () => {
+  it("remembers the last scale per terminal for subsequent 1-arg calls and reports changes", () => {
+    const savedDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const savedWin = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const fakeCtx = {
+      font: "",
+      measureText: () => {
+        const size = Number.parseFloat(fakeCtx.font);
+        return size >= 15
+          ? { fontBoundingBoxAscent: 15, fontBoundingBoxDescent: 5 }
+          : { fontBoundingBoxAscent: 13, fontBoundingBoxDescent: 4 };
+      },
+    };
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: { createElement: () => ({ getContext: () => fakeCtx }) },
+    });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { devicePixelRatio: 1 } });
+    try {
+      const term = { options: { fontFamily: "JetBrains Mono Web", fontSize: 13, lineHeight: 1 } } as unknown as GhosttyTerminal;
+      expect(fitLineHeight(term, 1.1)).toBe(true);
+      expect(row(17, term.options.lineHeight, 1)).toBe(19);
+      // Re-calling with the same scale reports no change
+      expect(fitLineHeight(term, 1.1)).toBe(false);
+      // 1-arg call (e.g. after pinch zoom or geometry update) retains the terminal's remembered scale
+      term.options.fontSize = 15;
+      expect(fitLineHeight(term)).toBe(true);
+      expect(row(20, term.options.lineHeight, 1)).toBe(22);
+      expect(fitLineHeight(term)).toBe(false);
+      // Changing back to 1.0 restores exact 1.0 lineHeight
+      expect(fitLineHeight(term, 1.0)).toBe(true);
+      expect(term.options.lineHeight).toBe(1);
+    } finally {
+      if (savedDoc) Object.defineProperty(globalThis, "document", savedDoc);
+      else Reflect.deleteProperty(globalThis, "document");
+      if (savedWin) Object.defineProperty(globalThis, "window", savedWin);
+      else Reflect.deleteProperty(globalThis, "window");
+    }
   });
 });
