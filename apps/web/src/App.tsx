@@ -776,6 +776,12 @@ export function App() {
       setWorkspacePrDialog(null);
     }
   }, [workspacePrDialog, machines]);
+  // Show pull requests turned off, here or on another device, closes them for good: turning it on again opens neither
+  useEffect(() => {
+    if (settings.showPullRequests) return;
+    setPrOverviewOpen(false);
+    setWorkspacePrDialog(null);
+  }, [settings.showPullRequests]);
   const openNewOn = useCallback((id: string): void => { setNewSessionMachineId(id); setNewTab(null); setNewSessionOpen(true); setDrawerOpen(false); }, []);
   const openNewGitUrl = useCallback((gitUrl: string): void => {
     setNewSessionMachineId(selectedMachineId);
