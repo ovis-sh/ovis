@@ -18,6 +18,8 @@ import { readCore, SERVER_STATUS_TTL_MS } from "../../../packages/hc/layout-ops.
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { ProcessRow } from "../platform/windows-processes.ts";
 import { type HcTerminal, LAYOUT_DOC } from "../../../packages/hc/snapshot.ts";
+import { sidebarAgents } from "../../../packages/protocol/agent-roster.ts";
+import { SUPPORTED_AGENT_KINDS } from "../../../packages/protocol/supported-agents.ts";
 import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import { opencodeRootSessions, opencodeSessionOnScreen, opencodeSessionsTitled } from "../agents/opencode/opencode.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
@@ -2055,6 +2057,100 @@ describe("herdr-core adapter, agents", () => {
     expect(core.typed.map((write) => write.text).join("")).toBe("\u0015'claude' '--model' 'it'\\''s big'\r");
     const methods = core.calls.map((call) => call.method);
     expect(methods.lastIndexOf("terminal.get")).toBeGreaterThan(methods.indexOf("terminal.attach"));
+  });
+
+  const shellPid = 1258420;
+  const jobPid = shellPid + 1;
+  const codexJob = ["/usr/bin/codex", "--no-daemon"];
+  const owner = { pid: shellPid, argv: ["/bin/bash"] };
+  const idle = { pid: shellPid, name: "bash", argv: owner.argv };
+  function jobInProc(argv: string[], { direct = false, tty = 34840, session = shellPid, stale = false, state = "S" } = {}) {
+    const pid = direct ? shellPid : jobPid;
+    let ownerReads = 0;
+    const stat = (p: number, name: string, parent: number, group: number, sid: number, birth: number, s: string) =>
+      `${p} (${name}) ${s} ${parent} ${group} ${sid} ${tty} ${pid} ${"0 ".repeat(13)}${birth} 0`;
+    const original = fs.readFileSync;
+    const read = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof original>) => {
+      if (args[0] === `/proc/${shellPid}/stat`) return stat(shellPid, direct ? "codex" : "bash", 100, shellPid, shellPid, 123 + (stale ? ownerReads++ : 0), "S");
+      if (args[0] === `/proc/${pid}/stat`) return stat(pid, "codex", shellPid, pid, session, 124, state);
+      if (args[0] === `/proc/${pid}/cmdline`) return argv.join("\0") + "\0";
+      return original(...args);
+    }) as typeof original);
+    cleanups.push(() => { read.mockRestore(); });
+  }
+
+  it("confirms a local launch before Codex reports anything and refreshes the roster", async () => {
+    jobInProc(codexJob);
+    const quiet = terminal("t1", owner);
+    const ready = { ...quiet, foreground: idle };
+    let looks = 0;
+    let started = false;
+    const { socket, cores } = await posix([ready], {
+      "events.subscribe": () => ({ channel: cores[0]!.channel(), seq: 1, terminals: [ready] }),
+      "terminal.get": () => {
+        if (!started) return ready;
+        if (++looks === 3) setSystemTime(new Date(Date.now() + 10_001));
+        return quiet;
+      },
+      "terminal.list": () => ({ terminals: [started ? quiet : ready], hidden_finished: 0 }),
+    });
+    cleanups.push(() => { setSystemTime(); });
+    expect(sidebarAgents(await sessionSnapshot(socket))).toEqual([]);
+    cores[0]!.onTyped = () => { started = true; };
+    const listening = Promise.withResolvers<void>();
+    const refreshed = Promise.withResolvers<void>();
+    const events = subscribeEvents([{ type: "layout.updated" }], {
+      onStarted: () => listening.resolve(), onEvent: (frame) => { if (frame.event === "layout.updated") refreshed.resolve(); }, onClose() {},
+    }, socket);
+    cleanups.push(() => events.close());
+    await listening.promise;
+    expect(await agentStart({ name: "codex-1", kind: "codex", paneId: "t1" }, socket)).toMatchObject({ type: "agent_started" });
+    await refreshed.promise;
+    expect(sidebarAgents(await sessionSnapshot(socket)).map((row) => row.canonicalAgent)).toEqual(["codex"]);
+    expect(cores[0]!.typed.map((write) => write.text)).toEqual(["\u0015'codex'\r"]);
+  });
+
+  it.each([false, true])("shows unreported foreground Codex without authorizing writes or session binding (direct: %s)", async (direct) => {
+    jobInProc(codexJob, { direct });
+    const { socket, cores } = await posix([terminal("t1", direct ? { ...owner, argv: codexJob } : owner)]);
+    const snapshot = await sessionSnapshot(socket);
+    expect(sidebarAgents(snapshot).map((row) => [row.pane.pane_id, row.canonicalAgent, row.agent?.agent_status])).toEqual([["t1", "codex", "unknown"]]);
+    expect(await paneGet("t1", socket)).toMatchObject({ agent: "codex", agent_status: "unknown" });
+    const agent = await agentGet("t1", socket);
+    expect(agent).toMatchObject({ agent: "codex", agent_status: "unknown" });
+    expect(agent.agent_session).toBeUndefined();
+    expect((await paneProcessInfo("t1", socket))?.foreground_processes).toEqual([]);
+    await expect(agentPrompt("t1", "first message", socket)).rejects.toMatchObject({ code: "agent_not_found" });
+    expect(cores.flatMap((core) => core.typed)).toEqual([]);
+    expect(cores.flatMap((core) => core.calls).some((call) => call.method === "terminal.send")).toBe(false);
+  });
+
+  it.each([
+    { argv: ["codex", "exec", "task"] },
+    { argv: ["codex", "app-server"] },
+    { argv: ["codex", "--remote=unix:///tmp/codex.sock"] },
+    { argv: ["codex", "resume", "--remote", "unix:///tmp/codex.sock"] },
+    { argv: ["codex", "proto"] },
+    { argv: ["codex", "responses-api-proxy"] },
+    { argv: ["codex", "--help"] },
+    { argv: ["bash"], direct: true },
+    { argv: ["echo", "codex"] },
+    { argv: codexJob, tty: 0 },
+    { argv: codexJob, session: shellPid + 10 },
+    { argv: codexJob, stale: true },
+    { argv: codexJob, state: "Z" },
+  ])("leaves an unverified or noninteractive job off the roster: %j", async ({ argv, ...proc }) => {
+    jobInProc(argv, proc);
+    const { socket } = await posix([terminal("t1", owner)]);
+    expect(sidebarAgents(await sessionSnapshot(socket))).toEqual([]);
+    await expect(agentGet("t1", socket)).rejects.toMatchObject({ code: "agent_not_found" });
+  });
+
+  it.each([...SUPPORTED_AGENT_KINDS])("keeps reported %s and never infers it from an unreported shell's title", async (kind) => {
+    const records = [terminal("t1", { ...owner, status: { app: kind, state: "working" } }), terminal("t2", { ...owner, title: kind })];
+    jobInProc(idle.argv, { direct: true });
+    const { socket } = await posix(records);
+    expect(sidebarAgents(await sessionSnapshot(socket)).map((row) => [row.pane.pane_id, row.canonicalAgent])).toEqual([["t1", kind]]);
   });
 
   it("types a launcher Ovis wrote in place of the agent's command, and answers once the agent it starts is in front", async () => {
