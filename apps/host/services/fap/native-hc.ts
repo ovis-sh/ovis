@@ -141,7 +141,14 @@ export class NativeHcConnection extends HcConnection {
     }
     const client = await this.ready();
     try { return await client.call(method, params, timeout); }
-    catch (error) { return this.fail(error, client); }
+    catch (error) {
+      // The pinned SDK expires only this RPC, leaving attached terminals and events alive.
+      // Stream opens use different timeout semantics and still retire the connection.
+      if (error instanceof Error && error.name === "Error" && error.message === `hc ${method} timed out`) {
+        throw new HcError("timeout", error.message);
+      }
+      return this.fail(error, client);
+    }
   }
 
   override async open<M extends HcStreamMethod>(method: M, params: HcMethods[M]["params"], handlers: ChannelHandlers,
