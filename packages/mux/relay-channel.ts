@@ -20,7 +20,7 @@ import { MuxEngine, MUX_SETUP_MS } from "./relay-mux-engine.ts";
 import type { MuxClock, MuxOptions, SessionFrame } from "./relay-mux-engine.ts";
 import { isWssOrigin, SERVER_ID_PATTERN } from "./relay-offer.ts";
 import type { RelayOffer } from "./relay-offer.ts";
-import { relayFallback } from "../protocol/relay-regions.ts";
+import { relayFallbacks } from "../protocol/relay-regions.ts";
 import { getDevice, sign } from "./relay-device.ts";
 import { RELAY_CLIENTS_FULL, RELAY_NEW_SESSIONS_CLOSE, RELAY_PENDING_FULL } from "../protocol/relay-pass.ts";
 import type { RelayDevice, RelayDeviceStore } from "./relay-device.ts";
@@ -329,6 +329,9 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     let connectionId = "";
     const limits = { ...LIMITS_V1 };
     let welcome: Uint8Array | undefined;
+    let passed: Uint8Array | undefined;
+    let answered: Uint8Array | undefined;
+    let provisionalNonce: string | undefined;
     let server: RelayServerInfo = { version: "", relayProtocol: RELAY_PROTOCOL };
     let receipt: Uint8Array | undefined;
     let incoming = Promise.resolve();
@@ -452,16 +455,27 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         return;
       }
       if (phase === "welcome" && frame.type === FrameType.WELCOME) {
-        resumeWindow = frame.payload.resume_window_ms;
+        if (!frame.payload.provisional) resumeWindow = frame.payload.resume_window_ms;
         // before any credential: a PC of another relay generation is an update, not a pairing
         if (frame.payload.relay_protocol !== RELAY_PROTOCOL) throw new MuxProtocolError("unsupported_version", `The PC speaks relay protocol ${frame.payload.relay_protocol}`);
         server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
         if (frame.payload.features.some((feature) => !offered.includes(feature))) throw new MuxProtocolError("unsupported_extension", "Server selected unoffered features");
-        settleResume();
-        if (opensAll && !frame.payload.features.includes(ACCOUNT_OPENS_ALL_FEATURE)) throw new AccountOpenUnsupportedError();
+        if (!frame.payload.provisional) settleResume();
+        if (opensAll) {
+          // Released v0.5.17 hosts send a provisional WELCOME before HELLO: wait for the final negotiated WELCOME before sending account AUTH.
+          if (frame.payload.provisional) {
+            if (passed !== undefined) throw new MuxProtocolError("protocol_error", "Duplicate provisional WELCOME");
+            passed = bytes;
+            provisionalNonce = frame.payload.nonce;
+            return;
+          }
+          if (provisionalNonce !== undefined && provisionalNonce !== frame.payload.nonce) throw new MuxProtocolError("protocol_error", "The PC's answer to HELLO changed its WELCOME");
+          if (!frame.payload.features.includes(ACCOUNT_OPENS_ALL_FEATURE)) throw new AccountOpenUnsupportedError();
+        }
         phase = "auth";
         Object.assign(limits, frame.payload.limits);
         welcome = bytes;
+        provisionalNonce = frame.payload.provisional ? frame.payload.nonce : undefined;
         if (offer.code !== undefined) {
           await send({ type: FrameType.PAIR, flags: 0, stream_id: 0,
             payload: { code: offer.code, label: device.label, public_key: device.public_spki, ...(options.kind === undefined ? {} : { kind: options.kind }) } });
@@ -475,6 +489,16 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         }
         return;
       }
+      // Released v0.5.17 hosts answer HELLO with a final WELCOME after the provisional WELCOME this client signed in on.
+      if (phase === "auth" && frame.type === FrameType.WELCOME && !frame.payload.provisional && provisionalNonce !== undefined && !answered) {
+        if (frame.payload.nonce !== provisionalNonce || frame.payload.relay_protocol !== RELAY_PROTOCOL) throw new MuxProtocolError("protocol_error", "The PC's answer to HELLO changed its WELCOME");
+        if (frame.payload.features.some((feature) => !offered.includes(feature))) throw new MuxProtocolError("unsupported_extension", "Server selected unoffered features");
+        server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
+        resumeWindow = frame.payload.resume_window_ms;
+        settleResume();
+        answered = bytes;
+        return;
+      }
       if (phase !== "auth" || frame.type !== FrameType.AUTH_OK) {
         throw new MuxProtocolError("protocol_error", "Unexpected frame before AUTH_OK");
       }
@@ -482,6 +506,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (offer.code === undefined && frame.payload.device_id !== device.device_id) {
         throw new MuxProtocolError("auth_failed", "AUTH_OK named a different device");
       }
+      // a host that sent only a provisional WELCOME settles resume here, before updating the device store
+      settleResume();
       const suite: 1 | 2 = secure?.suite() === 2 ? 2 : 1;
       security = { suite };
       const admitted = await store.update(offer.server_id, (current) => {
@@ -490,10 +516,19 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         if (!kept || kept.server_public_key !== device.server_public_key || kept.public_spki !== device.public_spki) {
           throw new MuxProtocolError("auth_changed", "Stored relay identity changed during authentication");
         }
-        return { ...kept, device_id: frame.payload.device_id, ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}) };
+        const discoveredRelay = direct === undefined && options.carrier !== undefined && relayFallbacks(kept.relay).includes(options.carrier)
+          ? options.carrier : undefined;
+        return {
+          ...kept,
+          device_id: frame.payload.device_id,
+          ...(discoveredRelay === undefined ? {} : { relay: discoveredRelay }),
+          ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}),
+        };
       });
       if (options.signal?.aborted || !secure?.isOpen() || !mux || !welcome) return;
+      if (passed) mux.receive(passed);
       mux.receive(welcome);
+      if (answered) mux.receive(answered);
       mux.receive(bytes);
       if (receipt) { adapter.creditReceipt(receipt); mux.receive(receipt); }
       mux.authenticate(admitted.device_id ?? frame.payload.device_id);
@@ -582,7 +617,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (bytes[1] !== FrameType.WELCOME) return;
       try {
         const frame = decodeFrame(bytes);
-        if (frame.type !== FrameType.WELCOME) return;
+        if (frame.type !== FrameType.WELCOME || frame.payload.provisional) return;
         handledWelcome = true;
         checkOffer(frame.payload);
         if (!frame.payload.features.includes(E2EE_REKEY)) return;
@@ -996,29 +1031,31 @@ export function orderDirectRoutes(carriers: readonly string[], worked?: string):
 
 /**
  * Opens through `first` (`offer.relay` by default), and when that attempt fails with RelayUnreachableError or
- * RelayPcOfflineError (before the PC answered, so no pairing code was spent), tries `relayFallback(offer.relay)`
- * once if non-null (or `offer.relay` if `first` was already the fallback).
+ * RelayPcOfflineError (before the PC answered, so no pairing code was spent), tries the remaining Ovis-owned relays
+ * from `relayFallbacks(offer.relay)` in order. Self-hosted relays never fall back.
  */
 export async function openRelayChannelWithFallback<O extends Pick<RelayChannelOptions, "carrier" | "leavePcOffline">>(
   offer: RelayOffer, options: O, open: (offer: RelayOffer, options: O) => Promise<RelayChannel>, first = offer.relay,
   mayFallBack: () => boolean = () => true,
 ): Promise<{ channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string }> {
   const attempt = (relay: string, at: O) => open(offer, relay === offer.relay ? at : { ...at, carrier: relay });
-  const fallback = relayFallback(offer.relay);
-  const next = fallback === null ? null : first === fallback ? offer.relay : fallback;
-  const candidates = next ? [first, next] : [first];
-  try {
-    const channel = await attempt(first, {
-      ...options,
-      leavePcOffline: () => mayFallBack() && next !== null,
-    });
-    return { channel, relay: first, candidates };
-  } catch (error) {
-    if (!(error instanceof RelayUnreachableError || error instanceof RelayPcOfflineError) || !mayFallBack() || !next) throw error;
-    const channel = await attempt(next, {
-      ...options,
-      leavePcOffline: () => false,
-    });
-    return { channel, relay: next, candidates, missed: first };
+  const fallbacks = relayFallbacks(offer.relay);
+  const start = first === offer.relay || fallbacks.includes(first) ? first : offer.relay;
+  const candidates = [start, offer.relay, ...fallbacks].filter((relay, index, list) => list.indexOf(relay) === index);
+  let missed: string | undefined;
+  for (let index = 0; index < candidates.length; index++) {
+    const relay = candidates[index]!;
+    const more = index < candidates.length - 1;
+    try {
+      const channel = await attempt(relay, {
+        ...options,
+        leavePcOffline: () => mayFallBack() && more,
+      });
+      return { channel, relay, candidates, ...(missed === undefined ? {} : { missed }) };
+    } catch (error) {
+      if (!(error instanceof RelayUnreachableError || error instanceof RelayPcOfflineError) || !mayFallBack() || !more) throw error;
+      missed ??= relay;
+    }
   }
+  throw new RelayUnreachableError(null);
 }

@@ -51,14 +51,11 @@ export function createShellFailure(p: ShellPorts) {
     // change 8: a finished pairing here that its PC turns down tries the account key once, when the one rule opens the PC by it
     if (attempt.paired && attempt.accountOpen === undefined && attempt.code === false && attempt.fresh !== true && attempt.accountTried !== true
       && attempt.accountless !== true && attempt.signIn === undefined && keyRefused(error)) {
-      if (!attempt.retriedPending && p.refusedLinks.get(attempt.offer.server_id) === undefined && failureOf(error, attempt) === "revoked") {
-        const saved = await p.store.get(attempt.offer.server_id);
+      if (failureOf(error, attempt) === "revoked") {
+        const promoted = await promotePendingKey(attempt);
         if (p.last !== attempt) return;
-        if (saved?.pending_key) {
-          const { pending_key: pending, ...rest } = saved;
-          await p.store.update(saved.server_id, () => ({ ...rest, private_key: pending.private_key, public_spki: pending.public_spki }));
-          if (p.last !== attempt) return;
-          await p.connect({ ...attempt, retriedPending: true });
+        if (promoted !== null) {
+          await p.connect({ ...attempt, retriedPending: true, rowKey: promoted });
           return;
         }
       }
@@ -122,14 +119,11 @@ export function createShellFailure(p: ShellPorts) {
     const restored = refused !== undefined || (attempt.fresh === true && failure === "revoked") ? await reopenOlder(attempt) : "none";
     if (restored === "restored") { p.refusedLinks.delete(attempt.offer.server_id); return; }
     if (p.last !== attempt) return;
-    if (failure === "revoked") {
-      const saved = await p.store.get(attempt.offer.server_id);
+    if (failure === "revoked" && refused === undefined) {
+      const promoted = await promotePendingKey(attempt);
       if (p.last !== attempt) return;
-      if (refused === undefined && saved?.pending_key && !attempt.retriedPending) {
-        const { pending_key: pending, ...rest } = saved;
-        await p.store.update(saved.server_id, () => ({ ...rest, private_key: pending.private_key, public_spki: pending.public_spki }));
-        if (p.last !== attempt) return;
-        await p.connect({ ...attempt, retriedPending: true });
+      if (promoted !== null) {
+        await p.connect({ ...attempt, retriedPending: true, rowKey: promoted });
         return;
       }
     }
@@ -154,6 +148,35 @@ export function createShellFailure(p: ShellPorts) {
     if (finalFailure !== "pc-offline") p.ownOffline = null;
     p.show({ kind: "failed", ...(attempt.paired && attempt.fresh !== true ? {} : { pairing: true as const }),
       failure: finalFailure, name: attempt.offer.name ?? null, detail: null, server_id: attempt.offer.server_id, ...(mismatch ? { mismatch } : {}) }, attempt);
+  };
+  /**
+   * Promotes `pending_key` on the saved pairing inside a single store write transaction, only if the stored row
+   * still matches this attempt's row id, key, and PC identity. A concurrent Forget or re-pair aborts without writing.
+   */
+  const promotePendingKey = async (attempt: Attempt): Promise<string | null> => {
+    if (attempt.retriedPending || p.refusedLinks.get(attempt.offer.server_id) !== undefined) return null;
+    const saved = await p.store.get(attempt.offer.server_id);
+    if (p.last !== attempt || saved?.pending_key === undefined) return null;
+    const expectedPending = saved.pending_key.public_spki;
+    let promoted: string | null = null;
+    try {
+      await p.store.update(attempt.offer.server_id, (current) => {
+        if (current === undefined || current.pending_key === undefined
+          || current.pending_key.public_spki !== expectedPending
+          || (attempt.row !== undefined && current.device_id !== attempt.row)
+          || (attempt.rowKey !== undefined && current.public_spki !== attempt.rowKey)
+          || current.server_public_key !== attempt.offer.server_public_key) {
+          throw new DOMException("No matching pending key to promote", "AbortError");
+        }
+        const { pending_key: pending, ...rest } = current;
+        promoted = pending.public_spki;
+        return { ...rest, private_key: pending.private_key, public_spki: pending.public_spki };
+      });
+    } catch (error) {
+      if (promoted === null && error instanceof DOMException && error.name === "AbortError") return null;
+      throw error;
+    }
+    return promoted;
   };
   const forgetRow = async (attempt: Attempt): Promise<void> => {
     if (attempt.accountOpen !== undefined || attempt.row === null) return;

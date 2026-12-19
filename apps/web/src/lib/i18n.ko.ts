@@ -628,7 +628,7 @@ const BASE: Record<string, string> = {
   "On another device of your account, choose Add on {name}.": "내 계정의 다른 기기에서 {name}의 추가를 고르세요.",
   "Sign in again now to add it right away.": "방금 다시 로그인하면 바로 추가돼요.",
   "This sign-in has no two-step sign-in.": "이 로그인에는 2단계 인증이 없어요.",
-  "Add this PC from another device of your account and approve the number it shows here, or scan this PC's QR code with your phone.": "내 계정의 다른 기기에서 이 PC의 추가를 고르고 그 기기에 보이는 숫자를 여기서 승인하거나, 폰으로 이 PC의 QR 코드를 찍으세요.",
+  "Scan this PC's QR code with your phone to add it.": "폰으로 이 PC의 QR 코드를 찍어 추가하세요.",
   "To add it in one press, turn on two-step sign-in with your sign-in provider and sign in again.": "한 번에 추가하려면 로그인에 쓰는 계정에서 2단계 인증을 켠 뒤 다시 로그인하세요.",
   "This PC was not added in one press.": "이 PC를 한 번에 추가하지 못했어요.",
   "This PC stopped waiting after 30 minutes.": "30분이 지나 이 PC가 기다리기를 멈췄습니다.",

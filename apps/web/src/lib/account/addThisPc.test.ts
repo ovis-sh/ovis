@@ -3,7 +3,7 @@ import { generateKeyPair, exportPublicKey } from "../../../../../packages/mux/re
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
 import { importPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
 import { nativeTransport, setTransport } from "../transport.ts";
-import { AddPcWaitOver, AddPcWindows, addInOnePress, ownWindowHere, keepAddPcWaiting, listOfferedPc, listThisPc, onAddPcWaiting, pagePc, pcAnswers, reopenAddWindow } from "./addThisPc.ts";
+import { AddPcWaitOver, AddPcWaitToken, addInOnePress, ownWindowHere, keepAddPcWaiting, listOfferedPc, listThisPc, listedInAccount, onAddPcWaiting, pagePc, pcAnswers, takeOnePress } from "./addThisPc.ts";
 import { FakeAccountService } from "../../../../../packages/mux/account-service-fake.ts";
 import { readSeenPcs } from "./seenPcs.ts";
 import { AccountService } from "../../../../../packages/account/service.ts";
@@ -125,27 +125,37 @@ test("a pass setup that never answers does not hold Add this PC either", async (
   } finally { fetchSpy.mockRestore(); }
 });
 
-test("reopening the add window reads GET /api/relay and returns null when server_id is absent", async () => {
-  const asked: string[] = [];
-  const answer = async (input: RequestInfo | URL): Promise<Response> => {
-    asked.push(new URL(String(input), "http://localhost").pathname);
-    return Response.json({ phase: "online", blocked: null, server_id: null, public_key: null, relay: "wss://relay.ovis.sh" });
-  };
-  setTransport({ ...nativeTransport, fetch: answer });
-  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(answer as typeof fetch);
-  try {
-    expect((await reopenAddWindow()).serverId).toBeNull();
-    expect(asked).toEqual(["/api/relay"]);
-  } finally { fetchSpy.mockRestore(); }
+test("takeOnePress maps POST /api/account/one-press responses for waiting device-code listings", async () => {
+  const outcomes: readonly [Response, string][] = [
+    [Response.json({ account: "acct_1" }), "added"],
+    [Response.json({ error: { code: "no_admission", message: "none" } }, { status: 404 }), "none"],
+    [Response.json({ error: { code: "listing_expired", message: "expired" } }, { status: 409 }), "expired"],
+    [Response.json({ error: { code: "in_account", message: "already" } }, { status: 409 }), "in-account"],
+    [Response.json({ error: { code: "account_unavailable", message: "down" } }, { status: 503 }), "unavailable"],
+  ];
+  for (const [response, expected] of outcomes) {
+    const answer = async (_input: RequestInfo | URL): Promise<Response> => response;
+    setTransport({ ...nativeTransport, fetch: answer });
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(answer as typeof fetch);
+    try { expect<string>(await takeOnePress("acct_1")).toBe(expected); }
+    finally { fetchSpy.mockRestore(); }
+  }
 });
 
-test("reopening the add window says which PC opened it", async () => {
-  const publicKey = exportPublicKey(generateKeyPair().publicKey);
-  const serverId = deriveServerId(importPublicKey(publicKey));
-  const answer = async (_input: RequestInfo | URL): Promise<Response> => relayOk(serverId, publicKey);
-  setTransport({ ...nativeTransport, fetch: answer });
-  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(answer as typeof fetch);
-  try { expect((await reopenAddWindow()).serverId).toBe(serverId); } finally { fetchSpy.mockRestore(); }
+test("listedInAccount checks both confirmed and unconfirmed listings", async () => {
+  const unconfirmed = [{ server_id: PC_ID }];
+  const service = {
+    session: async () => ({ account: "acct_1" }),
+    forSignIn() {
+      return {
+        listPcs: async () => [],
+        listUnconfirmedPcs: async () => unconfirmed,
+      };
+    },
+  } as unknown as AccountService;
+  expect(await listedInAccount(service, PC_ID, "acct_1")).toBe(true);
+  unconfirmed.length = 0;
+  expect(await listedInAccount(service, PC_ID, "acct_1")).toBe(false);
 });
 
 function listing(signedIn: { account: string | null }) {
@@ -230,7 +240,7 @@ test("a listing for a wait that was stopped opens no window, and reads nothing o
 test("a wait kept or forgotten is told to whoever listens, until they stop", () => {
   const heard: (string | null)[] = [];
   const off = onAddPcWaiting((waiting) => heard.push(waiting?.name ?? null));
-  keepAddPcWaiting({ name: "desk", until: 2, serverId: "pc", account: "acct_1", listedAt: 1, windows: new AddPcWindows() });
+  keepAddPcWaiting({ name: "desk", until: 2, serverId: "pc", account: "acct_1", listedAt: 1, token: new AddPcWaitToken() });
   keepAddPcWaiting(null);
   off();
   keepAddPcWaiting(null);
@@ -330,7 +340,7 @@ test.each([
   // signing in again as before cannot pass it: the person is told what does
   ["two_step_required", "no-two-step"],
   ["session_not_fresh", "sign-in-again"],
-  ["own_sign_in_required", "sign-in-again"],
+  ["own_sign_in_required", "await-device"],
   ["pc_add_cap", "refused"],
 ] as const)("a refusal of the account service (%s) leaves the PC unasked and answers %s", async (code, outcome) => {
   const f = onePress({ admit: () => Promise.reject(new AccountServiceError(403, code, "The sign-in was refused")) });

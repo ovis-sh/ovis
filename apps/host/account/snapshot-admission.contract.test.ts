@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { newRecordId, signAccountRecord } from "../../../packages/crypto/account-records.ts";
 import { ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE } from "../../../packages/mux/relay-mux.ts";
@@ -216,5 +216,37 @@ test("retired lock and approval endpoints are not found for a snapshot-admitted 
     for (const path of ["approval", "lock", "unlock"]) for (const method of ["GET", "POST"] as const) {
       expect((await ask(conn, `/api/account/${path}`, { method })).status).toBe(404);
     }
+  } finally { for (const fn of close.reverse()) await fn(); }
+});
+
+test("upgrading from v0.5.15 preserves a local Revoke shadowed in account-removed.json and blocks snapshot re-admission", async () => {
+  const close: (() => void | Promise<void>)[] = [];
+  try {
+    const { fixture, service, serverId, device } = await createListedPc(fn => close.push(fn));
+    const dir = fixture.stateDir;
+    await fixture.app.stop();
+    const at = "2026-10-01T00:00:00.000Z";
+    // Simulate a v0.5.15 folder where an account removal shadowed the PC's own local revoke in account-tombstones.json v1
+    writePrivateState(join(dir, "account-tombstones.json"), {
+      v: 1,
+      tombstones: [{ key: device.publicKey, account: ACCOUNT, record_id: "a".repeat(32), removed_at: at }],
+    });
+    writePrivateState(join(dir, "account-removed.json"), {
+      v: 1,
+      markers: [],
+      revokes: [{ id: "b".repeat(32), key: device.publicKey, account: ACCOUNT, at }],
+      unrevokes: [],
+    });
+    writePrivateState(join(dir, "device-journal.json"), { v: 1, entries: [{ row: device.id, kind: "remove" }] });
+
+    const upgraded = relayFixture(false, { stateDir: dir, accountService: { url: "https://account.test", fetch: req => service.fetch(req) } });
+    close.push(() => upgraded.app.stop());
+    const { devices, accountMailbox } = upgraded.app.context.services;
+    expect(await accountMailbox.readSnapshot()).toMatchObject({ committed: true });
+    expect(devices.isTombstoned(device.publicKey)).toBe(true);
+    expect(existsSync(join(dir, "account-removed.json"))).toBe(false);
+    expect(existsSync(join(dir, "device-journal.json"))).toBe(false);
+    const rejected = await relayConnection(upgraded, { serverId });
+    expect(await bounded(rejected.auth(device).then(() => "admitted", () => rejected.serverError))).toBe("auth_failed");
   } finally { for (const fn of close.reverse()) await fn(); }
 });

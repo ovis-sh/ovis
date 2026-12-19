@@ -1,8 +1,8 @@
 /**
  * Adding the PC this page is on to the account (docs/account.md, "Adding a PC"): signed in on its
- * own screen, the PC lists itself in the account's directory with its relay key, and opens a
- * pairing window whose comparisons only this PC approves. A device already in the account then
- * adds it with one approval: it types the number this PC shows, and the owner approves here.
+ * own screen, the PC lists itself in the account's directory with its relay key and joins in one
+ * press. A browser signed in via a device code lists an unconfirmed entry and polls one-press
+ * admission while another signed-in device approves Add on its notice card.
  */
 import { accountLabel, type AccountOs } from "../../../../../packages/protocol/account-asker.ts";
 import { importPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
@@ -68,29 +68,8 @@ async function readThisPcRelay(): Promise<RelayOffer> {
   };
 }
 
-/**
- * Reads this PC's current relay server ID for wait resumption without opening any SAS pairing window.
- */
-export async function reopenAddWindow(_windows?: AddPcWindows): Promise<{ readonly serverId: string | null; readonly windowId: string | undefined }> {
-  const status = await fetchRelay();
-  return { serverId: typeof status.server_id === "string" && status.server_id !== "" ? status.server_id : null, windowId: undefined };
-}
-
-export const CLOSE_ANSWER_MS = 60_000;
-
-/** No-op: SAS approve-here pairing windows were removed; listing lives in the account directory alone. */
-export function closeAddWindow(_windowId?: string): Promise<{ readonly ok: true }> {
-  return Promise.resolve({ ok: true });
-}
-
-export class AddPcWindows {
-  readonly ids = new Set<string>();
-  joined = false;
-
-  constructor(first?: string) {
-    if (first !== undefined) this.ids.add(first);
-  }
-}
+/** Identity token for a waiting Add-this-PC session shared across mounted copies in the same tab. */
+export class AddPcWaitToken {}
 
 /**
  * The system this browser runs, sent with a listing this page makes: where the listing asks to join (a sign-in code's), the
@@ -120,7 +99,7 @@ export interface AddPcWaiting {
   readonly serverId: string;
   readonly account: string;
   readonly listedAt: number;
-  readonly windows: AddPcWindows;
+  readonly token: AddPcWaitToken;
 }
 
 const waitingInTab = new WeakMap<Storage, AddPcWaiting>();
@@ -158,9 +137,9 @@ export function readAddPcWaiting(): AddPcWaiting | null {
     const { name, until, serverId, account, listedAt } = kept;
     if (typeof name !== "string" || !time(until) || !text(serverId) || !text(account) || !time(listedAt)) return null;
     const current = waitingInTab.get(tab);
-    const windows = current?.until === until && current.serverId === serverId && current.account === account
-      ? current.windows : new AddPcWindows();
-    const waiting = { name: name.slice(0, 48), until, serverId, account, listedAt, windows };
+    const token = current?.until === until && current.serverId === serverId && current.account === account
+      ? current.token : new AddPcWaitToken();
+    const waiting = { name: name.slice(0, 48), until, serverId, account, listedAt, token };
     waitingInTab.set(tab, waiting);
     return waiting;
   } catch { return null; }
@@ -180,7 +159,7 @@ export function keepAddPcWaiting(waiting: AddPcWaiting | null): void {
       waitingInTab.delete(tab);
       tab.removeItem(WAITING_KEY);
     } else if (tab !== null && waiting !== null) {
-      const { windows: _, ...marker } = waiting;
+      const { token: _, ...marker } = waiting;
       tab.setItem(WAITING_KEY, JSON.stringify(marker));
       waitingInTab.set(tab, waiting);
     }
@@ -237,23 +216,22 @@ export function labelTaken(label: string, serverId: string, listed: readonly { r
 }
 
 /**
- * Lists this PC in the account's directory and opens its approve-here pairing window; the PC as
- * listed. An invitation that would expire before the next relist (`RELIST_MS`) is refreshed in place if
- * the service supports it, so the card lasts as long as this screen waits. Only an old service needs a relist.
+ * Lists this PC in the account's directory with its relay identity; returns the PC as listed.
+ * An invitation that would expire before the next relist (`RELIST_MS`) is refreshed in place if
+ * the service supports it.
  *
  * Every directory call is made as the sign-in stored when the listing began (`forSignIn`): one made meanwhile
  * (another tab signed out and in) is never written to. Listing again `for` a wait writes nothing, and throws
  * `AddPcWaitOver`, when the PC that answers or the stored account is not the wait's, or the wait no longer runs;
- * which PC answers is read first from its health (`pcAnswers`), so no window is opened on another PC either.
+ * which PC answers is read first from its health (`pcAnswers`).
  * Listing `as` a sign-in that just finished (no press was made) writes nothing either, and throws the same,
- * when the account stored at that read is another one or none, or the attempt was given up. A listing whose
- * wait or attempt ended while its entry was being written does not tell the PC the account either.
+ * when the account stored at that read is another one or none, or the attempt was given up.
  *
- * `name`: the name the person gave this PC, in place of the one its pairing link says (its host name). A name another
+ * `name`: the name the person gave this PC, in place of the one its relay identity says (its host name). A name another
  * PC of the account has, the given one too, throws PcNameTaken before anything is written. A wait's own listing again
  * (`for`) keeps the name it was listed under and asks nothing.
  */
-export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor | undefined; as?: ListedAs; windows?: AddPcWindows; opened?: (windowId: string) => void; name?: string }): Promise<ListedPc> {
+export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor | undefined; as?: ListedAs; name?: string }): Promise<ListedPc> {
   const wait = options.for;
   const as = options.as;
   // asked before reading relay: never lists for another PC than the wait's
@@ -337,16 +315,15 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
 }
 
 /**
- * One press (docs/account.md#adding-a-pc): the PC just listed under `account` joins it with no device typing digits,
- * when the account service admits it (a fresh sign-in with two-step sign-in set, within the account's daily cap) and
- * the PC then takes the service's word for that account. The account is the stored sign-in's, never the one the PC
- * was named for: the PC is named it again first, and refuses a press for any other. "refused" on every refusal, an
- * older service or PC included, and once `running` says the attempt is over: the caller keeps today's digit wait.
- * "sign-in-again" when the service refused the sign-in itself (not fresh, or made with a code): a fresh
- * sign-in of this device's own may then add the PC in one press. "no-two-step" when the sign-in has no two-step. `signIn`: that sign-in alone presses (such a fresh one):
- * with another stored in its place since, nothing is asked.
- * `opensAll`: this PC lists account-opens-all/1 (its step-2 switch is on); without it the service is not asked at all,
- * so a PC that would refuse the press spends none of the account's daily adds and rings nobody.
+ * One press (docs/account.md#adding-a-pc): the PC just listed under `account` joins it immediately
+ * when the account service admits it (a fresh own sign-in with two-step sign-in set, within the account's daily cap)
+ * and the PC takes the service's word for that account.
+ * - `"added"`: admitted and bound to `account`.
+ * - `"await-device"`: this sign-in used a device code (`own_sign_in_required`), so its unconfirmed listing appears
+ *   on another signed-in device's Add notice; the caller waits and polls `takeOnePress(account)`.
+ * - `"sign-in-again"`: this own sign-in is stale (`session_not_fresh`); a fresh sign-in in place may retry.
+ * - `"no-two-step"`: the sign-in lacks two-step verification (`two_step_required`).
+ * - `"refused"`: any other refusal (cap hit, PC does not support one-press, `opensAll` false, or attempt ended).
  */
 export async function addInOnePress(service: AccountService, serverId: string, account: string, running: () => boolean, opensAll: boolean, signIn?: AccountSession): Promise<OnePress> {
   if (!opensAll) return "refused";
@@ -356,7 +333,9 @@ export async function addInOnePress(service: AccountService, serverId: string, a
   try { await service.forSignIn(session).admitPc(serverId); } catch (error) {
     console.warn("Ovis: the account service did not add this PC in one press", error instanceof Error ? error.name : error);
     if (!(error instanceof AccountServiceError)) return "refused";
-    return error.code === "two_step_required" ? "no-two-step" : SIGN_IN_AGAIN_CODES.includes(error.code) ? "sign-in-again" : "refused";
+    if (error.code === "own_sign_in_required") return "await-device";
+    if (error.code === "two_step_required") return "no-two-step";
+    return SIGN_IN_AGAIN_CODES.includes(error.code) ? "sign-in-again" : "refused";
   }
   // another tab signed in to another account while the service answered: this PC is named for nobody
   const still = await service.session();
@@ -370,24 +349,52 @@ export async function addInOnePress(service: AccountService, serverId: string, a
     if (!pressed.ok) console.warn("Ovis: this PC did not join in one press", pressed.status);
     return pressed.ok ? "added" : "refused";
   } catch (error) {
-    // the PC did not answer (it restarted, the connection dropped): the digit wait is still the way in
     console.warn("Ovis: this PC could not be asked to join in one press", error instanceof Error ? error.name : error);
     return "refused";
   }
 }
 
-export type OnePress = "added" | "sign-in-again" | "no-two-step" | "refused";
+export type OnePress = "added" | "await-device" | "sign-in-again" | "no-two-step" | "refused";
 
 /**
- * Whether the account still lists `serverId`, read as the stored sign-in of `account`: false once a device of the
- * account denied the PC's request (Deny on its join request removes the listing); null when it could not be read, or
- * another sign-in is stored.
+ * Polls POST /api/account/one-press while this PC waits for another device of `account`
+ * to press Add on its unconfirmed PC notice (the same completion path `ovis add` uses).
+ */
+export async function takeOnePress(account: string): Promise<"added" | "none" | "expired" | "in-account" | "unavailable"> {
+  try {
+    const answer = await apiFetch("/api/account/one-press", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-herdr-machine": "1" },
+      body: JSON.stringify({ account }),
+    });
+    if (answer.ok) return "added";
+    if (answer.status === 404) return "none";
+    if (answer.status === 409) {
+      const body = await answer.json().catch(() => null) as { error?: { code?: unknown } } | null;
+      const code = body?.error?.code;
+      if (code === "listing_expired") return "expired";
+      if (code === "in_account") return "in-account";
+    }
+    return "unavailable";
+  } catch {
+    return "unavailable";
+  }
+}
+
+/**
+ * Whether the account still lists `serverId` (confirmed or unconfirmed), read as the stored sign-in of `account`:
+ * false once a device of the account denied the PC's request (No removes the listing); null when it could not be read,
+ * or another sign-in is stored.
  */
 export async function listedInAccount(service: AccountService, serverId: string, account: string): Promise<boolean | null> {
   const session = await service.session();
   if (session?.account !== account) return null;
-  try { return (await service.forSignIn(session).listPcs()).some((pc) => pc.server_id === serverId); }
-  catch (error) {
+  const directory = service.forSignIn(session);
+  try {
+    if ((await directory.listPcs()).some((pc) => pc.server_id === serverId)) return true;
+    if (typeof directory.listUnconfirmedPcs === "function" && (await directory.listUnconfirmedPcs()).some((pc) => pc.server_id === serverId)) return true;
+    return false;
+  } catch (error) {
     if (!(error instanceof Error)) throw error;
     return null;
   }

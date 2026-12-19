@@ -1225,3 +1225,91 @@ it("says the account did not answer when the record of PCs this account opened c
   expect({ attempts, apps: run.apps(), navigations: run.navigations }).toEqual({ attempts: [true], apps: 0, navigations: [] });
 });
 
+it("promotes pending_key transactionally before account fallback and never resurrects a forgotten or re-paired row", async () => {
+  const makeMemoryStore = () => {
+    const rows = new Map<string, Awaited<ReturnType<ShellDeviceStore["get"]>>>();
+    const mem: ShellDeviceStore = {
+      get: async (id) => rows.get(id),
+      list: async () => [...rows.values()].filter((row): row is NonNullable<typeof row> => row !== undefined),
+      remove: async (id) => { rows.delete(id); },
+      removeRow: async (id, deviceId) => {
+        if (rows.get(id)?.device_id !== deviceId) return false;
+        rows.delete(id);
+        return true;
+      },
+      update: async (id, change) => {
+        const next = change(rows.get(id));
+        rows.set(id, next);
+        return next;
+      },
+    };
+    return { rows, store: mem };
+  };
+
+  for (const scenario of ["promote", "forgotten", "repaired"] as const) {
+    const identity = generateKeyPair();
+    const serverId = deriveServerId(identity.publicKey);
+    const serverPublicKey = exportPublicKey(identity.publicKey);
+    const initialKey = await newKey();
+    const pendingKey = await newKey();
+    const newerKey = await newKey();
+    const { rows, store: memStore } = makeMemoryStore();
+    rows.set(serverId, {
+      server_id: serverId, server_public_key: serverPublicKey, relay: RELAY, name: "Desk", label: "Phone",
+      device_id: "old-row", private_key: initialKey.private_key, public_spki: initialKey.public_spki,
+      pending_key: { private_key: pendingKey.private_key, public_spki: pendingKey.public_spki },
+    });
+    const triedKeys: string[] = [];
+    let apps = 0;
+    let shown: RelayShellProps["state"] | undefined;
+    const render = (node: ReactNode): void => {
+      if (!isValidElement<{ readonly children?: ReactNode }>(node)) return;
+      if (node.type === RelayShell && isValidElement<RelayShellProps>(node)) { shown = node.props.state; return; }
+      render(node.props.children);
+    };
+    const appReady = Promise.withResolvers<void>();
+    const openDone = Promise.withResolvers<void>();
+    void mountRelayShell({
+      container: Object.create(null), entryUrl: `${APP}/s/${serverId}/`, shellVersion: "1.0.0",
+      store: memStore, accountStore: memoryAccountStore(), accountService: null,
+      createRoot: () => ({ render, unmount: () => {} }),
+      renderApp: () => { apps++; appReady.resolve(); return { render: () => {}, unmount: () => {} }; },
+      open: async (offer, options) => {
+        const current = await options?.store?.get(offer.server_id);
+        triedKeys.push(current?.public_spki ?? "missing");
+        if (triedKeys.length === 1) {
+          if (scenario === "forgotten") rows.delete(serverId);
+          if (scenario === "repaired") {
+            rows.set(serverId, {
+              server_id: serverId, server_public_key: serverPublicKey, relay: RELAY, name: "Desk", label: "Phone",
+              device_id: "new-row", private_key: newerKey.private_key, public_spki: newerKey.public_spki,
+            });
+          }
+          openDone.resolve();
+          throw new MuxProtocolError("auth_failed", "revoked");
+        }
+        return new Admitted(offer);
+      },
+    });
+    await openDone.promise;
+    if (scenario === "promote") {
+      await appReady.promise;
+      expect(apps).toBe(1);
+      expect(triedKeys).toEqual([initialKey.public_spki, pendingKey.public_spki]);
+      expect(rows.get(serverId)?.public_spki).toBe(pendingKey.public_spki);
+      expect(rows.get(serverId)?.pending_key).toBeUndefined();
+    } else {
+      for (let i = 0; i < 40 && shown?.kind !== "failed"; i++) await Promise.resolve();
+      expect(apps).toBe(0);
+      expect(triedKeys).toEqual([initialKey.public_spki]);
+      if (scenario === "forgotten") {
+        expect(rows.get(serverId)).toBeUndefined();
+      } else {
+        expect(rows.get(serverId)?.device_id).toBe("new-row");
+        expect(rows.get(serverId)?.public_spki).toBe(newerKey.public_spki);
+      }
+    }
+  }
+});
+
+
