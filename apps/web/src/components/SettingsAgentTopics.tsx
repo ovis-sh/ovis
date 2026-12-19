@@ -184,10 +184,9 @@ export function UsagePage({ watching, machines = [] }: { watching: boolean; mach
           // each account grouped by provider and ordered by settings.usageSort, with a consistent header for single and multi-account providers
           : groups.map((group) => (
             <Fragment key={group.id}>
-              <div className="settings-item usage-group-head flex flex-row items-center gap-2 pt-3 pb-1 text-text-strong text-xs font-semibold">
+              <div className="settings-item usage-group-head flex flex-row items-center gap-2 pt-3.5 pb-1 text-text-strong text-xs font-semibold tracking-[-0.01em]">
                 <AgentMark agent={PROVIDER_MARK[group.id]} size={16} />
                 <span>{PROVIDER_NAME[group.id]}</span>
-                {group.accounts.length > 1 && <span className="ml-auto font-mono text-2xs font-normal text-text-dim tabular-nums">{group.accounts.length}</span>}
               </div>
               {group.accounts.map((entry) => {
                 const originLabel = usage.sourceStatus?.kind === "remote" ? usage.sourceStatus.name : t("this PC");
@@ -202,13 +201,13 @@ export function UsagePage({ watching, machines = [] }: { watching: boolean; mach
                 const recorded = recordedNote(entry, now);
                 const hasHeader = entry.account !== null || entry.plan !== null || readOnLabel !== null;
                 return (
-                  <section key={entry.key} className={`settings-item usage-provider usage-settings-account${entry.recorded?.stale ? " is-stale" : ""} flex flex-col gap-[var(--space-1-5)] m-0 py-2.5 first:border-t-0`} aria-label={entry.account === null ? PROVIDER_NAME[entry.id] : `${PROVIDER_NAME[entry.id]} · ${entry.account}`}>
+                  <section key={entry.key} className={`settings-item usage-provider usage-settings-account${entry.recorded?.stale ? " is-stale" : ""} flex flex-col gap-[var(--space-2)] m-0 py-3 first:border-t-0`} aria-label={entry.account === null ? PROVIDER_NAME[entry.id] : `${PROVIDER_NAME[entry.id]} · ${entry.account}`}>
                     {hasHeader && (
                       <header className="usage-provider-head flex items-center gap-2 min-w-0">
                         {entry.account !== null && (
                           <span className="usage-account min-w-0 flex-1 overflow-hidden text-text-strong text-sm font-medium text-ellipsis whitespace-nowrap" title={entry.account}>{entry.account}</span>
                         )}
-                        {entry.plan && <span className="usage-plan inline-flex items-center h-[var(--chip-h)] px-2 border border-border rounded-pill text-text-dim font-mono text-2xs capitalize shrink-0">{entry.plan}</span>}
+                        {entry.plan && <span className="usage-plan inline-flex items-center h-[var(--chip-h)] px-2 rounded-[5px] bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-text font-medium text-2xs leading-none capitalize shrink-0">{entry.plan}</span>}
                         {readOnLabel && <span className="usage-read-on ml-auto min-w-0 max-w-[40%] overflow-hidden text-text-dim text-xs text-ellipsis whitespace-nowrap shrink-0" title={entry.readOn?.pc ?? readOnLabel}>{readOnLabel}</span>}
                       </header>
                     )}
