@@ -85,7 +85,7 @@ export interface SecureChannel {
   isOpen(): boolean;
   securityMode(): SecurityMode;
   /** Bytes the transport will carry for `data`, including protection overhead. */
-  outboundWireByteLength(data: string | ArrayBuffer): number;
+  outboundWireByteLength(data: string | ArrayBuffer | ArrayBufferView): number;
   /**
    * Protected mode only: rekey both directions every `every` records (Noise spec 11.3), from now on, for good.
    * Throws, and closes the channel with {@link PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE}, when a counter is already at or
@@ -191,7 +191,11 @@ const DAEMON_RECORD_FAILURE_CLOSE_CODE = 1011;
 const REHANDSHAKE_REJECTION_CODE = 1008;
 const REHANDSHAKE_MISMATCH_CLOSE_REASON = "E2EE re-handshake transcript mismatch";
 
-const NOISE_PROLOGUE = new TextEncoder().encode("paseo-relay-e2ee/1");
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
+
+const NOISE_PROLOGUE = TEXT_ENCODER.encode("paseo-relay-e2ee/1");
 const PROTECTED_ENVELOPE_VERSION = 1;
 const PARAMS_VERSION = 0x01;
 const PARAM_FLAG_BINARY_CIPHERTEXT = 0x01;
@@ -205,7 +209,7 @@ const SUITE_NKHFS = 2;
 const OVIS_ENVELOPE_VERSION = 2;
 const OVIS_SUITES_MAX = 8;
 const OVIS_SUITE_ID_MAX = 255;
-const HYBRID_PROLOGUE_LABEL = new TextEncoder().encode("ovis-relay-e2ee/2");
+const HYBRID_PROLOGUE_LABEL = TEXT_ENCODER.encode("ovis-relay-e2ee/2");
 const PARAMS_VERSION_HYBRID = 0x02;
 /** Suite 2's message 1: `e`, the sealed KEM public key, the sealed two-byte payload. */
 const HYBRID_MESSAGE_1_BYTES = DH_BYTES + KEM_PUBLIC_KEY_BYTES + NOISE_TAG_BYTES + 2 + NOISE_TAG_BYTES;
@@ -598,7 +602,7 @@ class ClientSecureChannel implements SecureChannel {
     return this.inner?.epochs() ?? { send: 0, receive: 0 };
   }
 
-  outboundWireByteLength(data: string | ArrayBuffer): number {
+  outboundWireByteLength(data: string | ArrayBuffer | ArrayBufferView): number {
     if (this.inner) return this.inner.outboundWireByteLength(data);
     // Parameters unknown while handshaking: report the base64 text record, the larger form, so callers stay within limits.
     const plaintextBytes = typeof data === "string" ? utf8ByteLength(data) : data.byteLength;
@@ -970,7 +974,7 @@ class ProtectedChannel implements InnerChannel {
       const frame = decodeProtectedRecord(record, this.receiver);
       const plaintext =
         frame.kind === "text"
-          ? new TextDecoder("utf-8", { fatal: true }).decode(frame.data)
+          ? UTF8_FATAL_DECODER.decode(frame.data)
           : toArrayBuffer(frame.data);
       this.events.onmessage?.(plaintext);
     } catch (error) {
@@ -994,7 +998,7 @@ class ProtectedChannel implements InnerChannel {
   async send(data: string | ArrayBuffer): Promise<void> {
     if (this.state !== "open") throw new Error("Channel not open");
     const kind = typeof data === "string" ? "text" : "binary";
-    const frame = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+    const frame = typeof data === "string" ? TEXT_ENCODER.encode(data) : new Uint8Array(data);
     let wire: Uint8Array;
     try {
       // Synchronous up to here: the nonce is reserved before any await.
@@ -1041,7 +1045,7 @@ class ProtectedChannel implements InnerChannel {
     return this.handshake?.handshakeHash.slice();
   }
 
-  outboundWireByteLength(data: string | ArrayBuffer): number {
+  outboundWireByteLength(data: string | ArrayBuffer | ArrayBufferView): number {
     const plaintextBytes = typeof data === "string" ? utf8ByteLength(data) : data.byteLength;
     const wireBytes = protectedRecordByteLength(plaintextBytes);
     if (this.params.binaryCiphertext && typeof data !== "string") return wireBytes;
@@ -1255,7 +1259,7 @@ function preview(text: string): string {
 }
 
 function decodeTransportText(data: string | ArrayBuffer): string {
-  return typeof data === "string" ? data : new TextDecoder().decode(data);
+  return typeof data === "string" ? data : TEXT_DECODER.decode(data);
 }
 
 function requireArrayBuffer(data: string | ArrayBuffer): ArrayBuffer {
@@ -1264,11 +1268,18 @@ function requireArrayBuffer(data: string | ArrayBuffer): ArrayBuffer {
 }
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength &&
+    bytes.buffer instanceof ArrayBuffer
+  ) {
+    return bytes.buffer;
+  }
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
 function utf8ByteLength(text: string): number {
-  return new TextEncoder().encode(text).byteLength;
+  return TEXT_ENCODER.encode(text).byteLength;
 }
 
 function unref(timer: unknown): void {
