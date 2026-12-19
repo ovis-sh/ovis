@@ -27,6 +27,8 @@ export class NativeTaskError extends Error {
 
 const live = (task: NativeTask) => task.state !== "needs_terminal" && (task.state === "opening" || !DELEGATION_ENDED.has(task.state));
 const background = (row: RecordEntry) => row.task.backend === "fap";
+// A refused setup ends in needs_terminal. Only an unknown return can leave cleanup in doubt.
+const failedReturn = (task: NativeTask) => task.surface === "terminal-borrowed" && task.state === "unknown" && task.reason === "borrow_unconfirmed";
 // The first host with background launches only checks the original journal. Reserve the
 // key there too, with an impossible request digest, so a downgrade refuses a duplicate.
 // No task ID, pane, host, prompt, turn or result travels in that compatibility record.
@@ -279,7 +281,7 @@ export class NativeTasks {
   }
 
   async awaitReturn(id: string): Promise<void> {
-    if (this.get(id).reason === "borrow_unconfirmed") throw new NativeTaskError("borrow_unconfirmed", "Check the terminal before sending again.");
+    if (failedReturn(this.get(id))) throw new NativeTaskError("borrow_unconfirmed", "Check the terminal before sending again.");
     const active = this.borrows.get(id);
     if (!active) return;
     const expired = Promise.withResolvers<void>();
@@ -385,7 +387,7 @@ export class NativeTasks {
     if (!this.records?.length) return;
     for (const row of this.records) {
       const task = row.task;
-      if (!task.delegationId || (task.surface === "terminal-borrowed" && task.reason === "borrow_unconfirmed")) continue;
+      if (!task.delegationId || failedReturn(task)) continue;
       const d = changes.find(item => item.id === task.delegationId);
       if (!d || (d.state === task.state && d.from === task.from && d.to === task.to && !!d.waiting === !!task.waiting
         && d.turn_id === task.turnId && d.refused?.code === task.reason)) continue;

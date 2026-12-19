@@ -395,6 +395,25 @@ describe("background task lifecycle", () => {
 });
 
 describe("borrowed worker lifecycle", () => {
+  it("does not report a failed return for a borrow refused before setup", () =>
+    withTempDir("task-refused-", async dir => {
+      const { client, orders, nativeTasks } = host(dir, "codex", "agy");
+      spyOn(caps, "capabilities").mockReturnValue(caps.HERDR_CORE);
+      spyOn(runtime, "heldCoreEndpoint").mockReturnValue("/isolated");
+      spyOn(runtime, "hcMachine").mockReturnValue(null);
+      spyOn(sdk, "nativeEnabled").mockReturnValue(true);
+      spyOn(borrower, "runBorrowedTask").mockRejectedValue(new Error("Missing SDK module"));
+      const task = await client.tasks.assign({ ...assignment, borrow: "full-access" });
+      const refusal = { state: "needs_terminal", reason: "borrow_unconfirmed" };
+      expect(await client.tasks.wait(task.id, { waitMs: 1000 })).toMatchObject(refusal);
+      expect(await client.tasks.cancel(task.id, { by: "A" })).toMatchObject(refusal);
+      expect(orders).toEqual([]);
+      nativeTasks.stop();
+      const restored = host(dir, "codex", "agy");
+      expect(await restored.client.tasks.cancel(task.id, { by: "A" })).toMatchObject(refusal);
+      restored.nativeTasks.stop();
+    }));
+
   it("keeps a failed return visible after cancellation during SDK setup and after restart", () =>
     withTempDir("task-borrow-", async dir => {
       const { client, orders, nativeTasks } = host(dir, "codex", "agy");
