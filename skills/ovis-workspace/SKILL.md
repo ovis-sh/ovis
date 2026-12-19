@@ -38,9 +38,9 @@ Use a different UUID per task. Keep the UUID and reuse exactly the same input if
 ```sh
 ovis sdk call tasks.start --input '{"from":"YOUR_PANE","agent":"codex","key":"UUID","prompt":"Review the diff. Do not edit.","label":"Review"}'
 ovis sdk call tasks.wait --input '{"id":"TASK_ID","waitMs":60000}'
-ovis sdk call tasks.read --id TASK_ID
+ovis sdk call tasks.read --input '{"id":"TASK_ID"}'
 ovis sdk call tasks.list
-ovis sdk call tasks.cancel --id TASK_ID --by YOUR_PANE
+ovis sdk call tasks.cancel --input '{"id":"TASK_ID","by":"YOUR_PANE"}'
 ```
 
 - `tasks.start` opens a real tab in your workspace. Follow its ID until the task ends, needs a person, or has a report.
@@ -103,9 +103,12 @@ For an agent that is already open, use `sessions.delegate` below instead of laun
    ovis sdk call terminals.list
    ```
 
-   You can also ask `ovis sdk call sessions.self --terminal-id "$HC_TERMINAL_ID" --cwd "$PWD"`
-   on herdr-core. On herdr use `--pane-id "$HERDR_PANE_ID"` instead. Supply `--physical-cwd "$(pwd -P)"`
-   if you reached the folder through a symlink. A refusal stops the operation.
+   To have Ovis check the match, use the values printed above as JSON strings. On herdr-core pass
+   `terminalId` from `terminal`. On herdr pass `paneId` from `pane`. A refusal stops the operation.
+
+   ```sh
+   ovis sdk call sessions.self --input '{"terminalId":"TERMINAL_ID","cwd":"DIR","physicalCwd":"REAL"}'
+   ```
 
    Ovis on herdr-core sets `HC_TERMINAL_ID`: your row is the one whose `terminal_id` equals it. Under herdr,
    `HERDR_PANE_ID` is set: your row is the one whose `pane_id` equals it. Take exactly one row: its
@@ -308,7 +311,7 @@ herdr-core, use `machines.exec`. Use the person's selected machine and an absolu
 Pass an argument array. Keep secrets out of arguments and output.
 
 ```sh
-ovis sdk call machines.exec --input '{"machineId":"PC_ID","cwd":"/work/repo","argv":["git","status","--short"],"timeoutSeconds":15}'
+ovis sdk call machines.exec --input '{"machineId":"PC_ID","cwd":"/work/repo","argv":["git","status"],"timeoutSeconds":15}'
 ```
 
 Check `code`, `timedOut`, `truncated` and both output streams. The maximum is 60 seconds.
