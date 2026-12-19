@@ -444,7 +444,7 @@ export class MachineSetups {
       throw new MachineActionRequired("This PC runs a bridge from a different version. Update the bridge to reconnect; herdr sessions keep running.", "update_bridge");
     }
     if (identity.socket_path !== expectedSocket || typeof identity.socket_id !== "string" || !identity.socket_id) throw new Error("Remote bridge/socket is incompatible; update it explicitly");
-    const problem = herdrIncompatibility(identity.herdr);
+    const problem = herdrIncompatibility(identity.herdr, forReplacement && discover ? "discover" : "connect");
     if (problem) throw new Error(`Remote bridge/socket is incompatible. ${problem}`);
     return { endpoint, identity };
   }

@@ -788,6 +788,13 @@ describe("verify", () => {
     expect(await verify().catch((error: unknown) => error)).toMatchObject({ action: "update_bridge" });
   });
 
+  it("can identify an old herdr during discovery but cannot use it for a connection or replacement", async () => {
+    const { verify } = bridge(() => Response.json(identity({ herdr: { version: "0.9.2", protocol: 22 } })));
+    expect(await verify(SOCKET, true, true)).toMatchObject({ identity: { herdr: { version: "0.9.2" } } });
+    await expect(verify(SOCKET, true)).rejects.toThrow("running herdr must be 0.9.3 or newer");
+    await expect(verify()).rejects.toThrow("running herdr must be 0.9.3 or newer");
+  });
+
   it("checks the running herdr even on protocol 22 and leaves herdr-core on its own version scale", async () => {
     let answer = identity();
     const { verify } = bridge(() => Response.json(answer));
