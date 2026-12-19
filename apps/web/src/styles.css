@@ -2036,6 +2036,51 @@ button {
   }
 }
 
+.app-header .header-more-button {
+  width: var(--bar-control-h);
+  height: var(--bar-control-h);
+  border-radius: var(--radius-sm);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+}
+
+@media (min-width: 769px) {
+  .app-header .header-more-button svg {
+    width: var(--icon-size-sm);
+    height: var(--icon-size-sm);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .app-header .header-more-button:hover:enabled {
+    background: var(--tab-hover-bg);
+    color: var(--text-strong);
+  }
+
+  .app-header .header-more-button:active,
+  .app-header .header-more-button[aria-expanded="true"] {
+    background: var(--bg-hover);
+    border-color: transparent;
+    color: var(--text-strong);
+  }
+}
+
+@media (pointer: coarse) {
+  .app-header .header-more-button {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+}
+
+@media (max-width: 768px) {
+  .app-header .header-more-button {
+    width: var(--touch-target-header);
+    height: var(--touch-target-header);
+  }
+}
+
 /* Installed desktop app with the title bar folded away (manifest display_override): the header
    takes the title bar's place, so it drags the window and leaves room for the window controls
    Chrome draws over its left (macOS) or right edge. */

@@ -24,7 +24,7 @@
 }
 
 .devices-panel .devices-list > .devices-row,
-.devices-panel .devices-self {
+.devices-panel .devices-self .devices-row {
   padding-inline: var(--space-3);
 }
 

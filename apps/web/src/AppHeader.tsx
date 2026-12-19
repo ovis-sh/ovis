@@ -275,7 +275,7 @@ export function AppHeader({
     <span className="header-more relative inline-flex">
       <button
         type="button"
-        className={`${HEADER_UTIL_BTN_CLS} header-more-button`}
+        className="icon-button header-more-button"
         aria-label={moreLabel}
         title={moreLabel}
         aria-haspopup={isSheetWidth ? "dialog" : "menu"}

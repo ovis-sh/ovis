@@ -571,9 +571,9 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
       {justPaired !== null && <p className="settings-hint" role="status">{t("Paired: {name}.", { name: justPaired })}</p>}
       {removedNote !== null && <p className="settings-hint" role="status">{removedNote}</p>}
       {currentAction !== null && devices !== null && !devices.some((d) => d.current) && (
-        <UiFrame>
+        <UiFrame className="devices-self">
           <UiFramePanel className="overflow-hidden">
-            <div className="devices-row devices-self">
+            <div className="devices-row">
               <div className="devices-name"><span className="settings-label">{t("This device")}</span></div>
               {currentAction}
             </div>
@@ -582,9 +582,9 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
       )}
       {/* nothing paired yet: one row for this browser, named by what the list says of no paired device through the open gate */}
       {openGate && (
-        <UiFrame>
+        <UiFrame className="devices-self">
           <UiFramePanel className="overflow-hidden">
-            <div className="devices-row devices-self">
+            <div className="devices-row">
               <div className="devices-name">
                 <span className="settings-label">{deviceListWords(NONE_PAIRED, t, openGate)}</span>
                 {/* why this browser is in, and what the press changes for everyone else, where it is pressed and seen */}
