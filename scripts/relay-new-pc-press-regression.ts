@@ -104,7 +104,8 @@ async function newPc(account: string, label = "Desk") {
     assert.equal(answer.status, 200, "the PC's own window lists its joins");
     return (await answer.json() as { joins: unknown[] }).joins;
   };
-  return { id: identity.server_id, origin, joins, stop, own, offer: { server_id: identity.server_id, server_public_key: identity.public_key, name: label, relay: RELAY }, sessions: () => relayService.status().sessions, mailbox: pc.context.services.accountMailbox };
+  return { id: identity.server_id, origin, joins, stop, own, offer: { server_id: identity.server_id, server_public_key: identity.public_key, name: label, relay: RELAY },
+    sessions: () => relayService.status().sessions, mailbox: pc.context.services.accountMailbox, devices: pc.context.services.devices };
 }
 
 async function verifyTerminal(page: Page, serverId: string, workspace: Awaited<ReturnType<typeof workspaceCreate>>): Promise<void> {
@@ -310,12 +311,30 @@ async function device(browser: Browser, site: PagesSite, size: Size, way: Way): 
           assert.equal(await page.getByText("View only", { exact: true }).count(), 0);
           assert.equal(context.pages().length, 1);
           assert.equal(page.url(), selected);
-          await page.keyboard.press("ControlOrMeta+Shift+Comma");
-          await openSettingsPage(page, "PCs & devices");
-          await page.getByRole("button", { name: "Sign out of GitHub", exact: true }).click();
-          await tree.waitFor({ state: "detached", timeout: 8_000 });
+          const deskDevices = pc.devices.list(null).filter(device => device.via_relay);
+          assert.equal(deskDevices.length, 1);
+          assert.equal(pc.devices.revoke(deskDevices[0]!.id), true);
+          await request.waitFor({ timeout: 12_000 });
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await showSidebar();
+          await request.waitFor({ timeout: 12_000 });
+          const controlled = page.getByRole("button", { name: "New workspace · Long-standing workstation" });
+          await controlled.waitFor({ state: "attached" });
+          assert.equal(admissionPosts, 4, "revocation never starts another comparison");
+          assert.equal((await pc.joins()).length, 0);
+          // Leave the first page open. Signing out in another window must close both browser sessions.
+          const second = await context.newPage();
+          await second.goto(origin, { waitUntil: "domcontentloaded" });
+          await second.getByRole("button", { name: "New workspace · Long-standing workstation" }).waitFor({ state: "attached" });
+          await waitUntil(() => watched.sessions() === 3, "both windows control the PC alongside the saved watch link");
+          await second.keyboard.press("ControlOrMeta+Shift+Comma");
+          await openSettingsPage(second, "PCs & devices");
+          await second.getByRole("button", { name: "Sign out of GitHub", exact: true }).click();
+          await controlled.waitFor({ state: "detached", timeout: 8_000 });
+          await request.waitFor({ state: "detached", timeout: 8_000 });
           await page.locator('.machine-group[aria-label="PC Long-standing workstation"]').getByText("View only", { exact: true }).waitFor({ state: "attached" });
           await waitUntil(() => pc.sessions() === 0 && watched.sessions() === 1, "only the host watch connection remains after sign-out");
+          console.log("PASS revoking one browser pairing, keeping the other and signing out across windows");
         }
         assert.deepEqual(errors, []);
         await closeMarked(context);

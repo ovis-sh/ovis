@@ -4,8 +4,10 @@ import { AccountService } from "../../../../../packages/account/service.ts";
 import { SignedOutError, type DirectoryPc } from "../../../../../packages/account/service-wire.ts";
 import { memoryAccountStore, newKey, type AccountSession } from "../../../../../packages/account/store.ts";
 import { generateKeyPair, exportPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
+import { MuxProtocolError } from "../../../../../packages/mux/relay-mux.ts";
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
 import type { RelayChannel, RelayChannelOptions } from "../relay/channel.ts";
+import type { RelayTransport } from "../relay/transport.ts";
 import { browserPairTarget, pairMatches, requestBrowserPair } from "./browserPairing.ts";
 import { myPcs } from "./myPcs.ts";
 import { browserCandidates, browserPcOpen } from "./browserPcs.ts";
@@ -21,6 +23,8 @@ const session: AccountSession = { ...owner, provider: "github", service: "https:
   access_token: "fixture", refresh_token: "fixture", expires_at: Date.now() + 3600_000 };
 const pc = myPcs([entry], [], { now: Date.now() })[0]!;
 const target = browserPairTarget(pc)!;
+const paired = () => browserCandidates([pc], [], "own", owner.account, owner.sign_in_id, [],
+  new Map([[id, { added_at: now, device_id: "1234" }]]));
 
 async function fixture() {
   const store = memoryAccountStore();
@@ -79,7 +83,7 @@ it("a device-code pairing belongs only to the approved PC and sign-in, and sign-
   expect(pairMatches(pair, target)).toBe(true);
   expect(pairMatches(pair, { ...target, addedAt: "relisted" })).toBe(false);
   expect(await f.store.get("signin_key")).toBeUndefined();
-  const candidates = browserCandidates([pc], [], "own", owner.account, owner.sign_in_id, [], new Map([[id, now]]));
+  const candidates = paired();
   expect(candidates).toHaveLength(1);
   expect(candidates[0]!.browser?.serverPublicKey).toBe(exportPublicKey(serverKey));
   await f.service.signOut();
@@ -88,11 +92,58 @@ it("a device-code pairing belongs only to the approved PC and sign-in, and sign-
   await expect(open(id, new AbortController().signal, () => {}, candidates[0]!)).rejects.toBeInstanceOf(SignedOutError);
 });
 
-it("installing a new login clears the previous browser pairings", async () => {
+it.each(["login", "link"])("installing a new sign-in via %s clears the previous browser pairings", async way => {
   const f = await fixture();
   await f.store.set("browser_pairs", { ...owner, devices: { [id]: { server_public_key: exportPublicKey(serverKey),
     added_at: now, device_id: "1234", key: await newKey() } } });
   const generation = await AccountService.signInGeneration(f.store);
-  expect(await AccountService.storeSignIn(f.store, { ...session, sign_in_id: "other", sign_in_generation: generation })).toBe(true);
+  const next = { ...session, sign_in_id: "other", sign_in_generation: generation, refresh_token: "other" };
+  if (way === "link") await f.service.installMethodLink({ session, generation }, next);
+  else expect(await AccountService.storeSignIn(f.store, next)).toBe(true);
   expect(await f.store.get("browser_pairs")).toBeUndefined();
+});
+
+it.each(["auth_revoked", "auth_failed", "timeout", "auth_changed", "internal_error"] as const)(
+  "an initial %s only forgets a definitively refused PC", async code => {
+    const f = await fixture();
+    await f.run(async () => {});
+    const pair = (await f.store.get("browser_pairs"))!.devices[id]!;
+    await f.store.set("browser_pairs", { ...owner, devices: { [id]: pair, other: { ...pair, device_id: "other" } } });
+    const error = new MuxProtocolError(code, code);
+    const open = browserPcOpen(f.store, async () => { throw error; });
+    const page = openPage();
+    try {
+      await expect(open(id, new AbortController().signal, () => {}, paired()[0]!)).rejects.toBe(error);
+      const devices = (await f.store.get("browser_pairs"))!.devices;
+      expect(devices.other?.device_id).toBe("other");
+      expect(devices[id]).toBe(code === "auth_revoked" || code === "auth_failed" ? undefined : pair);
+      expect(f.posts()).toBe(1);
+    } finally { await page.close(); }
+  });
+
+it.each(["current", "new key", "new login"])("a live revocation only drops its own browser key (%s)", async which => {
+  const f = await fixture();
+  await f.run(async () => {});
+  const pair = (await f.store.get("browser_pairs"))!.devices[id]!;
+  let fail!: (error: Error) => void;
+  const open = browserPcOpen(f.store, async (_offer, options) => {
+    fail = options!.onFatal!;
+    return {} as RelayTransport;
+  });
+  const page = openPage();
+  try {
+    let failure: Error | undefined;
+    await open(id, new AbortController().signal, error => { failure = error; }, paired()[0]!);
+    if (which === "new key") await f.store.set("browser_pairs", { ...owner, devices: { [id]: { ...pair, key: await newKey() } } });
+    if (which === "new login") {
+      await f.store.set("session", { ...session, sign_in_id: "new" });
+      await f.store.set("browser_pairs", { ...owner, sign_in_id: "new", devices: { [id]: pair } });
+    }
+    const before = await f.store.get("browser_pairs");
+    const error = new MuxProtocolError("auth_revoked", "revoked");
+    fail(error);
+    expect(failure).toBe(error);
+    expect(await f.store.get("browser_pairs")).toBe(which === "current" ? undefined : before);
+    expect(f.posts()).toBe(1);
+  } finally { await page.close(); }
 });

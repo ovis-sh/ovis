@@ -20,7 +20,11 @@ export async function deleteAccount(options: {
   // the same (only this sign-in goes)
   const key = await options.accountStore.key().then((held) => held.public_spki, () => null);
   if (key === null) {
-    await options.accountStore.update("session", (current) => current !== undefined && sameSignIn(current, options.session) ? undefined : current);
+    await options.accountStore.updateMany(["session", "browser_pairs"], current => {
+      if (current.session && !sameSignIn(current.session, options.session)) return current;
+      const pairs = current.browser_pairs;
+      return { browser_pairs: pairs?.account === options.session.account && pairs.sign_in_id === options.session.sign_in_id ? undefined : pairs };
+    });
     return;
   }
   // the sign-in, the key and the records were the deleted account's: a later sign-in gets a new key (a kept pairing

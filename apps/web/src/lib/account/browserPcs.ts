@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { ACCOUNT_SIGN_OUT_EVENT } from "../../../../../packages/account/service.ts";
-import { ACCOUNT_SESSION_EVENT, indexedAccountStore, type AccountStore } from "../../../../../packages/account/store.ts";
+import { ACCOUNT_SESSION_EVENT, indexedAccountStore, watchAccountWrites, type AccountStore } from "../../../../../packages/account/store.ts";
 import { SignedOutError } from "../../../../../packages/account/service-wire.ts";
 import { pcServerId, type Machine } from "../../../../../packages/protocol/machines.ts";
 import { thisDeviceLabel } from "../phone.ts";
@@ -11,7 +11,8 @@ import { pcOpenability } from "../relay/pcOpenability.ts";
 import { PC_RECHECK_MS } from "../relay/pcHub.ts";
 import { pcRemoval, type PcRemoval } from "../relay/removedPcs.ts";
 import type { openRelayTransport } from "../relay/transport.ts";
-import { browserPairTarget } from "./browserPairing.ts";
+import { failureOf, forgetsDevice } from "../relay/shellState.ts";
+import { browserPairTarget, forgetBrowserPair, type BrowserApproval } from "./browserPairing.ts";
 import { useBrowserPairing } from "./useBrowserPairing.ts";
 import { accountDevice, withAccountDevice } from "./accountDevice.ts";
 import type { ListedAccountPc, usePageAccountCheck } from "./useAccountPcs.ts";
@@ -32,9 +33,17 @@ export function browserPcOpen(store: AccountStore = indexedAccountStore, open?: 
     if (bound.pairedAt) {
       const pair = pairs?.devices[serverId];
       if (!pair || pairs?.account !== bound.account || pairs.sign_in_id !== bound.signInId ||
-        pair.server_public_key !== bound.serverPublicKey || pair.added_at !== bound.pairedAt) throw new SignedOutError();
+        pair.server_public_key !== bound.serverPublicKey || pair.added_at !== bound.pairedAt || pair.device_id !== bound.deviceId) throw new SignedOutError();
       const device = { ...accountDevice(offer, pair.key), device_id: pair.device_id };
-      return connect(offer, { store: withAccountDevice(indexedDeviceStore, device), label: thisDeviceLabel(), signal, onFatal: fatal });
+      const revoked = async (error: unknown) => {
+        if (!forgetsDevice(failureOf(error, { code: false, paired: true }))) return;
+        await forgetBrowserPair(store, { account: bound.account, sign_in_id: bound.signInId }, serverId, pair)
+          .catch(() => console.warn("Ovis: could not forget a revoked browser pairing"));
+      };
+      try {
+        return await connect(offer, { store: withAccountDevice(indexedDeviceStore, device), label: thisDeviceLabel(), signal,
+          onFatal: error => { void revoked(error); fatal(error); } });
+      } catch (error) { await revoked(error); throw error; }
     }
     if (key?.account !== bound.account || key.sign_in_id !== bound.signInId || key.no === null) throw new SignedOutError();
     return connect(offer, { store: withAccountDevice(indexedDeviceStore, accountDevice(offer, key.key)),
@@ -48,7 +57,7 @@ export function browserOtherPcs(): OtherPcs {
 
 /** Keep a working server route (SSH, address or paired PC). A shared watch link can coexist with our own device tree. */
 export function browserCandidates(directory: readonly ListedAccountPc[], machines: readonly Machine[], ownId: string,
-  account: string, signInId: string, removals: readonly PcRemoval[], approved?: ReadonlyMap<string, string>): OtherPcCandidate[] {
+  account: string, signInId: string, removals: readonly PcRemoval[], approved?: ReadonlyMap<string, BrowserApproval>): OtherPcCandidate[] {
   const listed = new Set([ownId]);
   for (const machine of machines) {
     const id = pcServerId(machine);
@@ -58,10 +67,11 @@ export function browserCandidates(directory: readonly ListedAccountPc[], machine
     if (!("joined" in pc) || !pc.joined || listed.has(pc.server_id) || pcRemoval(removals, pc.server_id, account)) return [];
     if (approved) {
       const target = browserPairTarget(pc);
-      if (!target || approved.get(pc.server_id) !== target.addedAt) return [];
+      const pair = approved.get(pc.server_id);
+      if (!target || pair?.added_at !== target.addedAt) return [];
       listed.add(pc.server_id);
       return [{ server_id: pc.server_id, name: pc.name, relay: target.offer.relay, browser: {
-        account, signInId, serverPublicKey: target.offer.server_public_key, pairedAt: target.addedAt,
+        account, signInId, serverPublicKey: target.offer.server_public_key, pairedAt: target.addedAt, deviceId: pair.device_id,
       } }];
     }
     const way = pcOpenability(pc, { keyed: true });
@@ -82,6 +92,7 @@ export function useBrowserTrees(others: OtherPcs | null, check: AccountCheck, ma
   const signInId = check?.pcs.browserSignInId ?? check?.pcs.pairSignInId;
   const directory = check?.pcs.directory;
   const joined = check?.joined && !check.autoLink;
+  useEffect(() => others ? watchAccountWrites() : undefined, [others]);
   const pairing = useBrowserPairing(joined ? others : null, store, account, check?.pcs.pairSignInId, directory, ownId, removals);
   const approved = check?.pcs.pairSignInId ? pairing.approved : undefined;
   // Clearing the rows changes the roster, which itself reruns the effect. An ended listing stays

@@ -17,6 +17,22 @@ export interface BrowserPairTarget {
   readonly addedAt: string;
 }
 
+export type BrowserApproval = Pick<BrowserPair, "added_at" | "device_id">;
+
+/** A late refusal from an old transport must never remove a replacement key, even for the same listing. */
+export async function forgetBrowserPair(store: AccountStore, owner: LinkSignIn, id: string, pair: BrowserPair): Promise<void> {
+  await store.updateMany(["session", "browser_pairs"], current => {
+    const pairs = current.browser_pairs;
+    if (current.session?.account !== owner.account || current.session.sign_in_id !== owner.sign_in_id
+      || pairs?.account !== owner.account || pairs.sign_in_id !== owner.sign_in_id) return current;
+    const saved = pairs.devices[id];
+    if (saved?.device_id !== pair.device_id || saved.key.public_spki !== pair.key.public_spki
+      || saved.server_public_key !== pair.server_public_key || saved.added_at !== pair.added_at) return current;
+    const { [id]: _removed, ...devices } = pairs.devices;
+    return { ...current, browser_pairs: Object.keys(devices).length ? { ...pairs, devices } : undefined };
+  });
+}
+
 /** Only completed joins with a verified directory route can offer the approval button. */
 export function browserPairTarget(pc: ListedAccountPc): BrowserPairTarget | undefined {
   if (!("joined" in pc) || !pc.joined || !pc.join || !pc.added_at) return undefined;

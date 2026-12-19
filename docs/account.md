@@ -92,9 +92,14 @@ again before saving the pairing. It opens its own relay session in the current t
 the destination grants. A refusal or cancellation leaves the saved host link as it was.
 
 The browser keeps those keys under `browser_pairs` in its account store for the current sign-in
-only. Signing out or replacing the sign-in clears them. The destination records a local pairing,
-which the owner can revoke there in **Settings → PCs & devices**. The host keeps its existing
-permissions.
+only. Signing out or replacing the sign-in clears them and closes the browser connections in
+other windows of the same site. If a PC revokes the browser, its row offers **Request access**
+again once the PC reports the revocation. Other PCs keep their approvals.
+
+The destination records a local pairing when the owner approves. If the browser cancels or cannot
+save the key after that point, the owner can remove the unused entry on the destination in
+**Settings → PCs & devices**. A new request requires a fresh comparison. The host keeps its
+existing permissions.
 
 **Add to this PC** in earlier versions saved a [view-only connection](remote-pcs.md) on the PC serving the page.
 Servers with `OVIS_SIDEBAR_AUTO_LINK_ACCOUNT_PCS=1` still use this form of automatic linking.

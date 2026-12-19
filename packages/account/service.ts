@@ -597,11 +597,12 @@ export class AccountService {
     // under the lock sign-out and refresh take: the answer replaces only the sign-in that asked for it
     const replaced = await this.lock(async () => {
       let previous: AccountSession | undefined;
-      await this.options.store.updateMany(["session", "generation", "doorbell"], (current) => {
+      await this.options.store.updateMany(["session", "generation", "doorbell", "browser_pairs"], (current) => {
         if (current.generation !== started.generation || current.session === undefined || current.session.account !== before.account || current.session.sign_in_id !== before.sign_in_id) return current;
         previous = current.session;
         doorbell = holdsDoorbell(current.doorbell, current.session);
-        return doorbell ? { ...current, session: after, doorbell: undefined } : { ...current, session: after };
+        return { ...current, session: after, doorbell: doorbell ? undefined : current.doorbell,
+          browser_pairs: current.browser_pairs?.account === after.account && current.browser_pairs.sign_in_id === after.sign_in_id ? current.browser_pairs : undefined };
       });
       return previous;
     });
