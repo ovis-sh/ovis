@@ -27,7 +27,7 @@ function fixture() {
 
 const jsonl = (...rows: unknown[]) => rows.map(row => JSON.stringify(row)).join("\n") + "\n";
 const user = (uuid: string, text: string) => ({ uuid, type: "user", message: { role: "user", parts: [{ text }] } });
-const reply = (uuid: string, text: string) => ({ uuid, type: "assistant", message: { role: "model", parts: [{ text }] } });
+const reply = (uuid: string, text: string, model?: string) => ({ uuid, type: "assistant", model, message: { role: "model", parts: [{ text }] } });
 
 test("binds the live Qwen process even with a newer transcript in the same directory", () => {
   const { chats, process, writeSidecar } = fixture();
@@ -74,4 +74,53 @@ test("pages older Qwen turns and invalidates the cursor after a rewind", () => {
   expect(() => transcriptPage("qwen-transcript", path, { before: newest.cursor! })).toThrow(HistoryChanged);
   const turns = transcriptPage("qwen-transcript", path).turns;
   expect(turns.flatMap(t => t.parts)).toEqual(["First", "First reply", "Replacement", "New reply"].map(text => ({ kind: "text", text })));
+});
+
+test("reports the latest recorded Qwen model, including from earlier turns and after a rewind", () => {
+  const { chats } = fixture();
+  const path = join(chats, "active.jsonl");
+  writeFileSync(path, jsonl(user("u1", "First"), reply("a1", "First reply", "qwen3.8"), user("u2", "Second")));
+  expect(transcriptPage("qwen-transcript", path, { prompts: 1 }).metadata.model).toBe("qwen3.8");
+  appendFileSync(path, jsonl({ ...reply("side", "Private", "other"), isSidechain: true }, reply("a2", "Second reply", "qwen3-coder")));
+  expect(transcriptPage("qwen-transcript", path).metadata.model).toBe("qwen3-coder");
+  appendFileSync(path, jsonl({ uuid: "r", type: "system", subtype: "rewind", parentUuid: "a1" }, user("u3", "Replacement")));
+  expect(transcriptPage("qwen-transcript", path, { prompts: 1 }).metadata.model).toBe("qwen3.8");
+});
+
+const call = (id: string, name: string, args: object) => ({ functionCall: { id, name, args } });
+const result = (id: string, response: object) => ({
+  type: "tool_result", uuid: "result-" + id, message: { role: "user", parts: [{ functionResponse: { id, response } }] },
+});
+
+test("joins parallel results by ID and keeps commentary, edits, errors and follow-up prompts in order", () => {
+  const edit = { file_path: "demo.ts", old_string: "a", new_string: "b" };
+  const turns = parseQwenTranscript(jsonl(
+    user("u", "Start"),
+    { type: "assistant", message: { role: "model", parts: [
+      { text: "Checking" }, call("a", "edit", edit), call("b", "run_shell_command", { command: "check" }),
+    ] } },
+    { ...result("a", { output: "hidden" }), isSidechain: true },
+    result("b", { error: "failed" }), result("a", { output: "updated" }),
+    { ...user("u2", "More"), subtype: "mid_turn_user_message" }, reply("r", "Done"),
+  ));
+  expect(turns.map(turn => turn.role)).toEqual(["user", "assistant", "user", "assistant"]);
+  expect(turns[1]!.parts[0]).toMatchObject({ phase: "commentary" });
+  expect(turns[1]!.parts[1]).toMatchObject({ state: "ok", output: "updated", input: JSON.stringify(edit) });
+  expect(turns[1]!.parts[2]).toMatchObject({ state: "error", error: true, name: "shell", output: "failed" });
+});
+
+test("pending calls update on append and expanded output follows the visible branch", async () => {
+  const { transcriptToolOutput } = await import("../../panes/conversation.ts");
+  const { chats } = fixture();
+  const path = join(chats, "tools.jsonl");
+  const request = { uuid: "a", type: "assistant", message: { role: "model", parts: [call("x", "read_file", { file_path: "demo" })] } };
+  writeFileSync(path, jsonl(user("u", "Start"), request));
+  expect(transcriptPage("qwen-transcript", path).turns[1]!.parts[0]).toMatchObject({ state: "pending" });
+  const output = "line".repeat(2000);
+  appendFileSync(path, jsonl(result("x", { output })));
+  const part = transcriptPage("qwen-transcript", path).turns[1]!.parts[0]!;
+  if (part.kind !== "tool" || !part.output_ref) throw Error("missing expandable output");
+  expect(transcriptToolOutput("qwen-transcript", path, part.output_ref)).toBe(output);
+  appendFileSync(path, jsonl({ uuid: "r", type: "system", subtype: "rewind", parentUuid: "u" }));
+  expect(transcriptToolOutput("qwen-transcript", path, part.output_ref)).toBeNull();
 });

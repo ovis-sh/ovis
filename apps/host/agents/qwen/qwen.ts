@@ -1,6 +1,8 @@
 import { closeSync, constants, fstatSync, openSync, opendirSync, readFileSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { ConversationTurn } from "../../../../packages/protocol/protocol.ts";
+import { toolSummary } from "../common/transcript-records.ts";
+import { trimOutput } from "../common/tool-output.ts";
+import type { ConversationPart, ConversationTurn } from "../../../../packages/protocol/protocol.ts";
 import { envEntry, processEnviron } from "../../platform/process-env.ts";
 import { authorizedTranscript } from "../common/transcript-store.ts";
 import type { FileIdentity } from "../common/conversation-shared.ts";
@@ -115,17 +117,51 @@ function visibleText(parts: unknown): string {
 export function qwenPrompt(value: unknown): string | null {
   const entry = record(value);
   const message = record(entry.message);
-  if (entry.type !== "user" || entry.subtype !== undefined || entry.isSidechain === true || entry.isMeta === true || message.role !== "user") return null;
+  if (entry.type !== "user" || (entry.subtype !== undefined && entry.subtype !== "mid_turn_user_message") || entry.isSidechain === true || entry.isMeta === true || message.role !== "user") return null;
   if (Array.isArray(message.parts) && message.parts.some(part => "functionResponse" in record(part))) return null;
   return visibleText(message.parts) || null;
 }
 
+type Tool = Extract<ConversationPart, { kind: "tool" }>;
+
+function resultText(response: Record<string, unknown>): string {
+  const value = response.error ?? response.output ?? response;
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** A result record may contain several responses. The UUID and part index identify one output. */
+export function qwenToolOutput(line: string, uuid: string, index: number): string | null {
+  let entry: Record<string, unknown>;
+  try { entry = record(JSON.parse(line)); } catch { return null; }
+  if (entry.uuid !== uuid || entry.type !== "tool_result" || entry.isSidechain === true || entry.isMeta === true) return null;
+  const parts = record(entry.message).parts;
+  if (!Array.isArray(parts)) return null;
+  const response = record(record(parts[index]).functionResponse);
+  return response.response === undefined ? null : resultText(record(response.response));
+}
+
+function finishTool(tool: Tool, entry: Record<string, unknown>, response: Record<string, unknown>, index: number): void {
+  const result = record(entry.toolCallResult);
+  const detail = result.callId === tool.call_id ? result : {};
+  const payload = record(response.response);
+  const failed = payload.error != null || detail.status === "error" || detail.status === "cancelled"
+    || detail.executionStatus === "error" || detail.executionStatus === "not_started";
+  tool.state = failed ? "error" : "ok";
+  if (failed) tool.error = true;
+  const output = resultText(payload);
+  if (typeof entry.uuid === "string" && /^[a-zA-Z0-9_-]{1,96}$/u.test(entry.uuid)) {
+    trimOutput(tool, output, `qwen:${entry.uuid}:${index}`);
+  } else tool.output = output;
+}
+
 export function parseQwenTranscript(text: string): ConversationTurn[] {
   const turns: ConversationTurn[] = [];
+  const pending = new Map<string, Tool>();
   for (const line of text.split("\n")) {
     if (!line) continue;
     let entry: Record<string, unknown>;
     try { entry = record(JSON.parse(line)); } catch { continue; }
+    if (entry.isSidechain === true || entry.isMeta === true) continue;
     const ts = typeof entry.timestamp === "string" ? entry.timestamp : null;
     const user = qwenPrompt(entry);
     if (user !== null) {
@@ -133,19 +169,68 @@ export function parseQwenTranscript(text: string): ConversationTurn[] {
       continue;
     }
     const message = record(entry.message);
-    if (entry.type !== "assistant" || entry.isSidechain === true || message.role !== "model") continue;
-    const answer = visibleText(message.parts);
-    if (!answer) continue;
+    if (!Array.isArray(message.parts)) continue;
+    if (entry.type === "tool_result") {
+      for (const [index, part] of message.parts.entries()) {
+        const response = record(record(part).functionResponse);
+        if (typeof response.id !== "string") continue;
+        const tool = pending.get(response.id);
+        if (!tool) continue;
+        finishTool(tool, entry, response, index);
+        pending.delete(response.id);
+      }
+      const last = turns.at(-1);
+      if (last?.role === "assistant" && ts) last.end_ts = ts;
+      continue;
+    }
+    if (entry.type !== "assistant" || message.role !== "model") continue;
+    const parts: ConversationPart[] = [];
+    let prose = "";
+    const flush = () => {
+      if (prose.trim()) parts.push({ kind: "text", text: prose.trim() });
+      prose = "";
+    };
+    for (const item of message.parts) {
+      const part = record(item);
+      if (part.thought === true) continue;
+      if (typeof part.text === "string") prose += part.text;
+      const call = record(part.functionCall);
+      if (typeof call.name !== "string" || typeof call.id !== "string" || !call.id) continue;
+      flush();
+      const args = record(call.args);
+      const name = call.name === "run_shell_command" ? "shell" : call.name;
+      const tool: Tool = {
+        kind: "tool", name, call_id: call.id, state: "pending", summary: toolSummary(name, args),
+        input: JSON.stringify(args), output: "",
+      };
+      parts.push(tool);
+      pending.set(call.id, tool);
+    }
+    flush();
+    if (!parts.length) continue;
     const previous = turns.at(-1);
     if (previous?.role === "assistant") {
-      previous.parts.push({ kind: "text", text: answer });
-      previous.end_ts = ts ?? previous.end_ts;
-    } else turns.push({ role: "assistant", ts, ...(ts === null ? {} : { end_ts: ts }), parts: [{ kind: "text", text: answer }] });
+      previous.parts.push(...parts);
+      if (ts) previous.end_ts = ts;
+    } else turns.push({ role: "assistant", ts, ...(ts === null ? {} : { end_ts: ts }), parts });
+  }
+  for (const turn of turns) {
+    if (turn.role !== "assistant") continue;
+    let hasLaterTool = false;
+    for (let index = turn.parts.length - 1; index >= 0; index--) {
+      const part = turn.parts[index]!;
+      if (part.kind === "tool") hasLaterTool = true;
+      if (part.kind === "text" && hasLaterTool) part.phase = "commentary";
+    }
   }
   return turns;
 }
 
-export interface QwenRewinds { ends: Map<string, number>; hidden: [number, number][] }
+export interface QwenRewinds {
+  ends: Map<string, number>;
+  hidden: [number, number][];
+  models: { start: number; model: string }[];
+}
 
 /** A rewind appends a marker whose parent is the last record retained by Qwen. */
 export function followQwenRewind(state: QwenRewinds, line: Buffer, start: number, end: number): void {
@@ -155,7 +240,15 @@ export function followQwenRewind(state: QwenRewinds, line: Buffer, start: number
   if (typeof entry.uuid !== "string" || entry.isSidechain === true) return;
   if (entry.type === "system" && entry.subtype === "rewind") {
     const from = entry.parentUuid === null ? 0 : typeof entry.parentUuid === "string" ? state.ends.get(entry.parentUuid) : undefined;
-    if (from !== undefined && from < start) state.hidden.push([from, start]);
+    if (from !== undefined && from < start) {
+      state.hidden.push([from, start]);
+      while ((state.models.at(-1)?.start ?? -1) >= from) state.models.pop();
+    }
+  }
+  // The model on Qwen's assistant record is the model used for that turn.
+  if (entry.type === "assistant" && record(entry.message).role === "model" && typeof entry.model === "string") {
+    const model = entry.model.trim();
+    if (model !== "" && state.models.at(-1)?.model !== model) state.models.push({ start, model });
   }
   state.ends.set(entry.uuid, end);
 }

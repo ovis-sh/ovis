@@ -1,2 +1,2 @@
 ### Added
-- On Linux, Chat reads saved Qwen Code messages when the pane can be matched to its live session.
+- On Linux, Chat shows Qwen Code messages, tool calls, results, errors, file changes and the last recorded model for a matched session.
