@@ -164,7 +164,8 @@ function legacyDaemon(transport: Transport): Promise<void> {
     Object.assign(transport, {
       onmessage: async (message: TransportMessage) => {
         try {
-          const hello = JSON.parse(String(message.data)) as { type?: unknown; capabilities?: { binaryCiphertext?: unknown } };
+          const text = typeof message.data === "string" ? message.data : new TextDecoder().decode(message.data);
+          const hello = JSON.parse(text) as { type?: unknown; capabilities?: { binaryCiphertext?: unknown } };
           if (hello.type !== "e2ee_hello") throw new Error("Invalid hello message");
           const binaryCiphertext = hello.capabilities?.binaryCiphertext === true;
           await transport.send(JSON.stringify({ type: "e2ee_ready", ...(binaryCiphertext ? { capabilities: { binaryCiphertext } } : {}) }));
