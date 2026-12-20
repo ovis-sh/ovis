@@ -227,7 +227,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
                 : node.state === "completed"
                   ? "success"
                   : "neutral";
-          return <span key={node.id} className={badgeClasses(`bg-node is-${node.state} max-w-full whitespace-normal [overflow-wrap:anywhere]`, { tone: nodeTone })} title={node.error ?? undefined}><Icon aria-hidden="true" />{node.label}<span className="sr-only"> ({nodeWords[node.state]})</span></span>;
+          return <span key={node.id} className={badgeClasses(`bg-node is-${node.state} max-w-full [&.bg-node]:whitespace-normal [overflow-wrap:anywhere]`, { tone: nodeTone })} title={node.error ?? undefined}><Icon aria-hidden="true" />{node.label}<span className="sr-only"> ({nodeWords[node.state]})</span></span>;
         })}
       </li>)}</ol>
       {failedNodes.filter((node) => node.error !== null).map((node) => <p key={node.id} className="bg-run-error mt-1 mb-0 pl-[calc(var(--icon-size-sm)+var(--space-2))] text-status-blocked text-xs [overflow-wrap:anywhere]">{node.label}: {node.error}</p>)}

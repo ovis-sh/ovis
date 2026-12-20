@@ -28,7 +28,7 @@ const MUTATION_ATTRIBUTES = [
 ];
 
 const DANGER_TONE_SELECTOR = ".is-danger, .is-exposed, .is-failure";
-const WARNING_TONE_SELECTOR = ".is-warning, .is-security";
+const WARNING_TONE_SELECTOR = ".is-warning, .is-tone-warning, .is-security";
 
 type NoticeTone = "neutral" | "warning" | "danger";
 

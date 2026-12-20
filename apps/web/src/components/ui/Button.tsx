@@ -14,12 +14,15 @@ export interface ButtonProps extends ComponentPropsWithRef<"button"> {
 }
 
 const BTN_BASE =
-  "btn relative inline-flex items-center justify-center gap-2 border bg-clip-padding font-medium whitespace-nowrap no-underline cursor-pointer transition-[background-color,border-color,box-shadow,color,transform] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none disabled:opacity-55 disabled:cursor-default focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)] pointer-coarse:min-h-[var(--touch-target)] pointer-coarse:h-[var(--touch-target)]";
+  "btn relative inline-flex items-center justify-center gap-2 border bg-clip-padding font-medium whitespace-nowrap no-underline cursor-pointer transition-[background-color,border-color,box-shadow,color,transform] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none disabled:opacity-55 disabled:cursor-default focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)]";
+
+const BTN_COARSE_HIT =
+  "pointer-coarse:after:content-[''] pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:min-w-[var(--touch-target)] pointer-coarse:after:min-h-[var(--touch-target)] pointer-coarse:after:w-full pointer-coarse:after:h-full";
 
 const BTN_SIZE: Record<ButtonSize, string> = {
-  md: "h-[var(--control-h)] px-3 rounded-md text-sm",
-  bar: "h-[var(--bar-control-h)] px-2.5 rounded-sm text-meta",
-  sm: "h-[var(--pointer-target)] px-2 rounded-sm text-meta",
+  md: "h-[var(--control-h)] pointer-coarse:min-h-[var(--touch-target)] px-3 rounded-md text-sm",
+  bar: `h-[var(--bar-control-h)] pointer-coarse:min-h-[var(--bar-control-h)] px-2.5 rounded-sm text-meta ${BTN_COARSE_HIT}`,
+  sm: `h-[var(--pointer-target)] pointer-coarse:min-h-[var(--pointer-target)] px-2 rounded-sm text-meta ${BTN_COARSE_HIT}`,
 };
 
 const ICON_BASE =
@@ -51,7 +54,7 @@ const SPINNER_TONE: Record<ButtonVariant, string> = {
 };
 
 const LOADING_CLASS =
-  "data-[loading]:text-transparent data-[loading]:[&>:not([data-button-spinner])]:invisible";
+  "data-[loading]:text-transparent data-[loading]:[&>:not([data-button-spinner])]:opacity-0";
 
 export function Button({
   variant = "default",

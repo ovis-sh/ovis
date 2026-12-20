@@ -4,7 +4,7 @@
 .terminal-jump-bottom {
   position: absolute;
   background: var(--surface-overlay);
-  border-color: var(--border-hairline-active);
+  border-color: var(--border-input);
   translate: calc(-100% - var(--space-2)) calc(-100% - var(--space-2));
   width: var(--control-h);
   min-height: var(--control-h);
@@ -16,7 +16,7 @@
 }
 .terminal-jump-bottom svg { width: var(--icon-size); height: var(--icon-size); }
 @media (hover: hover) {
-  .terminal-jump-bottom:hover:not(:disabled) { border-color: var(--border-strong); }
+  .terminal-jump-bottom:hover:not(:disabled) { border-color: var(--border-input); }
 }
 @media (pointer: coarse) {
   .terminal-jump-bottom { width: var(--touch-target); min-height: var(--touch-target); }

@@ -239,7 +239,7 @@ function UnconfirmedPcNotice({ pc, session, service, now, retry, onSignInAgain, 
       <Monitor aria-hidden="true" />
       <span className="device-notice-text">
         {young && <span className="font-semibold text-text-strong">{t("Add this PC to your account?")}</span>}
-        <span className="inline-flex flex-wrap items-center gap-1.5"><span>{t("Name the PC gave itself: \"{name}\"", { name: accountLabel(pc.label) })}</span>{asker !== null && <UiBadge tone="neutral" data-asker="">{asker}</UiBadge>}{asking && young && <UiBadge tone="warning">{t("Expires in {minutes} min", { minutes: Math.min(10, Math.max(1, Math.ceil((until - now()) / 60_000))) })}</UiBadge>}</span>
+        <span className="inline-flex flex-wrap items-center gap-1.5"><span>{t("Name the PC gave itself: \"{name}\"", { name: accountLabel(pc.label) })}</span>{asker !== null && <span className="settings-hint text-meta" data-asker="">{asker}</span>}{asking && young && <UiBadge tone="warning">{t("Expires in {minutes} min", { minutes: Math.min(10, Math.max(1, Math.ceil((until - now()) / 60_000))) })}</UiBadge>}</span>
         <span className="settings-hint text-meta">{t("A PC was added to your account with a sign-in code at {time}.", { time })}{young ? ` ${t("Add it only if you started adding that PC yourself and entered the code it showed. If someone else gave you the code, or you did not start this, press No.")}` : ""}</span>
         {ranOut && <span className="font-medium text-text-strong">{t("This request ran out. To add this PC, start again on the PC.")}</span>}
         {problem !== null && <span className="account-error" role="alert">{problem.text}</span>}

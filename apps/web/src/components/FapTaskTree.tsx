@@ -113,7 +113,7 @@ function TaskBranch({ node, actions }: { node: Branch; actions: Actions }) {
         <div className="flex min-w-0 items-center flex-wrap gap-2">
           <strong className="text-text-strong [overflow-wrap:anywhere]">{agentDisplayName(task.agent)}</strong>
           <span className="text-text-dim text-meta">{borrowed ? t("Shared with FAP") : fap ? t("Background") : t("Terminal")}</span>
-          <span className={badgeClasses(undefined, { tone: statusTone })}>
+          <span className={badgeClasses("fap-task-status max-w-full [&.fap-task-status]:whitespace-normal [&.fap-task-status]:shrink [overflow-wrap:anywhere]", { tone: statusTone })}>
             {taskStatus(task, t)}
           </span>
           <div className="flex flex-wrap gap-2 ml-auto">

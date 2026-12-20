@@ -494,7 +494,7 @@ export function DevicesPanel({ accountList, onDevicePaired, auth, onPaired, onRe
       ) : (
         <>
           <div className="devices-name">
-            <span className="settings-label">{d.label}{kindOf?.(d.label) != null && <span className={badgeClasses("devices-kind ml-[var(--space-2)] align-middle", { tone: "neutral" })}>{kindOf(d.label)}</span>}{d.through_account && <span className={badgeClasses("devices-kind ml-[var(--space-2)] align-middle", { tone: "neutral" })}>{t("Through your account")}</span>}{d.current && <span className={badgeClasses("devices-current ml-[var(--space-2)] align-middle", { tone: "accent" })}>{t("This device now")}</span>}</span>
+            <span className="settings-label">{d.label}{kindOf?.(d.label) != null && <span className={badgeClasses("devices-kind ml-[var(--space-2)] align-middle", { tone: "neutral" })}>{kindOf(d.label)}</span>}{d.through_account && <span className={badgeClasses("devices-kind ml-[var(--space-2)] align-middle", { tone: "neutral" })}>{t("Through your account")}</span>}{d.current && <span className={badgeClasses("devices-current max-w-full [&.devices-current]:whitespace-normal ml-[var(--space-2)] align-middle", { tone: "accent" })}>{t("This device now")}</span>}</span>
             {d.connection
               ? <ConnectionLine state={{ kind: "connected", here: true, route: d.connection.route, ...(d.connection.relay === undefined ? {} : { relay: d.connection.relay }), rttMs: d.connection.rtt_ms }} />
               // a device the account let in may be connected to another PC of the account right now: no reason is guessed

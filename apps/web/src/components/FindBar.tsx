@@ -78,9 +78,9 @@ export function FindBar({ paneId, viewportIntent, disabled, focusRequest, active
         }
       }}
     >
-      <div className="find-bar-controls flex items-center gap-[var(--space-1)]">
+      <div className="find-bar-controls flex items-center flex-wrap gap-[var(--space-1)]">
         <label
-          className="find-bar-query flex items-center gap-[var(--space-2)] flex-auto min-w-0 h-[var(--control-h)] [@media(pointer:coarse)]:h-[var(--touch-target)] px-[var(--space-2-5)] border [border-width:var(--hairline)] border-border-input rounded-md bg-input shadow-inset text-text-dim cursor-text focus-within:border-accent focus-within:[outline:var(--ring)] focus-within:outline-offset-[var(--ring-inset-offset)] [&>svg]:flex-none"
+          className="find-bar-query flex items-center gap-[var(--space-2)] flex-auto min-w-0 h-[var(--control-h)] [@media(pointer:coarse)]:h-[var(--touch-target)] px-[var(--space-2-5)] border [border-width:var(--hairline)] border-border-input rounded-md bg-input shadow-inset text-text-dim cursor-text focus-within:border-accent focus-within:[outline:var(--ring)] focus-within:outline-offset-[var(--ring-inset-offset)] [&>svg]:flex-none [@media(max-width:480px)]:basis-full"
           title={syncHint}
         >
           <Search size={16} aria-hidden="true" />
@@ -90,8 +90,8 @@ export function FindBar({ paneId, viewportIntent, disabled, focusRequest, active
               if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key === "Enter") { event.preventDefault(); void search(event.shiftKey || !result ? "backward" : "forward"); }
             }} />
-          <span className="find-bar-count flex-none text-text-dim text-meta tabular-nums whitespace-nowrap empty:hidden" role="status">{countText}</span>
         </label>
+        <span className="find-bar-count flex-none px-[var(--space-1)] text-text-dim text-meta tabular-nums whitespace-nowrap empty:hidden [@media(max-width:480px)]:mr-auto" role="status">{countText}</span>
         <Button variant="icon" size="bar" className="[@media(pointer:coarse)]:min-w-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]" aria-label={t("Previous match")} title={t("Previous match")} disabled={disabled || busy || !query} onClick={() => void search("backward")}><ArrowUp size={16} aria-hidden="true" /></Button>
         <Button variant="icon" size="bar" className="[@media(pointer:coarse)]:min-w-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]" aria-label={t("Next match")} title={t("Next match")} disabled={disabled || busy || !query} onClick={() => void search("forward")}><ArrowDown size={16} aria-hidden="true" /></Button>
         <Button variant="icon" size="bar" className="[@media(pointer:coarse)]:min-w-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]" aria-label={t("Close search")} title={t("Close search")} onClick={onClose}><X size={16} aria-hidden="true" /></Button>

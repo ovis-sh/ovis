@@ -2,8 +2,8 @@ import { BellOff, X } from "lucide-react";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { dismissPushNotice, repairFailed, usePushHealth, type PushActionResult } from "../lib/pushHealth.ts";
 
-import "./PushHealthNotice.css";
 import "./UpdateControls.css";
+import "./PushHealthNotice.css";
 import { Button } from "./ui/Button.tsx";
 
 /** Brave's push service is off until its own setting turns it on. */
@@ -32,7 +32,7 @@ export function PushHealthNotice({ onRepair, onOpen }: { onRepair: () => void; o
     : "[&.btn]:shrink [&.btn]:h-auto min-h-[var(--control-h)] pointer-coarse:[&.btn]:min-h-[var(--touch-target)] [&.btn]:whitespace-normal text-balance";
   return (
     <div
-      className={isFailure ? "update-notice is-line is-alerts is-danger is-failure" : "update-notice is-line is-alerts is-warning"}
+      className={isFailure ? "update-notice is-line is-alerts is-danger is-failure" : "update-notice is-line is-alerts is-tone-warning"}
       role="status"
       data-testid="push-health-notice"
       data-problem={health.problem}

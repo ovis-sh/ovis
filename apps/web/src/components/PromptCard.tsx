@@ -380,7 +380,9 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
           {prompt.options.map((option, index) => {
             if (index === prompt.custom_option_index) return null;
             const isFirstChoice = prompt.options.findIndex((_, i) => i !== prompt.custom_option_index) === index;
-            const dividerClass = !isFirstChoice && "border-t [border-top-width:var(--hairline)] border-t-border-hairline";
+            const dividerClass = isFirstChoice
+              ? "border-t-0 border-t-border-hairline"
+              : "border-t [border-top-width:var(--hairline)] border-t-border-hairline";
             const { text, recommended } = labelOf({ ...option, label: words.label(index) });
             const description = words.description(index);
             // The same words, as text, are the option's description: in a hidden span beside the option

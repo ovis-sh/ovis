@@ -14,6 +14,7 @@ import { UiKbd } from "./Kbd.tsx";
 import { UiMenu, UiMenuCheckboxItem, UiMenuContent, UiMenuGroup, UiMenuGroupLabel, UiMenuItem, UiMenuSeparator, UiMenuShortcut, UiMenuTrigger } from "./Menu.tsx";
 import { clampMeterPercent, UiMeter, UiMeterBar } from "./Meter.tsx";
 import { UiPopover, UiPopoverContent, UiPopoverTrigger } from "./Popover.tsx";
+import { segmentedClasses } from "./segmented.ts";
 import { UiSegmentedControl, UiSegmentedItem } from "./SegmentedControl.tsx";
 import { UiSwitch } from "./Switch.tsx";
 import { UiTabs, UiTabsList, UiTabsPanel, UiTabsTab } from "./Tabs.tsx";
@@ -393,8 +394,14 @@ describe("ui primitives", () => {
     expect(loadingBtn!.disabled).toBe(true);
     expect(loadingBtn!.getAttribute("aria-busy")).toBe("true");
     expect(loadingBtn!.hasAttribute("data-loading")).toBe(true);
+    expect(loadingBtn!.className).toContain("opacity-0");
+    expect(loadingBtn!.className).not.toContain("invisible");
     expect(loadingBtn!.querySelector("[data-button-spinner]")).not.toBeNull();
     expect(loadingBtn!.querySelector("svg")).toBeNull();
+    const seg = segmentedClasses();
+    expect(seg).toContain("[&>button[aria-pressed='true']]:bg-[var(--segmented-pill-bg)]");
+    expect(seg).toContain("[&>button[aria-checked='true']]:bg-[var(--segmented-pill-bg)]");
+    expect(seg).toContain("[&>button[aria-selected='true']]:bg-[var(--segmented-pill-bg)]");
   });
 
   it("UiFrame, UiBadge, UiKbd, UiTextarea and UiSegmentedControl render expected structure and tokens", async () => {

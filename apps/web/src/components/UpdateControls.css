@@ -15,12 +15,13 @@
 }
 
 .update-notice.is-warning,
+.update-notice.is-tone-warning,
 .update-notice.is-security {
   background: var(--notice-tint);
   color: var(--text-strong);
 }
 
-.update-notice:is(.is-warning, .is-security) > svg {
+.update-notice:is(.is-warning, .is-tone-warning, .is-security) > svg {
   flex: 0 0 auto;
   color: var(--notice);
 }
