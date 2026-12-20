@@ -45,14 +45,14 @@ it("uses a non-passive wheel zoom anchored to the pointer position", async () =>
   stage.getBoundingClientRect = () => ({ left: 10, top: 20, right: 310, bottom: 220, width: 300, height: 200, x: 10, y: 20, toJSON: () => ({}) });
   const wheel = new page.window.WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100, clientX: 110, clientY: 120 });
 
-  await act(async () => { stage.dispatchEvent(wheel); });
+  await act(async () => { stage.dispatchEvent(wheel as unknown as Event); });
 
   expect(wheel.defaultPrevented).toBe(true);
   const afterWheel = zoomAt({ scale: 1, x: 0, y: 0 }, Math.exp(0.15), 100, 100);
   expect(stage.style.transform).toBe(`translate(${afterWheel.x}px, ${afterWheel.y}px) scale(${afterWheel.scale})`);
 
   const pinch = new page.window.WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -10, clientX: 110, clientY: 120 });
-  await act(async () => { stage.dispatchEvent(pinch); });
+  await act(async () => { stage.dispatchEvent(pinch as unknown as Event); });
   expect(pinch.defaultPrevented).toBe(true);
   const afterPinch = zoomAt(afterWheel, Math.exp(0.1), 100, 100);
   expect(stage.style.transform).toBe(`translate(${afterPinch.x}px, ${afterPinch.y}px) scale(${afterPinch.scale})`);
