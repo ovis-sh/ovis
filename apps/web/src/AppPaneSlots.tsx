@@ -19,7 +19,7 @@ import { paneContextPress } from "./lib/paneCanvas.ts";
 import { PaneOpenFile } from "./components/PaneOpenFile.tsx";
 import { DocPanel } from "./components/DocPanel.tsx";
 import { BrowserPanelSlot } from "./components/BrowserPanelSlot.tsx";
-import { webPage as pageFor } from "./lib/webPanel.ts";
+import { keptPage, webPage as pageFor } from "./lib/webPanel.ts";
 import { PANE_DRAG_TYPE, paneDragData, slotSide, type SplitSlot } from "./lib/split.ts";
 import { PaneFollowContext } from "./lib/paneSubmitContext.ts";
 import { SplitDividers } from "./components/SplitDividers.tsx";
@@ -56,8 +56,10 @@ function SlotSessions({ slot, machineIds, children }: { slot: SplitSlot; machine
 
 export interface AppPaneSlotsProps {
   apple: boolean;
-  settings: ReturnType<typeof useSettings>["settings"];
-  resolvedEntry: ReturnType<typeof useSettings>["resolvedEntry"];
+  terminalFontSize: ReturnType<typeof useSettings>["settings"]["terminalFontSize"];
+  terminalWheelSpeed: ReturnType<typeof useSettings>["settings"]["terminalWheelSpeed"];
+  terminalFontFamily: ReturnType<typeof useSettings>["settings"]["terminalFontFamily"];
+  terminalColors: ReturnType<typeof useSettings>["resolvedEntry"]["terminal"];
   auth: ReturnType<typeof useAccessState>["auth"];
   machines: ReturnType<typeof useRosterState>["machines"];
   selectedMachineId: ReturnType<typeof useSelectedMachine>["selectedMachineId"];
@@ -138,7 +140,7 @@ export interface AppPaneSlotsProps {
 
 /** The pane area: one slot per shown half of a split, each with its tab row, its pane and its terminal. */
 export const AppPaneSlots = memo(function AppPaneSlots({
-  apple, settings, resolvedEntry, auth, machines, selectedMachineId, selectedMachine, snapshot, viewOnly, selectedPaneId, terminalPeek, setTerminalPeek, endPeek,
+  apple, terminalFontSize, terminalWheelSpeed, terminalFontFamily, terminalColors, auth, machines, selectedMachineId, selectedMachine, snapshot, viewOnly, selectedPaneId, terminalPeek, setTerminalPeek, endPeek,
   autoSelected, takesKeyboard, wideScreen, viewPicks, split, lastKeyAtRef, paneDragging, paneAreaRef, tabDrag, paneControls, findRequest, searchRequest, requestSearch, searchable,
   renameRequest, clearRenameRequest, closeTabRequest, clearCloseTabRequest, paneActionsRef, openFile, docPanels, fileEditable, setConnected, setConnectedBefore, paneLost, setOutputStopped,
   setReportedBy, handleServerMessage, picks, selectPane, selectedPane, selectedWorkspace, targetHerdr, selectedTitle, tabPanelLabel, terminalAttach, lenses, view,
@@ -242,12 +244,12 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                 closeTabRequest={active && pane && closeTabRequest?.machineId === machineId && closeTabRequest.paneId === pane.pane_id ? closeTabRequest : null}
                 renderDocPanel={docPanels ? (owner, panel, shown) => <DocPanel pane={owner} panel={panel} shown={shown} editable={fileEditable} watching={auth?.role === "watch"} reachable={machine?.state === "connected"} machineName={machine?.name ?? machineId}
                   onOpenFile={(path) => openFile({ path, paneId: owner.pane_id, machineId })} onPopup={(path) => openFile({ path, paneId: owner.pane_id, machineId, presentation: "popup" })}
-                  renderPage={(doc, close) => {
+                  renderPage={(doc, close, inView) => {
                     // the page as this window frames it; an address it cannot frame has no page to show, and its tab says so.
                     // Its connection is its own PC's, as the roster says: the header's chip speaks for the terminal in front alone
-                    const page = pageFor(doc.url, machineId, window.location, true);
+                    const page = doc.panelId === undefined ? pageFor(doc.url, machineId, window.location, true) : keptPage(doc.url, machineId, window.location);
                     return page === null ? null : <BrowserPanelSlot placed panelId={doc.panelId} page={page} hidden={false} docked covered={false} watching={auth?.role === "watch"} live={machine?.state === "connected"}
-                      machines={machines} machineId={machineId} pane={owner} open={opensNothing} close={close} />;
+                      machines={machines} machineId={machineId} pane={owner} open={opensNothing} close={close} inView={inView} />;
                   }} /> : undefined}
                 renderPane={(item, itemActive, herdrSplit) => <PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>
                   <PaneTerminal
@@ -272,6 +274,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                     backgroundTasks={item?.background_tasks ?? 0}
                     plan={machine?.state === "connected" ? (item as HerdrPane | undefined)?.plan ?? null : null}
                     backgroundWait={item?.background_wait === true}
+                    turnFailed={item?.turn_failed === true}
                     cwd={item?.cwd ?? null}
                     workspaceLabel={slotSnapshot?.workspaces.find((workspace) => workspace.workspace_id === item?.workspace_id)?.label ?? null}
                     machineName={machine?.name ?? machineId}
@@ -286,11 +289,11 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                     findRequest={active && findRequest.paneId === item?.pane_id ? findRequest.serial : 0}
                     searchRequest={searchRequest.slot === slot && searchRequest.machineId === machineId && searchRequest.paneId === item?.pane_id ? searchRequest.serial : 0}
                     autoSelected={active ? autoSelected && !takesKeyboard : true}
-                    terminalFontSize={settings.terminalFontSize}
+                    terminalFontSize={terminalFontSize}
                     split={herdrSplit || paneSplit}
-                    terminalWheelSpeed={settings.terminalWheelSpeed}
-                    terminalFontFamily={settings.terminalFontFamily}
-                    colors={resolvedEntry.terminal}
+                    terminalWheelSpeed={terminalWheelSpeed}
+                    terminalFontFamily={terminalFontFamily}
+                    colors={terminalColors}
                     onConnectionChange={active && itemActive ? (next, before) => { setConnected(next); setConnectedBefore(before); setReportedBy(`${slot}:${machineId}`); if (next) setOutputStopped(false); } : undefined}
                     onServerMessage={active && itemActive ? handleServerMessage : undefined}
                   />

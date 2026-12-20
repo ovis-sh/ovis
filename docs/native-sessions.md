@@ -26,6 +26,9 @@ The entry PC can also be the selected PC. When a client selects another machine,
 entry host routes requests and sockets to that PC. The host with the pane checks the live
 agent and executes the operation.
 
+See [How Ovis checks agent status](agent-status.md) for the difference between a reported
+turn, a display badge, an alert and a delivery check.
+
 ## Terminal first
 
 The [launch policy](decisions/0011-terminal-first.md) applies when starting an agent,
@@ -38,6 +41,22 @@ both transcripts, and two conversations can show the same prompt and answer.
 Chat can use a unique screen match for display. A targeted send or approval needs
 its own current selection or prompt check. If that check fails, Ovis holds the
 action and leaves direct terminal input available.
+
+You can send ordinary Chat messages to a Codex you started in a shell. If the
+reported session changes or Codex clears its recovery report while a message
+waits, Ovis holds that message. Check the conversation in Terminal before
+sending again. A recovery report alone cannot authorize a targeted send.
+
+When you reconnect during a streamed Codex reply, Chat checks the saved
+conversation before showing a fragment that may be missing its beginning.
+Late fragments from a replaced reply cannot overwrite the current reply.
+
+If Codex splits a question across pages, Chat can show all the text and offer
+the choices when it matches the page to a single live request on the pane's
+private Codex app server. Use Terminal for notes, free text, or a question
+that Chat cannot verify. The [private server](sdk-sessions.md#follow-codex-in-an-interactive-shell)
+is optional. On Codex 0.179.0, a retry outside the sandbox gets a separate
+approval even when the command stays the same.
 
 Local Codex owns its OSC 7577 recovery reports. On a local herdr-core connection,
 Ovis can see a report in live terminal output. A late connection can miss it.

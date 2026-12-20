@@ -62,7 +62,7 @@ export interface Status {
   detail: string;
   failure: ShownFailure | null;
   words: ScreenWords;
-  versions: { hc: string; bun: string } | null;
+  versions: { hc: string; bun?: string } | null;
 }
 export interface UpdateLine {
   version: string;
@@ -72,6 +72,14 @@ export interface UpdateLine {
 }
 
 const resources = app.isPackaged ? join(process.resourcesPath, "ovis") : process.env["OVIS_DESKTOP_STAGE"] || join(app.getAppPath(), "stage");
+if (process.platform === "darwin") {
+  const existing = app.commandLine.getSwitchValue("enable-features");
+  const features = existing ? existing.split(",").map((feature) => feature.trim()).filter(Boolean) : [];
+  if (!features.includes("Canvas2DReclaimUnusedResources")) {
+    features.push("Canvas2DReclaimUnusedResources");
+    app.commandLine.appendSwitch("enable-features", features.join(","));
+  }
+}
 const staging = app.isPackaged && process.platform === "darwin" ? readStagingProfile({ resources, env: process.env }) : null;
 if (staging) {
   Object.assign(process.env, staging.env);
@@ -83,7 +91,7 @@ if (staging) {
 }
 const programs = layout(resources);
 const versions = (() => {
-  try { return JSON.parse(readFileSync(join(resources, "versions.json"), "utf8")) as { hc: string; bun: string }; } catch { return null; }
+  try { return JSON.parse(readFileSync(join(resources, "versions.json"), "utf8")) as { hc: string; bun?: string }; } catch { return null; }
 })();
 const logs = join(app.getPath("userData"), "logs");
 const savedPath = join(app.getPath("userData"), "desktop.json");
@@ -566,7 +574,17 @@ function createWindow(): void {
     show: false,
     ...macTitleBarWindowOptions(process.platform),
     ...(process.platform !== "darwin" ? { icon: appIconPath } : {}),
-    webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false },
+    webPreferences: {
+      preload,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      ...(accountService !== null ? {
+        additionalArguments: [
+          `--ovis-account-service=${JSON.stringify({ service: accountService, providers: accountProviders })}`,
+        ],
+      } : {}),
+    },
   });
   keepMenuBarHidden(window);
   const currentWindow = window;
@@ -1166,9 +1184,6 @@ if (!app.requestSingleInstanceLock()) {
   });
   // signing in to the account (accountSignIn.ts): only the server's own pages may, and only to the account service named
   let signIn: LoopbackSignIn | null = null;
-  ipcMain.on("ovis:account-service", (event) => {
-    event.returnValue = ours(event.senderFrame?.url ?? "") && accountService !== null ? { service: accountService, providers: accountProviders } : null;
-  });
   ipcMain.handle("ovis:account-start", async (event) => {
     if (!ours(event.senderFrame?.url ?? "") || accountService === null) throw new Error("Signing in is not offered here");
     signIn = await startLoopbackSignIn();

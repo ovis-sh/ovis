@@ -8,6 +8,7 @@ import * as herdr from "../herdr/client.ts";
 import * as prompt from "../panes/command-sends.ts";
 import * as processStart from "../platform/process-start.ts";
 import { connectionData } from "./connections.ts";
+import * as composer from "./composer.ts";
 import { claudeInputReady } from "./composer.ts";
 import { createPendingDelivery } from "./pending.ts";
 
@@ -116,6 +117,21 @@ it.each(["codex", "claude"])("types a message queued for %s at rest at once: its
   expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "asked card", "asked held fresh", paste("hello"), "asked card", "asked held fresh", "asked held fresh", "keys Enter went", "submit-result ok"]);
 });
 
+it("names the check when Claude's session in front is not the one the queued message was pinned to", async () => {
+  const d = pane({ agent: "claude", status: "working" });
+  await foregroundChoice("p");
+  await d.queue("later");
+  await d.until("submit-result ok");
+  // the pane's two identity reads at the rest still see the pinned session; the third read, stillInFront's foreground check, sees another
+  let reads = 0;
+  spyOn(claudeSessions, "claudeForegroundSession").mockImplementation(async () => (++reads > 2 ? "session-b" : "session-a"));
+  const faults = spyOn(composer, "pendingFault");
+  d.rests();
+  await d.until("rows held:pending_target_changed");
+  expect(faults.mock.results.map((result) => result.value)).toContainEqual(expect.objectContaining({ code: "pending_target_changed", check: "claude-foreground-stamp" }));
+  expect(d.trace.filter((line) => line.startsWith("text"))).toEqual([]);
+});
+
 it("queues a message for an agent at work and types it at the agent's rest", async () => {
   const d = pane({ agent: "codex", status: "working" });
   await d.queue("later");
@@ -176,6 +192,24 @@ it("sends a Send now into a working Claude's turn with Ctrl+Enter", async () => 
   await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer" } as never);
   await d.until("pending-result ok");
   expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "rows queued", "submit-result ok", "-- send now", "rows sending", paste("now"), "keys ctrl+enter went", "rows none", "pending-result ok"]);
+});
+
+it("only uses Claude's hidden wrap spaces for the initial Enter on the same live screen", async () => {
+  const rule = "─".repeat(41);
+  const rows = ["meets the edge" + " x".repeat(11), "x ".repeat(18) + "x", "x ".repeat(17) + "x", "x x x x x x"];
+  const pasted = rows.join(" ");
+  const screen = [rule, "❯ " + rows[0], ...rows.slice(1).map(row => "  " + row), rule, "  ⏸ manual mode on"].join("\n");
+  pane({ agent: "claude", status: "idle", screen });
+  await foregroundChoice("p");
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  expect(await claudeInputReady("p", 41, { pasted })).toBe(true);
+  expect(await claudeInputReady("p", 41, { pasted, withheld: true })).toBe(false);
+  expect(await claudeInputReady("p", 41, { pasted: pasted.replace("edge ", "edge\n") })).toBe(false);
+  expect(await claudeInputReady("p", 41)).toBe(false);
+  spyOn(herdr, "paneRead").mockImplementation(async ({ source }) => ({
+    text: source === "visible" ? "a previous viewport" : screen,
+  }) as Awaited<ReturnType<typeof herdr.paneRead>>);
+  expect(await claudeInputReady("p", 41, { pasted })).toBe(false);
 });
 
 for (const panel of ["one", "tabs-first", "tabs-review"]) {

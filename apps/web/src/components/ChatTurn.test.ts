@@ -44,7 +44,7 @@ describe("live elapsed time", () => {
 const text = (value: string): ConversationPart => ({ kind: "text", text: value });
 const tool = (command: string): ConversationPart => ({ kind: "tool", name: "Bash", summary: command, input: JSON.stringify({ command }), output: "" });
 
-type Folds = { showThinking?: boolean; expandThinking?: boolean; foldWork?: boolean; requestDetails?: boolean };
+type Folds = { agent?: string; showThinking?: boolean; expandThinking?: boolean; foldWork?: boolean; requestDetails?: boolean };
 
 const render = (parts: ConversationPart[], state: { live: boolean; waiting?: boolean; arrived?: boolean }, role: ConversationTurn["role"] = "assistant", folds: Folds = {}, memory?: ChatRowMemory): string => {
   const turn: ConversationTurn = { role, ts: "2026-01-01T12:00:00Z", end_ts: "2026-01-01T12:01:00Z", parts };
@@ -138,6 +138,125 @@ describe("an agent turn's work blocks", () => {
 
 describe("the folds Settings → Chat starts a turn with", () => {
   const commentary = (value: string): ConversationPart => ({ kind: "text", text: value, phase: "commentary" });
+
+  describe("Codex's words still arriving with no phase", () => {
+    const text = (value: string): ConversationPart => ({ kind: "text", text: value });
+    const before = (html: string, first: string, second: string) => {
+      const at = html.indexOf(first), then = html.lastIndexOf(second);
+      expect(at, first).toBeGreaterThanOrEqual(0);
+      expect(then, second).toBeGreaterThanOrEqual(0);
+      return at < then;
+    };
+    const working = (html: string) => html.match(/Working…/g)?.length ?? 0;
+
+    it("keeps the work under way below them, drawn once", () => {
+      const html = render([commentary("Starting."), tool("ls"), text("Next step arriving")], { live: true }, "assistant", { agent: "codex" });
+      expect(before(html, "Next step arriving", "Working…")).toBe(true);
+      expect(working(html)).toBe(1);
+    });
+
+    it("keeps the work under way below them when preceded only by commentary", () => {
+      const html = render([commentary("Starting."), text("Next step arriving")], { live: true }, "assistant", { agent: "codex" });
+      expect(before(html, "Next step arriving", "Working…")).toBe(true);
+      expect(working(html)).toBe(1);
+    });
+
+    it("defers to ChatView's footer when the turn has no visible work yet", () => {
+      const html = render([text("First words arriving")], { live: true }, "assistant", { agent: "codex" });
+      expect(html).toContain("First words arriving");
+      expect(working(html)).toBe(0);
+    });
+
+    it("defers to ChatView's footer when thinking is hidden, and owns Working… below them when thinking is shown", () => {
+      const hidden = render([reasoning, text("First words arriving")], { live: true }, "assistant", { agent: "codex", showThinking: false });
+      expect(hidden).toContain("First words arriving");
+      expect(working(hidden)).toBe(0);
+      const shown = render([reasoning, text("First words arriving")], { live: true }, "assistant", { agent: "codex", showThinking: true });
+      expect(before(shown, "First words arriving", "Working…")).toBe(true);
+      expect(working(shown)).toBe(1);
+    });
+
+    it("keeps it there once they are recorded as a report", () => {
+      const html = render([commentary("Starting."), tool("ls"), commentary("Next step arriving")], { live: true }, "assistant", { agent: "codex" });
+      expect(before(html, "Next step arriving", "Working…")).toBe(true);
+      expect(working(html)).toBe(1);
+    });
+
+    it("draws none below them once they are the final answer of a turn that ended", () => {
+      const html = render([commentary("Starting."), tool("ls"), { kind: "text", text: "All done.", phase: "final_answer" }], { live: false }, "assistant", { agent: "codex" });
+      expect(html).toContain("All done.");
+      expect(working(html)).toBe(0);
+    });
+
+    it("leaves a final answer Codex has recorded where it was while the turn still runs: the work above it", () => {
+      const html = render([commentary("Starting."), tool("ls"), { kind: "text", text: "All done.", phase: "final_answer" }], { live: true }, "assistant", { agent: "codex" });
+      expect(before(html, "Working…", "All done.")).toBe(true);
+      expect(working(html)).toBe(1);
+    });
+
+    it("leaves a turn waiting on the person with its run as the head that says so", () => {
+      const html = render([commentary("Starting."), tool("ls"), text("A question for you")], { live: true, waiting: true }, "assistant", { agent: "codex" });
+      expect(html).toContain("A question for you");
+      expect(working(html)).toBe(0);
+      expect(html).toContain("Needs you");
+    });
+
+    it("leaves other agents as they were: the work above their streaming words", () => {
+      const html = render([tool("ls"), text("Streaming words")], { live: true }, "assistant", { agent: "claude" });
+      expect(before(html, "Working…", "Streaming words")).toBe(true);
+      expect(working(html)).toBe(1);
+    });
+  });
+
+  it("keeps Codex updates visible between groups of commands while only the latest group runs", () => {
+    const parts = [commentary("Checking **inputs**."), tool("ls"), tool("pwd"), commentary("Testing next."), tool("bun test")];
+    const running = render(parts, { live: true }, "assistant", { agent: "codex" });
+    expect(titles(running)).toEqual(["Worked", "Working…"]);
+    expect(expanded(running)).toEqual([false, true]);
+    expect(running).toContain("2 commands");
+    expect(running).not.toContain("chat-agent-meta");
+    const folded = render(parts, { live: true }, "assistant", { agent: "codex", foldWork: true });
+    expect(expanded(folded)).toEqual([false, false]);
+    expect(expanded(render(parts, { live: false }, "assistant", { agent: "codex" }))).toEqual([false, false]);
+    const settled = render([...parts, text("Done.")], { live: false }, "assistant", { agent: "codex" });
+    for (const html of [running, folded, settled]) {
+      const order = ["Checking ", "2 commands", "Testing next.", "1 command"].map(word => html.indexOf(word));
+      expect(order.every((pos, i) => pos >= 0 && (!i || pos > order[i - 1]!))).toBe(true);
+      expect(html).not.toContain("work-narration");
+    }
+    expect(titles(settled)).toEqual(["Worked", "Worked for 1m"]);
+    expect(expanded(settled)).toEqual([false, false]);
+    expect(titles(render(parts, { live: true }, "assistant", { agent: "claude" }))).toEqual(["Working…"]);
+  });
+
+  it("moves the activity indicator below the latest Codex update when no new tool has started", () => {
+    const parts = [tool("ls"), commentary("Next step.")];
+    for (const tail of [[], [reasoning]]) {
+      const html = render([...parts, ...tail], { live: true }, "assistant", { agent: "codex" });
+      expect(titles(html)).toEqual(["Worked", "Working…"]);
+      expect(expanded(html)).toEqual([false]);
+      expect(html.indexOf("Next step.")).toBeLessThan(html.indexOf("Working…"));
+    }
+    const shown = render([...parts, reasoning], { live: true }, "assistant", { agent: "codex", showThinking: true });
+    expect(titles(shown)).toEqual(["Worked", "Working…"]);
+    expect(expanded(shown)).toEqual([false, true]);
+  });
+
+  it("leaves a standalone Codex update visible without an empty work group or answer controls", () => {
+    const html = render([commentary("Still looking.")], { live: false }, "assistant", { agent: "codex", foldWork: true });
+    expect(html).toContain("Still looking.");
+    expect(titles(html)).toEqual([]);
+    expect(html).not.toContain("chat-agent-meta");
+  });
+
+  it("keeps the wait visible below a Codex update before the next call appears", () => {
+    for (const previous of [[], [tool("ls")]]) {
+      const html = render([...previous, commentary("I need your approval.")], { live: true, waiting: true }, "assistant", { agent: "codex" });
+      expect(titles(html)).toEqual(previous.length ? ["Worked", "Needs you"] : ["Needs you"]);
+      expect(html.indexOf("Needs you")).toBeGreaterThan(html.indexOf("I need your approval."));
+      expect(html).not.toContain("work-block-wool");
+    }
+  });
 
   it("starts every work block folded with Collapse work on, including running and waiting ones", () => {
     const parts = [tool("ls"), tool("cat a")];
@@ -523,13 +642,11 @@ describe("a user message's images", () => {
     });
 
     it("copies a code block naming an image with its path as typed", async () => {
-      const copied = spyOn(clipboard, "copyText").mockImplementation(() => Promise.resolve(true));
-      try {
-        const turn: ConversationTurn = { role: "user", ts: null, parts: [text(`see\n\n\`\`\`\nopen @${shot}\n\`\`\``)] };
-        await page.render(createElement(SettingsProvider, { children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:1", live: false, waiting: false, showThinking: false }) }));
-        await act(async () => { page.container.querySelector<HTMLButtonElement>(".markdown-code-copy")!.click(); });
-        expect(copied).toHaveBeenCalledWith(`open @${shot}`);
-      } finally { copied.mockRestore(); }
+      using copied = spyOn(clipboard, "copyText").mockImplementation(() => Promise.resolve(true));
+      const turn: ConversationTurn = { role: "user", ts: null, parts: [text(`see\n\n\`\`\`\nopen @${shot}\n\`\`\``)] };
+      await page.render(createElement(SettingsProvider, { children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:1", live: false, waiting: false, showThinking: false }) }));
+      await act(async () => { page.container.querySelector<HTMLButtonElement>(".markdown-code-copy")!.click(); });
+      expect(copied).toHaveBeenCalledWith(`open @${shot}`);
     });
   });
 });
@@ -597,24 +714,22 @@ describe("work log disclosure", () => {
       id: "copy", title: "bun test", result, status: "failed", agent: "command", duration_ms: 1000,
       model: null, turns: null, tool_calls: null, tokens: null,
     }] }] };
-    const write = spyOn(clipboard, "copyText").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    try {
-      await draw(task);
-      const head = page.one<HTMLButtonElement>(".chat-task-result-head");
-      expect(head.textContent).toContain("Fixture failure.");
-      expect(page.container.textContent).not.toContain("More details.");
-      await act(async () => { click(head, 0); });
-      expect(head.getAttribute("aria-expanded")).toBe("true");
-      expect(page.container.querySelector("pre")?.textContent).toContain("More details.");
-      const copy = page.one<HTMLButtonElement>('[aria-label="Copy output"]');
-      await act(async () => { copy.click(); });
-      expect(write).toHaveBeenLastCalledWith(result);
-      expect(page.one('[role="alert"]').textContent).toContain("Couldn't copy");
-      await act(async () => { copy.click(); });
-      expect(page.container.querySelector('[role="alert"]')).toBeNull();
-      await act(async () => { click(head, 0); });
-      expect(head.getAttribute("aria-expanded")).toBe("false");
-    } finally { write.mockRestore(); }
+    using write = spyOn(clipboard, "copyText").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await draw(task);
+    const head = page.one<HTMLButtonElement>(".chat-task-result-head");
+    expect(head.textContent).toContain("Fixture failure.");
+    expect(page.container.textContent).not.toContain("More details.");
+    await act(async () => { click(head, 0); });
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(page.container.querySelector("pre")?.textContent).toContain("More details.");
+    const copy = page.one<HTMLButtonElement>('[aria-label="Copy output"]');
+    await act(async () => { copy.click(); });
+    expect(write).toHaveBeenLastCalledWith(result);
+    expect(page.one('[role="alert"]').textContent).toContain("Couldn't copy");
+    await act(async () => { copy.click(); });
+    expect(page.container.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => { click(head, 0); });
+    expect(head.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("shows a compact notice and teammate preview before their full delivery is opened", async () => {
@@ -664,20 +779,16 @@ describe("turn changed-files summary and patch stats", () => {
       input: JSON.stringify({ file_path: "apps/web/src/app.ts", old_string: "a\nb", new_string: "a\nc\nd" }),
       output: "",
     };
-    const spy = spyOn(diff, "lineDiff");
-    try {
-      render([editTool, text("Streaming…")], { live: true }, "assistant", { foldWork: true });
-      render([editTool], { live: false }, "assistant", { foldWork: true });
-      expect(spy).not.toHaveBeenCalled();
+    using spy = spyOn(diff, "lineDiff");
+    render([editTool, text("Streaming…")], { live: true }, "assistant", { foldWork: true });
+    render([editTool], { live: false }, "assistant", { foldWork: true });
+    expect(spy).not.toHaveBeenCalled();
 
-      const settled = render([editTool, text("Done.")], { live: false }, "assistant", { foldWork: true });
-      expect(spy).toHaveBeenCalledTimes(1);
-      expect(settled).toContain("chat-turn-files-head");
-      expect(settled).toContain("+2");
-      expect(settled).toContain("-1");
-    } finally {
-      spy.mockRestore();
-    }
+    const settled = render([editTool, text("Done.")], { live: false }, "assistant", { foldWork: true });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(settled).toContain("chat-turn-files-head");
+    expect(settled).toContain("+2");
+    expect(settled).toContain("-1");
   });
 
   it("counts +++ and --- body lines inside PatchView diff cards", () => {

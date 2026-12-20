@@ -13,6 +13,7 @@
 
 import type { HcMethod, HcMethods } from "./hc-api.generated.ts";
 import { isRecord } from "./record.ts";
+import { HC_UPDATE_REQUIRED, supportedHcVersion } from "../protocol/hc-version.ts";
 import { logoutWarning } from "../protocol/logout-warning.ts";
 
 export type HcStreamMethod = "terminal.attach" | "events.subscribe";
@@ -21,6 +22,9 @@ export const HC_GENERATION = 1;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const HELLO_TIMEOUT_MS = 10_000;
 const HEADER_BYTES = 9;
+/** Auto-credit batching threshold (quarter of hc's 256 KiB window) and quiet timer. */
+export const AUTO_CREDIT_BATCH_BYTES = 64 * 1024;
+export const AUTO_CREDIT_QUIET_MS = 100;
 /** hc's own ceiling for one frame's payload, and for the plain hello line before framing */
 const MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 
@@ -241,6 +245,9 @@ interface OpenChannel {
   handlers: ChannelHandlers;
   /** this side sent CLOSE: hc's answering CLOSE settles it, and the stream's last bytes go unheard */
   closing?: () => void;
+  /** auto-credit bytes owed to hc for this channel */
+  owedCredit: number;
+  creditTimer?: ReturnType<typeof setTimeout> | undefined;
 }
 
 export interface HcTransport {
@@ -320,13 +327,13 @@ export class HcConnection {
     const live = () => !line.dead && opened !== undefined && line.channels.get(id) === opened && opened.closing === undefined;
     const attached = "terminal" in result ? result.terminal : null;
     const features = (await line.hello).features;
-    const automaticInput = features.includes(AUTOMATIC_INPUT_FEATURE) && (result as { automatic_input?: unknown }).automatic_input === true;
+    const automaticInput = features.includes(AUTOMATIC_INPUT_FEATURE) && "automatic_input" in result && result.automatic_input === true;
     return {
       result,
       channel: {
         id,
         automaticInput,
-        // hc 0.1.17/18/23 read_frames calls viewer_input synchronously before reading the next RPC.
+        // hc reads viewer input synchronously before reading the next RPC.
         // Its answer fences DATA at hc, not at the program. Never ask a reconnected line for this proof.
         confirmInput: async () => {
           if (!target || !attached || !live()) return false;
@@ -369,6 +376,7 @@ export class HcConnection {
             return promise;
           }
           const { promise, resolve } = Promise.withResolvers<void>();
+          this.flushChannelCredit(line, id, open);
           const timer = setTimeout(() => this.end(line, "timeout", "hc did not answer a CLOSE"), this.timeoutMs);
           open.closing = () => { clearTimeout(timer); resolve(); };
           line.transport.write(encodeFrame(id, FRAME_CLOSE, new Uint8Array(0)));
@@ -511,13 +519,14 @@ export class HcConnection {
     if (frame.kind === FRAME_DATA) {
       // credit back what was taken: hc holds a stream at 256 KiB unacknowledged
       if (!open.closing) {
-        if (open.handlers.credit !== "manual") line.transport.write(encodeFrame(frame.channel, FRAME_CREDIT, credit(frame.payload.length)));
+        if (open.handlers.credit !== "manual") this.queueChannelCredit(line, frame.channel, open, frame.payload.length);
         open.handlers.onData(frame.payload);
       }
     } else if (frame.kind === FRAME_RESIZE && !open.closing && frame.payload.length === 4) {
       const grid = new DataView(frame.payload.buffer, frame.payload.byteOffset, 4);
       open.handlers.onResize?.(grid.getUint16(0, true), grid.getUint16(2, true));
     } else if (frame.kind === FRAME_CLOSE) {
+      this.clearChannelCredit(open);
       line.channels.delete(frame.channel);
       open.closing?.();
       open.handlers.onClose(parseReason(frame.payload));
@@ -558,7 +567,7 @@ export class HcConnection {
       return;
     }
     if (call.channel && typeof channel === "number") {
-      line.channels.set(channel, { handlers: call.channel });
+      line.channels.set(channel, { handlers: call.channel, owedCredit: 0 });
       const early = line.early.get(channel) ?? [];
       line.early.delete(channel);
       for (const frame of early) this.onFrame(line, frame);
@@ -584,10 +593,49 @@ export class HcConnection {
       const channels = [...line.channels.values()];
       line.channels.clear();
       for (const open of channels) {
+        this.clearChannelCredit(open);
         open.closing?.();
         open.handlers.onClose({ reason: "connection_lost" });
       }
       try { line.transport.kill(); } catch { }
+    }
+  }
+
+  private clearChannelCredit(open: OpenChannel): void {
+    if (open.creditTimer !== undefined) {
+      clearTimeout(open.creditTimer);
+      open.creditTimer = undefined;
+    }
+    open.owedCredit = 0;
+  }
+
+  private flushChannelCredit(line: Line, id: number, open: OpenChannel): void {
+    if (open.creditTimer !== undefined) {
+      clearTimeout(open.creditTimer);
+      open.creditTimer = undefined;
+    }
+    if (line.dead || open.closing || open.owedCredit === 0) {
+      open.owedCredit = 0;
+      return;
+    }
+    const bytes = open.owedCredit;
+    open.owedCredit = 0;
+    line.transport.write(encodeFrame(id, FRAME_CREDIT, credit(bytes)));
+  }
+
+  private queueChannelCredit(line: Line, id: number, open: OpenChannel, bytes: number): void {
+    if (bytes <= 0) return;
+    open.owedCredit += bytes;
+    if (open.owedCredit >= AUTO_CREDIT_BATCH_BYTES) {
+      this.flushChannelCredit(line, id, open);
+      return;
+    }
+    if (open.creditTimer === undefined) {
+      open.creditTimer = setTimeout(() => {
+        open.creditTimer = undefined;
+        if (line.channels.get(id) === open) this.flushChannelCredit(line, id, open);
+      }, AUTO_CREDIT_QUIET_MS);
+      open.creditTimer.unref?.();
     }
   }
 }
@@ -620,6 +668,8 @@ export function parseHello(text: string): HelloInfo | string {
   if (result?.generation !== HC_GENERATION) return `hc speaks protocol generation ${String(result?.generation)}; Ovis speaks ${HC_GENERATION}`;
   if (result.framed !== true) return "hc did not switch the connection to framed mode";
   if (typeof result.version !== "string" || typeof result.core?.id !== "string" || typeof result.core.name !== "string") return "hc's hello is missing its version or core";
+  // Check every line before any queued call or attach, including after the core restarts.
+  if (!supportedHcVersion(result.version)) return HC_UPDATE_REQUIRED;
   const strings = (list: unknown): string[] => (Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : []);
   const warning = logoutWarning(result);
   return { version: result.version, core: { id: result.core.id, name: result.core.name }, methods: strings(result.methods), features: strings(result.features), ...(warning ? { logoutWarning: warning } : {}) };

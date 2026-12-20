@@ -1,3 +1,4 @@
+import { nativeBridge, nativeEnabled } from "./native-sdk.ts";
 import type { Delivered, FapError, Json, Link, Result, StopSignal, SubscribeParams } from "../../../../packages/fap-link/link.ts";
 import { type ChildPipe, linkServeCommand, spawnLinkServe, type Command, type Unavailable } from "./link-serve.ts";
 import { RETRY } from "./ops.ts";
@@ -29,8 +30,16 @@ export const EXIT_MS = 5_000;
 
 export type BridgeState = { readonly state: "none" | "starting" | "ready" } | { readonly state: "failed"; readonly reason: Unavailable; readonly detail?: string };
 
+export interface HostCallOptions {
+  readonly signal?: StopSignal | undefined;
+  readonly allowed?: (() => boolean) | undefined;
+  readonly onDispatch?: (() => void) | undefined;
+}
+
 export interface Bridge extends Link {
   status(): BridgeState;
+  /** Check the host ID and caller again on the actual pipe, including after reconnect. */
+  callOnHost(hostId: string, op: string, params: Json, options?: HostCallOptions): Promise<Result>;
 }
 
 interface Pipe {
@@ -173,15 +182,31 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     return opened;
   };
 
-  const call = async (op: string, params: Json, signal: StopSignal | undefined, resent: boolean): Promise<Result> => {
+  /** A call can leave a shared startup early. Balance its take when the new pipe eventually arrives. */
+  const openForCall = async (signal?: StopSignal): Promise<Pipe | FapError> => {
+    if (!signal) return open();
+    const aborted = linkFailure("aborted", "not_reached", "The call was stopped before it was sent.");
+    if (signal.aborted) return aborted;
+    const stopped = Promise.withResolvers<FapError>();
+    const stop = () => stopped.resolve(aborted);
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      const opening = open();
+      const result = await Promise.race([opening, stopped.promise]);
+      if (result === aborted) void opening.then(late => { if ("link" in late) settle(late); }, () => {});
+      return result;
+    } finally { signal.removeEventListener("abort", stop); }
+  };
+
+  const call = async (op: string, params: Json, limits: Parameters<PipeLink["call"]>[2], resent: boolean): Promise<Result> => {
     // checked before a child is opened: a call the pipe would refuse starts nothing
     const checked = preflight(params);
     if ("error" in checked) return { kind: "error", error: checked.error };
-    const pipe = await open();
+    const pipe = await openForCall(limits?.signal);
     if (!("link" in pipe)) return { kind: "error", error: pipe };
     let answer: Result;
     try {
-      answer = await pipe.link.call(op, checked.params, signal === undefined ? undefined : { signal });
+      answer = await pipe.link.call(op, checked.params, limits);
     } finally {
       settle(pipe);
     }
@@ -192,7 +217,7 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     // a write that may have run leaves a working pipe working (an abort or a late answer); a pipe that broke is dropped
     // where it ends (pipe.link.ended above)
     if (reason === "link_lost") drop(pipe);
-    if (RAN_NOTHING.has(reason) || (reason === "link_lost" && RETRY[op] === "read")) return call(op, checked.params, signal, true);
+    if (RAN_NOTHING.has(reason) || (reason === "link_lost" && RETRY[op] === "read")) return call(op, checked.params, limits, true);
     return answer;
   };
 
@@ -213,7 +238,21 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
       }
     },
 
-    call: (op, params, limits) => call(op, params, limits?.signal, false),
+    call: (op, params, limits) => call(op, params, limits, false),
+
+    callOnHost(hostId, op, params, { signal, allowed, onDispatch } = {}) {
+      let dispatched = false;
+      return call(op, params, {
+        ...(signal && { signal }),
+        beforeWrite(host) {
+          if (!hostId || host.host_id !== hostId) return linkFailure("host_changed", "not_reached", "The agent host has changed.");
+          if (allowed && !allowed()) return { code: "scope_denied", message: "This action is no longer allowed." };
+          if (!dispatched) onDispatch?.();
+          dispatched = true;
+          return undefined;
+        },
+      }, false);
+    },
 
     subscribe(params: SubscribeParams): AsyncIterable<Delivered> {
       return {
@@ -297,6 +336,6 @@ let shared: Bridge | undefined;
 
 /** This host process's one bridge, made on first use: its child lives only while there is work. */
 export function hostBridge(): Bridge {
-  shared ??= createBridge();
+  shared ??= nativeEnabled() ? nativeBridge() : createBridge();
   return shared;
 }

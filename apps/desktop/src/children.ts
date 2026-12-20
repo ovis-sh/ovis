@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
 import type { Saved } from "../../../packages/protocol/desktop-command-listener.ts";
+import { hcCliVersion, HC_UPDATE_REQUIRED, supportedHcVersion } from "../../../packages/protocol/hc-version.ts";
 import { WINDOW_SECRET_ENV } from "../../../packages/protocol/machines.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
 import { APP_SESSION_FILE, SHARED_SESSION, removableAddress, writeAppSession } from "../../../packages/hc/app-session.ts";
@@ -14,7 +15,6 @@ import { isFile, processStart, runProcess, windowsProcessQuery, withoutInherited
 type Env = Record<string, string | undefined>;
 
 export interface Layout {
-  bun: string;
   hc: string;
   server: string;
   serverBinary: string;
@@ -22,7 +22,7 @@ export interface Layout {
 
 export function layout(root: string, platform: NodeJS.Platform = process.platform): Layout {
   const exe = platform === "win32" ? ".exe" : "";
-  return { bun: join(root, "bin", `bun${exe}`), hc: join(root, "bin", `herdr-core${exe}`), server: join(root, "server"), serverBinary: join(root, "server", `ovis-server${exe}`) };
+  return { hc: join(root, "bin", `herdr-core${exe}`), server: join(root, "server"), serverBinary: join(root, "server", `ovis-server${exe}`) };
 }
 
 /** hc's session for the app's core: the one HC_SESSION names, else the one the install chose (coreSession.ts chosenSession) */
@@ -115,12 +115,72 @@ export function tail(text: string, lines = 20): string {
  * a running core. A core that runs on keeps its hc until it stops; Settings says when a newer one waits. An hc newer
  * than this app's (left by a newer app, before a rollback) stays selected. Gives the hc to start with.
  */
+const INSTALL_STAMP_FILE = ".hc-install-stamp.json";
+
+interface FileStamp {
+  path: string;
+  size: string;
+  mtimeNs: string;
+  ino: string;
+}
+
+interface InstallStamp {
+  bundled: FileStamp;
+  current: FileStamp;
+  set: string;
+}
+
+function fileStamp(path: string): FileStamp | null {
+  try {
+    const info = statSync(path, { bigint: true });
+    return { path, size: info.size.toString(), mtimeNs: info.mtimeNs.toString(), ino: info.ino.toString() };
+  } catch {
+    return null;
+  }
+}
+
+function sameStamp(a: FileStamp | undefined, b: FileStamp | null): boolean {
+  return a !== undefined && b !== null
+    && a.path === b.path && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ino === b.ino;
+}
+
+function matchesInstallStamp(dir: string, bundled: string, current: string): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(join(dir, INSTALL_STAMP_FILE), "utf8")) as Partial<InstallStamp>;
+    return raw.set === basename(dirname(current))
+      && sameStamp(raw.bundled, fileStamp(bundled))
+      && sameStamp(raw.current, fileStamp(current));
+  } catch {
+    return false;
+  }
+}
+
+function writeInstallStamp(dir: string, bundled: string, current: string): void {
+  const b = fileStamp(bundled);
+  const c = fileStamp(current);
+  if (b === null || c === null) return;
+  try {
+    const target = join(dir, INSTALL_STAMP_FILE);
+    const tmp = `${target}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ bundled: b, current: c, set: basename(dirname(current)) } satisfies InstallStamp));
+    renameSync(tmp, target);
+  } catch { /* best-effort acceleration; fallback hashes on next launch */ }
+}
+
 export async function installCore(bundled: string, dir: string, env: Env, log: WriteStream): Promise<string> {
   const exe = basename(bundled);
-  const current = selectedHc(dir, exe);
-  if (current !== null && sameBytes(bundled, current)) return current;
-  const [have, want] = await Promise.all([current === null ? null : hcVersion(current, env), hcVersion(bundled, env)]);
-  if (current !== null && have !== null && want !== null && compareVersions(have, want) >= 0) return current;
+  const selected = selectedHc(dir, exe);
+  // The desktop build verifies the bundled bytes against its supported pin. Only a different
+  // selected set can be a previous release. Never use that as a fallback below the minimum.
+  if (selected !== null && matchesInstallStamp(dir, bundled, selected)) return selected;
+  if (selected !== null && sameBytes(bundled, selected)) {
+    writeInstallStamp(dir, bundled, selected);
+    return selected;
+  }
+  const [have, want] = await Promise.all([selected === null ? null : hcVersion(selected, env), hcVersion(bundled, env)]);
+  const current = supportedHcVersion(have) ? selected : null;
+  if (current !== null && have !== null && want !== null && compareVersions(release(have), release(want)) >= 0) return current;
+  if (want !== null && !supportedHcVersion(want)) throw new Error(HC_UPDATE_REQUIRED);
   const name = setName(bundled, want);
   const set = join(dir, name);
   try {
@@ -131,8 +191,11 @@ export async function installCore(bundled: string, dir: string, env: Env, log: W
     log.write(`herdr-core: this app's hc could not be put in ${set} (${error instanceof Error ? error.message : String(error)}); the one in ${dirname(current)} stays selected\n`);
     return current;
   }
-  try { selectHc(dir, name); }
-  catch (error) {
+  const installed = join(set, exe);
+  try {
+    selectHc(dir, name);
+    writeInstallStamp(dir, bundled, installed);
+  } catch (error) {
     if (current !== null) {
       log.write(`herdr-core: this app's hc in ${set} could not be selected (${error instanceof Error ? error.message : String(error)}); the one in ${dirname(current)} stays selected\n`);
       return current;
@@ -140,12 +203,12 @@ export async function installCore(bundled: string, dir: string, env: Env, log: W
     log.write(`herdr-core: this app's hc in ${set} could not be selected (${error instanceof Error ? error.message : String(error)}); it is used for this start\n`);
   }
   if (current !== null) log.write(`herdr-core: this app's newer hc is in ${set}; a core running already keeps its hc until it stops\n`);
-  return join(set, exe);
+  return installed;
 }
 
 /** the folder name of the bundled hc's set (packages/hc/app-hc.ts HC_SET_NAME) */
-function setName(bundled: string, version: number[] | null): string {
-  return `hc-${version?.join(".") ?? "unknown"}-${createHash("sha256").update(readFileSync(bundled)).digest("hex").slice(0, 8)}`;
+function setName(bundled: string, version: string | null): string {
+  return `hc-${version === null ? "unknown" : release(version).join(".")}-${createHash("sha256").update(readFileSync(bundled)).digest("hex").slice(0, 8)}`;
 }
 
 /**
@@ -184,10 +247,13 @@ function placeSet(bundled: string, set: string): void {
   renameSync(aside, set);
 }
 
-export async function hcVersion(hc: string, env: Env): Promise<number[] | null> {
+async function hcVersion(hc: string, env: Env): Promise<string | null> {
   const { code, output } = await runProcess(hc, ["--version"], env, null, 10_000);
-  const match = code === 0 ? /^hc (\d+)\.(\d+)\.(\d+)/.exec(output.trim()) : null;
-  return match ? match.slice(1, 4).map(Number) : null;
+  return code === 0 ? hcCliVersion(output) : null;
+}
+
+function release(version: string): number[] {
+  return version.split(/[-+]/, 1)[0]!.split(".").map(Number);
 }
 
 export function compareVersions(a: number[], b: number[]): number {

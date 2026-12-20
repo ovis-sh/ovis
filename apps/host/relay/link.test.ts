@@ -1,12 +1,12 @@
 import { afterEach, expect, it } from "bun:test";
 import { loadRelayIdentity } from "./identity.ts";
-import { RelayLink } from "./link.ts";
+import { RelayLink, WAKE_PROBE_TIMEOUT_MS } from "./link.ts";
 import type { RelayLinkOptions } from "./link.ts";
 import { bounded, deferred, relayFixture, relayPhone, TestClock } from "./test-helpers.ts";
 import { serverChallenge, SERVER_PROOF_CLOSE, SERVER_PROOF_REQUIRED } from "../../../packages/crypto/relay-server-proof.ts";
 import { importPublicKey } from "../../../packages/mux/relay-e2ee.ts";
 import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
-import { signRelayPass } from "../../../packages/protocol/relay-pass.ts";
+import { RELAY_PASS_CLOSE, signRelayPass } from "../../../packages/protocol/relay-pass.ts";
 
 const fixtures: ReturnType<typeof relayFixture>[] = [];
 const stops: (() => Promise<unknown>)[] = [];
@@ -101,6 +101,52 @@ it("reconnects linearly from one to thirty seconds with twenty percent jitter an
   expect(attempts).toHaveLength(36);
   expect(clock.tasks.size).toBe(0);
 });
+
+for (const stall of ["opening", "heartbeat"]) {
+  it(`retries a stalled control ${stall} without waiting for a close event`, async () => {
+    const fixture = relayFixture();
+    fixtures.push(fixture);
+    const identity = loadRelayIdentity(fixture.stateDir);
+    const clock = new TestClock();
+    const sockets: WebSocket[] = [];
+    const closed: WebSocket[] = [];
+    const states: string[] = [];
+    const link = new RelayLink({
+      relay: "wss://relay.example", identity, services: fixture.app.context.services, port: fixture.app.port,
+      clock, random: () => 0.5, onState: (phase, _error, code) => states.push(code ?? phase),
+      connect: () => {
+        const socket = { send() {}, close() { closed.push(socket); } } as unknown as WebSocket;
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    stops.push(() => link.stop());
+    link.start();
+    const first = sockets[0]!;
+    if (stall === "heartbeat") {
+      first.onopen?.(new Event("open"));
+      const challenge = serverChallenge(importPublicKey(identity.public_key), { server_id: identity.server_id, role: "control", connection_id: null });
+      first.onmessage?.(new MessageEvent("message", { data: challenge.frame }));
+      first.onmessage?.(new MessageEvent("message", { data: '{"type":"sync","connection_ids":[]}' }));
+      expect(states.at(-1)).toBe("online");
+    }
+    clock.advance(stall === "opening" ? 15_000 : 30_000);
+    expect(closed).toEqual([first]);
+    expect(states.at(-1)).toBe("relay_unreachable");
+    clock.advance(999);
+    expect(sockets).toHaveLength(1);
+    clock.advance(1);
+    expect(sockets).toHaveLength(2);
+    first.onclose?.(new CloseEvent("close", { code: RELAY_PASS_CLOSE }));
+    expect(states.at(-1)).toBe("connecting");
+    sockets[1]!.onclose?.(new CloseEvent("close", { code: RELAY_PASS_CLOSE }));
+    expect(states.at(-1)).toBe("pass_required");
+    clock.advance(60_000);
+    expect(sockets).toHaveLength(2);
+    await link.stop();
+    expect(clock.tasks.size).toBe(0);
+  });
+}
 
 for (const warm of [false, true]) {
   it(`opens a warm socket only when the relay's sync says it takes one (${warm ? "it does" : "an older relay"})`, async () => {
@@ -495,7 +541,7 @@ it("counts the frames a client and this PC exchange on a relay data socket, and 
   expect(counted).toEqual({ sent: carried("pc"), received: carried("relay") });
 });
 
-it("redials immediately with reset backoff when wall time jumps ahead of monotonic time on OS wake", async () => {
+it("probes a healthy control socket on OS wake, redials dead sockets after 3 s, and cancels retry backoff immediately", async () => {
   const fixture = relayFixture();
   fixtures.push(fixture);
   const clock = new TestClock();
@@ -503,6 +549,8 @@ it("redials immediately with reset backoff when wall time jumps ahead of monoton
   let wall = 10_000_000;
   let controls = 0;
   let online = deferred<void>();
+  let pong = deferred<void>();
+  let dropPings = false;
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     fetch(request, server) { return server.upgrade(request) ? undefined : new Response(null, { status: 400 }); },
@@ -511,8 +559,11 @@ it("redials immediately with reset backoff when wall time jumps ahead of monoton
         socket.send(serverChallenge(importPublicKey(identity.public_key), { server_id: identity.server_id, role: "control", connection_id: null }).frame);
       },
       message(socket, message) {
-        if (message === '{"type":"ping"}') socket.send('{"type":"pong"}');
-        else socket.send(JSON.stringify({ type: "sync", connection_ids: [] }));
+        if (message === '{"type":"ping"}') {
+          if (!dropPings) socket.send('{"type":"pong"}');
+        } else {
+          socket.send(JSON.stringify({ type: "sync", connection_ids: [] }));
+        }
       },
     },
   });
@@ -523,7 +574,9 @@ it("redials immediately with reset backoff when wall time jumps ahead of monoton
     connect: (url) => {
       controls++;
       if (failConnect) throw new Error("offline");
-      return new WebSocket(url);
+      const socket = new WebSocket(url);
+      socket.addEventListener("message", (event) => { if (event.data === '{"type":"pong"}') pong.resolve(); });
+      return socket;
     },
     onState: (phase) => { if (phase === "online") online.resolve(); },
   });
@@ -532,29 +585,49 @@ it("redials immediately with reset backoff when wall time jumps ahead of monoton
     await bounded(online.promise);
     expect(controls).toBe(1);
 
-    // 1. Online control socket: OS sleep jump redials immediately without waiting 30 s for heartbeat timeout.
+    // 1. Healthy online control socket: OS sleep jump probes with a ping and keeps the socket alive on pong,
+    //    even if the 30 s heartbeat deadline arrives while the wake probe is active.
+    dropPings = true;
+    clock.advance(25_000); // lastPong stays at 0; next heartbeat at 30 s hits the 30 s expiry threshold
+    dropPings = false;
+    pong = deferred<void>();
+    wall += 60_000;
+    clock.advance(5_000); // 30 s: wake tick arms 3 s probe; overdue heartbeat must yield to the active wake probe
+    await bounded(pong.promise);
+    clock.advance(WAKE_PROBE_TIMEOUT_MS);
+    expect(controls).toBe(1);
+
+    // 2. Half-open / dead control socket (no pong): tears down and redials after WAKE_PROBE_TIMEOUT_MS (3 s), not 30 s.
+    dropPings = true;
     online = deferred<void>();
     wall += 60_000;
-    clock.advance(5_000);
+    clock.advance(2_000); // next wake detector tick at 10 s
+    clock.advance(WAKE_PROBE_TIMEOUT_MS - 1);
+    expect(controls).toBe(1);
+    clock.advance(1);
     await bounded(online.promise);
     expect(controls).toBe(2);
 
-    // 2. Sitting in a long retry backoff: OS sleep jump cancels backoff and reconnects at once with reset attempts.
+    // 3. Sitting in a long retry backoff: OS sleep jump cancels backoff and reconnects at once with reset attempts.
     failConnect = true;
     wall += 60_000;
-    clock.advance(5_000);
-    expect(controls).toBe(3); // failed immediately, armed 1 s retry
-    clock.advance(1_000);
-    expect(controls).toBe(4); // failed again, armed 2 s retry
-    clock.advance(2_000);
-    expect(controls).toBe(5); // failed again, armed 3 s retry
+    clock.advance(2_000); // next wake detector tick at 15 s
+    clock.advance(WAKE_PROBE_TIMEOUT_MS); // 18 s: probe expires, failed immediately, armed 1 s retry (19 s)
+    expect(controls).toBe(3);
+    clock.advance(1_000); // 19 s: failed again, armed 2 s retry (21 s)
+    expect(controls).toBe(4);
+    clock.advance(2_000); // 21 s: failed again, armed 3 s retry (24 s)
+    expect(controls).toBe(5);
+    clock.advance(3_000); // 24 s: failed again, armed 4 s retry (28 s)
+    expect(controls).toBe(6);
 
     failConnect = false;
+    dropPings = false;
     online = deferred<void>();
     wall += 60_000;
-    clock.advance(5_000);
+    clock.advance(1_000); // 25 s: wake tick cancels the 28 s retry and reconnects immediately
     await bounded(online.promise);
-    expect(controls).toBe(6);
+    expect(controls).toBe(7);
   } finally {
     await link.stop();
     await server.stop(true);

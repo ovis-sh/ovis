@@ -1,15 +1,14 @@
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpDown, BookOpen, CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Eye, EyeOff, Gauge, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Users } from "lucide-react";
+import { ArrowUpDown, BookOpen, CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Eye, EyeOff, Gauge, History, KeyRound, Monitor, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Users } from "lucide-react";
 
 import type { AgentCatalogRow } from "../../../../packages/protocol/agent-catalog.ts";
 import type { AgentSkill, AgentSkillsChange, AgentSkillsResponse } from "../../../../packages/protocol/agent-skills.ts";
-import type { AgentModelChoice, AgentModelsMissing } from "../../../../packages/protocol/agent-models.ts";
 import type { AgentIntegration, CLIProxyStatus, ProviderUsage, UsageProviderId } from "../../../../packages/protocol/protocol.ts";
 import type { UsageLoginRequest } from "../../../../packages/protocol/usage-login.ts";
 
 type FollowedSignIn = Extract<UsageLoginRequest, { provider: "claude" | "codex" }>;
 import { agentsPage, signInState, type AgentsPageRow } from "../lib/agentsPage.ts";
-import { CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, claudeModeName, codexModeName, launchChoiceFault, modelDraftAfterSync, modelSuggestions, type ClaudeLaunchMode, type CodexLaunchMode } from "../lib/agentLaunchMode.ts";
+import { CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, claudeModeName, codexModeName, type ClaudeLaunchMode, type CodexLaunchMode } from "../lib/agentLaunchMode.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { changeAgentSkills, cliProxyRequest, fetchAgentCatalog, fetchAgentSkills } from "../lib/api.ts";
 import { copyText } from "../lib/clipboard.ts";
@@ -20,7 +19,7 @@ import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { useSettings } from "../lib/settings.ts";
 import { openSetupGuide } from "../lib/setupGuide.ts";
-import { canSignInAgain, glanceWindow, isHubAccount, isSignIn, meterText, moveInOrder, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedBy, recordedNote, startedOver, usageName, useStatuslineSwitch, useUsage, windowLabel, type ShownUsage } from "../lib/usage.ts";
+import { ALL_USAGE_MACHINES, canonicalUsageSourceValue, canSignInAgain, eligibleUsageRemotes, glanceWindow, isHubAccount, isSignIn, meterText, moveInOrder, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedBy, recordedNote, refreshUsageStore, resolveUsageSource, startedOver, usageName, useStatuslineSwitch, useUsage, useUsagePc, windowLabel, type ShownUsage, type UsageMachine } from "../lib/usage.ts";
 import { userErrorMessage, type UserError } from "../lib/userError.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { AgentTile } from "./AgentTile.tsx";
@@ -42,85 +41,6 @@ export interface AgentsSettingsProps {
   onOpenGuide: () => void;
   /** `accounts`: only the plan accounts no listed agent signs in to, with the hub (Settings → Usage); else the agents */
   view?: "agents" | "accounts";
-}
-
-/** the model picker's last choice, a name typed in the box instead: a model name holds no space, so none is this */
-const OTHER_MODEL = " other";
-
-/**
- * One agent's launch defaults on one row, as Settings → Models lists them: the model a new agent starts with and its
- * effort. New workspace and New tab fill them in, still changeable there; empty leaves them to the agent.
- */
-export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, onModel, onEffort, onReset }: { agent: string; name: string; mark: ReactNode; model: string; effort: string; efforts: readonly string[]; onModel: (model: string) => void; onEffort: (effort: string) => void; onReset: () => void }) {
-  const t = useT();
-  const { fetchAgentModels } = useMachineApi();
-  const [draft, setDraft] = useState(model);
-  useEffect(() => { setDraft((current) => modelDraftAfterSync(agent, current, model)); }, [agent, model]);
-  // the models the agent itself lists (GET /api/agents/models), those a launch takes; else the names it is known to
-  // take (Claude's aliases); null while unread or where there are none, and the box stays
-  const [listed, setListed] = useState<readonly AgentModelChoice[] | null>(null);
-  // why the agent lists none, where the user can change it: said in one line under the row's name
-  const [missing, setMissing] = useState<AgentModelsMissing | null>(null);
-  // a search draws every page at once: asking starts the agent on the PC, so a row asks only when its page is open
-  const searching = useContext(SettingsQuery).length > 0;
-  useEffect(() => {
-    if (searching) return;
-    const abort = new AbortController();
-    const known = modelSuggestions(agent).map((id) => ({ id, label: id }));
-    setListed(null);
-    setMissing(null);
-    const take = (models: readonly AgentModelChoice[], why: AgentModelsMissing | null = null): void => {
-      const usable = models.filter((choice) => launchChoiceFault(agent, { model: choice.id }) === null);
-      if (abort.signal.aborted) return;
-      setListed(usable.length > 0 ? usable : known.length > 0 ? known : null);
-      setMissing(why);
-    };
-    fetchAgentModels(agent, abort.signal).then((answer) => typeof answer === "string" ? take([], answer) : take(answer?.models ?? []), () => take([]));
-    return () => abort.abort();
-  }, [agent, fetchAgentModels, searching]);
-  // once the box is typed in, it stays a box: a list that arrives late does not take the field from under the typing
-  const [typing, setTyping] = useState(false);
-  // picking Other model swaps the select for the box: the keyboard goes with it, as it does not when a row first loads
-  const box = useRef<HTMLInputElement>(null);
-  const [toBox, setToBox] = useState(false);
-  useEffect(() => { if (toBox) { box.current?.focus(); setToBox(false); } }, [toBox]);
-  const picking = listed !== null && !typing && (model === "" || listed.some((choice) => choice.id === model));
-  const invalid = launchChoiceFault(agent, { model: draft }) === "model";
-  const suggestions = listed?.map((choice) => choice.id) ?? modelSuggestions(agent);
-  const modelId = `settings-${agent}-launch-model`;
-  return (
-    <SettingsRow mark={mark} label={name} keywords={[t("Model"), ...(efforts.length > 0 ? [t("Effort")] : [])].join(" ")} htmlFor={modelId} wide resetAlso={{ changed: model !== "" || effort !== "" || draft !== "", restore: () => { setDraft(""); onReset(); } }}
-      condition={invalid ? <span id={`${modelId}-error`} className="settings-condition" role="alert">{t("One model name, without spaces.")}</span>
-        : missing !== null ? <span className="settings-condition models-missing text-text-dim">{missing === "not_installed" ? t("Not installed") : t("Sign in to {agent} to see its models", { agent: name })}</span> : undefined}>
-      <span className="models-controls grid grid-cols-[minmax(0,12rem)_minmax(0,11.5rem)] [@media(max-width:640px)]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] [@media(max-width:640px)]:w-full gap-2 min-w-0">
-        {picking ? <SettingsSelect id={modelId} aria-label={`${name} · ${t("Model")}`} value={model} onChange={(event) => {
-          if (event.target.value === OTHER_MODEL) { setTyping(true); setToBox(true); return; }
-          setDraft(event.target.value);
-          onModel(event.target.value);
-        }}>
-          <option value="">{t("Model")}: {t("Default")}</option>
-          {listed.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-          <option value={OTHER_MODEL}>{t("Other model…")}</option>
-        </SettingsSelect> : <input ref={box} id={modelId} className="input models-input w-full min-w-0" value={draft} placeholder={`${t("Model")}: ${t("Default")}`} aria-label={`${name} · ${t("Model")}`}
-          list={suggestions.length > 0 ? `${modelId}-list` : undefined} aria-invalid={invalid || undefined} aria-describedby={invalid ? `${modelId}-error` : undefined}
-          spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
-          onChange={(event) => {
-            const next = event.target.value;
-            setDraft(next);
-            setTyping(true);
-            if (launchChoiceFault(agent, { model: next }) === null && next.trim() !== model) onModel(next.trim());
-          }}
-          // an emptied box goes back to the agent's list
-          onBlur={() => { if (draft.trim() === "") setTyping(false); }} />}
-        {suggestions.length > 0 && <datalist id={`${modelId}-list`}>{suggestions.map((alias) => <option key={alias} value={alias} />)}</datalist>}
-        {/* an agent whose launch takes no effort level gets no effort choice: its cell stays, so the model boxes line up */}
-        {efforts.length > 0 ? <SettingsSelect aria-label={`${name} · ${t("Effort")}`} value={effort} onChange={(event) => onEffort(event.target.value)}>
-          <option value="">{t("Effort")}: {t("Default")}</option>
-          {efforts.map((level) => <option key={level} value={level}>{t("Effort")}: {level}</option>)}
-        </SettingsSelect> : <span aria-hidden="true" />}
-      </span>
-    </SettingsRow>
-  );
 }
 
 /** Whether a pi this PC's server starts asks before each shell command (apps/host/approvals/pi.ts). */
@@ -246,7 +166,7 @@ function AgentSkillsGroup({ watching }: { watching: boolean }) {
     <section className="settings-section" data-section="agent-skills" tabIndex={-1} aria-label={t("Agent skills")}>
       <SettingsGroup>
         <SettingsRow icon={BookOpen} label={t("Agent skills")} wide
-          description={t("Ovis keeps these skills in ~/.agents/skills and Claude Code's skills folder, current with this version, so an agent in its terminals can use Ovis. A copy you edited or linked stays as it is.")}
+          description={t("Ovis updates these skills in ~/.agents/skills and in the skills folders of Claude Code and Antigravity when present. Copies you edited or linked stay as they are.")}
           condition={status?.removed ? <span className="settings-condition">{t("Removed: Ovis installs none until you install them again.")}</span> : undefined}>
           {!watching && status !== null ? <span className="flex flex-wrap gap-2">
             {(missing || status.outdated || status.removed) && <button type="button" className="btn" disabled={busy} onClick={() => change("install")}>{status.outdated && !status.removed ? t("Update to {version}", { version: status.app_version }) : t("Install")}</button>}
@@ -427,10 +347,20 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
 }
 
 /** The status-line switch is Claude's, for networks that refuse its usage API. */
-export function PlanLimits({ watching }: { watching: boolean }) {
+export function PlanLimits({ watching, machines = [] }: { watching: boolean; machines?: readonly UsageMachine[] }) {
   const { settings, update } = useSettings();
   const t = useT();
+  const pc = useUsagePc();
   const statusline = useStatuslineSwitch(settings.showUsage);
+  const remoteMachines = eligibleUsageRemotes(machines, pc);
+  const resolved = resolveUsageSource(settings.usageSource, pc, machines);
+  const selectedSource = resolved.mode === "all"
+    ? ALL_USAGE_MACHINES
+    : resolved.mode === "local"
+      ? ""
+      : resolved.canonicalId;
+  const hasSavedSource = selectedSource !== "" && selectedSource !== ALL_USAGE_MACHINES
+    && !remoteMachines.some((machine) => canonicalUsageSourceValue(machine) === selectedSource);
   return (
     <SettingsGroup section="plan-limits" className="agents-limits">
       <SettingsRow icon={Gauge} label={t("Plan limits")} description={t("Meters of your plans' limits, on every device: Used shows the share already spent, Remaining what is left, and Off hides them.")}
@@ -438,6 +368,23 @@ export function PlanLimits({ watching }: { watching: boolean }) {
         <Segmented label={t("Plan limits")} value={settings.showUsage ? settings.usageCount : "off"} onChange={(shown) => update(shown === "off" ? { showUsage: false } : { showUsage: true, usageCount: shown })} options={[{ value: "off", label: t("Off") }, { value: "used", label: t("Used") }, { value: "left", label: t("Remaining") }] as const} />
       </SettingsRow>
       {settings.showUsage && <>
+        {(remoteMachines.length > 0 || (selectedSource !== "" && selectedSource !== ALL_USAGE_MACHINES)) && (
+          <SettingsRow icon={Monitor} label={t("Read usage from")} description={t("Combine connected PCs into one unified view, or pick a single PC. Falls back to this PC while offline.")} htmlFor="settings-usage-source" wide reset={["usageSource"]}>
+            <SettingsSelect id="settings-usage-source" value={selectedSource} disabled={watching} onChange={(event) => update({ usageSource: event.target.value })}>
+              {remoteMachines.length > 0 && <option value={ALL_USAGE_MACHINES}>{t("All PCs")}</option>}
+              <option value="">{t("This PC")}</option>
+              {remoteMachines.map((machine) => {
+                const value = canonicalUsageSourceValue(machine);
+                return (
+                  <option key={value} value={value}>
+                    {machine.state === "connected" ? machine.name : `${machine.name} · ${t("Offline")}`}
+                  </option>
+                );
+              })}
+              {hasSavedSource && <option value={selectedSource}>{`${selectedSource} · ${t("Offline")}`}</option>}
+            </SettingsSelect>
+          </SettingsRow>
+        )}
         <SettingsRow icon={CalendarClock} label={t("Limit shown")} description={t("Which limit the meter shows first: the week's or the 5-hour session's. An account without that limit shows the one closest to running out.")} wide reset={["usageGlance"]}>
           <Segmented label={t("Limit shown")} value={settings.usageGlance} onChange={(usageGlance) => update({ usageGlance })} options={[{ value: "week", label: t("Weekly") }, { value: "session", label: t("Session") }]} />
         </SettingsRow>
@@ -645,11 +592,11 @@ export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide
         body={t("Its accounts disappear from this list. The hub itself is not changed.")}
         confirmLabel={t("Remove")} onClose={() => setConfirmRemoval(false)} onConfirm={async () => {
           const status = await cliProxyRequest<CLIProxyStatus>("", { method: "DELETE" });
-          setHub(status); setConfirmRemoval(false); usage.refresh();
+          setHub(status); setConfirmRemoval(false); refreshUsageStore();
           requestAnimationFrame(() => addButton.current?.focus());
         }} />}
-      {signingIn && <UsageSignInDialog request={signingIn} onOpenTerminal={(paneId) => { setSigningIn(null); onLocalLogin(paneId); }} onSignedIn={usage.refresh} onClose={() => setSigningIn(null)} />}
-      {dialog && <UsageAccountDialog editHub={dialog.kind === "hub"} provider={dialog.kind === "add" ? dialog.provider : null} hub={hub} onHubChanged={setHub} onAccountsChanged={usage.refresh} onLocalLogin={onLocalLogin} onClose={() => setDialog(null)} />}
+      {signingIn && <UsageSignInDialog request={signingIn} onOpenTerminal={(paneId) => { setSigningIn(null); onLocalLogin(paneId); }} onSignedIn={() => refreshUsageStore()} onClose={() => setSigningIn(null)} />}
+      {dialog && <UsageAccountDialog editHub={dialog.kind === "hub"} provider={dialog.kind === "add" ? dialog.provider : null} hub={hub} onHubChanged={setHub} onAccountsChanged={() => refreshUsageStore()} onLocalLogin={onLocalLogin} onClose={() => setDialog(null)} />}
     </SettingsBare.Provider>
   );
 }

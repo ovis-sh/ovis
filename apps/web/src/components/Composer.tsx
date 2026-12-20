@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -40,7 +41,7 @@ import { onQuoted } from "../lib/chatQuote.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { commentsWait, holdsQuoteLine, messageWithComments, replyComments, replyCommentsKey, type ReplyComment } from "../lib/replyComments.ts";
 import { ReplyCommentsChip, useReplyComments } from "./ReplyComments.tsx";
-import { paneStorageId } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import {
   agentDisplayLabel,
   atSkillCommands,
@@ -67,13 +68,15 @@ import {
 import { composerFull, formatChars } from "../lib/composerLength.ts";
 import { ImageLabels, type BoxEdit } from "../lib/imageLabels.ts";
 import { paneStatus } from "../lib/status.ts";
-import { offersPart, reportedModelName, usePaneModel } from "./ComposerModel.tsx";
+import { offersPart } from "../lib/paneModel.ts";
+import { usePaneModel } from "../lib/usePaneModel.ts";
 import { activeTrigger, applyCompletion, type ActiveTrigger } from "../lib/mentions.ts";
 import { resolveComposerMenuActiveItemId } from "../lib/composerMenuHighlight.ts";
-import { enterSendsOn, quickReplyButtons, useSettings } from "../lib/settings.ts";
-import { planForPane } from "../lib/usage.ts";
+import { enterSendsOn, quickReplyButtons } from "../lib/settings.ts";
+import { useResolvedLanguage, useSettingsSelector } from "../lib/settingsSelectors.ts";
+import { matchesUsageSource, planForPane, useUsageMachines, useUsagePc } from "../lib/usage.ts";
 import { ImageLightbox } from "./ImageLightbox.tsx";
-import { SideQuestions } from "./SideQuestions.tsx";
+import { SideQuestions } from "./lazySurfaces.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { sideQuestionOf, sideQuestions } from "../lib/sideQuestions.ts";
 import { VoiceRecordingPill, useDictation } from "./VoiceInput.tsx";
@@ -95,6 +98,7 @@ export interface ComposerProps {
   backgroundTasks?: number;
   plan?: PlanSummary | null;
   backgroundWait?: boolean;
+  turnFailed?: boolean;
   metadata?: ConversationMetadata | null;
   answerHint?: string | null;
   /** the question card open now: its prompt's id, and the refusal a send gets for a reply that is none of its options, which goes with it */
@@ -109,7 +113,7 @@ export interface ComposerProps {
   role?: ClientRole;
   inert?: boolean;
   onOpenHistory?: (() => void) | undefined;
-  onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean) => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
+  onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean, withheld?: "send" | "take_back") => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
   onClaim?: (delta: 1 | -1) => void;
   onAbort: () => void;
   onUploadImage: (file: File) => Promise<string>;
@@ -157,6 +161,7 @@ export function Composer({
   backgroundTasks = 0,
   plan = null,
   backgroundWait = false,
+  turnFailed = false,
   metadata,
   answerHint = null,
   card = null,
@@ -179,15 +184,41 @@ export function Composer({
   activeRef.current = active;
   const machineId = useMachineId();
   const { fetchPaneFiles, askSideQuestion, closeSideQuestion } = useMachineApi();
-  const { settings, resolvedLanguage } = useSettings();
+  const resolvedLanguage = useResolvedLanguage();
+  const settings = useSettingsSelector(
+    (s) => s,
+    (a, b) =>
+      a.chatFontFamily === b.chatFontFamily &&
+      a.chatFontSize === b.chatFontSize &&
+      a.composerAttachLongPaste === b.composerAttachLongPaste &&
+      a.composerPasteSend === b.composerPasteSend &&
+      a.density === b.density &&
+      a.enterSends === b.enterSends &&
+      a.quickReplies === b.quickReplies &&
+      a.shortcutOverrides === b.shortcutOverrides &&
+      a.showQuickReplies === b.showQuickReplies &&
+      a.showUsage === b.showUsage &&
+      a.suggestionChip === b.suggestionChip &&
+      a.uiFontFamily === b.uiFontFamily &&
+      a.uiFontSize === b.uiFontSize &&
+      a.usageCount === b.usageCount &&
+      a.usageGlance === b.usageGlance &&
+      a.usageHidden === b.usageHidden &&
+      a.usageOrder === b.usageOrder &&
+      a.usageSort === b.usageSort &&
+      a.usageSource === b.usageSource &&
+      a.voicePolishChat === b.voicePolishChat,
+  );
   const mobile = useMediaQuery("(max-width: 640px), (pointer: coarse)");
   const viewOnly = role === "observe";
   const enterSends = enterSendsOn(settings, useMediaQuery("(pointer: coarse)"));
   const holdShortcutEnabled = settings.shortcutOverrides["hold-message"] !== null;
   // the agent the pane runs, for every decision of its kind; herdr's label is the one shown
   const kind = labelledAgent(agent);
-  const usageEnabled = settings.showUsage && !mobile && machineId === "local" && planForPane(kind, metadata?.provider) !== null;
-  const usageMeter = useComposerUsage(usageEnabled, kind, metadata?.provider, settings, resolvedLanguage);
+  const usagePc = useUsagePc();
+  const usageMachines = useUsageMachines();
+  const usageEnabled = settings.showUsage && !mobile && matchesUsageSource(settings.usageSource, machineId, usagePc, usageMachines) && planForPane(kind, metadata?.provider) !== null;
+  const usageMeter = useComposerUsage(usageEnabled, kind, metadata?.provider, settings, resolvedLanguage, machineId !== LOCAL_MACHINE);
   const { usage, usageCaption } = usageMeter;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const measurementRef = useRef<HTMLTextAreaElement | null>(null);
@@ -245,6 +276,7 @@ export function Composer({
   const [announcement, setAnnouncement] = useState<{ id: number; text: string } | null>(null);
   const announce = useCallback((text: string) => setAnnouncement((previous) => ({ id: (previous?.id ?? 0) + 1, text })), []);
   const [note, setNote] = useState<ComposerNote | null>(null);
+  const withheldDraft = useRef<{ key: string; replacements: number } | null>(null);
 
   /** the box's selection, or the caret where the box does not hold this text yet */
   const readSelection = useCallback((): { start: number; end: number; direction?: "forward" | "backward" | "none" } => {
@@ -508,7 +540,8 @@ export function Composer({
     textRef.current = value;
     setCaret(selectionStart);
     setMenuDismissed(false);
-    setNote((current) => typeof current === "object" && current !== null && "failure" in current ? current : pasteCutNote.current);
+    // a withheld message stays in Claude Code's box whatever is typed here, and so does its way out
+    setNote((current) => typeof current === "object" && current !== null && ("failure" in current || "withheld" in current) ? current : pasteCutNote.current);
   };
 
   // the box clamps at its cap without a word: the cap is said once, as it is reached, through the
@@ -663,6 +696,13 @@ export function Composer({
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
       if (!mounted.current) return;
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
+      if (typeof result === "object" && "withheld" in result) {
+        if (sentComments.length || sentAttachments.length || message !== sent) {
+          setNote(submitNote("submit_partial", result.note));
+          return;
+        }
+        withheldDraft.current = { key: draftKey, replacements };
+      }
       if (typeof result !== "boolean") setNote(result);
       if (acknowledged === null) return;
       const { text: left, edited } = acknowledged;
@@ -721,7 +761,7 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();
@@ -739,15 +779,18 @@ export function Composer({
   connectedRef.current = connected;
   const { commitWait, sendTapped, sendCommitted } = useCommitWait({ connected, drops, send, sendRef, connectedRef, textRef, textareaRef, composingRef, setNote });
 
-  const sendBeside = useCallback((deliver: () => ReturnType<typeof onSend>, draft?: string) => {
+  /** `sent`: what to do here once the PC confirms the delivery */
+  const sendBeside = useCallback((deliver: () => ReturnType<typeof onSend>, draft?: string, sent?: () => void) => {
     if (!connected || sending) return;
     if (draft === undefined) setNote(null);
     const askedOf = openCard.current;
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (!mounted.current) return;
+      if (!sent) withheldDraft.current = null;
+      if (result === true) sent?.();
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
-      if (typeof result !== "boolean") setNote(typeof result === "string" ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
+      if (typeof result !== "boolean") setNote(typeof result === "string" || "withheld" in result ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
     };
     const unconfirmed = (): void => {
       const note = t("Not confirmed. Check the terminal before sending again.");
@@ -770,6 +813,22 @@ export function Composer({
   }, [connected, draftKey, sending]);
   const sendQuick = useCallback((reply: string) => sendBeside(() => onSend(reply)), [onSend, sendBeside]);
   const sendDraft = useCallback((draft: string) => sendBeside(() => onSend(draft, draft), draft), [onSend, sendBeside]);
+  // Send it and Take it back act on the message Claude Code's box holds, which the PC checks, never on what this box holds
+  // now: it may have been edited, or a quick reply never put the message here
+  const sendWithheld = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "send"), undefined, () => {
+    const source = withheldDraft.current;
+    if (source?.key !== draftKey || source.replacements !== composerDrafts.replacements(draftKey) || textRef.current !== message) return;
+    replaceText("");
+    setCaret(0);
+    caretRef.current = 0;
+  }), [draftKey, onSend, sendBeside, replaceText]);
+  const takeBack = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "take_back"), undefined, () => {
+    if (textRef.current === message) return;
+    if (textRef.current.trim() !== "") { setNote(t("Taken back from Claude Code's input box: “{message}”", { message })); return; }
+    replaceText(message);
+    setCaret(message.length);
+    caretRef.current = message.length;
+  }), [onSend, sendBeside, replaceText]);
   const { pasteReading, pasteAndSend } = usePasteAndSend({
     connected, sending, text, saved, draftKey, draftKeyRef, send, secretUp, textRef, caretRef, setCaret, attachmentsRef, composingRef,
     mounted, drops, connectedRef, setNote,
@@ -816,7 +875,9 @@ export function Composer({
         onAbort();
         return;
       }
-      if (event.key === "Tab" && !event.shiftKey && offered !== null && textRef.current === "") {
+      // a bare → takes it too, as in Claude Code's terminal; with a modifier or text it stays the box's caret key
+      const bareRight = event.key === "ArrowRight" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+      if ((bareRight || (event.key === "Tab" && !event.shiftKey)) && offered !== null && textRef.current === "") {
         event.preventDefault();
         acceptSuggestion();
         return;
@@ -872,7 +933,7 @@ export function Composer({
   );
 
   const isWorking = agentStatus === "working";
-  const shownStatus = paneStatus({ agent_status: agentStatus, ...(backgroundWait ? { background_wait: true as const } : {}) });
+  const shownStatus = paneStatus({ agent_status: agentStatus, background_wait: backgroundWait || undefined, turn_failed: turnFailed || undefined });
   const statusCompact = composerStatusCompact(cardWidth);
   const sendShown = sending || carried.length > 0 || composerSendShown({ working: isWorking, text });
   useShownCount("composer", true, machineId);
@@ -884,17 +945,11 @@ export function Composer({
   const dictating = dictation.voice.state === "starting" || dictation.voice.state === "recording";
   useEffect(() => { if (dictating) tally(() => usageCounters.paneUse("composer_voice", machineId)); }, [dictating, machineId]);
   const hint = composerStatusHint({ uploading, connected, text: outgoing, noRoom: roomless !== undefined });
-  const { model: shownModel, effort: shownEffort } = paneModel.shown;
-  const listedModel = paneModel.state?.models.find((choice) => choice.id === shownModel);
-  const model = !shownModel ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : reportedModelName(shownModel, paneModel.state?.models ?? []);
-  // a pane whose agent names nothing yet still shows the pill where there is something to say of its model (a read that
-  // failed, or why it is picked in its terminal) or something to pick (its agent listed choices)
-  const modelShown = Boolean(shownModel || shownEffort || paneModel.trouble || paneModel.state);
   const hintText = hint === null ? null
     : hint === "no-room" ? t("{max}-character limit · {count} over", { max: formatChars(MAX_COMPOSER_CHARS), count: formatChars(roomless?.missing ?? 0) })
     : hint === "near-limit" ? composerFull(outgoing.length, MAX_COMPOSER_CHARS) ? t("{max}-character limit", { max: formatChars(MAX_COMPOSER_CHARS) }) : t("{count} characters left", { count: MAX_COMPOSER_CHARS - outgoing.length })
     : hint === "uploading" ? t("Uploading file…") : offlineSentence;
-  useLayoutEffect(fitStatus, [fitStatus, agent, shownModel, shownEffort, paneModel.state !== null, metadata?.permission_mode,
+  useLayoutEffect(fitStatus, [fitStatus, agent, paneModel.shown.model, paneModel.shown.effort, paneModel.state, paneModel.trouble, metadata?.permission_mode,
     metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, dictation.shown, backgroundTasks,
     plan?.done, plan?.total, plan?.current, statusCompact, facesLoaded, t]);
   const menuId = `composer-menu-${paneId}`;
@@ -902,6 +957,13 @@ export function Composer({
   useEffect(() => {
     if (menuOpen) document.getElementById(`${menuId}-${selectedIndex}`)?.scrollIntoView({ block: "nearest" });
   }, [menuOpen, menuId, selectedIndex, choices]);
+
+  const sideQuestionsKey = paneStorageId(machineId, paneId);
+  const hasSideQuestions = useSyncExternalStore(
+    (listener) => sideQuestions.subscribe(listener),
+    () => sideQuestions.read(sideQuestionsKey).length > 0,
+    () => false,
+  );
 
   return (
     <div className={`composer${notices ? " has-notices" : ""}`} role="group" aria-label={t("Message composer")} data-dictating={dictation.voice.state !== "idle" ? "" : undefined} inert={inert || undefined}>
@@ -919,9 +981,14 @@ export function Composer({
       <ComposerNoteLine note={note} attachments={attachments} connected={connected} sending={sending}
         cannotSend={!connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
         onRetry={retryUpload} onPasteAsText={pasteAttachmentAsText} onSendDraft={sendDraft}
-        onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)} />
+        onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)}
+        onSendWithheld={sendWithheld} onTakeBack={takeBack} />
 
-      <SideQuestions paneId={paneId} readOnly={viewOnly} onAddToMessage={addToMessage} />
+      {hasSideQuestions && (
+        <Suspense fallback={null}>
+          <SideQuestions paneId={paneId} readOnly={viewOnly} onAddToMessage={addToMessage} />
+        </Suspense>
+      )}
 
       <div
         ref={surfaceRef}
@@ -1020,8 +1087,8 @@ export function Composer({
           dictation={dictation} paneId={paneId} agent={agent} kind={kind} backgroundTasks={backgroundTasks} plan={plan} agentStatus={agentStatus}
           backgroundWait={backgroundWait} />
         <ComposerStatusRow statusRef={statusRef} hintRef={hintRef} active={active} connected={connected} shownStatus={shownStatus}
-          hint={hint} hintText={hintText} agent={agent} agentLabel={agentLabel} model={model} shownModel={shownModel} shownEffort={shownEffort}
-          modelShown={modelShown} paneModel={paneModel} metadata={metadata} mobile={mobile} usage={usageMeter} backgroundTasks={backgroundTasks} />
+          hint={hint} hintText={hintText} agent={agent} agentLabel={agentLabel} paneModel={paneModel}
+          metadata={metadata} mobile={mobile} usage={usageMeter} backgroundTasks={backgroundTasks} />
         <ComposerSendStop sendShown={sendShown} sending={sending} stopDisabled={viewOnly || !connected}
           sendDisabled={viewOnly || !connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
           onStop={() => { tally(() => usageCounters.paneUse("composer_stop", machineId)); onAbort(); }} onSend={sendTapped} />

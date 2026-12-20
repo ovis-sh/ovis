@@ -28,10 +28,12 @@ import type { SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { powershellNativeArgs, shellCommandLine } from "../../platform/shell-quote.ts";
 import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
-import { isAgyProcessName, windowsHolders } from "../../agents/agy/agy-store.ts";
+import { isAgyProcessName } from "../../agents/agy/agy-store.ts";
+import { windowsFileUsers } from "../../platform/windows-restart-manager.ts";
 import { ancestorsToRepoRoot } from "../../skills/walk.ts";
 import { startInteractiveWindowsHerdr } from "../../herdr-host/windows-herdr-start.ts";
-import ts from "typescript-api";
+import * as ts from "typescript/ast";
+import { parseSourceFile } from "../../../../scripts/ts-api.ts";
 import { codexRolloutPath, storedCwdCondition } from "../../agents/codex/codex-rollout-paths.ts";
 
 const onWindows = process.platform === "win32";
@@ -108,14 +110,14 @@ it("waits past a half-written result until the whole file is renamed into place 
 
 // A hosted Windows runner can take more than bun's default 5 s on any native call (#2104).
 it("gives every Windows-only case a budget sized for a busy hosted runner (#2104)", () => {
-  const file = ts.createSourceFile(import.meta.path, readFileSync(import.meta.path, "utf8"), ts.ScriptTarget.Latest);
+  const file = parseSourceFile(import.meta.path, readFileSync(import.meta.path, "utf8"));
   const cases: { name: string; budget: number | undefined }[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && ts.isCallExpression(node.expression) && node.expression.expression.getText(file) === "it.skipIf") {
       const [name, , budget] = node.arguments;
       cases.push({ name: name!.getText(file), budget: budget && ts.isNumericLiteral(budget) ? Number(budget.text) : undefined });
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(file);
   expect(cases.length).toBeGreaterThan(10);
@@ -291,12 +293,12 @@ it.skipIf(!onWindows)("finds this process holding an open file through Restart M
   let fd: number | undefined;
   try {
     fd = openSync(path, "w+");
-    expect(windowsHolders(path)).toContain(process.pid);
+    expect(windowsFileUsers([path])?.map(({ pid }) => pid)).toContain(process.pid);
     closeSync(fd);
     fd = undefined;
-    const after = windowsHolders(path);
+    const after = windowsFileUsers([path]);
     expect(after).not.toBeNull();
-    expect(after!).not.toContain(process.pid);
+    expect(after!.map(({ pid }) => pid)).not.toContain(process.pid);
   } finally {
     if (fd !== undefined) closeSync(fd);
     rmSync(root, { recursive: true, force: true });

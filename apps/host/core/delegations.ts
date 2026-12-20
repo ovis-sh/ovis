@@ -9,6 +9,7 @@
  * released. It restricts no other input to either pane. Kept in memory only. With no task it runs nothing: its one
  * timer exists only while a task does.
  */
+import { isAgentAtRest, isAgentBusy } from "../../../packages/protocol/agent-status.ts";
 import {
   DELEGATION_ENDED, DELEGATION_KEY_KEEP_MS, DELEGATION_REFUSALS,
   type Delegation, type DelegationRefusal, type DelegationState, type DelegationsFrame,
@@ -81,7 +82,7 @@ interface Entry {
   sending?: Sending | undefined;
   /** settles once the send ended and its result is in the record */
   readonly sent: Promise<void>;
-  /** typed with no turn the agent names (Claude, Pi): the task follows the target's own status instead */
+  /** typed with no turn the agent names (Claude, Pi, Agy): the task follows the target's own status instead */
   untracked?: boolean;
   /** the cancel on its way: a second cancel answers what this one does */
   cancelling?: Promise<Delegation> | undefined;
@@ -185,7 +186,7 @@ export class DelegationBook {
    * keeps: a pane ID a move made new is the same pane here.
    */
   delegate(source: DelegationSource, to: string, message: string, key: string, request: unknown,
-    roster: { from: string | null; to: string | null; status?: string }, pin: DelegationPin): { delegation: Delegation; sent: Promise<void>; replayed: boolean } {
+    roster: { from: string | null; to: string | null; status?: string; taskId?: string }, pin: DelegationPin): { delegation: Delegation; sent: Promise<void>; replayed: boolean } {
     const replayed = this.replay(source, key, request);
     if (replayed) return replayed;
     const from = source.pane;
@@ -196,6 +197,7 @@ export class DelegationBook {
     const now = this.tick();
     const delegation: Delegation = {
       id: this.ports.newId(), from, from_agent: roster.from, to, to_agent: roster.to,
+      ...(roster.taskId && { task_id: roster.taskId }),
       summary: summaryOf(message), state: "sent", created_at: now, updated_at: now,
     };
     const sending = this.ports.send({ id: delegation.id, paneId: to, text: message, binding: pin.binding, grant: source.grant });
@@ -260,7 +262,7 @@ export class DelegationBook {
     if (receipt.state === "outcome_unknown" && own.delegation.state !== "working" && own.delegation.turn_id === undefined && own.delegation.state !== "sent") {
       // typed with no turn named: the task stays open, following the target's status (observe), which may run it already
       own.untracked = true;
-      if (own.status === "working" || own.status === "blocked") this.update(own, { state: "working" });
+      if (isAgentBusy(own.status)) this.update(own, { state: "working" });
       return;
     }
     this.update(own, { state: RECEIPT_STATE[receipt.state], ...(receipt.turn_id === undefined ? {} : { turn_id: receipt.turn_id }) });
@@ -290,8 +292,8 @@ export class DelegationBook {
       const { delegation } = entry;
       if (delegation.to !== message.pane_id || DELEGATION_ENDED.has(delegation.state)) continue;
       entry.status = status;
-      if (entry.untracked && (status === "working" || status === "blocked") && delegation.state === "accepted") this.update(entry, { state: "working" });
-      else if (entry.untracked && (status === "idle" || status === "done") && delegation.state === "working") this.update(entry, { state: "unknown" });
+      if (entry.untracked && isAgentBusy(status) && delegation.state === "accepted") this.update(entry, { state: "working" });
+      else if (entry.untracked && isAgentAtRest(status) && delegation.state === "working") this.update(entry, { state: "unknown" });
       else if (this.waitingNow(entry) !== entry.waiting) this.update(entry, {});
     }
   }

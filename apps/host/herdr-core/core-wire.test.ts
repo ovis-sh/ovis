@@ -18,6 +18,8 @@ import { readCore, SERVER_STATUS_TTL_MS } from "../../../packages/hc/layout-ops.
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { ProcessRow } from "../platform/windows-processes.ts";
 import { type HcTerminal, LAYOUT_DOC } from "../../../packages/hc/snapshot.ts";
+import { sidebarAgents } from "../../../packages/protocol/agent-roster.ts";
+import { SUPPORTED_AGENT_KINDS } from "../../../packages/protocol/supported-agents.ts";
 import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import { opencodeRootSessions, opencodeSessionOnScreen, opencodeSessionsTitled } from "../agents/opencode/opencode.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
@@ -31,6 +33,9 @@ import { testGitEnv } from "../../../scripts/test-git.ts";
 import { connectionData, type Client } from "../core/connections.ts";
 import { createPendingDelivery, FIRST_MESSAGE_OWNER } from "../core/pending.ts";
 import { omoPanes } from "../agents/omo/omo.ts";
+import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
+import { CODEX_STARTUP_TRUST } from "../fixtures/codex-startup-trust.ts";
+import { waitingCard } from "../panes/prompt-read.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
 
@@ -64,7 +69,7 @@ class FakeCore implements HcTransport {
     if (this.plain) {
       this.plain = false;
       if (!this.answerHello) return;
-      this.controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ id: 0, jsonrpc: "2.0", result: { generation: 1, framed: true, version: "0.1.14", core: { id: "c1", name: "lab" }, methods: Object.keys(this.handlers), features: [], ...this.handlers["hello"]?.({}) as object | undefined } })}\n`));
+      this.controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ id: 0, jsonrpc: "2.0", result: { generation: 1, framed: true, version: "0.1.23", core: { id: "c1", name: "lab" }, methods: Object.keys(this.handlers), features: [], ...this.handlers["hello"]?.({}) as object | undefined } })}\n`));
       return;
     }
     this.frames(bytes);
@@ -177,7 +182,7 @@ async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {
     },
     "terminal.attach": () => ({ channel: cores.at(-1)!.channel(), terminal: terminals[0] }),
     "terminal.keys": () => ({ turn: 0 }),
-    "machine.list": () => ({ machines: machine === undefined ? [] : [{ name: machine, id: `${machine}-id`, host: machine, state: "connected", target: machine, version: "0.1.17" }] }),
+    "machine.list": () => ({ machines: machine === undefined ? [] : [{ name: machine, id: `${machine}-id`, host: machine, state: "connected", target: machine, version: "0.1.23" }] }),
     ...extra,
   };
   const spawn = () => {
@@ -302,7 +307,8 @@ describe("herdr-core adapter", () => {
 
   it("says it is herdr-core, so the browser offers only what herdr-core can do", async () => {
     const { socket } = await setup([terminal("t1")]);
-    expect(await ping(socket)).toEqual({ version: "0.1.14", protocol: 22, terminal_attach: true, runtime: "herdr-core", layout: { rename: false, split: false, move: false, arrange: false, worktrees: false } });
+    expect(await ping(socket)).toEqual({ version: "0.1.23", protocol: 22, terminal_attach: true, runtime: "herdr-core",
+      ...(process.platform === "linux" || process.platform === "darwin" ? { restore_screen: true } : {}), layout: { rename: false, split: false, move: false, arrange: false, worktrees: false } });
   });
 
   it("offers Ovis's own layout calls only on a core whose Herdr app document was never written", async () => {
@@ -2057,6 +2063,183 @@ describe("herdr-core adapter, agents", () => {
     expect(methods.lastIndexOf("terminal.get")).toBeGreaterThan(methods.indexOf("terminal.attach"));
   });
 
+  const shellPid = 1258420;
+  const jobPid = shellPid + 1;
+  const childPid = shellPid + 2;
+  const codexJob = ["/usr/bin/codex", "--no-daemon"];
+  const owner = { pid: shellPid, argv: ["/bin/bash"] };
+  const idle = { pid: shellPid, name: "bash", argv: owner.argv };
+  function jobInProc(argv: readonly string[], { direct = false, tty = 34840, session = shellPid, stale = false, state = "S", wrapped = false } = {}) {
+    const pid = direct ? shellPid : jobPid;
+    let ownerReads = 0;
+    const stat = (p: number, name: string, parent: number, group: number, sid: number, birth: number, s: string) =>
+      `${p} (${name}) ${s} ${parent} ${group} ${sid} ${tty} ${pid} ${"0 ".repeat(13)}${birth} 0`;
+    const original = fs.readFileSync;
+    const read = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof original>) => {
+      if (args[0] === `/proc/${shellPid}/stat`) return stat(shellPid, direct ? "codex" : "bash", 100, shellPid, shellPid, 123 + (stale ? ownerReads++ : 0), "S");
+      if (args[0] === `/proc/${pid}/stat`) return stat(pid, wrapped ? "sh" : "codex", shellPid, pid, session, 124, state);
+      if (args[0] === `/proc/${pid}/cmdline`) return (wrapped ? ["sh", "-c", "launcher"] : argv).join("\0") + "\0";
+      if (wrapped) {
+        if (args[0] === `/proc/${childPid}/stat`) return stat(childPid, "codex", pid, pid, session, 125, state);
+        if (args[0] === `/proc/${childPid}/cmdline`) return argv.join("\0") + "\0";
+        if (args[0] === `/proc/${pid}/task/${pid}/children`) return `${childPid} `;
+        if (typeof args[0] === "string" && args[0].endsWith("/children")) return "";
+      }
+      return original(...args);
+    }) as typeof original);
+    cleanups.push(() => { read.mockRestore(); });
+    if (wrapped) {
+      const readdir = fs.readdirSync;
+      const tasks = spyOn(fs, "readdirSync").mockImplementation(((...args: Parameters<typeof readdir>) => {
+        const match = /^\/proc\/(\d+)\/task$/u.exec(String(args[0]));
+        return match ? [match[1]!] : readdir(...args);
+      }) as typeof readdir);
+      cleanups.push(() => { tasks.mockRestore(); });
+    }
+    return read;
+  }
+
+  it("confirms a local launch before Codex reports anything and refreshes the roster", async () => {
+    jobInProc(codexJob);
+    const quiet = terminal("t1", owner);
+    const ready = { ...quiet, foreground: idle };
+    let looks = 0;
+    let started = false;
+    const { socket, cores } = await posix([ready], {
+      "events.subscribe": () => ({ channel: cores[0]!.channel(), seq: 1, terminals: [ready] }),
+      "terminal.get": () => {
+        if (!started) return ready;
+        if (++looks === 3) setSystemTime(new Date(Date.now() + 10_001));
+        return quiet;
+      },
+      "terminal.list": () => ({ terminals: [started ? quiet : ready], hidden_finished: 0 }),
+    });
+    cleanups.push(() => { setSystemTime(); });
+    expect(sidebarAgents(await sessionSnapshot(socket))).toEqual([]);
+    cores[0]!.onTyped = () => { started = true; };
+    const listening = Promise.withResolvers<void>();
+    const refreshed = Promise.withResolvers<void>();
+    const events = subscribeEvents([{ type: "layout.updated" }], {
+      onStarted: () => listening.resolve(), onEvent: (frame) => { if (frame.event === "layout.updated") refreshed.resolve(); }, onClose() {},
+    }, socket);
+    cleanups.push(() => events.close());
+    await listening.promise;
+    expect(await agentStart({ name: "codex-1", kind: "codex", paneId: "t1" }, socket)).toMatchObject({ type: "agent_started" });
+    await refreshed.promise;
+    expect(sidebarAgents(await sessionSnapshot(socket)).map((row) => row.canonicalAgent)).toEqual(["codex"]);
+    expect(cores[0]!.typed.map((write) => write.text)).toEqual(["\u0015'codex'\r"]);
+  });
+
+  it("does not confirm the launch when hc replaces the terminal during foreground verification", async () => {
+    jobInProc(codexJob);
+    const ready = { ...terminal("t1", { ...owner, foreground: idle }), created_ms: 1, identity: "first" };
+    let looks = 0;
+    const { socket, cores } = await posix([ready], {
+      "terminal.get": () => {
+        if (!cores[0]?.typed.length) return ready;
+        if (++looks === 3) setSystemTime(new Date(Date.now() + 10_001));
+        return { ...ready, foreground: null, ...(looks > 1 ? { created_ms: 2, identity: "replacement" } : {}) };
+      },
+    });
+    cleanups.push(() => { setSystemTime(); });
+    await expect(agentStart({ name: "codex-1", kind: "codex", paneId: "t1" }, socket)).rejects.toMatchObject({ code: "agent_start_failed" });
+    expect(looks).toBe(2);
+  });
+
+  it.each(["shell", "direct", "wrapped"])("shows unreported foreground Codex without authorizing writes or session binding (%s)", async (launch) => {
+    const direct = launch === "direct";
+    const read = jobInProc(codexJob, { direct, wrapped: launch === "wrapped" });
+    const { socket, cores } = await posix([terminal("t1", direct ? { ...owner, argv: codexJob } : owner)]);
+    const snapshot = await sessionSnapshot(socket);
+    expect(sidebarAgents(snapshot).map((row) => [row.pane.pane_id, row.canonicalAgent, row.agent?.agent_status])).toEqual([["t1", "codex", "unknown"]]);
+    expect(snapshot.agents[0]?.agent_session).toBeUndefined();
+    // The display-only agent is not an addressable conversation on the agent RPCs.
+    await expect(agentGet("t1", socket)).rejects.toMatchObject({ code: "agent_not_found" });
+    expect((await paneProcessInfo("t1", socket))?.foreground_processes).toEqual([]);
+    await expect(agentPrompt("t1", "first message", socket)).rejects.toMatchObject({ code: "agent_not_found" });
+    expect(cores.flatMap((core) => core.typed)).toEqual([]);
+    expect(cores.flatMap((core) => core.calls).some((call) => call.method === "terminal.send")).toBe(false);
+    read.mockRestore();
+    expect(sidebarAgents(await sessionSnapshot(socket))).toEqual([]);
+  });
+
+  it.each([0, 1, "stale"] as const)("shows Codex startup trust as a permission and handles answer %s", async (choice) => {
+    jobInProc(codexJob);
+    let text = CODEX_STARTUP_TRUST.replace("Back to Agent Command Center", "Go back to Agent Command Center");
+    const keysSent: unknown[] = [];
+    const record = terminal("t1", owner);
+    const { socket, cores } = await posix([record], {
+      hello: () => ({ version: "0.1.23", features: [AUTOMATIC_INPUT_FEATURE] }),
+      "terminal.attach": () => ({ channel: cores.at(-1)!.channel(), terminal: record, automatic_input: true }),
+      "terminal.read": () => ({ text, complete: true, how: "screen" }),
+      "terminal.keys": ({ keys }) => {
+        keysSent.push(keys);
+        if (Array.isArray(keys) && keys[0] === "down") text = text.replace("› 1.", "  1.").replace("  2.", "› 2.");
+        return { turn: 0 };
+      },
+    });
+    const previous = process.env["HERDR_SOCKET"];
+    process.env["HERDR_SOCKET"] = socket;
+    cleanups.push(() => {
+      if (previous === undefined) delete process.env["HERDR_SOCKET"];
+      else process.env["HERDR_SOCKET"] = previous;
+    });
+    const openCodeState = new OpenCodePromptState();
+    const { panes } = await sessionSnapshot(socket);
+    expect(await waitingCard(panes[0]!, panes, { openCodeState, ompLookups: new Map() })).toMatchObject({ kind: "permission" });
+    const url = new URL("http://localhost/api/pane/prompt?pane_id=t1");
+    const read = await handlePromptRequest(new Request(url), url, { openCodeState });
+    const { prompt } = await read!.json() as { prompt: { kind: string; title: string; id: string } };
+    expect(prompt).toMatchObject({ kind: "approval", title: "Trust this folder?" });
+    expect(keysSent).toEqual([]);
+    expect(cores.flatMap((core) => [...core.typed, ...core.automatic])).toEqual([]);
+    const post = new URL("/api/pane/prompt/answer", url);
+    if (choice === "stale") text += "\n› Ask Codex to do anything\n";
+    const body = JSON.stringify({ pane_id: "t1", prompt_id: prompt.id, option_index: choice === 1 ? 1 : 0 });
+    const reply = await handlePromptRequest(new Request(post, { method: "POST", body }), post, { openCodeState });
+    expect(reply?.status).toBe(choice === "stale" ? 409 : 200);
+    expect(keysSent).toEqual(choice === 1 ? [["down"]] : []);
+    expect(cores.flatMap((core) => core.automatic.map(({ text }) => text))).toEqual(choice === "stale" ? [] : ["\r"]);
+    expect(cores.flatMap((core) => core.typed)).toEqual([]);
+  });
+
+  it.each(["darwin", "win32"] as const)("does not read the local Linux job for %s", async (platform) => {
+    const read = jobInProc(codexJob);
+    const { socket } = await posix([terminal("t1", owner)], {}, platform);
+    expect(sidebarAgents(await sessionSnapshot(socket))).toEqual([]);
+    expect(read.mock.calls.some(([path]) => String(path).startsWith(`/proc/${shellPid}/`))).toBe(false);
+  });
+
+  it.each([
+    { argv: ["codex", "exec", "task"] },
+    { argv: ["codex", "exec", "task"], wrapped: true },
+    { argv: ["codex", "app-server"] },
+    { argv: ["codex", "--remote=unix:///tmp/codex.sock"] },
+    { argv: ["codex", "resume", "--remote", "unix:///tmp/codex.sock"] },
+    { argv: ["codex", "proto"] },
+    { argv: ["codex", "responses-api-proxy"] },
+    { argv: ["codex", "--help"] },
+    { argv: ["codex", "resume", "--help"] },
+    { argv: ["bash"], direct: true },
+    { argv: ["echo", "codex"] },
+    { argv: codexJob, tty: 0 },
+    { argv: codexJob, session: shellPid + 10 },
+    { argv: codexJob, stale: true },
+    { argv: codexJob, state: "Z" },
+  ])("leaves an unverified or noninteractive job off the roster: %j", async ({ argv, ...proc }) => {
+    jobInProc(argv, proc);
+    const { socket } = await posix([terminal("t1", owner)]);
+    expect(sidebarAgents(await sessionSnapshot(socket))).toEqual([]);
+    await expect(agentGet("t1", socket)).rejects.toMatchObject({ code: "agent_not_found" });
+  });
+
+  it.each([...SUPPORTED_AGENT_KINDS])("keeps reported %s and never infers it from an unreported shell's title", async (kind) => {
+    const records = [terminal("t1", { ...owner, status: { app: kind, state: "working" } }), terminal("t2", { ...owner, title: kind })];
+    jobInProc(idle.argv, { direct: true });
+    const { socket } = await posix(records);
+    expect(sidebarAgents(await sessionSnapshot(socket)).map((row) => [row.pane.pane_id, row.canonicalAgent])).toEqual([["t1", kind]]);
+  });
+
   it("types a launcher Ovis wrote in place of the agent's command, and answers once the agent it starts is in front", async () => {
     const shell = { pid: 10, name: "bash" };
     const record = terminal("t1", { cols: 90, rows: 20, pid: 10, argv: ["/bin/bash"], foreground: shell });
@@ -2515,13 +2698,78 @@ describe("herdr-core adapter, agents on Windows", () => {
     await starting;
   });
 
-  it("offers and starts no agent on another machine: this PC's table says nothing of its shell, whichever it runs", async () => {
+  it("checks hc's foreground on local Windows before scanning the process table, falling back when foreground is missing", async () => {
+    let polls = 0;
+    const shell = { pid: 10, name: "powershell.exe", argv: [POWERSHELL, ...HC_SHELL.slice(1)] };
+    const frontClaude = { pid: 11, name: "Claude.exe", argv: ["C:\\Users\\u\\.local\\bin\\Claude.exe", "--model", "x"] };
+    const record = terminal("t1", { cwd: "C:\\work", pid: 10, argv: HC_SHELL, foreground: shell });
+    const holder: { cores: FakeCore[] } = { cores: [] };
+    const ready = await setup([record], {
+      "terminal.get": () => ({ ...record, foreground: holder.cores[0]?.typed.length ? frontClaude : shell }),
+    }, undefined, undefined, {
+      platform: "win32",
+      processTable: async () => { polls += 1; return idle; },
+    });
+    holder.cores = ready.cores;
+    await agentStart({ name: "claude-1", kind: "claude", paneId: "t1" }, ready.socket);
+    // once to check the idle shell before typing; never again while polling once hc reports Claude in front
+    expect(polls).toBe(1);
+    expect(ready.cores[0]!.typed.map((w) => w.text).join("")).toBe("& 'claude'\r");
+
+    // when foreground is null after launch (older hc or nested shim), falls back to the process table
+    let fallbackPolls = 0;
+    const holder2: { cores: FakeCore[] } = { cores: [] };
+    const fallback = await setup([record], {
+      "terminal.get": () => ({ ...record, foreground: holder2.cores[0]?.typed.length ? null : shell }),
+    }, undefined, undefined, {
+      platform: "win32",
+      processTable: async () => { fallbackPolls += 1; return holder2.cores[0]?.typed.length ? [...idle, claude] : idle; },
+    });
+    holder2.cores = fallback.cores;
+    await agentStart({ name: "claude-2", kind: "claude", paneId: "t1" }, fallback.socket);
+    expect(fallbackPolls).toBe(2);
+  });
+
+  it("offers and starts agents on another machine from Windows when its core is supported, and refuses remote cores below 0.1.23", async () => {
     let reads = 0;
-    for (const [argv, name] of [[HC_SHELL, "powershell.exe"], [["/bin/bash"], "bash"]] as const) {
-      const { socket, cores } = await setup([terminal("lab/t1", { pid: 41, argv: [...argv], foreground: { pid: 41, name } })], {}, undefined, "lab", { platform: "win32", processTable: async () => { reads += 1; return idle; } });
-      expect((await agentManifests(socket)).manifests).toEqual([]);
-      await expect(agentStart({ name: "x", kind: "claude", paneId: "t1" }, socket)).rejects.toMatchObject({ code: "agent_pane_unsupported" });
-      await expect(agentStart({ name: "x", kind: "claude", paneId: "t9" }, socket)).rejects.toMatchObject({ code: "pane_not_found" });
+    // remote POSIX machine reached from a Windows host: uses POSIX quoting and remote foreground, never this PC's table
+    {
+      const shell = { pid: 41, name: "bash" };
+      const record = terminal("lab/t1", { cwd: "/home/u", pid: 41, argv: ["/bin/bash"], foreground: shell });
+      const holder: { cores: FakeCore[] } = { cores: [] };
+      const { socket, cores } = await setup([record], {
+        "terminal.get": () => ({ ...record, foreground: holder.cores[0]?.typed.length ? { pid: 42, name: "claude" } : shell }),
+      }, undefined, "lab", { platform: "win32", processTable: async () => { reads += 1; return idle; } });
+      holder.cores = cores;
+      const kinds = (await agentManifests(socket)).manifests.map((m) => m.agent);
+      expect(kinds).toContain("claude");
+      expect(kinds).toContain("codex");
+      expect(kinds).not.toContain("cmd");
+      await agentStart({ name: "x", kind: "claude", paneId: "t1" }, socket);
+      expect(cores[0]!.typed.map((w) => w.text).join("")).toBe("\u0015'claude'\r");
+    }
+    // remote Windows machine on hc >= 0.1.23: uses PowerShell quoting and remote foreground, never this PC's table
+    {
+      const shell = { pid: 41, name: "powershell.exe", argv: [POWERSHELL, ...HC_SHELL.slice(1)] };
+      const record = terminal("lab/t1", { cwd: "C:\\work", pid: 41, argv: HC_SHELL, foreground: shell });
+      const holder: { cores: FakeCore[] } = { cores: [] };
+      const { socket, cores } = await setup([record], {
+        "machine.list": () => ({ machines: [{ name: "lab", id: "lab-id", host: "lab", state: "connected", target: "lab", version: "0.1.23" }] }),
+        "terminal.get": () => ({ ...record, foreground: holder.cores[0]?.typed.length ? { pid: 42, name: "Claude.exe", argv: ["C:\\bin\\Claude.exe"] } : shell }),
+      }, undefined, "lab", { platform: "win32", processTable: async () => { reads += 1; return idle; } });
+      holder.cores = cores;
+      await expect(agentStart({ name: "x", kind: "cmd", paneId: "t1" }, socket)).rejects.toMatchObject({ code: "invalid_params" });
+      await agentStart({ name: "x", kind: "claude", paneId: "t1" }, socket);
+      expect(cores[0]!.typed.map((w) => w.text).join("")).toBe("& 'claude'\r");
+    }
+    // remote Windows machine below the hc 0.1.23 floor: refused at the remote core check without typing or scanning this PC's table
+    {
+      const shell = { pid: 41, name: "powershell.exe", argv: [POWERSHELL, ...HC_SHELL.slice(1)] };
+      const record = terminal("lab/t1", { cwd: "C:\\work", pid: 41, argv: HC_SHELL, foreground: shell });
+      const { socket, cores } = await setup([record], {
+        "machine.list": () => ({ machines: [{ name: "lab", id: "lab-id", host: "lab", state: "connected", target: "lab", version: "0.1.22" }] }),
+      }, undefined, "lab", { platform: "win32", processTable: async () => { reads += 1; return idle; } });
+      await expect(agentStart({ name: "x", kind: "claude", paneId: "t1" }, socket)).rejects.toThrow("herdr-core 0.1.23 or newer");
       expect(cores.flatMap((core) => core.typed)).toEqual([]);
     }
     expect(reads).toBe(0);
@@ -3041,23 +3289,14 @@ describe("another machine of the core, as its own PC (#2497)", () => {
   const listed = () => [terminal("t5", { cwd: "/here" }), terminal("lab/t1", { cwd: "/there", pid: 41, foreground: { name: "bash", pid: 41 } }), terminal("lab/t2", { parent: "lab/t1" }), terminal("vps/t1")];
   const LAB_LAYOUT = { spaces: [{ id: "lab-s1", name: "lab work", tabs: [{ id: "lab-s1t1", name: "", root: { type: "row", id: "r", children: [{ type: "block", id: "b1", content: { terminal: "t1" } }] } }] }] };
 
-  for (const [local, remote, trusted] of [
-    ["0.1.22", "0.1.23", false],
-    ["0.1.23", "0.1.18", false],
-    ["0.1.23", "0.1.23", true],
-    ["0.1.22", undefined, false],
-    ["0.1.23", undefined, true],
-  ] as const) it(`trusts status time: local ${local}, remote ${remote ?? "none"} → ${trusted}`, async () => {
+  for (const remote of [false, true]) it(`keeps status times in snapshots and events on a ${remote ? "remote" : "local"} core`, async () => {
     const status = { app: "codex", state: "working" };
-    const address = remote === undefined ? "t1" : "lab/t1";
-    // A 0.1.22 hub can update the remote record's status to working without updating this timestamp.
+    const address = remote ? "lab/t1" : "t1";
     const terminals = [terminal(address, { status, status_ms: 1000 })];
     let channel = 0;
     const { socket, cores } = await setup(terminals, {
-      hello: () => ({ version: local }),
-      "machine.list": () => ({ machines: remote === undefined ? [] : [{ name: "lab", id: "lab-id", state: "connected", version: remote }] }),
       "events.subscribe": () => ({ channel: channel = cores.at(-1)!.channel(), seq: 1, terminals }),
-    }, undefined, remote === undefined ? undefined : "lab");
+    }, undefined, remote ? "lab" : undefined);
     const pane = (await sessionSnapshot(socket)).panes[0];
     expect(pane).toMatchObject({ pane_id: "t1", agent_status: "working" });
     const started = Promise.withResolvers<void>();
@@ -3071,13 +3310,8 @@ describe("another machine of the core, as its own PC (#2497)", () => {
     cores.at(-1)!.notify(channel, "event", { seq: 2, type: "status", terminal: address, data: { status: { ...status, state: "blocked" }, status_ms: 2000 } });
     const frame = await received.promise;
     expect(frame).toMatchObject({ data: { pane_id: "t1", agent_status: "blocked" } });
-    if (trusted) {
-      expect(pane).toMatchObject({ core_status_time: { state: "working", status_ms: 1000 } });
-      expect(frame.data).toMatchObject({ core_status_time: { state: "blocked", status_ms: 2000 } });
-    } else {
-      expect(pane).not.toHaveProperty("core_status_time");
-      expect(frame.data).not.toHaveProperty("core_status_time");
-    }
+    expect(pane).toMatchObject({ core_status_time: { state: "working", status_ms: 1000 } });
+    expect(frame.data).toMatchObject({ core_status_time: { state: "blocked", status_ms: 2000 } });
   });
 
   it("shows only that machine's terminals, by its own addresses, laid out by its own document", async () => {
@@ -3086,6 +3320,7 @@ describe("another machine of the core, as its own PC (#2497)", () => {
     expect(snapshot.workspaces.map((w) => w.label)).toEqual(["lab work"]);
     expect(snapshot.panes.map((p) => [p.pane_id, p.cwd, p.parent_pane_id ?? null])).toEqual([["t1", "/there", null], ["t2", "/home/u", "t1"]]);
     expect(cores[0]!.calls.filter((call) => call.method === "doc.get").map((call) => call.params["on"])).toEqual(["lab-id", "lab-id"]);
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.list").map((call) => call.params["on"])).toEqual(["lab-id"]);
   });
 
   const remoteShell = terminal("lab/t1", { pid: 41, argv: ["/bin/bash"], foreground: { pid: 41, name: "bash" } });
@@ -3329,7 +3564,7 @@ describe("another machine of the core, as its own PC (#2497)", () => {
     const { socket, cores } = await setup(listed(), {
       "machine.list": () => {
         current = false;
-        return { machines: [{ name: "lab", id: "lab-id", host: "lab", state: "connected", target: "lab", version: "0.1.17" }] };
+        return { machines: [{ name: "lab", id: "lab-id", host: "lab", state: "connected", target: "lab", version: "0.1.23" }] };
       },
     }, undefined, "lab");
     const key = paneSendKeys("t1", ["down"], socket, () => true, async () => current, true, inputLedger.handOff("t1", ovisWriter("card")));
@@ -3339,7 +3574,7 @@ describe("another machine of the core, as its own PC (#2497)", () => {
 
   it("reaches no other machine that took its name after a rename", async () => {
     // lab was renamed, and vps took the name lab: its id is not lab's
-    const { socket, cores } = await setup(listed(), { "machine.list": () => ({ machines: [{ name: "lab", id: "vps-id", host: "vps", state: "connected", target: "vps", version: "0.1.17" }] }) }, undefined, "lab");
+    const { socket, cores } = await setup(listed(), { "machine.list": () => ({ machines: [{ name: "lab", id: "vps-id", host: "vps", state: "connected", target: "vps", version: "0.1.23" }] }) }, undefined, "lab");
     const failure = await paneSendText("t1", "x", socket).then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)));
     expect(failure).toBe("connect_failed");
     expect(cores[0]!.typed).toEqual([]);

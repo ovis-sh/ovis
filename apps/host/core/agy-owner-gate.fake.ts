@@ -61,7 +61,7 @@ function peer(paneId: string, attaching: () => void, record: RecordInput) {
       write(bytes) {
         if (!hello) return frames(bytes);
         hello = false;
-        const result = { generation: 1, framed: true, version: "0.1.14", core: { id: "c1", name: "lab" },
+        const result = { generation: 1, framed: true, version: "0.1.23", core: { id: "c1", name: "lab" },
           methods: ["terminal.get", "terminal.attach", "terminal.keys"], features: [] };
         send(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id: 0, result })}\n`));
       },
@@ -94,7 +94,7 @@ function queueFor(pane: PaneInfo, snapshot: SessionSnapshot) {
       await new Promise<void>(resolve => setImmediate(resolve));
     } while (previous !== tail);
   };
-  const timing = { options: { submitDelayMs: 0 }, lastTyped: new Map<string, number>(), attachments: new Map(),
+  const timing = { options: { submitDelayMs: 0, currentLifetime: () => "runtime" }, lastTyped: new Map<string, number>(), attachments: new Map(),
     SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0 };
   const submitText = createSubmitText({ ...timing, terminalAttach: async () => false, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0 });
   const delivery = createPendingDelivery({
@@ -144,7 +144,12 @@ function fixture(dir: string) {
   };
   const writes: string[] = [];
   const record: RecordInput = (method, text) => { writes.push(`${owner}:${method}:${text}`); };
-  const hooks: { read?: () => void; screen?: string } = {};
+  const hooks: { read?: () => void; screen?: string; idleScreen?: () => string } = {};
+  const unwritten = (screen: () => string) => {
+    release?.();
+    release = undefined;
+    hooks.idleScreen = screen;
+  };
   const lookup = (method: string) => {
     switch (method) {
       case "session.snapshot": return { snapshot };
@@ -153,7 +158,7 @@ function fixture(dir: string) {
       case "pane.process_info": return { process_info: { pane_id: id, shell_pid: process.ppid,
         foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }] } };
       case "pane.read": {
-        const text = pane.agent_status === "blocked" ? hooks.screen ?? question : "";
+        const text = pane.agent_status === "blocked" ? hooks.screen ?? question : hooks.idleScreen?.() ?? "";
         hooks.read?.();
         return { read: { text } };
       }
@@ -199,7 +204,7 @@ function fixture(dir: string) {
     formsAnswered.delete(id);
     chatSent.delete(id);
   };
-  return { socket, id, pane, hooks, move, owner: () => owner, writes, withCore, close, ...queueFor(pane, snapshot) };
+  return { socket, id, pane, hooks, move, unwritten, owner: () => owner, writes, withCore, close, ...queueFor(pane, snapshot) };
 }
 
 export type Fixture = ReturnType<typeof fixture>;

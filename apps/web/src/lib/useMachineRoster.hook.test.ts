@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, createElement, useCallback, useRef, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MACHINE_ACTIONS_QUERY, type Machine, type MachineEvent, type PendingKey } from "../../../../packages/protocol/machines.ts";
@@ -7,6 +7,7 @@ import { memberRow, pairingPc, phone } from "../../../host/account/pairing.test-
 import { bounded } from "../../../host/relay/test-helpers.ts";
 import { PendingKeys } from "../components/PendingKeys.tsx";
 import { declinePendingKey } from "./api.ts";
+import { browserPanels } from "./browserPanels.ts";
 import { observePaneSessions, paneSessionEvents } from "./liveSessions.ts";
 import type { MachineEventSocket } from "./machineEventStream.ts";
 import type { MachineSessionRegistry } from "./machineSession.ts";
@@ -617,6 +618,17 @@ describe("roster and health polling beside the event stream", () => {
     expect(said).toBe("connected");
   });
 
+  it("has every paired PC's own browser panels read again when the stream opens anew: a change told while it was down is not lost", async () => {
+    const told = spyOn(browserPanels, "changedOnPcs");
+    try {
+      await healthyStream();
+      const before = told.mock.calls.length;
+      await stream("lost");
+      await stream("opened");
+      expect(told.mock.calls.length).toBe(before + 1);
+    } finally { told.mockRestore(); }
+  });
+
   it("says nothing of a stream the PC turns away while its roster reads work in its place", async () => {
     await healthyStream();
     // refused for good (an account's device on a PC from before it named the roster read): the reads take over
@@ -778,6 +790,30 @@ describe("roster and health polling beside the event stream", () => {
       } finally {
         raf.restore();
       }
+    });
+
+    it("rejects a stale alert even if the newer finish has not been painted yet", async () => {
+      const raf = installFakeRaf();
+      try {
+        await stream("opened");
+        await stream([withPanes({ p1: "working", p2: "idle" })]);
+        paneStatusCalls = 0;
+        await act(async () => {
+          emitPaneStatus("p1", "done", 3);
+          emitPaneStatus("p2", "working", 1);
+          emitPaneStatus("p1", "blocked", 2);
+        });
+        expect(paneStatusCalls).toBe(2);
+        await raf.flush();
+        expect(shown[0]?.snapshot?.panes[0]).toMatchObject({ agent_status: "done", finish_id: 3 });
+        await act(async () => {
+          emitPaneStatus("p1", "blocked", 2);
+          emitPaneStatus("p1", "working", 3);
+        });
+        expect(paneStatusCalls).toBe(3);
+        await raf.flush();
+        expect(shown[0]?.snapshot?.panes[0]?.agent_status).toBe("working");
+      } finally { raf.restore(); }
     });
 
     it("coalesces hidden-tab pane-status bursts on a 250ms timer and flushes immediately when returning to visible", async () => {

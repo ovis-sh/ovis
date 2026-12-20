@@ -60,7 +60,6 @@ const runFramesUntilMoved = async () => {
   return false;
 };
 
-const descriptors = new Map<string, PropertyDescriptor | undefined>();
 let page: Page;
 let scroller: Scroller;
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
@@ -170,17 +169,14 @@ beforeEach(() => {
   Object.defineProperty(page.window, "requestAnimationFrame", { configurable: true, value: requestFrame });
   Object.defineProperty(page.window, "cancelAnimationFrame", { configurable: true, value: cancelFrame });
   const values = {
-    Node: page.window.Node, Element: page.window.Element, HTMLElement: page.window.HTMLElement, HTMLDivElement: page.window.HTMLDivElement,
-    DOMRect: page.window.DOMRect, CSS: page.window.CSS,
+    HTMLDivElement: page.window.HTMLDivElement,
+    CSS: page.window.CSS,
     requestAnimationFrame: requestFrame, cancelAnimationFrame: cancelFrame,
     WheelEvent: page.window.WheelEvent, KeyboardEvent: page.window.KeyboardEvent, PointerEvent: page.window.PointerEvent, TouchEvent: page.window.TouchEvent,
     ResizeObserver: TestResizeObserver, MutationObserver: page.window.MutationObserver,
     getSelection: page.window.getSelection.bind(page.window),
   };
-  for (const [key, value] of Object.entries(values)) {
-    descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
+  page.setGlobals(values);
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () =>
     Response.json({ source: "scrollback", scrollback: "A transcript to read", messages: [], truncated: false }),
   { preconnect: globalThis.fetch.preconnect }));
@@ -198,11 +194,6 @@ afterEach(async () => {
     for (const restore of undo.splice(0)) restore();
     fetchSpy.mockRestore();
     translationSpy.mockRestore();
-    for (const [key, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    descriptors.clear();
   }
 });
 
@@ -788,7 +779,7 @@ test("a minimap row jump still waiting for the list to settle lands on its row a
   ]).flat();
   // the list's timers run only when the test runs them, as its frames do: a slow runner runs whichever came due
   // at the end of the step it is in
-  jest.useFakeTimers();
+  jest.useFakeTimers({ doNotFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   let count = 8;
   await loadChatTimeline();
   fetchSpy.mockImplementation(Object.assign(async () => Response.json({ source: "grok-transcript", turns: turnsOf(count) }), { preconnect: globalThis.fetch.preconnect }));
@@ -1190,7 +1181,7 @@ test.each(["extend", "append"] as const)("a streaming delta can %s the live repl
     // Mount the actual chat row renderers without relying on virtual measurements in happy-dom.
     return <>{props.rows.map((row, index) => <Fragment key={row.key}>{props.renderRow(row, index)}</Fragment>)}</>;
   }
-  const loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(observeTimeline);
+  using _loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(observeTimeline);
   let deltaListener: ((frame: ConversationDeltaFrame) => void) | null = null;
   const onConversationDelta = (listener: typeof deltaListener) => { deltaListener = listener; };
   const paneId = `stable-live-row-${mode}`;
@@ -1206,38 +1197,78 @@ test.each(["extend", "append"] as const)("a streaming delta can %s the live repl
   const stream = (delta: string) => act(async () => {
     deltaListener?.({ type: "conversation-delta", pane_id: paneId, kind: "text", delta });
   });
-  try {
-    await page.render(<SettingsProvider><ChatView paneId={paneId} refreshKey={0} connected ended={false}
-      agent="codex" agentStatus="working" onConversationDelta={onConversationDelta} /></SettingsProvider>);
-    const beforeStream = timelineData;
-    expect(beforeStream).toHaveLength(mode === "extend" ? 4 : 3);
-    await stream("Live reply");
-    expect(page.container.textContent).toContain("Live reply");
-    const before = timelineData;
-    expect(before).toHaveLength(4);
-    await stream(" keeps growing");
-    expect(page.container.textContent).toContain("Live reply keeps growing");
-    expect(timelineData).toBe(before);
-    for (const [index, row] of beforeStream.entries()) expect(timelineData[index]).toBe(row);
-    if (mode === "append") {
-      const removedKey = before.at(-1)?.key;
-      await act(async () => { deltaListener?.({ type: "conversation-delta", pane_id: paneId, reset: true, resync: true }); });
-      expect(timelineData).toHaveLength(3);
-      await act(async () => { deltaListener?.({ type: "conversation-delta", pane_id: paneId, reset: true }); });
-      await stream("A new reply");
-      expect(timelineData).toHaveLength(4);
-      expect(timelineData.at(-1)?.key).not.toBe(removedKey);
-    }
-  } finally {
-    loader.mockRestore();
+  await page.render(<SettingsProvider><ChatView paneId={paneId} refreshKey={0} connected ended={false}
+    agent="codex" agentStatus="working" onConversationDelta={onConversationDelta} /></SettingsProvider>);
+  const beforeStream = timelineData;
+  expect(beforeStream).toHaveLength(mode === "extend" ? 4 : 3);
+  await stream("Live reply");
+  expect(page.container.textContent).toContain("Live reply");
+  const before = timelineData;
+  expect(before).toHaveLength(4);
+  await stream(" keeps growing");
+  expect(page.container.textContent).toContain("Live reply keeps growing");
+  expect(timelineData).toBe(before);
+  for (const [index, row] of beforeStream.entries()) expect(timelineData[index]).toBe(row);
+  if (mode === "append") {
+    const removedKey = before.at(-1)?.key;
+    await act(async () => { deltaListener?.({ type: "conversation-delta", pane_id: paneId, reset: true, resync: true }); });
+    expect(timelineData).toHaveLength(3);
+    await act(async () => { deltaListener?.({ type: "conversation-delta", pane_id: paneId, reset: true }); });
+    await stream("A new reply");
+    expect(timelineData).toHaveLength(4);
+    expect(timelineData.at(-1)?.key).not.toBe(removedKey);
   }
 });
 
+function drawRows<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {
+  return <>{props.rows.map((row, index) => <Fragment key={row.key}>{props.renderRow(row, index)}</Fragment>)}</>;
+}
+
+test("after a socket reconnect Chat waits for Codex's missing prefix and ignores a replaced reply", async () => {
+  using _loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(drawRows);
+  const paneId = "reconnect-codex";
+  let history = "first";
+  let listener: ((frame: ConversationDeltaFrame) => void) | null = null;
+  const listen = (cb: typeof listener) => { listener = cb; };
+  const stream = (item_id: string, delta: string) => act(async () => {
+    listener?.({ type: "conversation-delta", pane_id: paneId, kind: "text", item_id, delta });
+  });
+  const turns = [{ role: "user", ts: "1", parts: [{ kind: "text", text: "Check" }] }];
+  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) =>
+    (typeof input === "string" ? input : input instanceof URL ? input.href : input.url).includes("pane/conversation?")
+      ? Response.json({ source: "codex-transcript", history_id: history, turns })
+      : Response.json({ commands: [], prompt: null, outcomes: [] }), { preconnect: globalThis.fetch.preconnect }));
+  const render = (connected: boolean, refreshKey = 0) => page.render(<SettingsProvider>
+    <ChatView paneId={paneId} refreshKey={refreshKey} connected={connected} ended={false}
+      agent="codex" agentStatus="working" onConversationDelta={listen} />
+  </SettingsProvider>);
+  await render(true);
+  await stream("a", "Old reply");
+  await stream("b", "Current");
+  expect(page.container.textContent).toContain("Current");
+  await render(false);
+  await render(true);
+  await stream("b", " suffix");
+  expect(page.container.textContent).not.toContain("suffix");
+  await stream("a", "discarded");
+  expect(page.container.textContent).not.toContain("discarded");
+  turns.push({ role: "assistant", ts: "2", parts: [{ kind: "text", text: "Current missing suffix" }] });
+  await render(true, 1);
+  await stream("b", "!");
+  expect(page.container.textContent).toContain("Current missing suffix!");
+  expect(page.container.querySelectorAll(".chat-turn-agent")).toHaveLength(1);
+
+  await render(false, 1);
+  history = "other";
+  turns.pop();
+  await render(true, 2);
+  await stream("a", "Other answer");
+  expect(page.container.textContent).toContain("Other answer");
+  expect(page.container.textContent).not.toContain("Current");
+});
+
 test("an answer is marked as arriving only when it lands after the chat was opened", async () => {
-  function drawRows<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {
-    return <>{props.rows.map((row, index) => <Fragment key={row.key}>{props.renderRow(row, index)}</Fragment>)}</>;
-  }
-  const loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(drawRows);
+  using _loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(drawRows);
   const paneId = "arriving-answer";
   const turns = [
     { role: "user", ts: "2026-01-01T00:00:00Z", parts: [{ kind: "text", text: "Earlier question" }] },
@@ -1251,23 +1282,19 @@ test("an answer is marked as arriving only when it lands after the chat was open
   const view = (refreshKey: number) => page.render(<SettingsProvider><ChatView paneId={paneId} refreshKey={refreshKey} connected ended={false}
     agent="codex" agentStatus="idle" onRead={(_pane, read) => { if (read?.turns === 4) landed.resolve(); }} /></SettingsProvider>);
   const marked = () => [...page.container.querySelectorAll(".chat-turn-agent")].map((node) => node.getAttribute("data-fresh"));
-  try {
-    await view(0);
-    expect(page.container.textContent).toContain("Earlier answer");
-    expect(marked()).toEqual([null]);
-    turns.push(
-      { role: "user", ts: "2026-01-01T00:00:02Z", parts: [{ kind: "text", text: "Another question" }] },
-      { role: "assistant", ts: "2026-01-01T00:00:03Z", parts: [{ kind: "text", phase: "final_answer", text: "New answer" }] },
-    );
-    await view(1);
-    await landed.promise;
-    await act(async () => {});
-    expect(page.container.textContent).toContain("New answer");
-    expect(marked().at(-1)).toBe("true");
-    expect(marked().slice(0, -1)).toEqual([null]);
-  } finally {
-    loader.mockRestore();
-  }
+  await view(0);
+  expect(page.container.textContent).toContain("Earlier answer");
+  expect(marked()).toEqual([null]);
+  turns.push(
+    { role: "user", ts: "2026-01-01T00:00:02Z", parts: [{ kind: "text", text: "Another question" }] },
+    { role: "assistant", ts: "2026-01-01T00:00:03Z", parts: [{ kind: "text", phase: "final_answer", text: "New answer" }] },
+  );
+  await view(1);
+  await landed.promise;
+  await act(async () => {});
+  expect(page.container.textContent).toContain("New answer");
+  expect(marked().at(-1)).toBe("true");
+  expect(marked().slice(0, -1)).toEqual([null]);
 });
 
 test("hiding ChatView discards an active live-stream overlay so a missed final reset never leaves stale text below the final answer", async () => {

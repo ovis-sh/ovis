@@ -14,7 +14,7 @@ import type { Delegation } from "../../../packages/protocol/delegation.ts";
 import { hostConnection } from "./connection-kinds.ts";
 import { connectionAudit } from "../services/access/audit-log.ts";
 
-const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "session-target", "pending-target", "input-receipt", "keys-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3", "input-ledger"];
+const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "session-target", "pending-target", "input-receipt", "keys-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3", "input-ledger", "withheld-enter"];
 
 type Frame<K extends ClientMessage["type"]> = Extract<ClientMessage, { type: K }>;
 
@@ -171,6 +171,8 @@ export function createSocket({ typingLease = () => false, clients, present, stop
   };
 
   return {
+    // Terminal output already uses stream-level zstd, and control frames are tiny: avoid per-message deflate overhead.
+    perMessageDeflate: false,
     // Only a last guard: send() holds each client to OUTPUT_HARD_BYTES itself, past which Bun would drop
     // the next frame, and the queue may also hold larger frames (connections.ts `backlog`), a snapshot among
     // them, as large as herdr's largest reply together (#2566, #2573).

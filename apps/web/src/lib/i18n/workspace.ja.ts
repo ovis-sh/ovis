@@ -5,7 +5,6 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const WORKSPACE_JA: Record<string, string> = {
-  "This launch only": "今回の起動のみ",
   "Open": "開く",
   "Use folder {path}": "フォルダー {path} を使用",
   "{n} more recent folders": "最近のフォルダーをあと {n} 件",
@@ -46,7 +45,6 @@ export const WORKSPACE_JA: Record<string, string> = {
   "Resuming…": "再開中…",
   "Started {started} · last active {updated}": "開始 {started} · 最終使用 {updated}",
   "Close dialog": "ダイアログを閉じる",
-  "Directory": "作業フォルダー",
   "Optional workspace label": "ワークスペース名 (任意)",
   "Workspace label; follows the branch until you change it": "変更するまでブランチ名に従います",
   "The workspace opened, but {agent} did not start. Check that it is installed on the PC, then open it again.": "ワークスペースは開きましたが、{agent} は起動しませんでした。PC にインストールされているか確認してから、もう一度開いてください。",
@@ -56,9 +54,6 @@ export const WORKSPACE_JA: Record<string, string> = {
   "Starting shell…": "シェルを起動しています…",
   "Directory not found": "ディレクトリが見つかりません",
   "model, effort": "モデル、推論レベル",
-  "Empty: the agent's own model.": "空のままならエージェント自身のモデルを使います。",
-  "Levels depend on the model.": "選べるレベルはモデルによって異なります。",
-  "Saved as dsh-tui's default for every later session, outside Ovis too. A default set in dsh-tui's /settings wins over it.": "以降のすべての dsh-tui セッションの既定値として保存され、Ovis の外でも使われます。dsh-tui の /settings で既定値を設定している場合はそちらが優先されます。",
   "Ultracode": "Ultracode",
   "Claude Code 2.1.284 or later": "Claude Code 2.1.284 以降",
   "Dynamic workflows at any effort level. Needs Claude Code 2.1.284 or later.": "どの推論レベルでも動的ワークフローを実行します。Claude Code 2.1.284 以降が必要です。",

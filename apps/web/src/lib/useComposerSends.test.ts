@@ -272,27 +272,23 @@ for (const autoSendQueued of [false, true]) {
     ["idle without waiting evidence", [...idleBox], false],
     ["permission dialog", [waiting, "Do you want to proceed?", "❯ 1. Yes", "  2. No", "esc to cancel"], false],
   ] as const)(`Claude %s chooses safe delivery with autoSendQueued=${autoSendQueued}`, async (_name, rows, immediate) => {
-    const term = await testTerminal({ cols: 40, rows: 60, scrollback: 0 });
-    try {
-      await new Promise<void>((resolve) => term.write(rows.join("\r\n"), resolve));
-      const shown: string[] = [], deliveries: SubmitDelivery[] = [];
-      const actions = sends("claude-at-rest", { ok: true }, shown, {
-        agentStatus: "working",
-        settings: { autoSendQueued },
-        inputAtRest: () => {
-          const screen = readScreen(term.buffer.active, term.cols, term.rows);
-          return claudeMainAtRest(inputRowState("claude", screen), readScreenLines(term.buffer.active, term.rows) ?? []);
-        },
-        submitComposerMessage: (_text, delivery) => {
-          deliveries.push(delivery);
-          return Promise.resolve({ ok: true });
-        },
-      });
-      expect(await actions.composerSend("follow up")).toBe(true);
-      expect(deliveries).toEqual([autoSendQueued ? { queueAgent: "claude" } : immediate ? "immediate" : "hold"]);
-    } finally {
-      term.dispose();
-    }
+    using term = await testTerminal({ cols: 40, rows: 60, scrollback: 0 });
+    await new Promise<void>((resolve) => term.write(rows.join("\r\n"), resolve));
+    const shown: string[] = [], deliveries: SubmitDelivery[] = [];
+    const actions = sends("claude-at-rest", { ok: true }, shown, {
+      agentStatus: "working",
+      settings: { autoSendQueued },
+      inputAtRest: () => {
+        const screen = readScreen(term.buffer.active, term.cols, term.rows);
+        return claudeMainAtRest(inputRowState("claude", screen), readScreenLines(term.buffer.active, term.rows) ?? []);
+      },
+      submitComposerMessage: (_text, delivery) => {
+        deliveries.push(delivery);
+        return Promise.resolve({ ok: true });
+      },
+    });
+    expect(await actions.composerSend("follow up")).toBe(true);
+    expect(deliveries).toEqual([autoSendQueued ? { queueAgent: "claude" } : immediate ? "immediate" : "hold"]);
   });
 }
 
@@ -450,6 +446,22 @@ it("Send it sends the named draft over itself, only at once and never as an answ
   expect(await sends("send-it", { ok: true }, shown, { t, agentStatus: "working", inputAtRest: () => false, submitComposerMessage })
     .composerSend("my new message", "fix the tests")).toBe(true);
   expect(calls).toEqual([["fix the tests", "immediate", "fix the tests"], ["my new message", "hold", undefined]]);
+});
+
+it("Send it and Take it back on a withheld paste are never an answer to an open menu, and keep their way out after a refusal", async () => {
+  const calls: unknown[][] = [], answers: unknown[] = [];
+  const prompt: InteractivePrompt = {
+    id: "menu", agent: "claude", kind: "question", title: "Question", question: "?", body: null,
+    options: [{ label: "Yes", description: null }], multi_select: false, custom_option_index: null,
+  };
+  const submitComposerMessage = ((...args: unknown[]) => { calls.push(args); return Promise.resolve({ ok: false, code: "agent_blocked", message: "Claude is waiting for an answer in the terminal." } as const); }) as ComposerSendsDeps["submitComposerMessage"];
+  for (const action of ["send", "take_back"] as const) {
+    const result = await sends("withheld-open", { ok: true }, [], { answering: prompt, answerPanePrompt: async (answer) => { answers.push(answer); }, submitComposerMessage, t: (text) => text })
+      .composerSend("1", undefined, false, false, false, false, action);
+    expect(result).toMatchObject({ withheld: "1" });
+  }
+  expect(answers).toEqual([]);
+  expect(calls.map((call) => [call[0], call[1], call[10]])).toEqual([["1", "immediate", "send"], ["1", "immediate", "take_back"]]);
 });
 
 // Alt+Enter: held in the queued list for its row's Send now, whatever automatic sending says and also at rest;

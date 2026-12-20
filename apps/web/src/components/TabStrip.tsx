@@ -1,3 +1,4 @@
+import { hasOngoingWork, hasStatusMark } from "../../../../packages/protocol/agent-status.ts";
 /** The + opens a shell tab at once, as herdr's own new tab does. */
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, ArrowRightToLine, Bot, ChevronDown, CopyX, Ellipsis, Folder, FolderInput, Pencil, Pin, PinOff, Plus, Terminal, X } from "lucide-react";
@@ -33,7 +34,7 @@ import { knownStatus, paneStatus, rollupStatus, STATUS_WORD, type KnownStatus } 
 import { StatusMark } from "./StatusMark.tsx";
 import { useSidebarStatus } from "../lib/sidebarActivity.tsx";
 import { RosterPanes, useRosterSnapshot, useRosterStore } from "../lib/rosterStore.ts";
-import { useSettings } from "../lib/settings.ts";
+import { shallowEqual, useSettingsSelector, useSettingsStore } from "../lib/settingsSelectors.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { displayPaneTitle } from "./SidebarParts.tsx";
@@ -121,7 +122,16 @@ export const LONG_PRESS_CLICK_MS = 600;
 
 export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, picks, onNewTab, onNewTerminal, onMoveToWorkspace, paneActions, panelId = PANE_TABPANEL_ID, splitDrag = false, renameRequest = null, onRenameHandled, closeRequest = null, onCloseHandled, end, inHeader = false, sheet = null, onSheetClose, browserTabs = false, closable = true, phoneRow = false }: TabStripProps) {
   const t = useT();
-  const { settings, update: updateSettings } = useSettings();
+  const { update: updateSettings } = useSettingsStore();
+  const settings = useSettingsSelector(
+    (s) => ({
+      phoneTabs: s.phoneTabs,
+      pinnedTabs: s.pinnedTabs,
+      autoTabNames: s.autoTabNames,
+      statusIndicators: s.statusIndicators,
+    }),
+    shallowEqual,
+  );
   const machineId = useMachineId();
   const roster = useRosterStore();
   const sidebarStatus = useSidebarStatus();
@@ -533,7 +543,6 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
       </span>
     );
   };
-  const busyStatus = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting" || status === "done" || status === "failed";
   const newTerminal = (): void => {
     setError(null);
     void onNewTerminal().catch((reason: unknown) => setError(t("New terminal failed: {reason}", { reason: said(reason) })));
@@ -617,8 +626,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const ownPanes = (tab: HerdrTab): HerdrPane[] => snapshot.panes.filter((pane) => pane.tab_id === tab.tab_id).map((pane) => roster.pane(machineId, pane));
   // a turn that waits on its background work would lose that work too
   // also one the strip draws at work while herdr still reads it at rest: the tab's own mark says it is
-  const atWork = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting";
-  const tabAtWork = (tab: HerdrTab): boolean => rosterPanes(ownPanes(tab), selectedPane.pane_id).some((pane) => atWork(paneStatus(pane)) || atWork(knownStatus(sidebarStatus(machineId, pane))));
+  const tabAtWork = (tab: HerdrTab): boolean => rosterPanes(ownPanes(tab), selectedPane.pane_id).some((pane) => hasOngoingWork(paneStatus(pane)) || hasOngoingWork(sidebarStatus(machineId, pane)));
   // what closes with a tab, as a question names it: its one pane, or how many it has
   const whatCloses = (own: readonly HerdrPane[]): string => own.length === 1 && own[0] ? displayPaneTitle(own[0]) : t("{n} panes", { n: own.length });
   const requestClose = (tab: HerdrTab): void => {
@@ -1010,7 +1018,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                   // the middle button closes a tab, as it does a browser's
                   onAuxClick={(event) => { if (event.button === 1 && closable) { event.preventDefault(); requestClose(tab); } }}
                 >
-                  {busyStatus(status) && statusMark(status, false, compact)}
+                  {hasStatusMark(status) && statusMark(status, false, compact)}
                   {agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentMark agent={agent} size={14} /></span>
                     : (browserTabs || phoneRow || compact) && <span className="tab-strip-agent is-shell [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)] [&_svg]:text-text-dim" aria-hidden="true"><Terminal /></span>}
                   <span className={compact ? "tab-strip-label visually-hidden" : "tab-strip-label"}>{shownName}</span>
@@ -1101,7 +1109,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     return {
       id: `tab:${tab.tab_id}`, label: nameOf(tab, own), icon: Terminal,
       glyph: <span className="tab-sheet-marks inline-grid [grid-template-columns:calc(var(--dot-size)+3px)_18px] items-center justify-items-center gap-[var(--space-2)] flex-none" aria-hidden="true">{statusMark(status, true)}{agent ? <AgentMark agent={agent} size={18} /> : <Terminal aria-hidden="true" />}</span>,
-      ...(pinnedIds.has(tab.tab_id) || busyStatus(status) ? { hint: [pinnedIds.has(tab.tab_id) ? t("Pinned") : null, busyStatus(status) ? t(STATUS_WORD[status]) : null].filter(Boolean).join(" · ") } : {}),
+      ...(pinnedIds.has(tab.tab_id) || hasStatusMark(status) ? { hint: [pinnedIds.has(tab.tab_id) ? t("Pinned") : null, hasStatusMark(status) ? t(STATUS_WORD[status]) : null].filter(Boolean).join(" · ") } : {}),
       current: tab.tab_id === selectedPane.tab_id,
       run: () => {
         const pane = paneFor(tab);

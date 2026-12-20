@@ -1,10 +1,11 @@
+import { hasStatusMark, type MarkedStatus } from "../../../../packages/protocol/agent-status.ts";
 import { PanelLeftOpen, Plus, Search, Settings, Terminal } from "lucide-react";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { rosterPanes } from "../lib/dagPane.ts";
 import { useT } from "../lib/i18n.ts";
 import { machineOnline } from "../lib/relay/pcSession.ts";
 import { useRosterMachines } from "../lib/rosterStore.ts";
-import { useSettings } from "../lib/settings.ts";
+import { useSettingsSelector } from "../lib/settingsSelectors.ts";
 import { useSidebarActivity, type SidebarActivity } from "../lib/sidebarActivity.tsx";
 import { knownStatus } from "../lib/status.ts";
 import { AgentMark } from "./AgentMark.tsx";
@@ -23,7 +24,7 @@ const RAIL_ITEM_CLASS = "sidebar-rail-item group relative inline-flex items-cent
 
 const RAIL_COLUMN_CLASS = "flex flex-col items-center gap-[var(--space-1)] [@media(pointer:coarse)]:gap-[calc(var(--touch-target)-var(--control-h))]";
 
-const RAIL_STATUS_COLOR: Record<RailStatus, string> = {
+const RAIL_STATUS_COLOR: Record<MarkedStatus, string> = {
   working: "text-status-working",
   waiting: "text-status-working",
   blocked: "text-status-blocked",
@@ -44,15 +45,13 @@ export interface SidebarRailProps {
   readonly onSettings: () => void;
 }
 
-type RailStatus = "working" | "blocked" | "done" | "failed" | "waiting";
-
 interface RailEntry {
   readonly key: string;
   readonly machineId: string;
   readonly paneId: string;
   readonly label: string;
   readonly agent: string | null;
-  readonly status: RailStatus | null;
+  readonly status: MarkedStatus | null;
   readonly disabled: boolean;
   readonly current: boolean;
 }
@@ -74,7 +73,7 @@ export function SidebarRail({
   onSettings,
 }: SidebarRailProps) {
   const t = useT();
-  const { settings } = useSettings();
+  const statusIndicators = useSettingsSelector((settings) => settings.statusIndicators);
   const liveMachines = useRosterMachines(machines);
   const contextActivity = useSidebarActivity();
   const resolvedActivity = activity ?? contextActivity;
@@ -93,10 +92,7 @@ export function SidebarRail({
       );
       for (const pane of workspacePanes) {
         const known = online && pane.agent != null ? knownStatus(resolvedActivity.status(machine.id, pane)) : null;
-        const status: RailStatus | null =
-          known === "working" || known === "blocked" || known === "done" || known === "failed" || known === "waiting"
-            ? known
-            : null;
+        const status = hasStatusMark(known) ? known : null;
         const title = displayPaneTitle(pane);
         const stateNote = !online ? offlineWord : status !== null ? statusDescription(status, t) : null;
         const label = [title, title !== workspace.label ? workspace.label : null, machine.name, stateNote]
@@ -171,7 +167,7 @@ export function SidebarRail({
                 data-status={entry.status}
                 aria-hidden="true"
               >
-                <StatusMark status={entry.status} indicators={settings.statusIndicators} />
+                <StatusMark status={entry.status} indicators={statusIndicators} />
               </span>
             )}
           </button>

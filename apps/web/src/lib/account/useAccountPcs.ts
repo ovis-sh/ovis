@@ -10,13 +10,21 @@ import { ACCOUNT_PCS_CHANGED_EVENT, myPcs, type MyPc } from "./myPcs.ts";
 import { ApiError, type AccountPcEntry, type AccountPcState } from "@ovis/sdk/host";
 import { fetchRelay, checkAccountPcs, pairAccountPc, startAccountPc } from "../api.ts";
 import { useT } from "../i18n.ts";
-import { deviceOs } from "../phone.ts";
+import { useOwnWindowRedirect } from "./ownWindow.ts";
+import { pcListKey } from "./signInKey.ts";
+import { deviceOs, thisDeviceLabel } from "../phone.ts";
 import { clearPcRemoved } from "../relay/removedPcs.ts";
 
 /** One of the account's PCs as the sidebar lists it. */
 export type AccountPcRow = AccountPcEntry & Partial<Pick<MyPc, "added_at">>;
 export type ListedAccountPc = AccountPcRow | MyPc;
+type BrowserMode = "local" | "remote" | false;
+
 interface AccountListing {
+  /** The browser sign-in that registered its own key. Null leaves this browser without a key. */
+  readonly browserSignInId?: string | null;
+  /** Keyless browsers can ask one PC to approve a pairing, only under the sign-in that read its row. */
+  readonly pairSignInId?: string | undefined;
   readonly account: string;
   readonly pcs: readonly ListedAccountPc[];
 }
@@ -25,7 +33,7 @@ interface AccountListing {
 export interface AccountPcsSource {
   readonly store?: AccountStore;
   /** Pairing targets, or the whole directory including PCs without a verified target. */
-  list(view?: "directory"): Promise<AccountListing | null>;
+  list(view?: "directory", browser?: BrowserMode): Promise<AccountListing | null>;
   /** the account this page is signed in to; null when it is not */
   account(): Promise<string | null>;
   /** says, under the sign-in the list was read with, that this PC's server waits at `serverId` with `key` */
@@ -34,24 +42,33 @@ export interface AccountPcsSource {
 
 /** The page's own sign-in (docs/account.md): the directory nobody vouches for, each entry's key checked against its id (myPcs). */
 export function signedInAccount(service: Pick<AccountService, "session" | "forSignIn"> = new AccountService({ store: indexedAccountStore })): AccountPcsSource {
-  let bound: AccountService | null = null;
   /** the account the list was last read for */
   let listedFor: string | null = null;
   return {
     async account() {
       return (await service.session())?.account ?? null;
     },
-    async list(view) {
+    async list(view, browser) {
       const session = await service.session();
       if (session === undefined) return null;
-      bound = service.forSignIn(session);
+      const bound = service.forSignIn(session);
       listedFor = session.account;
-      const listed = await bound.listPcs();
-      const pcs = myPcs(listed, [], { now: accountNow() }).flatMap((pc): ListedAccountPc[] => {
+      const [listed, key] = await Promise.all([
+        bound.listPcs(),
+        browser ? pcListKey(indexedAccountStore, bound, session, thisDeviceLabel(), browser === "local") : undefined,
+      ]);
+      const pcs = myPcs(listed, [], { now: accountNow(), registered: key != null }).flatMap((pc): ListedAccountPc[] => {
         // A directory entry alone cannot accept another device. Its first Add has a separate request card.
         if (pc.joined !== true || pc.join === undefined) return view === "directory" ? [pc] : [];
         return [{ ...pc, ...pc.join }];
       });
+      if (browser) {
+        // The directory ranks by live status. Keep one order through checks, wakeups and page reloads.
+        pcs.sort((a, b) => a.name.localeCompare(b.name) || a.server_id.localeCompare(b.server_id));
+        const current = await service.session();
+        if (current?.account !== session.account || current.sign_in_id !== session.sign_in_id) return null;
+        return { account: session.account, pcs, browserSignInId: key?.sign_in_id ?? null, pairSignInId: key ? undefined : current.sign_in_id };
+      }
       return { account: session.account, pcs };
     },
     async admit(serverId, label, key) {
@@ -228,8 +245,9 @@ type AccountPcFailure = { server_id: string; message: string; code?: string; sig
 /** What a row says of an add that failed, in the page's language: the PC's server says it in English only. */
 function failureWords(error: unknown, t: ReturnType<typeof useT>): string {
   switch (error instanceof ApiError ? error.code : null) {
-    case "account_pc_refused": return t("That PC did not take the request. Only a device of your account that is paired with that PC can let another PC in there.");
-    case "account_pc_declined": case "account_pc_unanswered": return t("Not approved");
+    case "account_pc_refused": return t("That PC did not take the request. Check account access and the Ovis version on that PC.");
+    case "account_pc_declined": return t("Not approved");
+    case "account_pc_unanswered": return t("That PC did not respond in time. Try again.");
     case "account_pc_outdated": return t("Update Ovis on that PC");
     case "account_pc_offline": return t("Can't reach the PC");
     case null:
@@ -239,13 +257,12 @@ function failureWords(error: unknown, t: ReturnType<typeof useT>): string {
 
 /**
  * `enabled` gates the directory read. With `canCheck`, each eligible peer is asked whether it would pair, so a
- * PC slow to answer (offline) holds no other row on Checking…. Add has this PC's server pair with it through the relay
- * once a member of the account approves it on another device (docs/remote-pcs.md, "Through the relay"), then
- * hands the new PC to `onAdded`. With `expect`, only that account's PCs are kept, and a press asks nothing once this page
+ * PC slow to answer (offline) holds no other row on Checking…. Add uses the page's sign-in to admit this PC's key,
+ * then hands the paired PC to `onAdded`. With `expect`, only that account's PCs are kept, and a press asks nothing once this page
  * is signed in to another account or none. Reading the directory doesn't need this PC's relay; losing permission to
  * check ends a pairing under way without losing the directory.
  */
-export function useAccountPcs({ machines, source, enabled = true, canCheck = enabled, expect, refresh = 0, onAdded }: { machines: readonly Machine[]; source?: AccountPcsSource; enabled?: boolean; canCheck?: boolean; expect?: string; /** bumped to read the list again (a window that came back), with a pairing under way kept */ refresh?: number; onAdded: (machine: Machine) => void }): AccountPcs & { directory: readonly ListedAccountPc[]; answerOf(serverId: string): AccountPcAnswer | undefined } {
+export function useAccountPcs({ machines, source, enabled = true, canCheck = enabled, expect, refresh = 0, browser = false, onAdded }: { browser?: BrowserMode; machines: readonly Machine[]; source?: AccountPcsSource; enabled?: boolean; canCheck?: boolean; expect?: string; /** bumped to read the list again (a window that came back), with a pairing under way kept */ refresh?: number; onAdded: (machine: Machine) => void }): AccountPcs & { pairSignInId: string | undefined; browserSignInId: string | null | undefined; directory: readonly ListedAccountPc[]; answerOf(serverId: string): AccountPcAnswer | undefined } {
   const t = useT();
   const account = useRef<AccountPcsSource | null>(null);
   account.current ??= source ?? signedInAccount();
@@ -373,12 +390,14 @@ export function useAccountPcs({ machines, source, enabled = true, canCheck = ena
   useEffect(() => {
     if (!enabled) { setListing(null); return; }
     let live = true;
-    account.current!.list("directory").then(read => { if (live) setListing(read); }, (error: unknown) => {
+    account.current!.list("directory", browser).then(read => { if (live) setListing(read); }, (error: unknown) => {
       console.warn("Ovis: the account's PCs could not be read", error instanceof Error ? error.name : error);
-      if (live) setListing(null);
+      // A failed refresh says nothing about a live device session. A sign-out or a different
+      // account still clears it, as does a successful directory read without the PC.
+      if (live) setListing(previous => browser && previous?.account === expect && !(error instanceof SignedOutError) ? previous : null);
     });
     return () => { live = false; };
-  }, [enabled, expect, refresh, changes]);
+  }, [enabled, expect, refresh, changes, browser]);
   const read = enabled && (expect === undefined || listing?.account === expect) ? listing : null;
   useEffect(() => {
     if (!canCheck || (expect !== undefined && own === undefined)) {
@@ -639,11 +658,11 @@ export function useAccountPcs({ machines, source, enabled = true, canCheck = ena
     }
   };
   const answerOf = (serverId: string) => canCheck ? states.get(serverId) : undefined;
-  return { directory: read?.pcs ?? [], pcs, stateOf: (serverId) => answerOf(serverId)?.state, answerOf, pairing, failure, add };
+  return { browserSignInId: read?.browserSignInId, pairSignInId: read?.pairSignInId, directory: read?.pcs ?? [], pcs, stateOf: (serverId) => answerOf(serverId)?.state, answerOf, pairing, failure, add };
 }
 
 /** The page's one account-PC read. No PC is asked until this page is signed in and its own relay belongs to that account. */
-export function usePageAccountCheck(machines: readonly Machine[], onAdded: (machine: Machine) => void, watching: boolean, supplied?: AccountPcsSource) {
+export function usePageAccountCheck(machines: readonly Machine[], onAdded: (machine: Machine) => void, watching: boolean, supplied?: AccountPcsSource, browser = false) {
   const [source] = useState(() => supplied ?? signedInAccount());
   const asking = machines.find(machine => machine.kind === "local")?.server_id;
   const mayAsk = !watching && asking !== undefined;
@@ -679,6 +698,7 @@ export function usePageAccountCheck(machines: readonly Machine[], onAdded: (mach
   }, [reads, source]);
   const [joinedAccount, setJoined] = useState<string | null>(null);
   const [autoLink, setAutoLink] = useState(false);
+  const redirect = useOwnWindowRedirect(browser && mayAsk && !autoLink);
   useEffect(() => {
     if (mine === null || !mayAsk) { setJoined(null); return; }
     let live = true;
@@ -694,7 +714,8 @@ export function usePageAccountCheck(machines: readonly Machine[], onAdded: (mach
     return () => { live = false; };
   }, [mine, mayAsk, reads]);
   const joined = mayAsk && mine !== null && mine === joinedAccount;
-  const pcs = useAccountPcs({ machines, source, enabled: mine !== null, canCheck: joined, ...(mine === null ? {} : { expect: mine }), refresh: reads, onAdded });
+  const mode = browser && mayAsk && !autoLink ? (redirect ? "local" : "remote") : false;
+  const pcs = useAccountPcs({ machines, source, enabled: mine !== null && (!mode || redirect !== undefined), canCheck: joined, browser: mode, ...(mine === null ? {} : { expect: mine }), refresh: reads, onAdded });
   const accountCheck = mine === null ? null : { account: mine, joined, reads, autoLink, pcs, source, asking: asking ?? "" };
   return { accountCheck, refreshAccount };
 }

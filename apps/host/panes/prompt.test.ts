@@ -19,6 +19,7 @@ import { noteSubmitted, lastChatSubmitted } from "./command-sends.ts";
 import { answerKeys } from "./prompt-answer-keys.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt, waitingKindOf } from "./prompt-read.ts";
 import { handlePromptRequest } from "./prompt.ts";
+import { CODEX_STARTUP_TRUST } from "../fixtures/codex-startup-trust.ts";
 
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { parseFallbackPrompt } from "../dialogs/fallback.ts";
@@ -960,6 +961,18 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     expect(trust).toMatchObject({ kind: "approval", title: "Trust this folder?" });
     expect(labels(trust)).toEqual(["Trust and continue", "Open restricted"]);
     expect(answerKeys(trust!, { option_index: 0 })).toEqual([{ keys: ["enter"] }]);
+  });
+
+  test.each([CODEX_STARTUP_TRUST, CODEX_STARTUP_TRUST.replace("Back to Agent Command Center", "Go back to Agent Command Center")
+    .replace("esc back · ^c quit", "esc back\n  · ^C quit")])("recognizes the Codex 0.177.4 trust footer and no stale copy", (screen) => {
+    const trust = parseInteractivePrompt("codex", screen);
+    expect(trust).toMatchObject({ kind: "approval", title: "Trust this folder?" });
+    expect(waitingKindOf(trust!)).toBe("permission");
+    expect(answerKeys(trust!, { option_index: 0 })).toEqual([{ keys: ["enter"] }]);
+    expect(answerKeys(trust!, { option_index: 1 })).toEqual([{ keys: ["down"] }, { keys: ["enter"] }]);
+    expect(parseInteractivePrompt("codex", screen + "\n› Ask Codex to do anything\n")).toBeNull();
+    expect(parseInteractivePrompt("codex", screen.replace("Trust this folder?", "Would you like to run the following command?"))).toBeNull();
+    expect(parseInteractivePrompt("codex", screen.replace("Trust and continue", "Apply changes"))).toBeNull();
   });
 
   test("does not read Codex's update prompt as an approval under a question-like line", () => {
@@ -2865,8 +2878,20 @@ describe("Claude's suggested next prompt", () => {
     expect(parseClaudeSuggestion(screen('❯ \u001b[2mTry "how does <filepath> work?"\u001b[0m'))).toBeNull();
   });
 
+  test("reads it under a named session's rule, which holds the name", () => {
+    const named = (input: string, top = "─".repeat(47) + " my-session ─") =>
+      screen(input).replace(RULE, `\u001b[0m\u001b[38;2;136;136;136m${top}\u001b[0m`);
+    expect(parseClaudeSuggestion(named("❯\u00a0\u001b[0m\u001b[2mrun the tests\u001b[0m"))).toBe("run the tests");
+    expect(parseClaudeSuggestion(named("❯\u00a0\u001b[0m\u001b[38;2;95;95;95mrun the tests\u001b[0m"))).toBe("run the tests");
+    expect(parseClaudeSuggestion(named("❯\u00a0run the tests"))).toBeNull();
+    expect(parseClaudeSuggestion(named('❯ \u001b[2mTry "fix typecheck errors"\u001b[0m'))).toBeNull();
+    // a labeled line shorter than the box's bottom rule, or an indented one, is output, not the box's rule
+    expect(parseClaudeSuggestion(named("❯ \u001b[2mrun the tests\u001b[0m", "── results ──"))).toBeNull();
+    expect(parseClaudeSuggestion(named("❯ \u001b[2mrun the tests\u001b[0m", "  " + "─".repeat(47) + " my-session ─"))).toBeNull();
+  });
+
   test("a truecolor foreground is not dim: its 2 is the color mode", () => {
-    expect(parseClaudeSuggestion(screen("❯ \u001b[38;2;153;153;153mnot a suggestion\u001b[0m"))).toBeNull();
+    expect(parseClaudeSuggestion(screen("❯ \u001b[38;2;215;119;87mnot a suggestion\u001b[0m"))).toBeNull();
   });
 
   test("only the input box: not a ❯ line without its rules, nor a box of several lines", () => {
@@ -2905,6 +2930,20 @@ describe("Claude's suggested next prompt", () => {
     // a named session labels its rule
     expect(draft(screen("❯ typed", "──── my-session ─"))).toBe(true);
     expect(draft("❯ loose text\nmore")).toBe(false);
+  });
+
+  test("Claude's tip and suggestion in a grey foreground (Claude Code 2.1.350) are no draft; typed words are", () => {
+    // the input row as herdr's ANSI read gave it on 2.1.350: the tip in 38;2;95;95;95, not dim
+    const draft = (ansi: string) => claudeInputDraft(ansi.replace(ANSI_RE, ""), ansi);
+    expect(draft(screen('\u276f\u00a0\u001b[0m\u001b[38;2;95;95;95mTry "fix typecheck errors"\u001b[0m'))).toBe(false);
+    expect(draft(screen("\u276f \u001b[38;5;244mrun the tests\u001b[39m"))).toBe(false);
+    expect(draft(screen("\u276f \u001b[90mrun the tests\u001b[0m"))).toBe(false);
+    expect(parseClaudeSuggestion(screen("\u276f \u001b[38;2;153;153;153mrun the tests\u001b[0m"))).toBe("run the tests");
+    // typed text: default foreground, a color that is not grey, or grey only up to a reset
+    expect(draft(screen('\u276f Try "fix typecheck errors"'))).toBe(true);
+    expect(draft(screen("\u276f \u001b[38;2;255;255;255mtyped\u001b[0m"))).toBe(true);
+    expect(draft(screen("\u276f \u001b[38;2;95;95;96mtyped\u001b[0m"))).toBe(true);
+    expect(draft(screen("\u276f \u001b[38;2;95;95;95mgrey\u001b[39m typed"))).toBe(true);
   });
 
   test("Claude's tip drawn without colors (NO_COLOR, #926) is no draft; other plain words are", () => {

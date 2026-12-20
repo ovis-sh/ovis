@@ -7,7 +7,7 @@ import { lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { meetsMinVersion, parseVersion } from "../../../packages/protocol/agent-catalog.ts";
 import { terminalWire } from "../../../packages/protocol/agent-descriptions.ts";
-import { codexArgsAt } from "../agents/codex/codex-executable.ts";
+import { codexArgsAt } from "../herdr-core/codex-executable.ts";
 import type { HarnessTask } from "../agents/common/command-driver.ts";
 import { shellCommandLine } from "../platform/shell-quote.ts";
 import type { ApprovalDecision, ApprovalRequest, ApprovalSource } from "./hub.ts";
@@ -42,8 +42,6 @@ export const COMMAND_MS = 5_000;
 export const SOCKET_LOOK_MS = 50;
 /** How many ended turns of a pane's own thread are remembered, for a turn/start answered after its turn was over. */
 export const COMPLETED_KEPT = 32;
-/** The most pages of `model/list` read (0.171.0 answers its whole list in one). */
-export const MODEL_PAGES = 8;
 export const SOCKET_NAME = "codex.sock";
 export const LAUNCH_PREFIX = "ovis-codex-";
 /** A path a `unix://` address and a `ws+unix://` URL both take as it is, and under the shortest limit on one. */

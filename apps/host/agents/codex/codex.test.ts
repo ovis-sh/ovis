@@ -448,6 +448,47 @@ describe("Codex queued questions (request_user_input_async)", () => {
     expect((await unansweredCodexQuestions(path)).map((question) => question.title)).toEqual(["First?", "Second?"]);
   });
 
+  it("does not return a stale in-flight scan when a reply is appended before a concurrent caller starts", async () => {
+    dir = mkdtempSync(join(tmpdir(), "ovis-codex-questions-"));
+    const path = join(dir, "rollout.jsonl");
+    writeFileSync(path, `${jsonl(message("user", "go"), ask("call_x", [{ title: "First?", options: ["a"] }]))}\n`);
+    let pause!: () => void;
+    let entered!: () => void;
+    const paused = new Promise<void>((resolve) => { pause = resolve; });
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const realFile = Bun.file.bind(Bun);
+    let intercepted = false;
+    const fileSpy = spyOn(Bun, "file").mockImplementation(((...args: Parameters<typeof Bun.file>) => {
+      const file = realFile(...args);
+      if (!intercepted && (args[0] as unknown) === path) {
+        intercepted = true;
+        const realSlice = file.slice.bind(file);
+        file.slice = ((...sliceArgs: Parameters<typeof file.slice>) => {
+          const sliced = realSlice(...sliceArgs);
+          const realArrayBuffer = sliced.arrayBuffer.bind(sliced);
+          sliced.arrayBuffer = async () => {
+            entered();
+            await paused;
+            return realArrayBuffer();
+          };
+          return sliced;
+        }) as typeof file.slice;
+      }
+      return file;
+    }) as typeof Bun.file);
+    try {
+      const first = unansweredCodexQuestions(path);
+      await started;
+      appendFileSync(path, `${jsonl(reply({ callId: "call_x", index: 0, question: "First?", answer: "a" }))}\n`);
+      const second = unansweredCodexQuestions(path);
+      pause();
+      expect((await first).map((question) => question.key)).toEqual(["call_x:0"]);
+      expect(await second).toEqual([]);
+    } finally {
+      fileSpy.mockRestore();
+    }
+  });
+
   it("lists the questions still unanswered, reading only what the rollout appends", async () => {
     dir = mkdtempSync(join(tmpdir(), "ovis-codex-questions-"));
     const path = join(dir, "rollout.jsonl");
@@ -549,15 +590,9 @@ describe("Codex rollout resolution", () => {
     expect(codexRolloutPath(path, home)).toBeNull();
   });
 
-  it("the live reader takes each fixture rollout header as the shared table says", () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "herdr-codex-eligible-"))); roots.push(root);
-    const home = join(root, "codex"); const day = join(home, "sessions", "2026", "10", "20");
-    mkdirSync(day, { recursive: true });
+  it("applies the shared live and history eligibility table to each Codex header", () => {
     for (const fixture of rolloutHeaders.cases) {
-      const path = join(day, fixture.file);
-      writeFileSync(path, `${JSON.stringify({ type: "session_meta", payload: fixture.payload }).replaceAll('"{{CWD}}"', JSON.stringify(root))}\n`);
       expect([fixture.name, interactiveCodexRollout(fixture.payload, fixture.file)]).toEqual([fixture.name, fixture.interactive]);
-      expect([fixture.name, codexRolloutPath(path, home)]).toEqual([fixture.name, fixture.interactive ? path : null]);
     }
   });
 
@@ -641,9 +676,13 @@ describe("Codex rollout resolution", () => {
     for (const path of ["D:\\work\\app", "\\\\host\\share\\app", "/home/user/app", "relative\\\\?\\app", "", "\\\\?\\Volume{0a1b}\\codex", "\\\\?\\GLOBALROOT\\Device\\x", "\\\\?\\out.jsonl"]) {
       expect(withoutVerbatimPrefix(path)).toBe(path);
     }
-    expect(storedCwds("D:\\work\\app")).toEqual(["D:\\work\\app", "\\\\?\\D:\\work\\app"]);
-    expect(storedCwds("\\\\?\\D:\\work\\app")).toEqual(["D:\\work\\app", "\\\\?\\D:\\work\\app"]);
-    expect(storedCwds("\\\\host\\share\\app")).toEqual(["\\\\host\\share\\app", "\\\\?\\UNC\\host\\share\\app"]);
+    for (const [plain, prefixed] of [
+      ["D:\\work\\app", "\\\\?\\D:\\work\\app"],
+      ["\\\\host\\share\\문서-é", "\\\\?\\UNC\\host\\share\\문서-é"],
+    ] as const) {
+      expect(storedCwds(plain)).toEqual([plain, prefixed]);
+      expect(storedCwds(prefixed)).toEqual([plain, prefixed]);
+    }
     expect(storedCwds("/home/user/app")).toEqual(["/home/user/app", "/home/user/app"]);
     expect(storedCwds("\\\\.\\pipe\\x")).toEqual(["\\\\.\\pipe\\x", "\\\\.\\pipe\\x"]);
   });
@@ -684,6 +723,9 @@ describe("Codex rollout resolution", () => {
   it("finds the threads of a Windows cwd stored with another drive-letter case, never another directory's (#587)", () => {
     const db = threadsDb();
     try {
+      const folder = ":\\Site-한\\Café";
+      const variants = ["D", "d", "\\\\?\\D", "\\\\?\\d"].map((drive) => drive + folder);
+      for (const cwd of variants) expect([...storedCwdCondition(cwd).params].sort()).toEqual([...variants].sort());
       const ids = (cwd: string) => {
         const { where, params } = storedCwdCondition(cwd);
         return db.query<{ id: string }, string[]>(`SELECT id FROM threads WHERE ${where} ORDER BY updated_at_ms DESC, id LIMIT 32`).all(...params).map((row) => row.id).sort();
@@ -1080,6 +1122,12 @@ describe("Codex rollout resolution", () => {
       expect(matchCodexTranscript(screen, [...candidates, { ...candidates[0]!, path: "copy" }])).toBeNull();
       expect(matchCodexTranscript("• Daily report (Daily notes/report.md)", candidates)).toBeNull();
     }
+    // The event-only variant can shorten both plain and bracketed paths with non-ASCII components (#2417).
+    const file = "한é-7 notes/report.md";
+    for (const target of [`/work/Z한 project/${file}`, `</work/Z한 project/${file}>`]) {
+      const text = jsonl(event({ type: "agent_message", message: `${answer} [Daily report](${target})` }));
+      expect(matchCodexTranscript(`• ${answer} Daily report (${file})`, [{ path: "own", text }])).toBe("own");
+    }
   });
 
   it("does not select a conversation from only an angle-wrapped file link containing parentheses", () => {
@@ -1289,15 +1337,17 @@ describe("Codex rollout resolution", () => {
 
   it("reads short answers in bounded time however many links a large answer has", () => {
     const screen = Array.from({ length: 400 }, () => "q".repeat(120)).join("\n");
-    // 40,000 links against an answer as long with one: about 4 times the CPU time as written, over
-    // 200 when the work per link grows with the links before it (an unshift)
+    // 40,000 links against an answer as long with one: about 5 times the CPU time as written on
+    // Bun 1.4 and about 11 on Bun 1.5, which runs the one-link answer twice as fast and the other
+    // as before (one PC, 2026-12-20); CI runners on Bun 1.5 read 20 to 27. Over 200 when the work
+    // per link grows with the links before it (an unshift)
     const { result, ratio } = cpuRatio((links: boolean) => {
       const huge = answered(links ? "[abcdefghijklmnop](/a)".repeat(40_000) : `${"[abcdefghijklmnop] /a)".repeat(39_999)}[abcdefghijklmnop](/a)`);
       const candidates = Array.from({ length: 8 }, (_, index) => ({ path: `large-${index}`, text: huge }));
       return () => matchShortCodexAnswers(screen, candidates);
     }, false, true);
     expect(result).toBeNull();
-    expect(ratio).toBeLessThan(20);
+    expect(ratio).toBeLessThan(60);
   }, 30_000);
 
   it("does not bind using user context, tool output or a previous session above the welcome card", () => {
