@@ -381,8 +381,8 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
             if (index === prompt.custom_option_index) return null;
             const isFirstChoice = prompt.options.findIndex((_, i) => i !== prompt.custom_option_index) === index;
             const dividerClass = isFirstChoice
-              ? "border-t-0 border-t-border-hairline"
-              : "border-t [border-top-width:var(--hairline)] border-t-border-hairline";
+              ? "border-t-0"
+              : "border-t [border-top-width:var(--hairline)]";
             const { text, recommended } = labelOf({ ...option, label: words.label(index) });
             const description = words.description(index);
             // The same words, as text, are the option's description: in a hidden span beside the option
@@ -408,7 +408,7 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
             if (prompt.multi_select && option.action !== "terminal") {
               const checked = selected.has(index);
               const number = (
-                <span className={cn("prompt-card-number flex-none min-w-[var(--space-5)] text-center", checked && "is-selected", kbdClasses(cn("[&.is-selected]:bg-accent-tint [&.is-selected]:text-accent", !held && "group-hover:bg-accent-tint group-hover:text-accent")))}>
+                <span className={cn("prompt-card-number flex-none min-w-[var(--space-5)] text-center", checked && "is-selected", kbdClasses(cn("[&.prompt-card-number]:text-2xs [&.is-selected]:bg-accent-tint [&.is-selected]:text-accent", !held && "group-hover:bg-accent-tint group-hover:text-accent")))}>
                   <span aria-hidden="true">{index + 1}</span><span className="visually-hidden">{index + 1}.</span>
                 </span>
               );
@@ -419,7 +419,9 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
                       PROMPT_OPTION_BASE,
                       dividerClass,
                       hasDesc && "has-description [@media(pointer:coarse)]:py-[var(--space-1)]",
-                      checked ? "is-checked bg-accent-tint" : "bg-transparent",
+                      checked
+                        ? "is-checked bg-accent-tint border-t-accent [box-shadow:inset_0_0_0_var(--hairline)_var(--accent)]"
+                        : "bg-transparent border-t-border-hairline",
                       held ? "text-text-dim cursor-default" : cn("text-text-strong cursor-pointer", !checked && "hover-fine:hover:bg-hover"),
                     )}
                     title={watchReason}
@@ -443,7 +445,7 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
             const isSelected = prompt.default_option_index === index;
             const isHighlighted = isTyped || isSelected;
             const number = (
-              <span className={cn("prompt-card-number flex-none min-w-[var(--space-5)] text-center", isHighlighted && "is-selected", kbdClasses(cn("[&.is-selected]:bg-accent-tint [&.is-selected]:text-accent", !held && "group-hover:bg-accent-tint group-hover:text-accent")))}>
+              <span className={cn("prompt-card-number flex-none min-w-[var(--space-5)] text-center", isHighlighted && "is-selected", kbdClasses(cn("[&.prompt-card-number]:text-2xs [&.is-selected]:bg-accent-tint [&.is-selected]:text-accent", !held && "group-hover:bg-accent-tint group-hover:text-accent")))}>
                 <span aria-hidden="true">{index + 1}</span><span className="visually-hidden">{index + 1}.</span>
               </span>
             );
@@ -457,7 +459,9 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
                     hasDesc && "has-description [@media(pointer:coarse)]:py-[var(--space-1)]",
                     isTyped && "is-typed",
                     isSelected && "is-selected",
-                    isHighlighted ? "bg-accent-tint" : "bg-transparent",
+                    isHighlighted
+                      ? "bg-accent-tint border-t-accent [box-shadow:inset_0_0_0_var(--hairline)_var(--accent)]"
+                      : "bg-transparent border-t-border-hairline",
                     held ? "text-text-dim cursor-default" : cn("text-text-strong cursor-pointer", !isHighlighted && "hover-fine:hover:bg-hover"),
                   )}
                   disabled={held}

@@ -767,11 +767,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       <div className="file-viewer-actions flex items-center flex-none gap-[var(--space-4)] [@media(max-width:600px)]:[grid-area:actions] [@media(max-width:600px)]:gap-0">
         {textFile && previewable && !editing && <div className="file-viewer-group flex items-center gap-[var(--space-1)] [@media(max-width:600px)]:gap-0">
           {outlineButton}
-          <div className={segmentedClasses("file-viewer-modes flex-none self-center m-0 [@media(max-width:600px)]:hidden", { surface: "elevated", shadow: "thumb", size: "toolbar" })} role="group" aria-label={t("Show the Markdown file as")}>
-            <button type="button" aria-pressed={mode === "preview"} onClick={() => setChosen({ path, mode: "preview" })}>{t("Preview")}</button>
-            <button type="button" aria-pressed={mode === "code"} aria-label={t("Show source")} title={t("Show source")} onClick={() => setChosen({ path, mode: "code" })}>{t("Source")}</button>
-          </div>
-          <button type="button" className={cn(actionClass, "hidden [@media(max-width:600px)]:inline-flex")} aria-pressed={mode === "code"} aria-label={t("Show source")} title={t("Show source")} onClick={() => setChosen({ path, mode: mode === "code" ? "preview" : "code" })}><Braces aria-hidden="true" /></button>
+          <button type="button" className={actionClass} aria-pressed={mode === "code"} aria-label={t("Show source")} title={t("Show source")} onClick={() => setChosen({ path, mode: mode === "code" ? "preview" : "code" })}><Braces aria-hidden="true" /></button>
         </div>}
         <div className="file-viewer-group flex items-center gap-[var(--space-1)] [@media(max-width:600px)]:gap-0">{fileActions}</div>
       </div>

@@ -50,6 +50,7 @@
   --chat-fs-md: calc(var(--fs-md) * var(--chat-scale, 1));
   --chat-fs-lg: calc(var(--fs-lg) * var(--chat-scale, 1));
   --chat-fs-xl: calc(var(--fs-xl) * var(--chat-scale, 1));
+  --chat-fs-meta: calc(var(--fs-meta) * var(--chat-scale, 1));
 }
 
 .prompt-dock > .prompt-card {
@@ -59,6 +60,7 @@
   --fs-md: var(--chat-fs-md);
   --fs-lg: var(--chat-fs-lg);
   --fs-xl: var(--chat-fs-xl);
+  --fs-meta: var(--chat-fs-meta);
 }
 
 @media (min-height: 560px) {
