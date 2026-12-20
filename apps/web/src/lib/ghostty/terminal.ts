@@ -71,7 +71,7 @@ export interface GhosttyTerminalOptions {
 }
 
 const DEFAULT_OPTIONS: GhosttyTerminalOptions = {
-  fontFamily: "monospace", fontSize: 13, lineHeight: 1, letterSpacing: 0, theme: {}, scrollback: 0, minimumContrastRatio: 1,
+  fontFamily: "monospace", fontSize: 14, lineHeight: 1, letterSpacing: 0, theme: {}, scrollback: 0, minimumContrastRatio: 1,
   disableStdin: false, wordSeparator: " ()[]{}',\"`", macOptionClickForcesSelection: false,
 };
 
@@ -459,7 +459,10 @@ export class GhosttyTerminal {
       cellHeight: () => this.dims?.cell.height ?? 0,
       rows: () => this.rows,
       scrollPixels: (pixels) => this.scrollPixels(pixels),
-      mousePressed: () => { if (this.subRow > 0) this.moveView(this.fromBottom); },
+      mousePressed: () => {
+        this.wheelMotion?.stop();
+        if (this.subRow > 0) this.moveView(this.fromBottom);
+      },
       // on herdr's own server nothing scrolls here: a wheel or a swipe scrolls herdr's screen, which comes back as
       // written bytes, and the frames until a moment after it tell nothing new to a screen reader
       viewMoved: () => { if (this.options.scrollback === 0) this.announceUntil = performance.now() + 1000; },
@@ -492,7 +495,8 @@ export class GhosttyTerminal {
       const page = pageRenderer(), wanted = page.kind;
       this.renderer = createRowsRenderer(this.screen!, vt, () => ({
         fontFamily: this.options.fontFamily, fontSize: this.options.fontSize, fontWeight: this.options.fontWeight,
-        fontWeightBold: this.options.fontWeightBold, theme: this.options.theme, minimumContrastRatio: this.options.minimumContrastRatio,
+        fontWeightBold: this.options.fontWeightBold, cursorBlink: this.options.cursorBlink,
+        theme: this.options.theme, minimumContrastRatio: this.options.minimumContrastRatio,
       }), this.domOnly ? "dom" : wanted, (kind, fallback) => {
         // the text layer in use, beside data-renderer="ghostty": scripts check a forced run really drew with it
         this.host?.setAttribute("data-renderer-kind", kind);
@@ -810,7 +814,7 @@ export class GhosttyTerminal {
         this.renderer?.restyle();
         this.schedule();
         break;
-      case "fontWeight": case "fontWeightBold": case "minimumContrastRatio":
+      case "fontWeight": case "fontWeightBold": case "minimumContrastRatio": case "cursorBlink":
         this.renderer?.restyle();
         this.schedule();
         break;
@@ -823,7 +827,7 @@ export class GhosttyTerminal {
       case "disableStdin":
         if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin || this.broken;
         break;
-      case "cursorBlink": case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
+      case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
       case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionLease": case "predictionShared": case "predictionTypists": case "predictionUntyped": case "onPredictionStatus":
       case "wordSeparator": break;
     }
@@ -1002,8 +1006,17 @@ export class GhosttyTerminal {
    * report (`typed` false) is paced the same, but leaves a redraw's hold open: a click is how a viewer takes the pane back.
    */
   noteTyping(typed = true): void {
-    if (typed) this.redraw.end();
+    if (typed) {
+      this.wheelMotion?.stop();
+      this.redraw.end();
+    }
     this.frames.typed();
+  }
+
+  private get wheelMotion() { return this.renderer?.wheelMotion; }
+
+  noteAppWheel(delta: number): void {
+    if (!this.options.disableStdin) this.wheelMotion?.wheel(delta);
   }
 
   private draw(): void {
@@ -1022,6 +1035,7 @@ export class GhosttyTerminal {
       if (status !== undefined) this.options.onPredictionStatus?.(status);
       const hadOutput = this.written;
       const drawn = this.selection?.drawnSelection() ?? null;
+      if (drawn !== null) this.wheelMotion?.stop();
       if (this.nativeScrollOn && !vt.alternate()) {
         vt.scrollFromBottom(this.fromBottom);
         const history = vt.history();
