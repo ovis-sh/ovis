@@ -300,6 +300,7 @@ describe("settings saved across app versions", () => {
     ["pinnedTabs", "ovis:pinned-tabs", [], [tabPinKey("local", { tab_id: "w1:t1", terminal_id: "term-1" })]],
     ["markdownStyle", "ovis:markdown-style", "editorial", "tinted"],
     ["workingStyle", WORKING_STYLE_STORAGE_KEY, "wool", "spark"],
+    ["corners", "ovis:corners", "rounded", "square"],
     ["terminalScrollbackMb", "ovis:terminal-scrollback-mb", null, 2],
     ["terminalRenderer", RENDERER_KEY, "auto", "dom"],
     ["predictiveEcho", "ovis:terminal-predictive-echo", "off", "always"],
@@ -666,6 +667,7 @@ it("keeps only supported choices and falls back to each setting's default", () =
     ["webLinks", "tab", ["panel"], ["popup"]],
     ["markdownStyle", "editorial", ["tinted", "colorful", "plain"], ["Editorial", "classic"]],
     ["workingStyle", "wool", WORKING_STYLES, ["Wool", "pulse"]],
+    ["corners", "rounded", ["square"], ["Square", "sharp"]],
   ] as const;
   const fresh = sanitizeSettings({});
   for (const [key, fallback, valid, invalid] of choices) {
@@ -676,7 +678,7 @@ it("keeps only supported choices and falls back to each setting's default", () =
   }
   expect(SETTING_SCOPE).toMatchObject({
     terminalRenderer: "device", predictiveEcho: "device", keyBarCustomStyle: "device", voiceEngine: "device",
-    workingStyle: "device", markdownStyle: "shared", usageSort: "shared",
+    workingStyle: "device", corners: "device", markdownStyle: "shared", usageSort: "shared",
   });
   expect(sanitizeSettings({ voiceLanguage: "es-419" }).voiceLanguage).toBe("es-419");
 });

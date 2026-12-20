@@ -64,6 +64,21 @@ describe("settings across tabs", () => {
     expect(writes).toBe(0);
   });
 
+  it("applies another tab's corner choice and reset without writing back", async () => {
+    await open();
+    const root = page.window.document.documentElement;
+    expect(root.dataset["corners"]).toBe("rounded");
+    writeRecord("ovis:corners", JSON.stringify("square"));
+    await storage("ovis:corners");
+    expect(settings.corners).toBe("square");
+    expect(root.dataset["corners"]).toBe("square");
+
+    page.window.localStorage.removeItem("ovis:corners");
+    await storage("ovis:corners");
+    expect(root.dataset["corners"]).toBe("rounded");
+    expect(writes).toBe(0);
+  });
+
   it("takes both Collapse work values when either key changes in another tab", async () => {
     await open();
     writeRecord(FOLD_UPDATES_STORAGE_KEY, "true");
