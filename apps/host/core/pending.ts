@@ -14,6 +14,7 @@
  * process and session in front when it is queued, and what herdr says of that agent at each event of the
  * pane after, so another session or process of the same kind gets none.
  */
+import { remember } from "../platform/remember.ts";
 import { isAgentAtRest } from "../../../packages/protocol/agent-status.ts";
 import { type CodexServers } from "../approvals/codex-servers.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
@@ -562,9 +563,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       // must not be told the old pane's copy is held, with Send now, for a terminal it was never written for.
       ompUnknown.delete(paneId);
       forgetOmpStart(paneId);
-      endedPanes.delete(paneId);
-      endedPanes.set(paneId, Date.now());
-      if (endedPanes.size > PI_RESUME_LIMIT) endedPanes.delete(endedPanes.keys().next().value!);
+      remember(endedPanes, paneId, Date.now(), PI_RESUME_LIMIT);
       for (let at = completed.length - 1; at >= 0; at--) {
         const entry = completed[at]!;
         if (entry.paneId !== paneId) continue;
