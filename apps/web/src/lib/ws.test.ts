@@ -3615,3 +3615,31 @@ it("coalesces pty-ack frames by byte threshold and quiet timer, flushing immedia
     jest.useRealTimers();
   }
 });
+
+it("tracks smoothed RTT (srttMs) from ping/pong probes", () => {
+  let now = 1000;
+  const origNow = performance.now.bind(performance);
+  performance.now = () => now;
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    const socket = openSocket(client);
+    socket.receive(snapshot(["ping"]));
+    expect(client.srttMs()).toBeUndefined();
+
+    client.wake();
+    const firstPing = pings(socket).at(-1)!;
+    now = 1240;
+    socket.receive({ type: "pong", id: firstPing.id });
+    expect(client.srttMs()).toBe(240);
+
+    client.wake();
+    const secondPing = pings(socket).at(-1)!;
+    now = 1640;
+    socket.receive({ type: "pong", id: secondPing.id });
+    // EWMA: 240 * 7/8 + 400 / 8 = 260
+    expect(client.srttMs()).toBe(260);
+  } finally {
+    client.close();
+    performance.now = origNow;
+  }
+});
