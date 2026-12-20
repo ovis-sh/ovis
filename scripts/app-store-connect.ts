@@ -63,6 +63,20 @@ const inReview = (version: VersionState): boolean => IN_REVIEW.has(version.appVe
 
 export const whatsNew = (locale: string, notes: { en: string; ko: string }): string => (locale.toLowerCase().startsWith("ko") ? notes.ko : notes.en);
 
+/** The most characters App Store Connect takes for What's New. */
+export const WHATS_NEW_MAX = 4000;
+
+/**
+ * Refuses release notes App Store Connect would refuse. Checked before anything changes there: a review cancelled for
+ * this release would otherwise stay withdrawn, with nothing submitted in its place.
+ */
+export function checkNotes(notes: { en: string; ko: string }): void {
+  for (const [input, value] of [["release_notes", notes.en], ["release_notes_ko", notes.ko]] as const) {
+    const length = [...value].length;
+    if (length > WHATS_NEW_MAX) throw new Error(`${input} is ${length} characters, above the ${WHATS_NEW_MAX} App Store Connect takes for What's New: shorten it, then re-run`);
+  }
+}
+
 const stateOf = (version: VersionState): string => version.appVersionState ?? version.appStoreState ?? "in an unknown state";
 
 /**
@@ -107,9 +121,10 @@ export const shippedSince = (all: VersionState[], published: string): VersionSta
   all.find((candidate) => (isLive(candidate) || inFlight(candidate)) && Date.parse(candidate.buildUploaded ?? "") > Date.parse(published));
 
 /**
- * What the build attached to `record`, a version in review, is to this run's build (`buildId`, number `buildNumber`):
- * this very build, already submitted (a retry after an answer that never came); a newer one, which this run never
- * replaces; or an older one, which it does. A build it cannot tell is never replaced either.
+ * What the build attached to `record`, a version in review or still editable, is to this run's build (`buildId`, number
+ * `buildNumber`): this very build (a retry after an answer that never came); a newer one, which this run never
+ * replaces (a later run of the same tag uploaded it); or an older one, which it does. A build it cannot tell is never
+ * replaced either.
  */
 export function reviewedBuild(record: VersionState, buildId: string, buildNumber: string): "this" | "newer" | "older" {
   if (record.buildId === buildId || (record.buildNumber !== undefined && record.buildNumber === buildNumber)) return "this";
@@ -306,20 +321,22 @@ export async function submit(): Promise<void> {
   const version = requiredEnv("APP_VERSION");
   const build = requiredEnv("APP_BUILD");
   const notes = { en: requiredEnv("RELEASE_NOTES"), ko: requiredEnv("RELEASE_NOTES_KO") };
+  checkNotes(notes);
   const app = await appId();
   const found = await validBuild(app, version, build, Date.now() + Number(process.env["WAIT_MINUTES"] ?? "60") * 60_000);
   // re-running this job alone skips verify and prepare: a newer release out since then must not be replaced
   await requireNewestRelease(requiredEnv("RELEASE_TAG"));
   const all = await versions(app);
-  // a retry after Apple took the submission but its answer never came finds this build in review: nothing to do; a
-  // newer build in review is never replaced by this one
-  const reviewing = all.find((candidate) => candidate.versionString === version && inReview(candidate));
-  const reviewed = reviewing && reviewedBuild(reviewing, found.id, build);
-  if (reviewed === "this") {
-    console.log(`${version} (${build}) is already in App Review (${stateOf(reviewing!)}): nothing to do`);
+  // the version's own record may hold a build already. A retry after Apple took the submission but its answer never
+  // came finds this build in review: nothing to do. A newer build, in review or on a version still being prepared (a
+  // later run of the same tag uploaded it), is never replaced by this one, nor is one that cannot be told.
+  const holding = all.find((candidate) => candidate.versionString === version && (inReview(candidate) || (isEditable(candidate) && candidate.buildId !== undefined)));
+  const held = holding && reviewedBuild(holding, found.id, build);
+  if (held === "this" && inReview(holding!)) {
+    console.log(`${version} (${build}) is already in App Review (${stateOf(holding!)}): nothing to do`);
     return;
   }
-  if (reviewed === "newer") throw new Error(`Version ${version} is ${stateOf(reviewing!)} with build ${reviewing!.buildNumber ?? "that cannot be told"}, not older than ${build}: this run does not replace it`);
+  if (held === "newer") throw new Error(`Version ${version} is ${stateOf(holding!)} with build ${holding!.buildNumber ?? "that cannot be told"}, not older than ${build}: this run does not replace it`);
   const { record, draft, cancel } = await reviewPlan(app, all, version);
   if (cancel && record) await withdraw(cancel, record);
   if (found.attributes?.["usesNonExemptEncryption"] == null) {
@@ -340,6 +357,10 @@ export async function submit(): Promise<void> {
   // App Store Connect can change while this runs: submit only what was checked, this version alone
   const now = await submissionItems(submission.id);
   if (!now.includes(versionId) || otherItems(now, versionId) > 0) throw new Error(`Review submission ${submission.id} changed during this run: it holds ${otherItems(now, versionId)} item(s) besides version ${version}${now.includes(versionId) ? "" : ", and not that version"}. Nothing was submitted: remove those items there, then re-run`);
+  // and only this run's build: another run of the same version can attach its own meanwhile
+  const attached = (await asc(`/v1/appStoreVersions/${versionId}/relationships/build`))?.data;
+  const attachedId = attached && !Array.isArray(attached) ? attached.id : undefined;
+  if (attachedId !== found.id) throw new Error(`Version ${version} holds build ${attachedId ?? "none"}, not this run's ${build} (${found.id}): another run attached it during this one. Nothing was submitted`);
   await one(`/v1/reviewSubmissions/${submission.id}`, "PATCH", { data: { type: "reviewSubmissions", id: submission.id, attributes: { submitted: true } } });
   console.log(`Submitted ${version} (${build}) for App Review (review submission ${submission.id}); it is released once approved`);
 }

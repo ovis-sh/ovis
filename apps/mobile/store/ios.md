@@ -73,10 +73,12 @@ Runs of this workflow wait for each other (one group for the app), and only the 
   localization (`release_notes`, and `release_notes_ko` for Korean), attaches the build and submits the version
   for review (`scripts/app-store-connect.ts`). A version still in review with an older build is replaced: its
   review is cancelled (only when that submission holds nothing else) and the same version goes back with the new
-  build. A retry that finds this build in review does nothing, and a newer build in review is never replaced. It never
-  renames another version, uses the draft that holds this version or else an empty one, and reads the draft
-  again just before submitting it: anything else in it stops the run, which names it. A rejected submission
-  (answer or cancel it in App Store Connect first) stops it before anything changes.
+  build. A retry that finds this build in review does nothing, and a newer build, in review or attached to the
+  version still being prepared (a later run of the same tag), is never replaced, nor is one it cannot tell. It never
+  renames another version, uses the draft that holds this version or else an empty one, and reads the draft and
+  the version's build again just before submitting: anything else in the draft, or another run's build on the
+  version, stops the run, which names it. A rejected submission (answer or cancel it in App Store Connect first),
+  or release notes over What's New's 4,000 characters, stops it before anything changes.
 - `version` / `build_number`: optional overrides. A `version` must be above the one on the App Store; a
   `build_number` already uploaded for that version fails the run before the archive. With
   `submit_for_review`, whatever `submit` would refuse (another version being prepared or approved and on its way

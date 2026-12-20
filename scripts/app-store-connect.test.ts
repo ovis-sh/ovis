@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { APP_BUNDLE_ID, NOTIFICATIONS_BUNDLE_ID, isEditable, isLive, marketingVersion, nextBuildNumber, otherItems, pickProfile, planSubmission, type Profile, reviewedBuild, shippedSince, submit, type Submission, type VersionState, versionRecord, whatsNew } from "./app-store-connect.ts";
+import { APP_BUNDLE_ID, NOTIFICATIONS_BUNDLE_ID, checkNotes, isEditable, isLive, marketingVersion, nextBuildNumber, otherItems, pickProfile, planSubmission, type Profile, reviewedBuild, shippedSince, submit, type Submission, type VersionState, versionRecord, WHATS_NEW_MAX, whatsNew } from "./app-store-connect.ts";
 import { exportOptions, manualSigning } from "./ios-manual-signing.ts";
 import { root } from "./shell-workflow-rules.ts";
 import { type GitHubRelease, newestRelease, nextPatch, requireNewestRelease } from "./store-api.ts";
@@ -138,6 +138,12 @@ describe("app-store-connect.ts", () => {
     const notes = { en: "Fixes.", ko: "수정." };
     expect(["en-US", "ko", "ko-KR", "ja"].map((locale) => whatsNew(locale, notes))).toEqual(["Fixes.", "수정.", "수정.", "Fixes."]);
   });
+
+  test("takes release notes up to What's New's limit in characters, Korean ones included", () => {
+    expect(() => checkNotes({ en: "a".repeat(WHATS_NEW_MAX), ko: "가".repeat(WHATS_NEW_MAX) })).not.toThrow();
+    expect(() => checkNotes({ en: "a".repeat(WHATS_NEW_MAX + 1), ko: "수정." })).toThrow(`release_notes is ${WHATS_NEW_MAX + 1} characters, above the ${WHATS_NEW_MAX}`);
+    expect(() => checkNotes({ en: "Fixes.", ko: "가".repeat(WHATS_NEW_MAX + 1) })).toThrow("release_notes_ko is");
+  });
 });
 
 describe("store-api.ts", () => {
@@ -225,14 +231,14 @@ describe("ios-manual-signing.ts", () => {
 });
 
 describe("submit against a stand-in App Store Connect", () => {
-  interface Store { versions: { id: string; versionString: string; appVersionState: string; build?: { id: string; version: string } }[]; submissions: Submission[]; onLocalization?: (store: Store) => void }
+  interface Store { versions: { id: string; versionString: string; appVersionState: string; build?: { id: string; version: string } }[]; submissions: Submission[]; onLocalization?: (store: Store) => void; onAttach?: (store: Store) => void }
   const KEY = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
   /** Runs submit against `store`, and returns every call that changed something, as "METHOD path" plus its attributes. */
-  async function run(store: Store, version: string): Promise<{ changes: string[]; error?: Error }> {
+  async function run(store: Store, version: string, more: Record<string, string> = {}): Promise<{ changes: string[]; error?: Error }> {
     const changes: string[] = [];
-    const route = (method: string, path: string, body: { data?: { attributes?: Record<string, unknown>; relationships?: Record<string, { data: { id: string } }> } } | undefined): Response => {
+    const route = (method: string, path: string, body: { data?: { id?: string; attributes?: Record<string, unknown>; relationships?: Record<string, { data: { id: string } }> } } | undefined): Response => {
       const segments = path.split("/").slice(2);
       const submission = store.submissions.find((candidate) => candidate.id === segments[1]);
       const record = store.versions.find((candidate) => candidate.id === segments[1]);
@@ -273,11 +279,16 @@ describe("submit against a stand-in App Store Connect", () => {
         store.onLocalization?.(store);
         return json({ data: { id: "en", type: "appStoreVersionLocalizations" } });
       }
-      if (segments[0] === "appStoreVersions" && segments[2] === "relationships") return new Response(null, { status: 204 });
+      if (segments[0] === "appStoreVersions" && segments[2] === "relationships" && method === "GET") return json({ data: record!.build ? { id: record!.build.id, type: "builds" } : null });
+      if (segments[0] === "appStoreVersions" && segments[2] === "relationships") {
+        record!.build = { id: body!.data!.id!, version: body!.data!.id!.slice(1) };
+        store.onAttach?.(store);
+        return new Response(null, { status: 204 });
+      }
       if (segments[0] === "appStoreVersions") return json({ data: { id: record!.id, type: "appStoreVersions", attributes: { appVersionState: record!.appVersionState } } });
       return json({ errors: [{ detail: `no route for ${method} ${path}` }] }, 404);
     };
-    const env: Record<string, string> = { ASC_KEY_P8: KEY, ASC_KEY_ID: "KEY", ASC_ISSUER_ID: "ISSUER", APP_VERSION: version, APP_BUILD: "18", RELEASE_NOTES: "Fixes.", RELEASE_NOTES_KO: "수정.", RELEASE_TAG: "v0.5.19", GITHUB_REPOSITORY: "ovis-sh/ovis", WAIT_MINUTES: "1" };
+    const env: Record<string, string> = { ASC_KEY_P8: KEY, ASC_KEY_ID: "KEY", ASC_ISSUER_ID: "ISSUER", APP_VERSION: version, APP_BUILD: "18", RELEASE_NOTES: "Fixes.", RELEASE_NOTES_KO: "수정.", RELEASE_TAG: "v0.5.19", GITHUB_REPOSITORY: "ovis-sh/ovis", WAIT_MINUTES: "1", ...more };
     const saved = { fetch: globalThis.fetch, env: Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]])) };
     globalThis.fetch = (async (url: string, init?: RequestInit) => {
       const { hostname, pathname } = new URL(url);
@@ -321,6 +332,39 @@ describe("submit against a stand-in App Store Connect", () => {
     const newer = await run(reviewing({ id: "b19", version: "19" }), "1.0.9");
     expect(newer.error?.message).toContain("Version 1.0.9 is WAITING_FOR_REVIEW with build 19, not older than 18: this run does not replace it");
     expect(newer.changes).toEqual([]);
+  });
+
+  test("a stale retry never puts its build over a newer one on a version still being prepared", async () => {
+    const draft = (build: { id: string; version: string }): Store => ({ versions: [{ id: "v8", versionString: "1.0.8", appVersionState: "READY_FOR_DISTRIBUTION" }, { id: "v9", versionString: "1.0.9", appVersionState: "PREPARE_FOR_SUBMISSION", build }], submissions: [] });
+    const newer = await run(draft({ id: "b19", version: "19" }), "1.0.9");
+    expect(newer.error?.message).toContain("Version 1.0.9 is PREPARE_FOR_SUBMISSION with build 19, not older than 18: this run does not replace it");
+    expect(newer.changes).toEqual([]);
+    // an older build on the draft is replaced, and this run's own build there is submitted again
+    for (const build of [{ id: "b17", version: "17" }, { id: "b18", version: "18" }]) {
+      const result = await run(draft(build), "1.0.9");
+      expect(result.error).toBeUndefined();
+      expect(result.changes).toContain("PATCH /v1/appStoreVersions/v9/relationships/build {}");
+      expect(result.changes.at(-1)).toBe('PATCH /v1/reviewSubmissions/new {"submitted":true}');
+    }
+  });
+
+  test("submits nothing when another run attached its build to the version during this one", async () => {
+    const store: Store = {
+      versions: [{ id: "v8", versionString: "1.0.8", appVersionState: "READY_FOR_DISTRIBUTION" }, { id: "v9", versionString: "1.0.9", appVersionState: "PREPARE_FOR_SUBMISSION" }],
+      submissions: [],
+      onAttach: (changed) => { changed.versions[1]!.build = { id: "b19", version: "19" }; },
+    };
+    const { changes, error } = await run(store, "1.0.9");
+    expect(error?.message).toContain("Version 1.0.9 holds build b19, not this run's 18 (b18): another run attached it during this one. Nothing was submitted");
+    expect(changes.some((change) => change.includes('"submitted":true'))).toBe(false);
+  });
+
+  test("changes nothing, not even a review it would replace, when the release notes are too long", async () => {
+    const store: Store = { versions: [{ id: "v8", versionString: "1.0.8", appVersionState: "READY_FOR_DISTRIBUTION" }, { id: "v9", versionString: "1.0.9", appVersionState: "WAITING_FOR_REVIEW", build: { id: "b17", version: "17" } }], submissions: [{ id: "s0", state: "WAITING_FOR_REVIEW", items: ["v9"] }] };
+    const { changes, error } = await run(store, "1.0.9", { RELEASE_NOTES_KO: "가".repeat(WHATS_NEW_MAX + 1) });
+    expect(error?.message).toContain("release_notes_ko is");
+    expect(changes).toEqual([]);
+    expect(store.submissions[0]!.state).toBe("WAITING_FOR_REVIEW");
   });
 
   test("submits nothing when the draft took another item while the version was being prepared", async () => {
