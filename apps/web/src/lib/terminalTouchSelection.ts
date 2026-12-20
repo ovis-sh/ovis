@@ -243,7 +243,7 @@ export function createTouchSelection(m: TerminalMount) {
   const finishPinch = (save: boolean): void => {
     const finished = m.pinch;
     pinchingRef.current = false;
-    if (finished && (!save || finished.size === finished.startSize)) applyLiveFont(finished.startSize);
+    if (finished && (!save || finished.size === finished.startSize)) applyLiveFont(m.settingFontSize());
     m.pinch = null;
     const current = paneRef.current;
     if (m.pinchWatchPending && current && releasedRef.current && watchingRef.current) socket.watch(current, term.cols, term.rows);
@@ -503,21 +503,28 @@ export function createTouchSelection(m: TerminalMount) {
     if (pane === null || !socket.canInput(pane)) return;
     const generation = m.outputGeneration;
     const clientX = touchX;
-    // Codex ignores wheels over its top bar, pinned prompt header and composer. Target the
-    // transcript band derived from the live screen so wrapped headers, tall multiline drafts,
-    // and scrolled adopted/folded views stay inside the scrollable region; drop if no transcript fits.
+    // Codex ignores wheels over its top bar, pinned prompt header and composer. Recompute the
+    // transcript band from the live screen as each queued report emits so wrapped headers,
+    // composer redraws, and scrolled adopted/folded views stay inside the scrollable region;
+    // drop any report when no transcript fits.
     const codexAppWheel = route === "app-wheel" && agentRef.current === "codex";
-    const screen = codexAppWheel ? target.querySelector(".xterm-screen")?.getBoundingClientRect() : null;
-    const codexRow = codexAppWheel ? codexTranscriptRow(term.rows, terminalScreen(term).active()) : null;
-    if (codexAppWheel && codexRow === null) return;
-    const clientY = screen && codexRow !== null && term.rows > 0
-      ? screen.top + (codexRow + 0.5) * screen.height / term.rows
-      : touchY;
+    const resolveClientY = (): number | null => {
+      if (!codexAppWheel) return touchY;
+      const codexRow = codexTranscriptRow(term.rows, terminalScreen(term).active());
+      if (codexRow === null) return null;
+      const screen = target.querySelector(".xterm-screen")?.getBoundingClientRect();
+      return screen && term.rows > 0
+        ? screen.top + (codexRow + 0.5) * screen.height / term.rows
+        : touchY;
+    };
+    if (codexAppWheel && resolveClientY() === null) return;
     touchPacer.push(steps, {
       allowed: () => !m.disposed && paneRef.current === pane && generation === m.outputGeneration
         && !chatViewRef.current && !observeRef.current && !heldRef.current && !releasedRef.current && (!adopted() || interactiveAdopted()) && socket.canInput(pane)
         && mode === touchScrollMode(),
       emit: (sign) => {
+        const clientY = resolveClientY();
+        if (clientY === null) return;
         m.touchWheelDispatching = true;
         try {
           target.dispatchEvent(new WheelEvent("wheel", {

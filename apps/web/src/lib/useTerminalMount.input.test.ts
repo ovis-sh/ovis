@@ -396,6 +396,29 @@ describe("useTerminalMount input controllers", () => {
       expect(swipe(8)).toBe("");
     });
 
+    it("recomputes the Codex transcript row as queued touch wheels emit after a composer redraw", async () => {
+      const { screen, receivePty, inputs } = await fullscreen("codex");
+      // Start with transcript on rows 3–8 (0-indexed 2..7) and composer at row 9 (1-indexed midpoint row 5).
+      await receivePty("\x1b[1;1H‹\x1b[2;1H\x1b[48;2;60;60;60m› pinned prompt\x1b[0m\x1b[3;1Hline A\x1b[9;1H› Ask Codex");
+      // Swipe 10 rows so TouchWheelPacer emits 6 reports on the first frame and queues 4 for the next.
+      const start = at(4, 1), end = at(4, 11);
+      dispatchTouch(screen, "touchstart", start.clientX, start.clientY, 100);
+      dispatchTouch(screen, "touchmove", end.clientX, end.clientY, 180);
+      dispatchTouch(screen, "touchend", end.clientX, end.clientY, 260);
+      flushRaf();
+      const beforeRedraw = inputs().split("\x1b[<64;").slice(1).map((part) => Number(part.match(/^\d+;(\d+)M/)?.[1]));
+      expect(beforeRedraw.length).toBe(6);
+      for (const row of beforeRedraw) expect(row).toBe(5);
+
+      // Before the queued tail drains, Codex expands its composer up to row 5 (leaving rows 3–4, midpoint row 3).
+      await receivePty("\x1b[2J\x1b[1;1H‹\x1b[2;1H\x1b[48;2;60;60;60m› pinned prompt\x1b[0m\x1b[3;1Hline A\x1b[5;1H› expanded draft");
+      flushRaf();
+      const allReports = inputs().split("\x1b[<64;").slice(1).map((part) => Number(part.match(/^\d+;(\d+)M/)?.[1]));
+      const tailReports = allReports.slice(beforeRedraw.length);
+      expect(tailReports.length).toBe(4);
+      for (const row of tailReports) expect(row).toBe(3);
+    });
+
     for (const { gesture, row, move, lift, reconnectBeforeLift } of [
       { gesture: "swipe", row: 8, move: 200, lift: 300, reconnectBeforeLift: false },
       { gesture: "flick", row: 8, move: 120, lift: 125, reconnectBeforeLift: false },
