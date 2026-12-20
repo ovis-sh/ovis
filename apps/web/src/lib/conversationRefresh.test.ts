@@ -3,11 +3,17 @@ import { ConversationRefresh } from "./conversationRefresh.ts";
 import { ReadPendingRun } from "./readPending.ts";
 import { stubGlobals } from "./test-helpers.ts";
 
-// Only ConversationRefresh owns a timer. Advance to actual deadlines so even a 1 ms drift is visible.
+// A read is either scheduled or awaiting its answer. Advance to each deadline so even a 1 ms drift is visible.
 let now = 0;
 let due: { at: number; read: () => void } | undefined;
 let restoreWindow: () => void;
 let restoreClock: () => void;
+
+function schedule(read: () => void, delay: number) {
+  if (due) throw new Error("Two conversation reads scheduled");
+  due = { at: now + delay, read };
+  return 1;
+}
 
 function installClock() {
   now = 0;
@@ -16,11 +22,7 @@ function installClock() {
   restoreClock = () => clock.mockRestore();
   restoreWindow = stubGlobals({
     window: {
-      setTimeout(read: () => void, delay: number) {
-        if (due) throw new Error("Two conversation reads scheduled");
-        due = { at: now + delay, read };
-        return 1;
-      },
+      setTimeout: schedule,
       clearTimeout(id?: number) { if (id !== undefined) due = undefined; },
     },
   });
@@ -161,7 +163,7 @@ describe("ConversationRefresh retries", () => {
     refresh.setRead(async () => {
       reads.push(now);
       const epoch = pending.epoch;
-      if (latency) await new Promise<void>((resolve) => window.setTimeout(resolve, latency));
+      if (latency) await new Promise<void>((answer) => schedule(answer, latency));
       const answer = pending.failed(now, epoch)!;
       if (answer.retryIn !== null) refresh.soon(answer.retryIn);
       if (!answer.waits) alarmAt ??= now;
