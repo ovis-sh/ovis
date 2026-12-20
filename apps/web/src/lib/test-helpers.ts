@@ -69,7 +69,8 @@ export function memoryStorage(initial: Record<string, string> = {}): Storage {
   };
 }
 
-/** Let already queued promise chains finish in this turn, without advancing Bun's fake timers. */
-export function drain(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
+/** Only for in-memory fixtures whose operations advance through microtasks. */
+export async function until(holds: () => boolean, what: string): Promise<void> {
+  for (let turn = 0; turn < 10_000; turn++) { if (holds()) return; await Promise.resolve(); }
+  throw new Error(`gave up waiting for ${what}`);
 }

@@ -1,4 +1,3 @@
-import { drain } from "../test-helpers.ts";
 import { decodeOffer, encodeOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { prepareHandoff } from "./pairingHandoff.ts";
 import { shellRoute, setShellRoute } from "./shellRoute.ts";
@@ -110,7 +109,7 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
   const counted: string[] = [];
   const pcStore: ShellDeviceStore = pairing === undefined ? store : {
     ...store, get: async (id) => (id === serverId ? pairing : undefined), list: async () => [pairing],
-    removeRow: async (id, row) => { forgotten.push([id, row]); return true; },
+    removeRow: async (id, row) => { forgotten.push([id, row]); wake(); return true; },
   };
   const accountStore = memoryAccountStore();
   const service = new FakeAccountService();
@@ -641,7 +640,7 @@ it("a page left while it waits for the PC's read tries nothing more after the wa
   run.leave();
   jest.advanceTimersByTime(10 * 65_000);
   // a wait still counting would read the account at once, before it signs in again
-  await drain();
+  for (let turn = 0; turn < 2_000; turn++) await Promise.resolve();
   jest.useRealTimers();
   expect({ reads: reads() - before, tries: keys.length, apps: run.apps() }).toEqual({ reads: 0, tries: 1, apps: 0 });
 });
@@ -702,7 +701,7 @@ it("D5: a PC that answers its page's account sign-in with auth_failed, and never
   expect(shown).toContain("Desk may not have seen your sign-in yet. Trying again in 65 s.");
   // nothing more before the PC can have read the account
   jest.advanceTimersByTime(65_000 - 1);
-  await drain();
+  for (let turn = 0; turn < 50; turn++) await Promise.resolve();
   expect(attempts).toEqual([true]);
   jest.advanceTimersByTime(1);
   await run.settled(() => attempts.length === 2);
@@ -767,7 +766,7 @@ it("D5: Cancel during the wait ends it: no second try comes after the minute", a
   await run.settled(() => { const { state } = run.current(); return state.kind === "connecting" && state.unseenRetryAt !== undefined; });
   run.current().onCancel();
   jest.advanceTimersByTime(10 * 65_000);
-  await drain();
+  for (let turn = 0; turn < 200; turn++) await Promise.resolve();
   jest.useRealTimers();
   // Cancel goes back to the front page, and the PC is not asked again
   expect({ attempts, navigations: run.navigations }).toEqual({ attempts: [true], navigations: ["/"] });
@@ -810,8 +809,7 @@ it("a new PC that ends an account session with auth_failed says the device was r
   await run.appOpened;
   if (fatal === undefined) throw new TypeError("the open session was given no way to end");
   fatal(new MuxProtocolError("auth_failed", ""));
-  await run.settled(() => run.current().state.kind === "failed");
-  await drain();
+  await run.settled(() => run.current().state.kind === "failed" && removedMark(run.serverId) === "removed");
   expect({ attempts, state: run.current().state, navigations: run.navigations, removed: removedMark(run.serverId) }).toEqual({
     attempts: [true], state: expect.objectContaining({ kind: "failed", failure: "revoked", server_id: run.serverId }), navigations: [], removed: "removed",
   });
@@ -829,7 +827,7 @@ it("a press made while the sheet's page still reads the account's PCs waits for 
   // the sheet is up, and its page's read of the account's PCs (arrived) is not back yet
   await run.settled(() => { const { state } = run.current(); return state.kind === "confirm" && state.account === "checking"; });
   run.current().onPair();
-  await drain();
+  for (let turn = 0; turn < 500; turn++) await Promise.resolve();
   expect(attempts).toEqual([]);
   release();
   await run.appOpened;
@@ -1132,6 +1130,7 @@ it("change 8: a finished pairing turned down whose PC turns the account key down
 });
 
 /** Runs every pending microtask chain this page started (a forget is a store write the open does not wait for). */
+const drained = async (): Promise<void> => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); };
 
 // DESIGN 2.3, the guard on 4012: a changed offer the account key met is the word, never the turned-down pairing's refusal
 it("change 8: a finished pairing turned down, whose account key then meets a changed security offer, shows that refusal and forgets nothing", async () => {
@@ -1143,7 +1142,7 @@ it("change 8: a finished pairing turned down, whose account key then meets a cha
   } });
   await run.openPage();
   await run.settled(() => run.current().state.kind === "offer-changed" || run.current().state.kind === "failed");
-  await drain();
+  await drained();
   expect({ ways, state: run.current().state.kind, forgotten: run.forgotten, removed: removedMark(run.serverId) })
     .toEqual({ ways: ["paired-row", "account key"], state: "offer-changed", forgotten: [], removed: undefined });
 });
@@ -1161,7 +1160,8 @@ it.each([
   } });
   await run.openPage();
   await run.appOpened;
-  await drain();
+  if (forgets) await run.settled(() => run.forgotten.length > 0);
+  else await drained();
   // the PC let this device in by the account key: it is not marked removed, whatever its pairing met
   expect({ ways, forgotten: run.forgotten, removed: removedMark(run.serverId) })
     .toEqual({ ways: ["paired-row", "account key"], forgotten: forgets ? [[run.serverId, "paired-row"]] : [], removed: undefined });
@@ -1181,7 +1181,7 @@ it("change 8: a session the account key opened in place of a pairing that never 
   if (fatal === undefined) throw new TypeError("the open session was given no way to end");
   fatal(new MuxProtocolError("auth_revoked", ""));
   await run.settled(() => run.current().state.kind === "failed" || run.apps() > 1);
-  await drain();
+  await drained();
   expect({ ways, apps: run.apps() }).toEqual({ ways: ["account key"], apps: 1 });
 });
 
@@ -1198,7 +1198,7 @@ it("change 8: a session the account key opened after a pairing was turned down, 
   // a session lost, not a refusal: nothing about it says this device was removed
   fatal(new MuxProtocolError("timeout", ""));
   await run.settled(() => run.current().state.kind === "failed" || run.apps() > 1);
-  await drain();
+  await drained();
   expect(removedMark(run.serverId)).toBeUndefined();
 });
 
@@ -1417,7 +1417,7 @@ it("T53: a hold deadline already past on this clock backs off rather than reconn
 
   for (const [advance, expected] of [[999, 1], [1, 2], [1_999, 2], [1, 3]] as const) {
     jest.advanceTimersByTime(advance);
-    await drain();
+    for (let turn = 0; turn < 100; turn++) await Promise.resolve();
     expect(attempts).toBe(expected);
   }
 });

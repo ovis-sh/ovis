@@ -1,4 +1,4 @@
-import { drain, stubGlobals } from "../test-helpers.ts";
+import { stubGlobals } from "../test-helpers.ts";
 import { createShellTestPage } from "./shell.fixture.ts";
 import { SERVICE, deviceStore as pairedDevices, shellMount, shellProps, signedInStore, until } from "./shellMount.fixture.ts";
 import { sweepLocks } from "./pcSweepLocks.fixture.ts";
@@ -66,6 +66,8 @@ async function untilStored(holds: () => boolean): Promise<void> {
     await next;
   }
 }
+
+const drain = async (): Promise<void> => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); };
 
 describe("the hosted shell's front page", () => {
   let browser: ReturnType<typeof createShellTestPage>;
@@ -697,12 +699,11 @@ describe("the hosted shell's front page", () => {
       await until(() => variant() === "unlisted", "the confirm");
       last().onPair();
       await until(() => asked === 1, "the account's status, asked of the PC");
-      await drain();
       expect(apps).toBe(0);
       expect(last().state.kind).toBe("connecting");
       if (cancelled) last().onCancel();
       jest.advanceTimersByTime(ACCOUNT_STEPS_WAIT_MS);
-      await drain();
+      if (!cancelled) await until(() => apps > 0, "the PC to open after the wait");
       expect(apps).toBe(cancelled ? 0 : 1);
       for (const transport of transports) transport.close();
     });
@@ -945,8 +946,7 @@ describe("the hosted shell's front page", () => {
       expect(cleared.calls).toEqual([]);
       rendered = [];
       await mountRelayShell(mountFor({ store: deviceStore([]), kept: mark(false).kept }));
-      await until(listed(0), "the front page");
-      await drain();
+      await until(() => listed(0)() && last().wiped === false, "the front page without the marker");
       expect(last().wiped).toBe(false);
     });
 
@@ -955,7 +955,7 @@ describe("the hosted shell's front page", () => {
       const saved = mark(true);
       await mountRelayShell(mountFor({ store: deviceStore(await pcs(a, b)), kept: saved.kept }));
       await until(listed(2), "My PCs");
-      await drain();
+      await until(() => saved.calls.includes("keep"), "the saved pairing mark");
       expect([last().wiped, saved.calls.includes("keep")]).toEqual([false, true]);
       last().onForgetSaved!(a);
       await until(listed(1), "one PC left");
@@ -992,11 +992,11 @@ describe("the hosted shell's front page", () => {
       const cleared = mark(true);
       await mountRelayShell(mountFor({ store: deviceStore([]), kept: cleared.kept, ...await registeredSignIn(), accountFetch: directoryOf([]) }));
       await until(() => last().signedIn === true, "the sign-in");
-      await drain();
+      await until(() => cleared.calls.includes("keep"), "the signed-in mark");
       expect([last().wiped, cleared.calls.includes("keep")]).toEqual([false, true]);
       shellAccountActions()!.signOut();
       await until(() => last().signedIn === false, "the sign-out");
-      await drain();
+      await until(() => cleared.calls.includes("drop"), "the mark to clear");
       expect([last().wiped, cleared.calls.includes("drop")]).toEqual([false, true]);
     });
   });
@@ -1222,7 +1222,7 @@ describe("the hosted shell's front page", () => {
       await mounted;
       expect(last().state).not.toHaveProperty("noneOnline");
       ended.resolve();
-      await drain();
+      await until(() => { const { state } = last(); return state.kind === "list" && state.noneOnline === true; }, "both offline answers");
       expect(went).toEqual([]);
       expect(last().state).toMatchObject({ kind: "list", noneOnline: true });
     });
@@ -1696,18 +1696,17 @@ describe("the hosted shell's front page", () => {
           keys.push((await options?.store?.get(server_id))?.private_key);
           throw new MuxProtocolError(code, "the PC refused the saved pairing for now");
         } }));
-      await drain();
-      expect(last().state).toMatchObject({ kind: "connecting", waiting: true, name: "Desk" });
-      jest.advanceTimersByTime(999);
-      expect(keys).toHaveLength(1);
-      jest.advanceTimersByTime(1);
-      await drain();
-      expect(keys).toHaveLength(2);
-      expect(last().state).toMatchObject({ kind: "connecting", waiting: true });
-      jest.advanceTimersByTime(1_999);
-      expect(keys).toHaveLength(2);
-      jest.advanceTimersByTime(1);
-      await drain();
+      for (const [attempt, delay] of [[1, 1_000], [2, 2_000]] as const) {
+        await until(() => {
+          const { state } = last();
+          return keys.length >= attempt && state.kind === "connecting" && state.waiting === true;
+        }, `the wait after refusal ${attempt}`);
+        expect(last().state).toMatchObject({ kind: "connecting", waiting: true, name: "Desk" });
+        jest.advanceTimersByTime(delay - 1);
+        expect(keys).toHaveLength(attempt);
+        jest.advanceTimersByTime(1);
+      }
+      await until(() => { const { state } = last(); return keys.length >= 3 && state.kind === "connecting" && state.waiting === true; }, "the second retry");
       expect(keys).toHaveLength(3);
       for (const key of keys) expect(key).toBe(saved.private_key);
       expect([went, (await store.get(server_id))?.device_id]).toEqual([[], "paired"]);
@@ -1748,7 +1747,7 @@ describe("the hosted shell's front page", () => {
           opens++;
           throw Object.assign(new MuxProtocolError("held", "the PC is catching up"), { hold: { reason: "catching_up" } });
         } }));
-      await drain();
+      await until(() => { const { state } = last(); return state.kind === "connecting" && state.waiting === true; }, "the PC's hold");
       expect(last().state).toMatchObject({ kind: "connecting", waiting: true, hold: { reason: "catching_up" } });
       expect(opens).toBe(1);
       last().onCancel();
@@ -2468,8 +2467,7 @@ describe("the hosted shell's front page", () => {
       } } });
       jest.useFakeTimers();
       page.away();
-      await drain();
-      expect(reads).toBeGreaterThan(0);
+      await until(() => reads > 0, "the directory request");
       expect(page.moves).toEqual([]);
       jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS);
       await until(() => page.moves.length > 0, "the move");
@@ -2550,7 +2548,7 @@ describe("the hosted shell's front page", () => {
     last().onCancel();
     const count = rendered.length;
     result.resolve(opened);
-    await drain();
+    await until(() => closed, "the cancelled transport to close");
     expect(closed).toBe(true);
     expect(rendered).toHaveLength(count);
   });
@@ -2621,7 +2619,7 @@ describe("the hosted shell's front page", () => {
     await mountRelayShell(mountFor({ store: deviceStore([]), navigate: (path) => paths.push(path) }));
     last().onCodeStart();
     last().onCancel();
-    await drain();
+    await until(() => last().state.kind === "empty", "code entry to close");
     expect(last().state.kind).toBe("empty");
     expect(paths).toEqual([]);
   });
@@ -3038,7 +3036,7 @@ describe("the hosted shell's front page", () => {
     // Resume the overlapping refresh: it must re-read devices and keep paired: false
     listGate.resolve();
     await refreshing;
-    await drain();
+    await until(() => last().state.kind === "empty", "the refreshed empty list");
     expect(last().state.kind).toBe("empty");
     expect(rowState()?.paired).toBe(false);
   });

@@ -6,10 +6,7 @@ import type { RelayShellMount } from "./shell.tsx";
 
 export const SERVICE = "https://account.ovis.sh";
 
-export async function until(holds: () => boolean, what: string): Promise<void> {
-  for (let turn = 0; turn < 10_000; turn++) { if (holds()) return; await Promise.resolve(); }
-  throw new Error(`gave up waiting for ${what}`);
-}
+export { until } from "../test-helpers.ts";
 
 export async function signedInStore(session: Partial<AccountSession> = {}) {
   const store = memoryAccountStore();

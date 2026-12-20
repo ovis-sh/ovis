@@ -8,14 +8,15 @@ import { OFFLINE_AFTER_MS } from "../account/myPcs.ts";
 import { exportPublicKey, generateKeyPair } from "../../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
 
-import { stubGlobals, stubProperties, withGlobals } from "../test-helpers.ts";
+import { stubGlobals, stubProperties, until, withGlobals } from "../test-helpers.ts";
 import { sweepLocks } from "./pcSweepLocks.fixture.ts";
 
-const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+let locks: ReturnType<typeof sweepLocks>;
 let restoreLocks: () => void;
 let restoreStorage: () => void;
 beforeEach(() => {
-  restoreLocks = stubProperties(navigator, { locks: sweepLocks() });
+  locks = sweepLocks();
+  restoreLocks = stubProperties(navigator, { locks });
   const storage = new Map<string, string>();
   restoreStorage = stubGlobals({ localStorage: {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -474,34 +475,34 @@ it("sweeps again exactly a minute after the last sweep began, and a sweep that c
   const page = { visibilityState: "visible" };
   await withGlobals({ document: page }, async () => {
     const { store } = await savedPcs(1);
+    let lists = 0;
+    const directory = { ...store, list: () => { lists++; return store.list(); } };
     const { pending, checked, arrived, probe } = heldProbe();
-    const sweep = createPcSweep(store, activePage, { probe });
+    const sweep = createPcSweep(directory, activePage, { probe });
     const first = sweep.check();
     await arrived(1);
     pending[0]?.resolve({ kind: "offline", reason: "pc" });
     await first;
     jest.advanceTimersByTime(59_999);
-    await settle();
-    expect(checked).toHaveLength(1);
+    expect([lists, checked.length]).toEqual([1, 1]);
     jest.advanceTimersByTime(1);
     await arrived(2);
     // the next minute comes due while this sweep's check is still out: the sweep waits for it, and the page is hidden meanwhile
     jest.advanceTimersByTime(60_000);
     page.visibilityState = "hidden";
     pending[1]?.resolve({ kind: "offline", reason: "pc" });
-    await settle();
+    await locks.released();
     expect(checked).toHaveLength(2);
     page.visibilityState = "visible";
     jest.advanceTimersByTime(60_000);
     await arrived(3);
     pending[2]!.resolve({ kind: "answered", route: "relay", rttMs: 20 });
-    await settle();
+    await locks.released();
 
     // This time the page hides between sweeps. Without a visibility event only the next minute should start one.
     page.visibilityState = "hidden";
     jest.advanceTimersByTime(180_000);
-    await settle();
-    expect(checked).toHaveLength(3);
+    expect([lists, checked.length]).toEqual([3, 3]);
     page.visibilityState = "visible";
     jest.advanceTimersByTime(60_000);
     await arrived(4);
@@ -579,7 +580,7 @@ it("starts no new check while a pausing view is out of sight, and its next check
   shown = false;
   pending[0]!.resolve({ kind: "offline", reason: "pc" });
   pending[1]!.resolve({ kind: "offline", reason: "pc" });
-  await settle();
+  await locks.released();
   expect(checked).toHaveLength(2);
   // the drawer opens again: the view asks for a check, as ShellPcs does, and the paused sweep goes on
   shown = true;
@@ -666,7 +667,7 @@ it("does not bring back an answer that lapsed while the check it queued waited, 
   await answered;
   shown = false;
   void sweep.check();
-  await settle();
+  await until(() => sweep.status.get(id)?.kind === "checking", "the check to queue");
   expect(sweep.status.get(id)?.kind).toBe("checking");
   jest.advanceTimersByTime(OFFLINE_AFTER_MS);
   globalThis.dispatchEvent(new Event("pagehide"));
@@ -725,22 +726,22 @@ it("sweeps immediately on visibilitychange back to visible once CHECK_GAP_MS has
   };
   await withGlobals({ document: page }, async () => {
     const { store } = await savedPcs(1);
+    let lists = 0;
+    const directory = { ...store, list: () => { lists++; return store.list(); } };
     const { pending, checked, arrived, probe } = heldProbe();
     let defer = false;
-    const sweep = createPcSweep(store, activePage, { probe, deferOnVisible: () => defer });
+    const sweep = createPcSweep(directory, activePage, { probe, deferOnVisible: () => defer });
     const first = sweep.check();
     await arrived(1);
     pending[0]!.resolve({ kind: "answered", route: "relay", rttMs: 20 });
     await first;
     page.visibilityState = "hidden";
     jest.advanceTimersByTime(90_000);
-    await settle();
-    expect(checked).toHaveLength(1);
+    expect([lists, checked.length]).toEqual([1, 1]);
     defer = true;
     page.visibilityState = "visible";
     for (const fn of listeners) fn();
-    await settle();
-    expect(checked).toHaveLength(1);
+    expect([lists, checked.length]).toEqual([1, 1]);
     defer = false;
     for (const fn of listeners) fn();
     await arrived(2);
@@ -887,7 +888,7 @@ it("discards a stale directory relay probe when the row's relay changes in fligh
   expect(relays()).toEqual(["wss://relay.ovis.sh", "wss://relay-ap.ovis.sh"]);
   expect(sweep.status.get(server_id)?.kind).toBe("checking");
   pending[1]!.resolve({ kind: "answered", route: "relay", relay: "wss://relay-ap.ovis.sh", rttMs: 11 });
-  await settle();
+  await until(() => sweep.status.get(server_id)?.kind === "answered", "the new relay to answer");
   expect(sweep.status.get(server_id)).toEqual({ kind: "answered", route: "relay", relay: "wss://relay-ap.ovis.sh", rttMs: 11 });
 });
 
@@ -978,6 +979,7 @@ it("keeps a launch checkOne waiting when a competing sweep supersedes its runnin
   await arrived(1);
   expect(relays()).toEqual(["wss://relay.ovis.sh"]);
 
+  const globalFinished = locks.released();
   // 2. Directory moves the PC to Seoul and a competing background sweep enqueues the Seoul replacement BEFORE global finishes
   move();
   const competingSweep = sweep.check();
@@ -986,7 +988,7 @@ it("keeps a launch checkOne waiting when a competing sweep supersedes its runnin
 
   // 3. Old global probe finishes (latest !== next mismatch branch): launch MUST STILL wait for Seoul's replacement!
   pending[0]!.resolve({ kind: "answered", route: "relay", relay: "wss://relay.ovis.sh", rttMs: 9 });
-  await settle();
+  await globalFinished;
   expect(launchDone).toBe(false);
   expect(sweep.status.get(server_id)?.kind).toBe("checking");
 

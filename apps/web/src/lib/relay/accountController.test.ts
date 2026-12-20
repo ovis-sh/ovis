@@ -1,4 +1,5 @@
-import { drain } from "../test-helpers.ts";
+import { AccountService } from "../../../../../packages/account/service.ts";
+import * as refresh from "./accountRefresh.ts";
 import { createShellTestPage } from "./shell.fixture.ts";
 import { SERVICE, deviceStore, shellMount, shellProps, signedInStore, until } from "./shellMount.fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
@@ -19,6 +20,7 @@ const AP = "wss://relay-ap.ovis.sh";
 
 const keyFor = () => { const pair = generateKeyPair(); return { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey) }; };
 
+const drain = async (): Promise<void> => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); };
 
 describe("the hosted shell's front page", () => {
   let browser: ReturnType<typeof createShellTestPage>;
@@ -39,6 +41,10 @@ describe("the hosted shell's front page", () => {
 
   const last = (): RelayShellProps => shellProps(rendered.at(-1)!);
   const account = () => { const { state } = last(); if ((state.kind !== "list" && state.kind !== "empty") || state.account?.kind !== "signed-in") throw new Error(`not the signed-in front page: ${state.kind}`); return state.account; };
+  const showsSignedOut = (): boolean => {
+    const { state } = last();
+    return (state.kind === "empty" || state.kind === "list") && state.account?.kind === "signed-out";
+  };
   const rows = (): number => account().pcs?.length ?? 0;
   const visible = (next: "visible" | "hidden"): void => { browser.setVisibility(next); browser.page.dispatchEvent(new Event("visibilitychange")); };
 
@@ -55,18 +61,19 @@ describe("the hosted shell's front page", () => {
         return signout.promise;
       },
     }));
+    using ending = spyOn(AccountService.prototype, "signOut");
     const refreshed = last().onRefreshAccount?.();
     await until(() => reads === 2, "explicit retry");
     shellAccountActions()?.signOut();
-    await drain();
+    await until(showsSignedOut, "the signed-out view");
     const count = rendered.length;
     directory.resolve(Response.json({ pcs: [{ ...keyFor(), label: "Late PC", added_at: null, last_seen_at: null, public_key: null, relay: AP }] }));
-    await drain();
+    await refreshed;
     expect(rendered).toHaveLength(count);
     expect(last().state).toMatchObject({ account: { kind: "signed-out" } });
     signout.resolve(Response.json({}));
-    await drain();
-    await refreshed;
+    await until(() => ending.mock.results.length > 0, "the account service sign-out");
+    await Promise.all(ending.mock.results.map((result) => result.value));
   });
 
   it("reads the directory for a native sign-in made while a read from before the sign-out is still out", async () => {
@@ -183,54 +190,47 @@ describe("the hosted shell's front page", () => {
     const accountStore = await signedInStore({ expires_at: now + 3_600_000 });
     const paired: RelayDevice = { server_id: desk.server_id, device_id: "0".repeat(16), private_key: {} as CryptoKey, public_spki: "spki", label: "Test phone", server_public_key: "k", relay: AP, name: "Desk PC" };
 
+    using requests = spyOn(refresh, "refreshAccount");
+    const finished = () => Promise.all(requests.mock.results.map((result) => result.value));
     browser.setVisibility("hidden");
     await mountRelayShell(mountFor({ accountService: SERVICE, accountProviders: ["github"], accountStore, accountFetch, store: deviceStore([paired]) }));
     await until(() => reads === 1 && rendered.length > 0 && account().pcs !== null, "the first read drawn");
     expect(rows()).toBe(3);
     expect(account().pcs!.map((pc) => [pc.name, pc.paired, pc.offline, pc.outdated])).toEqual([["Desk PC", true, false, false], ["Mac mini", false, false, false], ["nuc", false, false, false]]);
 
+    await finished();
     visible("hidden");
     jest.advanceTimersByTime(180_000);
-    await drain();
+    await finished();
     expect(reads).toBe(1);
 
     visible("visible");
-    await until(() => reads === 2, "the read on coming into view");
-    const drawn = rendered.length;
-    await until(() => rendered.length > drawn, "that read drawn");
-    expect(rows()).toBe(3);
-
-    jest.advanceTimersByTime(59_999);
-    await drain();
+    await finished();
     expect(reads).toBe(2);
-    jest.advanceTimersByTime(1);
-    await until(() => reads === 3, "the read at 60 s");
-    await drain();
-    jest.advanceTimersByTime(60_000);
-    await until(() => reads === 4, "the read at 120 s");
-    await drain();
-
-    answer = down;
-    const before = last().state;
-    jest.advanceTimersByTime(60_000);
-    await until(() => reads === 5 && last().state !== before, "the failed read drawn");
     expect(rows()).toBe(3);
-    expect(account().pcs).toHaveLength(3);
-    expect(account().error).toContain("could not be reached");
+    jest.advanceTimersByTime(59_999);
+    await finished();
+    expect(reads).toBe(2);
 
-    for (let read = 6; read <= 14; read++) {
-      await drain();
-      const drawnBefore = last().state;
-      jest.advanceTimersByTime(60_000);
-      await until(() => reads === read && last().state !== drawnBefore, `failed read ${read} drawn`);
+    for (let read = 3; read <= 14; read++) {
+      if (read === 5) answer = down;
+      const before = last().state;
+      jest.advanceTimersByTime(read === 3 ? 1 : 60_000);
+      await finished();
+      expect(reads).toBe(read);
+      expect(last().state).not.toBe(before);
+      if (read >= 5) {
+        expect(account().pcs).toHaveLength(3);
+        expect(account().error).toContain("could not be reached");
+      }
     }
-    // ten minutes of failed reads: nothing new is known of the PCs, so no row ages past what the account last confirmed
+    // Even ten minutes of failed reads tell us nothing new about these PCs.
     expect(account().pcs!.map((pc) => [pc.name, pc.paired, pc.offline, pc.outdated])).toEqual([["Desk PC", true, false, false], ["Mac mini", false, false, false], ["nuc", false, false, false]]);
     answer = ok;
 
     visible("hidden");
     jest.advanceTimersByTime(600_000);
-    await drain();
+    await finished();
     expect(reads).toBe(14);
 
     const shown = rendered.length;
@@ -270,8 +270,12 @@ describe("the hosted shell's front page", () => {
     await until(() => rendered.length > drawn && account().error !== null, "the next failed read on this page drawn");
     expect(account().known).toBeUndefined();
 
+    using ended = spyOn(AccountService.prototype, "signOut");
     shellAccountActions()?.signOut();
-    await drain();
+    await until(() => ended.mock.results.length > 0, "the account service sign-out");
+    await Promise.allSettled(ended.mock.results.map((result) => result.value));
+    expect(await accountStore.get("session")).toBeUndefined();
+    expect(showsSignedOut()).toBe(true);
     rendered = [];
     await accountStore.set("session", session);
     await mountRelayShell(mountFor({ accountService: SERVICE, accountProviders: ["github"], accountStore, accountFetch, store: deviceStore([]) }));
@@ -524,7 +528,7 @@ describe("the hosted shell's front page", () => {
     await signOutPage.render(createElement(Probe));
     expect(hosted).toMatchObject({ provider: "github" });
     await act(async () => { hosted!.signOut(); await signedOut.promise; });
-    await drain();
+    await until(showsSignedOut, "the signed-out view");
     expect(await accountStore.get("session")).toBeUndefined();
     expect(last().state).toMatchObject({ account: { kind: "signed-out" } });
   });

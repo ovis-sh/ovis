@@ -1,4 +1,3 @@
-import { drain } from "../lib/test-helpers.ts";
 import { afterAll, afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { act, createElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -177,7 +176,7 @@ describe("AddThisPc", () => {
   });
 
   const unbound = (): AccountService => service();
-  const settle = () => act(drain);
+  const settle = () => act(async () => {});
   const advance = async (ms: number): Promise<void> => { act(() => { jest.advanceTimersByTime(ms); }); await settle(); };
   // The same page can show this action in welcome and Settings at once. Each copy can leave independently.
   const renderSurfaces = () => page.render([...surfaces].map(([surface, node]) => createPortal(node, surface, surface.id)));
