@@ -266,6 +266,12 @@ export class BrowserControls {
     this.changed(panelId);
   }
 
+  /** Listing a display conveys no control. Multiple independent products may use the same terminal. */
+  displayedBy(terminalId: string): string[] {
+    return [...this.controls.values()].flatMap(c => !c.ended && c.page && c.agent.terminal_id === terminalId
+      && !this.agentLeft(c) && this.watch(c.panelId).frame ? [c.panelId] : []);
+  }
+
   /** A live panel of this exact terminal. A second page is ambiguous. Never return the control key. */
   forTerminal(terminalId: string) {
     const matches = [...this.controls.values()].filter(c => !c.ended && c.page && c.agent.terminal_id === terminalId);

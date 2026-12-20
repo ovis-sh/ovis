@@ -65,6 +65,12 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
   if (!isJsonObject(data) || data.bootId !== bootId || !stillDrives(route)) return missing();
   const { action, hostId, thread } = data;
   const local = route.ownWindow && route.loopback && !route.forwarded && !route.funnel;
+  // A signed owner on the private HTTPS address may choose a window on their own device.
+  // Neither HTTP, relay, paired device credentials nor an SDK can confer this permission.
+  const secureOwner = route.loopback && route.forwarded && !route.funnel && !route.pairedDevice
+    && route.access?.level === "full" && route.access.via === "tailscale"
+    && request.headers.get("x-forwarded-proto") === "https" && request.headers.get("origin")?.startsWith("https://") === true;
+  const mayShare = local || secureOwner;
   if (action === "available") {
     const browserTabs = !!ctx.services.browserPanels?.shared && sharedTabViewer(route) && personCaller(route, { device: false });
     return reply({ enabled: true, local, browserTabs, ...(browserTabs && route.forwarded && ctx.port && { localPort: ctx.port }) });
@@ -74,18 +80,21 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]);
   const allowed = () => !signal.aborted && current() && heldCoreEndpoint() === endpoint && stillDrives(route);
   try {
-    if (data.scope === "browser-tab") {
+    if (data.scope === "browser-tab" || data.scope === "computer-view") {
       const shares = ctx.services.browserPanels?.shared;
       const sdk = fromSdkCaller(request.headers);
       const viewer = sharedTabViewer(route) && personCaller(route, { device: false });
       // A harness may send only from its own host. Neither the SDK nor a paired device can watch a person's tab.
       const harness = sdk && route.loopback && !route.forwarded && !route.funnel && !route.pairedDevice;
       if (!shares || !allowed() || !(viewer || harness)) return denied();
+      if (action === "publish" && !harness && !mayShare) return denied();
       if (action !== "publish" && action !== "picture" && action !== "stop" && action !== "preview" && action !== "place") return reply({}, 400);
       if ((action === "preview" || action === "place") && !viewer) return denied();
       const roster = await untilAborted(Promise.resolve(core.passiveSnapshot()), signal);
       if (!allowed() || !roster?.herdr_lifetime) return missing();
-      const source = harness ? "harness" : "user";
+      // A computer-use tool may publish its own viewport only. Owner devices have no input route.
+      if (data.scope === "computer-view" && !harness) return denied();
+      const source = data.scope === "computer-view" ? "computer" : harness ? "harness" : "user";
       if (action === "publish") {
         const { workspaceId, tabId, paneId, terminalId, lifetime } = data;
         if (typeof workspaceId !== "string" || typeof tabId !== "string" || typeof paneId !== "string" ||
@@ -106,7 +115,7 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
       if (action !== "screens" && (typeof action !== "string" || !screenActions.has(action))) return reply({}, 400);
       // Resolve the workspace and all three terminal identifiers again before giving
       // out even a preview. A relay, a watcher or the SDK cannot publish here.
-      if (action === "publish" && !local) return denied();
+      if (action === "publish" && !mayShare) return denied();
       const snapshot = await untilAborted(Promise.resolve(core.passiveSnapshot()), signal);
       if (!allowed() || !snapshot?.herdr_lifetime || snapshot.herdr_lifetime !== data.lifetime ||
         !snapshot.workspaces.some(w => w.workspace_id === data.workspaceId)) return missing();
@@ -124,10 +133,10 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
           continue;
         }
         if (identity.paneId !== data.paneId || identity.tabId !== data.tabId || identity.terminalId !== data.terminalId) continue;
-        const answer = broker.signal(host, address, data, local);
+        const answer = broker.signal(host, address, data, mayShare);
         return answer ? reply(answer) : missing();
       }
-      return action === "screens" ? reply({ local, screens } satisfies ScreenList) : missing();
+      return action === "screens" ? reply({ local, screens, ...(secureOwner && { mayShare: true }) } satisfies ScreenList) : missing();
     }
     if (action === "connect") {
       if (!allowed()) return missing();

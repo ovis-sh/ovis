@@ -145,7 +145,7 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
   const placeBrowserPanel = useCallback((panel: BrowserPanel, tabId: string): boolean => {
     if (!filePanelAvailable || findPane === undefined) return false;
     const owner = panel.owners.find((held) => held.tab_id === tabId);
-    if (owner?.placement === "tab" && panel.machine_id === LOCAL_MACHINE) return true;
+    if (owner?.placement === "tab" && (panel.machine_id === LOCAL_MACHINE || browserPanels.keptByPc(panel.machine_id))) return true;
     const pane = owner === undefined ? undefined : findPane(panel.machine_id, owner.pane_id);
     const url = panel.shared ? panel.url : placedAddress(keptPage(panel.url, panel.machine_id, window.location, panel.browser));
     if (pane === undefined || pane.tab_id !== tabId || url === null) return false;

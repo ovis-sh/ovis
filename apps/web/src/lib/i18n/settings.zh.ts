@@ -5,6 +5,7 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const SETTINGS_ZH: Record<string, string> = {
+  "Browser": "浏览器",
   "Usage": "用量",
   "Sample reply": "示例回复",
   "A reply with **bold**, *italic* and `inline code`.": "包含**粗体**、*斜体*和 `行内代码` 的回复。",

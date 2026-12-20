@@ -1,6 +1,6 @@
 import { memo, useMemo, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { browserPanels } from "./lib/browserPanels.ts";
-import { browserTab } from "./lib/browserTabs.ts";
+import { displayedBrowserTab } from "./lib/browserTabs.ts";
 import { MessageSquare, SquareTerminal, X } from "lucide-react";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { paneSessionKey } from "../../../packages/protocol/live-session.ts";
@@ -165,7 +165,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
         const pane = other ? other.pane : selectedPane;
         const workspace = other ? other.workspace : selectedWorkspace;
         const slotSnapshot = other ? other.machine?.snapshot ?? null : snapshot;
-        const dedicated = pane && slotSnapshot ? browserTab(browserPanels.list(), slotSnapshot.panes.filter(p => p.tab_id === pane.tab_id), machineId) : undefined;
+        const dedicated = pane && slotSnapshot ? displayedBrowserTab(slotSnapshot.panes.filter(p => p.tab_id === pane.tab_id), machineId) : undefined;
         const tabPage = dedicated && keptPage(dedicated.url, machineId, window.location, dedicated.browser);
         const attach = other ? other.attach : terminalAttach;
         const rect = rects?.get(slot);
@@ -238,8 +238,8 @@ export const AppPaneSlots = memo(function AppPaneSlots({
               <div id={slotPanelId} className="terminal-tabpanel contents" role={slotPanelLabel === null ? undefined : "tabpanel"} aria-label={slotPanelLabel ?? undefined}>
               {dedicated && tabPage && pane ? <div className="browser-tab-host absolute inset-0 flex min-w-0 min-h-0">
                 <BrowserPanelSlot key={dedicated.id} placed panelId={dedicated.id} page={tabPage} hidden={false} docked covered={false}
-                  watching={auth?.role === "watch"} live={machine?.state === "connected"} machines={machines} machineId={machineId} pane={pane}
-                  open={opensNothing} close={() => browserPanels.letGo(dedicated.id, pane.tab_id)} />
+                  watching={viewOnly(machineId)} live={machine?.state === "connected"} machines={machines} machineId={machineId} pane={pane}
+                  open={opensNothing} close={() => browserPanels.letGo(dedicated.id, pane.tab_id, machineId)} />
               </div> : <PaneCanvas key={machineId} snapshot={slotSnapshot} pane={pane} selectedPaneId={paneId} onSelect={onSelect} onChanged={actions.refresh} actionsRef={active ? paneActionsRef : undefined} watching={viewOnly(machineId)}
                 mirrored={herdr?.terminal_attach === false || herdr?.terminal_mirror === true}
                 onOpenInHalf={wideScreen ? (id, side) => dockSide({ machineId, paneId: id }, side) : undefined}

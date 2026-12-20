@@ -19,7 +19,7 @@ function sourcePane(ref: BrowserShare, roster: SessionSnapshot) {
     !roster.workspaces.some(w => w.workspace_id === ref.workspaceId)) return;
   const found = roster.panes.filter(p => p.workspace_id === ref.workspaceId && p.pane_id === ref.paneId
     && p.tab_id === ref.tabId && p.terminal_id === ref.terminalId && !p.restore_error);
-  if (found.length !== 1 || (ref.source === "harness" && !found[0]?.agent)) return;
+  if (found.length !== 1 || (ref.source !== "user" && !found[0]?.agent)) return;
   return found[0];
 }
 

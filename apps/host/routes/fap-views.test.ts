@@ -16,7 +16,7 @@ function fixture() {
   const anchor = { bootId: "boot", hostId, thread };
   const state = { owner: true, readOnly: false, bridge: false, kind: "socket", here: true, drive: true, local: true,
     socket: "/own", live: true, instance: instanceId as string, controlId: "control-id", panelId: "bp_1234567",
-    origin: true, sdk: false, paired: false, reads: 0, acts: 0, off: false, lost: false, wrongThread: false, status: "running",
+    origin: true, sdk: false, paired: false, secure: false, reads: 0, acts: 0, off: false, lost: false, wrongThread: false, status: "running",
     hints: {} as Record<string, unknown>, hello: async () => ({ host_id: hostId }) };
   const view = () => ({ paneId: "p", panelId: state.panelId, controlId: state.controlId });
   const shared = new SharedBrowserTabs(() => {});
@@ -43,10 +43,11 @@ function fixture() {
   };
   const query = async (patch: object, signal?: AbortSignal) => {
     const request = new Request("http://localhost" + FAP_VIEWS_PATH, {
-      method: "POST", ...(signal && { signal }), headers: { ...(state.origin && { origin: "http://localhost" }), ...(state.sdk && { "x-ovis-client": "sdk" }) }, body: JSON.stringify({ ...anchor, ...patch }),
+      method: "POST", ...(signal && { signal }), headers: { ...(state.origin && { origin: state.secure ? "https://device.test" : "http://localhost" }), ...(state.secure && { "x-forwarded-proto": "https" }), ...(state.sdk && { "x-ovis-client": "sdk" }) }, body: JSON.stringify({ ...anchor, ...patch }),
     });
     const res = await workerViewRoute({
-      request, pathname: FAP_VIEWS_PATH, loopback: state.here, ownWindow: state.here, pairedDevice: state.paired ? {} : null, bridgeAuthorized: state.bridge,
+      request, pathname: FAP_VIEWS_PATH, loopback: state.here || state.secure, ownWindow: state.here, forwarded: state.secure,
+      access: state.secure ? { level: "full", via: "tailscale" } : undefined, pairedDevice: state.paired ? {} : null, bridgeAuthorized: state.bridge,
       readOnly: state.readOnly, permissions: { owner: state.owner, terminalGrant: () => ({ deviceId: "own", readOnly: state.readOnly }) },
       ctx: { peer: { kind: state.kind }, services: {
         workerViews: state.off ? undefined : broker, browserPanels: { shared }, browserControls, bootId: "boot", options: { localFiles: state.local },
@@ -70,8 +71,9 @@ it("accepts one locally published harness page and reserves viewing for direct o
   const start = { scope, action: "publish", workspaceId: "w", paneId: "p", terminalId: "t1", tabId: "a", lifetime: "lifetime" };
   const frame = "data:image/jpeg;base64,/9j/AA==";
   try {
-    state.sdk = true;
     state.here = false;
+    expect((await query(start)).status).toBe(403);
+    state.sdk = true;
     expect((await query(start)).status).toBe(403);
     state.here = true;
     for (const patch of [{ bootId: "prior" }, { terminalId: "wrong" }, { workspaceId: "other" }, { tabId: "b" }]) {
@@ -114,6 +116,60 @@ it("accepts one locally published harness page and reserves viewing for direct o
     state.sdk = true;
     expect((await query({ ...picture, ...window })).status).toBe(409);
   } finally { shared.stop(); }
+});
+
+it("accepts a computer viewport only from the local SDK, with no viewer or SDK input channel", async () => {
+  const { state, query, shared } = fixture();
+  const scope = "computer-view";
+  const start = { scope, action: "publish", workspaceId: "w", paneId: "p", tabId: "a", terminalId: "t1", lifetime: "lifetime" };
+  try {
+    expect((await query(start)).status).toBe(403);
+    state.sdk = true;
+    state.here = false;
+    expect((await query(start)).status).toBe(403);
+    state.here = true;
+    const grant = (await query(start)).body as { id: string; publisher: string };
+    const picture = { scope, action: "picture", ...grant, frame: "data:image/jpeg;base64,/9j/AA==" };
+    expect((await query({ ...picture, scope: "browser-tab" })).status).toBe(409);
+    expect((await query(picture)).status).toBe(200);
+    expect(shared.list()[0]?.shared?.source).toBe("computer");
+    const read = { scope: "browser-tab", action: "preview", id: grant.id };
+    expect((await query(read)).status).toBe(403);
+    state.sdk = false;
+    state.here = false;
+    expect((await query(read)).body).toEqual({ frame: picture.frame });
+    expect((await query({ ...read, action: "input" })).status).toBe(400);
+    expect((await query({ ...read, action: "handBack" })).status).toBe(400);
+    expect(state.acts).toBe(0);
+    shared.close(grant.id);
+    expect((await query(read)).status).toBe(409);
+  } finally { shared.stop(); }
+});
+
+it("permits a private HTTPS owner to publish a chosen screen without granting local SDK or relay access", async () => {
+  const { state, query } = fixture();
+  const identity = { scope: "workspace-screen", workspaceId: "w", lifetime: "lifetime", tabId: "a", paneId: "p", terminalId: "t1" };
+  const publish = { ...identity, action: "publish", preview: true };
+  state.here = false;
+  expect((await query(publish)).status).toBe(403);
+  state.secure = true;
+  for (const key of ["paired", "sdk", "readOnly", "bridge"] as const) {
+    state[key] = true;
+    expect((await query(publish)).status).toBe(403);
+    state[key] = false;
+  }
+  state.kind = "relay";
+  expect((await query(publish)).status).toBe(403);
+  state.kind = "socket";
+  const ready = await query({ ...identity, action: "screens" });
+  expect(ready.body).toEqual({ local: false, mayShare: true, screens: [] });
+  const grant = (await query(publish)).body as { shareId: string; publisher: string };
+  const picture = { ...identity, ...grant, action: "picture", frame: "data:image/jpeg;base64,/9j/AA==" };
+  expect((await query(picture)).status).toBe(200);
+  state.secure = false;
+  expect((await query(picture)).status).toBe(409);
+  state.secure = true;
+  expect((await query({ ...identity, ...grant, action: "stop" })).status).toBe(200);
 });
 
 it("scopes selected screen shares to one workspace, boot, runtime and terminal with no page input or thread dependency", async () => {

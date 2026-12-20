@@ -4,6 +4,7 @@ import type { BrowserPanel } from "../../../../packages/protocol/browser-panel.t
 import { LOCAL_MACHINE, machinePath } from "../../../../packages/protocol/machines.ts";
 import { activityPage, sameBrowser, sharedActivityPage, visibleExcerpt, type ActivityPage, type ActivityPane } from "./activityPreview.ts";
 import { host } from "./host.ts";
+import { browserPanels } from "./browserPanels.ts";
 import { readSharedPage } from "./sharedBrowser.ts";
 
 /** Keep slots available to the actual terminal even when many previews are visible. */
@@ -59,18 +60,27 @@ export function watchPreview<T>(queue: PreviewQueue, delay: number, read: (signa
 /** Ask for the currently visible text only. No transcript discovery, scrollback, input or viewer attach. */
 export async function readVisiblePane(row: ActivityPane, signal: AbortSignal): Promise<string | null> {
   const query = new URLSearchParams({ pane_id: row.pane.pane_id, source: "visible", format: "text" });
-  const { read } = await host.http.getJson<{ read: PaneReadResult }>(machinePath(LOCAL_MACHINE, "pane/read?" + query),
+  const { read } = await host.http.getJson<{ read: PaneReadResult }>(machinePath(row.machineId, "pane/read?" + query),
     { method: "GET", cache: "no-store", signal });
   return visibleExcerpt(row.pane, read);
+}
+
+/** Never substitute a same-numbered local panel if a paired PC disconnects. */
+function requestsFor(id: string) {
+  return id === LOCAL_MACHINE ? host.browser : browserPanels.pcRequestsOf(id);
 }
 
 /** Panel IDs and terminal identities travel together. Never infer an agent from a shared URL. */
 export async function readActivityPage(page: ActivityPage, signal: AbortSignal, frame = true): Promise<ActivityPage | null> {
   if (page.shared) {
+    if (page.source.machineId !== LOCAL_MACHINE) return null;
     const image = await readSharedPage(page.shared.bootId, page.id, signal);
     return { ...page, frame: frame ? image ?? undefined : undefined };
   }
-  const data = await host.browser.controlState(page.id, undefined, signal, frame);
+  const requests = requestsFor(page.source.machineId);
+  if (!requests || page.owner.machineId !== page.source.machineId) return null;
+  const data = await requests.controlState(page.id, undefined, signal, frame);
+  if (requestsFor(page.source.machineId) !== requests) return null;
   if (!data.control || !sameBrowser(page, data)) return null;
   return { ...page, holder: data.control.holder,
     frame: data.frame?.data?.startsWith("data:image/jpeg;base64,") ? data.frame.data : undefined };
@@ -94,13 +104,16 @@ export function useActivityRead<T>(queue: PreviewQueue, identity: string, enable
 /** Read the small control record separately. A frame is requested only by a visible tile. */
 export function useActivityPages(queue: PreviewQueue, panes: ActivityPane[], panels: readonly BrowserPanel[]) {
   const [byId, setById] = useState<ReadonlyMap<string, ActivityPage>>(new Map());
-  const signature = JSON.stringify(panels.map(p => [p.id, p.opened_at, p.owners]));
+  const signature = JSON.stringify(panels.map(p => [p.machine_id, p.id, p.opened_at, p.owners]));
   const targets = useRef({ panes, panels });
   targets.current = { panes, panels };
   useEffect(() => {
     setById(new Map());
     const stops = targets.current.panels.filter(panel => !panel.shared).map(panel => watchPreview(queue, 3000, async signal => {
-      const data = await host.browser.controlState(panel.id, undefined, signal, false);
+      const requests = requestsFor(panel.machine_id);
+      if (!requests) return null;
+      const data = await requests.controlState(panel.id, undefined, signal, false);
+      if (requestsFor(panel.machine_id) !== requests) return null;
       return activityPage(targets.current.panes, panel, data);
     }, page => {
       setById(known => {

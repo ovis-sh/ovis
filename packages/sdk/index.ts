@@ -1,5 +1,6 @@
 import { OvisError, assertKnownKeys } from "./errors.ts";
-export { shareBrowserPage, type BrowserPageSource, type BrowserPageOptions, type SharedBrowserPage } from "./browser-share.ts";
+export { watchBrowserContext, type BrowserContextSource, type BrowserContextWatch, type BrowserWatchOptions } from "./browser-context.ts";
+export { shareComputerView, shareBrowserPage, type BrowserPageSource, type BrowserPageOptions, type SharedBrowserPage } from "./browser-share.ts";
 import { eventScope } from "./events.ts";
 import { type FapLink, type FapLinkMode, createFapLink } from "./fap-client.ts";
 import { type MachineClient, type MachinesApi, createMachinesApi } from "./machine-client.ts";

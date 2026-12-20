@@ -10,9 +10,15 @@ import { placeSharedPage } from "./sharedBrowser.ts";
  * replacing its terminal or launching an agent must reveal the terminal again. */
 export function browserTab(panels: readonly BrowserPanel[], panes: readonly HerdrPane[], machineId: string) {
   const pane = panes[0];
-  if (machineId !== LOCAL_MACHINE || panes.length !== 1 || !pane?.terminal_id || pane.agent || pane.restore_error) return;
-  return panels.find(p => p.machine_id === machineId && p.owners.some(owner => owner.placement === "tab"
+  if (panes.length !== 1 || !pane?.terminal_id || pane.agent || pane.restore_error) return;
+  return panels.find(p => p.machine_id === machineId && (machineId === LOCAL_MACHINE || !p.shared) && p.owners.some(owner => owner.placement === "tab"
     && owner.tab_id === pane.tab_id && owner.pane_id === pane.pane_id && owner.terminal_id === pane.terminal_id));
+}
+
+/** Each relay/address PC has its own browser registry. Never look for a remote page in the local registry. */
+export function displayedBrowserTab(panes: readonly HerdrPane[], machineId: string) {
+  if (machineId !== LOCAL_MACHINE && !browserPanels.keptByPc(machineId)) return;
+  return browserTab(browserPanels.list(machineId), panes, machineId);
 }
 
 export type OpenBrowserTab = (id: string) => Promise<void>;

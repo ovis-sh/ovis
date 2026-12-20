@@ -1,5 +1,7 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
-import { shareBrowserPage } from "./browser-share.ts";
+import { shareBrowserPage, shareComputerView } from "./browser-share.ts";
+import { watchBrowserContext } from "./browser-context.ts";
+import { EventEmitter } from "node:events";
 
 afterEach(() => { mock.restore(); });
 
@@ -26,6 +28,89 @@ function fixture(panes = [selected]) {
   const read = spyOn(globalThis, "fetch").mockImplementation(Object.assign(respond, { preconnect: fetch.preconnect }));
   return { read, messages };
 }
+
+class TestPage extends EventEmitter {
+  at = "about:blank";
+  url() { return this.at; }
+  isClosed() { return false; }
+  screenshot = mock(async () => sample);
+  visit(address: string) { this.at = address; this.emit("framenavigated"); }
+}
+
+it("auto-publishes only new task pages on an allowed origin, and a departure permanently revokes the page", async () => {
+  const { messages } = fixture();
+  const context = new EventEmitter();
+  const ready = Promise.withResolvers<string>();
+  const watcher = await watchBrowserContext(context, { ...settings, origins: ["https://work.example.org"], onReady: ready.resolve });
+  const page = new TestPage(), foreign = new TestPage();
+  try {
+    context.emit("page", foreign);
+    foreign.visit("https://work.example.org.other.test/");
+    foreign.visit("https://work.example.org/after");
+    context.emit("page", page);
+    expect(messages).toEqual([]);
+    page.visit("https://work.example.org/report?private=yes");
+    context.emit("page", page);
+    expect(await ready.promise).toBe("bs_examplePage");
+    expect(page.screenshot).toHaveBeenCalledTimes(1);
+    expect(foreign.screenshot).not.toHaveBeenCalled();
+    page.visit("https://login.example.org/");
+    page.visit("https://work.example.org/");
+    expect(page.listenerCount("framenavigated")).toBe(0);
+    expect(JSON.stringify(messages)).not.toContain("private=yes");
+    expect(messages.map(m => m.action)).toEqual(["publish", "picture", "stop"]);
+  } finally { await watcher.stop(); }
+  expect(context.listenerCount("page")).toBe(0);
+});
+
+it("stops an in-flight picture when the page leaves the task origin", async () => {
+  const { messages } = fixture();
+  const context = new EventEmitter();
+  const watcher = await watchBrowserContext(context, { ...settings, origins: ["http://localhost:1234"] });
+  const page = new TestPage();
+  const captured = Promise.withResolvers<void>();
+  page.screenshot.mockImplementation(async () => {
+    page.visit("http://localhost:5678/");
+    captured.resolve();
+    return sample;
+  });
+  context.emit("page", page);
+  page.visit("http://localhost:1234/");
+  await captured.promise;
+  await watcher.stop();
+  expect(messages.map(m => m.action)).toEqual(["publish", "stop"]);
+});
+
+it("does not follow an old context to a replacement terminal or accept wildcard origins", async () => {
+  const people = [{ ...selected }];
+  const { messages } = fixture(people);
+  const context = new EventEmitter();
+  for (const invalid of [[], ["https://*.example.com"], ["https://example.org/path"], ["file:///"]]) {
+    await expect(watchBrowserContext(context, { ...settings, origins: invalid })).rejects.toThrow();
+  }
+  const unavailable = Promise.withResolvers<void>();
+  const watcher = await watchBrowserContext(context, { ...settings, origins: ["https://example.com"], onUnavailable: unavailable.resolve });
+  people[0]!.tab_id = "new";
+  const page = new TestPage();
+  context.emit("page", page);
+  page.visit("https://example.com/");
+  await unavailable.promise;
+  await watcher.stop();
+  expect(messages).toEqual([]);
+  expect(page.screenshot).not.toHaveBeenCalled();
+});
+
+it("publishes a provider-owned computer viewport without starting a browser or an input channel", async () => {
+  const { messages } = fixture();
+  const screen = source();
+  const live = await shareComputerView(screen, settings);
+  try {
+    expect(screen.screenshot).toHaveBeenCalledTimes(1);
+    expect(messages.length).toBe(2);
+    expect(messages.every(m => m.scope === "computer-view")).toBe(true);
+  } finally { await live.stop(); }
+  expect(messages.map(m => m.action)).toEqual(["publish", "picture", "stop"]);
+});
 
 it("shares only the supplied viewport, discloses no publishing grant, and stops once", async () => {
   const { messages } = fixture();

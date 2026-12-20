@@ -51,7 +51,7 @@ import { useAgentStateStamping } from "./lib/useAgentStateSince.ts";
 import { FilePanelResizer } from "./components/FilePanelResizer.tsx";
 import { type RowMenuItem } from "./components/RowMenu.tsx";
 import { headerCrumb, showsChat } from "./lib/headerCrumb.ts";
-import { type Machine, LOCAL_MACHINE, paneStorageId } from "../../../packages/protocol/machines.ts";
+import { type Machine, LOCAL_MACHINE, pairedPc, paneStorageId } from "../../../packages/protocol/machines.ts";
 import type { WorkspacePrSelection } from "./lib/useSidebarPullRequests.ts";
 import { inNativeApp } from "./lib/nativeApp.ts";
 import { useTellAppWhichPc } from "./lib/useTellAppWhichPc.ts";
@@ -438,11 +438,12 @@ export function App() {
   // Keep previews within the local workspace that opened them, even on reconnect or a runtime move.
   const [monitor, setMonitor] = useState<string | null>(null);
   const roomForMonitor = useMediaQuery("(min-width: 1160px)");
-  const monitorScope = selectedMachineId === LOCAL_MACHINE && locked === false && linkLanded && selectedWorkspace
-    && selectedMachine?.state === "connected" && !viewOnly(LOCAL_MACHINE) && health?.web_ui?.boot_id
-    && localSnapshot?.herdr_lifetime && !guideShown && auth?.authenticated && auth.role === "drive"
+  const monitorScope = selectedMachine && (selectedMachineId === LOCAL_MACHINE || pairedPc(selectedMachine))
+    && locked === false && linkLanded && selectedWorkspace
+    && selectedMachine.state === "connected" && !viewOnly(selectedMachineId) && health?.web_ui?.boot_id
+    && snapshot?.herdr_lifetime && !guideShown && auth?.authenticated && auth.role === "drive"
     && auth.via !== undefined && auth.via !== "open" && auth.via !== "portal"
-    ? JSON.stringify([noticeScope, health.web_ui.boot_id, selectedWorkspace.workspace_id, localSnapshot.herdr_lifetime]) : null;
+    ? JSON.stringify([noticeScope, health.web_ui.boot_id, selectedMachineId, selectedWorkspace.workspace_id, snapshot.herdr_lifetime]) : null;
   useEffect(() => () => stopTabCapture(), [monitorScope]);
   const monitorOpen = monitorScope !== null && monitor === monitorScope;
   const monitorDock = roomForMonitor && !webPage && !(filesOpen && filesDocked) && !(viewing && fileDocked);
@@ -743,8 +744,8 @@ export function App() {
   }, [selectTarget]);
   const machineIds = useMemo(() => machines.map((machine) => machine.id), [machines]);
   const onRosterOpen = useCallback((machineId: string, paneId: string | null, focusInput = true): void => { selectTarget(machineId, paneId, undefined, false, focusInput); }, [selectTarget]);
-  const selectActivity = useActivitySelection(filePanelAvailable ? monitorScope : null, selectedPane, onRosterOpen);
-  const openBrowserTab = useOpenBrowserTab(monitorScope, selectedWorkspace?.workspace_id, localSnapshot, load, onRosterOpen);
+  const selectActivity = useActivitySelection(filePanelAvailable ? monitorScope : null, selectedPane, onRosterOpen, selectedMachineId);
+  const openBrowserTab = useOpenBrowserTab(selectedMachineId === LOCAL_MACHINE ? monitorScope : null, selectedWorkspace?.workspace_id, localSnapshot, load, onRosterOpen);
   const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
   const onSidebarUsageLogin = useCallback((paneId: string): void => { selectTarget("local", paneId, "terminal"); void load(); }, [selectTarget, load]);
   const onSidebarSetup = useCallback((machine: Machine, update = false): void => { setUpdateRemote(update); setMachineDialog(machine); }, []);
@@ -919,9 +920,10 @@ export function App() {
         <BrowserPanelSlot page={webPage} hidden={viewing !== null && fileDocked} docked={filePanelAvailable} covered={webDialogCover} watching={auth?.role === "watch"} live={connected}
           machines={machines} machineId={selectedMachineId} pane={selectedPane} open={showWebPage} close={closeWebPage} place={placeBrowserPanel}
           panelStart={filePanelAvailable ? <FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} /> : undefined} />
-        {monitorOpen && selectedWorkspace && localSnapshot &&
+        {monitorOpen && selectedWorkspace && snapshot &&
           <LazySurface mode={monitorDock ? "pane" : "sheet"} onClose={closeMonitor} resetKey={monitorScope}>
-            <ActivityPanel key={monitorScope} snapshot={localSnapshot} workspace={selectedWorkspace.workspace_id} bootId={health?.web_ui?.boot_id ?? undefined}
+            <ActivityPanel key={monitorScope} snapshot={snapshot} machineId={selectedMachineId} machineName={selectedMachine?.name} workspace={selectedWorkspace.workspace_id}
+              bootId={selectedMachineId === LOCAL_MACHINE ? health?.web_ui?.boot_id ?? undefined : undefined}
               wide={wideScreen} dock={monitorDock} current={selectedPaneId} onClose={closeMonitor}
               onSelect={selectActivity} openTab={openBrowserTab} />
           </LazySurface>}

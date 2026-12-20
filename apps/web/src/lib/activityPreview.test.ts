@@ -67,9 +67,26 @@ it("uses the dedicated tab while preserving the controller and never covers an a
   expect(browserTab([dedicated], [row.pane], "local")).toBe(dedicated);
   expect(browserTab([dedicated], [row.pane, first.pane], "local")).toBeUndefined();
   expect(browserTab([dedicated], [row.pane], "different")).toBeUndefined();
+  const paired = { ...dedicated, machine_id: "paired-mac" };
+  expect(browserTab([dedicated, paired], [row.pane], "paired-mac")).toBe(paired);
+  expect(browserTab([paired], [row.pane], "local")).toBeUndefined();
+  expect(browserTab([{ ...paired, shared: { source: "user", bootId: "b", lifetime: "runtime-a", workspaceId: "lab",
+    tabId: "a", paneId: "p1", terminalId: "t1" } }], [row.pane], "paired-mac")).toBeUndefined();
   for (const change of [{ agent: "agy" }, { terminal_id: "replacement" }, { tab_id: "moved" }]) {
     expect(browserTab([dedicated], [{ ...row.pane, ...change }], "local")).toBeUndefined();
   }
+});
+
+it("matches the selected paired machine only and never forwards private shares to a relay", () => {
+  const remote = activityPanes(snapshot, "lab", "remote");
+  expect(remote[0]!.key).not.toBe(first.key);
+  expect(pageOwner(remote, panel)).toBeUndefined();
+  expect(activityPage(remote, panel, state)).toBeNull();
+  const pcPanel = { ...panel, machine_id: "remote" };
+  expect(pageOwner(remote, pcPanel)?.pane.pane_id).toBe("p2");
+  expect(activityPage(remote, pcPanel, state)?.source.machineId).toBe("remote");
+  expect(pageOwner(remote, { ...pcPanel, shared: { source: "user", workspaceId: "lab", lifetime: "runtime-a",
+    terminalId: "t1", tabId: "a", paneId: "p1", bootId: "old" } })).toBeUndefined();
 });
 
 it("keeps the publisher separate from the selected tab and refuses a changed or moved source", () => {

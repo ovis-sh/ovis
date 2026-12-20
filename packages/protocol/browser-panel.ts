@@ -88,7 +88,7 @@ export interface BrowserPanel {
 export interface BrowserPanelList { panels: BrowserPanel[] }
 
 export interface BrowserShare {
-  source: "harness" | "user";
+  source: "harness" | "user" | "computer";
   bootId: string;
   lifetime: string;
   workspaceId: string;
@@ -100,7 +100,7 @@ export interface BrowserShare {
 export const MAX_SHARED_JPEG = 192_000;
 /** An internal document key only. Never accepted by browserPanelUrl, opened as a link or framed. */
 export const sharedTabAddress = (source: BrowserShare["source"], id: string) => `ovis-share://${source}/${id}`;
-export const sharedTabSource = (key: string) => /^ovis-share:\/\/(user|harness)\/bs_[a-zA-Z0-9_-]{8,58}$/.exec(key)?.[1];
+export const sharedTabSource = (key: string) => /^ovis-share:\/\/(user|harness|computer)\/bs_[a-zA-Z0-9_-]{8,58}$/.exec(key)?.[1];
 export const sharedTabId = (id: string) => id.startsWith("bs_") && BROWSER_PANEL_ID.test(id);
 
 /** Only the process that began the share receives this. */

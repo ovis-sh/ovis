@@ -48,7 +48,7 @@ function prepare() {
   return { render, show, opened, tap };
 }
 
-it("reads just agents until all panes is chosen and hides the pixels as soon as the document is hidden", async () => {
+it("shows agents and shells together without source filters and hides pixels with the document", async () => {
   const { render, show, opened, tap } = prepare();
   spyOn(browserPanels, "list").mockReturnValue([]);
   const readScreen = spyOn(host.http, "getJson").mockImplementation(async <T,>(path: string) => {
@@ -56,13 +56,12 @@ it("reads just agents until all panes is chosen and hides the pixels as soon as 
     return read(id, "<img onerror=bad()> " + id) as T;
   });
   await render();
-  expect(readScreen).toHaveBeenCalledTimes(1);
+  expect(readScreen).toHaveBeenCalledTimes(2);
   expect(page.container.textContent).toContain("Folder trust");
   expect(page.container.textContent).toContain("<img onerror=bad()> worker");
   expect(page.container.querySelector("img[onerror]")).toBeNull();
-  expect(page.container.querySelector('[data-pane-preview="shell"]')).toBeNull();
+  expect(page.container.querySelector("[data-preview-filter]")).toBeNull();
   expect(opened).toEqual([]);
-  await tap('[data-preview-filter="all"]');
   expect(page.container.querySelectorAll("[data-pane-preview]")).toHaveLength(2);
   expect(page.container.textContent).toContain("shell");
   expect(page.container.textContent).not.toContain("far");
@@ -72,6 +71,41 @@ it("reads just agents until all panes is chosen and hides the pixels as soon as 
   expect(page.container.querySelectorAll("[data-pane-preview]")).toHaveLength(0);
   await show(true);
   expect(page.container.querySelectorAll("[data-pane-preview]")).toHaveLength(2);
+});
+
+it("one relay PC uses its own pane reads, browser controls and tab selection even if local IDs match", async () => {
+  page = openPage();
+  const machine = "paired-mac";
+  const remote = { ...panel, machine_id: machine };
+  const listed = spyOn(browserPanels, "list").mockImplementation(id => id === machine ? [remote] : [panel]);
+  const own = spyOn(host.browser, "controlState");
+  const requests = host.pcBrowser(machine);
+  const frames = spyOn(requests, "controlState").mockResolvedValue(state);
+  const forwarding = spyOn(browserPanels, "pcRequestsOf").mockImplementation(id => id === machine ? requests : null);
+  const reads = spyOn(host.http, "getJson").mockImplementation(async <T,>(path: string) => {
+    const id = new URL(path, "http://localhost").searchParams.get("pane_id")!;
+    return read(id, "remote content") as T;
+  });
+  const picks: string[][] = [];
+  function Connected() {
+    const select = useActivitySelection("remote", null, (pc, id) => { picks.push([pc, id]); }, machine);
+    return <ActivityPanel machineId={machine} snapshot={snapshot} current="worker" workspace="lab" dock wide onClose={() => {}} onSelect={select} />;
+  }
+  await page.render(<SettingsProvider><Connected /></SettingsProvider>);
+  expect(listed.mock.calls.every(([id]) => id === machine)).toBe(true);
+  expect(reads.mock.calls.length).toBeGreaterThan(0);
+  expect(reads.mock.calls.every(([path]) => path.startsWith("/api/machines/paired-mac/pane/read?"))).toBe(true);
+  expect(frames).toHaveBeenCalled();
+  expect(own).not.toHaveBeenCalled();
+  expect(page.container.querySelectorAll("[data-activity-pane]")).toHaveLength(2);
+  expect(page.container.querySelectorAll(".activity-sample img")).toHaveLength(1);
+  expect(page.container.querySelector("[data-activity-share]")).toBeNull();
+  await act(async () => page.one<HTMLButtonElement>('[data-pane-preview="worker"]').click());
+  expect(picks).toEqual([[machine, "worker"]]);
+  forwarding.mockReturnValue(null);
+  await act(async () => page.one<HTMLButtonElement>('[data-pane-preview="worker"]').click());
+  expect(picks).toHaveLength(1);
+  expect(own).not.toHaveBeenCalled();
 });
 
 it("drops late terminal output when another terminal takes the same pane", async () => {
@@ -97,7 +131,6 @@ it("displays only the verified page, hides URL details, and refuses navigation a
   const input = spyOn(host.browser, "input");
   const handBack = spyOn(host.browser, "handBack");
   await render();
-  await tap('[data-preview-filter="browser"]');
   expect(page.container.querySelectorAll(".activity-sample img")).toHaveLength(1);
   expect(page.container.textContent).toContain("shop.test");
   expect(page.container.textContent).not.toContain("hidden");
@@ -134,7 +167,9 @@ it("activates the precise document when two pages share a terminal, unless the o
     return <ActivityPanel snapshot={snapshot} current={owner?.pane_id ?? null} workspace="lab" dock wide onClose={() => {}} onSelect={onSelect} />;
   }
   await page.render(<SettingsProvider><Workspace /></SettingsProvider>);
-  const tiles = page.container.querySelectorAll<HTMLButtonElement>("[data-pane-preview]");
+  expect(page.container.querySelectorAll("[data-activity-pane]")).toHaveLength(2);
+  expect(page.container.querySelectorAll('[data-activity-pane="worker"] .activity-title')).toHaveLength(1);
+  const tiles = page.container.querySelectorAll<HTMLButtonElement>('[data-pane-preview="worker"]');
   expect(tiles).toHaveLength(2);
   await act(async () => tiles[0]!.click());
   expect(selections).toEqual([["local", "worker", false]]);

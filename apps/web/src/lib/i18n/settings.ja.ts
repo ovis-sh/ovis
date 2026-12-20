@@ -5,6 +5,7 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SETTINGS_JA: Record<string, string> = {
+  "Browser": "ブラウザー",
   "Usage": "使用量",
   "Sample reply": "回答の例",
   "A reply with **bold**, *italic* and `inline code`.": "**太字**、*斜体*、`インラインコード` を含む回答です。",

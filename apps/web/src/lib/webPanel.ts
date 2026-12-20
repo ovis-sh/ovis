@@ -98,6 +98,7 @@ export function pageLabel(address: string): string {
 
 export const sharedPageLabel = (address: string, t: Translate): string | null => {
   const kind = sharedTabSource(address);
+  if (kind === "computer") return t("Computer view");
   return kind === "user" ? t("Shared tab") : kind === "harness" ? t("Agent browser") : null;
 };
 

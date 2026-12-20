@@ -794,6 +794,22 @@ export function createServer(
   stoppedSessions.start();
   const workerViews = options.fapDisabled || options.localFiles === false || options.profile === "machine" ? undefined : startViewBroker({
     browser: id => browserControls?.forTerminal(id) ?? null,
+    endpoint: heldCoreEndpoint,
+    displays: terminalId => {
+      const local = machines?.list().find(pc => pc.id === LOCAL_MACHINE);
+      if (!local?.snapshot?.herdr_lifetime || local.state !== "connected") return [];
+      const owners = local.snapshot.panes.filter(p => p.terminal_id === terminalId && !p.restore_error);
+      const owner = owners[0];
+      if (owners.length !== 1 || !owner?.agent) return [];
+      const active = browserControls?.displayedBy(terminalId).map(panelId => ({ kind: "browser" as const, panelId })) ?? [];
+      const shared = (browserPanels?.shared.list() ?? []).flatMap(p => {
+        const ref = p.shared;
+        if (!ref || ref.source === "user" || ref.terminalId !== terminalId || ref.lifetime !== local.snapshot?.herdr_lifetime
+          || ref.workspaceId !== owner.workspace_id || ref.paneId !== owner.pane_id || ref.tabId !== owner.tab_id) return [];
+        return [{ kind: ref.source === "computer" ? "computer" as const : "browser" as const, panelId: p.id }];
+      });
+      return [...active, ...shared];
+    },
     tasks: () => core.nativeTasks.list(),
   });
   const services: RequestServices = {

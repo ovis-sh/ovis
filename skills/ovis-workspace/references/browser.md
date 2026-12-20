@@ -51,7 +51,33 @@ corresponding local server and load its matching SDK. Sharing stops when the pag
 or final viewer panel closes, the verified source changes, or the host disconnects. An unavailable
 preview must never redirect the task to a different page. A harness tool that hides its page handle
 needs its own integration. For an existing personal tab, the person can select **Workspace activity →
-Browser → Share a browser tab**. Both kinds of shared page are view-only in Ovis.
+Share a tab or window → Share a browser tab**. Remote viewers cannot send input to that tab.
+
+### Follow a browser task or a computer-use view
+
+When the person wants to follow a browser task, register its dedicated Playwright context
+once before opening new pages. Use the verified terminal and local server from above.
+List only the task's approved origins. The watcher leaves existing tabs alone and detaches
+from a page if it navigates outside those origins.
+
+```ts
+const { watchBrowserContext } = await import(lab + "/current/app/packages/sdk/browser-context.ts");
+const { shareComputerView } = await import(lab + "/current/app/packages/sdk/browser-share.ts");
+const url = "http://127.0.0.1:7423";
+const watcher = await watchBrowserContext(context, {
+  url, terminalId, origins: [new URL(testSite).origin],
+});
+try {
+  await runRequestedTask(context);
+} finally {
+  await watcher.stop();
+}
+```
+
+For a computer-use provider already authorized to supply a JPEG viewport, call
+`const live = await shareComputerView(view, { url, terminalId })` and call `await live.stop()`
+when finished. The view provides `isClosed()` and `screenshot()`. A closed or unsupported
+provider is unavailable. Never substitute an arbitrary desktop or a different task's tab.
 
 ### Open a page in the Ovis browser
 

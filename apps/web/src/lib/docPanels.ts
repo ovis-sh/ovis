@@ -109,7 +109,7 @@ function documentOf(record: Record<string, unknown>): PanelDocument | null {
       return url && typeof panelId === "string" && panelId && isAgentBrowser(browser) ? { kind: "web", url, browser, panelId } : null;
     }
     const kind = typeof record["url"] === "string" && sharedTabSource(record["url"]);
-    if ((kind === "user" || kind === "harness") && typeof panelId === "string" && sharedTabId(panelId)
+    if ((kind === "user" || kind === "harness" || kind === "computer") && typeof panelId === "string" && sharedTabId(panelId)
       && record["url"] === sharedTabAddress(kind, panelId)) return { kind: "web", url: record["url"], panelId };
     return url === null ? null : { kind: "web", url, ...(typeof panelId === "string" && panelId !== "" ? { panelId } : {}) };
   }

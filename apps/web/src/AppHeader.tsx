@@ -1,7 +1,7 @@
 import { useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { browserPanels } from "./lib/browserPanels.ts";
 import { stopTabCapture, useTabCapture } from "./lib/tabCapture.ts";
-import { browserTab } from "./lib/browserTabs.ts";
+import { displayedBrowserTab } from "./lib/browserTabs.ts";
 import { ChevronDown, Ellipsis, Eye, FolderOpen, GitPullRequest, Menu, MessageCircle, PanelLeft, PanelRight, Plus, Search, Square, SquareTerminal, Target, X } from "lucide-react";
 import { cn } from "./components/ui/cn.ts";
 import { AgentMark } from "./components/AgentMark.tsx";
@@ -250,7 +250,7 @@ export function AppHeader({
   const t = useT();
   useSyncExternalStore(browserPanels.subscribe, browserPanels.snapshot, browserPanels.snapshot);
   const sending = useTabCapture();
-  const pageTab = selectedPane && snapshot && browserTab(browserPanels.list(), snapshot.panes.filter(p => p.tab_id === selectedPane.tab_id), selectedMachineId);
+  const pageTab = selectedPane && snapshot && displayedBrowserTab(snapshot.panes.filter(p => p.tab_id === selectedPane.tab_id), selectedMachineId);
   const moreButton = <SessionSummaryContext.Consumer>{({ waiting }) => {
     const waitingDot = showWaiting && waiting > 0;
     const moreLabel = waitingDot ? `${moreBase} · ${t("{count} waiting for you", { count: waiting })}` : moreBase;

@@ -263,8 +263,10 @@ ovis sdk call browser.open --input '{"paneId":"PANE_ID","url":"https://example.c
 ```
 
 In the lab, a task that already owns a page can call `shareBrowserPage(page, { url, terminalId })`
-from `@ovis/sdk` in its own process. The person can also choose a personal tab from **Workspace activity →
-Browser**. These shared pages are view-only and stay outside `browser.list` and `browser.control`.
+from `@ovis/sdk` in its own process. For new pages of a dedicated task, register `watchBrowserContext` once with approved origins.
+A computer-use provider may publish its own authorized JPEG viewport with `shareComputerView`.
+The person can choose a personal tab from **Workspace activity → Share a tab or window**.
+Remote viewers have no input channel to these shares, which stay outside `browser.list` and `browser.control`.
 See [browser sources](fap-live-views.md#browser-sources-in-the-lab) for the lifecycle and access rules.
 
 When the task calls for interaction with an Ovis-managed page, use `browser.control` on this PC with the original agent's pane ID.

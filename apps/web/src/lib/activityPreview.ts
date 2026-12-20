@@ -6,6 +6,7 @@ import type { BrowserControl, ControlAgent, ControlState } from "../../../../pac
 import type { HerdrPane, PaneReadResult, SessionSnapshot, TabInfo } from "../../../../packages/protocol/protocol.ts";
 
 export interface ActivityPane {
+  machineId: string;
   pane: HerdrPane;
   kind: string | null;
   name: string | null;
@@ -16,7 +17,7 @@ export interface ActivityPane {
 }
 
 /** A list never looks at the selected terminal's contents to find an agent. */
-export function activityPanes(snapshot: SessionSnapshot, workspace: string): ActivityPane[] {
+export function activityPanes(snapshot: SessionSnapshot, workspace: string, machineId: string = LOCAL_MACHINE): ActivityPane[] {
   if (!snapshot.herdr_lifetime || !snapshot.workspaces.some(row => row.workspace_id === workspace)) return [];
   const agents = new Map(sidebarAgents(snapshot).map(row => [row.pane.pane_id, row]));
   const tabs = snapshot.tabs.filter(tab => tab.workspace_id === workspace);
@@ -29,9 +30,9 @@ export function activityPanes(snapshot: SessionSnapshot, workspace: string): Act
       seen.add(pane.pane_id);
       const entry = agents.get(pane.pane_id);
       const kind = entry?.canonicalAgent ?? null;
-      const key = JSON.stringify([snapshot.herdr_lifetime, workspace, tab.tab_id, pane.pane_id,
+      const key = JSON.stringify([machineId, snapshot.herdr_lifetime, workspace, tab.tab_id, pane.pane_id,
         pane.terminal_id, kind, pane.agent_session?.selection ?? pane.agent_session?.value]);
-      return [{ pane, tab, kind, name: entry?.agentLabel ?? null, index: index + 1,
+      return [{ machineId, pane, tab, kind, name: entry?.agentLabel ?? null, index: index + 1,
         part: inTab.length > 1 ? part + 1 : null, key }];
     });
   });
@@ -40,7 +41,7 @@ export function activityPanes(snapshot: SessionSnapshot, workspace: string): Act
 export function currentActivityPane(snapshot: SessionSnapshot | null | undefined, initial: SessionSnapshot, row: ActivityPane): boolean {
   if (!snapshot?.herdr_lifetime || snapshot.herdr_lifetime !== initial.herdr_lifetime) return false;
   const { workspace_id, pane_id, tab_id } = row.pane;
-  if (!activityPanes(snapshot, workspace_id).some(candidate => candidate.key === row.key)) return false;
+  if (!activityPanes(snapshot, workspace_id, row.machineId).some(candidate => candidate.key === row.key)) return false;
   const layout = snapshot.layouts?.find(item => item.tab_id === tab_id);
   return (!layout?.zoomed || layout.focused_pane_id === pane_id)
     && (!layout?.panes.length || layout.panes.some(item => item.pane_id === pane_id));
@@ -51,7 +52,7 @@ function matches(panes: ActivityPane[], ref: BrowserPanelOwner | ControlAgent): 
 }
 
 export function pageOwner(panes: ActivityPane[], panel: BrowserPanel): ActivityPane | undefined {
-  if (panel.machine_id !== LOCAL_MACHINE) return;
+  if (panel.machine_id !== panes[0]?.machineId || (panel.shared && panel.machine_id !== LOCAL_MACHINE)) return;
   for (const owner of panel.owners) {
     const row = matches(panes, owner);
     if (row) return row;
@@ -98,7 +99,7 @@ export function activityPage(panes: ActivityPane[], panel: BrowserPanel, state: 
     return row && !row.part && !row.pane.agent ? [row] : [];
   })[0];
   const owner = dedicated ?? (panel.owners.some(item => matches(panes, item) === source) ? source : pageOwner(panes, panel));
-  if (!owner || panel.machine_id !== LOCAL_MACHINE) return null;
+  if (!owner || panel.machine_id !== source.machineId || owner.machineId !== source.machineId) return null;
   let site = "";
   try {
     const url = new URL(control.url);

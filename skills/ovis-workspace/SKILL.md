@@ -186,7 +186,8 @@ Read `ovis sdk guide browser` before opening a visible browser or controlling it
 browser, set `browser` on `browser.open` (for Brave or 브레이브, `"browser":"brave"`). Verify
 `panel.browser` matches and report failures without falling back. When asked to show
 a page your harness already owns in the lab, use the guide's `shareBrowserPage` with that page.
-A person chooses their own shared tab in Ovis. Keep control keys private. If the person takes the
+For a task-owned browser context, the guide also describes following new pages on approved origins
+with `watchBrowserContext`. A person chooses their own shared tab in Ovis. Keep control keys private. If the person takes the
 page, pause input immediately.
 
 ## Hand a task to another agent

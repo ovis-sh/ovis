@@ -32,7 +32,19 @@ function jpeg(bytes: Uint8Array): string {
 
 /** Publish just this viewport to direct Ovis owner windows until stopped. The caller
  * explicitly supplies the page it owns. The helper never scans tabs or connects via CDP. */
-export async function shareBrowserPage(page: BrowserPageSource, options: BrowserPageOptions): Promise<SharedBrowserPage> {
+export function shareBrowserPage(page: BrowserPageSource, options: BrowserPageOptions): Promise<SharedBrowserPage> {
+  return publishViewport(page, options, "browser-tab");
+}
+
+/** A computer-use provider supplies images of its own authorized surface. This helper cannot
+ * find an operating system window, record a screen, read audio or inject input. */
+export function shareComputerView(view: BrowserPageSource, options: BrowserPageOptions): Promise<SharedBrowserPage> {
+  return publishViewport(view, options, "computer-view");
+}
+
+type ViewScope = "browser-tab" | "computer-view";
+
+export async function publicationTarget(options: BrowserPageOptions, scope: ViewScope) {
   const { terminalId, signal } = options;
   const url = new URL(options.url);
   if (!terminalId || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || url.username || url.password
@@ -40,8 +52,7 @@ export async function shareBrowserPage(page: BrowserPageSource, options: Browser
     throw new Error("Choose the harness's own terminal and local Ovis host");
   }
   signal?.throwIfAborted();
-  if (page.isClosed()) throw new Error("This page has closed");
-  const api = createHttpTransport({ url: url.origin, client: { name: "ovis-sdk", tool: "browser.share" } });
+  const api = createHttpTransport({ url: url.origin, client: { name: "ovis-sdk", tool: scope === "computer-view" ? "computer.share" : "browser.share" } });
   const request = async <T>(path: string, body?: object, ending = false): Promise<T> => {
     const timeout = AbortSignal.timeout(5000);
     const response = await api.fetch(path, {
@@ -60,9 +71,20 @@ export async function shareBrowserPage(page: BrowserPageSource, options: Browser
   if (!bootId || !snapshot.herdr_lifetime || own.length !== 1 || !pane?.agent || pane.restore_error) {
     throw new Error("Could not verify the harness terminal");
   }
-  const header = { scope: "browser-tab", bootId };
+  const identity = JSON.stringify([bootId, snapshot.herdr_lifetime, pane.workspace_id, pane.tab_id, pane.pane_id, terminalId, pane.agent,
+    pane.agent_session?.selection ?? pane.agent_session?.value]);
+  return { identity, request, bootId, lifetime: snapshot.herdr_lifetime, pane };
+}
+
+export async function publishViewport(page: BrowserPageSource, options: BrowserPageOptions, scope: ViewScope, bound?: string): Promise<SharedBrowserPage> {
+  const { terminalId, signal } = options;
+  if (page.isClosed()) throw new Error("This page has closed");
+  const { identity, request, bootId, lifetime, pane } = await publicationTarget(options, scope);
+  signal?.throwIfAborted();
+  if (bound && bound !== identity) throw new Error("The original Ovis terminal changed");
+  const header = { scope, bootId };
   const grant = await request<BrowserPublisher>(FAP_VIEWS_PATH, {
-    ...header, action: "publish", lifetime: snapshot.herdr_lifetime, workspaceId: pane.workspace_id,
+    ...header, action: "publish", lifetime, workspaceId: pane.workspace_id,
     tabId: pane.tab_id, paneId: pane.pane_id, terminalId,
   });
   if (!grant?.id || !grant.publisher) throw new Error("This host cannot publish browser tabs");

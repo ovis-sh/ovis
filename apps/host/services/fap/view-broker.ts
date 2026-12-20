@@ -9,6 +9,8 @@ type Browser = { panelId: string; controlId: string; paneId: string };
 type Lookup = {
   browser(terminalId: string): Browser | null;
   tasks(): readonly NativeTask[];
+  endpoint?(): string | null;
+  displays?(terminalId: string): readonly { kind: "browser" | "computer"; panelId: string }[];
 };
 
 interface Peer {
@@ -144,6 +146,16 @@ export class ViewBroker {
         const item = data.terminal;
         const terminal = isJsonObject(item) && typeof item.terminal_id === "string" && id(item.instance_id) && item.provider === HC_REFERENCE_PROVIDER
           ? { terminal_id: item.terminal_id, instance_id: item.instance_id } : undefined;
+        if (data.core !== undefined) {
+          // This is an unprivileged hint for a verified terminal in the same live core.
+          // Never send a display frame, control ID, personal tab, or publisher grant.
+          if (!terminal || !isJsonObject(item) || !/^t[a-z0-9]{1,64}$/.test(terminal.terminal_id)
+            || (item.ownership !== "owned" && item.ownership !== "borrowed")
+            || !data.core || data.core !== this.lookup.endpoint?.()) return jsonResponse({});
+          const active = this.lookup.displays?.(terminal.terminal_id) ?? [];
+          const refs = active.slice(0, 12).map(view => ({ provider: "ovis", kind: view.kind, panel_id: view.panelId, instance_id: terminal.instance_id }));
+          return jsonResponse(refs.length ? { view_refs: refs } : {});
+        }
         return jsonResponse(this.refs(data.hostId, data.thread, terminal));
       },
     });

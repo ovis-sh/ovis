@@ -5,7 +5,7 @@ import { ExternalLink } from "../lib/externalLink.ts";
 import type { BrowserPublisher, BrowserShare } from "../../../../packages/protocol/browser-panel.ts";
 import type { ViewCall } from "../lib/fap/live-views.ts";
 import { useT } from "../lib/i18n.ts";
-import { holdTabCapture, stopTabCapture, useTabCapture } from "../lib/tabCapture.ts";
+import { holdTabCapture, offerLocalScroll, stopTabCapture, useTabCapture, type TabWheel } from "../lib/tabCapture.ts";
 import { videoPreview } from "../lib/videoPreview.ts";
 
 type Target = Omit<BrowserShare, "source">;
@@ -17,7 +17,7 @@ const picker = {
 
 /** The browser picker supplies one tab only. Never substitute a window or desktop, even if the
  * browser ignores displaySurface. The sending tab keeps the stop button after its drawer closes. */
-export async function publishChosenTab(call: ViewCall, target: Target, notify: (state: Notice) => void) {
+export async function publishChosenTab(call: ViewCall, target: Target, notify: (state: Notice) => void, started?: () => void) {
   const header = { scope: "browser-tab", ...target };
   const stop = new AbortController();
   const video = document.createElement("video");
@@ -41,7 +41,10 @@ export async function publishChosenTab(call: ViewCall, target: Target, notify: (
   };
   const discard = holdTabCapture(close);
   try {
-    source = await navigator.mediaDevices.getDisplayMedia(picker);
+    const Controller = (window as Window & { CaptureController?: new () => TabWheel }).CaptureController;
+    const controller = Controller && typeof Controller.prototype.forwardWheel === "function" ? new Controller() : undefined;
+    const constraints = controller ? { ...picker, controller } : picker;
+    source = await navigator.mediaDevices.getDisplayMedia(constraints);
     if (stop.signal.aborted) { source.getTracks().forEach(track => track.stop()); return; }
     const track = source.getVideoTracks()[0];
     if (!track || source.getTracks().length !== 1 || track.getSettings().displaySurface !== "browser") {
@@ -55,6 +58,7 @@ export async function publishChosenTab(call: ViewCall, target: Target, notify: (
     if (stop.signal.aborted) return;
     grant = await call<BrowserPublisher>({ ...header, action: "publish" });
     if (stop.signal.aborted) { release(); return; }
+    if (controller) offerLocalScroll(grant.id, controller);
     const send = async () => {
       if (stop.signal.aborted) return;
       if (track.readyState !== "live" || track.muted || track.getSettings().displaySurface !== "browser") { close(); return; }
@@ -64,6 +68,7 @@ export async function publishChosenTab(call: ViewCall, target: Target, notify: (
     };
     const fail = () => { if (!stop.signal.aborted) { close(); notify("failed"); } };
     await send();
+    if (!stop.signal.aborted) started?.();
   } catch (error) {
     if (stop.signal.aborted) return;
     close();
@@ -99,7 +104,7 @@ function SharingHelp({ localPort }: { localPort: number | undefined }) {
   </div>;
 }
 
-export function ShareBrowserTab({ call, target, localPort }: { call: ViewCall; target: Target; localPort?: number | undefined }) {
+export function ShareBrowserTab({ call, target, localPort, started }: { call: ViewCall; target: Target; localPort?: number | undefined; started?: () => void }) {
   const t = useT();
   const sending = useTabCapture();
   const [notice, setNotice] = useState<Notice>();
@@ -109,7 +114,7 @@ export function ShareBrowserTab({ call, target, localPort }: { call: ViewCall; t
     setNotice(undefined);
     if (sending) { stopTabCapture(); return; }
     if (!navigator.mediaDevices?.getDisplayMedia || !window.isSecureContext) { setNotice("unavailable"); return; }
-    void publishChosenTab(call, target, state => { if (active.current) setNotice(state); });
+    void publishChosenTab(call, target, state => { if (active.current) setNotice(state); }, () => { if (active.current) started?.(); });
   };
   return <div className="activity-tab-share">
     <button type="button" className="btn" onClick={share}>

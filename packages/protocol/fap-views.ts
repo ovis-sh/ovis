@@ -54,4 +54,4 @@ export interface SharedScreen extends ScreenIdentity {
   preview: boolean;
 }
 
-export interface ScreenList { local: boolean; screens: SharedScreen[] }
+export interface ScreenList { local: boolean; mayShare?: boolean; screens: SharedScreen[] }

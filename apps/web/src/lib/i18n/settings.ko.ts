@@ -5,6 +5,7 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const SETTINGS_KO: Record<string, string> = {
+  "Browser": "브라우저",
   "Usage": "사용량",
   "Sample reply": "예시 답변",
   "A reply with **bold**, *italic* and `inline code`.": "**굵게**, *기울임*, `인라인 코드`가 들어간 답변입니다.",
