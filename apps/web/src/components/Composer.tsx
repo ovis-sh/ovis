@@ -227,6 +227,10 @@ export function Composer({
   const hintRef = useRef<HTMLSpanElement | null>(null);
   const [cardWidth, setCardWidth] = useState(0);
   const composingRef = useRef(false);
+  // Chrome cancels an active composition without compositionend if the textarea is rewritten.
+  // A receipt removes the sent prefix from the saved draft immediately, but leaves it in the
+  // field until the IME commits. Only the suffix can enter the draft or the next send.
+  const composingPrefix = useRef("");
   useEffect(() => {
     if (autoFocus && !modalOpen()) textareaRef.current?.focus({ preventScroll: true });
   }, [autoFocus]);
@@ -242,7 +246,10 @@ export function Composer({
   draftKeyRef.current = draftKey;
   /** the draft's images as `[Image #n]` labels (lib/imageLabels.ts): the box shows the label, the saved draft and the send hold the path */
   const images = useRef({ key: draftKey, labels: new ImageLabels(machineId) });
-  if (images.current.key !== draftKey) images.current = { key: draftKey, labels: new ImageLabels(machineId) };
+  if (images.current.key !== draftKey) {
+    images.current = { key: draftKey, labels: new ImageLabels(machineId) };
+    composingPrefix.current = "";
+  }
   const boxed = useCallback((draft: string) => images.current.labels.box(draft), []);
   /** `from`: the box's text this one was edited from, which with `how` says where its labels went */
   const drafted = useCallback((value: string, from?: string, how?: BoxEdit) => images.current.labels.draft(value, from, how), []);
@@ -282,8 +289,13 @@ export function Composer({
   const readSelection = useCallback((): { start: number; end: number; direction?: "forward" | "backward" | "none" } => {
     const element = textareaRef.current;
     const draft = textRef.current;
-    if (element?.value !== fieldText(draft)) return { start: caretRef.current, end: caretRef.current };
-    return { start: draftOffset(draft, element.selectionStart), end: draftOffset(draft, element.selectionEnd), direction: element.selectionDirection };
+    const prefix = composingPrefix.current;
+    if (!element || element.value !== prefix + fieldText(draft)) return { start: caretRef.current, end: caretRef.current };
+    return {
+      start: draftOffset(draft, Math.max(0, element.selectionStart - prefix.length)),
+      end: draftOffset(draft, Math.max(0, element.selectionEnd - prefix.length)),
+      direction: element.selectionDirection,
+    };
   }, []);
   const {
     attachments, setAttachments, attachmentsRef, attachmentPreviews, pastedTexts,
@@ -505,8 +517,12 @@ export function Composer({
 
   /** `history`: the browser's undo or redo that made the edit */
   const syncTextarea = (element: HTMLTextAreaElement, history?: BoxEdit["history"]): void => {
-    const { value, selectionStart, selectionEnd } = element;
     if (viewOnly) return;
+    const prefix = composingPrefix.current;
+    if (!element.value.startsWith(prefix)) return;
+    const value = element.value.slice(prefix.length);
+    const selectionStart = Math.max(0, element.selectionStart - prefix.length);
+    const selectionEnd = Math.max(0, element.selectionEnd - prefix.length);
     const draftField = fieldText(boxed(composerDrafts.read(draftKey).text));
     // the composer still shows while the masked field is not drawn: what was typed or committed there goes nowhere
     if (secretUp?.()) { if (value !== draftField) element.value = draftField; return; }
@@ -712,6 +728,11 @@ export function Composer({
       // a sent image's label typed again is text
       if (!edited) images.current.labels.keepOnly(left);
       const rest = boxed(left);
+      if (!edited && sent && composingRef.current && draftKeyRef.current === draftKey
+        && textareaRef.current?.value === fieldText(sent + rest)) {
+        composingPrefix.current = fieldText(sent);
+        compositionStart.current = Math.max(0, compositionStart.current - sent.length);
+      }
       // the sent prefix left the box: the places after it move back with the rest (unless another tab
       // wrote the draft meanwhile, which syncPlaces counts as a replacement); an edited draft stays as it was
       if (composerDrafts.replacements(draftKey) !== seenReplacements.current) syncPlaces(rest);
@@ -1028,6 +1049,12 @@ export function Composer({
             composingRef.current = false;
             // Some commits change the DOM value without delivering an input event.
             syncTextarea(event.currentTarget);
+            const prefix = composingPrefix.current;
+            if (prefix) {
+              composingPrefix.current = "";
+              const field = event.currentTarget;
+              if (field.value.startsWith(prefix)) field.setRangeText("", 0, prefix.length, "preserve");
+            }
             const waiting = commitWait.current;
             if (waiting !== null) {
               if (waiting.timer !== null) clearTimeout(waiting.timer);
@@ -1041,8 +1068,8 @@ export function Composer({
           }}
           className={COMPOSER_TEXT_CLS}
           rows={1}
-          maxLength={MAX_COMPOSER_CHARS}
-          value={fieldText(text)}
+          maxLength={MAX_COMPOSER_CHARS + composingPrefix.current.length}
+          value={composingPrefix.current + fieldText(text)}
           placeholder={placeholder}
           aria-label={t("Message")}
           aria-controls={menuOpen ? menuId : undefined}
@@ -1059,12 +1086,13 @@ export function Composer({
           onKeyDown={onKeyDown}
           {...swipeAccept}
           onClick={(event) => {
-            setCaret(event.currentTarget.selectionStart);
+            setCaret(Math.max(0, event.currentTarget.selectionStart - composingPrefix.current.length));
             setMenuDismissed(false);
           }}
-          onKeyUp={(event) => setCaret(event.currentTarget.selectionStart)}
+          onKeyUp={(event) => setCaret(Math.max(0, event.currentTarget.selectionStart - composingPrefix.current.length))}
           onSelect={(event) => {
-            selection.current = { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd };
+            const offset = composingPrefix.current.length;
+            selection.current = { start: Math.max(0, event.currentTarget.selectionStart - offset), end: Math.max(0, event.currentTarget.selectionEnd - offset) };
           }}
           // React's onChange can omit an input whose value its tracker already saw.
           onInput={(event) => syncTextarea(event.currentTarget, undone(event.nativeEvent))}
