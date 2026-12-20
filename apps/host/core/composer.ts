@@ -561,6 +561,12 @@ export function maskedPrompt(screen: string, cols: number | undefined): boolean 
 interface Submission {
   /** The pending router sends Pi through the branch-bound writer. It cannot use this generic fallback. */
   nonPiOnly?: boolean;
+  /**
+   * What the pending router verified this send for. herdr labels an idle OmO `pi`, and on Windows no held OmO process is
+   * found in front to say otherwise (#7039): the same terminal as an OmO whose session the writer checks again before
+   * each write is that OmO, not a Pi.
+   */
+  verified?: Pick<PendingIdentity, "agent" | "terminalId" | "omoSession"> | undefined;
   clearDraft?: string | undefined;
   confirmation?: { draft: string | null; identity: PendingIdentity; box?: string | null } | undefined;
   sendAnyway?: boolean;
@@ -638,6 +644,9 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         throw withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "expected-target-mismatch");
       }
     };
+    const verified = submission.verified;
+    const nowPi = async (pane: HerdrPane | undefined): Promise<boolean> => !(verified?.agent === "omo" && verified.omoSession != null
+      && pane?.terminal_id === verified.terminalId) && await paneIs(pane, "pi");
     const unsupported = () => new HerdrError("session_target_unsupported", "This operation cannot address the selected conversation. Nothing was sent.");
     if (expectedTarget !== undefined && (!agentOnly || fromTerminal || sendAnyway || clearDraft !== undefined)) throw unsupported();
     let clearedDraft = false;
@@ -747,7 +756,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         if (agyTarget === null || (agyTarget !== undefined && identity?.agent !== "agy")) {
           throw withCheck(new HerdrError("pending_target_changed", "The pane changed. Check the agent session before sending."), "agy-selection-changed");
         }
-        if (submission.nonPiOnly && await paneIs(pane, "pi")) {
+        if (submission.nonPiOnly && await nowPi(pane)) {
           throw withCheck(new HerdrError("pending_target_changed", "The pane now runs Pi. Check its conversation before sending."), "pane-now-pi");
         }
         const sameClaude = (current: PendingIdentity | null): boolean => current?.agent === "claude"
@@ -1182,7 +1191,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         }
       }
       inTime();
-      if (!fromTerminal && submission.nonPiOnly && await paneIs(await paneGet(paneId), "pi")) {
+      if (!fromTerminal && submission.nonPiOnly && await nowPi(await paneGet(paneId))) {
         throw withCheck(new HerdrError("pending_target_changed", "The pane now runs Pi. Check its conversation before sending."), "pane-now-pi");
       }
       const shaped = await mirrorInput(closeMention(payload), async () => await terminalAttach() ? null : await paneAgentOf(paneId));

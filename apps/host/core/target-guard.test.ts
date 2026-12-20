@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
 import * as processStart from "../platform/process-start.ts";
+import * as processEnv from "../platform/process-env.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { FALLBACK_ENTER_WITHHELD_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import * as codexApprovals from "../approvals/codex.ts";
@@ -34,7 +35,7 @@ import { agySteeringPending, interruptCodexSteering } from "../agents/codex/code
 import { connectionData, type Client } from "./connections.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery, type Frame } from "./pending.ts";
-import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
+import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, TARGET_CHANGED_FAULT, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
 
 afterEach(() => {
   mock.restore();
@@ -1164,6 +1165,91 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       Object.defineProperty(process, "platform", platformDesc);
     }
   });
+
+  /**
+   * #7039 as a native Windows PC shows it: herdr labels an idle OmO pane `pi` (its `tokens.app` says `omo`), lists only the
+   * pane's PowerShell in front, and no process start time can be read there, so no held OmO process is ever found.
+   */
+  const PANE_NOW_PI = "The pane now runs Pi. Check its conversation before sending.";
+  async function onWindowsPiLabel(run: (pane: Record<string, unknown>, writes: string[], hooks: { beforeWrite?: () => void }) => Promise<void>): Promise<void> {
+    const platformDesc = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+    try {
+      const pane = {
+        pane_id: "p", terminal_id: "t1", workspace_id: "w", tab_id: "t", agent: "pi", agent_status: "idle", agent_session: null,
+        cwd: "C:\\work", tokens: { app: "omo" }, terminal_title: "OmO - work", focused: false, revision: 0,
+      };
+      const writes: string[] = [];
+      const hooks: { beforeWrite?: () => void } = {};
+      spyOn(herdr, "paneGet").mockImplementation(async () => ({ ...pane }) as never);
+      spyOn(herdr, "paneRead").mockResolvedValue({ text: "" } as never);
+      spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+        pane_id: "p", shell_pid: 18040, foreground_process_group_id: 18040,
+        foreground_processes: [{ pid: 18040, name: "powershell.exe", argv: ["powershell.exe"] }],
+      } as never);
+      spyOn(windowsProcesses, "windowsProcessTable").mockResolvedValue([
+        { pid: 18040, parent: 1, path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", commandLine: "powershell.exe" },
+      ]);
+      spyOn(processStart, "processStartedAt").mockReturnValue(null);
+      spyOn(processStart, "processStartedAtAsync").mockResolvedValue(null);
+      spyOn(processEnv, "processEnviron").mockReturnValue(null);
+      spyOn(herdr, "agentPrompt").mockImplementation(async (_id, text, _sock, guard, _hand, confirm) => {
+        hooks.beforeWrite?.();
+        if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "guard");
+        writes.push(`prompt:${text}`);
+      });
+      spyOn(herdr, "paneSendText").mockImplementation(async (_id, text, _sock, guard, confirm) => {
+        hooks.beforeWrite?.();
+        if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "guard");
+        writes.push(`paste:${text}`);
+      });
+      await run(pane, writes, hooks);
+    } finally {
+      Object.defineProperty(process, "platform", platformDesc);
+    }
+  }
+
+  it("#7039: sends a plain Chat message on Windows to the idle OmO pane herdr labels pi, still bound to its OmO session", () => onWindowsPiLabel(async (pane, writes, hooks) => {
+    let session: { sessionId: string; cwd: string } | null = { sessionId: "session-A", cwd: "C:\\work" };
+    const { submit, result } = makeDelivery({
+      // the OmO tracker follows the pane and names herdr's row omo (line-status.ts apply)
+      clientSnapshot: async () => ({ panes: [{ ...pane, agent: "omo" }] }),
+      submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
+      omo: { sessionOf: () => session },
+    });
+    await submit(1, "hello");
+    expect(result(1)).toMatchObject({ ok: true });
+    expect(writes).toEqual(["prompt:hello"]);
+
+    // the writer still checks that OmO session before the write
+    hooks.beforeWrite = () => { session = { sessionId: "session-B", cwd: "C:\\work" }; };
+    session = { sessionId: "session-A", cwd: "C:\\work" };
+    await submit(2, "for A only");
+    expect(result(2)).toMatchObject({ ok: false, ...TARGET_CHANGED_FAULT });
+    expect(writes).toEqual(["prompt:hello"]);
+  }));
+
+  it("#7039: still refuses a Windows pane herdr labels pi when no OmO session was verified for its terminal", () => onWindowsPiLabel(async (pane, writes) => {
+    const sessionA = { sessionId: "session-A", cwd: "C:\\work" };
+    const cases = [
+      // no OmO tracked there: the send was checked against the shell, and herdr labels the pane pi when it is written to
+      { snapshot: { ...pane, agent: null }, session: null },
+      // an OmO was tracked in another terminal than the one in the pane now
+      { snapshot: { ...pane, agent: "omo", terminal_id: "t0" }, session: sessionA },
+      // an OmO tracked with no session its writer could check again before the write
+      { snapshot: { ...pane, agent: "omo" }, session: null },
+    ];
+    for (const [index, { snapshot, session }] of cases.entries()) {
+      const { submit, result } = makeDelivery({
+        clientSnapshot: async () => ({ panes: [snapshot] }),
+        submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
+        omo: { sessionOf: () => session },
+      });
+      await submit(index + 1, "hello");
+      expect(result(index + 1), JSON.stringify(snapshot)).toMatchObject({ ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    }
+    expect(writes).toEqual([]);
+  }));
 
   it("withholds Agy steering alt+m when a draft is typed during writer.targetGuard.confirm()", async () => {
     const pane = { pane_id: "p", terminal_id: "t1", agent: "agy", agent_status: "working", agent_session: null, cwd: "/w" };
