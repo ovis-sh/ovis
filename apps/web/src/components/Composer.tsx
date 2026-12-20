@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -67,13 +68,15 @@ import {
 import { composerFull, formatChars } from "../lib/composerLength.ts";
 import { ImageLabels, type BoxEdit } from "../lib/imageLabels.ts";
 import { paneStatus } from "../lib/status.ts";
-import { offersPart, reportedModelName, usePaneModel } from "./ComposerModel.tsx";
+import { offersPart } from "../lib/paneModel.ts";
+import { usePaneModel } from "../lib/usePaneModel.ts";
 import { activeTrigger, applyCompletion, type ActiveTrigger } from "../lib/mentions.ts";
 import { resolveComposerMenuActiveItemId } from "../lib/composerMenuHighlight.ts";
-import { enterSendsOn, quickReplyButtons, useSettings } from "../lib/settings.ts";
+import { enterSendsOn, quickReplyButtons } from "../lib/settings.ts";
+import { useResolvedLanguage, useSettingsSelector } from "../lib/settingsSelectors.ts";
 import { matchesUsageSource, planForPane, useUsageMachines, useUsagePc } from "../lib/usage.ts";
 import { ImageLightbox } from "./ImageLightbox.tsx";
-import { SideQuestions } from "./SideQuestions.tsx";
+import { SideQuestions } from "./lazySurfaces.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { sideQuestionOf, sideQuestions } from "../lib/sideQuestions.ts";
 import { VoiceRecordingPill, useDictation } from "./VoiceInput.tsx";
@@ -181,7 +184,31 @@ export function Composer({
   activeRef.current = active;
   const machineId = useMachineId();
   const { fetchPaneFiles, askSideQuestion, closeSideQuestion } = useMachineApi();
-  const { settings, resolvedLanguage } = useSettings();
+  const resolvedLanguage = useResolvedLanguage();
+  const settings = useSettingsSelector(
+    (s) => s,
+    (a, b) =>
+      a.chatFontFamily === b.chatFontFamily &&
+      a.chatFontSize === b.chatFontSize &&
+      a.composerAttachLongPaste === b.composerAttachLongPaste &&
+      a.composerPasteSend === b.composerPasteSend &&
+      a.density === b.density &&
+      a.enterSends === b.enterSends &&
+      a.quickReplies === b.quickReplies &&
+      a.shortcutOverrides === b.shortcutOverrides &&
+      a.showQuickReplies === b.showQuickReplies &&
+      a.showUsage === b.showUsage &&
+      a.suggestionChip === b.suggestionChip &&
+      a.uiFontFamily === b.uiFontFamily &&
+      a.uiFontSize === b.uiFontSize &&
+      a.usageCount === b.usageCount &&
+      a.usageGlance === b.usageGlance &&
+      a.usageHidden === b.usageHidden &&
+      a.usageOrder === b.usageOrder &&
+      a.usageSort === b.usageSort &&
+      a.usageSource === b.usageSource &&
+      a.voicePolishChat === b.voicePolishChat,
+  );
   const mobile = useMediaQuery("(max-width: 640px), (pointer: coarse)");
   const viewOnly = role === "observe";
   const enterSends = enterSendsOn(settings, useMediaQuery("(pointer: coarse)"));
@@ -918,17 +945,11 @@ export function Composer({
   const dictating = dictation.voice.state === "starting" || dictation.voice.state === "recording";
   useEffect(() => { if (dictating) tally(() => usageCounters.paneUse("composer_voice", machineId)); }, [dictating, machineId]);
   const hint = composerStatusHint({ uploading, connected, text: outgoing, noRoom: roomless !== undefined });
-  const { model: shownModel, effort: shownEffort } = paneModel.shown;
-  const listedModel = paneModel.state?.models.find((choice) => choice.id === shownModel);
-  const model = !shownModel ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : reportedModelName(shownModel, paneModel.state?.models ?? []);
-  // a pane whose agent names nothing yet still shows the pill where there is something to say of its model (a read that
-  // failed, or why it is picked in its terminal) or something to pick (its agent listed choices)
-  const modelShown = Boolean(shownModel || shownEffort || paneModel.trouble || paneModel.state);
   const hintText = hint === null ? null
     : hint === "no-room" ? t("{max}-character limit · {count} over", { max: formatChars(MAX_COMPOSER_CHARS), count: formatChars(roomless?.missing ?? 0) })
     : hint === "near-limit" ? composerFull(outgoing.length, MAX_COMPOSER_CHARS) ? t("{max}-character limit", { max: formatChars(MAX_COMPOSER_CHARS) }) : t("{count} characters left", { count: MAX_COMPOSER_CHARS - outgoing.length })
     : hint === "uploading" ? t("Uploading file…") : offlineSentence;
-  useLayoutEffect(fitStatus, [fitStatus, agent, shownModel, shownEffort, paneModel.state !== null, metadata?.permission_mode,
+  useLayoutEffect(fitStatus, [fitStatus, agent, paneModel.shown.model, paneModel.shown.effort, paneModel.state, paneModel.trouble, metadata?.permission_mode,
     metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, dictation.shown, backgroundTasks,
     plan?.done, plan?.total, plan?.current, statusCompact, facesLoaded, t]);
   const menuId = `composer-menu-${paneId}`;
@@ -936,6 +957,13 @@ export function Composer({
   useEffect(() => {
     if (menuOpen) document.getElementById(`${menuId}-${selectedIndex}`)?.scrollIntoView({ block: "nearest" });
   }, [menuOpen, menuId, selectedIndex, choices]);
+
+  const sideQuestionsKey = paneStorageId(machineId, paneId);
+  const hasSideQuestions = useSyncExternalStore(
+    (listener) => sideQuestions.subscribe(listener),
+    () => sideQuestions.read(sideQuestionsKey).length > 0,
+    () => false,
+  );
 
   return (
     <div className={`composer${notices ? " has-notices" : ""}`} role="group" aria-label={t("Message composer")} data-dictating={dictation.voice.state !== "idle" ? "" : undefined} inert={inert || undefined}>
@@ -956,7 +984,11 @@ export function Composer({
         onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)}
         onSendWithheld={sendWithheld} onTakeBack={takeBack} />
 
-      <SideQuestions paneId={paneId} readOnly={viewOnly} onAddToMessage={addToMessage} />
+      {hasSideQuestions && (
+        <Suspense fallback={null}>
+          <SideQuestions paneId={paneId} readOnly={viewOnly} onAddToMessage={addToMessage} />
+        </Suspense>
+      )}
 
       <div
         ref={surfaceRef}
@@ -1055,8 +1087,8 @@ export function Composer({
           dictation={dictation} paneId={paneId} agent={agent} kind={kind} backgroundTasks={backgroundTasks} plan={plan} agentStatus={agentStatus}
           backgroundWait={backgroundWait} />
         <ComposerStatusRow statusRef={statusRef} hintRef={hintRef} active={active} connected={connected} shownStatus={shownStatus}
-          hint={hint} hintText={hintText} agent={agent} agentLabel={agentLabel} model={model} shownModel={shownModel} shownEffort={shownEffort}
-          modelShown={modelShown} paneModel={paneModel} metadata={metadata} mobile={mobile} usage={usageMeter} backgroundTasks={backgroundTasks} />
+          hint={hint} hintText={hintText} agent={agent} agentLabel={agentLabel} paneModel={paneModel}
+          metadata={metadata} mobile={mobile} usage={usageMeter} backgroundTasks={backgroundTasks} />
         <ComposerSendStop sendShown={sendShown} sending={sending} stopDisabled={viewOnly || !connected}
           sendDisabled={viewOnly || !connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
           onStop={() => { tally(() => usageCounters.paneUse("composer_stop", machineId)); onAbort(); }} onSend={sendTapped} />

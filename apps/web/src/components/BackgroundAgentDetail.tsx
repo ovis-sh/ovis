@@ -3,6 +3,7 @@ import { CircleDot, RefreshCw, X } from "lucide-react";
 
 import { ApiError, routeMissing } from "@ovis/sdk/host";
 import { useT } from "../lib/i18n.ts";
+import { modelText } from "../lib/modelName.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
 import type { OmoTask, PaneBackgroundAgentDetail } from "../../../../packages/protocol/protocol.ts";
 import { badgeClasses } from "./ui/Badge.tsx";
@@ -78,7 +79,7 @@ export function BackgroundAgentDetail({ paneId, task, onClose }: { paneId: strin
       {lines.map((line) => <span key={line} className="bg-agent-note-line">{line}</span>)}
     </p>
   );
-  const meta = [detail?.agent ?? task.category, task.model].filter((part) => part !== null).join(" · ");
+  const meta = [detail?.agent ?? task.category, modelText(task.model)].filter((part) => part !== null).join(" · ");
   const empty = detail !== null && detail.prompt === null && detail.events.length === 0;
   return (
     <UiDialog
@@ -94,7 +95,7 @@ export function BackgroundAgentDetail({ paneId, task, onClose }: { paneId: strin
         <CircleDot className="bg-agent-detail-icon w-4 h-4 flex-none mt-[3px] text-status-working" aria-hidden="true" />
         <div className="bg-agent-detail-heading flex flex-auto flex-col gap-1 min-w-0 [@media(pointer:coarse)]:select-text [@media(pointer:coarse)]:[-webkit-touch-callout:default]">
           <UiDialogTitle className="bg-agent-detail-title [overflow-wrap:anywhere]" id={`${id}-title`}>{detail?.title ?? task.title}</UiDialogTitle>
-          {meta.length > 0 && <p className="bg-agent-detail-meta m-0 text-text-dim text-meta [overflow-wrap:anywhere]">{meta}</p>}
+          {meta.length > 0 && <p title={task.model ?? undefined} className="bg-agent-detail-meta m-0 text-text-dim text-meta [overflow-wrap:anywhere]">{meta}</p>}
         </div>
         {supported && <Button variant="icon" aria-label={t("Refresh")} title={t("Refresh")} disabled={loading} onClick={load}><RefreshCw aria-hidden="true" /></Button>}
         <Button variant="icon" aria-label={t("Close details")} title={t("Close details")} onClick={onClose}><X aria-hidden="true" /></Button>
