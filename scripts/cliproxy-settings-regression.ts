@@ -254,10 +254,12 @@ return (u.pathname==='/api/usage'||u.pathname==='/api/cliproxy'||u.pathname.star
   await modal.getByRole("button", { name: "Done", exact: true }).click();
   assert.equal(usageRequests, 0, "Enter edits the connection without enabling plan limits");
   const showLimits = connection.getByRole("button", { name: "Show plan limits", exact: true });
-  await showLimits.click();
+  await showLimits.focus();
+  await page.keyboard.press("Enter");
+  await showLimits.waitFor({ state: "hidden" });
+  assert.ok(await connection.getByRole("button", { name: "Edit", exact: true }).evaluate((el) => document.activeElement === el), "focus stays on the hub after enabling plan limits");
   await page.locator(".usage-accounts-row").first().waitFor();
   assert.ok(usageRequests > 0, "the hub card can turn on usage without re-entering the key");
-  await showLimits.waitFor({ state: "hidden" });
   await page.locator('.segmented[aria-label="Plan limits"]').getByRole("button", { name: "Off", exact: true }).click();
   await connection.getByRole("button", { name: "Edit", exact: true }).click();
   const beforeConnect = usageRequests;
