@@ -133,6 +133,11 @@ export function createDomRows(
   const renderFitBox = (glyph: string, flags: number, box: NonNullable<ReturnType<typeof fitBox>>, own: string): string => {
     const bold = flags & STYLE_BOLD ? " xterm-bold" : "";
     const escaped = escapeHtml(glyph);
+    if (glyph === "\ue0b0" || glyph === "\ue0b2") {
+      // Keep the original character in the row while joining the two prompt backgrounds edge to edge.
+      const points = glyph === "\ue0b0" ? "0 0,100% 50%,0 100%" : "100% 0,0 50%,100% 100%";
+      return `<span class="ghostty-icon${bold}" style="background:currentColor;clip-path:polygon(${points});${own}">${escaped}</span>`;
+    }
     if (box.kind === "powerline") {
       const styleAttr = own ? `transform:scaleX(${box.scaleX});transform-origin:0 0;${own}` : `transform:scaleX(${box.scaleX});transform-origin:0 0`;
       return `<span class="ghostty-icon${bold}"><span class="ghostty-fit${bold}" style="${styleAttr}">${escaped}</span></span>`;

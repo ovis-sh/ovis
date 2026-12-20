@@ -40,10 +40,10 @@ describe("atlasFontCss", () => {
 
 describe("procedural box-drawing and block glyphs", () => {
   it("identifies straight/rounded box-drawing and block elements while excluding diagonals and ordinary text", () => {
-    for (const glyph of ["│", "─", "├", "┤", "╭", "╮", "╰", "╯", "╔", "╬", "█", "▀", "▄", "░", "▒", "▓", "▖"]) {
+    for (const glyph of ["│", "─", "├", "┤", "╭", "╮", "╰", "╯", "╔", "╬", "█", "▀", "▄", "░", "▒", "▓", "▖", "\ue0b0", "\ue0b2"]) {
       expect(isProceduralBoxGlyph(glyph)).toBe(true);
     }
-    for (const glyph of ["A", "한", "╱", "╲", "╳", "┄", "││", ""]) {
+    for (const glyph of ["A", "한", "╱", "╲", "╳", "┄", "││", "", "\ue0b1", "\ue0b3"]) {
       expect(isProceduralBoxGlyph(glyph)).toBe(false);
     }
   });
@@ -59,6 +59,7 @@ describe("procedural box-drawing and block glyphs", () => {
         lineCap: "butt" as CanvasLineCap,
         fillRect(x: number, y: number, w: number, h: number) { rects.push([x, y, w, h]); },
         beginPath() {},
+        fill() {},
         moveTo() {},
         arcTo() {},
         lineTo() {},

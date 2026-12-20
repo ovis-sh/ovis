@@ -72,13 +72,13 @@ const QUADRANTS = [4, 8, 1, 13, 9, 7, 11, 2, 6, 14] as const;
 export function isProceduralBoxGlyph(text: string): boolean {
   if (text.length !== 1) return false;
   const cp = text.charCodeAt(0);
-  if (cp >= 0x2580 && cp <= 0x259f) return true;
+  if ((cp >= 0x2580 && cp <= 0x259f) || cp === 0xe0b0 || cp === 0xe0b2) return true;
   return (cp >= 0x256d && cp <= 0x2570) || BOX_ARMS.has(cp);
 }
 
 /** Rasterizes a procedural box-drawing or block element with the current mask ink filling `(0, 0, w, h)` in device pixels. */
 export function drawBoxGlyph(
-  ctx: Pick<OffscreenCanvasRenderingContext2D, "fillStyle" | "strokeStyle" | "lineWidth" | "lineCap" | "fillRect" | "beginPath" | "moveTo" | "arcTo" | "lineTo" | "stroke">,
+  ctx: Pick<OffscreenCanvasRenderingContext2D, "fillStyle" | "strokeStyle" | "lineWidth" | "lineCap" | "fillRect" | "beginPath" | "moveTo" | "arcTo" | "lineTo" | "stroke" | "fill">,
   text: string,
   w: number,
   h: number,
@@ -86,6 +86,16 @@ export function drawBoxGlyph(
 ): boolean {
   if (text.length !== 1 || w < 1 || h < 1) return false;
   const cp = text.charCodeAt(0);
+  // Solid Powerline dividers span the full cell, including any extra line spacing.
+  if (cp === 0xe0b0 || cp === 0xe0b2) {
+    const base = cp === 0xe0b0 ? 0 : w;
+    ctx.beginPath();
+    ctx.moveTo(base, 0);
+    ctx.lineTo(w - base, h / 2);
+    ctx.lineTo(base, h);
+    ctx.fill();
+    return true;
+  }
   if (cp >= 0x2580 && cp <= 0x259f) {
     const mx = Math.floor(w / 2), my = Math.floor(h / 2);
     if (cp === 0x2588) { ctx.fillRect(0, 0, w, h); return true; }
