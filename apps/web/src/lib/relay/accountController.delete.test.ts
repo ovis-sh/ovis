@@ -383,10 +383,14 @@ describe("deleting the account from the hosted shell", () => {
       expect(accountView()?.kind).toBe("signed-in");
     });
 
-    it.each(["resumes", "is refused while session storage is locked"])(
-      "preserves the new sign-in's pending key when an old refresh %s and caps registration retries",
-      async (outcome) => {
-        const refused = outcome !== "resumes";
+    it.each([
+      { outcome: "resumes", lock: null },
+      { outcome: "is refused with storage locked during the session reread", lock: "reread" },
+      { outcome: "is refused with storage locked during the replacement refresh", lock: "replacement" },
+    ] as const)(
+      "preserves the new sign-in's registration retry when the old refresh $outcome",
+      async ({ lock }) => {
+        const refused = lock !== null;
         let now = Date.now();
         usePhone();
         const fake = new FakeAccountService(() => now);
@@ -448,39 +452,31 @@ describe("deleting the account from the hosted shell", () => {
         signInResponse(fake, token);
         const again = await shellAccountActions()?.freshSignIn?.(from, () => {});
         expect(again?.refresh_token).toBe(token);
+        expect(failPendingSave).toBe(0);
         expect((await accountStore.get("signin_key"))?.sign_in_id).toBe(from.sign_in_id);
 
         const origUpdate = accountStore.update.bind(accountStore);
         if (refused) {
           const origGet = accountStore.get.bind(accountStore);
-          // Fail both the session reread and its fallback after the old refresh sees SignedOutError.
-          let sessionUpdateCalls = 0;
-          let failRereadGet = 0;
-          accountStore.update = (async (name: Parameters<typeof origUpdate>[0], change: Parameters<typeof origUpdate>[1]) => {
-            if (name === "session") {
-              sessionUpdateCalls += 1;
-              // 1st call: AccountService.current() detects freshSignIn replaced the session and throws SignedOutError.
-              // 2nd call: accountController's SignedOutError handler rereads account.session() -> fail both update and fallback get.
-              if (sessionUpdateCalls === 2) {
-                failRereadGet = 1;
-                throw new DOMException("Storage temporarily locked", "InvalidStateError");
-              }
-            }
-            return origUpdate(name, change);
-          }) as typeof origUpdate;
-          accountStore.get = (async (name: Parameters<typeof origGet>[0]) => {
-            if (name === "session" && failRereadGet > 0) {
-              failRereadGet -= 1;
-              throw new DOMException("Storage temporarily locked", "InvalidStateError");
-            }
-            return origGet(name);
-          }) as typeof origGet;
+          // A successful reread draws the replacement's heading with no directory yet.
+          // Lock storage on the chosen side of that transition, independent of call counts.
+          const replacing = () => {
+            const shown = accountView();
+            return shown?.kind === "signed-in" && shown.pcs === null;
+          };
+          expect(replacing()).toBe(false);
+          const lockNow = () => (replacing() ? "replacement" : "reread") === lock;
+          const failedReads: string[] = [];
+          const locked = (method: string): Promise<never> => {
+            failedReads.push(method);
+            return Promise.reject(new DOMException("Storage temporarily locked", "InvalidStateError"));
+          };
+          accountStore.update = (name, change) => name === "session" && lockNow() ? locked("update") : origUpdate(name, change);
+          accountStore.get = (name) => name === "session" && lockNow() ? locked("get") : origGet(name);
           pcsGate.resolve();
           await oldRefresh;
-          expect(sessionUpdateCalls).toBe(2);
-          expect(failRereadGet).toBe(0);
-          expect(accountView()?.kind).toBe("signed-in");
-          // The old refresh hit the storage-error fallback without signing out or erasing the pending retry
+          expect(failedReads).toEqual(["update", "get"]);
+          expect(accountView()).toMatchObject({ kind: "signed-in", error: expect.any(String) });
           expect((await accountStore.get("signin_key"))?.sign_in_id).toBe(from.sign_in_id);
 
           // Once storage recovers, the next refresh picks up the fresh session and completes registration
@@ -494,6 +490,7 @@ describe("deleting the account from the hosted shell", () => {
         const recovered = await accountStore.get("signin_key");
         expect(recovered?.sign_in_id).toBe(again!.sign_in_id);
         expect(recovered?.no).toBe(7);
+        if (lock === "replacement") return;
 
         // Keep failing the key-number write. A failed challenge skips only the initial POST.
         now += 11 * 60_000;
