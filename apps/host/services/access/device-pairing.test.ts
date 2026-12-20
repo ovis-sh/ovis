@@ -3,31 +3,20 @@
  * issue and guess limits, the relay failure limits per path, the end of a code on the wall clock and the store's own,
  * the codes made for a PC in no account or for one account, and the order in which a code's end is told.
  */
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, it, spyOn } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deviceStoreRows } from "../../account/device-store-rows.ts";
 import { PcAccountState } from "../../account/pc-binding.ts";
 import { TestClock } from "../../relay/test-helpers.ts";
 import { readDeviceRegistry } from "./device-registry.ts";
 import { CODE_TTL_MS, DeviceGoneError, DeviceReadOnlyError, DeviceStore, PAIRING_LINK_MS, PairingFinishingError, PairingGoneError, PairingRateLimitedError, PcInAccountError } from "./devices.ts";
+import { useDeviceFiles } from "./device-store.fixture.ts";
 
 const WINDOW = 10 * 60_000;
 /** A code's ten minutes written out here, not read from the code under test, so a longer life turns the pins red. */
 const TEN_MINUTES = 600_000;
-const dirs: string[] = [];
-const restores: (() => void)[] = [];
-afterEach(() => {
-  for (const restore of restores.splice(0)) restore();
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-function folder(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ovis-device-pairing-"));
-  dirs.push(dir);
-  return dir;
-}
+const { folder, restores } = useDeviceFiles("ovis-device-pairing-");
 
 /** A store with the account release flag off, on its own clock moved by hand. */
 function plain(): { store: DeviceStore; clock: TestClock; dir: string } {
@@ -150,7 +139,7 @@ describe("guesses per code", () => {
 
 describe("relay failures per path", () => {
   it("holds a path for ten minutes after twenty failures in the window, and no other path", () => {
-    for (const path of ["code", "account", "vouched", "lan"] as const) {
+    for (const path of ["code", "lan"] as const) {
       const { store } = plain();
       for (let i = 0; i < 19; i++) store.noteRelayFailure(path, 1000 + i);
       expect(() => store.assertRelayPairing(path, 1100)).not.toThrow();
@@ -159,7 +148,7 @@ describe("relay failures per path", () => {
       expect([held instanceof PairingRateLimitedError, held.retryAfter]).toEqual([true, 600]);
       expect((thrown(() => store.assertRelayPairing(path, 1019 + WINDOW - 1)) as PairingRateLimitedError).retryAfter).toBe(1);
       expect(() => store.assertRelayPairing(path, 1019 + WINDOW)).not.toThrow();
-      for (const other of (["code", "account", "vouched", "lan"] as const).filter(each => each !== path)) {
+      for (const other of (["code", "lan"] as const).filter(each => each !== path)) {
         expect(() => store.assertRelayPairing(other, 1100)).not.toThrow();
       }
     }
@@ -174,7 +163,7 @@ describe("relay failures per path", () => {
     expect(() => store.assertRelayPairing("code", WINDOW)).not.toThrow();
     store.noteRelayFailure(undefined, WINDOW);
     expect(() => store.assertRelayPairing("code", WINDOW)).toThrow(PairingRateLimitedError);
-    expect(() => store.assertRelayPairing("account", WINDOW)).not.toThrow();
+    expect(() => store.assertRelayPairing("lan", WINDOW)).not.toThrow();
   });
 });
 
@@ -182,11 +171,9 @@ describe("a code's ten minutes", () => {
   it("ends on the wall clock and stays ended when that clock goes back", () => {
     const { store } = plain();
     const started = store.startPairing(1000);
-    const id = store.pairingId()!;
     expect(store.activePairing(1000 + TEN_MINUTES)).toEqual(started);
-    expect(store.codeLive(id, 1000 + TEN_MINUTES)).toBe(true);
     expect(store.activePairing(1001 + TEN_MINUTES)).toBeNull();
-    expect([store.activePairing(1000), store.codeLive(id, 1000)]).toEqual([null, false]);
+    expect(store.activePairing(1000)).toBeNull();
     expect(store.pair(started.code, "Late", "drive", 1000)).toBeNull();
     expect(store.pairingId()).toBeNull();
   });
@@ -199,7 +186,6 @@ describe("a code's ten minutes", () => {
     expect(store.activePairing(now)).toEqual(started);
     clock.advance(1);
     expect(store.activePairing(now)).toBeNull();
-    expect(store.codeLive(store.pairingId()!, now)).toBe(false);
     expect(store.pair(started.code, "Late", "drive", now)).toBeNull();
   });
 

@@ -1,3 +1,4 @@
+import { isAgentAtRest, isAgentBusy } from "../../../../packages/protocol/agent-status.ts";
 import { layoutScroll } from "../lib/layoutScroll.ts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -230,7 +231,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   // feedback only: sending, queuing and stopping retain the server's input authority.
   const [answerWait, setAnswerWait] = useState<{ pane: string; page: ConversationTurn[] } | null>(null);
   const pageEnd = state.turns.at(-1);
-  const awaitingAnswer = answerWait !== null && answerWait.pane === paneId && (agentStatus === "idle" || agentStatus === "done")
+  const awaitingAnswer = answerWait !== null && answerWait.pane === paneId && isAgentAtRest(agentStatus)
     && (answerWait.page === state.turns || (pageEnd?.role === "assistant" && !endedOnAnswer(pageEnd)));
   // A settled turn can leave a background tool in the transcript without a final answer (Antigravity).
   const settledBackgroundWait = backgroundWait && paneStatus({ agent_status: agentStatus, background_wait: true }) === "waiting" && state.activity !== "thinking";
@@ -418,7 +419,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     seenSent.current = sentKey;
     const page = heldPage.current;
     const last = page[page.length - 1];
-    setSentOver(last?.role === "assistant" && agentStatus !== "working" && agentStatus !== "blocked" ? { turn: last, page } : null);
+    setSentOver(last?.role === "assistant" && !isAgentBusy(agentStatus) ? { turn: last, page } : null);
     setCancelledAtSend(lastStopped.current);
   }, [sentKey, agentStatus]);
   useEffect(() => {
@@ -706,7 +707,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   useLayoutEffect(() => {
     const seen = answerEdge.current;
     answerEdge.current = { pane: paneId, status: agentStatus };
-    if (seen.pane !== paneId || seen.status !== "working" || (agentStatus !== "idle" && agentStatus !== "done")) return;
+    if (seen.pane !== paneId || seen.status !== "working" || !isAgentAtRest(agentStatus)) return;
     if (state.source !== "conversation" || state.conversationSource === "scrollback" || state.activity !== undefined || lastShownTurn === undefined) return;
     if (lastShownTurn.role === "assistant" && endedOnAnswer(lastShownTurn)) return;
     setAnswerWait({ pane: paneId, page: state.turns });
@@ -723,7 +724,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const answeredRow = lastShownTurn?.role === "assistant" && endedOnAnswer(lastShownTurn) ? slots.current.rows[shownTurns.length - 1]?.key ?? null : null;
   const restedUnder = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if ((workStatus === "idle" || workStatus === "done") && answeredRow !== null) restedUnder.current = answeredRow;
+    if (isAgentAtRest(workStatus) && answeredRow !== null) restedUnder.current = answeredRow;
   }, [workStatus, answeredRow]);
   const afterAnswer = workStatus === "working" && lastShownTurn !== finishedBeforeSend && answeredRow !== null;
   const answerTurn = afterAnswer && restedUnder.current === answeredRow ? answeredRow : null;
@@ -907,7 +908,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       <p className={waitWords === null ? "visually-hidden" : "chat-inline-state"} role="status">{waitWords}</p>
       <DelegationCards paneId={paneId} interactive={interactive && !watching} />
       {waitingShown && <SentWaitingList sends={sentWaiting} paneKey={waitKey} agent={agent}
-        resting={workStatus === "idle" || workStatus === "done"} onOpenTerminal={openTerminal} />}
+        resting={isAgentAtRest(workStatus)} onOpenTerminal={openTerminal} />}
       {error !== null && !waiting && (errorStatus === 401
         ? <p className="chat-inline-state chat-inline-error" role="alert">{t("locked — the token gate is asking again")}</p>
         : <FailureLine action={t("Couldn't load the conversation")} failure={error} onRetry={retryRead} />)}
@@ -957,7 +958,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     renderRow={renderTurn}
   />, [ChatTimeline, listRows, rowPositions, timelineScope, state.conversationSource, rowMemories, header, footer, logLabel,
     onTimelineScroll, followed, readOpened, renderTurn]);
-  const jumpBase = "btn chat-new-messages chat-virtual-jump border-border-input hover:enabled:border-border-input z-[var(--z-popover)] bottom-[calc(var(--space-2)+var(--composer-over,0px))] left-1/2 min-h-[var(--control-h)] -translate-x-1/2 shadow-pop [&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] [@media(pointer:coarse)]:touch-manipulation";
+  const jumpBase = "btn chat-new-messages chat-virtual-jump bg-surface-overlay border-border-hairline-active hover-fine:hover:enabled:border-border-strong z-[var(--z-popover)] bottom-[calc(var(--space-2)+var(--composer-over,0px))] left-1/2 min-h-[var(--control-h)] -translate-x-1/2 shadow-menu [&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] [@media(pointer:coarse)]:touch-manipulation";
   const jump = newMessages ? <button type="button" className={jumpBase} onClick={() => scrollToBottom("reader")}>{t("New messages")} <ArrowDown aria-hidden="true" /></button>
     : away && <button type="button" className={`${jumpBase} is-icon w-[var(--control-h)] p-0 justify-center rounded-pill [@media(pointer:coarse)]:w-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]`} aria-label={t("Jump to latest")} title={t("Jump to latest")} onClick={() => scrollToBottom("reader")}><ArrowDown aria-hidden="true" /></button>;
   return <ChatMarkdownImages paneId={paneId} cwd={cwd} connected={connected} onOpen={openMarkdownImage}><FileNameLookupContext.Provider value={fileNames}><ChatPaneContext.Provider value={paneId}><ChatHistoryContext.Provider value={historyId ?? ""}><ImageViewerContext.Provider value={openViewer}><ToolPathRootContext.Provider value={toolPathRoot(cwd)}>

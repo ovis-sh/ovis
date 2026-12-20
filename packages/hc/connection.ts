@@ -22,6 +22,9 @@ export const HC_GENERATION = 1;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const HELLO_TIMEOUT_MS = 10_000;
 const HEADER_BYTES = 9;
+/** Auto-credit batching threshold (quarter of hc's 256 KiB window) and quiet timer. */
+export const AUTO_CREDIT_BATCH_BYTES = 64 * 1024;
+export const AUTO_CREDIT_QUIET_MS = 100;
 /** hc's own ceiling for one frame's payload, and for the plain hello line before framing */
 const MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 
@@ -216,6 +219,8 @@ export interface Channel {
   writeAutomatic: (payload: Uint8Array | string) => void;
   /** the viewer's grid; hc takes it as the terminal's size, this being the last active viewer */
   resize: (cols: number, rows: number) => void;
+  /** This channel waits for credit before reading the next frame. Return credit immediately unless paused. */
+  readonly creditPerFrame?: boolean;
   credit: (bytes: number) => void;
   /** the viewer gained or lost focus: gaining it makes this viewer the active one */
   focus: (focused: boolean) => void;
@@ -242,6 +247,9 @@ interface OpenChannel {
   handlers: ChannelHandlers;
   /** this side sent CLOSE: hc's answering CLOSE settles it, and the stream's last bytes go unheard */
   closing?: () => void;
+  /** auto-credit bytes owed to hc for this channel */
+  owedCredit: number;
+  creditTimer?: ReturnType<typeof setTimeout> | undefined;
 }
 
 export interface HcTransport {
@@ -370,6 +378,7 @@ export class HcConnection {
             return promise;
           }
           const { promise, resolve } = Promise.withResolvers<void>();
+          this.flushChannelCredit(line, id, open);
           const timer = setTimeout(() => this.end(line, "timeout", "hc did not answer a CLOSE"), this.timeoutMs);
           open.closing = () => { clearTimeout(timer); resolve(); };
           line.transport.write(encodeFrame(id, FRAME_CLOSE, new Uint8Array(0)));
@@ -512,13 +521,14 @@ export class HcConnection {
     if (frame.kind === FRAME_DATA) {
       // credit back what was taken: hc holds a stream at 256 KiB unacknowledged
       if (!open.closing) {
-        if (open.handlers.credit !== "manual") line.transport.write(encodeFrame(frame.channel, FRAME_CREDIT, credit(frame.payload.length)));
+        if (open.handlers.credit !== "manual") this.queueChannelCredit(line, frame.channel, open, frame.payload.length);
         open.handlers.onData(frame.payload);
       }
     } else if (frame.kind === FRAME_RESIZE && !open.closing && frame.payload.length === 4) {
       const grid = new DataView(frame.payload.buffer, frame.payload.byteOffset, 4);
       open.handlers.onResize?.(grid.getUint16(0, true), grid.getUint16(2, true));
     } else if (frame.kind === FRAME_CLOSE) {
+      this.clearChannelCredit(open);
       line.channels.delete(frame.channel);
       open.closing?.();
       open.handlers.onClose(parseReason(frame.payload));
@@ -559,7 +569,7 @@ export class HcConnection {
       return;
     }
     if (call.channel && typeof channel === "number") {
-      line.channels.set(channel, { handlers: call.channel });
+      line.channels.set(channel, { handlers: call.channel, owedCredit: 0 });
       const early = line.early.get(channel) ?? [];
       line.early.delete(channel);
       for (const frame of early) this.onFrame(line, frame);
@@ -585,10 +595,49 @@ export class HcConnection {
       const channels = [...line.channels.values()];
       line.channels.clear();
       for (const open of channels) {
+        this.clearChannelCredit(open);
         open.closing?.();
         open.handlers.onClose({ reason: "connection_lost" });
       }
       try { line.transport.kill(); } catch { }
+    }
+  }
+
+  private clearChannelCredit(open: OpenChannel): void {
+    if (open.creditTimer !== undefined) {
+      clearTimeout(open.creditTimer);
+      open.creditTimer = undefined;
+    }
+    open.owedCredit = 0;
+  }
+
+  private flushChannelCredit(line: Line, id: number, open: OpenChannel): void {
+    if (open.creditTimer !== undefined) {
+      clearTimeout(open.creditTimer);
+      open.creditTimer = undefined;
+    }
+    if (line.dead || open.closing || open.owedCredit === 0) {
+      open.owedCredit = 0;
+      return;
+    }
+    const bytes = open.owedCredit;
+    open.owedCredit = 0;
+    line.transport.write(encodeFrame(id, FRAME_CREDIT, credit(bytes)));
+  }
+
+  private queueChannelCredit(line: Line, id: number, open: OpenChannel, bytes: number): void {
+    if (bytes <= 0) return;
+    open.owedCredit += bytes;
+    if (open.owedCredit >= AUTO_CREDIT_BATCH_BYTES) {
+      this.flushChannelCredit(line, id, open);
+      return;
+    }
+    if (open.creditTimer === undefined) {
+      open.creditTimer = setTimeout(() => {
+        open.creditTimer = undefined;
+        if (line.channels.get(id) === open) this.flushChannelCredit(line, id, open);
+      }, AUTO_CREDIT_QUIET_MS);
+      open.creditTimer.unref?.();
     }
   }
 }

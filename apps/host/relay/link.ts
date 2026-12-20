@@ -3,8 +3,6 @@ import type { SecureChannel, Transport } from "../../../packages/mux/relay-e2ee.
 import type { MuxClock } from "../../../packages/mux/relay-mux-engine.ts";
 import type { RequestServices } from "../routes/dispatch.ts";
 import type { RelayIdentity } from "./identity.ts";
-import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
-import { PAIR_APPROVAL_MS } from "../../../packages/crypto/relay-pair-sas.ts";
 import { RelaySession } from "./session.ts";
 import { relayClock } from "./clock.ts";
 import { appBuild } from "../services/updates/app-revision.ts";
@@ -30,6 +28,8 @@ const CONTROL_MESSAGE_BYTES = 4096;
 const SIGN_IN_GRACE_MS = 5_000;
 const PASS_REFUSED_RETRY_MS = 30 * 60_000;
 const NEW_SESSION_CLOSE_MS = 2_000;
+/** How long a wake probe waits for a pong on a live control socket before tearing down and redialing. */
+export const WAKE_PROBE_TIMEOUT_MS = 3_000;
 /**
  * The least time between two pass renewals on one control socket. The relay checks one a minute per socket and drops
  * any sooner without a word (apps/relay/core.ts RENEWAL_GAP_MS), counted from when each reached it: 5 s more covers a first
@@ -60,12 +60,10 @@ export interface RelayLinkOptions {
   readonly serverVersion?: string | undefined;
   readonly minSupportedClient?: string | undefined;
   readonly onState: (phase: "connecting" | "online" | "error", error: string | null, code?: LinkErrorCode) => void;
-  readonly relayHints?: () => readonly string[];
   readonly directCarriers?: (tailnet: boolean) => readonly string[];
+  readonly relayHints?: () => readonly string[] | undefined;
   readonly sessions?: SignedInSessions;
-  /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
-  readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord | undefined;
-  /** The resumable sessions, shared with the other links and the direct carriers like `sessions`. */
+  /** The resumable sessions, shared with the direct carriers like `sessions`. */
   readonly resumeTable?: ResumeTable<RelaySession>;
   /** The suites this PC accepts, read once per connection as its hello arrives (suites.ts pcSuites); suite 1 alone without it. */
   readonly suites?: () => readonly number[];
@@ -131,6 +129,7 @@ export class RelayLink {
   private readonly signedIn: SignedInSessions;
   private cancelRetry: (() => void) | undefined;
   private cancelKeepalive: (() => void) | undefined;
+  private cancelWakeProbe: (() => void) | undefined;
   private readonly clock: MuxClock;
   /** The control socket once it answered its challenge: the one a renewed pass goes to. */
   private proven: WebSocket | undefined;
@@ -167,10 +166,34 @@ export class RelayLink {
     this.wakeDetector = undefined;
   }
 
-  /** Drops any half-open control/warm socket or retry wait immediately after an OS sleep/wake jump. */
+  /**
+   * On OS sleep/wake detection: probe an open proven control socket with a ping (WAKE_PROBE_TIMEOUT_MS)
+   * before tearing it down, so healthy sockets survive short sleeps without unnecessary redial churn;
+   * dead sockets or pending retry waits tear down and redial immediately with reset backoff.
+   */
   private redialOnWake(): void {
     if (this.stopped || this.passRefused) return;
     if (!this.control && !this.cancelRetry) return;
+    const control = this.control;
+    if (control && this.proven === control && control.readyState === WebSocket.OPEN) {
+      if (this.cancelWakeProbe) return;
+      this.cancelWakeProbe = this.clock.setTimeout(() => {
+        this.cancelWakeProbe = undefined;
+        if (this.stopped || this.passRefused || this.control !== control) return;
+        this.redialNow();
+      }, WAKE_PROBE_TIMEOUT_MS);
+      try {
+        control.send('{"type":"ping"}');
+        return;
+      } catch {
+        this.cancelWakeProbe?.();
+        this.cancelWakeProbe = undefined;
+      }
+    }
+    this.redialNow();
+  }
+
+  private redialNow(): void {
     this.cancelRetry?.();
     this.cancelRetry = undefined;
     this.detachControl()?.close();
@@ -184,6 +207,8 @@ export class RelayLink {
     this.proven = undefined;
     this.cancelKeepalive?.();
     this.cancelKeepalive = undefined;
+    this.cancelWakeProbe?.();
+    this.cancelWakeProbe = undefined;
     this.cancelRenewal?.();
     this.cancelRenewal = undefined;
     this.endWarm();
@@ -260,8 +285,15 @@ export class RelayLink {
       lastPong = this.clock.now();
       const heartbeat = () => {
         if (this.stopped || this.control !== socket) return;
-        if (this.clock.now() - lastPong >= 30_000) { timeout(); return; }
-        if (proofAnswered) socket.send('{"type":"ping"}');
+        if (!this.cancelWakeProbe) {
+          if (this.clock.now() - lastPong >= 30_000) {
+            this.wakeDetector?.check();
+            if (this.stopped || this.control !== socket) return;
+            if (!this.cancelWakeProbe) { timeout(); return; }
+          } else if (proofAnswered) {
+            socket.send('{"type":"ping"}');
+          }
+        }
         this.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000);
       };
       this.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000);
@@ -278,7 +310,12 @@ export class RelayLink {
       let value: unknown;
       try { value = JSON.parse(event.data); } catch { socket.close(); return; }
       if (typeof value !== "object" || value === null || !("type" in value)) { socket.close(); return; }
-      if (value.type === "pong") { lastPong = this.clock.now(); return; }
+      if (value.type === "pong") {
+        lastPong = this.clock.now();
+        this.cancelWakeProbe?.();
+        this.cancelWakeProbe = undefined;
+        return;
+      }
       if (value.type === "sync" && "connection_ids" in value && Array.isArray(value.connection_ids)
         && value.connection_ids.length <= 8 && value.connection_ids.every((id) => typeof id === "string" && /^[0-9a-f]{32}$/.test(id))) {
         this.attempts = 0;
@@ -432,7 +469,6 @@ export class RelayLink {
       retireCarrier(transport, (closeCode, closeReason) => { if (closeCode === undefined) socket.close(); else socket.close(closeCode, closeReason); }, code, reason);
     const deadline = () => {
       if (entry.session?.verifying) entry.cancelTimeout = this.clock.setTimeout(() => retire(), SIGN_IN_GRACE_MS);
-      else if (entry.session?.pairing) entry.cancelTimeout = this.clock.setTimeout(deadline, PAIR_APPROVAL_MS);
       else retire();
     };
     const entry: DataConnection = { socket, retire, cancelTimeout: this.clock.setTimeout(deadline, 15_000) };
@@ -441,9 +477,7 @@ export class RelayLink {
     // of clients that never sign in would turn everyone away. Keep a place free: the oldest client not
     // signed in gives way to a new one. A signed-in session is never evicted.
     if (this.data.size >= MAX_SESSIONS) {
-      // a phone comparing digits waits for a person: it gives way last
-      const waiting = [...this.data].filter(([other, candidate]) => other !== id && !candidate.deviceId);
-      const oldest = waiting.find(([, candidate]) => !candidate.session?.pairing) ?? waiting[0];
+      const oldest = [...this.data].find(([other, candidate]) => other !== id && !candidate.deviceId);
       if (oldest) {
         this.data.delete(oldest[0]);
         oldest[1].retire();
@@ -523,9 +557,8 @@ export class RelayLink {
         onAuthenticated: (deviceId) => this.authenticated(id, entry, deviceId),
         onChosen: () => entry.chosen?.(),
         refuseNewDevice: () => this.refuseNewDevice(id, entry),
-        ...(this.options.relayHints ? { relayHints: this.options.relayHints } : {}),
         ...(this.options.directCarriers ? { directCarriers: this.options.directCarriers } : {}),
-        ...(this.options.suiteRecord ? { suiteRecord: this.options.suiteRecord } : {}),
+        ...(this.options.relayHints ? { relayHints: this.options.relayHints } : {}),
         websocket: this.options.services.core.socketHandlers,
       });
       entry.session.carriedBy(this.owned);

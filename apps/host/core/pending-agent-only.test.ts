@@ -10,6 +10,7 @@ import * as omoModule from "../agents/omo/omo.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { connectionData } from "./connections.ts";
+import { serialLane } from "./pending.fake.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { WithheldEnterError } from "./composer.ts";
 import { GROK_QUEUED_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, grokQueuedBehindMessage } from "../../../packages/protocol/submit-outcome.ts";
@@ -43,8 +44,7 @@ function delivery(foreground: { pid: number; name: string; argv0?: string; argv?
   owner.data.attached.set("p", { keepSize: false });
   const pane = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent, agent_status: status, focused: false, revision: 0 };
   const facts = { attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true, member: true, ready: true, held: false, currentHeld: false, mirror: false, cols: 80 };
-  let tail: Promise<unknown> = Promise.resolve();
-  const serialize = <T,>(_pane: string, run: () => T | Promise<T>): Promise<T> => { const next = tail.catch(() => {}).then(run); tail = next; return next; };
+  const { serialize, current, settled } = serialLane();
   const pending = createPendingDelivery({
     options: { submitDelayMs: 0, currentLifetime }, clients: new Set([owner]), attachments: new Map(), sight: (() => ({ facts: () => facts, write: () => {} })), serialize,
     lastTyped: new Map(), submitText: async (_pane: string, text: string, ...rest: unknown[]) => { submitted.push(text); submissions.push(rest[4] as Record<string, unknown>); hooks.submitText?.(); }, authorizeSocket: () => {},
@@ -55,7 +55,7 @@ function delivery(foreground: { pid: number; name: string; argv0?: string; argv?
   const sendNow = (id: number, pendingId: string) => pending.pendingFrames["pending-action"](owner as never, { type: "pending-action", id, pane_id: "p", pending_id: pendingId, action: "steer" } as never);
   const result = (type: string, id: number) => frames.find((frame) => frame.type === type && frame.id === id);
   const setStatus = (next: string) => { pane.agent_status = next; pending.pending.status("p", next as never); pending.drainPending("p"); };
-  return { writes, submitted, submissions, submit, sendNow, result, front, count, setStatus, hooks, pane, frames, screen: (text: string) => { screen = text; }, settled: () => tail };
+  return { writes, submitted, submissions, submit, sendNow, result, front, count, setStatus, hooks, pane, frames, screen: (text: string) => { screen = text; }, settled: current, drained: settled };
 }
 
 it("refuses malformed pending targets and targets on the wrong delivery path", async () => {
@@ -278,6 +278,30 @@ it.each(["current", "last seen", "missing", "changed", "no target"])("only queue
   await d.submit(1, "queue", "follow up", { queue_agent: "opencode", pending_target: scenario === "no target" ? undefined : d.target });
   expect(d.writes).toEqual(scenario === "current" ? [nativePaste, "ctrl+x,Enter"] : []);
   if (scenario !== "current") expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+});
+
+it.each(["working", "idle"])("retains the entire queued OpenCode follow-up over a draft when the host sees %s", async status => {
+  const d = openCodeDelivery();
+  const plain = readFileSync(join(import.meta.dir, "../fixtures/opencode-session-2.2.2.txt"), "utf8");
+  const draft = plain.replace("  ┃\n  ┃\n  ┃\n  ┃  Build", "  ┃\n  ┃  leftover draft\n  ┃\n  ┃  Build");
+  expect(draft).not.toBe(plain);
+  // A working frame still in the browser can request the native queue after
+  // the host has seen the turn finish. In either case the draft stays intact.
+  if (status === "idle") d.idle();
+  d.screen(status === "idle" ? draft.replace("esc interrupt", "") : draft);
+  await d.submit(1, "queue", "follow up", { queue_agent: "opencode", pending_target: d.target });
+  expect(d.writes).toEqual([]);
+  expect(d.result("submit-result", 1)).toMatchObject({ ok: true, pending: { state: "queued" } });
+  d.screen(draft.replace("esc interrupt", ""));
+  d.setStatus("idle");
+  await d.settled();
+  expect(d.writes).toEqual([]);
+  expect(queueOf(d.frames)).toMatchObject([{ text: "follow up", state: "held", error: { code: "input_draft" } }]);
+  d.screen(plain.replace("esc interrupt", ""));
+  d.setStatus("idle");
+  await d.settled();
+  expect(d.writes).toEqual([]);
+  expect(queueOf(d.frames)).toMatchObject([{ text: "follow up", state: "held" }]);
 });
 
 it("logs which check refused a Chat send, and never its text", async () => {
@@ -743,12 +767,12 @@ it("never pastes a queued agent-only message again once an approval refused its 
   await d.submit(1, "queue");
   d.hooks.paste = () => { d.pane.agent_status = "blocked"; };
   d.setStatus("idle");
-  for (let turn = 0; turn < 8; turn++) { await d.settled(); await new Promise(setImmediate); }
+  await d.drained();
   expect(d.writes).toEqual(["\u001b[200~> backup.txt\nkeep it\u001b[201~"]);
   d.hooks.paste = undefined;
   d.setStatus("working");
   d.setStatus("idle");
-  for (let turn = 0; turn < 8; turn++) { await d.settled(); await new Promise(setImmediate); }
+  await d.drained();
   expect(d.writes).toEqual(["\u001b[200~> backup.txt\nkeep it\u001b[201~"]);
 });
 
@@ -760,11 +784,11 @@ it("sends no later queued message while an earlier one's paste was left in the i
   await d.submit(2, "queue", "> second\nnext");
   d.hooks.paste = () => { d.pane.agent_status = "blocked"; };
   d.setStatus("idle");
-  for (let turn = 0; turn < 8; turn++) { await d.settled(); await new Promise(setImmediate); }
+  await d.drained();
   d.hooks.paste = undefined;
   d.setStatus("working");
   d.setStatus("idle");
-  for (let turn = 0; turn < 8; turn++) { await d.settled(); await new Promise(setImmediate); }
+  await d.drained();
   expect(d.writes).toEqual(["\u001b[200~> backup.txt\nkeep it\u001b[201~"]);
   expect(queueOf(d.frames).map((message) => [message.state, message.error?.code ?? null])).toEqual([["uncertain", "pasted_not_sent"], ["held", "pending_held"]]);
 });
@@ -774,7 +798,7 @@ it("reports a paste left behind when the agent starts working before its Enter",
   await d.submit(1, "queue");
   d.hooks.paste = () => { d.pane.agent_status = "working"; };
   d.setStatus("idle");
-  for (let turn = 0; turn < 8; turn++) { await d.settled(); await new Promise(setImmediate); }
+  await d.drained();
   expect(d.writes).toEqual(["\u001b[200~> backup.txt\nkeep it\u001b[201~"]);
   expect(queueOf(d.frames).map((message) => [message.state, message.error?.code ?? null])).toEqual([["uncertain", "pasted_not_sent"]]);
 });

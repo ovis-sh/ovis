@@ -1,3 +1,4 @@
+import { serialLane } from "./pending.fake.ts";
 import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -81,8 +82,7 @@ function pane(knobs: Knobs) {
       if (frame.type === "pending-messages") note(`rows ${(frame.messages ?? []).map((row) => row.state + (row.error ? `:${row.error.code}` : "")).join(" ") || "none"}`);
       return 1;
     } };
-  let tail: Promise<unknown> = Promise.resolve();
-  const serialize = <T,>(_pane: string, run: () => T | Promise<T>): Promise<T> => { const next = tail.catch(() => {}).then(run); tail = next; return next; };
+  const { serialize, current } = serialLane();
   const delivery = createPendingDelivery({
     options: knobs.typedJustBefore ? {} : { submitDelayMs: 0 }, clients: new Set<unknown>([page]), attachments: new Map(), serialize,
     lastTyped: new Map(knobs.typedJustBefore ? [["p", NOW - 100]] : []),
@@ -101,7 +101,7 @@ function pane(knobs: Knobs) {
   return {
     delivery, page: page as never, trace, now, until,
     /** the pane's lane once its queued work, the drain under way included, has run */
-    drained: () => tail.catch(() => {}),
+    drained: () => current().catch(() => {}),
     queue: (text: string) => delivery.pendingFrames.submit(page as never, { type: "submit", id: 1, pane_id: "p", text, payload: text, delivery: "queue" } as never),
     rests: () => { now.status = "idle"; delivery.pending.status("p", "idle"); delivery.drainPending("p"); },
   };
@@ -192,6 +192,24 @@ it("sends a Send now into a working Claude's turn with Ctrl+Enter", async () => 
   await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer" } as never);
   await d.until("pending-result ok");
   expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "rows queued", "submit-result ok", "-- send now", "rows sending", paste("now"), "keys ctrl+enter went", "rows none", "pending-result ok"]);
+});
+
+it("only uses Claude's hidden wrap spaces for the initial Enter on the same live screen", async () => {
+  const rule = "─".repeat(41);
+  const rows = ["meets the edge" + " x".repeat(11), "x ".repeat(18) + "x", "x ".repeat(17) + "x", "x x x x x x"];
+  const pasted = rows.join(" ");
+  const screen = [rule, "❯ " + rows[0], ...rows.slice(1).map(row => "  " + row), rule, "  ⏸ manual mode on"].join("\n");
+  pane({ agent: "claude", status: "idle", screen });
+  await foregroundChoice("p");
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  expect(await claudeInputReady("p", 41, { pasted })).toBe(true);
+  expect(await claudeInputReady("p", 41, { pasted, withheld: true })).toBe(false);
+  expect(await claudeInputReady("p", 41, { pasted: pasted.replace("edge ", "edge\n") })).toBe(false);
+  expect(await claudeInputReady("p", 41)).toBe(false);
+  spyOn(herdr, "paneRead").mockImplementation(async ({ source }) => ({
+    text: source === "visible" ? "a previous viewport" : screen,
+  }) as Awaited<ReturnType<typeof herdr.paneRead>>);
+  expect(await claudeInputReady("p", 41, { pasted })).toBe(false);
 });
 
 for (const panel of ["one", "tabs-first", "tabs-review"]) {

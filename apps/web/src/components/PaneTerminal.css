@@ -1,10 +1,20 @@
-/* The range is the private use area alone, so the browser fetches the file only once a pane
-   prints an icon, and a heart, a lightning bolt or a box line keeps the system font's glyph */
+/* The eight Powerline separators (U+E0A0-E0A3, U+E0B0-E0B3) cut from Symbols Nerd Font Mono
+   into a ~904 B subset, so prompts with Powerline separators never fetch the 1.23 MB icon font. */
+@font-face {
+  font-family: "Ovis Powerline";
+  src: url("../fonts/powerline-symbols.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+E0A0-E0A3, U+E0B0-E0B3;
+}
+
+/* The range is the private use area alone (excluding the Powerline separators owned by Ovis
+   Powerline above), so the browser fetches the file only once a pane prints an icon, and a heart,
+   a lightning bolt or a box line keeps the system font's glyph */
 @font-face {
   font-family: "Symbols Nerd Font Mono";
   src: url("../fonts/SymbolsNerdFontMono-Regular.woff2") format("woff2");
   font-display: block;
-  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+  unicode-range: U+E000-E09F, U+E0A4-E0AF, U+E0B4-F8FF, U+F0000-FFFFD;
 }
 
 /* Hangul in a coding face (HANGUL_FAMILY in lib/fontFamily.ts): the syllables and compatibility
@@ -279,13 +289,14 @@
 .terminal-banner {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   min-height: var(--chip-h);
-  padding: 0 var(--space-2);
-  border: var(--hairline) solid var(--border);
+  padding: var(--space-half) var(--space-2-5);
+  border: var(--hairline) solid var(--border-hairline);
   border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  font-size: var(--fs-xs);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-card);
+  font-size: var(--fs-meta);
   color: var(--text-dim);
   white-space: normal;
   overflow-wrap: anywhere;
@@ -298,9 +309,24 @@
   overflow-wrap: normal;
 }
 
+.terminal-banner-interactive,
+.terminal-banner-output-error,
+.terminal-banner-draft,
+.terminal-banner-command {
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2-5);
+  border-color: var(--border-hairline-active);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-menu);
+  color: var(--text);
+  pointer-events: auto;
+}
+
 .terminal-banner-warning {
-  border-color: var(--status-working);
-  color: var(--status-working);
+  border-color: color-mix(in srgb, var(--notice) 38%, var(--border-hairline));
+  background: var(--notice-tint);
+  color: var(--notice);
 }
 
 .terminal-banner-action {
@@ -338,17 +364,14 @@
 }
 
 .terminal-banner-soon {
-  border-color: var(--accent);
+  border-color: var(--border-hairline-active);
   color: var(--text);
-  background: linear-gradient(var(--accent-tint), var(--accent-tint)) var(--bg-elevated);
+  background: var(--surface-overlay);
 }
 
 .terminal-banner-output-error {
   max-width: 100%;
   white-space: normal;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-md);
-  pointer-events: auto;
 }
 
 .terminal-banner-observe svg {
@@ -359,18 +382,7 @@
 
 .terminal-banner-draft {
   height: auto;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
-  border-radius: var(--radius-md);
   max-width: 100%;
-  pointer-events: auto;
-}
-
-.terminal-banner-command {
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
-  border-radius: var(--radius-md);
-  pointer-events: auto;
 }
 
 .terminal-command-label {
@@ -509,12 +521,11 @@
 /* the row over the view's first, shown a strip of while the view is scrolled part of a row (terminal.ts subRow) */
 .pane-terminal .ghostty-edge { position: absolute; left: 0; right: 0; top: calc(-1 * var(--ghostty-ch)); }
 .pane-terminal .ghostty-edge[hidden] { display: none; }
-/* the WebGL2 text layer: a see-through canvas one row taller than the grid (the row over the first on top), over its rows
-   kept as plain text for screen readers and scripts, which take no ink */
 /* The WebGL2 text layer draws on one backdrop under the pane grid (webgl/host.ts): every pane element stays above it and
    takes the pointer. The grid's own background is the terminal's, so the frames over it let the backdrop show through
-   (the viewport of a pane drawn this way is see-through too, terminal.ts paintViewport). */
-.pane-canvas > .ghostty-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+   (the viewport of a pane drawn this way is see-through too, terminal.ts paintViewport). Glyphs are already antialiased
+   at device resolution. A fractional screen position must not make the compositor filter their pixels again. */
+.pane-canvas > .ghostty-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; image-rendering: pixelated; }
 .pane-canvas[data-backdrop] > .pane-frame[data-backdrop-pane] { background: transparent; }
 .pane-canvas[data-backdrop] > .pane-frame[data-backdrop-pane]::before {
   content: "";
@@ -527,7 +538,8 @@
 }
 /* the backdrop draws the selection under the text itself (webgl/rows.ts): the DOM selection layer would sit over it */
 .pane-canvas:not([data-backdrop-lost]) .pane-terminal[data-renderer-kind="webgl2"] .xterm-selection { visibility: hidden; }
-.pane-terminal .ghostty-text.is-mirror .ghostty-row { color: transparent; }
+/* clip-path: inset(50%) lets Blink skip mirror text paint/rasterization while keeping layout, selection, and a11y intact */
+.pane-terminal .ghostty-text.is-mirror .ghostty-row { color: transparent; clip-path: inset(50%); }
 /* Browser-native compositor scrolling for touch local history (nativeScroller.ts). */
 .pane-terminal[data-native-scroll] { touch-action: pan-y; }
 .pane-terminal[data-native-scroll] .ghostty-text {
@@ -658,12 +670,12 @@
   justify-content: space-between;
   gap: var(--space-2);
   padding: calc(var(--space-2) + var(--header-over, 0px)) var(--space-3) var(--space-2);
-  border-bottom: var(--hairline) solid var(--border);
+  border-bottom: var(--hairline) solid var(--border-hairline);
   background: var(--bg-elevated);
 }
 
 .terminal-select-hint {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-meta);
   color: var(--text-dim);
   min-width: 0;
   overflow: hidden;
@@ -674,7 +686,7 @@
 .terminal-select-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   flex: none;
 }
 

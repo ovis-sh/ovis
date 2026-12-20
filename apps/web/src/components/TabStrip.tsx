@@ -1,3 +1,4 @@
+import { hasOngoingWork, hasStatusMark } from "../../../../packages/protocol/agent-status.ts";
 /** The + opens a shell tab at once, as herdr's own new tab does. */
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, ArrowRightToLine, Bot, ChevronDown, CopyX, Ellipsis, Folder, FolderInput, Pencil, Pin, PinOff, Plus, Terminal, X } from "lucide-react";
@@ -33,7 +34,7 @@ import { knownStatus, paneStatus, rollupStatus, STATUS_WORD, type KnownStatus } 
 import { StatusMark } from "./StatusMark.tsx";
 import { useSidebarStatus } from "../lib/sidebarActivity.tsx";
 import { RosterPanes, useRosterSnapshot, useRosterStore } from "../lib/rosterStore.ts";
-import { useSettings } from "../lib/settings.ts";
+import { shallowEqual, useSettingsSelector, useSettingsStore } from "../lib/settingsSelectors.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { displayPaneTitle } from "./SidebarParts.tsx";
@@ -121,7 +122,16 @@ export const LONG_PRESS_CLICK_MS = 600;
 
 export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, picks, onNewTab, onNewTerminal, onMoveToWorkspace, paneActions, panelId = PANE_TABPANEL_ID, splitDrag = false, renameRequest = null, onRenameHandled, closeRequest = null, onCloseHandled, end, inHeader = false, sheet = null, onSheetClose, browserTabs = false, closable = true, phoneRow = false }: TabStripProps) {
   const t = useT();
-  const { settings, update: updateSettings } = useSettings();
+  const { update: updateSettings } = useSettingsStore();
+  const settings = useSettingsSelector(
+    (s) => ({
+      phoneTabs: s.phoneTabs,
+      pinnedTabs: s.pinnedTabs,
+      autoTabNames: s.autoTabNames,
+      statusIndicators: s.statusIndicators,
+    }),
+    shallowEqual,
+  );
   const machineId = useMachineId();
   const roster = useRosterStore();
   const sidebarStatus = useSidebarStatus();
@@ -533,7 +543,6 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
       </span>
     );
   };
-  const busyStatus = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting" || status === "done" || status === "failed";
   const newTerminal = (): void => {
     setError(null);
     void onNewTerminal().catch((reason: unknown) => setError(t("New terminal failed: {reason}", { reason: said(reason) })));
@@ -617,8 +626,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const ownPanes = (tab: HerdrTab): HerdrPane[] => snapshot.panes.filter((pane) => pane.tab_id === tab.tab_id).map((pane) => roster.pane(machineId, pane));
   // a turn that waits on its background work would lose that work too
   // also one the strip draws at work while herdr still reads it at rest: the tab's own mark says it is
-  const atWork = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting";
-  const tabAtWork = (tab: HerdrTab): boolean => rosterPanes(ownPanes(tab), selectedPane.pane_id).some((pane) => atWork(paneStatus(pane)) || atWork(knownStatus(sidebarStatus(machineId, pane))));
+  const tabAtWork = (tab: HerdrTab): boolean => rosterPanes(ownPanes(tab), selectedPane.pane_id).some((pane) => hasOngoingWork(paneStatus(pane)) || hasOngoingWork(sidebarStatus(machineId, pane)));
   // what closes with a tab, as a question names it: its one pane, or how many it has
   const whatCloses = (own: readonly HerdrPane[]): string => own.length === 1 && own[0] ? displayPaneTitle(own[0]) : t("{n} panes", { n: own.length });
   const requestClose = (tab: HerdrTab): void => {
@@ -866,12 +874,12 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                   ? cn(
                       "items-center flex-none min-w-0 h-[var(--touch-target)] mb-0 bg-transparent border-0 rounded-sm",
                       active
-                        ? "is-active max-w-[min(7rem,100%)] before:content-[''] before:absolute before:inset-y-[var(--space-1-5)] before:inset-x-0 before:bg-[var(--tab-open-bg)] before:border-[length:var(--hairline)] before:border-solid before:border-[var(--tab-open-border)] before:shadow-[var(--tab-open-shadow)] before:rounded-pill before:pointer-events-none"
+                        ? "is-active max-w-[min(7rem,100%)] before:content-[''] before:absolute before:inset-y-[var(--space-1-5)] before:inset-x-0 before:bg-[var(--tab-open-bg)] before:border-[length:var(--hairline)] before:border-solid before:border-[var(--tab-open-border)] before:shadow-[var(--tab-open-shadow)] before:rounded-sm before:pointer-events-none"
                         : "max-w-[6rem]",
                     )
                   : browserTabs
                     ? cn(
-                        "items-center h-[var(--tab-h)] mb-0 border-[length:var(--hairline)] border-solid rounded-sm bg-clip-padding transition-[background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none [@media(pointer:coarse)]:h-[44px]",
+                        "items-center h-[var(--tab-h)] mb-0 border-[length:var(--hairline)] border-solid rounded-sm bg-clip-padding transition-[background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none [@media(pointer:coarse)]:h-[var(--touch-target)]",
                         compact ? "flex-none" : "flex-[0_1_auto] min-w-[var(--tab-min-w)] max-w-[var(--tab-max-w)]",
                         active
                           ? cn("is-active bg-[var(--tab-open-bg)] border-[var(--tab-open-border)] shadow-[var(--tab-open-shadow)] [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:bg-transparent [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:border-[var(--divider)] [@media(min-width:769px)]:[.pane-slot.is-inactive_&]:shadow-none", !compact && "[@media(pointer:coarse)]:min-w-[160px]")
@@ -1010,7 +1018,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                   // the middle button closes a tab, as it does a browser's
                   onAuxClick={(event) => { if (event.button === 1 && closable) { event.preventDefault(); requestClose(tab); } }}
                 >
-                  {busyStatus(status) && statusMark(status, false, compact)}
+                  {hasStatusMark(status) && statusMark(status, false, compact)}
                   {agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentMark agent={agent} size={14} /></span>
                     : (browserTabs || phoneRow || compact) && <span className="tab-strip-agent is-shell [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)] [&_svg]:text-text-dim" aria-hidden="true"><Terminal /></span>}
                   <span className={compact ? "tab-strip-label visually-hidden" : "tab-strip-label"}>{shownName}</span>
@@ -1082,7 +1090,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
             <Plus aria-hidden="true" />
           </button>
         )}
-        {leftOut.length > 0 && <button type="button" className="tab-strip-more inline-flex items-center justify-center gap-[var(--space-half)] self-center flex-none w-[var(--tab-more-w)] h-[var(--bar-control-h)] ml-[var(--space-1)] p-0 bg-transparent border-0 rounded-pill text-text-dim text-xs [font-variant-numeric:var(--font-numeric)] cursor-pointer [&_svg]:w-[14px] [&_svg]:h-[14px] hover-fine:hover:bg-hover hover-fine:hover:text-text-strong focus-visible:bg-hover focus-visible:text-text-strong active:bg-hover active:text-text-strong aria-expanded:bg-hover aria-expanded:text-text-strong focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)]" aria-label={t("{n} more tabs", { n: leftOut.length })} title={t("{n} more tabs", { n: leftOut.length })}
+        {leftOut.length > 0 && <button type="button" className="tab-strip-more inline-flex items-center justify-center gap-[var(--space-half)] self-center flex-none w-[var(--tab-more-w)] h-[var(--bar-control-h)] ml-[var(--space-1)] p-0 bg-transparent border-0 rounded-sm text-text-dim text-xs [font-variant-numeric:var(--font-numeric)] cursor-pointer [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)] hover-fine:hover:bg-hover hover-fine:hover:text-text-strong focus-visible:bg-hover focus-visible:text-text-strong active:bg-hover active:text-text-strong aria-expanded:bg-hover aria-expanded:text-text-strong focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-inset-offset)]" aria-label={t("{n} more tabs", { n: leftOut.length })} title={t("{n} more tabs", { n: leftOut.length })}
           aria-haspopup={popup} aria-expanded={moreAnchor !== null} onClick={(event) => setMoreAnchor(moreAnchor ? null : event.currentTarget)}>
           <ChevronDown aria-hidden="true" />{leftOut.length}
         </button>}
@@ -1101,7 +1109,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     return {
       id: `tab:${tab.tab_id}`, label: nameOf(tab, own), icon: Terminal,
       glyph: <span className="tab-sheet-marks inline-grid [grid-template-columns:calc(var(--dot-size)+3px)_18px] items-center justify-items-center gap-[var(--space-2)] flex-none" aria-hidden="true">{statusMark(status, true)}{agent ? <AgentMark agent={agent} size={18} /> : <Terminal aria-hidden="true" />}</span>,
-      ...(pinnedIds.has(tab.tab_id) || busyStatus(status) ? { hint: [pinnedIds.has(tab.tab_id) ? t("Pinned") : null, busyStatus(status) ? t(STATUS_WORD[status]) : null].filter(Boolean).join(" · ") } : {}),
+      ...(pinnedIds.has(tab.tab_id) || hasStatusMark(status) ? { hint: [pinnedIds.has(tab.tab_id) ? t("Pinned") : null, hasStatusMark(status) ? t(STATUS_WORD[status]) : null].filter(Boolean).join(" · ") } : {}),
       current: tab.tab_id === selectedPane.tab_id,
       run: () => {
         const pane = paneFor(tab);

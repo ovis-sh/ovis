@@ -402,6 +402,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // A shell with local scrollback already scrolls through Ghostty or the browser.
         readHistory: () => host.hasAttribute("data-reading") && (term.options.scrollback === 0 || term.isAlternate || term.mouseTrackingMode !== "none"),
         oneRow: (mode) => oneRowWheel(deps.agentRef.current, socket.hasTerminalHistory(), term.isAlternate, mode),
+        onAppWheel: (delta) => {
+          if (deps.agentRef.current === "codex" && socket.hasTerminalHistory() && term.isAlternate
+            && !fold.active && !observeRef.current && !followRef.current) term.noteAppWheel(delta);
+        },
         pan: (event) => {
           const canInteractive = interactiveAdopted();
           if (!(scrollableMirror() || canInteractive)) return false;
@@ -730,13 +734,20 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         noteInputReady();
       };
       const offSocketOpen = socket.onBeforeReplay(syncSocketState);
+      const offSocketDisconnect = socket.onDisconnect(syncSocketState);
       const offCarrierSync = socket.onCarrier(syncSocketState);
       const offCarrierLostSync = socket.onCarrierLost(syncSocketState);
+      const offReadinessSync = socket.onReadiness(syncSocketState);
+      const onOffline = (): void => syncSocketState();
+      const onVisibilitySync = (): void => {
+        if (document.visibilityState !== "hidden") syncSocketState();
+      };
+      window.addEventListener("offline", onOffline);
+      document.addEventListener("visibilitychange", onVisibilitySync);
       const messages = createSessionListeners(m);
       messages.attach();
       session.connect();
       syncSocketState();
-      const poll = window.setInterval(syncSocketState, 1000);
 
       const typing = createTyping(m);
       typing.attach();
@@ -850,10 +861,13 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         settled.dispose();
         term.options.disableStdin = true;
         pendingScopeRef.current = null;
-        window.clearInterval(poll);
         offSocketOpen();
+        offSocketDisconnect();
         offCarrierSync();
         offCarrierLostSync();
+        offReadinessSync();
+        window.removeEventListener("offline", onOffline);
+        document.removeEventListener("visibilitychange", onVisibilitySync);
         observer.disconnect();
         detachKeyboard();
         offLayoutResize();

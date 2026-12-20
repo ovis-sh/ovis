@@ -306,15 +306,17 @@ Copyright (c) 2026 T3 Tools Inc.
 - `src/lib/userMessageFold.ts`, `src/components/ChatTurn.tsx` <-
   `apps/web/src/components/chat/MessagesTimeline.logic.ts`,
   `apps/web/src/components/chat/MessagesTimeline.tsx`
-- `src/components/ComposerModel.tsx`, `src/components/ComposerModel.css` <-
+- `src/components/ComposerModel.tsx`, `src/components/ComposerModel.css`,
+  `src/components/ModelPicker.tsx`, `src/components/ModelPickerChoices.tsx`,
+  `src/lib/modelPicker.ts` <-
   `apps/web/src/components/chat/ModelPickerContent.tsx`,
+  `apps/web/src/components/chat/ModelPickerSidebar.tsx`,
   `apps/web/src/components/chat/ModelListRow.tsx`,
   `apps/web/src/components/chat/ComposerModelEffort.tsx`,
   `apps/web/src/components/chat/ProviderModelPicker.tsx`,
   `apps/web/src/components/ui/combobox.tsx`, at revision
-  `571c999606c5aee8f8041f1995a8fbad701832d6`: the model picker's parts and their measures (the
-  search row, a model's row, the reasoning column and its head, the two widths), drawn in this
-  app's own components and tokens
+  `571c999606c5aee8f8041f1995a8fbad701832d6`. Ovis adapts the provider rail, favorites,
+  search, model rows, effort column and keyboard navigation using its own components and theme tokens.
 
 ## fzstd
 
@@ -3040,6 +3042,34 @@ and [`@tailwindcss/vite`](https://github.com/tailwindlabs/tailwindcss) 4.3.5, un
 MIT License
 
 Copyright (c) Tailwind Labs, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Zod
+
+SDK surface schema definition and validation uses [`zod`](https://github.com/colinhacks/zod) 4.6.7, unmodified:
+
+```
+MIT License
+
+Copyright (c) 2025 Colin McDonnell
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

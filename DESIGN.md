@@ -118,6 +118,8 @@ The glass and alias tokens are expressions over the palette above:
 | Surface/card | `--surface-card` | `var(--bg-panel)` | `var(--bg-panel)` |
 | Surface/raised | `--surface-raised` | `var(--bg-elevated)` | `var(--bg-panel)` |
 | Surface/overlay | `--surface-overlay` | `var(--bg-elevated)` | `var(--bg-input)` |
+| Surface/well | `--surface-well` | `color-mix(in srgb, var(--bg-panel) 84%, #000)` | `color-mix(in srgb, var(--text-strong) 4%, var(--bg-panel))` |
+| Surface/frame panel | `--surface-frame-panel` | `color-mix(in srgb, var(--text-strong) 3%, var(--bg-panel))` | `var(--bg-panel)` |
 | Surface/navigation | `--bg-nav` | `var(--surface-chrome)` | `var(--surface-chrome)` |
 | Border/hairline | `--border-hairline` | `color-mix(in srgb, var(--text-strong) 10%, transparent)` | `color-mix(in srgb, var(--text-strong) 11%, transparent)` |
 | Border/hairline active | `--border-hairline-active` | `color-mix(in srgb, var(--text-strong) 22%, transparent)` | `color-mix(in srgb, var(--text-strong) 24%, transparent)` |
@@ -139,9 +141,9 @@ The glass and alias tokens are expressions over the palette above:
 | Inset control shadow | `--shadow-inset` | `inset 0 1px 2px rgba(0, 0, 0, 0.24)` | `inset 0 1px 2px rgba(40, 32, 22, 0.06)` |
 | Sidebar hover | `--side-hover` | `color-mix(in srgb, var(--bg-hover) 50%, var(--bg-nav))` | `color-mix(in srgb, var(--text-strong) 6%, transparent)` |
 | Sidebar selected | `--side-selected` | `var(--bg-hover)` | `var(--tab-open-bg)` |
-| Segmented track | `--segmented-track-bg` | `var(--bg-elevated)` | `var(--surface-chrome)` |
-| Segmented input track | `--segmented-track-input-bg` | `var(--bg-input)` | `var(--surface-chrome)` |
-| Segmented selected | `--segmented-chosen-bg` | `var(--bg-hover)` | `var(--tab-open-bg)` |
+| Segmented track | `--segmented-track-bg` | `var(--surface-well)` | `var(--surface-chrome)` |
+| Segmented input track | `--segmented-track-input-bg` | `var(--surface-well)` | `var(--surface-chrome)` |
+| Segmented selected | `--segmented-chosen-bg` | `var(--tab-open-bg)` | `var(--tab-open-bg)` |
 | Border/input | `--border-input` | `color-mix(in srgb, var(--text-dim) 78%, var(--border-strong))` | same expression |
 | Border/contrast | `--border-contrast` | `var(--border-strong)` | `var(--border-strong)` |
 | Status/reconnecting | `--status-reconnecting` | `var(--notice)` | `var(--notice)` |
@@ -215,7 +217,7 @@ The values are the ones in `apps/web/src/styles.css`. Every `--fs-*` token but `
 |-------|-------|-------|
 | `--ui-scale` | `1`; Settings → Appearance → Interface font size over the density's body size, written on `<html>` | Multiplies every `--fs-*` token but `--fs-input` |
 | `--font-ui` | `"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif`; Settings → Appearance → Interface font writes the token on `<html>`: a typed list in front of this stack, a preset as a whole stack (`apps/web/src/lib/typography.ts` keeps this one verbatim) | Chrome and chat prose |
-| `--font-mono` | `"Symbols Nerd Font Mono", "JetBrains Mono Web", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "D2Coding", monospace` | Code, paths, keys, terminal-adjacent metadata |
+| `--font-mono` | `"Ovis Powerline", "Symbols Nerd Font Mono", "JetBrains Mono Web", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "D2Coding", monospace` | Code, paths, keys, terminal-adjacent metadata |
 | `--lh-tight` | `1.2` | Titles |
 | `--lh-heading` | `1.25` | Markdown and section headings |
 | `--lh-base` | `1.5` comfortable / `1.45` compact | Body copy |
@@ -237,7 +239,7 @@ The values are the ones in `apps/web/src/styles.css`. Every `--fs-*` token but `
 - Ovis Hangul Mono, the terminal's Hangul, is D2Coding renamed, because D2Coding's license reserves its name.
 
 ### Line breaking
-- `apps/web/src/styles.css` sets line breaking on `body` by `<html lang>`: Korean is `word-break: keep-all`, Japanese and Chinese are `line-break: strict`, and English keeps the browser's defaults. Code, keys, the terminal and the text boxes reset it (`pre`, `code`, `kbd`, `samp`, `.xterm`, `.composer-text`, `.composer-measure`, `.terminal-input-text`), and a few rules set it again for their own text: the Korean message box and its placeholder in `apps/web/src/styles.css`, and rules in `PaneTerminal.css`, `Composer.css`, `BackgroundTasks.css`, `SettingsControls.css`, `PushHealthNotice.css` and `AddPcSheet.css`.
+- `apps/web/src/styles.css` sets line breaking on `body` by `<html lang>`: Korean is `word-break: keep-all`, Japanese and Chinese are `line-break: strict`, and English keeps the browser's defaults. Code, keys, the terminal and the text boxes reset it (`pre`, `code`, `kbd`, `samp`, `.xterm`, `.composer-text`, `.composer-measure`, `.terminal-input-text`), and a few rules set it again for their own text: the Korean message box and its placeholder in `apps/web/src/styles.css`, and rules in `PaneTerminal.css`, `Composer.css`, `BackgroundTasks.css`, `SettingsControls.css` and `PushHealthNotice.css`.
 
 ### Settings
 - Settings are saved in `localStorage["ovis:settings"]`, except those `apps/web/src/lib/settings.ts` keeps in keys of their own: the theme pair, the voice language, Enter sends, and every setting in `SEPARATE_STORAGE_KEYS` (the interface font among them).
@@ -271,6 +273,7 @@ All spacing derives from a 4px base.
 | `--radius-xs` | `4px` | Preview miniatures and grip bars |
 | `--radius-sm` | `6px` | Chips, tabs and inner controls |
 | `--radius-md` | `8px` | Buttons, inputs, selected rows |
+| `--radius-cta` | `10px` | Full-width call-to-action buttons |
 | `--radius-lg` | `12px` | Menus and chat surfaces |
 | `--radius-xl` | `16px` | Modals and bottom sheets |
 | `--radius-2xl` | `24px` | The composer's input card |
@@ -439,10 +442,10 @@ The values are the ones in `apps/web/src/styles.css`.
 | Hairline | `var(--hairline) solid var(--border)` | Shell, fields, controls |
 | Strong edge | `var(--border-strong)` | Hover/focus separation |
 | Dashed edge | `var(--hairline) dashed var(--border)` | Unknown/empty states |
-| Tonal lift | `--bg-elevated` on `--bg-panel` | Selection, chips, tracks |
+| Tonal lift | `--bg-elevated` on `--bg-panel`; `--surface-frame-panel` in `--surface-well` | Selection, chips, tracks, two-tier frames |
 | Tinted lift | Named tint over an opaque surface | Primary and agent states |
 | Drawer shadow | `--shadow-drawer` | Mobile drawer |
-| Overlay shadow | `--shadow-pop` | Menus, palette and modal cards |
+| Overlay shadow | `--shadow-menu`, `--shadow-dialog`, `--shadow-pop` | Menus, popovers, palette and modal cards |
 | Card shadow | `--shadow-card` | The composer's input box — the one resting card in chat mode |
 
 ## 8. Accessibility
