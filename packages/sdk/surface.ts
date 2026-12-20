@@ -915,11 +915,13 @@ export async function invokeSurface(
         signal,
       });
 
-    default:
+    default: {
+      const unhandled: never = toolName;
       throw new OvisError({
         kind: "internal",
         code: "unhandled_tool",
-        message: `Tool "${toolName}" is registered in OVIS_SDK_SURFACE but has no dispatcher handler.`,
+        message: `Tool "${String(unhandled)}" is registered in OVIS_SDK_SURFACE but has no dispatcher handler.`,
       });
+    }
   }
 }
