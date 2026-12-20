@@ -1187,9 +1187,31 @@ describe("ClaudeSubagentStatus", () => {
       } finally { status.stop(); }
     }
 
+    const noWakeup = (s: Session, status: ClaudeSubagentStatus) => (write: () => void) => {
+      write();
+      status.poll();
+      expect(status.loopHolds("p1")).toBe(false);
+      rest(s, 3);
+      status.poll();
+    };
+
     type Wake = (s: Session, minute: number) => void;
     /** Both a loop fire and a task notification can resume work without herdr seeing a turn. */
-    function resumedTurn(wake: Wake, before?: Wake, resume?: Wake) {
+    function resumedTurn({ wake, datedPrompt, before, resume }: {
+      wake: Wake; datedPrompt: (s: Session, minute: number, written: string) => void; before?: Wake; resume?: Wake;
+    }) {
+      it("uses the age of a resumed prompt on the first read", async () => {
+        for (const [age, held] of [[20_000, true], [LOOP_HOLD_MS, false]] as const) {
+          const s = restedSession();
+          before?.(s, 3);
+          const written = new Date(NOW - age).toISOString();
+          datedPrompt(s, 3, written);
+          await trackLoop(s, (status) => {
+            expect(status.loopHolds("p1")).toBe(held);
+          });
+        }
+      });
+
       it("holds from the first read of the wakeup through the answer until rest", async () => {
         const s = restedSession();
         await trackLoop(s, (status, told) => {
@@ -1255,6 +1277,89 @@ describe("ClaudeSubagentStatus", () => {
         }
       });
 
+      it("never revives an expired hold when the clock moves back", async () => {
+        for (const clock of resume ? [NOW, Date.now() + 5000] : [Date.now() + 5000]) {
+          const s = restedSession();
+          let now = clock;
+          await trackLoop(s, (status, told) => {
+            begin(s, 3);
+            status.poll();
+            expect(status.loopHolds("p1")).toBe(true);
+            now += LOOP_HOLD_MS;
+            status.poll();
+            expect(status.loopHolds("p1")).toBe(false);
+            expect(told).toEqual([false, true, false]);
+            now += 4000;
+            status.poll();
+            now += 6000;
+            status.poll();
+            now -= 10 * 60_000;
+            expect(status.loopHolds("p1")).toBe(false);
+            status.poll();
+            expect(status.loopHolds("p1")).toBe(false);
+            expect(status.loopHoldsNow("p1")).toBe(false);
+            now += 9 * 60_000 + 30_000;
+            status.poll();
+            expect(status.loopHolds("p1")).toBe(false);
+            expect(told).toEqual([false, true, false]);
+            begin(s, 4);
+            status.poll();
+            expect(status.loopHolds("p1")).toBe(true);
+            expect(told).toEqual([false, true, false, true]);
+          }, () => now);
+        }
+      });
+
+      it("gives a later wakeup its full minute even when the previous turn never rested", async () => {
+        for (const next of resume ? [resume, wake] : [begin]) {
+          const s = restedSession();
+          let now = NOW;
+          await trackLoop(s, (status, told) => {
+            begin(s, 3);
+            if (resume) { wake(s, 3); resume(s, 3); } // two loops fired together
+            answer(s, 3);
+            status.poll();
+            expect(status.loopHolds("p1")).toBe(true);
+            now += 12_000;
+            next(s, 3.2);
+            status.poll();
+            now = NOW + LOOP_HOLD_MS;
+            status.poll();
+            expect(status.loopHolds("p1")).toBe(true);
+            now = NOW + 12_000 + LOOP_HOLD_MS - 1;
+            expect(status.loopHolds("p1")).toBe(true);
+            now += 1;
+            expect(status.loopHolds("p1")).toBe(false);
+            status.poll();
+            expect(told).toEqual([false, true, false]);
+          }, () => now);
+        }
+      });
+
+      it("reads wakeups and rests since the last poll when a send asks, and announces expiry once", async () => {
+        const s = restedSession();
+        let now = NOW;
+        await trackLoop(s, (status, told) => {
+          expect(status.loopHoldsNow("p1")).toBe(false);
+          begin(s, 3);
+          expect(status.loopHolds("p1")).toBe(false);
+          expect(status.loopHoldsNow("p1")).toBe(true);
+          expect(told.at(-1)).toBe(true);
+          rest(s, 4);
+          expect(status.loopHolds("p1")).toBe(true);
+          expect(status.loopHoldsNow("p1")).toBe(false);
+          expect(told.at(-1)).toBe(false);
+          begin(s, 5);
+          expect(status.loopHoldsNow("p1")).toBe(true);
+          now += LOOP_HOLD_MS;
+          const before = told.length;
+          expect(status.loopHoldsNow("p1")).toBe(false);
+          expect(told.slice(before)).toEqual([false]);
+          expect(status.loopHoldsNow("p1")).toBe(false);
+          expect(told.slice(before)).toEqual([false]);
+        }, () => now);
+      });
+
       it("announces expiry once at LOOP_HOLD_MS when the resumed turn wrote no rest", async () => {
         const s = restedSession();
         let now = NOW;
@@ -1265,18 +1370,18 @@ describe("ClaudeSubagentStatus", () => {
           status.poll();
           expect(status.loopHolds("p1")).toBe(true);
           const before = told.length;
-          now += 1;
+          now++;
           expect(status.loopHolds("p1")).toBe(false);
           status.poll();
-          expect(told.slice(before)).toEqual([false]);
           answer(s, 4);
           status.poll();
           expect(status.loopHolds("p1")).toBe(false);
+          expect(told.slice(before)).toEqual([false]);
         }, () => now);
       });
     }
 
-    resumedTurn(fire, undefined, resumes);
+    resumedTurn({ wake: fire, datedPrompt: (s, minute, written) => resumes(s, minute, true, written), resume: resumes });
 
     it("takes a fire found written long before the first read for history, and holds on the next one", async () => {
       const s = restedSession();
@@ -1424,39 +1529,6 @@ describe("ClaudeSubagentStatus", () => {
       }
     });
 
-    it("brings no hold back when this PC's clock is set back after the hold ran out its time", async () => {
-      for (const files of ["read at each poll", "quiet, and read by no later poll"] as const) {
-        const s = restedSession();
-        let now = files === "read at each poll" ? NOW : Date.now() + 5000;
-        await trackLoop(s, (status, told) => {
-          fire(s, 3);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          now += LOOP_HOLD_MS;
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(false);
-          expect(told).toEqual([false, true, false]);
-          now += 4000;
-          status.poll();
-          now += 6000;
-          status.poll();
-          now -= 10 * 60_000;
-          expect(status.loopHolds("p1")).toBe(false);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(false);
-          expect(status.loopHoldsNow("p1")).toBe(false);
-          now += 9 * 60_000 + 30_000;
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(false);
-          expect(told).toEqual([false, true, false]);
-          fire(s, 4);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          expect(told).toEqual([false, true, false, true]);
-        }, () => now);
-      }
-    });
-
     it("keeps the hold through a new lookup of the pane's session, and says it is over though that lookup came before any poll found it so", async () => {
       const s = restedSession();
       let now = NOW;
@@ -1500,33 +1572,6 @@ describe("ClaudeSubagentStatus", () => {
         expect(status.loopHolds("p1")).toBe(false);
         expect(told).toEqual([false, true, false, true, false]);
       });
-    });
-
-    it("holds anew, for its full time, on what resumes after a turn that wrote no rest", async () => {
-      for (const next of ["the second loop's prompt", "another fire"] as const) {
-        const s = restedSession();
-        let now = NOW;
-        await trackLoop(s, (status, told) => {
-          fire(s, 3);
-          fire(s, 3);
-          resumes(s, 3);
-          answer(s, 3);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          now += 12_000;
-          if (next === "another fire") fire(s, 3.2); else resumes(s, 3.2);
-          status.poll();
-          now = NOW + LOOP_HOLD_MS;
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          now = NOW + 12_000 + LOOP_HOLD_MS - 1;
-          expect(status.loopHolds("p1")).toBe(true);
-          now += 1;
-          expect(status.loopHolds("p1")).toBe(false);
-          status.poll();
-          expect(told).toEqual([false, true, false]);
-        }, () => now);
-      }
     });
 
     it("holds on a scheduled task that is no loop from its fire, until its rest or its time", async () => {
@@ -1575,16 +1620,6 @@ describe("ClaudeSubagentStatus", () => {
       }
     });
 
-    it("holds on a self-resumed turn's prompt found at the first read as on a fire: by its own age", async () => {
-      for (const [age, held] of [[20_000, true], [LOOP_HOLD_MS, false]] as const) {
-        const s = restedSession();
-        resumes(s, 3, true, new Date(NOW - age).toISOString());
-        await trackLoop(s, (status) => {
-          expect(status.loopHolds("p1")).toBe(held);
-        });
-      }
-    });
-
     it("holds anew on a later wakeup though the turn the one before resumed wrote no rest", async () => {
       for (const before of ["a turn", "nothing"] as const) {
         for (const next of ["fire", "prompt"] as const) {
@@ -1627,13 +1662,7 @@ describe("ClaudeSubagentStatus", () => {
       const s = restedSession();
       await trackLoop(s, (status) => {
         const scheduled = { turnOrigin: "scheduled", wakeupSource: "loop_wakeup" };
-        const holdsNothing = (write: () => void) => {
-          write();
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(false);
-          rest(s, 3);
-          status.poll();
-        };
+        const holdsNothing = noWakeup(s, status);
         holdsNothing(() => s.parent({ type: "user", timestamp: at(3), permissionMode: "default", origin: { kind: "human" }, turnOrigin: "human", message: { role: "user", content: 'why "turnOrigin":"scheduled" and "wakeupSource":"loop_wakeup"?' } }));
         holdsNothing(() => s.parent({ type: "user", timestamp: at(3), permissionMode: "default", origin: { kind: "human" }, turnOrigin: "human", message: { role: "user", content: "and this?" }, attached: scheduled }));
         holdsNothing(() => s.parent({ type: "user", isSidechain: true, isMeta: true, ...scheduled, timestamp: at(3), message: { role: "user", content: "check" } }));
@@ -1664,30 +1693,6 @@ describe("ClaudeSubagentStatus", () => {
         expect(status.loopHolds("p1")).toBe(false);
         expect(told.at(-1)).toBe(false);
       });
-    });
-
-    it("reads the transcript for a hold begun or ended since the pane's last poll, and tells of it", async () => {
-      const s = restedSession();
-      let now = NOW;
-      await trackLoop(s, (status, told) => {
-        expect(status.loopHoldsNow("p1")).toBe(false);
-        fire(s, 3);
-        expect(status.loopHolds("p1")).toBe(false);
-        expect(status.loopHoldsNow("p1")).toBe(true);
-        expect(told.at(-1)).toBe(true);
-        rest(s, 4);
-        expect(status.loopHolds("p1")).toBe(true);
-        expect(status.loopHoldsNow("p1")).toBe(false);
-        expect(told.at(-1)).toBe(false);
-        fire(s, 5);
-        expect(status.loopHoldsNow("p1")).toBe(true);
-        now += LOOP_HOLD_MS;
-        const before = told.length;
-        expect(status.loopHoldsNow("p1")).toBe(false);
-        expect(told.slice(before)).toEqual([false]);
-        expect(status.loopHoldsNow("p1")).toBe(false);
-        expect(told.slice(before)).toEqual([false]);
-      }, () => now);
     });
 
     it("reads nothing else and tells nothing where no wakeup was written: the pane's busy signals stay as its last poll left them", async () => {
@@ -1849,40 +1854,12 @@ describe("ClaudeSubagentStatus", () => {
       });
       const notices = (s: Session, minute: number) => { queued(s, minute); taken(s, minute); prompt(s, minute); };
 
-      resumedTurn(prompt, (s, minute) => { queued(s, minute); taken(s, minute); });
-
-      it("brings no hold back for a notice's turn that wrote no rest when this PC's clock is set back after its minute", async () => {
-        const s = restedSession();
-        let now = Date.now() + 5000;
-        await trackLoop(s, (status, told) => {
-          notices(s, 3);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          now += LOOP_HOLD_MS;
-          status.poll();
-          expect(told).toEqual([false, true, false]);
-          now += 4000;
-          status.poll();
-          now += 6000;
-          status.poll();
-          now -= 10 * 60_000;
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(false);
-          expect(status.loopHoldsNow("p1")).toBe(false);
-          expect(told).toEqual([false, true, false]);
-        }, () => now);
-      });
+      resumedTurn({ wake: prompt, datedPrompt: prompt, before: (s, minute) => { queued(s, minute); taken(s, minute); } });
 
       it("tells a notice's turn by the turnOrigin of the session's own prompt alone", async () => {
         const s = restedSession();
         await trackLoop(s, (status) => {
-          const holdsNothing = (write: () => void) => {
-            write();
-            status.poll();
-            expect(status.loopHolds("p1")).toBe(false);
-            rest(s, 3);
-            status.poll();
-          };
+          const holdsNothing = noWakeup(s, status);
           holdsNothing(() => queued(s, 3));
           holdsNothing(() => taken(s, 3));
           holdsNothing(() => s.parent({ type: "attachment", timestamp: at(3), attachment: { type: "queued_command", commandMode: "task-notification", prompt: block() } }));
@@ -1905,18 +1882,6 @@ describe("ClaudeSubagentStatus", () => {
           status.poll();
           expect(status.loopHolds("p1")).toBe(true);
         });
-      });
-
-      it("holds on the prompt of a notice's turn found at the first read by its own age, as on a fire", async () => {
-        for (const [age, held] of [[20_000, true], [LOOP_HOLD_MS, false]] as const) {
-          const s = restedSession();
-          queued(s, 3);
-          taken(s, 3);
-          prompt(s, 3, new Date(NOW - age).toISOString());
-          await trackLoop(s, (status) => {
-            expect(status.loopHolds("p1")).toBe(held);
-          });
-        }
       });
 
       it("holds from the prompt of a notice that came while another turn worked: nothing of it is written before that turn's rest", async () => {
@@ -1947,43 +1912,6 @@ describe("ClaudeSubagentStatus", () => {
           expect(status.loopHoldsNow("p1")).toBe(true);
           rest(s, 4);
           expect(status.loopHoldsNow("p1")).toBe(false);
-        });
-      });
-
-      it("holds anew, for its full time, on the next notice's turn after one that wrote no rest", async () => {
-        const s = restedSession();
-        let now = NOW;
-        await trackLoop(s, (status, told) => {
-          notices(s, 3);
-          answer(s, 3);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          now += 12_000;
-          notices(s, 3.2);
-          status.poll();
-          now = NOW + LOOP_HOLD_MS;
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          now = NOW + 12_000 + LOOP_HOLD_MS - 1;
-          expect(status.loopHolds("p1")).toBe(true);
-          now += 1;
-          expect(status.loopHolds("p1")).toBe(false);
-          status.poll();
-          expect(told).toEqual([false, true, false]);
-        }, () => now);
-      });
-
-      it("reads the prompt of a notice's turn written since the pane's last poll, and that turn's rest, when a send asks", async () => {
-        const s = restedSession();
-        await trackLoop(s, (status, told) => {
-          notices(s, 3);
-          expect(status.loopHolds("p1")).toBe(false);
-          expect(status.loopHoldsNow("p1")).toBe(true);
-          expect(told.at(-1)).toBe(true);
-          rest(s, 4);
-          expect(status.loopHolds("p1")).toBe(true);
-          expect(status.loopHoldsNow("p1")).toBe(false);
-          expect(told.at(-1)).toBe(false);
         });
       });
 
@@ -2025,17 +1953,19 @@ describe("claudeSubagentState reading", () => {
     }
   });
 
-  it("waits for a share of the budget that fits a file's first line, and never jumps to the end of it", () => {
+  it("gives a file its whole first line on the next poll even while a newer file could exhaust both budgets", () => {
     const s = session();
     const big = s.agent("big", { steps: [] });
     const next = s.agent("next", { steps: [] });
-    writeFileSync(big, Array.from({ length: 7_900 }, (_, n) => assistant(`b${n}`, "p".repeat(1000))).join(""));
+    // An 8 MiB read of 65,535-byte records leaves 128 bytes. There is a second full read in the newer file.
+    const row = assistant("padding", "p".repeat(65_535 - Buffer.byteLength(assistant("padding"))));
+    writeFileSync(big, row.repeat(257));
     writeFileSync(next, assistant("n1", "q".repeat(400_000)));
-    utimesSync(big, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
-    const turns = () => claudeSubagentState(s.path, true, NOW).tasks.find((task) => task.id === "next")?.turns;
-    expect(turns()).toBeUndefined();
-    expect(turns()).toBe(1);
-    expect(claudeSubagentState(s.path, true, NOW).tasks.find((task) => task.id === "next")?.model).toBe("claude-opus-5");
+    const newer = new Date(Date.now() + 60_000);
+    utimesSync(big, newer, newer);
+    const other = () => claudeSubagentState(s.path, true, NOW).tasks.find(task => task.id === "next");
+    expect(other()?.turns).toBeUndefined();
+    expect(other()).toMatchObject({ turns: 1, model: "claude-opus-5" });
   });
 
   it("skips a line longer than the whole budget, and not what follows it", () => {
@@ -2082,6 +2012,9 @@ describe("claudeSubagentState reading", () => {
     s.agent("old", { steps: [[1, 1], [7, 1]] });
     s.agent("new", { steps: [[1, 1], [12, 1]] });
     const states = (since: number | null) => claudeSubagentState(s.path, true, NOW, since).tasks.map((task) => `${task.id}:${task.status}`).sort();
+    const last = Date.parse(at(7));
+    expect(states(last + 60_000)).toEqual(["new:running", "old:running"]);
+    expect(states(last + 60_001)).toEqual(["new:running", "old:lost"]);
     expect(states(null)).toEqual(["new:running", "old:running"]);
     expect(states(Date.parse(at(10)))).toEqual(["new:running", "old:lost"]);
     expect(claudeSubagentState(s.path, true, NOW, Date.parse(at(10))).tasks.find((task) => task.id === "old")?.ended_at).toBe(at(7));
@@ -2358,8 +2291,6 @@ describe("remember", () => {
 });
 
 describe("claudeSubagentState reading, upkeep", () => {
-  const assistant = (id: string, pad = "") => json({ type: "assistant", timestamp: at(1), message: { id, model: "claude-opus-5", content: [], pad } });
-
   it("reads the line after a skipped over-budget line from its start", () => {
     const s = session();
     s.agent("a1", { steps: [[1, 1]] });
@@ -2370,18 +2301,6 @@ describe("claudeSubagentState reading, upkeep", () => {
     s.parent({ type: "queue-operation", operation: "enqueue", timestamp: at(3), content: block });
     ids(s.path);
     expect(ids(s.path)).toEqual(["a1:completed"]);
-  });
-
-  it("gives a file that waited for budget the whole of it next time, though others are newer and large", () => {
-    const s = session();
-    const big = s.agent("big", { steps: [] });
-    const next = s.agent("next", { steps: [] });
-    writeFileSync(big, Array.from({ length: 20_000 }, (_, n) => assistant(`b${n}`, "p".repeat(1000))).join(""));
-    writeFileSync(next, assistant("n1", "q".repeat(400_000)));
-    utimesSync(big, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
-    const turns = () => claudeSubagentState(s.path, true, NOW).tasks.find((task) => task.id === "next")?.turns;
-    expect(turns()).toBeUndefined();
-    expect(turns()).toBe(1);
   });
 
   it("keeps what an agent was read as while the transcript is read in parts", () => {
@@ -2405,14 +2324,6 @@ describe("claudeSubagentState reading, upkeep", () => {
     expect(claudeSubagentState(s.path, true, NOW).settled).toBe(false);
     writeFileSync(meta, whole);
     expect(claudeSubagentState(s.path, true, NOW).settled).toBe(true);
-  });
-
-  it("calls an agent lost by the process start only when it was quiet a minute before it", () => {
-    const s = session();
-    s.agent("a1", { steps: [[1, 1], [7, 1]] });
-    const state = (since: number) => claudeSubagentState(s.path, true, NOW, since).tasks[0]?.status;
-    expect(state(Date.parse(at(7)) + 30_000)).toBe("running");
-    expect(state(Date.parse(at(7)) + 90_000)).toBe("lost");
   });
 
   it("answers within the time it is given", async () => {
