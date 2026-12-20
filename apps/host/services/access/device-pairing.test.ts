@@ -8,7 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deviceStoreRows } from "../../account/device-store-rows.ts";
 import { PcAccountState } from "../../account/pc-binding.ts";
-import { TestClock } from "../../relay/test-helpers.ts";
+import { TestClock } from "../../../../packages/mux/relay-time.test-helpers.ts";
 import { readDeviceRegistry } from "./device-registry.ts";
 import { CODE_TTL_MS, DeviceGoneError, DeviceReadOnlyError, DeviceStore, PAIRING_LINK_MS, PairingFinishingError, PairingGoneError, PairingRateLimitedError, PcInAccountError } from "./devices.ts";
 import { useDeviceFiles } from "./device-store.fixture.ts";
