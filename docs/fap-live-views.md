@@ -83,12 +83,18 @@ For a manually selected window, a viewer chooses **Watch shared screen**. WebRTC
 directly. The person sharing can choose the host preview option first for networks without a
 direct path. Closing the activity monitor ends a manual window share.
 
-## Pairing and FAP
+## Pairing, relay and FAP
 
 On a paired address or relay PC, the list uses that PC's verified pane and browser APIs
 and the selected PC's own IDs. A missing peer never falls back to a local pane with the
-same number. The monitor can follow an Ovis-managed browser on the paired PC. Private
-tab, computer-use and window shares remain restricted to direct owner connections.
+same number. The monitor can follow an Ovis-managed browser on the paired PC. FAP runs
+on the selected PC, where its HC connection, driver credentials and MCP profiles remain
+local. The owner window reaches its task journal and bounded JPEG previews through the
+Ovis machine proxy. The proxy adds an internal owner grant only after the current device
+has been checked. Watch-only devices cannot start, read or cancel those private FAP tasks.
+
+SSH is a bootstrap and recovery transport for machines that do not have an Ovis relay
+path. It is not part of the normal FAP execution path.
 
 The optional Ovis driver extension resolves `view_refs` on live thread reads and lists
 through a private socket. It verifies the HC terminal before and after the lookup.
@@ -178,4 +184,7 @@ Unix socket. Ovis checks the authenticated owner's host, boot and whole thread I
 Browser reads and actions also check the live HC address, instance labels, roster,
 control generation and page. Conflicting references fail closed. An older driver
 can still supply its existing verified terminal and Ovis can resolve the view locally.
-No watcher, relay or machine bridge can request these views.
+Watch-only clients cannot request these views. An owner may request a selected PC's view
+through its Ovis relay, and the destination rechecks the boot, workspace, pane, terminal
+and live view grant before each response. The relay carries bounded JSON and JPEG previews
+only. It never carries browser cookies, arbitrary commands or tab enumeration.

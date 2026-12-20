@@ -6,6 +6,7 @@ import * as caps from "../runtime/capabilities.ts";
 import { SharedBrowserTabs } from "../services/browser/shared-browser-tabs.ts";
 import { ViewBroker } from "../services/fap/view-broker.ts";
 import { workerViewRoute } from "./fap-views.ts";
+import { MACHINE_OWNER_HEADER } from "../../../packages/protocol/machines.ts";
 
 afterEach(() => mock.restore());
 
@@ -17,7 +18,7 @@ function fixture() {
   const state = { owner: true, readOnly: false, bridge: false, kind: "socket", here: true, drive: true, local: true,
     socket: "/own", live: true, instance: instanceId as string, controlId: "control-id", panelId: "bp_1234567",
     origin: true, sdk: false, paired: false, secure: false, reads: 0, acts: 0, off: false, lost: false, wrongThread: false, status: "running",
-    hints: {} as Record<string, unknown>, hello: async () => ({ host_id: hostId }) };
+    hints: {} as Record<string, unknown>, machineOwner: false, hello: async () => ({ host_id: hostId }) };
   const view = () => ({ paneId: "p", panelId: state.panelId, controlId: state.controlId });
   const shared = new SharedBrowserTabs(() => {});
   const broker = new ViewBroker({ browser: view, tasks: () => [] });
@@ -43,7 +44,7 @@ function fixture() {
   };
   const query = async (patch: object, signal?: AbortSignal) => {
     const request = new Request("http://localhost" + FAP_VIEWS_PATH, {
-      method: "POST", ...(signal && { signal }), headers: { ...(state.origin && { origin: state.secure ? "https://device.test" : "http://localhost" }), ...(state.secure && { "x-forwarded-proto": "https" }), ...(state.sdk && { "x-ovis-client": "sdk" }) }, body: JSON.stringify({ ...anchor, ...patch }),
+      method: "POST", ...(signal && { signal }), headers: { ...(state.origin && { origin: state.secure ? "https://device.test" : "http://localhost" }), ...(state.secure && { "x-forwarded-proto": "https" }), ...(state.sdk && { "x-ovis-client": "sdk" }), ...(state.machineOwner && { [MACHINE_OWNER_HEADER]: "1" }) }, body: JSON.stringify({ ...anchor, ...patch }),
     });
     const res = await workerViewRoute({
       request, pathname: FAP_VIEWS_PATH, loopback: state.here || state.secure, ownWindow: state.here, forwarded: state.secure,
@@ -64,6 +65,20 @@ function fixture() {
   const proof = { instanceId, lifetime: "lifetime", panelId: state.panelId, controlId: state.controlId };
   return { state, query, proof, shared };
 }
+
+it("lets an owner machine proxy read a JPEG published by the destination FAP worker", async () => {
+  const { state, query, shared } = fixture();
+  const start = { scope: "browser-tab", action: "publish", workspaceId: "w", paneId: "p", terminalId: "t1", tabId: "a", lifetime: "lifetime", source: "harness" };
+  try {
+    const grant = (await query(start)).body as { id: string; publisher: string };
+    const frame = "data:image/jpeg;base64,/9j/AA==";
+    expect((await query({ scope: "browser-tab", action: "picture", ...grant, frame })).status).toBe(200);
+    state.here = false;
+    state.bridge = true;
+    state.machineOwner = true;
+    expect((await query({ scope: "browser-tab", action: "preview", id: grant.id })).body).toEqual({ frame });
+  } finally { shared.stop(); }
+});
 
 it("accepts one locally published harness page and reserves viewing for direct owner windows", async () => {
   const { state, query, shared } = fixture();

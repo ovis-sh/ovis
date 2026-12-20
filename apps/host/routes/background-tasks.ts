@@ -5,11 +5,18 @@ import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { NativeTaskError } from "../core/index.ts";
 import { cancelFapTask, FapTaskError, readFapTask, startFapTask, type FapTaskOptions } from "../services/fap/task-worker.ts";
 import { type RouteRequest, stillDrives } from "./route-request.ts";
+import { MACHINE_OWNER_HEADER } from "../../../packages/protocol/machines.ts";
 
 /** Keep the same PC and owner boundary as an operating /ws/fap connection. */
 export function backgroundAccess(route: RouteRequest): boolean {
   const { options } = route.ctx.services;
-  return route.permissions.owner && !route.readOnly && !route.bridgeAuthorized && route.ctx.peer.kind !== "channel"
+  // A machine proxy has already checked the caller's owner/drive grant before it
+  // borrows the destination's protected bridge token. The bridge token is the
+  // only credential that may use this exception, so no new public permission is
+  // created on the destination PC.
+  const machineOwner = route.bridgeAuthorized && route.request.headers.get(MACHINE_OWNER_HEADER) === "1";
+  const directOwner = route.permissions.owner && !route.bridgeAuthorized;
+  return (directOwner || machineOwner) && !route.readOnly && route.ctx.peer.kind !== "channel"
     && options.fapDisabled !== true && options.localFiles !== false && stillDrives(route);
 }
 

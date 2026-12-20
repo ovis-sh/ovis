@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { agentRowTokens } from "../herdr-host/herdr-sidebar.ts";
 import { handleMachineRequest } from "./machine-api.ts";
 import type { MachineManager } from "../services/machines/machines.ts";
+import { MACHINE_OWNER_HEADER } from "../../../packages/protocol/machines.ts";
 const LARGE_DOWNLOAD = 64 * 1024 * 1024 + 1;
 
 const asked: (string | null)[] = [];
@@ -20,11 +21,22 @@ const catalogAsked: string[] = [];
 const summaryAsked: { search: string; authorization: string | null }[] = [];
 const statusAsked: { search: string; authorization: string | null; cookie: string | null }[] = [];
 const sessionAsked: string[] = [];
+const taskAsked: { path: string; method: string; owner: string | null }[] = [];
 const SESSION = { snapshot: { workspaces: [], tabs: [], panes: [{ pane_id: "w1:p1", workspace_id: "w1", tab_id: "t1", agent: "claude", tokens: { quota: "off · private", eta: "soon" } }], agents: [] } };
 const remote = Bun.serve({
   port: 0,
   fetch(request) {
     const path = new URL(request.url).pathname;
+    if (path === "/api/native-tasks" || path.startsWith("/api/native-tasks/")) {
+      taskAsked.push({ path, method: request.method, owner: request.headers.get(MACHINE_OWNER_HEADER) });
+      if (request.headers.get(MACHINE_OWNER_HEADER) !== "1") return Response.json({ error: { code: "task_access" } }, { status: 403 });
+      const id = "remote-task";
+      if (request.method === "GET") return Response.json({ tasks: [{ id, backend: "fap", state: "working" }] });
+      return Response.json({ id, backend: "fap", state: path.endsWith("/cancel") ? "cancelled" : "working" });
+    }
+    if (path === "/api/fap/views") {
+      return Response.json({ frame: "data:image/jpeg;base64,/9j/AA==" });
+    }
     if (path === "/api/pane/conversation/image") return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "content-type": "image/png" } });
     if (path === "/api/pane/conversation/tool-output") return new Response("complete remote output", { headers: { "content-type": "text/plain; charset=utf-8" } });
     if (path === "/api/fs/file" && new URL(request.url).searchParams.get("path")?.endsWith(".mixed")) {
@@ -134,6 +146,30 @@ const manager = {
 } as unknown as MachineManager;
 
 describe("PC proxy", () => {
+  it("runs, reads and cancels a FAP task on the selected PC with the owner hop marker", async () => {
+    taskAsked.length = 0;
+    const base = "http://127.0.0.1/api/machines/pc1/native-tasks";
+    const post = (path: string, body: unknown) => handleMachineRequest(new Request(base + path, {
+      method: "POST", headers: { origin: "http://127.0.0.1", "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify(body),
+    }), manager, { owner: true });
+    expect((await post("/background", { backend: "fap", agent: "codex", surface: "exec", permission: "read-only", from: "p", key: "k", prompt: "review" })).status).toBe(200);
+    expect((await handleMachineRequest(new Request(base + "?id=remote-task"), manager, { owner: true })).status).toBe(200);
+    expect((await post("/cancel", { id: "remote-task", by: "p", backend: "fap" })).status).toBe(200);
+    expect(taskAsked).toEqual([
+      { path: "/api/native-tasks/background", method: "POST", owner: "1" },
+      { path: "/api/native-tasks", method: "GET", owner: "1" },
+      { path: "/api/native-tasks/cancel", method: "POST", owner: "1" },
+    ]);
+  });
+
+  it("relays a bounded JPEG FAP preview without changing the selected machine identity", async () => {
+    const response = await handleMachineRequest(new Request("http://127.0.0.1/api/machines/pc1/fap/views", {
+      method: "POST", headers: { origin: "http://127.0.0.1", "content-type": "application/json", "x-herdr-machine": "1" },
+      body: JSON.stringify({ scope: "browser-tab", action: "preview", bootId: "remote-boot", id: "bs_preview" }),
+    }), manager, { owner: true });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ frame: "data:image/jpeg;base64,/9j/AA==" });
+  });
   it("carries a conversation's ETag both ways and passes an unchanged answer on as a bodyless 304", async () => {
     const url = "http://127.0.0.1/api/machines/pc1/pane/conversation?pane_id=w1%3Ap1";
     const first = await handleMachineRequest(new Request(url), manager);

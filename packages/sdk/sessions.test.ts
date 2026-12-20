@@ -92,12 +92,17 @@ describe("tracked background tasks", () => {
   });
 
   it("fails closed for a missing FAP route, an invalid backend or a remote machine", async () => {
-    const { calls, transport } = httpHost(Response.json({ error: { code: "not_found" } }, { status: 404 }));
+    const { calls, transport } = httpHost(
+      Response.json({ error: { code: "not_found" } }, { status: 404 }),
+      Response.json({ error: { code: "not_found" } }, { status: 404 }),
+      Response.json({ error: { code: "not_found" } }, { status: 404 }),
+      Response.json({ error: { code: "not_found" } }, { status: 404 }),
+    );
     await using sdk = createOvisClient({ transport });
     const remote = sdk.machine("away");
-    await expect(remote.tasks.start(background)).rejects.toMatchObject({ code: "task_remote_unsupported" });
-    await expect(remote.tasks.cancel("id", { by: "A", backend: "fap" })).rejects.toMatchObject({ code: "task_remote_unsupported" });
-    await expect(remote.tasks.release("id", { by: "A" })).rejects.toMatchObject({ code: "task_remote_unsupported" });
+    await expect(remote.tasks.start(background)).rejects.toMatchObject({ code: "not_found" });
+    await expect(remote.tasks.cancel("id", { by: "A", backend: "fap" })).rejects.toMatchObject({ code: "not_found" });
+    await expect(remote.tasks.release("id", { by: "A" })).rejects.toMatchObject({ code: "not_found" });
     for (const invalid of [
       { ...native, backend: "unknown" }, { ...native, parentId: "unverified" },
       { ...background, surface: "" }, { ...background, permission: undefined }, { ...background, permission: "unspecified" },
@@ -106,7 +111,12 @@ describe("tracked background tasks", () => {
       await expect(sdk.tasks.start(invalid as never)).rejects.toMatchObject({ kind: "usage" });
     }
     await expect(sdk.tasks.start(background)).rejects.toMatchObject({ kind: "not_found" });
-    expect(calls.map(call => call.path)).toEqual(["/api/native-tasks/background"]);
+    expect(calls.map(call => call.path)).toEqual([
+      "/api/machines/away/native-tasks/background",
+      "/api/machines/away/native-tasks/cancel",
+      "/api/machines/away/native-tasks/release",
+      "/api/native-tasks/background",
+    ]);
   });
 
   it("releases an unknown FAP task through one local request and never interrupts its worker", async () => {

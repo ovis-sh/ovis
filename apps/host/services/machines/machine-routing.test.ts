@@ -24,6 +24,9 @@ it("forwards only registered operations and keeps the timeout of each hop", () =
   const forward = (path: string, method = "GET", account = false, ownWindow = false) =>
     forwardKind(machineRoute("/api/machines/" + path), method, manager, account, ownWindow);
   expect(forward("desk/session")).toBe("api");
+  for (const path of ["desk/native-tasks", "desk/native-tasks/background", "desk/native-tasks/cancel", "desk/fap/views"]) {
+    expect(forward(path, path.endsWith("/views") ? "POST" : "GET")).toBe("api");
+  }
   expect(forward("desk/unknown")).toBeNull();
   expect(forward("desk/account/records", "POST")).toBeNull();
   expect(forward("desk/account/records", "POST", true)).toBe("account-records");

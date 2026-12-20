@@ -438,12 +438,13 @@ export function App() {
   // Keep previews within the local workspace that opened them, even on reconnect or a runtime move.
   const [monitor, setMonitor] = useState<string | null>(null);
   const roomForMonitor = useMediaQuery("(min-width: 1160px)");
+  const monitorBootId = selectedMachineId === LOCAL_MACHINE ? health?.web_ui?.boot_id : selectedMachine?.source_boot_id;
   const monitorScope = selectedMachine && (selectedMachineId === LOCAL_MACHINE || pairedPc(selectedMachine))
     && locked === false && linkLanded && selectedWorkspace
-    && selectedMachine.state === "connected" && !viewOnly(selectedMachineId) && health?.web_ui?.boot_id
+    && selectedMachine.state === "connected" && !viewOnly(selectedMachineId) && monitorBootId
     && snapshot?.herdr_lifetime && !guideShown && auth?.authenticated && auth.role === "drive"
     && auth.via !== undefined && auth.via !== "open" && auth.via !== "portal"
-    ? JSON.stringify([noticeScope, health.web_ui.boot_id, selectedMachineId, selectedWorkspace.workspace_id, snapshot.herdr_lifetime]) : null;
+    ? JSON.stringify([noticeScope, monitorBootId, selectedMachineId, selectedWorkspace.workspace_id, snapshot.herdr_lifetime]) : null;
   useEffect(() => () => stopTabCapture(), [monitorScope]);
   const monitorOpen = monitorScope !== null && monitor === monitorScope;
   const monitorDock = roomForMonitor && !webPage && !(filesOpen && filesDocked) && !(viewing && fileDocked);
@@ -923,7 +924,7 @@ export function App() {
         {monitorOpen && selectedWorkspace && snapshot &&
           <LazySurface mode={monitorDock ? "pane" : "sheet"} onClose={closeMonitor} resetKey={monitorScope}>
             <ActivityPanel key={monitorScope} snapshot={snapshot} machineId={selectedMachineId} machineName={selectedMachine?.name} workspace={selectedWorkspace.workspace_id}
-              bootId={selectedMachineId === LOCAL_MACHINE ? health?.web_ui?.boot_id ?? undefined : undefined}
+              bootId={selectedMachineId === LOCAL_MACHINE ? health?.web_ui?.boot_id ?? undefined : selectedMachine?.source_boot_id}
               wide={wideScreen} dock={monitorDock} current={selectedPaneId} onClose={closeMonitor}
               onSelect={selectActivity} openTab={openBrowserTab} />
           </LazySurface>}

@@ -128,7 +128,7 @@ function Contents({ snapshot, workspace, current, onSelect, onClose, wide, grid,
   const store = useRosterStore();
   const live = useRosterSnapshot(machineId, snapshot, visible);
   const [queue] = useState(() => previewQueue());
-  const access = useScreenAccess(machineId === LOCAL_MACHINE ? bootId : undefined);
+  const access = useScreenAccess(machineId, machineId === LOCAL_MACHINE ? bootId : undefined);
   const screenCall = access?.call;
   const { scope, screenFor, mayShare } = useSharedScreens(screenCall, bootId, workspace, live.herdr_lifetime, queue);
   const [sharing, setSharing] = useState(false);

@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 import type { NativeTask } from "../../../packages/protocol/native-task.ts";
-import { createNativeClient } from "../../../packages/sdk/core.ts";
 import { createOvisClient } from "../../../packages/sdk/index.ts";
 import { invokeSurface } from "../../../packages/sdk/surface.ts";
 import * as herdr from "../herdr/client.ts";
@@ -660,8 +659,6 @@ describe("native task lifecycle", () => {
     await expect(invokeSurface(client, "tasks.assign", { ...assignment, target: null })).rejects.toMatchObject({ kind: "usage" });
     await expect(client.tasks.assign({ ...assignment, to: "C" })).rejects.toMatchObject({ code: "pending_target_changed" });
     await expect(client.tasks.assign({ ...assignment, target: { ...assignment.target, machineId: "far" } })).rejects.toMatchObject({ code: "pending_target_changed" });
-    const far = createNativeClient({ transport: client.transport }, "far");
-    await expect(far.tasks.assign(assignment)).rejects.toMatchObject({ code: "task_remote_unsupported" });
     state.readOnly = true;
     await expect(client.tasks.assign(assignment)).rejects.toMatchObject({ code: "task_access" });
     state.readOnly = false;
@@ -837,8 +834,6 @@ describe("native task lifecycle", () => {
     state.readOnly = false;
     state.bridge = true;
     await expect(client.tasks.list()).rejects.toMatchObject({ code: "task_access" });
-    const far = createNativeClient({ transport: client.transport }, "far");
-    await expect(far.tasks.start(input)).rejects.toMatchObject({ code: "task_remote_unsupported" });
     expect(state.creates).toBe(0);
   });
 });

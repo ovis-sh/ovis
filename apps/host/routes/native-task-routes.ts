@@ -13,6 +13,7 @@ import { parseAgyTrust } from "../dialogs/agy.ts";
 import { paneRead } from "../herdr/client.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./route-request.ts";
+import { MACHINE_OWNER_HEADER } from "../../../packages/protocol/machines.ts";
 import { backgroundAccess, backgroundResult, launchBackground } from "./background-tasks.ts";
 
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -219,7 +220,12 @@ export async function nativeTaskRoutes(route: RouteRequest): Promise<RouteAnswer
   const action = pathname.slice(TASK_PATH.length);
   if (!["", "/start", "/assign", "/background", "/cancel", "/release", "/report"].includes(action)) return NO_ROUTE;
   setRequestRoute(pathname);
-  if (route.readOnly || route.bridgeAuthorized || ctx.peer.kind === "channel" || !stillDrives(route)) return denied();
+  const machineOwner = route.bridgeAuthorized && request.headers.get(MACHINE_OWNER_HEADER) === "1";
+  const directOwner = route.permissions.owner && !route.bridgeAuthorized;
+  // A local read may still list an empty private journal for a non-owner. Writes
+  // and bridge reads require the direct owner or the machine proxy's marker.
+  if (route.readOnly || (route.bridgeAuthorized && !machineOwner) || ctx.peer.kind === "channel" || !stillDrives(route)
+    || (request.method !== "GET" && !directOwner && !machineOwner)) return denied();
   const { nativeTasks: tasks, delegations, passiveSnapshot } = ctx.services.core;
   try {
     if (action === "") {

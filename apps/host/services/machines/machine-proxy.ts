@@ -8,6 +8,7 @@ import { snapshotWithoutHiddenTokens } from "../../herdr-host/herdr-sidebar.ts";
 import { isJsonObject, jsonResponse, scrubAbsolutePaths } from "../../platform/http.ts";
 import { parseJson, readCapped, REMOTE_LIMITS, RemoteResponseInvalid, RemoteResponseTooLarge } from "../../platform/remote-json.ts";
 import { answerCode, PC_UPDATE_REQUIRED, tooOldToMove } from "./remote-move.ts";
+import { MACHINE_OWNER_HEADER } from "../../../../packages/protocol/machines.ts";
 
 const fail = (code: string, message: string, status: number) => jsonResponse({ error: { code, message } }, status);
 const WATCH_ROSTER_UPDATE = "Update Ovis on that PC to watch its panes from this device.";
@@ -76,6 +77,7 @@ export async function forwardMachineRequest(manager: Pick<MachineManager, "endpo
   // Explicit header allowlist: cookies, browser Authorization, forwarded headers
   // and remote Set-Cookie never cross this boundary. No arbitrary target URLs.
   const headers = new Headers({ authorization: `Bearer ${endpoint.token}` });
+  if (owner && !readOnly) headers.set(MACHINE_OWNER_HEADER, "1");
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
   const ifNoneMatch = request.headers.get("if-none-match");

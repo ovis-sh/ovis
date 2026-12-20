@@ -8,9 +8,18 @@ import { createWebOvisTransport } from "../lib/api-request-id.ts";
 import { displayPeer, viewClient, type Display, type ViewCall } from "../lib/fap/live-views.ts";
 import { useT } from "../lib/i18n.ts";
 import { usePageVisible } from "../lib/visibility.ts";
+import { machinePath, LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 
-export function useScreenAccess(bootId: string | undefined) {
-  const call = useMemo(() => viewClient(createWebOvisTransport()), []);
+export function useScreenAccess(machineId: string, bootId: string | undefined) {
+  const transport = useMemo(() => {
+    const local = createWebOvisTransport();
+    if (machineId === LOCAL_MACHINE) return local;
+    // The selected PC owns the FAP view broker. Route only this narrow view
+    // API through the machine proxy, while all local browser and terminal
+    // transports remain attached to the current Ovis window.
+    return { ...local, fetch: (path: string, init?: RequestInit) => local.fetch(machinePath(machineId, path), init) };
+  }, [machineId]);
+  const call = useMemo(() => viewClient(transport), [transport]);
   const [allowed, setAllowed] = useState<{ bootId: string; browserTabs: boolean; localPort?: number | undefined }>();
   useEffect(() => {
     if (!bootId) return;

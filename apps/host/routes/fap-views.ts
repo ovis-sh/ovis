@@ -9,6 +9,7 @@ import { isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts
 import { verifiedTerminal } from "./fap-terminal.ts";
 import { personCaller, sharedTabViewer } from "./browser-routes.ts";
 import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./route-request.ts";
+import { MACHINE_OWNER_HEADER } from "../../../packages/protocol/machines.ts";
 
 const reply = (body: object, code = 200) => jsonResponse(body, code, { "cache-control": "no-store" });
 const missing = () => reply({ error: { code: "view_unavailable", message: "This worker view is no longer available." } }, 409);
@@ -57,8 +58,9 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
   const { ctx, request } = route;
   const { options, bootId, core, workerViews: broker, browserControls: controls } = ctx.services;
   if (!broker || options.fapDisabled || options.localFiles === false) return reply({ enabled: false }, 404);
-  if (route.readOnly || !route.permissions.owner || route.bridgeAuthorized || ctx.peer.kind !== "socket"
-    || !stillDrives(route)) return denied();
+  const directOwner = route.permissions.owner && !route.bridgeAuthorized && ctx.peer.kind === "socket";
+  const relayedOwner = route.bridgeAuthorized && route.request.headers.get(MACHINE_OWNER_HEADER) === "1" && ctx.peer.kind !== "channel";
+  if (route.readOnly || (!directOwner && !relayedOwner) || !stillDrives(route)) return denied();
   if (request.method !== "POST") return reply({}, 405);
   const data = await readBody(request);
   if (data instanceof Response) return data;
@@ -72,7 +74,9 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
     && request.headers.get("x-forwarded-proto") === "https" && request.headers.get("origin")?.startsWith("https://") === true;
   const mayShare = local || secureOwner;
   if (action === "available") {
-    const browserTabs = !!ctx.services.browserPanels?.shared && sharedTabViewer(route) && personCaller(route, { device: false });
+    // A relayed owner can watch a view published on the destination PC. The
+    // browser picker remains local to the destination and is never offered here.
+    const browserTabs = !!ctx.services.browserPanels?.shared && !relayedOwner && sharedTabViewer(route) && personCaller(route, { device: false });
     return reply({ enabled: true, local, browserTabs, ...(browserTabs && route.forwarded && ctx.port && { localPort: ctx.port }) });
   }
   const current = core.sessions.captureLifetime();
@@ -83,7 +87,7 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
     if (data.scope === "browser-tab" || data.scope === "computer-view") {
       const shares = ctx.services.browserPanels?.shared;
       const sdk = fromSdkCaller(request.headers);
-      const viewer = sharedTabViewer(route) && personCaller(route, { device: false });
+      const viewer = sharedTabViewer(route) && personCaller(route, { device: false }) || relayedOwner;
       // A harness may send only from its own host. Neither the SDK nor a paired device can watch a person's tab.
       const harness = sdk && route.loopback && !route.forwarded && !route.funnel && !route.pairedDevice;
       if (!shares || !allowed() || !(viewer || harness)) return denied();
@@ -114,7 +118,7 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
       return shares.send(data.id, data.publisher, source, roster, action === "stop" ? null : data.frame) ? reply({}) : missing();
     }
     if (data.scope === "workspace-screen") {
-      if (!personCaller(route, { device: false }) || !allowed() || fromSdkCaller(request.headers)) return denied();
+      if ((!personCaller(route, { device: false }) && !relayedOwner) || !allowed() || fromSdkCaller(request.headers)) return denied();
       if (action !== "screens" && (typeof action !== "string" || !screenActions.has(action))) return reply({}, 400);
       // Resolve the workspace and all three terminal identifiers again before giving
       // out even a preview. A relay, a watcher or the SDK cannot publish here.

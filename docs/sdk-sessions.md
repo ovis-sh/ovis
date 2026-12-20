@@ -39,6 +39,10 @@ console.log((await live.terminal.read()).text)
 
 Pass a machine ID as the second argument to `createNativeClient` for another PC. The full
 `createOvisClient` also exposes `client.sessions` and `client.machine(id).sessions`.
+The same machine-scoped client sends `tasks.start`, `tasks.read`, `tasks.wait`, `tasks.cancel`
+and `tasks.release` to that PC's Ovis host. FAP runs there, so the selected PC supplies its
+own HC connection, driver login and approved MCP profile. The machine proxy rejects watch-only
+requests and marks an owner hop only after checking the caller's drive grant.
 Close each stream you open with `pc.events()` when you finish reading.
 
 ## Send a message or change a setting

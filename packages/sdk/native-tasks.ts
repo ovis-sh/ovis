@@ -42,20 +42,14 @@ function nativeBackend(backend: unknown): void {
 }
 
 export function createTasksApi(transport: OvisTransport, machineId: string, backgroundMode: "operate" | "read" = "operate"): TasksApi {
-  const local = () => {
-    if (machineId !== "local") throw new OvisError({ kind: "unsupported", code: "task_remote_unsupported", message: "Connect directly to the PC running the delegator." });
-  };
   const backgroundWrite = () => {
-    local();
     if (backgroundMode !== "operate") throw new OvisError({ kind: "forbidden", code: "read_only", message: "Background task writes require an operate client." });
   };
   const get = async <T>(suffix: string, signal?: AbortSignal) => {
-    local();
-    return requestJson<T>(transport, TASK_PATH + suffix, { method: "GET", ...(signal && { signal }) });
+    return requestJson<T>(transport, machinePath(machineId, TASK_PATH + suffix), { method: "GET", ...(signal && { signal }) });
   };
   const post = async (action: string, data: unknown, signal?: AbortSignal) => {
-    local();
-    return sendSessionChange<NativeTask>(transport, TASK_PATH + "/" + action, data, signal);
+    return sendSessionChange<NativeTask>(transport, machinePath(machineId, TASK_PATH + "/" + action), data, signal);
   };
   const query = (id: string) => "?id=" + encodeURIComponent(required(id, "task id"));
   return {
@@ -75,7 +69,6 @@ export function createTasksApi(transport: OvisTransport, machineId: string, back
       return post("start", { from, agent, key, label, prompt, parentId }, signal);
     },
     async assign(options) {
-      local();
       nativeBackend(options.backend);
       assertKnownKeys({ ...options }, ["from", "agent", "key", "to", "target", "prompt", "signal", "parentId", "backend", "borrow"], "tasks.assign");
       const { from, agent, key, to, target, prompt, parentId, signal, borrow } = options;
