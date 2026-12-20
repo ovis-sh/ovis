@@ -8,6 +8,7 @@ import { ownWindowHere } from "./lib/account/addThisPc.ts";
 import { noteBlock, noteBlockWord } from "./lib/diffLineNotes.ts";
 import { fileViewerKey, type useFilePanels } from "./lib/useFilePanels.ts";
 import { Droplet } from "./components/Droplet.tsx";
+import "./components/CommandPalette.css";
 import { MarkdownLinkMenu } from "./components/MarkdownLinkMenu.tsx";
 import { LazySurface } from "./components/LazySurface.tsx";
 import { MachineDialog, NewSessionDialog, PullRequestsOverviewDialog, SessionHistory, SettingsDialog, WorkspacePullRequestsDialog, WorktreeRequestDialog } from "./components/lazySurfaces.ts";
