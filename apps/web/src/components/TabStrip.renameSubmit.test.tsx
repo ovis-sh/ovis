@@ -73,9 +73,11 @@ describe("a tab's rename field and the keyboard's own action", () => {
     await act(async () => { field().form!.dispatchEvent(event); });
     return event;
   };
-  const key = (init: KeyboardEventInit & { keyCode?: number }) => act(async () => {
-    field().dispatchEvent(new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
-  });
+  const key = async (init: KeyboardEventInit & { keyCode?: number }) => {
+    const event = new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    await act(async () => { field().dispatchEvent(event); });
+    return event;
+  };
   const compose = (type: "compositionstart" | "compositionend") => act(async () => {
     field().dispatchEvent(new window.CompositionEvent(type, { bubbles: true, data: "" }));
   });
@@ -143,11 +145,11 @@ describe("a tab's rename field and the keyboard's own action", () => {
     expect(sent).toEqual([["w1:t2", "next"]]);
   });
 
-  it("saves once on a desktop Enter, its default kept from submitting the form again", async () => {
+  it("saves once on a desktop Enter and prevents the keydown default", async () => {
     await draw(snapshot);
     await rename("w1:t1");
     await page.type(field(), "build");
-    await key({ key: "Enter", keyCode: 13 });
+    expect((await key({ key: "Enter", keyCode: 13 })).defaultPrevented).toBe(true);
     expect(sent).toEqual([["w1:t1", "build"]]);
     expect(open()).toBe(0);
   });
