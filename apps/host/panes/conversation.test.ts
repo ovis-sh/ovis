@@ -21,7 +21,7 @@ import * as filePool from "../platform/file-pool.ts";
 import { agyStoreFromLocks } from "../agents/agy/agy-store.ts";
 import * as agyStore from "../agents/agy/agy-store.ts";
 import * as herdr from "../herdr/client.ts";
-import { forgetHistoryChains } from "../agents/codex/codex.ts";
+import * as codexHistory from "../agents/codex/codex.ts";
 import { DevinHistoryChanged } from "../agents/devin/devin.ts";
 import * as devinSession from "../agents/devin/devin-session.ts";
 import * as omo from "../agents/omo/omo.ts";
@@ -2511,7 +2511,7 @@ describe("transcript pages", () => {
     if (!missing) writeFileSync(parent, kept);
     const live = join(home, "sessions", "2026", "09", "23", `rollout-2026-09-23T10-46-43-${thread}_01a0cbf1-9b0e-7383-a345-80974b279c68.jsonl`);
     writeFileSync(live, `${meta({ history_base: { thread_id: thread, end_ordinal_exclusive: kept.split("\n").length - 1, end_byte_offset: Buffer.byteLength(kept) } })}\n${Array.from({ length: current }, (_, n) => task(previous + n)).join("\n")}\n`);
-    forgetHistoryChains();
+    codexHistory.forgetHistoryChains();
     return { home, thread, day, parent, live, kept, task, meta };
   }
 
@@ -2521,7 +2521,7 @@ describe("transcript pages", () => {
     const older = transcriptPage("codex-transcript", live, { before: newest.cursor! }, home);
     expect(texts(older.turns)[0]).toBe("prompt 20");
     writeFileSync(parent, kept);
-    forgetHistoryChains();
+    codexHistory.forgetHistoryChains();
     expect(() => transcriptPage("codex-transcript", live, { before: newest.cursor! }, home)).toThrow(HistoryChanged);
     expect(() => transcriptPage("codex-transcript", live, { from: newest.cursor! }, home)).toThrow(HistoryChanged);
     const again = transcriptPage("codex-transcript", live, {}, home);
@@ -3787,11 +3787,16 @@ it("expands inherited Codex tool output without exposing output discarded by a b
     expect(transcriptToolOutput("codex-transcript", leaf, "kept", home)).toBe(long);
     expect(transcriptToolOutput("codex-transcript", leaf, "current", home)).toBe("current output");
     expect(transcriptToolOutput("codex-transcript", leaf, "discarded", home)).toBeNull();
-    // an inherited rollout that can no longer be read costs its own output, not the leaf's
-    // (a directory in its place fails to read even for root, unlike a mode change)
-    rmSync(parent);
-    mkdirSync(parent);
+    // Archive the parent between resolution and reading. Removing it earlier lets discovery skip the read entirely.
+    const segments = codexHistory.codexHistorySegments;
+    using history = spyOn(codexHistory, "codexHistorySegments").mockImplementationOnce((...args) => {
+      const resolved = segments(...args);
+      renameSync(parent, join(home, "archived.jsonl"));
+      return resolved;
+    });
     expect(transcriptToolOutput("codex-transcript", leaf, "current", home)).toBe("current output");
+    expect(history.mock.calls).toHaveLength(1);
+    expect(transcriptToolOutput("codex-transcript", leaf, "kept", home)).toBeNull();
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
