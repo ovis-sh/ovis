@@ -41,10 +41,6 @@ const SERVICE = "https://account.ovis.sh";
 const APP = "https://app.ovis.sh";
 const RELAY = "wss://relay.ovis.sh";
 
-// Use the real event loop to flush an in-memory request, even while the retry clock is paused.
-const nextTurn = setImmediate;
-const drained = () => new Promise<void>((resolve) => nextTurn(resolve));
-
 let browser: ReturnType<typeof createShellTestPage>;
 beforeEach(() => { browser = createShellTestPage(); browser.setVisibility("hidden"); });
 afterEach(() => { jest.useRealTimers(); setTransport(nativeTransport); browser.dispose(); });
@@ -482,7 +478,7 @@ it.each(["new", "existing"])("%s PC limits retries to six account reads and lets
       expect(shown).toContain("Desk may not have seen your sign-in yet. Trying again in 65 s.");
     }
     jest.advanceTimersByTime(64_999);
-    await drained();
+    expect(run.current().state).toBe(waiting);
     expect([keys.length, joins(), run.navigations]).toEqual([attempt, 0, []]);
     jest.advanceTimersByTime(1);
     await run.settled(() => keys.length === attempt + 1);
@@ -561,10 +557,11 @@ it("a page left while it waits for the PC's read tries nothing more after the wa
   await run.settled(() => waitingForTheRead(run));
   const reads = (): number => run.requests.filter((path) => path === "/v1/pcs").length;
   const before = reads();
+  const armed = jest.getTimerCount();
   run.leave();
+  expect(jest.getTimerCount()).toBeLessThan(armed);
   jest.advanceTimersByTime(10 * 65_000);
   // a wait still counting would read the account at once, before it signs in again
-  await drained();
   jest.useRealTimers();
   expect({ reads: reads() - before, tries: keys.length, apps: run.apps() }).toEqual({ reads: 0, tries: 1, apps: 0 });
 });
@@ -611,9 +608,10 @@ it("Cancel ends the retry and clearing both caches does not restore it on reopen
   jest.useFakeTimers();
   await run.openPage();
   await run.settled(() => waitingForTheRead(run));
+  const armed = jest.getTimerCount();
   run.current().onCancel();
+  expect(jest.getTimerCount()).toBeLessThan(armed);
   jest.advanceTimersByTime(10 * 65_000);
-  await drained();
   jest.useRealTimers();
   expect([keys.length, joins(), run.navigations]).toEqual([1, 0, ["/"]]);
 
@@ -778,7 +776,6 @@ it("change 8: a finished pairing turned down, whose account key then meets a cha
   } });
   await run.openPage();
   await run.settled(() => run.current().state.kind === "offer-changed" || run.current().state.kind === "failed");
-  await drained();
   expect({ ways, state: run.current().state.kind, forgotten: run.forgotten, removed: removedMark(run.serverId) })
     .toEqual({ ways: ["paired-row", "account key"], state: "offer-changed", forgotten: [], removed: undefined });
 });
@@ -797,7 +794,6 @@ it.each([
   await run.openPage();
   await run.appOpened;
   if (forgets) await run.settled(() => run.forgotten.length > 0);
-  else await drained();
   // the PC let this device in by the account key: it is not marked removed, whatever its pairing met
   expect({ ways, forgotten: run.forgotten, removed: removedMark(run.serverId) })
     .toEqual({ ways: ["paired-row", "account key"], forgotten: forgets ? [[run.serverId, "paired-row"]] : [], removed: undefined });
@@ -817,7 +813,6 @@ it("change 8: a session the account key opened in place of a pairing that never 
   if (fatal === undefined) throw new TypeError("the open session was given no way to end");
   fatal(new MuxProtocolError("auth_revoked", ""));
   await run.settled(() => run.current().state.kind === "failed" || run.apps() > 1);
-  await drained();
   expect({ ways, apps: run.apps() }).toEqual({ ways: ["account key"], apps: 1 });
 });
 
@@ -834,7 +829,6 @@ it("change 8: a session the account key opened after a pairing was turned down, 
   // a session lost, not a refusal: nothing about it says this device was removed
   fatal(new MuxProtocolError("timeout", ""));
   await run.settled(() => run.current().state.kind === "failed" || run.apps() > 1);
-  await drained();
   expect(removedMark(run.serverId)).toBeUndefined();
 });
 
@@ -1053,10 +1047,18 @@ it("T53: a hold deadline already past on this clock backs off rather than reconn
   until = new Date(Date.now() - 1_000).toISOString();
   await run.openPage();
 
-  for (const [advance, expected] of [[999, 1], [1, 2], [1_999, 2], [1, 3]] as const) {
-    jest.advanceTimersByTime(advance);
-    await drained();
-    expect(attempts).toBe(expected);
+  for (const [attempt, delay] of [[1, 1_000], [2, 2_000]] as const) {
+    const waiting = run.current().state;
+    expect(waiting).toMatchObject({ kind: "connecting", waiting: true });
+    jest.advanceTimersByTime(delay - 1);
+    expect(run.current().state).toBe(waiting);
+    expect(attempts).toBe(attempt);
+    jest.advanceTimersByTime(1);
+    await run.settled(() => {
+      const next = run.current().state;
+      return next !== waiting && (next.kind === "failed" || (next.kind === "connecting" && next.hold !== undefined));
+    });
+    expect(attempts).toBe(attempt + 1);
   }
 });
 

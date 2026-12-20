@@ -11,14 +11,13 @@ export function serialLane() {
     return run;
   }
   async function settled() {
-    let last: Promise<unknown>;
+    // A marker runs behind the current write, including its rejection handler.
+    // If that write queued a follow-up, the marker is no longer last.
+    let marker;
     do {
-      last = tail;
-      // Delivery handles the outcome (including a vanished pane). Wait for either settlement.
-      await last.catch(() => {});
-      // Let promise continuations enqueue follow-up work before testing for an empty queue.
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    } while (last !== tail);
+      marker = serialize("", () => {});
+      await marker;
+    } while (tail !== marker);
   }
   return { serialize, settled, current: () => tail };
 }
