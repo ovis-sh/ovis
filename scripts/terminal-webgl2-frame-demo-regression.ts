@@ -170,12 +170,16 @@ await withDemoBrowser({
     // boundary between two solid rows sharp, just as it must keep the edges of a glyph sharp.
     const page = await open(browser, port, prefix, "webgl2", { ...DESKTOP, deviceScaleFactor: 1.25 });
     await page.locator(".pane-canvas").evaluate((grid) => { grid.style.width = "676.4375px"; });
-    await print(page, "\x1b[2J\x1b[H\x1b[48;2;255;0;0m    \r\n\x1b[48;2;0;0;255m    \x1b[0m\r\n", "CRISP");
+    const blocks = "\x1b[48;2;0;0;0;38;2;255;255;255m███";
+    await print(page, "\x1b[2J\x1b[H\x1b[48;2;255;0;0m    " + blocks + "\r\n\x1b[48;2;0;0;255m    " + blocks + "\x1b[0m\r\n", "CRISP");
     await backdropFits(page);
     const { width, pixels } = await cellImage(page, 1, 0, PANE, 2);
     const line = pixels.filter((_, i) => i % width === Math.floor(width / 2)).slice(3, -3);
     assert.ok(line[0]![0]! > 250 && line.at(-1)![2]! > 250, "the sample crosses from red to blue");
     assert.ok(line.every(([r, , b]) => r! > 250 || b! > 250), "the compositor must not blur adjacent device pixels together");
+    const mask = await cellImage(page, 5, 0, PANE, 2);
+    assert.ok(mask.pixels.slice(3 * mask.width, -3 * mask.width).every(pixel => pixel.every(channel => channel > 250)),
+      "full blocks meet across rows without sampling the atlas gutter at fractional scale");
     await page.context().close();
     console.log("PASS WebGL2 fractional scale: the backdrop fits its fractional width and preserves a one-pixel edge");
   }
@@ -439,7 +443,10 @@ await withDemoBrowser({
     const selectionLook = async (renderer: string): Promise<SelectionLook> => {
       const page = await open(browser, port, prefix, renderer);
       assert.equal(await kind(page), renderer, `selection parity: the pane draws with ${renderer}`);
-      await print(page, "\x1b[2J\x1b[H\x1b[48;2;255;0;0mRR\x1b[0m sel EEEE here\r\n", "PARITY");
+      // Sample the red background away from the subpixel edges of the R in the next cell.
+      await print(page, "\x1b[2J\x1b[H\x1b[48;2;255;0;0m R\x1b[0m sel EEEE here\r\n", "PARITY");
+      const before = centre(await cellPixels(page, 0, 0));
+      assert.ok(before.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), "the first cell starts red");
       const unselected = centre(await cellPixels(page, 19, 0));
       const from = await cellPoint(page, 0, 0, 0.25), to = await cellPoint(page, 21, 0);
       await page.mouse.move(from.x, from.y);
