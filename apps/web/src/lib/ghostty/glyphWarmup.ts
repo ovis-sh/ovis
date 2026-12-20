@@ -2,7 +2,8 @@
  * Idle-time fallback font warmup for wide CJK/Hangul characters.
  * Scans incoming UTF-8 bytes in 32-bit words (skipping pure ASCII with 0x80808080)
  * and lays out unseen wide characters in 2-char idle slices inside a temporary hidden
- * `contain: strict` node so the first scroll into CJK/Hangul scrollback avoids font-fallback stalls.
+ * `contain: strict` node styled with the terminal font so the first scroll into
+ * CJK/Hangul scrollback avoids font-fallback stalls.
  */
 
 const FIRST_WIDE = 0x1100;
@@ -33,7 +34,14 @@ export function hasWideLead(bytes: Uint8Array): boolean {
 
 const warmedByFont = new Map<string, Set<string>>();
 
+export interface WarmupFont {
+  readonly fontFamily: string;
+  readonly fontSize: number;
+  readonly fontWeight?: string | number;
+}
+
 export interface IdleDeadlineLike {
+  readonly didTimeout?: boolean;
   timeRemaining(): number;
 }
 export type IdleScheduler = (work: (deadline: IdleDeadlineLike) => void) => () => void;
@@ -50,12 +58,17 @@ const defaultSchedule: IdleScheduler = (work) => {
   return () => clearTimeout(id);
 };
 
+function fontCacheKey(font: WarmupFont): string {
+  return `${font.fontSize}|${font.fontWeight ?? ""}|${font.fontFamily}`;
+}
+
 export class GlyphWarmup {
   readonly #element: HTMLElement;
-  readonly #fontKey: () => string;
+  readonly #font: () => WarmupFont;
   readonly #schedule: IdleScheduler;
   readonly #decoder = new TextDecoder();
   readonly #queue: string[] = [];
+  readonly #pending = new Set<string>();
   #cancelScheduled: (() => void) | null = null;
   #stopped = false;
   #inMultiByte = false;
@@ -63,14 +76,11 @@ export class GlyphWarmup {
 
   constructor(
     element: HTMLElement,
-    fontKey: () => string = () => {
-      const style = getComputedStyle(element);
-      return `${style.fontSize} ${style.fontFamily}`;
-    },
+    font: () => WarmupFont,
     schedule: IdleScheduler = defaultSchedule,
   ) {
     this.#element = element;
-    this.#fontKey = fontKey;
+    this.#font = font;
     this.#schedule = schedule;
   }
 
@@ -107,12 +117,12 @@ export class GlyphWarmup {
       }
     }
     if (!hasWide) return;
-    const done = this.#warmedSet();
+    const done = this.#warmedSet(this.#font());
     if (done.size >= MAX_WARMED_PER_FONT) return;
     for (const char of text) {
-      if ((char.codePointAt(0) ?? 0) < FIRST_WIDE || done.has(char)) continue;
-      if (done.size >= MAX_WARMED_PER_FONT || this.#queue.length >= MAX_QUEUED_CHARS) break;
-      done.add(char);
+      if ((char.codePointAt(0) ?? 0) < FIRST_WIDE || done.has(char) || this.#pending.has(char)) continue;
+      if (this.#queue.length >= MAX_QUEUED_CHARS) break;
+      this.#pending.add(char);
       this.#queue.push(char);
     }
     this.#wake();
@@ -123,20 +133,19 @@ export class GlyphWarmup {
     if (this.#queue.length === 0) return 0;
     this.#cancelScheduled?.();
     this.#cancelScheduled = null;
-    const count = this.#queue.length;
-    this.#renderChars(this.#queue.splice(0, count));
-    return count;
+    return this.#renderBatch(this.#queue.splice(0, this.#queue.length));
   }
 
   stop(): void {
     this.#stopped = true;
     this.#queue.length = 0;
+    this.#pending.clear();
     this.#cancelScheduled?.();
     this.#cancelScheduled = null;
   }
 
-  #warmedSet(): Set<string> {
-    const key = this.#fontKey();
+  #warmedSet(font: WarmupFont): Set<string> {
+    const key = fontCacheKey(font);
     let set = warmedByFont.get(key);
     if (!set) {
       set = new Set();
@@ -153,22 +162,44 @@ export class GlyphWarmup {
   #slice(deadline: IdleDeadlineLike): void {
     this.#cancelScheduled = null;
     if (this.#stopped) return;
+    if (deadline.didTimeout === true) {
+      this.#renderBatch(this.#queue.splice(0, PER_SLICE));
+      if (this.#queue.length > 0) this.#wake();
+      return;
+    }
     if (deadline.timeRemaining() <= SLICE_MS) {
       this.#wake();
       return;
     }
     while (this.#queue.length > 0 && deadline.timeRemaining() > SLICE_MS) {
-      this.#renderChars(this.#queue.splice(0, PER_SLICE));
+      this.#renderBatch(this.#queue.splice(0, PER_SLICE));
     }
     if (this.#queue.length > 0) this.#wake();
   }
 
-  #renderChars(chars: readonly string[]): void {
+  #renderBatch(chars: readonly string[]): number {
+    if (chars.length === 0) return 0;
+    for (const char of chars) this.#pending.delete(char);
+    const font = this.#font();
+    const done = this.#warmedSet(font);
+    const todo = chars.filter((char) => !done.has(char));
+    if (todo.length === 0) return 0;
+    this.#renderChars(todo, font);
+    for (const char of todo) {
+      if (done.size < MAX_WARMED_PER_FONT) done.add(char);
+    }
+    return todo.length;
+  }
+
+  #renderChars(chars: readonly string[], font: WarmupFont): void {
     const doc = this.#element.ownerDocument;
     const host = doc.createElement("div");
     host.setAttribute("aria-hidden", "true");
     host.style.cssText =
       "position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden;visibility:hidden;contain:strict;pointer-events:none";
+    host.style.fontFamily = font.fontFamily;
+    host.style.fontSize = `${font.fontSize}px`;
+    host.style.fontWeight = font.fontWeight !== undefined ? String(font.fontWeight) : "";
     this.#element.appendChild(host);
     try {
       for (const char of chars) {

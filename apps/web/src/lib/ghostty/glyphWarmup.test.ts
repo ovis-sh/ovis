@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { GlyphWarmup, hasWideLead, resetWarmupCacheForTest, type IdleDeadlineLike } from "./glyphWarmup.ts";
+import { GlyphWarmup, hasWideLead, resetWarmupCacheForTest, type IdleDeadlineLike, type WarmupFont } from "./glyphWarmup.ts";
+
+const TEST_FONT: WarmupFont = { fontFamily: "JetBrains Mono, monospace", fontSize: 14, fontWeight: 500 };
 
 afterEach(() => {
   resetWarmupCacheForTest();
@@ -34,7 +36,7 @@ describe("GlyphWarmup", () => {
     let cancelled = 0;
     const warmup = new GlyphWarmup(
       screen,
-      () => "14px monospace",
+      () => TEST_FONT,
       (work) => {
         scheduled = work;
         return () => {
@@ -64,15 +66,59 @@ describe("GlyphWarmup", () => {
     expect(screen.childNodes.length).toBe(0);
     expect(scheduled).not.toBeNull();
 
-    // Duplicate chars in another noteText call are already in the per-font warmed cache.
+    // Already-rendered chars are skipped; unrendered queued chars are still deduplicated while pending.
     warmup.noteText("\uAC00\uB098\uBC14");
     expect(warmup.pendingCount).toBe(4);
 
-    // stop() clears queued chars and cancels pending idle callback.
+    // Forced timeout callback (didTimeout=true, timeRemaining=0) renders one bounded 2-char batch.
+    const timedOut = scheduled!;
+    scheduled = null;
+    timedOut({ didTimeout: true, timeRemaining: () => 0 });
+    expect(warmup.warmedCount).toBe(4);
+    expect(warmup.pendingCount).toBe(2);
+
+    // stop() clears queued chars and cancels pending idle callback without marking unrendered chars completed.
     warmup.stop();
     expect(warmup.pendingCount).toBe(0);
     expect(cancelled).toBe(1);
-    void win.close();
+
+    // Another terminal sharing the same font can still warm the cancelled chars (\uB9C8, \uBC14), while skipping rendered ones (\uAC00).
+    const sibling = new GlyphWarmup(screen, () => TEST_FONT, () => () => {});
+    sibling.noteText("\uAC00\uB9C8\uBC14");
+    expect(sibling.pendingCount).toBe(2);
+    sibling.stop();
+    win.close();
+  });
+
+  test("applies the terminal font properties to the temporary warmup probe before layout", () => {
+    const win = new Window();
+    const raw = win.document.createElement("div");
+    win.document.body.appendChild(raw);
+    const screen = raw as unknown as HTMLElement;
+
+    let observedStyle: { fontFamily: string; fontSize: string; fontWeight: string } | null = null;
+    const origAppend = screen.appendChild.bind(screen);
+    screen.appendChild = (<T extends Node>(node: T): T => {
+      const el = node as unknown as HTMLElement;
+      observedStyle = {
+        fontFamily: el.style.fontFamily,
+        fontSize: el.style.fontSize,
+        fontWeight: el.style.fontWeight,
+      };
+      return origAppend(node);
+    }) as typeof screen.appendChild;
+
+    const warmup = new GlyphWarmup(screen, () => TEST_FONT, () => () => {});
+    warmup.noteText("\uD55C");
+    expect(warmup.drainSync()).toBe(1);
+    expect(observedStyle).toEqual({
+      fontFamily: "JetBrains Mono, monospace",
+      fontSize: "14px",
+      fontWeight: "500",
+    });
+    expect(screen.childNodes.length).toBe(0);
+    warmup.stop();
+    win.close();
   });
 
   test("handles multi-byte UTF-8 Hangul sequences split across byte chunks", () => {
@@ -81,7 +127,7 @@ describe("GlyphWarmup", () => {
     win.document.body.appendChild(raw);
     const screen = raw as unknown as HTMLElement;
 
-    const warmup = new GlyphWarmup(screen, () => "14px monospace", () => () => {});
+    const warmup = new GlyphWarmup(screen, () => TEST_FONT, () => () => {});
     const bytes = new TextEncoder().encode("ok \uD55C\uAE00!");
     // Split right inside the 3-byte UTF-8 encoding of U+D55C (bytes 3..5)
     warmup.note(bytes.subarray(0, 4));
@@ -91,6 +137,6 @@ describe("GlyphWarmup", () => {
     expect(warmup.warmedCount).toBe(2);
     expect(screen.childNodes.length).toBe(0);
     warmup.stop();
-    void win.close();
+    win.close();
   });
 });

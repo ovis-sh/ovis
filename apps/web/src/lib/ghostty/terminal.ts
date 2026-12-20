@@ -361,7 +361,11 @@ export class GhosttyTerminal {
     host.append(element);
     this.element = element;
     this.screen = screen;
-    this.glyphWarmup = new GlyphWarmup(screen, () => `${this.options.fontSize} ${this.options.fontFamily}`);
+    this.glyphWarmup = new GlyphWarmup(screen, () => ({
+      fontFamily: this.options.fontFamily,
+      fontSize: this.options.fontSize,
+      fontWeight: this.options.fontWeight,
+    }));
     host.dataset["renderer"] = "ghostty";
 
     // the selection hears a press before the input layer, which reports it to the program and prevents its default, as
@@ -837,7 +841,7 @@ export class GhosttyTerminal {
         break;
       case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
       case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionLease": case "predictionShared": case "predictionTypists": case "predictionUntyped": case "onPredictionStatus":
-      case "wordSeparator": break;
+      case "syncHoldSrtt": case "wordSeparator": break;
     }
   }
 

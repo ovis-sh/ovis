@@ -3638,6 +3638,14 @@ it("tracks smoothed RTT (srttMs) from ping/pong probes", () => {
     socket.receive({ type: "pong", id: secondPing.id });
     // EWMA: 240 * 7/8 + 400 / 8 = 260
     expect(client.srttMs()).toBe(260);
+
+    // A stale pong whose ping id is no longer in probeIds (superseded by a fresh wake probe) must not pollute srttMs.
+    client.wake();
+    const stalePing = pings(socket).at(-1)!;
+    client.wake();
+    now = 15_000;
+    socket.receive({ type: "pong", id: stalePing.id });
+    expect(client.srttMs()).toBe(260);
   } finally {
     client.close();
     performance.now = origNow;

@@ -18,4 +18,13 @@ describe("trimCopiedText", () => {
     expect(trimCopiedText("")).toBe("");
     expect(trimCopiedText("   \n\t \n")).toBe("");
   });
+
+  test("runs in linear time on long internal whitespace and newline runs without backtracking", () => {
+    const longSpaces = `a${" ".repeat(32_000)}b`;
+    const longNewlines = `x${"\n".repeat(32_000)}y`;
+    const t0 = performance.now();
+    expect(trimCopiedText(longSpaces)).toBe(longSpaces);
+    expect(trimCopiedText(longNewlines)).toBe(longNewlines);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
 });
