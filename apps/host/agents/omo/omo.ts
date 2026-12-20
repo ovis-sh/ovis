@@ -446,14 +446,38 @@ export const processInfo = async (paneId: string, known?: PaneProcessInfo,
 };
 
 /**
- * Whether an omo process in the pane holds `sessionId` now, found as discovery finds one (processInfo), but from a
+ * Whether one omo process in the pane holds `sessionId` now, found as discovery finds one (processInfo), but from a
  * process table read after this call rather than the one discovery shares for a few seconds: on Windows the tracker's
- * session is that cache's answer, and an OmO that left the pane since is not taken for it (#7039).
+ * session is that cache's answer, and an OmO that left the pane since is not taken for it (#7039). There its holder
+ * record counts only with the start that table reads for the pid (heldSessionIds), so the record of an earlier process
+ * at a reused pid does not; and an agent program below the pane's shell outside that OmO's own tree (what it runs, and
+ * an omo shim that launched it) may be the one reading the input, so it leaves the OmO unproven. `agentProgram` names
+ * another agent's program, as the caller knows them.
  */
-export async function omoHoldsNow(pane: HerdrPane, sessionId: string, home = userHome()): Promise<boolean> {
+export async function omoHoldsNow(pane: HerdrPane, sessionId: string, agentProgram: (argv: readonly string[]) => boolean,
+  home = userHome()): Promise<boolean> {
+  const windows = process.platform === "win32";
   const after = windowsTableWatermark();
-  const info = await processInfo(pane.pane_id, undefined, () => freshWindowsProcessTableEntry(() => tryWindowsProcessTable(), after).rows);
-  return resolvePaneRuntime(pane, info, home, processEnviron).omos.some(({ identity }) => identity.heldIds.includes(sessionId));
+  const table = windows ? freshWindowsProcessTableEntry(() => tryWindowsProcessTable(), after).rows.then((rows) => rows ?? []) : Promise.resolve([]);
+  const [info, rows] = await Promise.all([processInfo(pane.pane_id, undefined, () => table), table]);
+  const started = new Map(rows.map((row) => [row.pid, row.started ?? null]));
+  const startOf = windows ? (pid: number) => started.get(pid) ?? null : processStartedAt;
+  const holders = resolvePaneRuntime(pane, info, home, processEnviron, startOf).omos
+    .filter(({ identity }) => identity.held && identity.heldIds.includes(sessionId));
+  if (holders.length !== 1) return false;
+  if (!windows) return true;
+  const shell = info?.process_info?.shell_pid;
+  if (shell == null) return false;
+  const holder = holders[0]!.process.pid;
+  const own = new Set([holder, ...descendantProcesses(rows, holder).map((entry) => entry.pid)]);
+  const parentOf = new Map(rows.map((row) => [row.pid, row.parent]));
+  const launchers = new Set<number>();
+  for (let at = parentOf.get(holder), steps = 0; at !== undefined && at !== shell && steps < rows.length; at = parentOf.get(at), steps++) launchers.add(at);
+  return descendantProcesses(rows, shell).every(({ pid, argv }) => {
+    if (own.has(pid)) return true;
+    // the OmO's own launch chain may hold an omo shim (Bun's omo.exe); any other agent program may read the input
+    return isOmoProcess(argv) ? launchers.has(pid) : !agentProgram(argv);
+  });
 }
 
 /**
