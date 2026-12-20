@@ -1,10 +1,20 @@
-/* The range is the private use area alone, so the browser fetches the file only once a pane
-   prints an icon, and a heart, a lightning bolt or a box line keeps the system font's glyph */
+/* The eight Powerline separators (U+E0A0-E0A3, U+E0B0-E0B3) cut from Symbols Nerd Font Mono
+   into a ~904 B subset, so prompts with Powerline separators never fetch the 1.23 MB icon font. */
+@font-face {
+  font-family: "Ovis Powerline";
+  src: url("../fonts/powerline-symbols.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+E0A0-E0A3, U+E0B0-E0B3;
+}
+
+/* The range is the private use area alone (excluding the Powerline separators owned by Ovis
+   Powerline above), so the browser fetches the file only once a pane prints an icon, and a heart,
+   a lightning bolt or a box line keeps the system font's glyph */
 @font-face {
   font-family: "Symbols Nerd Font Mono";
   src: url("../fonts/SymbolsNerdFontMono-Regular.woff2") format("woff2");
   font-display: block;
-  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+  unicode-range: U+E000-E09F, U+E0A4-E0AF, U+E0B4-F8FF, U+F0000-FFFFD;
 }
 
 .terminal-stack {
@@ -451,10 +461,10 @@
 .terminal-banner {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   min-height: var(--chip-h);
   padding: var(--space-half) var(--space-2-5);
-  border: var(--hairline) solid var(--border-hairline-active);
+  border: var(--hairline) solid var(--border-hairline);
   border-radius: var(--radius-pill);
   background: var(--card-glass);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -473,9 +483,24 @@
   overflow-wrap: normal;
 }
 
+.terminal-banner-interactive,
+.terminal-banner-output-error,
+.terminal-banner-draft,
+.terminal-banner-command {
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2-5);
+  border-color: var(--border-hairline-active);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-menu);
+  color: var(--text);
+  pointer-events: auto;
+}
+
 .terminal-banner-warning {
-  border-color: color-mix(in srgb, var(--status-working) 60%, var(--border-hairline-active));
-  color: var(--status-working);
+  border-color: color-mix(in srgb, var(--notice) 38%, var(--border-hairline));
+  background: var(--notice-tint);
+  color: var(--notice);
 }
 
 .terminal-banner-action {
@@ -513,7 +538,7 @@
 }
 
 .terminal-banner-soon {
-  border-color: var(--accent);
+  border-color: var(--border-hairline-active);
   color: var(--text);
   background: linear-gradient(var(--accent-tint), var(--accent-tint)) var(--card-glass);
 }
@@ -521,9 +546,6 @@
 .terminal-banner-output-error {
   max-width: 100%;
   white-space: normal;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-md);
-  pointer-events: auto;
 }
 
 .terminal-banner-observe svg {
@@ -534,18 +556,7 @@
 
 .terminal-banner-draft {
   height: auto;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
-  border-radius: var(--radius-md);
   max-width: 100%;
-  pointer-events: auto;
-}
-
-.terminal-banner-command {
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
-  border-radius: var(--radius-md);
-  pointer-events: auto;
 }
 
 .terminal-command-label {
@@ -729,7 +740,8 @@
 }
 /* the backdrop draws the selection under the text itself (webgl/rows.ts): the DOM selection layer would sit over it */
 .pane-canvas:not([data-backdrop-lost]) .pane-terminal[data-renderer-kind="webgl2"] .xterm-selection { visibility: hidden; }
-.pane-terminal .ghostty-text.is-mirror .ghostty-row { color: transparent; }
+/* clip-path: inset(50%) lets Blink skip mirror text paint/rasterization while keeping layout, selection, and a11y intact */
+.pane-terminal .ghostty-text.is-mirror .ghostty-row { color: transparent; clip-path: inset(50%); }
 /* Browser-native compositor scrolling for touch local history (nativeScroller.ts). */
 .pane-terminal[data-native-scroll] { touch-action: pan-y; }
 .pane-terminal[data-native-scroll] .ghostty-text {
@@ -962,12 +974,12 @@
   justify-content: space-between;
   gap: var(--space-2);
   padding: calc(var(--space-2) + var(--header-over, 0px)) var(--space-3) var(--space-2);
-  border-bottom: var(--hairline) solid var(--border);
+  border-bottom: var(--hairline) solid var(--border-hairline);
   background: var(--bg-elevated);
 }
 
 .terminal-select-hint {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-meta);
   color: var(--text-dim);
   min-width: 0;
   overflow: hidden;
@@ -978,7 +990,7 @@
 .terminal-select-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   flex: none;
 }
 

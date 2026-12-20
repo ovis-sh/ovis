@@ -79,16 +79,10 @@ describe("relayPending", () => {
 });
 
 describe("Connect a phone on a phone", () => {
-  const descriptors = new Map<string, PropertyDescriptor | undefined>();
   let page: Page;
   let requests: string[];
   let assigned: string[];
   const relayCodes = new Map<string, string>();
-  let tailnetAnswer: Promise<void>;
-  let tailnetOutdated: boolean;
-  let tailnetRelay: string | null;
-  /** the relay ID the Tailscale PC names in its own health */
-  let tailnetServerId: string | null;
   let extraCandidates: object[];
   let candidatesRefused: string | null;
   /** the bodies of POST /api/machines/address, and whether the next one is refused as a wrong code */
@@ -116,8 +110,6 @@ describe("Connect a phone on a phone", () => {
   let accessNow: RemoteAccess;
   let serveReply: () => Response;
   let openReply: () => Response;
-  /** the app POST /api/relay/code names, as a PC on a relay of its own does; none: an older PC's answer */
-  let codeApp: string | undefined;
 
   beforeEach(() => {
     accessNow = tailscaleAccess({ state: "stopped" });
@@ -130,14 +122,9 @@ describe("Connect a phone on a phone", () => {
     offerGates = [];
     offersOut = 0;
     offerRoads = [];
-    codeApp = undefined;
     requests = [];
     assigned = [];
     relayCodes.clear();
-    tailnetAnswer = Promise.resolve();
-    tailnetOutdated = true;
-    tailnetRelay = "online";
-    tailnetServerId = null;
     extraCandidates = [];
     candidatesRefused = null;
     addressAsked = [];
@@ -146,10 +133,7 @@ describe("Connect a phone on a phone", () => {
     addressGate = null;
     addressAnswer = undefined;
     page = openPage("https://workstation.example.ts.net/");
-    for (const key of ["HTMLElement", "Event", "CustomEvent", "Capacitor"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    for (const key of ["HTMLElement", "Event", "CustomEvent"] as const) {
-      Object.defineProperty(globalThis, key, { configurable: true, value: page.window[key] });
-    }
+    page.setGlobals({ Event: page.window.Event, CustomEvent: page.window.CustomEvent });
     Object.defineProperty(page.window, "isSecureContext", { configurable: true, writable: true, value: true });
     Object.defineProperty(page.window.navigator, "languages", { configurable: true, value: ["en"] });
     Object.defineProperty(page.window.navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Version/17.4 Mobile/15E148 Safari/604.1" });
@@ -185,10 +169,6 @@ describe("Connect a phone on a phone", () => {
         if (held.refused) return Response.json({ error: { code: "pairing_unavailable", message: "refused" } }, { status: 503 });
         return Response.json({ code: held.code, expires_at });
       }
-      if (path === "/api/machines/tailnet") {
-        await tailnetAnswer;
-        return Response.json({ pcs: [{ name: "winvm", url: "https://winvm.tail.ts.net:8443", relay: tailnetRelay, outdated: tailnetOutdated, server_id: tailnetServerId }] });
-      }
       if (path === "/api/machines/ssh-candidates" && candidatesRefused !== null) return Response.json({ error: { code: candidatesRefused, message: "refused" } }, { status: 403 });
       if (path === "/api/machines/ssh-candidates") return Response.json({ pcs: [
         { name: "nuc12", destination: "nuc12", detail: "rise@100.127.218.1", source: "ssh_config" },
@@ -206,7 +186,6 @@ describe("Connect a phone on a phone", () => {
       if (path === "/api/access") return Response.json(accessNow);
       if (path === "/api/access/tailscale/serve") return serveReply();
       if (path === "/api/access/tailscale/open") return openReply();
-      if (path === "/api/relay/code") { pending = "777111"; pendingOwn = false; return Response.json({ code: "7K3QD-M2XHA", expires_at, server_id: SERVER_ID, ...(codeApp === undefined ? {} : { app: codeApp }) }); }
       return Response.json({ error: { code: "not_found", message: "no" } }, { status: 404 });
     };
     spyOn(globalThis, "fetch").mockImplementation(Object.assign(fetch, { preconnect: globalThis.fetch.preconnect }));
@@ -215,11 +194,6 @@ describe("Connect a phone on a phone", () => {
   afterEach(async () => {
     await page.close();
     mock.restore();
-    for (const [key, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    descriptors.clear();
   });
 
   const mount = (node: ReactNode) => page.render(<SettingsProvider>{node}</SettingsProvider>);
@@ -457,20 +431,6 @@ describe("Connect a phone on a phone", () => {
     expect(offersAsked).toEqual(["1", "1"]);
   });
 
-  it("a code to type starts a new six-digit code, and the pairing code shown beside it follows", async () => {
-    await mount(<><RelayPairing /><CodeRoute pairUrl="https://workstation.example.ts.net" startAtOnce={false} /></>);
-    for (let flush = 0; flush < 3; flush += 1) await act(async () => {});
-    const shown = () => all('p[class*="devices-code"]').map(text);
-    // the relay QR code's own code is not drawn as digits until they are asked for here
-    expect(shown()).toEqual([]);
-    await act(async () => { button("Get a pairing code").click(); });
-    for (let flush = 0; flush < 3; flush += 1) await act(async () => {});
-    expect(shown()).toEqual(["482 913"]);
-    await act(async () => { button("Show a code to type").click(); });
-    for (let flush = 0; flush < 3; flush += 1) await act(async () => {});
-    expect(shown()).toEqual(["777 111"]);
-  });
-
   it("never shows as digits the code of a QR code shown alone, and drops the code it showed, which that one replaced", async () => {
     await mount(<CodeRoute pairUrl="https://workstation.example.ts.net" startAtOnce />);
     const shown = () => all('p[class*="devices-code"]').map(text);
@@ -481,36 +441,6 @@ describe("Connect a phone on a phone", () => {
     expect(qrCodes()).toHaveLength(0);
     await act(async () => { announcePairingCode({ code: "246801", expires_at }); });
     expect(shown()).toEqual(["246 801"]);
-  });
-
-  it("names the app to type the code in beside the QR code only when it is this PC's own", async () => {
-    const hint = async (app: string | undefined) => {
-      codeApp = app;
-      await mount(<RelayPairing compact />);
-      for (let flush = 0; flush < 3; flush += 1) await act(async () => {});
-      const hints = all("p").map(text).filter((line) => line.startsWith("Type the code in"));
-      await mount(null);
-      return hints;
-    };
-    expect(await hint("https://app.example.test")).toEqual(["Type the code in app.example.test."]);
-    expect(await hint("https://app.ovis.sh")).toEqual([]);
-    expect(await hint("https://app-ap.ovis.sh")).toEqual([]);
-    expect(await hint(undefined)).toEqual([]);
-  });
-
-  it("names the app the code is looked up by under the full panel's code to type", async () => {
-    const hint = async (app: string | undefined) => {
-      codeApp = app;
-      await mount(<RelayPairing />);
-      for (let flush = 0; flush < 3; flush += 1) await act(async () => {});
-      await act(async () => { button("Show a code to type").click(); });
-      for (let flush = 0; flush < 3; flush += 1) await act(async () => {});
-      const hints = all("p").map(text).flatMap((line) => /^On the other device, open ([^,]+),/.exec(line)?.[1] ?? []);
-      await mount(null);
-      return hints;
-    };
-    expect(await hint("https://app.example.test")).toEqual(["app.example.test"]);
-    expect(await hint(undefined)).toEqual(["app.ovis.sh"]);
   });
 
   it("pairs this phone through the relay in one tap: its own offer opens in this browser", async () => {
@@ -528,7 +458,7 @@ describe("Connect a phone on a phone", () => {
 
   it("opens its own offer as a PC of the app inside the native app", async () => {
     const calls: unknown[][] = [];
-    Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: {
+    page.setGlobals({ Capacitor: {
       isNativePlatform: () => true,
       PluginHeaders: [{ name: "HerdrShell" }],
       nativePromise: async (...args: unknown[]) => { calls.push(args); },
@@ -897,8 +827,6 @@ describe("Connect a phone on a phone", () => {
   }
 
   it("lists only the PCs of the Tailscale login: Connect opens Add PC with that address, an added one says so", async () => {
-    tailnetOutdated = false;
-    tailnetRelay = null;
     const added: (AddPcPreset | undefined)[] = [];
     await mount(<Tailscale machines={[]} onAddPc={(preset) => { added.push(preset); }} />);
     await flushReads();
@@ -914,7 +842,6 @@ describe("Connect a phone on a phone", () => {
   });
 
   it("lists an ssh config host written as a tailnet IP by its Tailscale name and MagicDNS name, and adds it under that name at that IP", async () => {
-    tailnetOutdated = false;
     extraCandidates = [{ name: "100.123.228.51", destination: "100.123.228.51", detail: "devswha@100.123.228.51", source: "ssh_config", tailnet: "old-desktop.tail.ts.net" }];
     const added: (AddPcPreset | undefined)[] = [];
     await mount(<Tailscale machines={[]} onAddPc={(preset) => { added.push(preset); }} />);
@@ -928,7 +855,6 @@ describe("Connect a phone on a phone", () => {
   });
 
   it("Connect opens SSH without requesting a relay add even when the Tailscale peer is online", async () => {
-    tailnetOutdated = false;
     const ssh = mock(() => {});
     await mount(<Tailscale machines={[]} onAddPc={ssh} />);
     await flushReads();
@@ -939,28 +865,7 @@ describe("Connect a phone on a phone", () => {
     expect(requests).not.toContain("/api/machines/tailnet");
   });
 
-  it("holds a Tailscale PC's Connect until its Ovis is known, so an older one is not added meanwhile", async () => {
-    let answer = () => undefined as void;
-    tailnetAnswer = new Promise((resolve) => { answer = resolve; });
-    tailnetOutdated = false;
-    await mount(<Tailscale machines={[]} onAddPc={() => undefined} />);
-    await flushReads();
-    expect(one<HTMLButtonElement>('[aria-label="Connect winvm"]').disabled).toBe(true);
-    await act(async () => { answer(); });
-    await flushReads();
-    expect(one<HTMLButtonElement>('[aria-label="Connect winvm"]').disabled).toBe(false);
-  });
-
-  it("tells a Tailscale PC with an older Ovis, one row with the ssh config host that reaches it, to update it there instead of offering Connect", async () => {
-    extraCandidates = [{ name: "lab", destination: "lab", detail: "rise@winvm.tail.ts.net", source: "ssh_config", tailnet: "winvm.tail.ts.net" }];
-    await mount(<Tailscale machines={[]} onAddPc={() => undefined} />);
-    await flushReads();
-    expect(all<HTMLButtonElement>('[aria-label="Connect winvm"]')).toHaveLength(0);
-    expect(all("span").filter((node) => text(node) === "Update Ovis on that PC to 0.5 first.")).toHaveLength(1);
-  });
-
   it("lists one row per Tailscale PC: the config aliases the server resolved to it go under its machine name, Connect opening the first", async () => {
-    tailnetOutdated = false;
     extraCandidates = [
       { name: "mymac", destination: "mymac", detail: "me@100.64.0.7", source: "ssh_config", tailnet: "macbookpro.tail.ts.net", user: "me" },
       { name: "macbook", destination: "macbook", detail: "me@macbookpro.tail.ts.net", source: "ssh_config", tailnet: "macbookpro.tail.ts.net", user: "me" },
@@ -982,14 +887,12 @@ describe("Connect a phone on a phone", () => {
   });
 
   it("lists in the relay tab the Tailscale PCs and ssh config hosts as one list, each with its way: Add opens Add PC for that host", async () => {
-    tailnetOutdated = false;
-    tailnetServerId = "srv_winvm";
     extraCandidates = [
       { name: "mymac", destination: "mymac", detail: "me@100.64.0.7", source: "ssh_config", tailnet: "macbookpro.tail.ts.net", user: "me" },
       { name: "macbook", destination: "macbook", detail: "me@macbookpro.tail.ts.net", source: "ssh_config", tailnet: "macbookpro.tail.ts.net", user: "me" },
     ];
     const added: (AddPcPreset | undefined)[] = [];
-    await mount(<Reachable machines={[]} accountPcs={new Set(["srv_winvm"])} onAddPc={(preset) => { added.push(preset); }} />);
+    await mount(<Reachable machines={[ssh("winvm.tail.ts.net", { server_id: "srv_winvm" })]} accountPcs={new Set(["srv_winvm"])} onAddPc={(preset) => { added.push(preset); }} />);
     await flushReads();
     const rows = all(".connect-found-row");
     const cell = (row: Element, className: string) => text(one(`.${className}`, row));
@@ -1023,7 +926,6 @@ describe("Connect a phone on a phone", () => {
   });
 
   it("in the relay tab's list, keeps an alias on another port of a Tailscale PC a row of its own: Add on the PC opens the PC", async () => {
-    tailnetOutdated = false;
     extraCandidates = [{ name: "winvm-wsl", destination: "winvm-wsl", detail: "rise@winvm.tail.ts.net", source: "ssh_config", tailnet: "winvm.tail.ts.net", user: "rise", port: 2222 }];
     const added: (AddPcPreset | undefined)[] = [];
     await mount(<Reachable machines={[]} accountPcs={new Set()} onAddPc={(preset) => { added.push(preset); }} />);
@@ -1035,20 +937,18 @@ describe("Connect a phone on a phone", () => {
     expect(added).toEqual([{ destination: "winvm.tail.ts.net", name: "winvm" }, { destination: "winvm-wsl", name: "winvm-wsl" }]);
   });
 
-  it("in the relay tab's list, says what keeps a PC from being added: here already, or an older Ovis", async () => {
-    tailnetOutdated = true;
-    await mount(<Reachable machines={[ssh("nuc12")]} accountPcs={new Set()} onAddPc={() => undefined} />);
+  it("in the relay tab's list, says what keeps a PC from being added: here already, or in the account", async () => {
+    await mount(<Reachable machines={[ssh("nuc12"), ssh("winvm.tail.ts.net", { server_id: "srv_winvm" })]} accountPcs={new Set(["srv_winvm"])} onAddPc={() => undefined} />);
     await flushReads();
     const rows = all(".connect-found-row");
-    expect(rows.map((row) => row.getAttribute("data-reachable-state"))).toEqual(["added", "outdated"]);
+    expect(rows.map((row) => row.getAttribute("data-reachable-state"))).toEqual(["added", "in-account"]);
     expect(text(rows[0]!)).toContain("Added");
-    expect(text(rows[1]!)).toContain("Update Ovis on that PC to 0.5 first.");
+    expect(text(rows[1]!)).toContain("In your account");
     expect(all('button[aria-label^="Add "]')).toHaveLength(0);
   });
 
   // r14b: an SSH add that stopped at the account (an old sign-in) leaves the PC saved here: Add stays, on that same PC entry
   it("in the relay tab's list, offers Add again for a PC saved here whose own Ovis is not in the account, on the PC already saved", async () => {
-    tailnetOutdated = false;
     const added: (AddPcPreset | undefined)[] = [];
     await mount(<Reachable machines={[ssh("nuc12", { server_id: "srv_nuc" })]} accountPcs={new Set()} onAddPc={(preset) => { added.push(preset); }} />);
     await flushReads();
@@ -1218,15 +1118,16 @@ describe("Connect a phone on a phone", () => {
     expect(all("a")).toEqual([]);
   });
 
-  it("in SSH, says an added host is added and an older-Ovis Tailscale host needs an update, in words, and offers neither", async () => {
+  it("in SSH, says an added host is added and offers an open config host", async () => {
     extraCandidates = [{ name: "lab", destination: "lab", detail: "rise@winvm.tail.ts.net", source: "ssh_config", tailnet: "winvm.tail.ts.net" }];
     const added: (AddPcPreset | undefined)[] = [];
     await mount(<Ssh machines={[ssh("nuc12")]} onAddPc={(preset) => { added.push(preset); }} onConnectMachine={() => undefined} />);
     await flushReads();
     expect(buttons()).toEqual(["Connect", "Add by address", "lab"]);
-    expect(button("lab").disabled).toBe(true);
+    expect(button("lab").disabled).toBe(false);
     expect(text(document.body)).toContain("nuc12 · Added");
-    expect(text(document.body)).toContain("lab: Update Ovis on that PC to 0.5 first.");
+    await act(async () => { button("lab").click(); });
+    expect(added).toEqual([{ destination: "lab", name: "lab" }]);
   });
 
   it("reads the found PCs once for both tabs, so they agree, and the one Try again, the Tailscale tab's, reads them again for both", async () => {
@@ -1234,16 +1135,16 @@ describe("Connect a phone on a phone", () => {
     extraCandidates = [{ name: "lab", destination: "lab", detail: "rise@winvm.tail.ts.net", source: "ssh_config", tailnet: "winvm.tail.ts.net" }];
     await mount(<Both machines={[]} />);
     await flushReads();
-    const reads = () => requests.filter((path) => path === "/api/machines/ssh-candidates" || path === "/api/machines/tailnet").length;
-    expect(reads()).toBe(2);
+    const reads = () => requests.filter((path) => path === "/api/machines/ssh-candidates").length;
+    expect(reads()).toBe(1);
     expect(all<HTMLButtonElement>("button").filter((node) => text(node).includes("Try again"))).toHaveLength(1);
     candidatesRefused = null;
     await act(async () => { all<HTMLButtonElement>("button").filter((node) => text(node).includes("Try again"))[0]!.click(); });
     await flushReads();
-    expect(reads()).toBe(4);
+    expect(reads()).toBe(2);
     expect(all<HTMLButtonElement>("button").filter((node) => text(node).includes("Try again"))).toHaveLength(0);
-    expect(all("span").filter((node) => text(node) === "Update Ovis on that PC to 0.5 first.")).toHaveLength(1);
-    expect(text(document.body)).toContain("lab: Update Ovis on that PC to 0.5 first.");
+    expect(all<HTMLButtonElement>('[aria-label="Connect winvm"]')).toHaveLength(1);
+    expect(button("lab").disabled).toBe(false);
   });
 
   it("says where the list can be seen when the server keeps it from this window, and still takes a typed address", async () => {
@@ -1268,13 +1169,15 @@ describe("Connect a phone on a phone", () => {
     expect(text(document.body)).not.toContain("No other PC of this Tailscale login was found.");
   });
 
-  it("without the Ovis account here, the relay tab keeps the relay's own pairing: its switch, QR code and code to type", async () => {
+  it("without the Ovis account here, the relay tab keeps the relay's own pairing: its switch, QR code, link copy, and PC ID", async () => {
     const tab = (relay: RelayState) => <RelayTab relay={relay} closesGate={false} signedIn={false} joinBySignIn={false} account={null} phone={false} />;
     await mount(tab(relayState()));
     for (let flush = 0; flush < 3; flush += 1) await act(async () => {});
     expect(all(relaySwitch + '[aria-checked="true"]')).toHaveLength(1);
     expect(qrCodes()).toHaveLength(1);
-    expect(text(document.body)).toContain("7K3QD-M2XHA");
+    expect(buttons()).toContain("Copy link");
+    expect(buttons()).toContain("New code");
+    expect(text(document.body)).toContain(SERVER_ID);
     expect(buttons()).not.toContain("Sign in to Ovis");
     await page.render(<SettingsProvider>{tab(relayState({ ...ONLINE, phase: "off" }))}</SettingsProvider>);
     expect(all(relaySwitch + '[aria-checked="false"]')).toHaveLength(1);
@@ -1291,7 +1194,6 @@ describe("Connect a phone on a phone", () => {
 // it puts a PC in no account into its own, so nothing is minted before the press, the code is ended when the QR code
 // comes down, and the tab then says which account the PC joined and by which device (docs/account.md, "Adding a PC").
 describe("the relay tab's QR code behind a press", () => {
-  const descriptors = new Map<string, PropertyDescriptor | undefined>();
   const ACCOUNT_ID = "acct_0123456789abcdefgh";
   const SERVICE = { service: "https://account.ovis.example", onOpen: () => undefined, onSignedIn: () => undefined };
   let page: Page;
@@ -1342,12 +1244,8 @@ describe("the relay tab's QR code behind a press", () => {
     pcProvider = null;
     offerAccount = undefined;
     listing = "ok";
-    for (const key of ["indexedDB", "HTMLElement", "Event", "CustomEvent"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     // the page's own sign-in, which a signed-in tab lists this PC under before its QR code
-    Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fakeIndexedDB().factory });
-    for (const key of ["HTMLElement", "Event", "CustomEvent"] as const) {
-      Object.defineProperty(globalThis, key, { configurable: true, value: page.window[key] });
-    }
+    page.setGlobals({ indexedDB: fakeIndexedDB().factory, Event: page.window.Event, CustomEvent: page.window.CustomEvent });
     Object.defineProperty(page.window.navigator, "languages", { configurable: true, value: ["en"] });
     Object.defineProperty(page.window.navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36" });
     Object.defineProperty(page.window.navigator, "maxTouchPoints", { configurable: true, value: 0 });
@@ -1399,11 +1297,6 @@ describe("the relay tab's QR code behind a press", () => {
     mock.restore();
     jest.useRealTimers();
     await page.close();
-    for (const [key, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    descriptors.clear();
   });
 
   interface TabOptions { signedIn?: boolean; accountId?: string | null; joinBySignIn?: boolean; relay?: RelayState; active?: boolean; pcAdd?: PcAccountStatus["pcAddFromAccount"]; provider?: "github" | "google"; addsOverSsh?: boolean }
@@ -1431,6 +1324,16 @@ describe("the relay tab's QR code behind a press", () => {
     await act(async () => { found[0]!.click(); });
     await flush();
   };
+
+  async function openPhoneQr() {
+    await mount();
+    await press("Phone QR code");
+  }
+  async function pairPhone() {
+    await openPhoneQr();
+    devices = [...devices, phoneDevice()];
+    await advance(ACCOUNT_QR_POLL_MS);
+  }
 
   it("signed in to a bound PC's own account, the tab is the signed-in line and the phone's QR code: no list of the account's PCs, no prompt", async () => {
     pcAccount = ACCOUNT_ID;
@@ -1815,8 +1718,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("when the PC joins an account another way while the QR code is up, the QR code leaves, its code is ended, and none is offered again", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [device({ account: ACCOUNT_ID, via_relay: true })];
     pcAccount = ACCOUNT_ID;
     await advance(ACCOUNT_QR_POLL_MS);
@@ -1832,8 +1734,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("New code ends the code the QR code showed and asks for another the same way, never for a code to type", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     await press("New code");
     expect(ended).toEqual([{ code: "482913" }]);
     expect(minted()).toEqual(["/api/relay/offer", "/api/relay/offer"]);
@@ -1842,8 +1743,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("when New code cannot end the old code, says that it may still work and that New code tries again", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     endsPairings = false;
     await press("New code");
     expect(qrCodes()).toHaveLength(0);
@@ -1855,8 +1755,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("asks for a new code when another window of this browser ended the one it shows, and only then", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     const offers = count("/api/relay/offer");
     const tell = async (code: string) => {
       const heard = new BroadcastChannel(QR_CODE_ENDED_CHANNEL);
@@ -2005,8 +1904,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("takes the QR code down 30 minutes after the press and ends its code, leaving Show a new code", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     await advance(ACCOUNT_QR_MAX_MS - 1000);
     expect(qrCodes()).toHaveLength(1);
     expect(ended).toEqual([]);
@@ -2022,8 +1920,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("takes the QR code down once the page was hidden for a minute, not before, and not when it came back in time", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     hidden = true;
     await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
     await advance(ACCOUNT_QR_HIDDEN_MS - 1000);
@@ -2040,8 +1937,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("takes the QR code down when the page comes back after a sleep that ran no timer", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     hidden = true;
     await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
     const now = Date.now();
@@ -2054,8 +1950,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("takes the QR code down and ends its code when another tab opens, and when the dialog closes", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     await update({ active: false });
     expect(qrCodes()).toHaveLength(0);
     expect(ended).toEqual([{ code: "482913" }]);
@@ -2071,8 +1966,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("ends the code with a request that outlives the page when the page goes: a reload, a closed tab", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     await act(async () => { page.window.dispatchEvent(new page.window.Event("pagehide")); });
     await flush();
     expect(ended).toEqual([{ code: "482913" }]);
@@ -2086,8 +1980,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("never ends a typed code, which is another place's: not when its own code was replaced, not on a PC that cannot end pairings", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     codePending = false;
     await update({ active: false });
     expect(ended).toEqual([{ code: "482913" }]);
@@ -2113,8 +2006,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("takes the QR code down and ends its code when the relay stops being online", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     await update({ relay: relayState({ ...ONLINE, phase: "error", error: "lost" }) });
     expect(qrCodes()).toHaveLength(0);
     expect(ended).toEqual([{ code: "482913" }]);
@@ -2139,8 +2031,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("takes the QR code down by the clock when the device slept with the page in sight", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     const now = Date.now();
     spyOn(Date, "now").mockImplementation(() => now + ACCOUNT_QR_MAX_MS);
     await advance(ACCOUNT_QR_POLL_MS);
@@ -2158,8 +2049,7 @@ describe("the relay tab's QR code behind a press", () => {
     }],
   ] as const) {
     it(`still says which account the PC joined when ${name} between a pairing and its link`, async () => {
-      await mount();
-      await press("Phone QR code");
+      await openPhoneQr();
       devices = [...devices, phoneDevice()];
       codePending = false;
       await down();
@@ -2179,8 +2069,7 @@ describe("the relay tab's QR code behind a press", () => {
   }
 
   it("keeps watching after the dialog closed between a pairing and its link, and says it when the dialog is back", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice()];
     codePending = false;
     await page.render(null);
@@ -2203,8 +2092,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("stops watching with the first read after the code was ended that finds no new device", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     await update({ active: false });
     expect(accountQrPending()).toBe(false);
     expect(held.at(-1)).toBe(false);
@@ -2215,8 +2103,7 @@ describe("the relay tab's QR code behind a press", () => {
 
   it("watches as long as the code can live when the PC did not answer its end, then stops", async () => {
     endsPairings = false;
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     await update({ active: false });
     expect(accountQrPending()).toBe(true);
     const asked = count("/api/account/status");
@@ -2229,8 +2116,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("names a device that paired just before the QR code came down and joined no account", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice()];
     codePending = false;
     await update({ active: false });
@@ -2247,8 +2133,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("a new press while the PC is still watched tells a join it finds instead of showing a QR code", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice()];
     codePending = false;
     await update({ active: false });
@@ -2301,8 +2186,7 @@ describe("the relay tab's QR code behind a press", () => {
 
   // a device the code let in is asked about before the notice can go, also one still in its ten seconds
   it("offers no Done while a device the code let in is still in its ten seconds, and asks about it once they end", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice({ id: "s", label: "Stranger · Firefox" })];
     await advance(ACCOUNT_QR_POLL_MS);
     devices = [...devices, phoneDevice({ account: ACCOUNT_ID, created_at: "2026-11-10T00:00:05Z" })];
@@ -2322,8 +2206,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("Done looks at the PC once more, and stays to ask about a device that came since the last look", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice({ account: ACCOUNT_ID })];
     pcAccount = ACCOUNT_ID;
     await advance(ACCOUNT_QR_POLL_MS);
@@ -2340,8 +2223,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("keeps the notice up when Done cannot read the PC, and says so", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice({ account: ACCOUNT_ID })];
     pcAccount = ACCOUNT_ID;
     await advance(ACCOUNT_QR_POLL_MS);
@@ -2356,10 +2238,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("Not me on one device goes on asking about another that came since the last look", async () => {
-    await mount();
-    await press("Phone QR code");
-    devices = [...devices, phoneDevice()];
-    await advance(ACCOUNT_QR_POLL_MS);
+    await pairPhone();
     await advance(ACCOUNT_QR_ALONE_MS);
     expect(buttons()).toEqual(["Not me: remove it", "Keep it"]);
     devices = [...devices, device({ id: "c", label: "Tablet · Chrome", created_at: "2026-11-10T00:00:02Z" })];
@@ -2373,10 +2252,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("when the PC cannot be read after Not me, the page watches on and asks about a device it finds later", async () => {
-    await mount();
-    await press("Phone QR code");
-    devices = [...devices, phoneDevice()];
-    await advance(ACCOUNT_QR_POLL_MS);
+    await pairPhone();
     await advance(ACCOUNT_QR_ALONE_MS);
     devices = [...devices, device({ id: "c", label: "Tablet · Chrome", created_at: "2026-11-10T00:00:02Z" })];
     statusGate = Promise.reject(new Error("offline"));
@@ -2393,10 +2269,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("after an answer, says that a device still in its ten seconds is being checked, and asks about it once they end", async () => {
-    await mount();
-    await press("Phone QR code");
-    devices = [...devices, phoneDevice()];
-    await advance(ACCOUNT_QR_POLL_MS);
+    await pairPhone();
     await advance(ACCOUNT_QR_ALONE_MS);
     devices = [...devices, phoneDevice({ id: "s", label: "Stranger · Firefox" })];
     await press("Keep it");
@@ -2418,8 +2291,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("Not me asks before it revokes, and revokes every device once", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice({ account: ACCOUNT_ID })];
     pcAccount = ACCOUNT_ID;
     await advance(ACCOUNT_QR_POLL_MS);
@@ -2438,10 +2310,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("asks about a device that paired without an account, after ten seconds, with Not me first, and still tells a later join", async () => {
-    await mount();
-    await press("Phone QR code");
-    devices = [...devices, phoneDevice()];
-    await advance(ACCOUNT_QR_POLL_MS);
+    await pairPhone();
     expect(all('[data-testid="connect-account-alone"]')).toHaveLength(0);
     await advance(ACCOUNT_QR_ALONE_MS);
     const notice = one('[data-testid="connect-account-alone"]');
@@ -2456,10 +2325,7 @@ describe("the relay tab's QR code behind a press", () => {
 
   // (2) a scan by a device that is not signed in gets a Not me too: one press removes it
   it("Not me on a device that paired without an account removes that device, and watches for nothing more", async () => {
-    await mount();
-    await press("Phone QR code");
-    devices = [...devices, phoneDevice()];
-    await advance(ACCOUNT_QR_POLL_MS);
+    await pairPhone();
     await advance(ACCOUNT_QR_ALONE_MS);
     await press("Not me: remove it");
     expect(removed).toEqual(["b"]);
@@ -2474,10 +2340,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("keeps the question up when the device could not be removed, and counts one already gone as removed", async () => {
-    await mount();
-    await press("Phone QR code");
-    devices = [...devices, phoneDevice()];
-    await advance(ACCOUNT_QR_POLL_MS);
+    await pairPhone();
     await advance(ACCOUNT_QR_ALONE_MS);
     removable = false;
     await press("Not me: remove it");
@@ -2491,10 +2354,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("a question nobody answered waits for the next opening: closing the dialog keeps nobody", async () => {
-    await mount();
-    await press("Phone QR code");
-    devices = [...devices, phoneDevice()];
-    await advance(ACCOUNT_QR_POLL_MS);
+    await pairPhone();
     await advance(ACCOUNT_QR_ALONE_MS);
     expect(all('[data-testid="connect-account-alone"]')).toHaveLength(1);
     await page.render(null);
@@ -2510,8 +2370,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("says so when the PC joined an account that is not the one this browser is signed in to, with Not me first", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice({ account: "acct_stranger_000000000" })];
     pcAccount = "acct_stranger_000000000";
     await advance(ACCOUNT_QR_POLL_MS);
@@ -2522,7 +2381,7 @@ describe("the relay tab's QR code behind a press", () => {
     expect(text(notice)).not.toContain("This PC is in your account");
     expect(buttons()).toEqual(["Not me: revoke every device", "Keep it"]);
     const [notMe, keep] = all<HTMLButtonElement>("button", section());
-    expect(notMe!.className).toContain("btn-danger");
+    expect(notMe!.className).not.toContain("btn-danger");
     expect(keep!.className).not.toContain("btn-primary");
   });
 
@@ -2540,7 +2399,7 @@ describe("the relay tab's QR code behind a press", () => {
     expect(text(notice())).toContain("If your own device did not just say that it added this PC, this was not you: revoke every device, and this PC leaves that account.");
     expect(buttons()).toEqual(["Not me: revoke every device", "Keep it"]);
     const [notMe, keep] = all<HTMLButtonElement>("button", section());
-    expect(notMe!.className).toContain("btn-danger");
+    expect(notMe!.className).not.toContain("btn-danger");
     expect(keep!.className).not.toContain("btn-primary");
     await update({ signedIn: true, accountId: "acct_mine_0000000000000" });
     expect(notice().getAttribute("data-account")).toBe("other");
@@ -2565,8 +2424,7 @@ describe("the relay tab's QR code behind a press", () => {
 
   // (4) only a member of the account is named as the one that added the PC; a device that only holds the code is asked about
   it("never names a device that is no member of the joined account as the one that added the PC, and asks about it", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [device({ account: ACCOUNT_ID }), phoneDevice({ label: "Stranger · Firefox" })];
     pcAccount = ACCOUNT_ID;
     await advance(ACCOUNT_QR_POLL_MS);
@@ -2588,8 +2446,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("with the dialog closed, still names only a member and asks about the device that is none when the dialog is back", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice({ label: "Stranger · Firefox" })];
     codePending = false;
     await page.render(null);
@@ -2619,8 +2476,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("a joined notice the dialog closed over waits for the next opening, and Done ends it", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice({ account: "acct_stranger_000000000" })];
     pcAccount = "acct_stranger_000000000";
     await advance(ACCOUNT_QR_POLL_MS);
@@ -2637,8 +2493,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("names nobody when no device on the PC is a member of the account it joined", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice()];
     pcAccount = ACCOUNT_ID;
     await advance(ACCOUNT_QR_POLL_MS);
@@ -2649,8 +2504,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("asks at once about a device that paired at this PC's own address with the code, and keeping it asks no more", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, device({ id: "c", label: "Tablet · Chrome", created_at: "2026-11-10T00:00:00Z" })];
     await advance(ACCOUNT_QR_POLL_MS);
     const notice = one('[data-testid="connect-account-alone"]');
@@ -2664,10 +2518,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("after Keep it, asks about no device that pairs later at this PC's own address: it came by another code", async () => {
-    await mount();
-    await press("Phone QR code");
-    devices = [...devices, phoneDevice()];
-    await advance(ACCOUNT_QR_POLL_MS);
+    await pairPhone();
     await advance(ACCOUNT_QR_ALONE_MS);
     await press("Keep it");
     await advance(5 * 60_000);
@@ -2684,8 +2535,7 @@ describe("the relay tab's QR code behind a press", () => {
   });
 
   it("says of each device how it came: one through the relay with the advice to sign in on it, one at this PC's own address apart", async () => {
-    await mount();
-    await press("Phone QR code");
+    await openPhoneQr();
     devices = [...devices, phoneDevice(), device({ id: "c", label: "Tablet · Chrome", created_at: "2026-11-10T00:00:00Z" })];
     await advance(ACCOUNT_QR_POLL_MS);
     await advance(ACCOUNT_QR_ALONE_MS);

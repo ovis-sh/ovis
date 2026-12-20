@@ -21,6 +21,8 @@ import type {
   ToolCallLine,
   UsageLine,
 } from "../../../../../packages/fap-link/link.ts";
+import { fapChoices, initialConfig, mergeConfigOptions, mergeModels, selectConfig, type ConfigField, type FapConfigState, type InitialFapThreadConfig } from "./modelConfig.ts";
+import type { PaneModelChoice } from "../../../../../packages/protocol/pane-model.ts";
 import { AGENT_KIND } from "../deepLink.ts";
 import { getTransport, type Transport } from "../transport.ts";
 import {
@@ -105,6 +107,7 @@ export interface FapRequestOption {
 
 export interface FapRequestItem {
   readonly requestId: string;
+  readonly turnId?: string | undefined;
   readonly requestKind: string;
   readonly approvalKind?: string | undefined;
   readonly title: string;
@@ -187,12 +190,7 @@ export interface FapUsageSnapshot {
   readonly costCurrency?: string | undefined;
 }
 
-export interface FapConfigState {
-  readonly model?: string | undefined;
-  readonly reasoning?: string | undefined;
-  readonly availableModels: readonly string[];
-  readonly availableReasoning: readonly string[];
-}
+export type { FapConfigState, InitialFapThreadConfig } from "./modelConfig.ts";
 
 export type FapTimelineEntry =
   | { readonly kind: "message"; readonly id: string }
@@ -205,6 +203,7 @@ export interface FapThreadState {
   readonly replayComplete: boolean;
   readonly turnStatus: FapTurnStatus;
   readonly activeTurnId?: string | undefined;
+  readonly lastTurnId?: string | undefined;
   readonly lastTurnStatus?: string | undefined;
   readonly lastTurnError?: string | undefined;
   readonly interrupting: boolean;
@@ -219,30 +218,10 @@ export interface FapThreadState {
   readonly config: FapConfigState;
 }
 
-export interface InitialFapThreadConfig {
-  readonly model?: string | undefined;
-  readonly reasoning?: string | undefined;
-  readonly availableModels?: readonly string[] | undefined;
-  readonly availableReasoning?: readonly string[] | undefined;
-}
-
-const DEFAULT_REASONING_LEVELS: readonly string[] = ["low", "medium", "high"];
 const ACTIVE_SUBAGENT_STATES = new Set(["running", "requires_action"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function uniqueStrings(values: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of values) {
-    const trimmed = raw.trim();
-    if (trimmed.length === 0 || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    out.push(trimmed);
-  }
-  return out;
 }
 
 function extractBlockText(block: { readonly type: string; readonly [field: string]: Json }): string {
@@ -333,48 +312,6 @@ function parseRequestOptions(raw: readonly Json[] | undefined): FapRequestOption
   return out;
 }
 
-function extractOptionValues(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const values: string[] = [];
-  for (const entry of raw) {
-    if (typeof entry === "string") {
-      values.push(entry);
-    } else if (isRecord(entry)) {
-      const candidate = entry["value"] ?? entry["id"] ?? entry["model"] ?? entry["name"];
-      if (typeof candidate === "string") values.push(candidate);
-    }
-  }
-  return uniqueStrings(values);
-}
-
-function mergeConfigOptions(current: FapConfigState, options: readonly Json[]): FapConfigState {
-  let model = current.model;
-  let reasoning = current.reasoning;
-  let availableModels = [...current.availableModels];
-  let availableReasoning = [...current.availableReasoning];
-
-  for (const item of options) {
-    if (!isRecord(item)) continue;
-    const rawKey = item["id"] ?? item["key"] ?? item["name"] ?? item["category"];
-    if (typeof rawKey !== "string") continue;
-    const key = rawKey.toLowerCase();
-    const currentValue = item["currentValue"] ?? item["current_value"] ?? item["value"] ?? item["current"];
-    const choices = extractOptionValues(item["options"] ?? item["values"] ?? item["choices"]);
-
-    if (key === "model" || key === "models") {
-      if (typeof currentValue === "string" && currentValue.length > 0) model = currentValue;
-      if (choices.length > 0) availableModels = uniqueStrings([...availableModels, ...choices]);
-      if (model !== undefined) availableModels = uniqueStrings([model, ...availableModels]);
-    } else if (key === "reasoning" || key === "reasoning_effort" || key === "thinking" || key === "thinking_level") {
-      if (typeof currentValue === "string" && currentValue.length > 0) reasoning = currentValue;
-      if (choices.length > 0) availableReasoning = uniqueStrings([...availableReasoning, ...choices]);
-      if (reasoning !== undefined) availableReasoning = uniqueStrings([reasoning, ...availableReasoning]);
-    }
-  }
-
-  return { model, reasoning, availableModels, availableReasoning };
-}
-
 function parseCost(cost: JsonObject | undefined): { usd?: number | undefined; currency?: string | undefined } {
   if (cost === undefined) return {};
   const usdCandidate = cost["usd"] ?? cost["total_usd"] ?? cost["total"] ?? cost["amount"];
@@ -445,14 +382,6 @@ function upsertById<T extends { readonly id: string }>(list: readonly T[], item:
 
 /** Creates an empty `FapThreadState`, optionally seeded with known model/reasoning choices. */
 export function createInitialFapThreadState(initial?: InitialFapThreadConfig): FapThreadState {
-  const models = uniqueStrings([
-    ...(initial?.model !== undefined ? [initial.model] : []),
-    ...(initial?.availableModels ?? []),
-  ]);
-  const reasoning = uniqueStrings([
-    ...(initial?.reasoning !== undefined ? [initial.reasoning] : []),
-    ...(initial?.availableReasoning ?? DEFAULT_REASONING_LEVELS),
-  ]);
   return {
     replayComplete: false,
     turnStatus: "idle",
@@ -464,12 +393,49 @@ export function createInitialFapThreadState(initial?: InitialFapThreadConfig): F
     subagents: [],
     pendingRequests: [],
     notices: [],
-    config: {
-      model: initial?.model,
-      reasoning: initial?.reasoning,
-      availableModels: models,
-      availableReasoning: reasoning,
-    },
+    config: initialConfig(initial),
+  };
+}
+
+/** The FAP cursor precedes the first deliverable event. Stored sequence
+ * numbers increase across all event kinds and may have gaps (docs/agent-status.md).
+ * Check at intake as well as in the reducer. A click can precede the render. */
+function staleStatusEvent(event: Delivered, latest: number | undefined): boolean {
+  if (latest === undefined || !("seq" in event) || event.seq > latest) return false;
+  switch (event.kind) {
+    case "cursor": case "state": case "config": case "turn_started": case "turn_ended":
+    case "request": case "request_resolved": return true;
+    default: return false;
+  }
+}
+
+function sameRequestTurn(request: Pick<FapRequestItem, "turnId">, resolved: RequestResolvedLine): boolean {
+  return !request.turnId || !resolved.turn_id || request.turnId === resolved.turn_id;
+}
+
+export function isFapTurnFailure(status: string | undefined): boolean {
+  return status === "error" || status === "failed";
+}
+
+/** Older links report a bare idle without a turn id. */
+function reduceTurnState(state: FapThreadState, event: Pick<StateLine, "state" | "error"> & { turn_id?: string }): FapThreadState {
+  if (typeof event.state !== "string") return state;
+  const next = event.state.toLowerCase();
+  const id = event.turn_id || undefined;
+  if (id && state.activeTurnId && id !== state.activeTurnId) return state;
+  if (next === "running" || next === "working" || next === "busy") {
+    return { ...state, turnStatus: "running", activeTurnId: id ?? state.activeTurnId };
+  }
+  if (!["idle", "success", "completed", "interrupted", "canceled", "cancelled", "failed", "error", "lost"].includes(next)) return state;
+  // During replay a summary can repeat a preceding turn_ended without
+  // repeating its error text. Keep that detail only for the same failure.
+  const sameTurn = state.turnStatus === "idle" && (!id || id === state.lastTurnId);
+  const repeated = sameTurn && isFapTurnFailure(next) && isFapTurnFailure(state.lastTurnStatus);
+  const error = typeof event.error?.message === "string" ? event.error.message : repeated ? state.lastTurnError : undefined;
+  const lastTurnId = id ?? state.activeTurnId ?? (repeated ? state.lastTurnId : undefined);
+  return {
+    ...state, turnStatus: "idle", activeTurnId: undefined, interrupting: false,
+    ...(next === "idle" && sameTurn ? {} : { lastTurnId, lastTurnStatus: next, lastTurnError: error }),
   };
 }
 
@@ -480,24 +446,14 @@ export function createInitialFapThreadState(initial?: InitialFapThreadConfig): F
  * `turn_ended`, `idle`, `assistant`, `tool`).
  */
 export function reduceFapEvent(state: FapThreadState, event: Delivered): FapThreadState {
-  if (event.kind === "cursor") {
-    return { ...state, lastSeq: event.seq };
-  }
-
-  if (event.kind === "idle") {
-    return {
-      ...state,
-      turnStatus: "idle",
-      activeTurnId: undefined,
-      interrupting: false,
-    };
-  }
-
+  if (staleStatusEvent(event, state.lastSeq)) return state;
   if (!isEntityLine(event)) {
-    return reduceThreadEvent(state, event as ThreadEvent);
+    if (event.kind === "cursor") return { ...state, lastSeq: event.seq };
+    if (event.kind === "idle") return reduceTurnState(state, { state: "idle" });
+    return reduceThreadEvent(state, event);
   }
 
-  const nextSeq = typeof event.seq === "number" ? event.seq : state.lastSeq;
+  const nextSeq = typeof event.seq === "number" ? Math.max(state.lastSeq ?? event.seq, event.seq) : state.lastSeq;
   const base: FapThreadState = nextSeq !== state.lastSeq ? { ...state, lastSeq: nextSeq } : state;
   const known = asKnownEntityLine(event);
   if (known === undefined) return base;
@@ -665,6 +621,7 @@ export function reduceFapEvent(state: FapThreadState, event: Delivered): FapThre
         typeof known.digest === "string" && known.digest.trim().length > 0 ? known.digest.trim() : undefined;
       const item: FapRequestItem = {
         requestId: known.request_id,
+        turnId: known.turn_id,
         requestKind: known.request_kind,
         approvalKind: known.approval_kind,
         title: known.title,
@@ -690,7 +647,7 @@ export function reduceFapEvent(state: FapThreadState, event: Delivered): FapThre
     case "request_resolved": {
       return {
         ...base,
-        pendingRequests: base.pendingRequests.filter((req) => req.requestId !== known.request_id),
+        pendingRequests: base.pendingRequests.filter(req => req.requestId !== known.request_id || !sameRequestTurn(req, known)),
       };
     }
 
@@ -710,29 +667,8 @@ export function reduceFapEvent(state: FapThreadState, event: Delivered): FapThre
       };
     }
 
-    case "state": {
-      const normalized = known.state.toLowerCase();
-      if (normalized === "running" || normalized === "working" || normalized === "busy") {
-        return { ...base, turnStatus: "running" };
-      }
-      if (
-        normalized === "idle" ||
-        normalized === "completed" ||
-        normalized === "interrupted" ||
-        normalized === "cancelled" ||
-        normalized === "failed" ||
-        normalized === "error"
-      ) {
-        return {
-          ...base,
-          turnStatus: "idle",
-          activeTurnId: undefined,
-          interrupting: false,
-          ...(normalized === "failed" || normalized === "error" ? { lastTurnStatus: normalized } : {}),
-        };
-      }
-      return base;
-    }
+    case "state":
+      return reduceTurnState(base, known);
 
     case "info": {
       return typeof known.title === "string" && known.title.length > 0
@@ -746,41 +682,23 @@ export function reduceFapEvent(state: FapThreadState, event: Delivered): FapThre
   }
 }
 
-function reduceThreadEvent(state: FapThreadState, event: ThreadEvent): FapThreadState {
-  if (event.kind === "idle") {
-    return {
-      ...state,
-      turnStatus: "idle",
-      activeTurnId: undefined,
-      interrupting: false,
-    };
-  }
-
-  const base: FapThreadState = { ...state, lastSeq: event.seq };
+function reduceThreadEvent(state: FapThreadState, event: Exclude<ThreadEvent, { kind: "idle" }>): FapThreadState {
+  const base: FapThreadState = { ...state, lastSeq: Math.max(state.lastSeq ?? event.seq, event.seq) };
 
   switch (event.kind) {
     case "turn_started": {
-      const nextModel = event.model.length > 0 ? event.model : base.config.model;
-      const nextModels =
-        nextModel !== undefined
-          ? uniqueStrings([nextModel, ...base.config.availableModels])
-          : base.config.availableModels;
       return {
         ...base,
         turnStatus: "running",
         activeTurnId: event.turn_id,
         interrupting: false,
-        config: {
-          ...base.config,
-          model: nextModel,
-          availableModels: nextModels,
-        },
+        config: event.model ? selectConfig(base.config, "model", event.model) : base.config,
       };
     }
 
     case "turn_ended": {
       const finalizedMessages = base.messages.map((message) =>
-        message.streaming ? { ...message, streaming: false } : message,
+        message.streaming && message.turnId === event.turn_id ? { ...message, streaming: false } : message,
       );
       const hasTurnAssistant = finalizedMessages.some(
         (message) => message.role === "assistant" && message.turnId === event.turn_id && message.text.length > 0,
@@ -799,13 +717,19 @@ function reduceThreadEvent(state: FapThreadState, event: ThreadEvent): FapThread
         });
         timeline = upsertTimeline(timeline, "message", id);
       }
+      // Only the live turn can take answers. A late end retires its own
+      // requests even when the next turn has already opened another card.
+      const pendingRequests = base.pendingRequests.filter(request => request.turnId !== event.turn_id);
+      if (base.activeTurnId && event.turn_id !== base.activeTurnId) return { ...base, messages, timeline, pendingRequests };
       return {
         ...base,
         turnStatus: "idle",
         activeTurnId: undefined,
+        lastTurnId: event.turn_id,
         lastTurnStatus: event.status,
         lastTurnError: event.error,
         interrupting: false,
+        pendingRequests,
         messages,
         timeline,
       };
@@ -854,10 +778,9 @@ type ReducerAction =
   | { readonly type: "reset"; readonly initial?: InitialFapThreadConfig | undefined }
   | { readonly type: "event"; readonly event: Delivered }
   | { readonly type: "set_interrupting"; readonly interrupting: boolean }
-  | { readonly type: "set_model"; readonly model: string }
-  | { readonly type: "set_reasoning"; readonly reasoning: string }
-  | { readonly type: "merge_models"; readonly models: readonly string[] }
-  | { readonly type: "resolve_request_optimistic"; readonly requestId: string }
+  | { readonly type: "set_config"; readonly field: ConfigField; readonly value: string; readonly revision: number }
+  | { readonly type: "merge_models"; readonly models: readonly PaneModelChoice[] }
+  | { readonly type: "resolve_request_optimistic"; readonly requestId: string; readonly seq: number }
   | { readonly type: "mark_subagent_cancelling"; readonly entityId: string }
   | {
       readonly type: "rollback_subagent_cancelling";
@@ -874,36 +797,16 @@ function threadReducer(state: FapThreadState, action: ReducerAction): FapThreadS
       return reduceFapEvent(state, action.event);
     case "set_interrupting":
       return state.interrupting === action.interrupting ? state : { ...state, interrupting: action.interrupting };
-    case "set_model":
-      return {
-        ...state,
-        config: {
-          ...state.config,
-          model: action.model,
-          availableModels: uniqueStrings([action.model, ...state.config.availableModels]),
-        },
-      };
-    case "set_reasoning":
-      return {
-        ...state,
-        config: {
-          ...state.config,
-          reasoning: action.reasoning,
-          availableReasoning: uniqueStrings([action.reasoning, ...state.config.availableReasoning]),
-        },
-      };
+    case "set_config":
+      // A live config event received while the request was out is more recent than the local choice.
+      if (state.config.revision[action.field] !== action.revision) return state;
+      return { ...state, config: selectConfig(state.config, action.field, action.value) };
     case "merge_models":
-      return {
-        ...state,
-        config: {
-          ...state.config,
-          availableModels: uniqueStrings([...state.config.availableModels, ...action.models]),
-        },
-      };
+      return { ...state, config: mergeModels(state.config, action.models) };
     case "resolve_request_optimistic":
       return {
         ...state,
-        pendingRequests: state.pendingRequests.filter((req) => req.requestId !== action.requestId),
+        pendingRequests: state.pendingRequests.filter(req => req.requestId !== action.requestId || req.seq !== action.seq),
       };
     case "mark_subagent_cancelling":
       return {
@@ -924,20 +827,11 @@ function threadReducer(state: FapThreadState, action: ReducerAction): FapThreadS
   }
 }
 
-function parseModelListResponse(result: JsonObject): string[] {
-  const list = result["models"] ?? result["items"];
-  return extractOptionValues(list);
-}
-
-export interface UseFapThreadOptions {
+export interface UseFapThreadOptions extends InitialFapThreadConfig {
   readonly threadId: string;
   readonly bootId: string;
   readonly harness?: string | undefined;
   readonly offeredHarnesses?: readonly string[] | undefined;
-  readonly model?: string | undefined;
-  readonly reasoning?: string | undefined;
-  readonly availableModels?: readonly string[] | undefined;
-  readonly availableReasoning?: readonly string[] | undefined;
   /** Whether this PC's terminal socket is up, asked when the link needs it (a probe), never sampled earlier. */
   readonly terminalConnected?: (() => boolean) | undefined;
   readonly transport?: Transport | undefined;
@@ -957,6 +851,9 @@ export interface UseFapThreadResult {
   readonly state: FapThreadState;
   readonly send: (message: string) => Promise<boolean>;
   readonly interrupt: () => Promise<void>;
+  readonly canSetModel: boolean;
+  readonly canSetReasoning: boolean;
+  readonly pendingConfig: { field: ConfigField; value: string } | null;
   readonly setModel: (model: string) => Promise<void>;
   readonly setReasoning: (level: string) => Promise<void>;
   /** Answers the request as it was shown: refused when that request has since changed or gone. */
@@ -1004,6 +901,9 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   const [actionError, setActionError] = useState<string | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
 
+  const [configOps, setConfigOps] = useState<readonly string[]>([]);
+  const [pendingConfig, setPendingConfig] = useState<UseFapThreadResult["pendingConfig"]>(null);
+  const changing = useRef<ThreadHandle | null>(null);
   const threadRef = useRef<ThreadHandle | undefined>(undefined);
   const activeSupportRef = useRef<LinkSupportHandle | undefined>(undefined);
   const readOnlyRef = useRef(true);
@@ -1019,7 +919,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
    * The pending requests as the stream last said them, by request id: the seq of the newest request event, gone once
    * resolved. Kept at intake, ahead of any render, so a card a render has not replaced yet still cannot be answered.
    */
-  const receivedRequestsRef = useRef(new Map<string, number>());
+  const receivedRequestsRef = useRef(new Map<string, Pick<FapRequestItem, "seq" | "turnId">>());
 
   const onLiveEventRef = useRef(onLiveEvent);
   onLiveEventRef.current = onLiveEvent;
@@ -1044,6 +944,9 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
 
     threadRef.current = undefined;
     readOnlyRef.current = true;
+    changing.current = null;
+    setPendingConfig(null);
+    setConfigOps([]);
     setConnectionStatus("connecting");
     setTerminalHostId(undefined);
     setUnavailable(undefined);
@@ -1155,7 +1058,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
             .models({ harness: validHarness, signal: streamController.signal })
             .then((modelsResult) => {
               if (cancelled || streamController.signal.aborted) return;
-              const parsed = parseModelListResponse(modelsResult);
+              const parsed = fapChoices(modelsResult["models"] ?? modelsResult["items"]);
               if (parsed.length > 0) dispatch({ type: "merge_models", models: parsed });
             })
             .catch(() => undefined);
@@ -1177,18 +1080,28 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
       }
 
       threadRef.current = threadHandle;
+      setConfigOps(offeredOps);
       if (!readOnlyRef.current && offeredOps.includes("thread_read") && typeof hostId === "string") setTerminalHostId(hostId);
       setConnectionStatus("connected");
 
       try {
         let sawReplayComplete = false;
+        let latest: number | undefined;
         receivedRequestsRef.current = new Map();
         for await (const event of threadHandle.subscribe({ replay: true, signal: streamController.signal })) {
           if (cancelled) break;
-          if (isEntityLine(event) && event.kind === "request") {
-            receivedRequestsRef.current.set((event as { readonly request_id: string }).request_id, event.seq);
-          } else if (isEntityLine(event) && event.kind === "request_resolved") {
-            receivedRequestsRef.current.delete((event as { readonly request_id: string }).request_id);
+          if (staleStatusEvent(event, latest)) continue;
+          if ("seq" in event && typeof event.seq === "number") latest = Math.max(latest ?? event.seq, event.seq);
+          const line = isEntityLine(event) ? asKnownEntityLine(event) : undefined;
+          if (line?.kind === "request") {
+            receivedRequestsRef.current.set(line.request_id, { seq: line.seq, turnId: line.turn_id });
+          } else if (line?.kind === "request_resolved") {
+            const request = receivedRequestsRef.current.get(line.request_id);
+            if (request && sameRequestTurn(request, line)) receivedRequestsRef.current.delete(line.request_id);
+          } else if (event.kind === "turn_ended") {
+            for (const [id, request] of receivedRequestsRef.current) {
+              if (request.turnId === event.turn_id) receivedRequestsRef.current.delete(id);
+            }
           }
           dispatch({ type: "event", event });
           if (isEntityLine(event) && event.kind === "replay_complete") {
@@ -1254,39 +1167,31 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     }
   }, [handleActionFailure]);
 
-  const setModel = useCallback(
-    async (nextModel: string): Promise<void> => {
-      const handle = threadRef.current;
-      if (handle === undefined || readOnlyRef.current || nextModel.trim().length === 0) return;
-      const previousModel = stateRef.current.config.model;
-      setActionError(undefined);
-      dispatch({ type: "set_model", model: nextModel });
-      try {
-        await handle.setModel(nextModel);
-      } catch (error) {
-        if (previousModel !== undefined) dispatch({ type: "set_model", model: previousModel });
-        handleActionFailure(error, "Failed to change model.");
+  // Show a pending choice while keeping the last confirmed value for a possible refusal.
+  const canSetModel = configOps.includes("thread_set_model");
+  const canSetReasoning = configOps.includes("thread_set_reasoning");
+  const changeConfig = async (field: ConfigField, value: string): Promise<void> => {
+    const handle = threadRef.current;
+    if (!handle || readOnlyRef.current || changing.current || !value.trim()) return;
+    if (field === "model" ? !canSetModel : !canSetReasoning) return;
+    const { config } = stateRef.current;
+    if (value === config[field]) return;
+    changing.current = handle;
+    setPendingConfig({ field, value });
+    setActionError(undefined);
+    try {
+      if (field === "model") await handle.setModel(value);
+      else await handle.setReasoning(value);
+      if (threadRef.current === handle) dispatch({ type: "set_config", field, value, revision: config.revision[field] });
+    } catch (error) {
+      if (threadRef.current === handle) handleActionFailure(error, field === "model" ? "Failed to change model." : "Failed to change reasoning level.");
+    } finally {
+      if (changing.current === handle) {
+        changing.current = null;
+        setPendingConfig(null);
       }
-    },
-    [handleActionFailure],
-  );
-
-  const setReasoning = useCallback(
-    async (level: string): Promise<void> => {
-      const handle = threadRef.current;
-      if (handle === undefined || readOnlyRef.current || level.trim().length === 0) return;
-      const previousReasoning = stateRef.current.config.reasoning;
-      setActionError(undefined);
-      dispatch({ type: "set_reasoning", reasoning: level });
-      try {
-        await handle.setReasoning(level);
-      } catch (error) {
-        if (previousReasoning !== undefined) dispatch({ type: "set_reasoning", reasoning: previousReasoning });
-        handleActionFailure(error, "Failed to change reasoning level.");
-      }
-    },
-    [handleActionFailure],
-  );
+    }
+  };
 
   const answerRequest = useCallback(
     async (shown: FapRequestItem, input: FapRequestAnswerInput): Promise<void> => {
@@ -1295,7 +1200,8 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
       const requestId = shown.requestId;
       // a request event with the same id replaces the card, and a resolved one ends it: an answer made on a card that
       // is not the newest received event for its id is for something no longer pending (its digest is the shown one)
-      if (receivedRequestsRef.current.get(requestId) !== shown.seq) {
+      const received = receivedRequestsRef.current.get(requestId);
+      if (!received || received.seq !== shown.seq || received.turnId !== shown.turnId) {
         setActionError("This request changed or ended; review it again before answering.");
         return;
       }
@@ -1338,8 +1244,10 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
             },
           );
         }
+        // A new card can reuse the id while the previous answer is in flight.
+        if (threadRef.current !== handle || receivedRequestsRef.current.get(requestId) !== received) return;
         receivedRequestsRef.current.delete(requestId);
-        dispatch({ type: "resolve_request_optimistic", requestId });
+        dispatch({ type: "resolve_request_optimistic", requestId, seq: shown.seq });
       } catch (error) {
         handleActionFailure(error, "Failed to answer request.");
       }
@@ -1389,8 +1297,11 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     state,
     send,
     interrupt,
-    setModel,
-    setReasoning,
+    canSetModel,
+    canSetReasoning,
+    pendingConfig,
+    setModel: (value) => changeConfig("model", value),
+    setReasoning: (value) => changeConfig("reasoning", value),
     answerRequest,
     cancelEntity,
     clearError,

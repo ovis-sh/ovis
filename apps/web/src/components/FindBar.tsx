@@ -64,12 +64,14 @@ export function FindBar({ paneId, viewportIntent, disabled, focusRequest, active
   };
 
   const syncHint = t("Search moves the pane for every client.");
+  const countText = busy ? t("Searching…") : result ? result.current === null ? t("No matches") : t("{current} of {total}", { current: result.current, total: result.total }) : "";
 
   return (
     <form
       className="find-bar"
       role="search"
       aria-label={t("Find in terminal")}
+      title={syncHint}
       onSubmit={(event) => { event.preventDefault(); void search(result ? "forward" : "backward"); }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
@@ -87,11 +89,11 @@ export function FindBar({ paneId, viewportIntent, disabled, focusRequest, active
               if (event.key === "Enter") { event.preventDefault(); void search(event.shiftKey || !result ? "backward" : "forward"); }
             }} />
         </label>
-        <span className="find-bar-count" role="status">{busy ? t("Searching…") : result ? result.current === null ? t("No matches") : t("{current} of {total}", { current: result.current, total: result.total }) : ""}</span>
+        <span className="find-bar-count" role="status">{countText}</span>
         <div className="find-bar-actions">
-          <Button variant="icon" className="find-bar-btn" aria-label={t("Previous match")} title={t("Previous match")} disabled={disabled || busy || !query} onClick={() => void search("backward")}><ArrowUp size={15} aria-hidden="true" /></Button>
-          <Button variant="icon" className="find-bar-btn" aria-label={t("Next match")} title={t("Next match")} disabled={disabled || busy || !query} onClick={() => void search("forward")}><ArrowDown size={15} aria-hidden="true" /></Button>
-          <Button variant="icon" className="find-bar-btn" aria-label={t("Close search")} title={t("Close search")} onClick={onClose}><X size={15} aria-hidden="true" /></Button>
+          <Button variant="icon" size="bar" className="find-bar-btn" aria-label={t("Previous match")} title={t("Previous match")} disabled={disabled || busy || !query} onClick={() => void search("backward")}><ArrowUp size={15} aria-hidden="true" /></Button>
+          <Button variant="icon" size="bar" className="find-bar-btn" aria-label={t("Next match")} title={t("Next match")} disabled={disabled || busy || !query} onClick={() => void search("forward")}><ArrowDown size={15} aria-hidden="true" /></Button>
+          <Button variant="icon" size="bar" className="find-bar-btn" aria-label={t("Close search")} title={t("Close search")} onClick={onClose}><X size={15} aria-hidden="true" /></Button>
         </div>
       </div>
       <span id={hintId} className="find-bar-hint visually-hidden">{syncHint}</span>

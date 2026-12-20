@@ -59,8 +59,7 @@
     color var(--dur-fast) var(--ease-out);
 }
 .pane-frame.is-current:not(.is-single) .pane-frame-head {
-  background: color-mix(in srgb, var(--text-strong) 9%, var(--surface-card));
-  border-bottom-color: color-mix(in srgb, var(--accent) 28%, var(--border-hairline-active));
+  background: var(--tab-open-bg);
   box-shadow: var(--surface-highlight);
 }
 .pane-frame.is-current .pane-frame-head { color: var(--text-strong); }
@@ -109,7 +108,9 @@
 
 @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
   .pane-frame-menu { opacity: 0; pointer-events: none; }
-  .pane-frame-menu:focus-visible { opacity: 1; pointer-events: auto; }
+  .pane-frame-menu:focus-visible,
+  .pane-frame-menu[aria-expanded="true"],
+  .pane-frame:not(.is-single) .pane-frame-head:hover .pane-frame-menu { opacity: 1; pointer-events: auto; }
 }
 @media (hover: none), (pointer: coarse), (pointer: none), (any-pointer: coarse) {
   .pane-column:not(.has-tab-menu) .pane-frame.is-single.has-frame-head:not(.has-find-bar) > .pane-frame-body .terminal-banners {

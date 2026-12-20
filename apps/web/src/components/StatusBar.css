@@ -18,13 +18,13 @@
 }
 
 /* Zed-style vertical hairline dividers between optional status groups. */
-.status-bar > :is(.status-bar-branch, .status-bar-session, .pc-load),
+.status-bar > .status-bar-branch,
 .status-bar-end > :is(.status-bar-waiting, .status-bar-conn):not(:first-child) {
   position: relative;
   margin-inline-start: var(--space-1);
 }
 
-.status-bar > :is(.status-bar-branch, .status-bar-session, .pc-load)::before,
+.status-bar > .status-bar-branch::before,
 .status-bar-end > :is(.status-bar-waiting, .status-bar-conn):not(:first-child)::before {
   content: "";
   position: absolute;

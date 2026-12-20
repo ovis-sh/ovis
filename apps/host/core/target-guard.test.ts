@@ -7,6 +7,7 @@
  * #6671, #6646, #6647, #6651, #6654, #6659, #6667, #6691, #6665.
  */
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,9 +31,9 @@ import { parsePrompt } from "../dialogs/live.ts";
 import { parsedByPublicPrompt } from "../dialogs/shared.ts";
 import { queuedQuestionCurrent, readKnownPrompt } from "../panes/prompt-read.ts";
 import { agySteeringPending, interruptCodexSteering } from "../agents/codex/codex-steering.ts";
-import { connectionData } from "./connections.ts";
+import { connectionData, type Client } from "./connections.ts";
 import { createSubmitText } from "./composer.ts";
-import { createPendingDelivery } from "./pending.ts";
+import { createPendingDelivery, type Frame } from "./pending.ts";
 import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
 
 afterEach(() => {
@@ -44,25 +45,56 @@ const FACTS = {
   claimed: true, member: true, ready: true, held: false, currentHeld: false, mirror: false, cols: 80,
 };
 
-function makeOwner() {
+function submission({ attach = false, clearWait = 10, clearPoll = 5 } = {}) {
+  return createSubmitText({
+    options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(),
+    terminalAttach: async () => attach, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+    DRAFT_CLEAR_WAIT_MS: clearWait, DRAFT_CLEAR_POLL_MS: clearPoll,
+  });
+}
+
+function makeDelivery({
+  paneId = "p", clientSnapshot, submitText = async () => {}, omo = { sessionOf: () => null }, deadline = 5_000,
+}: {
+  paneId?: string;
+  clientSnapshot: () => Promise<{ panes: unknown[] }>;
+  submitText?: ReturnType<typeof createSubmitText> | ((pane: string, text: string) => Promise<void>);
+  omo?: { sessionOf: () => { sessionId: string; cwd: string } | null };
+  deadline?: number;
+}) {
   const frames: Array<Record<string, unknown>> = [];
   const owner = {
     data: connectionData({ deviceId: "dev1", readOnly: false }),
     getBufferedAmount: () => 0,
     send: (raw: string) => { frames.push(JSON.parse(raw) as Record<string, unknown>); return 1; },
-  };
-  owner.data.attached.set("p", { keepSize: false });
-  return { owner, frames };
-}
-
-function makeSerializer() {
+  } as unknown as Client;
+  owner.data.attached.set(paneId, { keepSize: false });
   let tail: Promise<unknown> = Promise.resolve();
   const serialize = <T>(_pane: string, run: () => T | Promise<T>): Promise<T> => {
     const next = tail.catch(() => {}).then(run);
     tail = next;
     return next;
   };
-  return { serialize, settled: () => tail.catch(() => {}) };
+  const delivery = createPendingDelivery({
+    options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
+    sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
+    submitText, authorizeSocket: () => {}, clientSnapshot, omo,
+    SUBMIT_DEADLINE_MS: deadline, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
+  } as unknown as Parameters<typeof createPendingDelivery>[0]);
+  const submit = (id: number, text: string, options: Pick<Frame<"submit">, "delivery" | "command_key" | "agent_only"> = {}) =>
+    delivery.pendingFrames.submit(owner, { type: "submit", id, pane_id: paneId, text, payload: text, delivery: "immediate", ...options });
+  const result = (id: number) => frames.find((frame) => frame.type === "submit-result" && frame.id === id);
+  const steer = (pending_id: string) => delivery.pendingFrames["pending-action"](owner, {
+    type: "pending-action", id: 2, pane_id: paneId, pending_id, action: "steer",
+  });
+  const steerResult = () => frames.find((frame) => frame.type === "pending-result" && frame.id === 2);
+  const queueAndSteer = async (text: string) => {
+    delivery.pending.status(paneId, "working");
+    await submit(1, text, { delivery: "queue" });
+    await steer(delivery.pending.list(owner, paneId)[0]!.id);
+    await tail.catch(() => {});
+  };
+  return { owner, submit, result, serialize, settled: () => tail.catch(() => {}), steer, steerResult, queueAndSteer };
 }
 
 describe("Unified target guard: arrival capture & transport-boundary enforcement", () => {
@@ -78,30 +110,20 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
 
     const submitted: string[] = [];
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText: async (_pane: string, text: string) => { submitted.push(text); },
-      authorizeSocket: () => {},
+    const { submit, result } = makeDelivery({
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: null, agent_status: "idle", focused: false, revision: 0 }] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      submitText: async (_pane: string, text: string) => { submitted.push(text); },
+    });
 
     // Bare node with no agent label must refuse with pending_target_changed and zero writes.
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "hello", payload: "hello", delivery: "immediate",
-    } as never);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    await submit(1, "hello");
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
     expect(submitted).toEqual([]);
 
     // Control: known interactive shell (bash) is still accepted.
     fg = { pid: 41000, name: "bash", argv: ["bash"] };
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 2, pane_id: "p", text: "echo ok", payload: "echo ok", delivery: "immediate",
-    } as never);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 2)).toMatchObject({ ok: true });
+    await submit(2, "echo ok");
+    expect(result(2)).toMatchObject({ ok: true });
     expect(submitted).toEqual(["echo ok"]);
   });
 
@@ -132,26 +154,14 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       writes.push(`paste:${text}`);
     });
 
-    const submitText = createSubmitText({
-      options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(),
-      terminalAttach: async () => false,
-      SUBMIT_DEADLINE_MS: 5_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 10, DRAFT_CLEAR_POLL_MS: 5, SUBMIT_DELAY_MS: 0,
-    });
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText, authorizeSocket: () => {},
+    const { submit, result } = makeDelivery({
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "codex", agent_status: "idle", focused: false, revision: 0 }] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      submitText: submission(),
+    });
 
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "do work", payload: "do work", delivery: "immediate",
-    } as never);
+    await submit(1, "do work");
     expect(writes).toEqual([]);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
   it("#6671: enforces Codex thread check on image-path messages and catches same-process thread switches during foreground confirm", async () => {
@@ -195,36 +205,22 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       writes.push(`paste:${text}`);
     });
 
-    const submitText = createSubmitText({
-      options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(),
-      terminalAttach: async () => false,
-      SUBMIT_DEADLINE_MS: 5_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 10, DRAFT_CLEAR_POLL_MS: 5, SUBMIT_DELAY_MS: 0,
-    });
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText, authorizeSocket: () => {},
+    const { submit, result } = makeDelivery({
       clientSnapshot: async () => ({ panes: [pane()] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      submitText: submission(),
+    });
 
     // Case 1: Image-path message (/tmp/probe.png) with a null token after disconnect must be refused!
     currentSelection = null;
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "check /tmp/probe.png", payload: "check /tmp/probe.png", delivery: "immediate",
-    } as never);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    await submit(1, "check /tmp/probe.png");
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
     expect(writes).toEqual([]);
 
     // Case 2: Image-path message whose Codex thread switches DURING foreground validation must be refused!
     currentSelection = { selection: "sel-A", threadId: "thread-A" };
     switchDuringConfirm = true;
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 2, pane_id: "p", text: "check /tmp/probe.png", payload: "check /tmp/probe.png", delivery: "immediate",
-    } as never);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 2)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    await submit(2, "check /tmp/probe.png");
+    expect(result(2)).toMatchObject({ ok: false, code: "pending_target_changed" });
     expect(writes).toEqual([]);
   });
 
@@ -254,28 +250,15 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       writes.push(text);
     });
 
-    const submitText = createSubmitText({
-      options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(),
-      terminalAttach: async () => false,
-      SUBMIT_DEADLINE_MS: 5_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 10, DRAFT_CLEAR_POLL_MS: 5, SUBMIT_DELAY_MS: 0,
-    });
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText, authorizeSocket: () => {},
+    const { submit, result } = makeDelivery({
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "omo", agent_status: "idle", focused: false, revision: 0 }] }),
+      submitText: submission(),
       omo: { sessionOf: () => ({ sessionId: "session-A", cwd: "/w" }) },
-      SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+    });
 
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "message for A only", payload: "message for A only",
-      delivery: "immediate", agent_only: true,
-    } as never);
+    await submit(1, "message for A only", { agent_only: true });
     expect(writes).toEqual([]);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
   it("#6647: holds queued OmO message when a due tracker refresh switches display from A to B (including Windows without live holder pin)", async () => {
@@ -293,80 +276,67 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       process.platform === "win32" ? { state: "none" } : { state: "held", sessionId: "session-B", pid: 41001, started: 1000, agentDir: "/tmp/omo" },
     );
 
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText: async () => {}, authorizeSocket: () => {},
+    const { submit, result } = makeDelivery({
       clientSnapshot: async () => {
         // Simulate due tracker refresh updating displayed session from A -> B during snapshot!
         displayed = "session-B";
         return { panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "omo", agent_status: "working", focused: false, revision: 0 }] };
       },
       omo: { sessionOf: () => ({ sessionId: displayed, cwd: "/w" }) },
-      SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+    });
 
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "for A", payload: "for A", delivery: "queue",
-    } as never);
-    const reply = frames.find((f) => f.type === "submit-result" && f.id === 1) as { ok?: boolean; pending?: { state: string; error?: { code: string } } };
+    await submit(1, "for A", { delivery: "queue" });
+    const reply = result(1) as { ok?: boolean; pending?: { state: string; error?: { code: string } } };
     expect(reply.ok).toBe(true);
     // Must be held (never silently bound to B), even on Windows!
     expect(reply.pending?.state).toBe("held");
     expect(reply.pending?.error?.code).toBe("pending_target_changed");
   });
 
-  it("#6651 (AGENT-GAP): fails closed on transitional no-agent snapshot while Agy owns pane, but allows new sends after Agy exits to another agent or shell", async () => {
-    const root = mkdtempSync(join(tmpdir(), "agy-reuse-"));
+  it("#6651 (AGENT-GAP): fails closed on transitional no-agent snapshot while Agy owns pane, but allows new sends after Agy exits to another agent or shell", () => withTempDir("agy-reuse-", async (root) => {
     const session = "00000000-0000-4000-8000-000000000009";
     const presenceDir = join(root, "presence");
     const logsDir = join(root, "brain", session, ".system_generated", "logs");
     const lockPath = join(presenceDir, `${session}.lock`);
     const ledgerPath = join(logsDir, "transcript_full.jsonl");
     const paneId = `p-reuse-${crypto.randomUUID()}`;
-    try {
-      mkdirSync(presenceDir, { recursive: true });
-      mkdirSync(logsDir, { recursive: true });
-      writeFileSync(lockPath, "");
-      writeFileSync(ledgerPath, '{"step_index":0,"type":"USER_INPUT"}\n');
+    mkdirSync(presenceDir, { recursive: true });
+    mkdirSync(logsDir, { recursive: true });
+    writeFileSync(lockPath, "");
+    writeFileSync(ledgerPath, '{"step_index":0,"type":"USER_INPUT"}\n');
 
-      // 1. Agy actively owns the pane.
-      let agyAlive = true;
-      spyOn(herdr, "paneProcessInfo").mockResolvedValue({
-        pane_id: paneId, shell_pid: 1000, foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }],
-      } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
-      spyOn(agyPresence, "heldPaths").mockResolvedValue([lockPath]);
-      spyOn(agyPresence, "processIdentity").mockImplementation(() => {
-        if (!agyAlive) throw Object.assign(new Error("process exited"), { code: "ESRCH" });
-        return { started: "1000" };
-      });
-      if (process.platform === "linux" || process.platform === "darwin") {
-        expect(await agyStore.resolveAgyStore({ agent: "agy", pane_id: paneId })).not.toBeNull();
-        expect(agyStore.agyOwnsPane(paneId)).toBe(true);
+    // 1. Agy actively owns the pane.
+    let agyAlive = true;
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+      pane_id: paneId, shell_pid: 1000, foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }],
+    } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+    spyOn(agyPresence, "heldPaths").mockResolvedValue([lockPath]);
+    spyOn(agyPresence, "processIdentity").mockImplementation(() => {
+      if (!agyAlive) throw Object.assign(new Error("process exited"), { code: "ESRCH" });
+      return { started: "1000" };
+    });
+    if (process.platform === "linux" || process.platform === "darwin") {
+      expect(await agyStore.resolveAgyStore({ agent: "agy", pane_id: paneId })).not.toBeNull();
+      expect(agyStore.agyOwnsPane(paneId)).toBe(true);
 
-        // Transitional agent: null snapshot while Agy is still alive must fail closed!
-        const duringAgy = captureSubmittedTarget(paneId, false, () => null, false);
-        expect(duringAgy.agyOwned).toBe(true);
-        expect(() => verifyAgyArrival(duringAgy, { agent: null })).toThrow(/terminal or agent session changed/);
+      // Transitional agent: null snapshot while Agy is still alive must fail closed!
+      const duringAgy = captureSubmittedTarget(paneId, false, () => null, false);
+      expect(duringAgy.agyOwned).toBe(true);
+      expect(() => verifyAgyArrival(duringAgy, { agent: null })).toThrow(/terminal or agent session changed/);
 
-        // A later submission can use the pane after Agy exits.
-        agyAlive = false;
-        const afterExit = captureSubmittedTarget(paneId, false, () => null, false);
-        expect(afterExit.agyOwned).toBe(false);
-        expect(() => verifyAgyArrival(afterExit, { agent: "codex" }, true)).not.toThrow();
-        expect(() => verifyAgyArrival(afterExit, { agent: null }, true)).not.toThrow();
-      } else {
-        spyOn(agyStore, "agyOwnsPane").mockReturnValue(true);
-        spyOn(agyStore, "agyVisit").mockReturnValue("visit-A");
-        const submitted = captureSubmittedTarget(paneId, false, () => null, false);
-        expect(() => verifyAgyArrival(submitted, { agent: null })).toThrow(/terminal or agent session changed/);
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+      // A later submission can use the pane after Agy exits.
+      agyAlive = false;
+      const afterExit = captureSubmittedTarget(paneId, false, () => null, false);
+      expect(afterExit.agyOwned).toBe(false);
+      expect(() => verifyAgyArrival(afterExit, { agent: "codex" }, true)).not.toThrow();
+      expect(() => verifyAgyArrival(afterExit, { agent: null }, true)).not.toThrow();
+    } else {
+      spyOn(agyStore, "agyOwnsPane").mockReturnValue(true);
+      spyOn(agyStore, "agyVisit").mockReturnValue("visit-A");
+      const submitted = captureSubmittedTarget(paneId, false, () => null, false);
+      expect(() => verifyAgyArrival(submitted, { agent: null })).toThrow(/terminal or agent session changed/);
     }
-  });
+  }));
 
   it("rejects a delayed Codex image-path submission when the thread switches while awaiting the serialized lane", async () => {
     spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
@@ -393,33 +363,21 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     spyOn(herdr, "agentPrompt").mockImplementation(async (_t, text) => { writes.push(`prompt:${text}`); });
     spyOn(herdr, "paneSendText").mockImplementation(async (_p, text) => { writes.push(`paste:${text}`); });
 
-    const submitText = createSubmitText({
-      options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(),
-      terminalAttach: async () => false,
-      SUBMIT_DEADLINE_MS: 5_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 10, DRAFT_CLEAR_POLL_MS: 5, SUBMIT_DELAY_MS: 0,
-    });
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText, authorizeSocket: () => {},
+    const { submit, result, serialize } = makeDelivery({
       clientSnapshot: async () => ({ panes: [pane()] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      submitText: submission(),
+    });
 
     // Hold the pane lane busy while the image-path frame arrives on thread A, then switch to thread B before releasing.
     const gate = Promise.withResolvers<void>();
     const blocker = serialize("p", () => gate.promise);
-    const pendingSubmit = delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "inspect /tmp/probe.png", payload: "inspect /tmp/probe.png", delivery: "immediate",
-    } as never);
+    const pendingSubmit = submit(1, "inspect /tmp/probe.png");
     currentSelection = { selection: "sel-B", threadId: "thread-B" };
     gate.resolve();
     await Promise.all([blocker, pendingSubmit]);
 
     expect(writes).toEqual([]);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
   it("queued Agy writer checks agyVisit synchronously after stillInFront catches a same-PID conversation switch", async () => {
@@ -444,32 +402,17 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       writes.push(text);
     });
 
-    const { owner, frames } = makeOwner();
-    const { serialize, settled } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText: async () => {}, authorizeSocket: () => {},
+    const { queueAndSteer, steerResult } = makeDelivery({
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "agy", agent_status: "working", focused: false, revision: 0 }] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+    });
 
-    delivery.pending.status("p", "working");
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "queued for visit-1", payload: "queued for visit-1", delivery: "queue",
-    } as never);
-    const row = delivery.pending.list(owner as never, "p")[0]!;
-    await delivery.pendingFrames["pending-action"](owner as never, {
-      type: "pending-action", id: 2, pane_id: "p", pending_id: row.id, action: "steer",
-    } as never);
-    await settled();
+    await queueAndSteer("queued for visit-1");
 
     expect(writes).toEqual([]);
-    expect(frames.find((f) => f.type === "pending-result" && f.id === 2)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(steerResult()).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
-  it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("#6651 (LEDGER-ABA): mints a new Agy visit when transcript inode is swapped A -> B -> A", async () => {
-    const root = mkdtempSync(join(tmpdir(), "agy-aba-"));
+  it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("#6651 (LEDGER-ABA): mints a new Agy visit when transcript inode is swapped A -> B -> A", () => withTempDir("agy-aba-", async (root) => {
     const session = "00000000-0000-4000-8000-000000000001";
     const presenceDir = join(root, "presence");
     const logsDir = join(root, "brain", session, ".system_generated", "logs");
@@ -477,49 +420,45 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     const ledgerPath = join(logsDir, "transcript_full.jsonl");
     const backupA = join(logsDir, "backup-a.jsonl");
     const otherB = join(logsDir, "other-b.jsonl");
-    try {
-      mkdirSync(presenceDir, { recursive: true });
-      mkdirSync(logsDir, { recursive: true });
-      writeFileSync(lockPath, "");
-      writeFileSync(ledgerPath, '{"step_index":0,"type":"USER_INPUT"}\n');
-      writeFileSync(otherB, '{"step_index":0,"type":"USER_INPUT"}\n');
+    mkdirSync(presenceDir, { recursive: true });
+    mkdirSync(logsDir, { recursive: true });
+    writeFileSync(lockPath, "");
+    writeFileSync(ledgerPath, '{"step_index":0,"type":"USER_INPUT"}\n');
+    writeFileSync(otherB, '{"step_index":0,"type":"USER_INPUT"}\n');
 
-      const paneId = `p-aba-${crypto.randomUUID()}`;
-      spyOn(herdr, "paneProcessInfo").mockResolvedValue({
-        pane_id: paneId, shell_pid: 1000, foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }],
-      } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
-      spyOn(agyPresence, "heldPaths").mockResolvedValue([lockPath]);
-      spyOn(agyPresence, "processIdentity").mockReturnValue({ started: "1000" });
+    const paneId = `p-aba-${crypto.randomUUID()}`;
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+      pane_id: paneId, shell_pid: 1000, foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }],
+    } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+    spyOn(agyPresence, "heldPaths").mockResolvedValue([lockPath]);
+    spyOn(agyPresence, "processIdentity").mockReturnValue({ started: "1000" });
 
-      const pane = { agent: "agy", pane_id: paneId };
-      // 1. Observe inode A
-      const s1 = await agyStore.resolveAgyStore(pane);
-      expect(s1).not.toBeNull();
-      const visit1 = agyStore.agyVisit(paneId);
-      expect(visit1).toBeDefined();
+    const pane = { agent: "agy", pane_id: paneId };
+    // 1. Observe inode A
+    const s1 = await agyStore.resolveAgyStore(pane);
+    expect(s1).not.toBeNull();
+    const visit1 = agyStore.agyVisit(paneId);
+    expect(visit1).toBeDefined();
 
-      // 2. Replace ledger with another regular file (inode B) and observe
-      renameSync(ledgerPath, backupA);
-      renameSync(otherB, ledgerPath);
-      const s2 = await agyStore.resolveAgyStore(pane);
-      expect(s2).not.toBeNull();
-      const visit2 = agyStore.agyVisit(paneId);
-      expect(visit2).toBeDefined();
-      expect(visit2).not.toBe(visit1);
+    // 2. Replace ledger with another regular file (inode B) and observe
+    renameSync(ledgerPath, backupA);
+    renameSync(otherB, ledgerPath);
+    const s2 = await agyStore.resolveAgyStore(pane);
+    expect(s2).not.toBeNull();
+    const visit2 = agyStore.agyVisit(paneId);
+    expect(visit2).toBeDefined();
+    expect(visit2).not.toBe(visit1);
 
-      // Restoring the original file must not restore its old visit.
-      renameSync(ledgerPath, otherB);
-      renameSync(backupA, ledgerPath);
-      const s3 = await agyStore.resolveAgyStore(pane);
-      expect(s3).not.toBeNull();
-      const visit3 = agyStore.agyVisit(paneId);
-      expect(visit3).toBeDefined();
-      expect(visit3).not.toBe(visit2);
-      expect(visit3).not.toBe(visit1);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    // Restoring the original file must not restore its old visit.
+    renameSync(ledgerPath, otherB);
+    renameSync(backupA, ledgerPath);
+    const s3 = await agyStore.resolveAgyStore(pane);
+    expect(s3).not.toBeNull();
+    const visit3 = agyStore.agyVisit(paneId);
+    expect(visit3).toBeDefined();
+    expect(visit3).not.toBe(visit2);
+    expect(visit3).not.toBe(visit1);
+  }));
 
   it("#6667: agy steering withholds Alt+M on late log append during screen refresh and does not report silent success on idle without receipt", async () => {
     const BAR = "─".repeat(40);
@@ -608,27 +547,14 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       if (keys.includes("Enter")) entered = true;
     });
 
-    const { owner, frames } = makeOwner();
-    const { serialize, settled } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText: async () => {}, authorizeSocket: () => {},
+    const { queueAndSteer, steerResult } = makeDelivery({
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "agy", agent_status: "working", focused: false, revision: 0 }] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      deadline: 45_000,
+    });
 
-    delivery.pending.status("p", "working");
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "X", payload: "X", delivery: "queue",
-    } as never);
-    const row = delivery.pending.list(owner as never, "p")[0]!;
-    await delivery.pendingFrames["pending-action"](owner as never, {
-      type: "pending-action", id: 2, pane_id: "p", pending_id: row.id, action: "steer",
-    } as never);
-    await settled();
+    await queueAndSteer("X");
     expect(typed).not.toContain("alt+m");
-    expect(frames.find((f) => f.type === "pending-result" && f.id === 2)).toMatchObject({ ok: false, code: "agy_send_now_queued" });
+    expect(steerResult()).toMatchObject({ ok: false, code: "agy_send_now_queued" });
   });
 
   function standaloneCodex() {
@@ -657,25 +583,11 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       writes.push(`prompt:${text}`);
     });
 
-    const submitText = createSubmitText({
-      options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(),
-      terminalAttach: async () => false,
-      SUBMIT_DEADLINE_MS: 5_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 10, DRAFT_CLEAR_POLL_MS: 5, SUBMIT_DELAY_MS: 0,
-    });
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText, authorizeSocket: () => {},
+    const { submit, result, serialize } = makeDelivery({
       clientSnapshot: async () => ({ panes: [pane()] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      submitText: submission(),
+    });
 
-    const submit = (id: number, text: string) => delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id, pane_id: "p", text, payload: text, delivery: "immediate",
-    } as never);
-    const result = (id: number) => frames.find((f) => f.type === "submit-result" && f.id === id);
     return { live, submit, result, writes, serialize };
   }
 
@@ -788,32 +700,22 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       expect(agyStore.agyOwnsPane(paneId)).toBe(true);
 
       const submitted: string[] = [];
-      const { owner, frames } = makeOwner();
-      owner.data.attached.set(paneId, { keepSize: false });
-      const { serialize } = makeSerializer();
-      const delivery = createPendingDelivery({
-        options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-        sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-        submitText: async (_p: string, text: string) => { submitted.push(text); },
-        authorizeSocket: () => {},
+      const { submit, result } = makeDelivery({
+        paneId,
         clientSnapshot: async () => ({ panes: [{ pane_id: paneId, terminal_id: paneId, workspace_id: "w", tab_id: "t", agent: "codex", agent_status: "idle", focused: false, revision: 0 }] }),
-        omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-      } as unknown as Parameters<typeof createPendingDelivery>[0]);
+        submitText: async (_pane: string, text: string) => { submitted.push(text); },
+      });
 
       // Unexpected OS error (EACCES) during arrival capture must produce a correlated submit-result refusal, never throw uncaught.
       mode = "eacces";
-      await delivery.pendingFrames.submit(owner as never, {
-        type: "submit", id: 1, pane_id: paneId, text: "hi", payload: "hi", delivery: "immediate",
-      } as never);
-      expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false });
+      await submit(1, "hi");
+      expect(result(1)).toMatchObject({ ok: false });
       expect(submitted).toEqual([]);
 
       // ENOENT (process exited on Linux) must clear Agy ownership and let the replacement Codex send succeed!
       mode = "enoent";
-      await delivery.pendingFrames.submit(owner as never, {
-        type: "submit", id: 2, pane_id: paneId, text: "hello codex", payload: "hello codex", delivery: "immediate",
-      } as never);
-      expect(frames.find((f) => f.type === "submit-result" && f.id === 2)).toMatchObject({ ok: true });
+      await submit(2, "hello codex");
+      expect(result(2)).toMatchObject({ ok: true });
       expect(submitted).toEqual(["hello codex"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -855,23 +757,15 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       writes.push(keys.join(","));
     });
 
-    const { owner, frames } = makeOwner();
-    const { serialize, settled } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText: async () => {}, authorizeSocket: () => {},
+    const { submit, result, settled } = makeDelivery({
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "pi", agent_status: "idle", focused: false, revision: 0 }] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+    });
 
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "for branch A", payload: "for branch A", delivery: "immediate",
-    } as never);
+    await submit(1, "for branch A");
     await settled();
 
     expect(writes).toEqual(["paste:\u001b[200~for branch A\u001b[201~"]);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "submit_changed" });
+    expect(result(1)).toMatchObject({ ok: false, code: "submit_changed" });
     rmSync(sessionDir, { recursive: true, force: true });
   });
 
@@ -887,36 +781,27 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
 
     const submitted: string[] = [];
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText: async (_p: string, text: string) => { submitted.push(text); },
-      authorizeSocket: () => {},
+    const { submit, result, serialize } = makeDelivery({
       clientSnapshot: async () => ({
         panes: [{
           pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t",
           agent: exitedToShell ? null : "omo", agent_status: "idle", focused: false, revision: 0,
         }],
       }),
-      omo: { sessionOf: () => (exitedToShell ? null : { sessionId: "session-A", cwd: "/w" }) },
-      SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      submitText: async (_pane: string, text: string) => { submitted.push(text); }, omo: { sessionOf: () => (exitedToShell ? null : { sessionId: "session-A", cwd: "/w" }) },
+    });
 
     const gate = Promise.withResolvers<void>();
     const blocker = serialize("p", () => gate.promise);
     // Ordinary immediate Chat message (agent_only omitted) arrives while OmO session-A is displayed.
-    const pendingSubmit = delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "rm -rf /tmp/demo", payload: "rm -rf /tmp/demo", delivery: "immediate",
-    } as never);
+    const pendingSubmit = submit(1, "rm -rf /tmp/demo");
     // OmO exits to bash before the lane runs!
     exitedToShell = true;
     gate.resolve();
     await Promise.all([blocker, pendingSubmit]);
 
     expect(submitted).toEqual([]);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
   it.skipIf(process.platform === "win32")("queued OmO transport guard receives the verified pane cwd even when tracker has no session yet", async () => {
@@ -950,26 +835,17 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       writes.push(keys.join(","));
     });
 
-    const { owner, frames } = makeOwner();
-    const { serialize, settled } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText: async () => {}, authorizeSocket: () => {},
+    const { submit, result, settled } = makeDelivery({
       clientSnapshot: async () => ({
         panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", cwd: "/work/project", agent: "omo", agent_status: "idle", focused: false, revision: 0 }],
       }),
       // Display tracker has no session yet before the first transcript exists.
-      omo: { sessionOf: () => null },
-      SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+    });
 
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "first queued msg", payload: "first queued msg", delivery: "queue",
-    } as never);
+    await submit(1, "first queued msg", { delivery: "queue" });
     await settled();
 
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: true });
+    expect(result(1)).toMatchObject({ ok: true });
     expect(writes).toEqual(["paste:\u001b[200~first queued msg\u001b[201~", "Enter"]);
     expect(seenCwds.every((cwd) => cwd === "/work/project")).toBe(true);
   });
@@ -1008,20 +884,12 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41000, name: "powershell.exe", argv: HC_SHELL }],
     } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
     const submitted: string[] = [];
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText: async (_p: string, text: string) => { submitted.push(text); },
-      authorizeSocket: () => {},
+    const { submit, result } = makeDelivery({
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: null, agent_status: "idle", focused: false, revision: 0 }] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "dir", payload: "dir", delivery: "immediate",
-    } as never);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: true });
+      submitText: async (_pane: string, text: string) => { submitted.push(text); },
+    });
+    await submit(1, "dir");
+    expect(result(1)).toMatchObject({ ok: true });
     expect(submitted).toEqual(["dir"]);
   });
 
@@ -1060,30 +928,18 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     spyOn(herdr, "agentPrompt").mockImplementation(async (_t, text) => { typed.push(text); });
     spyOn(herdr, "paneSendText").mockImplementation(async (_p, text) => { typed.push(text); });
 
-    const submitText = createSubmitText({
-      options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(),
-      terminalAttach: async () => false,
-      SUBMIT_DEADLINE_MS: 5_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 10, DRAFT_CLEAR_POLL_MS: 5, SUBMIT_DELAY_MS: 0,
-    });
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText, authorizeSocket: () => {},
+    const { submit, result } = makeDelivery({
       clientSnapshot: async () => ({ panes: [pane] }),
+      submitText: submission(),
       omo: { sessionOf: () => ({ sessionId: "session-A", cwd: "/w" }) },
-      SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+    });
 
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "/efforts high", payload: "/efforts high", delivery: "immediate",
-    } as never);
+    await submit(1, "/efforts high");
 
     expect(liveSession).toBe("session-B");
     expect(controlCalls).toEqual(["get_available_thinking_levels"]);
     expect(typed).toEqual([]);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
   it("#6665: parses a live Pi dialog above a compact meter and rejects it once a new input prompt appears below the meter", () => {
@@ -1100,8 +956,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(parsePrompt("pi", staleScreen)).toBeNull();
   });
 
-  it("#6691: verifies both the conversation and input focus around the last lookup", async () => {
-    const root = mkdtempSync(join(tmpdir(), "codex-queued-guard-"));
+  it("#6691: verifies both the conversation and input focus around the last lookup", () => withTempDir("codex-queued-guard-", async (root) => {
     const home = join(root, "codex");
     const rolloutA = join(home, "sessions", "rollout-a.jsonl");
     const rolloutB = join(home, "sessions", "rollout-b.jsonl");
@@ -1110,54 +965,50 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     const openMenu = (at: number) => `\n• ${said}\n• Queued follow-up inputs\n  1 of 1\n  Which split?\n  ${at === 0 ? "›" : " "} 1. train\n  ${at === 1 ? "›" : " "} 2. test\n  ${at === 2 ? "›" : " "} 3. Other\n  enter submit   ctrl+] skip   alt+↓ main prompt\n`;
     const item = (payload: unknown) => `${JSON.stringify({ type: "response_item", payload })}\n`;
     const ask = (call: string) => item({ type: "function_call", name: "request_user_input_async", call_id: call, arguments: JSON.stringify({ questions: [{ title: "Which split?", options: ["train", "test"] }] }) });
-    try {
-      mkdirSync(join(home, "sessions"), { recursive: true });
-      writeFileSync(rolloutA, `${JSON.stringify({ type: "session_meta", payload: { id: "thread-a", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_1")}`);
-      writeFileSync(rolloutB, `${JSON.stringify({ type: "session_meta", payload: { id: "thread-b", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_2")}`);
+    mkdirSync(join(home, "sessions"), { recursive: true });
+    writeFileSync(rolloutA, `${JSON.stringify({ type: "session_meta", payload: { id: "thread-a", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_1")}`);
+    writeFileSync(rolloutB, `${JSON.stringify({ type: "session_meta", payload: { id: "thread-b", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_2")}`);
 
-      let activeScreen = collapsed;
-      let activeRollout = rolloutA;
-      let pathReads = 0;
-      let moveCursorAt = 0;
-      let switchRolloutAt = 0;
-      let screenReads = 0;
+    let activeScreen = collapsed;
+    let activeRollout = rolloutA;
+    let pathReads = 0;
+    let moveCursorAt = 0;
+    let switchRolloutAt = 0;
+    let screenReads = 0;
 
-      spyOn(codexMod, "paneCodexHomePlaced").mockResolvedValue({ placed: true, home });
-      spyOn(codexMod, "codexTranscriptPath").mockImplementation(async () => {
-        pathReads++;
-        if (pathReads === moveCursorAt) activeScreen = openMenu(1);
-        return { path: activeRollout } as Awaited<ReturnType<typeof codexMod.codexTranscriptPath>>;
-      });
-      spyOn(herdr, "paneRead").mockImplementation(async () => {
-        screenReads++;
-        if (screenReads === switchRolloutAt) activeRollout = rolloutB;
-        return { text: activeScreen } as Awaited<ReturnType<typeof herdr.paneRead>>;
-      });
+    spyOn(codexMod, "paneCodexHomePlaced").mockResolvedValue({ placed: true, home });
+    spyOn(codexMod, "codexTranscriptPath").mockImplementation(async () => {
+      pathReads++;
+      if (pathReads === moveCursorAt) activeScreen = openMenu(1);
+      return { path: activeRollout } as Awaited<ReturnType<typeof codexMod.codexTranscriptPath>>;
+    });
+    spyOn(herdr, "paneRead").mockImplementation(async () => {
+      screenReads++;
+      if (screenReads === switchRolloutAt) activeRollout = rolloutB;
+      return { text: activeScreen } as Awaited<ReturnType<typeof herdr.paneRead>>;
+    });
 
-      const read = await readKnownPrompt("p", { cwd: root, agent_status: "working", agent_session: null }, "codex", home);
-      expect(read.prompt).not.toBeNull();
-      const queued = parsedByPublicPrompt.get(read.prompt!)!;
-      const menu = parsePrompt("codex", openMenu(0))!;
-      expect(menu.responder).toBe("codex-async-question");
+    const read = await readKnownPrompt("p", { cwd: root, agent_status: "working", agent_session: null }, "codex", home);
+    expect(read.prompt).not.toBeNull();
+    const queued = parsedByPublicPrompt.get(read.prompt!)!;
+    const menu = parsePrompt("codex", openMenu(0))!;
+    expect(menu.responder).toBe("codex-async-question");
 
-      const check = ({ switchAt = 0, moveAt = 0 } = {}) => {
-        activeScreen = openMenu(0);
-        activeRollout = rolloutA;
-        pathReads = screenReads = 0;
-        switchRolloutAt = switchAt;
-        moveCursorAt = moveAt;
-        return queuedQuestionCurrent("p", queued, { menu, cursor: 0 });
-      };
-      expect(await check()).toBe(true);
-      const views = screenReads;
-      expect(views).toBeGreaterThan(0);
-      for (let switchAt = 1; switchAt <= views; switchAt++) expect(await check({ switchAt })).toBe(false);
-      expect(await check({ moveAt: 2 })).toBe(false);
-      expect(await check({ moveAt: 3 })).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    const check = ({ switchAt = 0, moveAt = 0 } = {}) => {
+      activeScreen = openMenu(0);
+      activeRollout = rolloutA;
+      pathReads = screenReads = 0;
+      switchRolloutAt = switchAt;
+      moveCursorAt = moveAt;
+      return queuedQuestionCurrent("p", queued, { menu, cursor: 0 });
+    };
+    expect(await check()).toBe(true);
+    const views = screenReads;
+    expect(views).toBeGreaterThan(0);
+    for (let switchAt = 1; switchAt <= views; switchAt++) expect(await check({ switchAt })).toBe(false);
+    expect(await check({ moveAt: 2 })).toBe(false);
+    expect(await check({ moveAt: 3 })).toBe(false);
+  }));
 
   it("keeps ambiguous fallback Enter timeouts uncertain under command_key instead of returning FALLBACK_ENTER_WITHHELD_MESSAGE", async () => {
     const pane = { pane_id: "p", terminal_id: "t1", agent: null, agent_status: "idle", agent_session: null, cwd: "/w" };
@@ -1183,45 +1034,28 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       throw new herdr.HerdrError("timeout", "herdr pane.send_keys timed out after 10000ms");
     });
 
-    const submitText = createSubmitText({
-      options: { submitDelayMs: 0 }, attachments: new Map(), lastTyped: new Map(),
-      terminalAttach: async () => true, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-      DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 1,
-    });
-    const { owner, frames } = makeOwner();
-    owner.data.commandBrowser = "browser-1";
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText, authorizeSocket: () => {},
+    const { owner, submit, result } = makeDelivery({
       clientSnapshot: async () => ({ panes: [pane] }),
-      omo: { sessionOf: () => null },
-      SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
+    });
+    owner.data.commandBrowser = "browser-1";
 
     const commandKey = "11111111-1111-4111-8111-111111111111";
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "deploy", payload: "deploy", delivery: "immediate", command_key: commandKey,
-    } as never);
-    const firstReply = frames.find((f) => f.type === "submit-result" && f.id === 1);
+    await submit(1, "deploy", { command_key: commandKey });
+    const firstReply = result(1);
     expect(firstReply).toMatchObject({ ok: false, code: "timeout" });
     expect(firstReply?.message).not.toBe(FALLBACK_ENTER_WITHHELD_MESSAGE);
     expect(writes).toEqual(["paste:deploy", "keys:Enter"]);
 
     // Unchanged retry with the same command_key must replay the cached timeout fault rather than re-pasting/re-executing.
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 2, pane_id: "p", text: "deploy", payload: "deploy", delivery: "immediate", command_key: commandKey,
-    } as never);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 2)).toMatchObject({ ok: false, code: "timeout" });
+    await submit(2, "deploy", { command_key: commandKey });
+    expect(result(2)).toMatchObject({ ok: false, code: "timeout" });
     expect(writes).toEqual(["paste:deploy", "keys:Enter"]);
 
     // Control: when Enter is provably withheld before handoff (cancelled), submit_partial + FALLBACK_ENTER_WITHHELD_MESSAGE is returned.
     enterBehavior = "cancelled";
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 3, pane_id: "p", text: "deploy", payload: "deploy", delivery: "immediate", command_key: "22222222-2222-4222-8222-222222222222",
-    } as never);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 3)).toMatchObject({
+    await submit(3, "deploy", { command_key: "22222222-2222-4222-8222-222222222222" });
+    expect(result(3)).toMatchObject({
       ok: false, code: "submit_partial", message: FALLBACK_ENTER_WITHHELD_MESSAGE,
     });
   });
@@ -1262,35 +1096,20 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       });
       spyOn(herdr, "paneSendKeys").mockImplementation(async () => { writes.push("Enter"); });
 
-      const submitText = createSubmitText({
-        options: { submitDelayMs: 0 }, attachments: new Map(), lastTyped: new Map(),
-        terminalAttach: async () => true, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-        DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 1,
-      });
-      const { owner, frames } = makeOwner();
-      const { serialize } = makeSerializer();
-      const delivery = createPendingDelivery({
-        options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-        sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-        submitText, authorizeSocket: () => {},
+      const { submit, result } = makeDelivery({
         clientSnapshot: async () => ({ panes: [pane] }),
-        omo: { sessionOf: () => null },
-        SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-      } as unknown as Parameters<typeof createPendingDelivery>[0]);
+        submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
+      });
 
       // Case 1: Busy at admission -> refused before any write.
-      await delivery.pendingFrames.submit(owner as never, {
-        type: "submit", id: 1, pane_id: "p", text: "echo hi", payload: "echo hi", delivery: "immediate",
-      } as never);
-      expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+      await submit(1, "echo hi");
+      expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
       expect(writes).toEqual([]);
 
       // Case 2: Idle at admission, then node.exe spawns before transport confirm -> refused at transport boundary!
       rows = [shellRow, conhostRow];
-      await delivery.pendingFrames.submit(owner as never, {
-        type: "submit", id: 2, pane_id: "p", text: "echo hi", payload: "echo hi", delivery: "immediate",
-      } as never);
-      expect(frames.find((f) => f.type === "submit-result" && f.id === 2)).toMatchObject({ ok: false, code: "pending_target_changed" });
+      await submit(2, "echo hi");
+      expect(result(2)).toMatchObject({ ok: false, code: "pending_target_changed" });
       expect(writes).toEqual([]);
     } finally {
       Object.defineProperty(process, "platform", platformDesc);
@@ -1324,36 +1143,22 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
         writes.push(`paste:${text}`);
       });
 
-      const submitText = createSubmitText({
-        options: { submitDelayMs: 0 }, attachments: new Map(), lastTyped: new Map(),
-        terminalAttach: async () => true, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-        DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 1,
-      });
-      const { owner, frames } = makeOwner();
-      const { serialize } = makeSerializer();
-      const delivery = createPendingDelivery({
-        options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-        sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-        submitText, authorizeSocket: () => {},
+      const { submit, result } = makeDelivery({
         clientSnapshot: async () => ({ panes: [pane] }),
+        submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
         omo: { sessionOf: () => displayedSession },
-        SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-      } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      });
 
       // Case 1: OmO switches session-A -> session-B during transport confirm.
-      await delivery.pendingFrames.submit(owner as never, {
-        type: "submit", id: 1, pane_id: "p", text: "hi", payload: "hi", delivery: "immediate",
-      } as never);
-      expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: false, code: "pending_target_changed" });
+      await submit(1, "hi");
+      expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
       expect(writes).toEqual([]);
 
       // Case 2: OmO tracker loses session-A -> null during transport confirm.
       displayedSession = { sessionId: "session-A", cwd: "C:\\work" };
       nextDuringConfirm = null;
-      await delivery.pendingFrames.submit(owner as never, {
-        type: "submit", id: 2, pane_id: "p", text: "hi", payload: "hi", delivery: "immediate",
-      } as never);
-      expect(frames.find((f) => f.type === "submit-result" && f.id === 2)).toMatchObject({ ok: false, code: "pending_target_changed" });
+      await submit(2, "hi");
+      expect(result(2)).toMatchObject({ ok: false, code: "pending_target_changed" });
       expect(writes).toEqual([]);
     } finally {
       Object.defineProperty(process, "platform", platformDesc);
@@ -1413,38 +1218,23 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       keysSent.push(...keys);
     });
 
-    const submitText = createSubmitText({
-      options: { submitDelayMs: 0 }, attachments: new Map(), lastTyped: new Map(),
-      terminalAttach: async () => true, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-      DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 1,
-    });
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText, authorizeSocket: () => {},
+    const { submit, result, steer, steerResult } = makeDelivery({
       clientSnapshot: async () => ({ panes: [pane] }),
-      omo: { sessionOf: () => null },
-      SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
+    });
 
     // Hold the message first, then trigger explicit Send now ("steer").
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "follow up", payload: "follow up", delivery: "hold",
-    } as never);
-    const heldReply = frames.find((f) => f.type === "submit-result" && f.id === 1);
+    await submit(1, "follow up", { delivery: "hold" });
+    const heldReply = result(1);
     const heldId = (heldReply?.pending as { id: string } | undefined)?.id ?? "";
     expect(heldId).not.toBe("");
 
-    await delivery.pendingFrames["pending-action"](owner as never, {
-      type: "pending-action", id: 2, pane_id: "p", pending_id: heldId, action: "steer",
-    } as never);
+    await steer(heldId);
 
     expect(enterSent).toBe(true);
     expect(altMAttempted).toBe(true);
     expect(keysSent).not.toContain("alt+m");
-    expect(frames.find((f) => f.type === "pending-result" && f.id === 2)).toMatchObject({ ok: false, code: "submit_changed" });
+    expect(steerResult()).toMatchObject({ ok: false, code: "submit_changed" });
   });
 
   for (const scenario of ["stable", "replaced", "expired before paste", "expired after paste"]) it.skipIf(process.platform === "win32")(`#6654: rechecks a shell with the same PID at paste time (${scenario})`, async () => {
@@ -1479,31 +1269,19 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       if (scenario === "expired after paste") clock.mockReturnValue(now + 5001);
     });
 
-    const submitText = createSubmitText({
-      options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(),
-      terminalAttach: async () => true,
-      SUBMIT_DEADLINE_MS: 5_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 10, DRAFT_CLEAR_POLL_MS: 5, SUBMIT_DELAY_MS: 0,
-    });
-    const { owner, frames } = makeOwner();
-    const { serialize } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText, authorizeSocket: () => {},
+    const { submit, result } = makeDelivery({
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: null, agent_status: "idle", focused: false, revision: 0 }] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      submitText: submission({ attach: true }),
+    });
 
-    await delivery.pendingFrames.submit(owner as never, {
-      type: "submit", id: 1, pane_id: "p", text: "do work", payload: "do work", delivery: "immediate",
-    } as never);
+    await submit(1, "do work");
     if (scenario === "stable" || scenario === "expired after paste") {
       expect(writes).toEqual(["paste:do work:bash", "Enter:bash"]);
-      expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({ ok: true });
+      expect(result(1)).toMatchObject({ ok: true });
       return;
     }
     expect(writes).toEqual([]);
-    expect(frames.find((f) => f.type === "submit-result" && f.id === 1)).toMatchObject({
+    expect(result(1)).toMatchObject({
       ok: false, code: scenario === "replaced" ? "pending_target_changed" : "submit_timeout",
     });
   });
@@ -1539,29 +1317,16 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       if (keys.includes("Enter")) entered = true;
     });
 
-    const { owner, frames } = makeOwner();
-    const { serialize, settled } = makeSerializer();
-    const delivery = createPendingDelivery({
-      options: { submitDelayMs: 0 }, clients: new Set([owner]), attachments: new Map(),
-      sight: () => ({ facts: () => FACTS, write: () => {} }), serialize, lastTyped: new Map(),
-      submitText: async () => {}, authorizeSocket: () => {},
+    const { queueAndSteer, steerResult } = makeDelivery({
       clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "agy", agent_status: entered ? "idle" : "working", focused: false, revision: 0 }] }),
-      omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
-    } as unknown as Parameters<typeof createPendingDelivery>[0]);
+      deadline: 45_000,
+    });
 
     try {
-      delivery.pending.status("p", "working");
-      await delivery.pendingFrames.submit(owner as never, {
-        type: "submit", id: 1, pane_id: "p", text: "X", payload: "X", delivery: "queue",
-      } as never);
-      const row = delivery.pending.list(owner as never, "p")[0]!;
-      await delivery.pendingFrames["pending-action"](owner as never, {
-        type: "pending-action", id: 2, pane_id: "p", pending_id: row.id, action: "steer",
-      } as never);
-      await settled();
+      await queueAndSteer("X");
       expect(typed).toContain("Enter");
       expect(typed).not.toContain("alt+m");
-      expect(frames.find((f) => f.type === "pending-result" && f.id === 2)).toMatchObject({ ok: false, code: "submit_changed" });
+      expect(steerResult()).toMatchObject({ ok: false, code: "submit_changed" });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
