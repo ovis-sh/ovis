@@ -1933,6 +1933,19 @@ describe("transcript pages", () => {
   const texts = (turns: { parts: { kind: string; text?: string; output?: string }[] }[]) =>
     turns.map((turn) => turn.parts.map((part) => part.kind === "tool" ? `[${part.output}]` : part.text).join(" "));
 
+  it("keeps only the suffix after the last OMP context reset, on a live page and a cold read", () => {
+    const path = join(temp(), "reset.jsonl");
+    const reset = JSON.stringify({ type: "custom", customType: "context_clear" });
+    const row = (content: string) => JSON.stringify({ type: "message", message: { role: "user", content } });
+    const shown = () => texts(transcriptPage("omp-transcript", path).turns);
+    writeFileSync(path, [row("first"), reset, row("second"), ""].join("\n"));
+    expect(shown()).toEqual(["second"]);
+    appendFileSync(path, [reset, row("한글"), row("tail"), ""].join("\n"));
+    expect(shown()).toEqual(["한글", "tail"]);
+    forgetTranscriptState();
+    expect(shown()).toEqual(["한글", "tail"]);
+  });
+
   it("uses the last omp settings between the metadata head and the visible page (#279)", () => {
     const path = join(temp(), "omp.jsonl");
     writeFileSync(path, [
