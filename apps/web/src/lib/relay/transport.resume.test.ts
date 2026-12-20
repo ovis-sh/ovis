@@ -308,9 +308,10 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, wall
 
   /**
    * The PC's pane, as its terminal bridge answers this app: what reached it, its attaches, and the pings it answers.
-   * `controls`: each frame that changes what the PC holds for a pane (`type pane_id`), in the order it came.
+   * `controls`: each frame that changes what the PC holds for a pane (`type pane_id`), in the order it came; `grids`, the
+   * grid each resize and watch asked for (`type pane_id colsxrows`).
    */
-  const pane = { received: [] as string[], roles: [] as string[], attaches: 0, controls: [] as string[], holdPongs: false, heldPongs: [] as { stream: WsStream; id: number }[], holdReceipts: false };
+  const pane = { received: [] as string[], roles: [] as string[], attaches: 0, controls: [] as string[], grids: [] as string[], holdPongs: false, heldPongs: [] as { stream: WsStream; id: number }[], holdReceipts: false };
   const http: string[] = [];
   let slow: () => void = () => {};
   const slowAnswered = new Promise<void>((resolve) => { slow = resolve; });
@@ -318,8 +319,9 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, wall
   const bridge = (stream: WsStream): void => {
     const attached = new Set<string>();
     stream.onMessage = (raw) => {
-      const message = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw)) as { type: string; id?: number; pane_id?: string; text?: string; enabled?: boolean };
-      if (["attach", "detach", "conversation-watch", "resize", "release-size"].includes(message.type)) pane.controls.push(`${message.type} ${message.pane_id}`);
+      const message = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw)) as { type: string; id?: number; pane_id?: string; text?: string; enabled?: boolean; cols?: number; rows?: number };
+      if (["attach", "detach", "conversation-watch", "resize", "release-size", "watch", "unwatch"].includes(message.type)) pane.controls.push(`${message.type} ${message.pane_id}`);
+      if (message.type === "resize" || message.type === "watch") pane.grids.push(`${message.type} ${message.pane_id} ${message.cols}x${message.rows}`);
       if (message.type === "attach") { pane.attaches++; attached.add(message.pane_id!); reply(stream, { type: "input-ready", pane_id: message.pane_id, ready: true }); }
       else if (message.type === "detach") attached.delete(message.pane_id!);
       // as the PC's own bridge (core/terminals.ts): Chat's interest needs the pane attached on this stream
@@ -343,7 +345,7 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, wall
       signal();
     };
     stream.accept();
-    reply(stream, { type: "features", features: ["ping", "input-receipt", ...keysReceipt ? ["keys-receipt"] : [], "input-ready", "submit", "pending-input", "secret-input", "conversation-watch"], connection: "c1" });
+    reply(stream, { type: "features", features: ["ping", "input-receipt", ...keysReceipt ? ["keys-receipt"] : [], "input-ready", "submit", "pending-input", "secret-input", "conversation-watch", "watch"], connection: "c1" });
   };
   const dispatch = (async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
@@ -2437,5 +2439,49 @@ describe("Pane frames while the carrier is down: once the same stream resumes, t
     h.clock.advance(0);
     await until(() => h.opened("e2ee_hello") === 2 && h.socket.canInput(PANE) && h.socket.canInput("w1:p2"), "the fresh channel and its panes");
     expect(h.pane.controls).toEqual([`attach ${PANE}`, `attach ${PANE}`, "attach w1:p2"]);
+  });
+
+  it("a pane let go into a read-only view while the relay reconnects is let go and viewed at the PC, at the view's last grid", async () => {
+    const h = await setup();
+    const tap = await down(h);
+    // the pane's release (terminalPresence.ts): its attach goes, and a read-only view of it takes the attach's place
+    h.socket.detach(PANE);
+    expect(h.socket.watch(PANE, 80, 24)).toBe(true);
+    // the released terminal resized meanwhile, and the view follows its grid
+    for (let cols = 81; cols <= 120; cols++) h.socket.watch(PANE, cols, 30);
+    tap.release("toPhone");
+    await h.resumed();
+    h.socket.attach("w1:p2", 80, 24);
+    await until(() => h.pane.controls.includes("attach w1:p2"), "the second pane's attach at the PC");
+    expect(h.pane.controls).toEqual([`attach ${PANE}`, `detach ${PANE}`, `watch ${PANE}`, "attach w1:p2"]);
+    expect(h.pane.grids).toEqual([`watch ${PANE} 120x30`]);
+    expect([h.opened("e2ee_hello"), h.disconnects]).toEqual([1, 0]);
+  });
+
+  it("a pane resized over and over while the relay reconnects gets one resize at the PC, at its last size", async () => {
+    const h = await setup();
+    const tap = await down(h);
+    for (let step = 1; step <= 1_000; step++) h.socket.resize(PANE, 80 + (step % 50), 24 + (step % 20));
+    h.socket.resize(PANE, 120, 40);
+    tap.release("toPhone");
+    await h.resumed();
+    h.socket.watchConversation(PANE, true);
+    await until(() => h.pane.controls.includes(`conversation-watch ${PANE}`), "Chat's watch at the PC");
+    expect(h.pane.controls).toEqual([`attach ${PANE}`, `resize ${PANE}`, `conversation-watch ${PANE}`]);
+    expect(h.pane.grids).toEqual([`resize ${PANE} 120x40`]);
+    expect([h.pane.attaches, h.disconnects]).toEqual([1, 0]);
+  });
+
+  it("more than a stream keeps for its resume: the stream ends, and the next one replays the page's state, with nothing kept sent", async () => {
+    const h = await setup();
+    const tap = await down(h);
+    // Chat shown and hidden 301 times, past the 256 frames a stream keeps: none of these takes another's place
+    for (let toggle = 0; toggle <= 300; toggle++) h.socket.watchConversation(PANE, toggle % 2 === 0);
+    tap.release("toPhone");
+    await h.resumed();
+    await until(() => h.pane.controls.includes(`conversation-watch ${PANE}`), "Chat's watch at the PC");
+    expect(h.pane.controls).toEqual([`attach ${PANE}`, `attach ${PANE}`, `conversation-watch ${PANE}`]);
+    expect(h.disconnects).toBeGreaterThan(0);
+    expect(h.opened("e2ee_hello")).toBe(1);
   });
 });

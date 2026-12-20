@@ -178,6 +178,8 @@ export interface SocketPorts {
   connected(): boolean;
   probing(): boolean;
   rawSend(message: ClientMessage): void;
+  /** a frame that sets what the PC holds for a pane, never input: kept for a resume while the relay carrier is down (HerdrSocket.send) */
+  send(message: ClientMessage): boolean;
   emit(message: ServerMessage): void;
   changeLease(paneId: string): void;
   inputLease(paneId: string): string;
