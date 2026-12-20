@@ -338,10 +338,10 @@ await withDemoBrowser({ tempPrefix: "terminal-ghostty-demo-", afterTransport: `\
       };
     });
     if (glyphs) {
-      assert.ok(glyphs.fill >= 0.75 && glyphs.fill <= 1 && Math.abs(glyphs.centre - 1) < 0.05,
+      assert.ok(glyphs.fill >= 0.82 && glyphs.fill <= 1 && Math.abs(glyphs.centre - 1) < 0.05,
         `core: Hangul is centred within two cells (${JSON.stringify(glyphs)})`);
       assert.equal(glyphs.transform, "none", "Hangul is never stretched horizontally");
-      assert.ok(glyphs.scale > 1 && glyphs.scale <= 1.081, `core: narrow Hangul grows uniformly by up to 8% (${JSON.stringify(glyphs)})`);
+      assert.ok(Math.abs(glyphs.scale - 1.16) < 0.001, `core: narrow Hangul grows uniformly by 16% (${JSON.stringify(glyphs)})`);
       assert.ok(glyphs.underline.includes("underline"), `core: an underlined Hangul syllable is underlined (${glyphs.underline})`);
       assert.ok(glyphs.icon <= 1.05, `core: a Nerd Font icon stays in its one cell (${glyphs.icon} cells)`);
       assert.ok(glyphs.iconInRow, "core: a fitted icon stands inside its row, not on its clipped box's bottom edge");
