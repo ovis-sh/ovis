@@ -3,7 +3,7 @@ import { type HerdrWire, serveWire } from "../herdr/wire.ts";
 import type { ProcessRow } from "../platform/windows-processes.ts";
 import { type HcConnection, HcError } from "../../../packages/hc/connection.ts";
 import { OPENCODE_UNTITLED_TITLE, paneSession } from "../../../packages/hc/agent-identity.ts";
-import { agentOfStatus, type CoreHost, coreHost, type FirstTurn, opencodeRecords, type SessionOf, type HcStatus, statusTimeSupported } from "../../../packages/hc/snapshot.ts";
+import { agentOfStatus, type CoreHost, coreHost, effectiveStatus, type FirstTurn, opencodeRecords, type SessionOf, type HcStatus } from "../../../packages/hc/snapshot.ts";
 import { type CoreChange, coreModel, type SessionNote } from "../../../packages/hc/core-model.ts";
 import { EVENT_LINE_BYTES, openEventStream } from "../../../packages/hc/event-stream.ts";
 import { PanePlaces, REMOTE_PANE_READ_SNAPSHOT_MS } from "./core-wire-parts.ts";
@@ -174,12 +174,13 @@ export function coreWire(hc: HcConnection, observeSeen?: SeenObserver, options: 
       const selected = options.codexSession(terminal.address, front?.pid ?? 0, front?.argv ?? []);
       if (selected) return selected;
     }
-    const named = noteSession(terminal.address, terminal.status, terminal.records, terminal.labels);
+    const status = effectiveStatus(terminal.status, terminal.records);
+    const named = noteSession(terminal.address, status, terminal.records, terminal.labels);
     const titled = named.length === 0 || !terminal.title || !options.opencodeTitled ? [] : options.opencodeTitled(terminal.title);
     const ambiguous = terminal.title === OPENCODE_UNTITLED_TITLE || titled.length > 1;
     const roots = ambiguous && named.length > 0 && !severalNamed.has(terminal.address) && options.opencodeRoots
       ? options.opencodeRoots(named, front?.pid ?? null) : [];
-    return paneSession(agentOfStatus(terminal.status), { named, titled, pending: opencodeRecords(terminal.records), roots });
+    return paneSession(agentOfStatus(status), { named, titled, pending: opencodeRecords(terminal.records), roots });
   };
   const forgetTurns = (live: ReadonlySet<string>) => {
     for (const address of firstTurns.keys()) if (!live.has(address)) firstTurns.delete(address);
@@ -299,9 +300,8 @@ function subscribe(hc: HcConnection, subscriptions: readonly HerdrSubscription[]
       const [event, type] = LIFECYCLE[change.type];
       if (structure) emit(event, { type, ...("terminal" in change && change.terminal ? { pane_id: change.terminal } : {}) });
     };
-    let timed = false;
     const tell = (change: Extract<CoreChange, { type: "status" }>) => {
-      if (statusPanes.has(change.terminal)) emit(STATUS_EVENT, { pane_id: change.terminal, agent_status: change.shown, agent: change.agent, core_status_time: timed ? change.core_status_time : undefined });
+      if (statusPanes.has(change.terminal)) emit(STATUS_EVENT, { pane_id: change.terminal, agent_status: change.shown, agent: change.agent, core_status_time: change.core_status_time });
     };
     const deliver = (changes: readonly CoreChange[]) => {
       for (const change of changes) {
@@ -311,7 +311,7 @@ function subscribe(hc: HcConnection, subscriptions: readonly HerdrSubscription[]
     };
     const model = coreModel({ firstTurn, host, observeSeen, noteSession });
     try {
-      timed = statusTimeSupported((await hc.hello()).version);
+      await hc.hello();
       // closed while hc said hello (a stop of the wire, or the subscriber's own close): no stream is opened for it
       if (ended || closed) { end(); return; }
       const { result, channel } = await openEventStream(hc, {
