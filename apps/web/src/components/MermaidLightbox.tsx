@@ -5,7 +5,7 @@ import { useT } from "../lib/i18n.ts";
 import { nativeModalOver } from "../lib/useFocusTrap.ts";
 import { cn } from "./ui/cn.ts";
 import { UiDialog } from "./ui/Dialog.tsx";
-import { FIT, MAX_ZOOM, PAN_STEP, STEP, usePanZoom, zoomAt } from "./usePanZoom.ts";
+import { FIT, MAX_ZOOM, MIN_ZOOM, PAN_STEP, STEP, usePanZoom, zoomAt } from "./usePanZoom.ts";
 
 /** `svg` is markup drawn into the page (Mermaid's own sanitized output); `src` is a figure drawn as an image. */
 export function MermaidLightbox({ svg, src, onClose }: ({ svg: string; src?: undefined } | { svg?: undefined; src: string }) & { onClose: () => void }) {
