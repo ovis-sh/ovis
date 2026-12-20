@@ -498,7 +498,9 @@ await withDemoBrowser({
       for (const column of [1, 2]) lcd.push((await cellPixels(page, column, 8)).filter((pixel) => Math.max(...pixel) - Math.min(...pixel) > 30).length);
       // An emoji uploaded from the opaque mask canvas would have a solid black box around it.
       const emoji = await cellPixels(page, 1, 9);
-      assert.ok(emoji.filter((pixel) => !differs(pixel, [0, 255, 0])).length > emoji.length / 4, "the green cell shows through the emoji's transparent pixels");
+      const green = emoji.filter((pixel) => !differs(pixel, [0, 255, 0])).length;
+      assert.ok(green > emoji.length / 4, "the green cell shows through the emoji's transparent pixels");
+      assert.ok(emoji.length - green >= 3, "the emoji itself is visible over the green cell");
       const letter = await cellPixels(page, 0, 1);
       const distance = (pixel: number[]): number => pixel.reduce((sum, value) => sum + Math.abs(value - 100), 0);
       const ink = letter.reduce((best, pixel) => (distance(pixel) > distance(best) ? pixel : best), letter[0]!);

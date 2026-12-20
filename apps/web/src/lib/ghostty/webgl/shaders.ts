@@ -6,7 +6,7 @@
 
 /** per rectangle: x, y, w, h, then r, g, b, a in 0..1 */
 export const RECT_FLOATS = 8;
-/** per glyph: x, y, w, h, atlas u, v (one texel per pixel), ink RGBA and background RGB (-1 for a colour glyph) */
+/** per glyph: x, y, w, h, atlas u, v (one texel per pixel), ink RGBA and background RGB (-1 colour, -2 mixed) */
 export const GLYPH_FLOATS = 13;
 
 const HEADER = "#version 300 es\nprecision highp float;\n";
@@ -68,11 +68,12 @@ flat in vec3 paper;
 out vec4 outColour;
 void main() {
   vec4 texel = texture(atlas, uv);
-  if (paper.r < 0.0) {
+  if (paper.r == -1.0) {
     outColour = texel * tint.a;
     return;
   }
   vec3 coverage = darkInk ? 1.0 - texel.rgb : texel.rgb;
+  if (paper.r == -2.0) coverage = vec3(dot(coverage, vec3(0.299, 0.587, 0.114)));
   float a = max(max(coverage.r, coverage.g), coverage.b);
   outColour = vec4(tint.rgb * coverage + paper * (a - coverage), a) * tint.a;
 }`;
