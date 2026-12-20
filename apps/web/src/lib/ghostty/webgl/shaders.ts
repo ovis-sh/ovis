@@ -6,7 +6,7 @@
 
 /** per rectangle: x, y, w, h, then r, g, b, a in 0..1 */
 export const RECT_FLOATS = 8;
-/** per glyph: x, y, w, h, then the atlas slot u, v, uw, vh in pixels, r, g, b, a, and 1 for a colour glyph */
+/** per glyph: x, y, w, h, atlas u, v (one texel per pixel), ink RGBA and background RGB (-1 for a colour glyph) */
 export const GLYPH_FLOATS = 13;
 
 const HEADER = "#version 300 es\nprecision highp float;\n";
@@ -39,32 +39,40 @@ void main() { outColour = fill; }`;
 export const GLYPH_VERTEX = `${HEADER}
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 box;
-layout(location = 2) in vec4 slot;
+layout(location = 2) in vec2 slot;
 layout(location = 3) in vec4 colour;
-layout(location = 4) in float coloured;
+layout(location = 4) in vec3 background;
 uniform vec2 size;
 uniform vec2 atlasSize;
 ${PLACE}
 out vec2 uv;
 out vec4 tint;
-out float isColour;
+flat out vec3 paper;
 void main() {
   vec2 p = vec2(box.x, box.y + place().x) + corner * box.zw;
   gl_Position = vec4(p / size * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
-  uv = (slot.xy + corner * slot.zw) / atlasSize;
+  uv = (slot + corner * box.zw) / atlasSize;
   tint = colour;
-  isColour = coloured;
+  paper = background;
 }`;
 
-// a mask glyph is white on transparent in the atlas: its alpha is the coverage the cell's colour is drawn with; a
-// colour glyph (an emoji) keeps its own colours, faded by the colour's alpha (faint, invisible)
+// Each RGB channel has its own coverage on displays with subpixel smoothing. GL blends with a single alpha,
+// so use the largest coverage and put back the missing background in the other channels. Where coverage is
+// grey this reduces to ordinary premultiplied alpha, and empty pixels leave the backdrop untouched.
 export const GLYPH_FRAGMENT = `${HEADER}
 uniform sampler2D atlas;
+uniform bool darkInk;
 in vec2 uv;
 in vec4 tint;
-in float isColour;
+flat in vec3 paper;
 out vec4 outColour;
 void main() {
   vec4 texel = texture(atlas, uv);
-  outColour = isColour > 0.5 ? texel * tint.a : vec4(tint.rgb, 1.0) * (texel.a * tint.a);
+  if (paper.r < 0.0) {
+    outColour = texel * tint.a;
+    return;
+  }
+  vec3 coverage = darkInk ? 1.0 - texel.rgb : texel.rgb;
+  float a = max(max(coverage.r, coverage.g), coverage.b);
+  outColour = vec4(tint.rgb * coverage + paper * (a - coverage), a) * tint.a;
 }`;
