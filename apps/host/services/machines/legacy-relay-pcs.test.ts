@@ -83,6 +83,20 @@ describe("legacy host-stored relay PCs migration", () => {
     expect(existsSync(join(dir, "relay-pcs"))).toBe(false);
   });
 
+  it("leaves the index and its files alone when the legacy folder is a directory link", async () => {
+    const dir = tempStateDir();
+    const backup = tempStateDir();
+    const pc = await seedLegacyPc(backup, "legacy-backup", "Desk");
+    const index = join(dir, "relay-pcs.json");
+    writeFileSync(index, readFileSync(join(backup, "relay-pcs.json")), { mode: 0o600 });
+    symlinkSync(join(backup, "relay-pcs"), join(dir, "relay-pcs"), "junction");
+    expect(readLegacyRelayPcsSnapshot(dir)).toEqual({ pcs: [], complete: false });
+    expect(deleteLegacyRelayPc(dir, pc.id).failed).toBe(true);
+    expect(deleteLegacyRelayPc(dir).failed).toBe(true);
+    expect(existsSync(index)).toBe(true);
+    expect(readLegacyRelayPcs(backup).map(row => row.id)).toEqual([pc.id]);
+  });
+
   it("restricts GET and DELETE /api/machines/legacy-relay strictly to the local owner window", async () => {
     const dir = tempStateDir();
     const seeded = await seedLegacyPc(dir, "legacy-pc-1", "Lab Linux");

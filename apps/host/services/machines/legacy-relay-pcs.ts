@@ -51,6 +51,16 @@ export interface LegacyRelayPcsSnapshot {
 
 const isEnoent = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
+/** An absent folder permits cleaning a stale index. A redirected or unreadable one does not. */
+function inspectKeyDirectory(path: string): "ok" | "absent" | "unreadable" {
+  try {
+    const stat = lstatSync(path);
+    return stat.isDirectory() && !stat.isSymbolicLink() ? "ok" : "unreadable";
+  } catch (error) {
+    return isEnoent(error) ? "absent" : "unreadable";
+  }
+}
+
 function inspectOwnRegularFile(path: string): "ok" | "absent" | "skip" | "unreadable" {
   try {
     const stat = lstatSync(path);
@@ -132,18 +142,17 @@ export function readLegacyRelayPcsSnapshot(stateDir: string): LegacyRelayPcsSnap
   const index = readLegacyNames(stateDir);
   let complete = index.complete;
   const keyDir = join(stateDir, "relay-pcs");
+  const directory = inspectKeyDirectory(keyDir);
+  if (directory !== "ok") return { pcs: [], complete: complete && directory === "absent" };
   const ids = new Set<string>(index.names.keys());
   try {
-    const dirStat = lstatSync(keyDir);
-    if (dirStat.isDirectory() && !dirStat.isSymbolicLink()) {
-      for (const entry of readdirSync(keyDir)) {
-        if (!entry.endsWith(".json")) continue;
-        const id = entry.slice(0, -".json".length);
-        if (SAFE_LEGACY_ID.test(id)) ids.add(id);
-      }
+    for (const entry of readdirSync(keyDir)) {
+      if (!entry.endsWith(".json")) continue;
+      const id = entry.slice(0, -".json".length);
+      if (SAFE_LEGACY_ID.test(id)) ids.add(id);
     }
   } catch (error) {
-    if (!isEnoent(error)) complete = false;
+    return { pcs: [], complete: complete && isEnoent(error) };
   }
   const pcs: LegacyRelayPc[] = [];
   for (const id of ids) {
@@ -166,6 +175,8 @@ export function readLegacyRelayPcs(stateDir: string): LegacyRelayPc[] {
 export function deleteLegacyRelayPc(stateDir: string, id?: string): { readonly removed: boolean; readonly remaining: number; readonly failed?: true } {
   if (id !== undefined && !SAFE_LEGACY_ID.test(id)) return { removed: false, remaining: readLegacyRelayPcs(stateDir).length };
   const keyDir = join(stateDir, "relay-pcs");
+  const directory = inspectKeyDirectory(keyDir);
+  if (directory === "unreadable") return { removed: false, remaining: 0, failed: true };
   const indexPath = join(stateDir, "relay-pcs.json");
   let removed = false;
   let failed = false;
@@ -188,7 +199,7 @@ export function deleteLegacyRelayPc(stateDir: string, id?: string): { readonly r
   };
 
   if (id !== undefined) {
-    if (unlinkIfRegular(join(keyDir, `${id}.json`))) removed = true;
+    if (directory === "ok" && unlinkIfRegular(join(keyDir, `${id}.json`))) removed = true;
     if (failed) return { removed: false, remaining: readLegacyRelayPcs(stateDir).length, failed: true };
     if (isRegularOwnFile(indexPath)) {
       try {
@@ -203,8 +214,7 @@ export function deleteLegacyRelayPc(stateDir: string, id?: string): { readonly r
     }
   } else {
     try {
-      const dirStat = lstatSync(keyDir);
-      if (dirStat.isDirectory() && !dirStat.isSymbolicLink()) {
+      if (directory === "ok") {
         for (const entry of readdirSync(keyDir)) {
           if (!entry.endsWith(".json")) continue;
           const entryId = entry.slice(0, -".json".length);

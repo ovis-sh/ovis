@@ -165,7 +165,9 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  * GET /api/machines -> MachineRoster { machines: Machine[] }; GET /api/machines/events -> MachineEvent SSE
  *   `actions=` (MACHINE_ACTIONS_QUERY) names the actions the client words; an action it did not name, or every one past
  *   0.5.15's when it names none, comes as `action_required: null`, the PC then read by its state and `error` alone. A POST
- *   answering with one PC row (account open, address, relay, tailnet) takes the list as its body's `actions`.
+ *   answering with one address PC row takes the list as its body's `actions`.
+ * GET /api/machines/legacy-relay -> { pcs, complete } for migration to this PC's own browser or desktop window.
+ * DELETE /api/machines/legacy-relay[/:id] removes migrated files. Both routes require the local owner window.
  * GET /api/machines?verify_source_boot=:id -> MachineRoster with verified_source_boot { machine_id, boot_id }:
  *   the boot id of the server behind that PC, asked for during this request (the local one directly,
  *   a remote one by the manager's authenticated GET /api/health over its connection), never a cached
@@ -244,34 +246,24 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         /api/machines/:machine_id/relay/usage.
  *  POST   /api/relay/start               -> RelayStatus; closes an ungated tokenless device gate first
  *  POST   /api/relay/stop                -> RelayStatus; closes sessions with shutdown and WS 1001
- *  POST   /api/relay/offer               -> { url, expires_at }; an offer carrying the active one-time pairing code
+ *  POST   /api/relay/offer               -> { url, expires_at, pairing: { id } } carrying the active one-time pairing code
  *         (the one Devices shows, else a new one, which replaces the code of the header that follows: no other
  *         offer carries that one); with x-ovis-no-account-only: 1, a code of its own made only
  *         while the PC is in no account (409 in_account otherwise) and an account is named for it (409
  *         no_account_named otherwise: RelayStatus.account_named), ended when the PC joins one; a device that
  *         pairs with that code through the relay waits to link (docs/relay.md, "Who gets in"):
  *         403 link_required for all but its account status and its link, gone after 30 s; 409 relay_off
- *         while off, relay_offline in error. With x-ovis-expect-account: <account id> (on POST /api/relay/code
- *         too), such a code made for that account, whose waiting devices are taken into it alone, answered
+ *         while off, relay_offline in error without direct carriers. With x-ovis-expect-account: <account id>,
+ *         the code admits waiting devices only to that account. The response comes
  *         with AccountPairing beside the fields above; the offer carries the code pending for the same account,
  *         else one of its own; 400 invalid_account, 409 in_account (docs/relay.md, "Who gets in").
  *         Either kind of code is made only with an account service (409 account_service_off), its offer carries
  *         `admission: 1`, and a link while it lives needs the account's admission (docs/relay.md, "Who gets in")
  *  POST   /api/relay/offer/keep          -> AccountPairingState; JSON { id }: such a code read by its pairing.id;
  *         400 invalid_body without one
- *  POST   /api/relay/link                -> { url, window_id }; a pairing link without a code, for pairing by comparing
- *         digits (docs/relay.md); 409 relay_off while off
- *  POST   /api/relay/link/close          -> { ok: true }; ends the current window and declines its comparisons.
- *         `x-ovis-pairing-window: <window_id>` closes only that window. A stale ID does nothing.
- *         `x-ovis-pairing-window: current` explicitly stops waiting. Both take precedence over the legacy
- *         `x-ovis-window` ID, which the desktop app overwrites with its launch secret. With neither header,
- *         the current window closes. From this PC only (403 through the relay).
- *         500 internal_error when the saved window could not be cleared (closed until a restart)
- *  POST   /api/relay/pairing             -> { ok: true }; JSON { id, decision: "approve" | "decline" } for a phone
- *         waiting with the same digits (`relay-pairings` on /api/machines/events); 400 invalid_relay_pairing,
- *         404 relay_pairing_gone once it left, was decided or ran out of time
  *  POST   /api/relay/direct              -> RelayStatus; JSON { on: boolean }: direct connections on this PC's
- *         networks while the relay is on (off unless turned on; off ends every direct session); 400 invalid_relay_direct, 409 direct_unavailable on a server without them
+ *         networks while the relay is on. Direct connections default to on where supported. Turning them off ends
+ *         every direct session. 400 invalid_relay_direct, 409 direct_unavailable on a server without them
  *  POST   /api/relay/reset-identity      -> RelayStatus; revokes relay devices and reconnects if enabled
  *         Relay mutations require drive role, same origin and X-Herdr-Update: 1, and a direct connection
  *         (403 local_required over the relay); a Portal visitor gets 403 owner_only (see Access).

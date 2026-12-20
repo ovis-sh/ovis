@@ -12,7 +12,9 @@ import { DEVICES_CHANGED_EVENT } from "../lib/useRelay.ts";
 import { DevicesPanel } from "./DevicesPanel.tsx";
 import { memoryAccountStore } from "../../../../packages/account/store.ts";
 import type { AccountPcsSource } from "../lib/account/useAccountPcs.ts";
-import { installOtherPcs, OtherPcs } from "../lib/relay/otherPcs.ts";
+import { installOtherPcs, otherPcId, OtherPcs } from "../lib/relay/otherPcs.ts";
+import { indexedDeviceStore, SAVED_PCS_CHANGED_EVENT } from "../lib/relay/device.ts";
+import { MemoryDeviceStore, testOffer } from "../lib/relay/device.fixture.ts";
 import { readRemovals } from "../lib/relay/removedPcs.ts";
 import { PagePcs } from "./PagePcs.tsx";
 import { MyPcRow, MyPcRows } from "./SettingsDevicesPage.tsx";
@@ -69,6 +71,41 @@ it("offers Remove PC from the row's menu button, which the keyboard and a screen
   expect(items().map((item) => item.dataset["item"])).toEqual(["remove"]);
   await act(async () => { items()[0]!.click(); });
   expect(removed).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a pairing replaced in another window while Remove PC was awaiting confirmation", async () => {
+  const store = new MemoryDeviceStore();
+  const offer = testOffer();
+  const id = offer.server_id;
+  const machine = { ...ssh, id: otherPcId(id), kind: "relay" as const, server_id: id };
+  const first = { ...offer, device_id: "device", public_spki: "first", private_key: {} as CryptoKey, label: "Box" };
+  store.devices.set(id, first);
+  const list = spyOn(indexedDeviceStore, "list").mockImplementation(() => store.list());
+  const remove = spyOn(indexedDeviceStore, "remove").mockImplementation((server) => store.remove(server));
+  const removeRow = spyOn(indexedDeviceStore, "removeRow").mockImplementation((...args) => store.removeRow(...args));
+  const request = async () => {
+    await act(async () => { page.one<HTMLButtonElement>(".devices-row-menu").click(); });
+    await act(async () => { items().find(item => item.dataset["item"] === "remove")!.click(); });
+  };
+  const confirm = () => act(async () => {
+    [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(button => button.textContent === "Remove PC")!.click();
+  });
+  try {
+    await page.render(<SettingsProvider><MyPcRows machines={[machine]} accountPcs={null} accountReachable={false} onAccountChanged={() => {}} relayKey="" watching={false} onSetup={() => {}} /></SettingsProvider>);
+    await request();
+    const replacement = { ...first, public_spki: "second" };
+    store.devices.set(id, replacement);
+    await act(async () => { page.window.dispatchEvent(new page.window.Event(SAVED_PCS_CHANGED_EVENT)); });
+    await confirm();
+    expect(await store.get(id)).toBe(replacement);
+    await request();
+    await confirm();
+    expect(await store.get(id)).toBeUndefined();
+  } finally {
+    removeRow.mockRestore();
+    remove.mockRestore();
+    list.mockRestore();
+  }
 });
 
 it("opens the menu on a held touch, keeps the lift's click, and runs an item that is itself held", async () => {
