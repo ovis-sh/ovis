@@ -20,6 +20,10 @@
 
     /* Wide touch screens keep the same hit area as the buttons inside each tab. */
     @media (pointer: coarse) {
+      .app:has(> .app-header.has-tab-row) {
+        --header-h: calc(var(--touch-target) + var(--space-2));
+      }
+
       .header-tabs:not(.is-phone),
       .tab-strip-row.browser-tabs { --tab-square-h: var(--touch-target); }
     }
