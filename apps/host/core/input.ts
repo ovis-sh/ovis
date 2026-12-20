@@ -1,4 +1,3 @@
-import { remember } from "../platform/remember.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
 import { paneAgentOf } from "../panes/pane-agent.ts";
@@ -47,7 +46,9 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
   const typedInto = new Map<string, number>();
   const personTyped = (paneId: string): void => {
     const count = (typedInto.get(paneId) ?? 0) + 1;
-    remember(typedInto, paneId, count, 256);
+    typedInto.delete(paneId);
+    typedInto.set(paneId, count);
+    if (typedInto.size > 256) typedInto.delete(typedInto.keys().next().value!);
   };
   /** panes whose last pty keystroke ended in an ESC, which herdr holds ~150ms: a key waits TYPED_SETTLE_MS there */
   const typedEscape = new Set<string>();
