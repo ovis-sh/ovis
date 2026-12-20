@@ -198,13 +198,20 @@ if ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q=
 fi`;
 
 /**
- * `NOTOOL <command>` for each of `commands` this shell cannot find. A check that cannot run one refuses, and the refusal is
- * then told as that command missing (refuseUnsafe), not as a folder others could change (#7044). It decides nothing itself.
+ * `NOTOOL <command>` for each of `commands` this shell cannot find: only commands the check's verdict rests on, without
+ * which it prints a false HOMEUNSAFE or UNSAFE (it cannot read a folder's owner, mode, mount, ACL or listing, or make a
+ * missing one). Its refusal is then told as that command missing (refuseUnsafe), not as a folder others could change
+ * (#7044). Any other command a script runs is never named, so a refusal it cannot explain still names the path to fix. It
+ * decides nothing itself.
  */
 const posixTools = (commands: string): string => `for ovis_x in ${commands}; do command -v "$ovis_x" >/dev/null 2>&1 || printf 'NOTOOL %s\\n' "$ovis_x"; done`;
 
-/** The registrations read as this app sends it, naming any command it runs that the PC lacks; the phones carry POSIX_REGISTRATIONS alone. */
-const POSIX_READ = `${POSIX_REGISTRATIONS}\n${posixTools("id stat awk ls grep uname cut head base64 tr")}`;
+/**
+ * The registrations read as this app sends it, naming a command its check rests on that the PC lacks (uname picks a Mac's
+ * stat and ACL reads; ls lists a folder before it is taken for missing or empty). The phones carry POSIX_REGISTRATIONS
+ * alone.
+ */
+const POSIX_READ = `${POSIX_REGISTRATIONS}\n${posixTools("id stat awk ls uname")}`;
 
 /**
  * Before the bridge's start opens its log or the bridge writes anything: the home folder, ~/.ovis and the bridges folder
@@ -212,7 +219,7 @@ const POSIX_READ = `${POSIX_REGISTRATIONS}\n${posixTools("id stat awk ls grep un
  * folder another account could change. Prints the refusal as the read does, and nothing more, when one fails.
  */
 const POSIX_BRIDGES_READY = (platform: string): string => `${POSIX_CHECKS}
-${posixTools("id stat awk ls mkdir")}
+${posixTools(platform.startsWith("darwin") ? "id stat awk ls mkdir" : "id stat awk mkdir")}
 ovis_os=${platform.startsWith("darwin") ? "Darwin" : "Linux"}
 if ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; test -e "$ovis_q" || mkdir "$ovis_q" 2>/dev/null; ovis_s=$(ovis_pathstat "$ovis_q"); if test -L "$ovis_q" || ! test -d "$ovis_q" || ! ovis_ok "$ovis_s" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_ids="$ovis_ids \${ovis_s%% *}"; ovis_p=$ovis_q; done; fi
 test -z "$ovis_stop"`;

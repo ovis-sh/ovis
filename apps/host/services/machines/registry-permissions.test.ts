@@ -181,14 +181,30 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     expect(await read(home, shims(home, { awk: "echo nfs4" }))).toBe(homeUnsafe(home));
   });
 
-  it("says which command the account's PATH lacks, never that its home folder is unsafe (#7044)", async () => {
-    const { home } = pc();
-    // every command the read runs but stat, each a link to this PC's own
+  /** posixHost's read with the account's PATH a folder of links to this PC's own commands the read runs, but `missing` */
+  async function readWithout(home: string, missing: readonly string[]) {
     const bin = join(home, "bin");
     mkdirSync(bin);
-    for (const command of ["id", "awk", "ls", "grep", "uname", "cut", "head", "base64", "tr"]) symlinkSync(Bun.which(command)!, join(bin, command));
+    for (const command of ["id", "stat", "awk", "ls", "grep", "uname", "cut", "head", "base64", "tr"]) if (!missing.includes(command)) symlinkSync(Bun.which(command)!, join(bin, command));
     const at = { run: async (script: string) => Bun.spawnSync(["/bin/sh", "-c", script], { env: { HOME: home, PATH: bin } }).stdout.toString() } as unknown as SshConnection;
-    expect(await posixHost.descriptors(at).then(() => "read", (error: Error) => error.message)).toBe(toolMissing("stat"));
+    return posixHost.descriptors(at).then(() => "read", (error: Error) => error.message);
+  }
+
+  it("says which command the account's PATH lacks, never that its home folder is unsafe (#7044)", async () => {
+    const { home } = pc();
+    expect(await readWithout(home, ["stat"])).toBe(toolMissing("stat"));
+  });
+
+  it("keeps a home folder others could change as the refusal when only a command its check does not run is missing", async () => {
+    const { home } = pc();
+    chmodSync(home, 0o770);
+    expect(await readWithout(home, ["base64"])).toBe(homeUnsafe(home));
+  });
+
+  it("names, of the commands missing, only those its check runs", async () => {
+    const { home } = pc();
+    chmodSync(home, 0o770);
+    expect(await readWithout(home, ["base64", "stat"])).toBe(toolMissing("stat"));
   });
 
   it.skipIf(process.platform !== "darwin")("refuses a path whose ls -led fails, whatever it printed", async () => {
