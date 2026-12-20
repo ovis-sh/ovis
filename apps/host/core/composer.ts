@@ -659,10 +659,13 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
     const verified = submission.verified;
     // the fresh look ends by OMO_EVIDENCE_MS and the send's own deadline, whichever is first; one that does not is no proof
     const omoNow = async (pane: HerdrPane, session: string): Promise<boolean> => {
-      const bound = Math.min(options.omoEvidenceMs ?? OMO_EVIDENCE_MS, arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS) - Date.now());
+      const bound = Math.max(0, Math.min(options.omoEvidenceMs ?? OMO_EVIDENCE_MS, arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS) - Date.now()));
+      const cutoff = Date.now() + bound;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<false>((done) => { timer = setTimeout(done, Math.max(0, bound), false); });
-      try { return await Promise.race([omoHoldsNow(pane, session, otherAgentProgram).catch(() => false), late]); } finally { clearTimeout(timer); }
+      const late = new Promise<false>((done) => { timer = setTimeout(done, bound, false); });
+      // the look's own synchronous work (the native table read, holder files) holds the timer back: a late answer is none
+      try { return await Promise.race([omoHoldsNow(pane, session, otherAgentProgram).catch(() => false), late]) && Date.now() <= cutoff; }
+      finally { clearTimeout(timer); }
     };
     const nowPi = async (pane: HerdrPane | undefined): Promise<boolean> => await paneIs(pane, "pi")
       && !(verified?.agent === "omo" && verified.omoSession != null && pane?.terminal_id === verified.terminalId

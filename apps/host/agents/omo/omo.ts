@@ -483,6 +483,9 @@ export async function omoHoldsNow(pane: HerdrPane, sessionId: string, agentProgr
     // the OmO's own launch chain may hold an omo shim (Bun's omo.exe) or the launcher herdr names (withOmoDescendants);
     // any other agent program may read the input
     if (launchers.has(entry.pid) && (isOmoProcess(entry.argv) || namedLauncher(named, entry))) return true;
+    // a process whose program could not be read at all (its handle would not open) may be any agent: as windowsShellIdle
+    // takes it for a busy shell, it proves nothing
+    if (!entry.argv[0]) return false;
     return !isOmoProcess(entry.argv) && !agentProgram(entry.argv);
   });
 }

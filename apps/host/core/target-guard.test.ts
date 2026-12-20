@@ -1316,6 +1316,35 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(writes).toEqual([]);
   }));
 
+  it("#7039: takes the fresh look's answer for none when its own synchronous work runs past the bound", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    // the native table read is synchronous: the time it takes passes with no turn for the bound's timer to fire (the
+    // clock moves on while it runs)
+    const real = Date.now;
+    let spent = 0;
+    spyOn(Date, "now").mockImplementation(() => real() + spent);
+    windows.read = async () => { spent += 500; return [...windows.rows]; };
+    const { submit, result } = omoDelivery(pane, 50);
+    await submit(1, "hello");
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    expect(windows.reads).toBe(1);
+    expect(writes).toEqual([]);
+  }));
+
+  it("#7039: refuses on Windows when a process beside the OmO cannot be read, not when one the OmO runs cannot", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    // a process whose handle would not open: neither its program nor its command line is known
+    const unreadable = (parent: number) => ({ pid: 2147483605, parent, path: null, commandLine: null });
+    for (const [index, { rows, sent }] of [
+      { rows: [WINDOWS_SHELL_ROW, WINDOWS_OMO_ROW, unreadable(WINDOWS_SHELL_ROW.pid)], sent: false },
+      { rows: [WINDOWS_SHELL_ROW, WINDOWS_OMO_ROW, unreadable(WINDOWS_OMO_ROW.pid)], sent: true },
+    ].entries()) {
+      windows.rows = rows;
+      const { submit, result } = omoDelivery(pane);
+      await submit(index + 1, `message ${index + 1}`);
+      expect(result(index + 1), String(rows[2]!.parent)).toMatchObject(sent ? { ok: true } : { ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    }
+    expect(writes).toEqual(["prompt:message 2"]);
+  }));
+
   it("#7039: refuses on Windows when a standalone Pi runs beside the OmO, and sends past the OmO's own engine child and shim", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
     const shim = { pid: 2147483603, parent: 18040, path: "C:\\Users\\u\\.bun\\bin\\omo.exe", commandLine: "omo.exe" };
     const cases = [
