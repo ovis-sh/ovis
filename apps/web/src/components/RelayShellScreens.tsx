@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Monitor } from "lucide-react";
 
 import { STORE_PAGES } from "../lib/appShell.ts";
@@ -18,9 +18,8 @@ import { KeyId } from "./KeyId.tsx";
 import { relayFailureText, reachFailure } from "./relayFailureText.ts";
 import type { RelayShellProps } from "./RelayShell.tsx";
 import { SheepMascot } from "./SheepMascot.tsx";
-import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
-import { useFocusTrap } from "../lib/useFocusTrap.ts";
 import { EnrollmentStatus } from "./EnrollmentStatus.tsx";
+import { UiDialog, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogTitle } from "./ui/Dialog.tsx";
 
 const TITLE_CLASS = "relay-shell-title m-0 mb-2 text-lg leading-[var(--lh-tight)] font-semibold tracking-[var(--tracking-tight)] wrap-anywhere text-text-strong";
 const COPY_CLASS = "relay-shell-copy m-0 text-md leading-[var(--lh-base)] text-text-dim text-pretty";
@@ -28,6 +27,7 @@ const DETAIL_CLASS = "relay-shell-detail mt-3 mb-0 text-xs wrap-anywhere text-te
 const WAIT_CLASS = "relay-shell-wait mt-4 mb-0 grid place-items-center";
 const ACTIONS_CLASS = "relay-shell-actions mt-5 flex flex-col gap-2 [&_.btn]:h-auto [&_.btn]:min-h-[var(--touch-target)] [&_.btn]:w-full [&_.btn]:min-w-0 [&_.btn]:py-2 [&_.btn]:text-center [&_.btn]:leading-[var(--lh-tight)] [&_.btn]:whitespace-normal [&_.btn]:wrap-anywhere";
 const SHEET_CLASS = "add-pc-sheet [@media(min-width:641px)]:w-[min(100%,var(--relay-sheet-w))] focus:outline-none";
+const FOOTER_CLASS = "add-pc-footer [@media(max-width:640px)]:flex-col [@media(max-width:640px)]:items-stretch [@media(max-width:640px)]:px-4 [@media(max-width:640px)]:py-3 [@media(max-width:640px)]:[&_.btn]:min-h-[var(--touch-target)] [@media(max-width:640px)]:[&_.btn]:w-full";
 
 function PcCard({ name, detail = null }: { readonly name: string; readonly detail?: string | null }) {
   return (
@@ -291,21 +291,22 @@ export function RelayShellCardContent({ props, other = null }: RelayShellCardCon
 
 /** A completed pairing owns its transport until Open PC or Cancel, including in continued scope. */
 export function ReadyCheckpoint({ open, cancel, state, retry }: { readonly open: () => void; readonly cancel: () => void; readonly state?: Extract<RelayShellState, { kind: "ready" }>; readonly retry?: () => void }) {
-  const t = useT(), title = useId(), surface = useFocusTrap<HTMLDivElement>(true);
-  const latestCancel = useRef(cancel); latestCancel.current = cancel;
-  usePhoneSheetBack(() => { latestCancel.current(); });
-  useEffect(() => {
-    const escape = (event: KeyboardEvent): void => { if (event.key === "Escape") { event.preventDefault(); cancel(); } };
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
-  }, [cancel]);
+  const t = useT(), title = useId();
   return (
-    <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) cancel(); }}>
-      <div ref={surface} className={`modal ${SHEET_CLASS}`} role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1} data-add-pc-phase="ready">
-        <header className="modal-header flex items-center gap-2 border-b border-border px-5 py-4"><h2 id={title} className="modal-title m-0 flex-1 text-lg font-semibold text-text-strong" role="status">{t("Ready")}</h2></header>
-        {state && <div className="modal-body min-h-0 flex-1 overflow-y-auto px-5 py-4"><p className={COPY_CLASS}>{t("{name} is ready to open on this device.", { name: state.name ?? t("this PC") })}</p><EnrollmentStatus state={state.enrollment} {...(retry ? { retry } : {})} /></div>}
-        <footer className="modal-footer flex justify-end gap-2 border-t border-border px-5 py-3 [&_.btn-primary]:min-w-[var(--btn-submit-min-w)]"><button type="button" className="btn" onClick={cancel}>{t("Cancel")}</button><button type="button" className="btn btn-primary" onClick={open}>{t("Open PC")}</button></footer>
-      </div>
-    </div>
+    <UiDialog open onClose={cancel} className={SHEET_CLASS} aria-labelledby={title} tabIndex={-1} data-add-pc-phase="ready">
+      <UiDialogHeader>
+        <UiDialogTitle id={title} role="status">{t("Ready")}</UiDialogTitle>
+      </UiDialogHeader>
+      {state && (
+        <UiDialogBody>
+          <p className={COPY_CLASS}>{t("{name} is ready to open on this device.", { name: state.name ?? t("this PC") })}</p>
+          <EnrollmentStatus state={state.enrollment} {...(retry ? { retry } : {})} />
+        </UiDialogBody>
+      )}
+      <UiDialogFooter className={FOOTER_CLASS}>
+        <button type="button" className="btn" onClick={cancel}>{t("Cancel")}</button>
+        <button type="button" className="btn btn-primary" onClick={open}>{t("Open PC")}</button>
+      </UiDialogFooter>
+    </UiDialog>
   );
 }

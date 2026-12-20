@@ -3,8 +3,8 @@ import { useState } from "react";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { useT } from "../lib/i18n.ts";
 
-import "./LanExposureNotice.css";
 import "./SecurityNotice.css";
+import "./UpdateControls.css";
 import { Button } from "./ui/Button.tsx";
 import { UiTooltip, UiTooltipContent, UiTooltipProvider, UiTooltipTrigger } from "./ui/Tooltip.tsx";
 
@@ -40,7 +40,7 @@ export function SecurityNotice({ pc, row }: { readonly machineId?: string; reado
           <UiTooltipContent>{quiet.words}</UiTooltipContent>
         </UiTooltip>
       </UiTooltipProvider>
-      <div className="lan-exposure-actions">
+      <div className="notice-actions">
         <Button className="pointer-coarse:[&.btn]:min-h-[var(--touch-target)]" onClick={() => { dismissedRows.add(quiet.key); dismissedNow((count) => count + 1); }}>{t("OK")}</Button>
       </div>
     </div>

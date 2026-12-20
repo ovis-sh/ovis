@@ -177,7 +177,7 @@ export function RelayPairingPrompt({ pairings, onDecided }: { pairings: readonly
         );
         const [before, after] = aroundDigits(t("{name} was removed on this PC and asks to get back in over Tailscale. Node {digits}"), pairing.label);
         const metaClass =
-          "relay-pairing-left text-text-dim text-sm tabular-nums whitespace-nowrap [[data-own-window='listed']_&]:block [[data-own-window='listed']_&]:whitespace-normal [[data-own-window='listed']_&]:[overflow-wrap:anywhere]";
+          "relay-pairing-left text-text-dim text-meta tabular-nums whitespace-nowrap [[data-own-window='listed']_&]:block [[data-own-window='listed']_&]:whitespace-normal [[data-own-window='listed']_&]:[overflow-wrap:anywhere]";
         return (
           <div key={pairing.id} ref={(node) => { if (node) prompts.current.set(pairing.id, node); else prompts.current.delete(pairing.id); }}
             className="update-notice is-paired relay-pairing-prompt w-[min(100%,calc(var(--sidebar-w)*2))] pointer-events-auto bg-panel border border-border rounded-md [&>svg]:flex-none [&>svg]:w-[var(--icon-size)] [&>svg]:h-[var(--icon-size)] [&>svg]:text-accent"
