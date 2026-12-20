@@ -44,7 +44,7 @@ async function rowInk(page: Page, has: string, cols: number): Promise<RowInk> {
     const row = [...layer.querySelectorAll(".ghostty-text > .ghostty-row")].find((r) => r.textContent?.includes(has));
     if (!row) return null;
     const style = getComputedStyle(layer);
-    return { x: layer.getBoundingClientRect().left, y: row.getBoundingClientRect().top, cw: parseFloat(style.getPropertyValue("--ghostty-cw")), ch: parseFloat(style.getPropertyValue("--ghostty-ch")) };
+    return { x: layer.getBoundingClientRect().left, y: row.getBoundingClientRect().top, dpr: window.devicePixelRatio, cw: parseFloat(style.getPropertyValue("--ghostty-cw")), ch: parseFloat(style.getPropertyValue("--ghostty-ch")) };
   }, has);
   const at = await measurement.jsonValue();
   await measurement.dispose();
@@ -59,7 +59,9 @@ async function rowInk(page: Page, has: string, cols: number): Promise<RowInk> {
   }, png);
   const pixel = (x: number, y: number) => [0, 1, 2].map((c) => shot.rgba[(y * shot.width + x) * 4 + c]!);
   const background = pixel(shot.width - 2, Math.floor(shot.height / 2));
-  const cell = shot.width / (cols + 4);
+  // Match the renderer's rounded column edges. The screenshot clips to whole pixels,
+  // so dividing its width back into cells can move the last boundary a pixel left.
+  const cell = at.cw * at.dpr;
   const far = (rgb: number[]) => rgb.reduce((sum, value, i) => sum + Math.abs(value - background[i]!), 0);
   return {
     cols, height: shot.height, cell,
