@@ -161,6 +161,33 @@ it("carries the browser choice from an SDK call through the host, including loca
     }
   })));
 
+it("only a driving window can fit the current display, without taking input or touching another page", () =>
+  served(({ sdk, context, origin, ask }) => withRecordingBrowser(context, async ({ controls, inputs, visits }) => {
+    const { panel } = await sdk.browser.open("t1", "https://example.com/");
+    const second = await sdk.browser.open("t1", "https://example.com/other");
+    const path = `${BROWSER_PANELS_PATH}/${panel.id}/control/viewport`;
+    const viewport_id = (await controls.state(panel.id)).frame!.viewport_id!;
+    const size = { viewport_id, width: 345, height: 650 };
+    const windowAsk = (value: unknown, extra = {}) => ask(path, {
+      ...post(value), headers: { "x-herdr-machine": "1", "content-type": "application/json", origin, ...extra },
+    });
+    expect((await ask(path, post(size))).status).toBe(403);
+    expect((await windowAsk(size, { [KEY_HEADER]: "unused" })).status).toBe(403);
+    for (const invalid of [{ width: 319 }, { width: 1.5 }, { height: 0 }, { height: 801 }, { width: 1281 }, { width: "400" },
+      { viewport_id: "" }, { viewport_id: "x".repeat(65) }, { deviceScaleFactor: 2 }]) {
+      expect((await windowAsk({ ...size, ...invalid })).status).toBe(400);
+    }
+    expect((await controls.state(panel.id)).frame?.width).toBe(1280);
+    expect((await windowAsk(size)).status).toBe(200);
+    const frame = (await controls.state(panel.id)).frame!;
+    expect(frame).toMatchObject({ width: 345, height: 650 });
+    expect(frame.viewport_id).not.toBe(viewport_id);
+    expect((await controls.state(second.panel.id)).frame?.width).toBe(1280);
+    expect((await controls.state(panel.id)).control?.holder).toBe("agent");
+    expect(inputs).toEqual([]);
+    expect(visits).toHaveLength(2);
+  })));
+
 it("shows a site beside the agent, in a split and in a new tab, all opened by the original agent", () =>
   served(({ sdk, context }) => withRecordingBrowser(context, async ({ controls, visits }) => {
     const site = "https://example.com/";

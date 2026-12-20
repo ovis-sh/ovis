@@ -7,9 +7,10 @@
  * them, once each. The field and the page keep their keys: the panel's own Escape and Tab handling skip them
  * (`data-remote-keys`).
  */
-import { useContext, useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
+import { useContext, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
 import { Bot, MousePointer2, PanelsTopLeft, Undo2 } from "lucide-react";
 import { BrowserTabContext } from "../lib/browserTabs.ts";
+import { useBrowserViewport, type ResizeDisplay } from "../lib/useBrowserViewport.ts";
 
 import { agentDisplayName } from "../../../../packages/protocol/agent-names.ts";
 import { CONTROL_VIEWPORT, MAX_TYPED_TEXT, NAMED_KEYS, type ControlAction, type ControlState, type PersonInput } from "../../../../packages/protocol/browser-control.ts";
@@ -23,6 +24,7 @@ export interface BrowserControlViewProps {
   onInput: (input: PersonInput) => void;
   onHandBack?: () => void;
   disabled?: boolean;
+  resizeDisplay?: ResizeDisplay | undefined;
 }
 
 function said(t: Translate, action: ControlAction): string {
@@ -96,18 +98,21 @@ export function BrowserControlBar({ state, onInput, onHandBack, disabled, agent,
   );
 }
 
-export function BrowserControlView({ state, onInput, onHandBack, disabled = false }: BrowserControlViewProps) {
+export function BrowserControlView({ state, onInput, onHandBack, disabled = false, resizeDisplay }: BrowserControlViewProps) {
   const t = useT();
   const typing = useRef<HTMLTextAreaElement>(null);
   const { control, frame } = state;
+  const slot = useBrowserViewport(control?.panel_id, control?.target_id, frame,
+    !disabled && control?.holder === "agent" ? resizeDisplay : undefined);
   if (control === null) return null;
   const inactive = disabled || !frame || !control.target_id;
+  const { width, height } = frame?.viewport_id ? frame : CONTROL_VIEWPORT;
   const at = (event: { clientX: number; clientY: number; currentTarget: Element }): { x: number; y: number } => {
     const box = event.currentTarget.getBoundingClientRect();
     const clamp = (value: number, size: number): number => Math.min(Math.max(Math.round(value), 0), size - 1);
     return {
-      x: clamp((event.clientX - box.left) / box.width * CONTROL_VIEWPORT.width, CONTROL_VIEWPORT.width),
-      y: clamp((event.clientY - box.top) / box.height * CONTROL_VIEWPORT.height, CONTROL_VIEWPORT.height),
+      x: clamp((event.clientX - box.left) / box.width * width, width),
+      y: clamp((event.clientY - box.top) / box.height * height, height),
     };
   };
   // what the field holds is sent and cleared, so it goes once: after compositionend the send waits a task, since WebKit
@@ -120,13 +125,13 @@ export function BrowserControlView({ state, onInput, onHandBack, disabled = fals
     for (let from = 0; from < text.length; from += MAX_TYPED_TEXT) onInput({ kind: "text", text: text.slice(from, from + MAX_TYPED_TEXT) });
   };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
-    if (inactive || event.button !== 0) return;
+    if (inactive || event.button !== 0 || !event.currentTarget.querySelector("img")?.naturalWidth) return;
     // a pointer with a keyboard types into the page next; a tap on a phone only clicks, and opens no keyboard
     if (event.pointerType !== "touch") {
       event.preventDefault();
       typing.current?.focus({ preventScroll: true });
     }
-    onInput({ kind: "click", ...at(event) });
+    onInput({ kind: "click", ...at(event), ...(frame?.viewport_id && { viewport_id: frame.viewport_id }) });
   };
   const onWheel = (event: WheelEvent<HTMLDivElement>): void => { if (!inactive) onInput({ kind: "scroll", dx: event.deltaX, dy: event.deltaY }); };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -136,17 +141,17 @@ export function BrowserControlView({ state, onInput, onHandBack, disabled = fals
     onInput({ kind: "press", key: event.key });
   };
   return (
-    <div className="browser-control flex w-full min-h-0 flex-col self-stretch" data-holder={control.holder}>
+    <div ref={slot} className="browser-control flex w-full min-h-0 flex-col self-stretch" data-holder={control.holder}>
       {onHandBack && <BrowserControlBar state={state} onInput={onInput} onHandBack={onHandBack} disabled={disabled} />}
       <div className="browser-control-page relative w-full flex-none cursor-default overflow-hidden bg-[var(--pdf-page)] focus-within:[outline:var(--ring)]" data-remote-keys=""
-        style={{ aspectRatio: `${CONTROL_VIEWPORT.width} / ${CONTROL_VIEWPORT.height}` }}
+        style={{ aspectRatio: `${width} / ${height}`, "--browser-ratio": width / height } as CSSProperties}
         onPointerDown={onPointerDown} onWheel={onWheel}>
         <textarea ref={typing} className="absolute top-0 left-0 h-px w-px resize-none overflow-hidden border-0 p-0 opacity-0" aria-label={t("The agent's page. Click, scroll or type here to take it over.")}
           disabled={inactive} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
           onKeyDown={onKeyDown} onInput={(event) => { if (!(event.nativeEvent as InputEvent).isComposing) sendTyped(); }} onCompositionEnd={() => setTimeout(sendTyped)} />
         {frame === null
           ? <p className="m-0 p-[var(--space-4)] text-sm text-text-dim">{t("Starting the agent's browser…")}</p>
-          : <img className="block h-full w-full select-none" src={frame.data} alt="" draggable={false} />}
+          : <img key={frame.viewport_id ?? "fixed"} className="block h-full w-full select-none object-contain" src={frame.data} alt="" draggable={false} />}
       </div>
     </div>
   );

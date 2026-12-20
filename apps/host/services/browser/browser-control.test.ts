@@ -51,6 +51,10 @@ function pages() {
       type: async (text: string) => step("type", `${n} type ${text}`),
       press: async (key: string) => step("press", `${n} press ${key}`),
       scroll: async (dx: number, dy: number) => step("scroll", `${n} scroll ${dx},${dy}`),
+      resize: async (width: number, height: number) => {
+        await step("resize", `${n} resize ${width},${height}`);
+        onFrame({ data: "data:image/jpeg;base64,AQ==", width, height });
+      },
       screenshot: async () => "iVBORw0KGgo=",
       close() { page.closed = true; },
       frame: onFrame,
@@ -550,6 +554,67 @@ describe("review round 2", () => {
 });
 
 describe("display before control", () => {
+  it("maps clicks to one live layout, freezes a person's page and restores the original viewport before the first driver", () =>
+    withTempDir("ovis-fit-", async dir => {
+      const fake = pages();
+      const { controls, panels } = await setup(dir, fake.open);
+      const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
+      await controls.showSite(id, "w1:p1");
+      const page = fake.opened[0]!;
+      page.frame({ data: "data:image/jpeg;base64,AA==", width: 1280, height: 800 });
+      const first = (await controls.state(id)).frame!;
+      const size = { viewport_id: first.viewport_id!, width: 360, height: 720 };
+      expect(await controls.resizeDisplay(id, size, () => false)).toBe(false);
+      expect(await controls.resizeDisplay(id, size, () => true)).toBe(true);
+      expect(await controls.resizeDisplay(id, { ...size, width: 500 }, () => true)).toBe(false);
+      // An old frame arriving after the new layout must not replace it.
+      page.frame(first);
+      const fitted = (await controls.state(id)).frame!;
+      expect(fitted).toMatchObject({ width: 360, height: 720 });
+      expect(fitted.viewport_id).not.toBe(first.viewport_id);
+      const click = { kind: "click", x: 359, y: 719, viewport_id: fitted.viewport_id! } as const;
+      await refused(controls.input(id, { ...click, viewport_id: first.viewport_id! }), "browser_control_ended");
+      await refused(controls.input(id, { ...click, x: 360 }), "browser_control_ended");
+      await refused(controls.input(id, { kind: "click", x: 5, y: 5 }), "browser_control_ended");
+      expect((await controls.state(id)).control?.holder).toBe("agent");
+      await controls.input(id, click);
+      const wider = { ...size, viewport_id: fitted.viewport_id!, width: 720 };
+      expect(await controls.resizeDisplay(id, wider, () => true)).toBe(false);
+      await refused(controls.start(id, "w1:p1"), "browser_control_paused");
+      controls.handBack(id);
+      const drive = await controls.start(id, "w1:p1");
+      expect(drive.control.target_id).toBe(page.targetId);
+      expect((await controls.state(id)).frame).toEqual({ data: "data:image/jpeg;base64,AQ==", width: 1280, height: 800 });
+      expect(await controls.resizeDisplay(id, wider, () => true)).toBe(false);
+      await refused(controls.input(id, click), "browser_control_ended");
+      await controls.act(id, drive.key, { kind: "click", x: 1279, y: 799 });
+      expect(fake.sent).toEqual(["1 resize 360,720", "1 click 359,719", "1 resize 1280,800", "1 click 1279,799"]);
+      controls.stop();
+    }));
+
+  it("serializes the first driver with a pending reflow and refuses stale or retired layouts", () =>
+    withTempDir("ovis-fit-", async dir => {
+      const fake = pages();
+      const { controls, panels } = await setup(dir, fake.open);
+      const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
+      await controls.showSite(id, "w1:p1");
+      fake.opened[0]!.frame({ data: "data:image/jpeg;base64,AA==", width: 1280, height: 800 });
+      const viewport_id = (await controls.state(id)).frame!.viewport_id!;
+      const gate = fake.hold("resize");
+      const resizing = controls.resizeDisplay(id, { viewport_id, width: 820, height: 190 }, () => true);
+      await gate.began;
+      const driver = controls.start(id, "w1:p1");
+      await refused(controls.input(id, { kind: "click", x: 1, y: 1, viewport_id }), "browser_control_ended");
+      expect((await controls.state(id)).frame).toBeNull();
+      expect(fake.sent).toEqual(["1 resize 820,190"]);
+      gate.release();
+      expect(await resizing).toBe(true);
+      expect((await driver).control.target_id).toBe("target-1");
+      expect(fake.sent).toEqual(["1 resize 820,190", "1 resize 1280,800"]);
+      controls.stop();
+      expect(await controls.resizeDisplay(id, { viewport_id, width: 450, height: 600 }, () => true)).toBe(false);
+    }));
+
   it("shows a site without a key, keeps the person's hold and hands the exact page to the first driver", () => withTempDir("ovis-show-", async dir => {
     const fake = pages();
     const { controls, panels } = await setup(dir, fake.open);

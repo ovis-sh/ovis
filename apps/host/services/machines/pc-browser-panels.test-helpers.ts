@@ -100,7 +100,12 @@ async function checkPanels({ hub, pc, token, machineId, hubPanels, hubDevice }: 
   expect(hubPanels.list()).toEqual([]);
   const at = `browser-panels/${opened.id}/control`;
   const initial = (await agent.browser.controlState(opened.id)).control!;
-  expect(await ask("GET", at)).toMatchObject({ status: 200, body: { control: { target_id: "preview" }, frame: { width: 1280 } } });
+  const before = await ask("GET", at);
+  expect(before).toMatchObject({ status: 200, body: { control: { target_id: "preview" }, frame: { width: 1280 } } });
+  const size = { viewport_id: (before.body["frame"] as { viewport_id: string }).viewport_id, width: 360, height: 720 };
+  expect(await ask("POST", at + "/viewport", { origin: false, body: size })).toMatchObject({ status: 403, code: "browser_control_person_only" });
+  expect(await ask("POST", at + "/viewport", { body: size })).toMatchObject({ status: 200, body: { applied: true } });
+  expect(await ask("GET", at)).toMatchObject({ body: { control: { holder: "agent" }, frame: { width: 360, height: 720 } } });
   const input = { kind: "take-over", target_id: initial.target_id, started_at: initial.started_at };
   expect(await ask("POST", at + "/input", { body: { input } })).toMatchObject({ status: 200, body: { control: { holder: "person" } } });
   expect(inputs).toEqual([]);

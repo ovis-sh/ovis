@@ -8,7 +8,7 @@ import {
   type BrowserPanelClosed, type BrowserPanelDisplay, type BrowserPanelList, type BrowserPanelOpened,
 } from "../../../packages/protocol/browser-panel.ts";
 import {
-  ACT_SEGMENT, CONTROL_SEGMENT, HAND_BACK_SEGMENT, INPUT_SEGMENT, KEY_HEADER, agentAction, personInput,
+  ACT_SEGMENT, CONTROL_SEGMENT, HAND_BACK_SEGMENT, INPUT_SEGMENT, KEY_HEADER, VIEWPORT_SEGMENT, agentAction, displayViewport, personInput,
   type ActionResult, type BrowserControl, type ControlStarted, type ControlState,
 } from "../../../packages/protocol/browser-control.ts";
 import { fromSdkCaller } from "../../../packages/protocol/delegation.ts";
@@ -48,7 +48,7 @@ export function personCaller({ request, ctx, pairedDevice }: Pick<RouteRequest, 
 }
 
 /**
- * `<id>/control[/act|/input|/hand-back]`: an agent's control of the panel's page. Starting and acting need no one's
+ * `<id>/control[/act|/input|/hand-back|/viewport]`: an agent's control of the panel's page. Starting and acting need no one's
  * approval: the agent names its pane on this PC, and each action carries the key the start returned.
  */
 async function control(route: RouteRequest, controls: BrowserControls, id: string, rest: readonly string[]): Promise<Response> {
@@ -87,7 +87,7 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
     controls.endByAgent(id, key);
     return jsonResponse({ ended: true }, 200, NO_STORE);
   }
-  if (rest.length > 1 || ![ACT_SEGMENT, INPUT_SEGMENT, HAND_BACK_SEGMENT].includes(rest[0]!)) return fail("not_found", "not found", 404);
+  if (rest.length > 1 || ![ACT_SEGMENT, INPUT_SEGMENT, HAND_BACK_SEGMENT, VIEWPORT_SEGMENT].includes(rest[0]!)) return fail("not_found", "not found", 404);
   setRequestRoute(`${BROWSER_PANELS_PATH}/:id/${CONTROL_SEGMENT}/${rest[0]}`);
   if (method !== "POST") return fail("method_not_allowed", "Use POST", 405);
   if (rest[0] === HAND_BACK_SEGMENT) {
@@ -95,6 +95,12 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
     return jsonResponse({ control: controls.handBack(id) } satisfies { control: BrowserControl }, 200, NO_STORE);
   }
   const given = await body();
+  if (rest[0] === VIEWPORT_SEGMENT) {
+    person();
+    const viewport = displayViewport(given);
+    if (!viewport) return fail("invalid_body", "Expected a viewport id and bounded integer dimensions", 400);
+    return jsonResponse({ applied: await controls.resizeDisplay(id, viewport, () => !request.signal.aborted && stillDrives(route)) }, 200, NO_STORE);
+  }
   if (rest[0] === INPUT_SEGMENT) {
     person();
     const input = personInput(given?.["input"]);

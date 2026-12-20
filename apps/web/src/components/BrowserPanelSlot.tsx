@@ -12,6 +12,7 @@ import { SharedBrowserView } from "./SharedBrowserView.tsx";
 import { isLocalhostPage, sharedTabSource } from "../../../../packages/protocol/browser-panel.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { browserPanels } from "../lib/browserPanels.ts";
+import { host } from "../lib/host.ts";
 import { browserLabel, managedBrowser, pageLabel, siteOf } from "../lib/webPanel.ts";
 import { useT } from "../lib/i18n.ts";
 import { tabLabel } from "../lib/tabName.ts";
@@ -78,7 +79,8 @@ function ManagedPage({ covered, panelStart, inView = true, ...options }: Browser
       controls={<BrowserControlBar state={driven.state} onInput={driven.input} onHandBack={driven.handBack} disabled={disabled}
         agent={agent} facts={{ ...facts, agent: true }} modal={!docked} canOpenTab={!!held && servedBy === "local" &&
           !browserPanels.forTab(servedBy, held.tabId).some(p => p.id === held.panelId && p.owners.some(o => o.tab_id === held.tabId && o.placement === "tab"))} />}
-      notice={<BrowserControlView state={driven.state} onInput={driven.input} disabled={disabled} />} />;
+      notice={<BrowserControlView state={driven.state} onInput={driven.input} disabled={disabled}
+        resizeDisplay={covered ? undefined : (keeper === null ? host.browser : pcAsks)?.resizeDisplay} />} />;
   }
   if (site) {
     return <WebPanel key={page} url={panel.address} {...named} details={details} docked={docked} covered={covered} onClose={() => close()} panelStart={panelStart} frame={null}

@@ -22,6 +22,7 @@ export async function withRecordingBrowser(context: ServerContext, run: (browser
         },
         evaluate: async () => null, click: async () => { inputs.push("click"); }, type: async () => { inputs.push("type"); },
         press: async () => { inputs.push("press"); }, scroll: async () => { inputs.push("scroll"); },
+        resize: async (width, height) => { onFrame({ data: "data:image/jpeg;base64,AA==", width, height }); },
         screenshot: async () => "", close() {},
       };
     },

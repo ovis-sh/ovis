@@ -3,8 +3,8 @@ import {
   type BrowserPanel, type BrowserPanelClosed, type BrowserPanelDisplay, type BrowserPanelList, type BrowserPanelOpened, type OpenBrowserPanelRequest,
 } from "../protocol/browser-panel.ts";
 import {
-  ACT_SEGMENT, CONTROL_SEGMENT, HAND_BACK_SEGMENT, INPUT_SEGMENT, KEY_HEADER,
-  type ActionResult, type AgentAction, type BrowserControl, type ControlStarted, type ControlState, type PersonInput,
+  ACT_SEGMENT, CONTROL_SEGMENT, HAND_BACK_SEGMENT, INPUT_SEGMENT, KEY_HEADER, VIEWPORT_SEGMENT,
+  type ActionResult, type AgentAction, type BrowserControl, type ControlStarted, type ControlState, type DisplayViewport, type PersonInput,
 } from "../protocol/browser-control.ts";
 
 type Ask = <T>(url: string, init: RequestInit) => Promise<T>;
@@ -70,6 +70,9 @@ export function browserRequests(ask: Ask, base: string = BROWSER_PANELS_PATH) {
     },
     async input(id: string, input: PersonInput, signal?: AbortSignal): Promise<BrowserControl> {
       return (await ask<{ control: BrowserControl }>(one(id, `/${CONTROL_SEGMENT}/${INPUT_SEGMENT}`), post({ input }, {}, signal))).control;
+    },
+    async resizeDisplay(id: string, viewport: DisplayViewport, signal?: AbortSignal): Promise<boolean> {
+      return (await ask<{ applied: boolean }>(one(id, `/${CONTROL_SEGMENT}/${VIEWPORT_SEGMENT}`), post(viewport, {}, signal))).applied;
     },
     async handBack(id: string, signal?: AbortSignal): Promise<BrowserControl> {
       return (await ask<{ control: BrowserControl }>(one(id, `/${CONTROL_SEGMENT}/${HAND_BACK_SEGMENT}`), post(undefined, {}, signal))).control;

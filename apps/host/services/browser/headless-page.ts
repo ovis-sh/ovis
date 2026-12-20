@@ -64,6 +64,8 @@ export interface ControlledPage {
   type(text: string): Promise<void>;
   press(key: string): Promise<void>;
   scroll(dx: number, dy: number): Promise<void>;
+  /** Only the host changes the layout, before granting a driver its fixed viewport. */
+  resize?(width: number, height: number): Promise<void>;
   /** the viewport as a PNG, base64 */
   screenshot(): Promise<string>;
   close(): void;
@@ -453,7 +455,9 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
     const call = (method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> => pipe.call(method, params, sessionId);
     await call("Page.enable");
     await call("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await call("Emulation.setDeviceMetricsOverride", { ...CONTROL_VIEWPORT, deviceScaleFactor: 1, mobile: false });
+    let viewport: { width: number; height: number } = CONTROL_VIEWPORT;
+    const metrics = (width: number, height: number) => call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await metrics(viewport.width, viewport.height);
     let url = "about:blank";
     let title = "";
     const look = async (): Promise<void> => {
@@ -468,9 +472,11 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
       if (typeof info.url === "string") url = info.url;
       if (typeof info.title === "string") title = info.title;
     }));
+    let drawn: { width: number; height: number } | undefined;
     offs.push(pipe.on("Page.screencastFrame", (params) => {
       const metadata = params["metadata"] as { deviceWidth: number; deviceHeight: number };
-      onFrame({ data: `data:image/jpeg;base64,${params["data"] as string}`, width: metadata.deviceWidth, height: metadata.deviceHeight });
+      drawn = { width: metadata.deviceWidth, height: metadata.deviceHeight };
+      onFrame({ data: `data:image/jpeg;base64,${params["data"] as string}`, ...drawn });
       setTimeout(() => void call("Page.screencastFrameAck", { sessionId: params["sessionId"] }).catch(() => undefined), FRAME_GAP_MS);
     }, sessionId));
     await call("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: CONTROL_VIEWPORT.width, maxHeight: CONTROL_VIEWPORT.height });
@@ -540,7 +546,21 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
         await look().catch(() => undefined);
       },
       async scroll(dx, dy) {
-        await mouse("mouseWheel", CONTROL_VIEWPORT.width / 2, CONTROL_VIEWPORT.height / 2, { deltaX: dx, deltaY: dy });
+        await mouse("mouseWheel", viewport.width / 2, viewport.height / 2, { deltaX: dx, deltaY: dy });
+      },
+      async resize(width, height) {
+        const before = drawn;
+        await metrics(width, height);
+        viewport = { width, height };
+        // A static page may produce no screencast frame after a resize. Do not overwrite
+        // a newer live frame that arrived while the one-off capture was in flight.
+        const painted = () => drawn !== before && drawn?.width === width && drawn.height === height;
+        if (painted()) return;
+        const shot = await call("Page.captureScreenshot", { format: "jpeg", quality: 60 }).catch(() => null);
+        if (!closed && typeof shot?.["data"] === "string" && !painted()) {
+          drawn = viewport;
+          onFrame({ data: `data:image/jpeg;base64,${shot["data"]}`, width, height });
+        }
       },
       async screenshot() {
         return (await call("Page.captureScreenshot", { format: "png" }))["data"] as string;

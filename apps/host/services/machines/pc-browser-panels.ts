@@ -10,7 +10,7 @@ import { BROWSER_REFUSALS } from "../../../../packages/protocol/browser-panel.ts
 import { pairedPc, type Machine } from "../../../../packages/protocol/machines.ts";
 
 /** Every route of a PC's panels this server passes on, as machine-routing.ts MACHINE_PROXY_PATH names them too. */
-const PANEL = /^browser-panels(?:\/([A-Za-z0-9_-]{8,64})(?:\/control(?:\/(input|hand-back))?)?)?$/;
+const PANEL = /^browser-panels(?:\/([A-Za-z0-9_-]{8,64})(?:\/control(?:\/(input|hand-back|viewport))?)?)?$/;
 
 export interface PcPanelRequest {
   /** the route as the request log names it: never a panel's ID */

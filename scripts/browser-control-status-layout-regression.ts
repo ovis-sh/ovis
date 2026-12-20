@@ -95,6 +95,25 @@ function check(where: string, shown: Case): void {
   }
 }
 
+/** A driver keeps 1280x800 even if a split is much shorter or narrower. Neither
+ * the panel nor its wheel should need to scroll to expose part of that frame. */
+async function checkFit(page: Page): Promise<void> {
+  const panel = page.locator('[data-case="tab-720-agent"]');
+  for (const [w, h] of [[720, 240], [320, 720], [960, 300], [1160, 210], [160, 600], [720, 482]] as const) {
+    const fit = await panel.evaluate((el, size) => {
+      Object.assign(el.style, { width: size.w + "px", height: size.h + "px", flex: "none" });
+      const body = el.querySelector<HTMLElement>(".web-panel-body")!;
+      const area = body.getBoundingClientRect();
+      const rect = el.querySelector(".browser-control-page img")!.getBoundingClientRect();
+      const width = Math.min(area.width, area.height * 1.6);
+      return Math.abs(rect.width - width) < 1 && Math.abs(rect.height - width / 1.6) < 1
+        && Math.abs(rect.left + rect.right - area.left - area.right) < 1 && Math.abs(rect.top + rect.bottom - area.top - area.bottom) < 1
+        && body.scrollHeight <= body.clientHeight + 1 && body.scrollWidth <= body.clientWidth + 1;
+    }, { w, h });
+    assert.ok(fit, `the whole page fits a ${w} x ${h} document panel`);
+  }
+}
+
 await withViteFixtureBrowser({ tempPrefix: "ovis-browser-control-status-", fixture: "scripts/browser-control-status-layout-fixture.tsx" }, async (fixture) => {
   const settled = async (page: Page): Promise<void> => {
     await page.locator(".browser-control-status").first().waitFor();
@@ -116,6 +135,7 @@ await withViteFixtureBrowser({ tempPrefix: "ovis-browser-control-status-", fixtu
         const shown = await read(page);
         assert.equal(shown.length, 21, `${where}: the page holds each panel`);
         for (const one of shown) check(where, one);
+        if (language === "en") await checkFit(page);
       });
       // one phone's popup, shown at each width and in each state in turn: the state is the address's, after `#`
       await fixture.openPage({ width: 320, height: 844, phone: true, language, theme, url: `${fixture.origin}/?popup#agent`, timeoutMs: 15_000, checkErrors: `${where}, a phone` }, async ({ page }) => {

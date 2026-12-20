@@ -141,8 +141,21 @@
 .doc-panel-browser-tools:not(:empty) + .doc-panel-reload { display: none; }
 .doc-panel-browser-tools { line-height: 0; }
 .browser-tab-host { --file-panel-shown-w: 100%; }
-.browser-tab-host .web-panel-body { container-type: size; justify-content: safe center; }
-.browser-tab-host .browser-control { max-width: min(100%, 160cqh); }
+/* The whole panel is the size reference. Only the visible page inside it takes
+   pointer input. The preferred ratio also gives an auto-height popup its size. */
+.web-panel-body > .browser-control {
+  flex: 1 1 auto;
+  aspect-ratio: 8 / 5;
+  container-type: size;
+  align-items: center;
+  justify-content: safe center;
+}
+.web-panel-body > .browser-control > .browser-control-page {
+  max-width: calc(100cqh * var(--browser-ratio));
+}
+/* Keep the image directly under a phone popup's controls, including while the
+   keyboard changes the space below it. */
+.web-panel-popup > .web-panel-body > .browser-control { justify-content: flex-start; }
 .doc-panel-item { display: flex; align-items: center; min-width: 0; height: calc(var(--pane-bar-h) - var(--space-1)); border-radius: var(--radius-sm); }
 .doc-panel-item.is-active { color: var(--text-strong); }
 .doc-panel-item.is-tabbed { flex: 0 1 auto; min-width: calc(var(--pointer-target) * 3); max-width: var(--tab-max-w); padding-inline-end: var(--space-half); }

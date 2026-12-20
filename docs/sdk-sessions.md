@@ -253,6 +253,13 @@ or starting an agent there also makes the terminal visible. Each window frames a
 displays an external site in this PC's agent browser. To show someone a site, leave the panel open after
 `browser.open`. Reopening a live panel preserves its page and the person's input.
 
+An unclaimed Ovis browser can reflow when its visible panel settles after a resize.
+The first driver restores the same page to 1280×800 before it receives its key. Read
+the page again after taking control, since responsive sites can move buttons. If a
+person is using the resized page, wait for hand-back or idle release before retrying
+`browser_control_paused`. During driving, the entire frame fits inside the panel.
+Activity previews and shared screens never change the source viewport.
+
 To use a specific local browser in the lab, pass `browser` to `browser.open`. The panel and control
 both report that choice. One address can have separate panels in Brave, Chrome, Chromium and Edge.
 Omitting the field uses the original default behavior. An explicit browser also draws localhost pages

@@ -101,7 +101,9 @@ provider is unavailable. Never substitute an arbitrary desktop or a different ta
    to see the site, leave the panel open and stop here. Do not sign in or interact with the page.
    Reopening a live panel keeps its current page and whoever is using it. An unnamed localhost page uses the viewer.
 2. **Start driving it when the person requested an action.** Use your original pane ID, including when you
-   placed the page in another tab or split. The first control of the displayed page keeps its position.
+   placed the page in another tab or split. The first control reuses the page and restores
+   its 1280×800 layout. Read it again before clicking. If the person is using a resized
+   page and the start answers `browser_control_paused`, wait for them to give it back.
 
    ```sh
    ovis sdk call browser.control --input '{"panelId":"PANEL_ID","paneId":"PANE_ID"}'
