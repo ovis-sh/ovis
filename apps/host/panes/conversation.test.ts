@@ -1063,12 +1063,11 @@ describe("parseClaudeTranscript", () => {
         if (shell?.kind !== "shell") throw new Error("Expected one shell card");
         expect(shell.stderr === "" || shell.stderr === stderr).toBe(true);
         const shown = `${shell.stdout ?? ""}${shell.stderr ?? ""}`;
-        let at = 0;
-        for (const character of stdout + stderr) {
-          const found = shown.indexOf(character, at);
-          expect(found).toBeGreaterThanOrEqual(at);
-          at = found + 1;
-        }
+        // Embedded closing tags may remain, but all original payload characters must survive in order.
+        const original = stdout + stderr;
+        let kept = 0;
+        for (const character of shown) if (character === original[kept]) kept++;
+        expect(kept, records).toBe(original.length);
         expect(turnStarts(Buffer.from(records), "claude-transcript")).toEqual([0]);
       }
     }
