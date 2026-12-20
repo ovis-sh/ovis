@@ -87,6 +87,7 @@ describe("OVIS_APP_NAME", () => {
   it("escapes the name in the shell", () => {
     const renamed = renameShell(shell, `a"b<c>&$1 $&`);
     expect(renamed).toContain('content="a&quot;b&lt;c&gt;&amp;$1 $&amp;"');
+    expect(renameShell(shell, "O's")).toContain('content="O&#x27;s"');
   });
 });
 
@@ -117,18 +118,26 @@ describe("the PC's own pages and the account service", () => {
   const saved = process.env["OVIS_ACCOUNT_SERVICE_URL"];
   const restore = () => { if (saved === undefined) delete process.env["OVIS_ACCOUNT_SERVICE_URL"]; else process.env["OVIS_ACCOUNT_SERVICE_URL"] = saved; };
 
-  it("may reach account.ovis.sh by default, exactly the https origin OVIS_ACCOUNT_SERVICE_URL names, and nothing when it is off or not https", () => {
+  it("allows the account and browser relay origins only while the account service is enabled", () => {
+    const prior = process.env["OVIS_RELAY_URL"];
     try {
       delete process.env["OVIS_ACCOUNT_SERVICE_URL"];
-      expect(connect()).toBe("connect-src 'self' https://account.ovis.sh");
+      delete process.env["OVIS_RELAY_URL"];
+      expect(connect()).toBe("connect-src 'self' https://account.ovis.sh wss://relay.ovis.sh wss://relay-ap.ovis.sh");
+      process.env["OVIS_RELAY_URL"] = "wss://relay.example.com:8443";
+      expect(connect()).toEndWith(" wss://relay.example.com:8443");
+      process.env["OVIS_RELAY_URL"] = "wss://*.example.com";
       process.env["OVIS_ACCOUNT_SERVICE_URL"] = "https://account.example.com/some/path";
-      expect(connect()).toBe("connect-src 'self' https://account.example.com");
+      expect(connect()).toBe("connect-src 'self' https://account.example.com wss://relay.ovis.sh wss://relay-ap.ovis.sh");
       process.env["OVIS_ACCOUNT_SERVICE_URL"] = "off";
       expect(connect()).toBe("connect-src 'self'");
       process.env["OVIS_ACCOUNT_SERVICE_URL"] = "http://127.0.0.1:8787";
       expect(connect()).toBe("connect-src 'self'");
       expect(accountServiceOrigin("https://bad host")).toBeNull();
-    } finally { restore(); }
+    } finally {
+      restore();
+      if (prior === undefined) delete process.env["OVIS_RELAY_URL"]; else process.env["OVIS_RELAY_URL"] = prior;
+    }
   });
 
   it("names the same service in the shell's own meta as its policy admits, and none when it is off or not https", () => {
@@ -249,4 +258,29 @@ it("serves a build named by a relative path from where the server started", asyn
   try {
     expect(await (await site("/sw.js")).text()).toBe("// fixture worker\n");
   } finally { rmSync(parent, { recursive: true, force: true }); }
+});
+
+it("serves static assets with expected Content-Type headers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-static-mime-"));
+  try {
+    mkdirSync(join(dir, "assets"), { recursive: true });
+    writeFileSync(join(dir, "index.html"), "<html></html>");
+    writeFileSync(join(dir, "sw.js"), "// sw\n");
+    writeFileSync(join(dir, "assets", "a.css"), "body{}");
+    writeFileSync(join(dir, "data.json"), "{}");
+    writeFileSync(join(dir, "notes.md"), "# hi");
+    writeFileSync(join(dir, "manifest.webmanifest"), '{"name":"Ovis"}');
+    writeFileSync(join(dir, "icon.svg"), "<svg/>");
+    writeFileSync(join(dir, "assets", "mod.wasm"), "");
+    writeFileSync(join(dir, "raw"), "bytes");
+    const site = staticSite(dir);
+    expect((await site("/sw.js")).headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect((await site("/assets/a.css")).headers.get("content-type")).toBe("text/css; charset=utf-8");
+    expect((await site("/data.json")).headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect((await site("/notes.md")).headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect((await site("/manifest.webmanifest")).headers.get("content-type")).toBe("application/manifest+json; charset=utf-8");
+    expect((await site("/icon.svg")).headers.get("content-type")).toBe("image/svg+xml");
+    expect((await site("/assets/mod.wasm")).headers.get("content-type")).toBe("application/wasm");
+    expect((await site("/raw")).headers.get("content-type")).toBe("application/octet-stream");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -55,7 +55,99 @@ function httpHost(...answers: Response[]) {
   return { calls, transport };
 }
 
+describe("tracked background tasks", () => {
+  const native = { from: "A", key: "first", agent: "codex", prompt: "Review the diff" } as const;
+  const parentId = "12345678-1111-4aaa-80a0-000000000123";
+  const background = { ...native, backend: "fap", agent: "agy-acp", surface: "acp-v1", permission: "read-only", model: "gemini-4-neon-high", parentId } as const;
+  const result = { id: "task", state: "opening", backend: "fap", agent: background.agent, from: native.from, createdAt: 1, updatedAt: 1 } as const;
+
+  it("sends explicit FAP starts by HTTP and preserves native endpoints and task grouping", async () => {
+    const { calls, transport } = httpHost(Response.json(result), Response.json(result), ...Array.from({ length: 3 }, () => Response.json({ id: "native" })));
+    const pc = createNativeClient({ transport });
+    const { id } = await pc.tasks.start({ ...background, signal: new AbortController().signal });
+    await pc.tasks.cancel(id, { by: "A", backend: "fap" });
+    await pc.tasks.start({ ...native, backend: "native", parentId });
+    const target = { machineId: "local", paneId: "B", binding: "selection" };
+    await pc.tasks.assign({ ...native, to: "B", target, parentId });
+    await pc.tasks.cancel("native", { by: "A" });
+    expect(calls).toEqual([
+      { path: "/api/native-tasks/background", body: background, method: "POST" },
+      { path: "/api/native-tasks/cancel", body: { id, by: "A", backend: "fap" }, method: "POST" },
+      { path: "/api/native-tasks/start", body: { ...native, parentId }, method: "POST" },
+      { path: "/api/native-tasks/assign", body: { ...native, parentId, to: "B", target: "selection" }, method: "POST" },
+      { path: "/api/native-tasks/cancel", body: { id: "native", by: "A" }, method: "POST" },
+    ]);
+  });
+
+  it("cannot broaden a read link into a background write through the task API", async () => {
+    const { calls, transport } = httpHost(Response.json(result));
+    await using sdk = createOvisClient({ transport, fapMode: "read" });
+    for (const pc of [sdk, sdk.machine("local"), sdk.machines.get("local")]) {
+      await expect(pc.tasks.start(background)).rejects.toMatchObject({ code: "read_only" });
+      await expect(pc.tasks.cancel("id", { by: "A", backend: "fap" })).rejects.toMatchObject({ code: "read_only" });
+      await expect(pc.tasks.release("id", { by: "A" })).rejects.toMatchObject({ code: "read_only" });
+    }
+    await expect(sdk.tasks.read("task")).resolves.toEqual(result);
+    expect(calls.map(call => call.method)).toEqual(["GET"]);
+  });
+
+  it("fails closed for a missing FAP route, an invalid backend or a remote machine", async () => {
+    const { calls, transport } = httpHost(Response.json({ error: { code: "not_found" } }, { status: 404 }));
+    await using sdk = createOvisClient({ transport });
+    const remote = sdk.machine("away");
+    await expect(remote.tasks.start(background)).rejects.toMatchObject({ code: "task_remote_unsupported" });
+    await expect(remote.tasks.cancel("id", { by: "A", backend: "fap" })).rejects.toMatchObject({ code: "task_remote_unsupported" });
+    await expect(remote.tasks.release("id", { by: "A" })).rejects.toMatchObject({ code: "task_remote_unsupported" });
+    for (const invalid of [
+      { ...native, backend: "unknown" }, { ...native, parentId: "unverified" },
+      { ...background, surface: "" }, { ...background, permission: undefined }, { ...background, permission: "unspecified" },
+      { ...background, parentId: "bad" }, { ...background, model: "--help" }, { ...background, extra_args: [] },
+    ]) {
+      await expect(sdk.tasks.start(invalid as never)).rejects.toMatchObject({ kind: "usage" });
+    }
+    await expect(sdk.tasks.start(background)).rejects.toMatchObject({ kind: "not_found" });
+    expect(calls.map(call => call.path)).toEqual(["/api/native-tasks/background"]);
+  });
+
+  it("releases an unknown FAP task through one local request and never interrupts its worker", async () => {
+    const released = { ...result, state: "released" } as const;
+    const { calls, transport } = httpHost(Response.json(released));
+    await using sdk = createOvisClient({ transport, fapMode: "operate" });
+    await expect(sdk.tasks.release("task", { by: "" })).rejects.toMatchObject({ kind: "usage" });
+    await expect(sdk.tasks.release("task", { by: "A", backend: "native" } as never)).rejects.toMatchObject({ kind: "usage" });
+    await expect(sdk.tasks.release("task", { by: "A" })).resolves.toEqual(released);
+    expect(calls).toEqual([{ path: "/api/native-tasks/release", body: { id: "task", by: "A", backend: "fap" }, method: "POST" }]);
+  });
+
+  it("distinguishes a pending task from a lost interrupt without retrying either write", async () => {
+    const { calls, transport } = httpHost(
+      Response.json({ error: { code: "task_unconfirmed" } }, { status: 409 }),
+      Response.json({ error: { code: "fap_delivery_unknown" } }, { status: 502 }),
+    );
+    const { tasks } = createNativeClient({ transport });
+    const interrupt = () => tasks.cancel("task", { backend: "fap", by: "A" });
+    await expect(interrupt()).rejects.toMatchObject({ kind: "conflict", code: "task_unconfirmed" });
+    await expect(interrupt()).rejects.toMatchObject({ kind: "outcome_unknown", code: "fap_delivery_unknown" });
+    expect(calls).toHaveLength(2);
+  });
+});
+
 describe("native Ovis sessions", () => {
+  it("resolves only an unambiguous local pane with matching terminal and folder, independently of focus", async () => {
+    const own = { pane_id: "p", terminal_id: "t", workspace_id: "w", tab_id: "edit", cwd: "/repo" };
+    const answer = (...panes: unknown[]) => Response.json({ snapshot: { panes } });
+    const { calls, transport } = httpHost(answer({ ...own, pane_id: "other", terminal_id: "other", focused: true }, own),
+      answer(own, own), answer(own), answer(own));
+    const pc = createNativeClient({ transport });
+    expect(await pc.sessions.self({ terminalId: "t", cwd: "/link", physicalCwd: "/repo" }))
+      .toEqual({ paneId: "p", terminalId: "t", workspaceId: "w", tabId: "edit" });
+    await expect(pc.sessions.self({ terminalId: "t", cwd: "/repo" })).rejects.toMatchObject({ code: "self_unconfirmed" });
+    await expect(pc.sessions.self({ paneId: "p", cwd: "/other" })).rejects.toMatchObject({ code: "self_unconfirmed" });
+    await expect(pc.sessions.self({ paneId: "p", terminalId: "other", cwd: "/repo" })).rejects.toMatchObject({ code: "self_unconfirmed" });
+    await expect(pc.sessions.self({ cwd: "/repo" })).rejects.toMatchObject({ code: "invalid_self" });
+    expect(calls.map(call => call.path)).toEqual(Array(4).fill("/api/session/passive"));
+  });
+
   it("binds a remote target to the observed selection and leaves an unconfirmed Codex thread untargetable", async () => {
     const reported = (selection: unknown) => {
       const agent_session = { agent: "codex", kind: "id", value: "thread", source: "ovis:codex", selection };
@@ -84,6 +176,25 @@ describe("native Ovis sessions", () => {
     const rows = await client.sessions.list();
     expect(rows.map(row => row.target)).toEqual([{ machineId: "local", paneId: "claude", binding: "confirmed" }, null]);
     expect(rows.map(row => row.session?.value)).toEqual(["reported", "reported"]);
+  });
+
+  it("names the host's reason for a row it can give no target, and never beside a target", async () => {
+    const refusal = { code: "platform_unsupported", message: "why" };
+    const roster = { ...snapshot, panes: [{ ...snapshot.panes[1], agent_session: null }] };
+    const malformed = [null, "why", { code: "platform_unsupported" }, { code: "", message: "why" }];
+    const { transport } = httpHost(
+      // An older host names no reason. A newer one names it beside the roster.
+      Response.json({ snapshot: roster, targets: {} }),
+      Response.json({ snapshot: roster, targets: {}, refusals: { p: refusal } }),
+      Response.json({ snapshot, targets: {}, refusals: { p: refusal } }),
+      ...malformed.map(bad => Response.json({ snapshot: roster, targets: {}, refusals: { p: bad } })),
+    );
+    await using client = createOvisClient({ transport });
+    const row = async () => (await client.sessions.list())[0]!;
+    expect(await row()).toMatchObject({ target: null, targetRefusal: null });
+    expect(await row()).toMatchObject({ target: null, targetRefusal: refusal });
+    expect(await row()).toMatchObject({ target: { paneId: "p" }, targetRefusal: null });
+    for (const _ of malformed) expect(await row()).toMatchObject({ target: null, targetRefusal: null });
   });
 
   it("joins agents to panes like the sidebar and keeps the chat and terminal on the same machine", async () => {
@@ -202,4 +313,24 @@ describe("native Ovis sessions", () => {
     await expect(createNativeClient({ transport }).sessions.get("p").setModel("small"))
       .rejects.toMatchObject({ kind: "outcome_unknown", retryable: false });
   });
+});
+
+it("exposes failure and background state without changing native status or target identity", async () => {
+  const variants = [
+    { agent_status: "idle", turn_failed: true },
+    { agent_status: "done", background_wait: true },
+    { agent_status: "blocked", background_wait: true },
+    { agent_status: "future" },
+  ];
+  const { transport } = httpHost(...variants.map(fields => Response.json({
+    snapshot: { ...snapshot, panes: [{ ...snapshot.panes[1]!, ...fields }] },
+  })));
+  await using client = createOvisClient({ transport });
+  const seen = [];
+  for (const _ of variants) seen.push((await client.sessions.list())[0]!);
+  expect(seen.map(row => [row.status, row.displayStatus])).toEqual([
+    ["idle", "failed"], ["done", "waiting"], ["blocked", "blocked"], ["future", "unknown"],
+  ]);
+  expect(seen[0]!.target).not.toBeNull();
+  expect(new Set(seen.map(row => row.target?.binding)).size).toBe(1);
 });

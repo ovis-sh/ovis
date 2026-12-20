@@ -1,9 +1,11 @@
 import { SETTINGS_ZH } from "./i18n/settings.zh.ts";
 import { SETTINGS_ACCESS_ZH } from "./i18n/settings-access.zh.ts";
 import { SETTINGS_AGENTS_ZH } from "./i18n/settings-agents.zh.ts";
+import { SETTINGS_GITHUB_ZH } from "./i18n/settings-github.zh.ts";
 import { SETTINGS_COMPOSER_ZH } from "./i18n/settings-composer.zh.ts";
 import { SETTINGS_HELP_ZH } from "./i18n/settings-help.zh.ts";
 import { SETTINGS_LAYOUT_ZH } from "./i18n/settings-layout.zh.ts";
+import { SETTINGS_GHOSTTY_ZH } from "./i18n/settings-ghostty.zh.ts";
 import { TERMINAL_ZH } from "./i18n/terminal.zh.ts";
 import { COMPOSER_ZH } from "./i18n/composer.zh.ts";
 import { CHAT_ZH } from "./i18n/chat.zh.ts";
@@ -21,6 +23,7 @@ import { RELAY_ZH } from "./i18n/relay.zh.ts";
 import { DASHBOARD_ZH } from "./i18n/dashboard.zh.ts";
 import { RUNTIME_MOVE_ZH } from "./i18n/runtime-move.zh.ts";
 import { MOVE_SUGGESTION_ZH } from "./i18n/move-suggestion.zh.ts";
+import { STOPPED_SESSIONS_ZH } from "./i18n/stopped-sessions.zh.ts";
 import { BROWSER_ZH } from "./i18n/browser.zh.ts";
 import { APP_NAMES_ZH } from "./i18n/app-names.ts";
 
@@ -38,6 +41,7 @@ import { APP_NAMES_ZH } from "./i18n/app-names.ts";
  * Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Open in a new tab": "在新标签页中打开",
   "Device {number}": "设备 {number}",
   "Last used {date}": "上次使用 {date}",
   "Last use unknown": "无使用记录",
@@ -150,6 +154,7 @@ const BASE: Record<string, string> = {
   "{current} of {total}": "第 {current} 个，共 {total} 个",
   "Recent folders": "最近的文件夹",
   "Dismiss": "关闭",
+  "Restore": "恢复",
   "OK": "确定",
   "Input line": "输入框",
   "Settings": "设置",
@@ -157,6 +162,34 @@ const BASE: Record<string, string> = {
   "PC {name}": "PC {name}",
   "Chat": "聊天",
   "Agent default": "Agent 默认",
+
+  "Read only": "只读",
+  "Accept edits": "自动接受编辑",
+  "Full access": "完全访问",
+  "Directory": "工作目录",
+  "Harness": "智能体工具",
+  "Execution method": "运行方式",
+  "Choose a method": "选择运行方式",
+  "Choose permissions": "选择权限",
+  "I allow the full access ceiling for this terminal. The agent uses its own permissions. Review prompts in Terminal.": "我允许此终端使用最高至完全访问的权限。智能体沿用自身的权限设置。请在终端中查看授权请求。",
+  "I allow this agent to run commands and change files without asking.": "我允许此智能体直接运行命令和更改文件，无需再次询问。",
+  "No agent is available. Check the installation on this PC and refresh.": "没有可用的智能体。请检查此电脑上的安装情况，然后刷新。",
+  "This host cannot start agents.": "此主机无法启动智能体。",
+  "Unavailable methods ({count})": "不可用的运行方式（{count}）",
+  "Unavailable": "不可用",
+  "Agents on {pc}": "{pc} 上的智能体",
+  "Back to Terminals": "返回终端",
+  "Working directory": "工作目录",
+  "Optional working directory": "工作目录（可选）",
+  "Creating…": "正在创建…",
+  "Start agent": "启动智能体",
+  "No background agents.": "没有后台智能体。",
+  "Read-only sessions cannot start agents.": "只读会话无法启动智能体。",
+  "No available execution method": "没有可用的运行方式",
+  "No supported permission level on this PC": "此电脑没有可用的权限级别",
+  "Could not check available agents on this PC. Refresh to try again.": "无法检查此电脑上可用的智能体。请刷新后重试。",
+  "That agent or execution method is not offered on this PC.": "此电脑不支持该智能体或运行方式。",
+  "Choose an available permission level and confirm full access if selected.": "请选择可用的权限级别。如果选择完全访问，请确认授权。",
 
   "Command palette": "搜索窗格和命令",
   "Switch chat / terminal": "切换聊天 / 终端",
@@ -173,6 +206,28 @@ const BASE: Record<string, string> = {
   "Next agent": "下一个 Agent",
 
   "Working": "工作中",
+  "Starting the agent's browser…": "正在启动智能体的浏览器…",
+  "Send preview frames through this Ovis host instead of direct video": "通过此 Ovis 主机发送预览帧，替代视频直连",
+  "Preview via host": "主机预览",
+  "Live views": "实时画面",
+  "Up to four agents": "最多 4 个智能体",
+  "Worker view unavailable": "无法查看工作器画面",
+  "Share a window or screen": "共享窗口或屏幕",
+  "Stop sharing": "停止共享",
+  "Watch shared screen": "查看共享屏幕",
+  "Stop watching": "停止观看",
+  "View only \u00b7 Direct owner connections": "仅查看 · 所有者直接连接",
+  "Could not share or connect to this screen": "无法共享或连接到此屏幕",
+  "Waiting for a browser controlled by this worker": "工作器打开浏览器后将在此显示",
+  "Worker report": "工作器报告",
+  "Show worker terminal": "显示工作代理终端",
+  "Checking terminal…": "正在检查终端…",
+  "Worker terminal unavailable": "工作代理终端不可用",
+  "Tasks": "任务",
+  "Close {name} tab": "关闭 {name} 标签页",
+  "Expand background panel": "展开后台面板",
+  "Show next to the terminal": "在终端旁显示",
+  "Select a workspace on this PC to see its tasks.": "选择此电脑上的工作区以查看任务。",
   "Background": "后台",
   "Failed|agent state": "出错",
   "—": "—",
@@ -363,6 +418,17 @@ const BASE: Record<string, string> = {
 
   "Submit": "提交",
   "Recommended": "推荐",
+  "The change was not confirmed. Refresh to check this task.": "未能确认更改。请刷新以检查此任务。",
+  "Background agents": "后台代理",
+  "Agents in this workspace": "此工作区中的智能体",
+  "Assign task": "分配任务",
+  "Current tab": "当前标签页",
+  "Task instructions": "任务说明",
+  "Send task": "发送任务",
+  "Track this task with FAP. Allow the full access ceiling and keep this tab’s permissions.": "使用 FAP 跟踪此任务。允许完全访问上限，并保留此标签页的权限。",
+  "Check the selected conversation in Terminal.": "请在终端中确认所选会话。",
+  "Connecting to agent…": "正在连接智能体…",
+  "No events yet.": "暂无事件。",
   "Agents": "Agent",
   "Setup guide": "设置向导",
   "Could not confirm this browser is paired. Check that cookies are enabled, then try again.": "无法确认此浏览器已配对。请检查是否允许 Cookie，然后重试。",
@@ -386,6 +452,8 @@ const BASE: Record<string, string> = {
   "{h}h {m}m": "{h} 小时 {m} 分",
 
   "The question on screen changed; check it and answer again.": "屏幕上的问题已变化。请查看后重新回答。",
+  "The answer could not be confirmed as sent.": "无法确认回答已发送。",
+  "The answer could not be confirmed as sent. A draft may be left in Codex's input: check it before you send anything next.": "无法确认回答已发送。Codex 输入框中可能留有草稿，下次发送前请先检查。",
   "Reconnect": "重新连接",
   "Discard": "丢弃",
   "Undo": "撤销",
@@ -496,6 +564,9 @@ const BASE: Record<string, string> = {
   "Zoom or unzoom pane": "放大或取消放大窗格",
   "Close pane": "关闭面板",
   "Close tab": "关闭标签页",
+  "Close other tabs": "关闭其他标签页",
+  "Close tabs to the right": "关闭右侧标签页",
+  "Pinned": "已固定",
   "Plan: {done} of {total} done": "计划：已完成 {done}/{total}",
   "Plan": "计划",
   "Something went wrong": "出了点问题",
@@ -545,7 +616,7 @@ const BASE: Record<string, string> = {
   "{n} s left": "剩余 {n} 秒",
   "Decline": "拒绝",
   "Allow": "允许",
-  "Approve only if your phone shows this number": "仅当手机显示相同数字时才批准",
+  "Approve only if the other device shows this number": "仅当另一台设备显示相同数字时才批准",
   "Your account's list on this PC": "此 PC 上的账户列表",
   "Confirm on this PC": "在此 PC 上确认",
   "Run ovis confirm on this PC to open it.": "在此 PC 的终端运行 ovis confirm 打开它。",
@@ -571,6 +642,13 @@ const BASE: Record<string, string> = {
   "Context {percent}% left": "上下文剩余 {percent}%",
   "{used} of {window} tokens": "{used} / {window} Token",
   "Permission mode": "权限模式",
+  "Reasoning": "推理",
+  "This launch only": "仅本次启动",
+  "Empty: the agent's own model.": "留空则使用代理自身的模型。",
+  "Checking reasoning levels…": "正在检查推理强度…",
+  "Levels depend on the model.": "可选的级别取决于模型。",
+  "Saved as dsh-tui's default for every later session, outside Ovis too. A default set in dsh-tui's /settings wins over it.": "会保存为之后所有 dsh-tui 会话的默认值，在 Ovis 之外也生效。若在 dsh-tui 的 /settings 中设置了默认值，则以该值为准。",
+  "Sign in to {agent} to see its models": "登录 {agent} 后即可看到模型列表",
   "Model": "模型",
   "Default": "默认",
   "One model name, without spaces.": "填写一个不含空格的模型名称。",
@@ -773,11 +851,19 @@ const BASE: Record<string, string> = {
   "Most used": "用量最高",
   "Draft": "草稿",
   "Pull requests": "拉取请求",
+  "Fit to screen": "适应屏幕",
+  "Wrap to screen": "按屏幕宽度换行",
+  "Original width": "按原始宽度显示",
+  "No accounts yet.": "尚无账号。",
+  "Used": "已用",
+  "Remaining": "剩余",
+  "Read usage from": "用量来源 PC",
+  "All PCs": "所有 PC",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
-  settings: { ...SETTINGS_ZH, ...SETTINGS_ACCESS_ZH, ...SETTINGS_COMPOSER_ZH, ...SETTINGS_LAYOUT_ZH, ...SETTINGS_AGENTS_ZH, ...SETTINGS_HELP_ZH },
+  settings: { ...SETTINGS_ZH, ...SETTINGS_ACCESS_ZH, ...SETTINGS_COMPOSER_ZH, ...SETTINGS_LAYOUT_ZH, ...SETTINGS_GHOSTTY_ZH, ...SETTINGS_AGENTS_ZH, ...SETTINGS_GITHUB_ZH, ...SETTINGS_HELP_ZH },
   terminal: TERMINAL_ZH,
   composer: COMPOSER_ZH,
   chat: CHAT_ZH,
@@ -795,6 +881,7 @@ export const ZH_PARTS: Record<string, Record<string, string>> = {
   dashboard: DASHBOARD_ZH,
   "runtime-move": RUNTIME_MOVE_ZH,
   "move-suggestion": MOVE_SUGGESTION_ZH,
+  "stopped-sessions": STOPPED_SESSIONS_ZH,
   browser: BROWSER_ZH,
 };
 

@@ -1,4 +1,5 @@
 import type { PanePromptResponse, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import { fromSdkCaller, SDK_CLIENT_HEADER } from "../../../../packages/protocol/delegation.ts";
 import type { MachineManager } from "./machines.ts";
 import type { MachineEventDocument } from "./machine-events.ts";
 import { slowMachinePath, type ForwardKind } from "./machine-routing.ts";
@@ -67,7 +68,9 @@ export async function forwardMachineRequest(manager: Pick<MachineManager, "endpo
   const passiveRoster = path === "session/passive" || (path === "session" && (readOnly || url.searchParams.get("passive") === "1"));
   const endpoint = manager.endpoint(id);
   if (!endpoint) {
-    if (!windowLinks && !readOnly && !passiveRoster) manager.retryNow(id);
+    // nor does a read of its browser panels, which a shown panel's control asks again every few seconds
+    const panelRead = request.method === "GET" && path.startsWith("browser-panels");
+    if (!windowLinks && !readOnly && !passiveRoster && !panelRead) manager.retryNow(id);
     return fail("machine_offline", "This PC is disconnected", 503);
   }
   // Explicit header allowlist: cookies, browser Authorization, forwarded headers
@@ -77,6 +80,8 @@ export async function forwardMachineRequest(manager: Pick<MachineManager, "endpo
   if (contentType) headers.set("content-type", contentType);
   const ifNoneMatch = request.headers.get("if-none-match");
   if (ifNoneMatch) headers.set("if-none-match", ifNoneMatch);
+  // an SDK caller stays one on the receiving PC: a delegated pane's approvals there stay with its person
+  if (fromSdkCaller(request.headers)) headers.set(SDK_CLIENT_HEADER, request.headers.get(SDK_CLIENT_HEADER)!);
   // The receiver's app mutation markers; this server has already checked the caller.
   if (movePath || accountPc) headers.set("x-herdr-update", "1");
   if (accountRecords || accountPc) headers.set("x-herdr-machine", "1");
@@ -132,11 +137,14 @@ export async function forwardMachineRequest(manager: Pick<MachineManager, "endpo
   const watchedPrompt = readOnly && path === "pane/prompt";
   const target = new URL(`${endpoint.url}/api/${passiveRoster ? "session/passive" : path}${url.search}`);
   if (watchedPrompt) target.searchParams.set("plan", "0");
+  // nor a browser panel's page: only who holds it and what was done there (packages/protocol/browser-control.ts)
+  if (readOnly && /^browser-panels\/[^/]+\/control$/.test(path)) target.searchParams.set("frame", "0");
   // nor has it the PC run its shell profile again: the PC sees this server's full token, not the watch
   if (readOnly && (path === "agent-catalog" || path === "agents")) {
     target.searchParams.delete("recheck");
     target.searchParams.set("profile-recheck", "0");
   }
+  if (readOnly && path === "usage/shared") target.searchParams.delete("refresh");
   // a read of that PC's account now only for a Disconnect, which waits for that PC's gap between reads; any other
   // fresh read would have it ask the account service at once, as often as asked (account/mailbox.ts freshen)
   if (path === "account/status" && target.searchParams.get("reason") !== "disconnect") target.searchParams.delete("fresh");

@@ -50,9 +50,11 @@ describe("ios-testflight.yml", () => {
     expect(submit.needs).toBe("upload");
     expect(submit.if).toBe("inputs.submit_for_review");
     expect(submit.steps?.some((step) => /\bbun install\b/.test(step.run ?? ""))).toBe(false);
+    expect(Object.keys(workflow.jobs)).toEqual(["verify", "prepare", "upload", "submit"]);
   });
 
   test("takes the same inputs from Actions and from Release, with submission off and the release notes defaulted", () => {
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch", "workflow_call"]);
     const dispatch = triggers.workflow_dispatch.inputs;
     const call = triggers.workflow_call.inputs;
     expect(Object.keys(call)).toEqual(Object.keys(dispatch));
@@ -64,6 +66,28 @@ describe("ios-testflight.yml", () => {
       expect(inputs["release_notes_ko"]?.default).toBe("버그 수정 및 안정성 개선.");
       expect(inputs["tag"]?.required).toBe(true);
     }
+  });
+
+  test("runs one at a time for the app, and ships only the newest published release", async () => {
+    // two runs would pick the same version and build number on App Store Connect
+    expect(workflow.concurrency).toEqual({ group: "ios-testflight", "cancel-in-progress": false });
+
+    const run = verify.steps?.find((step) => step.name === "Verify release and download attested shell")?.run ?? "";
+    const guard = /newest=\$\(gh release list [^|]*\|([\s\S]*?\n\s*fi\n)/.exec(run);
+    expect(guard).not.toBeNull();
+    const pick = async (tags: string[], tag: string) => {
+      const dir = mkdtempSync(join(tmpdir(), "ios-newest-release-"));
+      try {
+        return await runScript(`newest=$(printf '%s\\n' $TAGS |${guard![1]}`, dir, { TAGS: tags.join(" "), RELEASE_TAG: tag });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    expect((await pick(["v0.5.9", "v0.5.18", "v0.5.10", "remote-v62"], "v0.5.18")).code).toBe(0);
+    const older = await pick(["v0.5.19", "v0.5.18", "v0.4.99"], "v0.5.18");
+    expect(older.code).not.toBe(0);
+    expect(older.output).toContain("v0.5.18 is not the newest release (v0.5.19)");
+    expect((await pick(["v1.0.0", "v0.10.0"], "v0.10.0")).code).not.toBe(0);
   });
 
   test("selects Xcode 26, checks iOS SDK >= 26, and locks SwiftPM resolution on both macOS jobs", () => {

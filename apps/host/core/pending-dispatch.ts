@@ -14,14 +14,15 @@ import { claudeInputReady, ClaudeDialogRefusal, closeBackslash, freeAgentInput, 
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
+import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { admitted, inputController } from "../terminal/input-ledger.ts";
 import { bindCommandProcess, noteSubmitted, piRunsCommand, piListsTemplate, prepareCommandSend } from "../panes/command-sends.ts";
 import { CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
 import { agentPickerWaits } from "../dialogs/registry.ts";
-import { ANSI_RE } from "../dialogs/shared.ts";
 import type { PendingInputs, PendingIdentity } from "../panes/pending-input.ts";
 import { copilotAfterPaste, nativeQueueInput } from "./native-queue.ts";
+import { piFollowUpKey } from "../agents/pi/pi-keys.ts";
 import { isQueueAgent, NATIVE_QUEUE_KEYS } from "../../../packages/protocol/submit.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, NO_AGENT_MESSAGE, PASTED_NOT_SENT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import type { PiReceiptCapacity, PiDeliveryAnchor, PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
@@ -31,12 +32,12 @@ import { agySteeringPending, interruptCodexSteering } from "../agents/codex/code
 import { agyDeliveryAccepted, agyLogStillAtProbe, captureAgyDelivery, checkAgyDeliveryStart } from "../agents/agy/agy-delivery.ts";
 import { agyVisit } from "../agents/agy/agy-store.ts";
 import { withFinalConfirm } from "./target-guard.ts";
+import { omoRequiresLivePin } from "./omo-target.ts";
 import { startOpenCodeWatch, openCodeSkillsToType, type OpenCodeWatch, skillsNotAttached } from "../panes/opencode-native.ts";
 import { herdrSkillAttachIo, type PromptPiece, type SkillAttachIo, typeWithSkills } from "../agents/opencode/opencode-skill-attach.ts";
 import type { MessageWriter, createPendingDelivery, PendingItem, PendingLease, PendingOwner, SubmitReply } from "./pending.ts";
 
 const AGY_SEND_NOW_QUEUED_MESSAGE = "Agy did not show this message to send now. If Agy queued it, it sends it when it is ready.";
-const withoutEscapes = (screen: string): string => screen.replace(ANSI_RE, "");
 /**
  * `agent_blocked` for one of Codex's own screens (dialogs/codex.ts codexOwnScreenOpen). herdr reports Codex at rest
  * under it and says nothing when it closes. So a queued message refused for it is held with this reason, for its
@@ -48,6 +49,8 @@ export class CodexOwnScreenRefusal extends HerdrError {
 }
 export const AGENT_NOT_READY = { code: "agent_not_ready", message: NO_AGENT_MESSAGE };
 export const TARGET_CHANGED = { code: "pending_target_changed", message: "The pane's terminal or agent session changed; review the message before sending it again" };
+/** The refusal for a changed target, naming the check that made it (see HerdrError.check). */
+export const targetChanged = (check: string): HerdrError => withCheck(new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message), check);
 /** What pendingContext reads of a pane before a write: its pane, the agent in front, and whether that agent may take input. */
 export type PendingContextRead = { pane: HerdrPane; identity: PendingIdentity; working: boolean; screen: string; processes: ProcessInfo | undefined; held: { pid: number; started: number | null } | null; collapsed: boolean; agentInFront: boolean; cardBlocked: boolean };
 /** What dispatchPendingText reads of the delivery that made it: the same values and functions, handed over once. */
@@ -134,7 +137,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       };
       const requireSelection = () => {
         if (changed || !currentCodex() || claude?.current() === false || identity.piConflict) {
-          throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+          throw targetChanged("send-selection-changed");
         }
       };
       requireSelection();
@@ -275,7 +278,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
             steerMark = pending.mark(paneId);
             const current = await pendingContext(owner, paneId, lease, identity, false, true);
             if (!current.working || current.collapsed || codexDisagrees(current.pane, target.threadId))
-              throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+              throw targetChanged("codex-steer-target-changed");
             await noMaskedPrompt(paneId, lease.cols(), identity);
           }, () => {
             authorizePending(owner, paneId, lease);
@@ -314,11 +317,11 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       };
       const target = identity.agySelection;
       const confirmAgy = target === undefined ? undefined : async () => {
-        changed = target !== await agySelection(paneId).catch(() => null);
+        changed = target !== await agySelection(paneId, identity.agyPasted).catch(() => null);
         return !changed;
       };
       let omoChanged = false;
-      const confirmFor = (pane?: HerdrPane) => identity.agent === "omo" && process.platform !== "win32"
+      const confirmFor = (pane?: HerdrPane) => omoRequiresLivePin(identity.agent)
         ? async () => {
           const ok = await confirmOmo(paneId, identity, pane).catch(() => false);
           if (!ok) omoChanged = true;
@@ -334,7 +337,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const notTyped = (): void => {
         authorizePending(owner, paneId, lease);
         requireSelection();
-        if (omoChanged) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+        if (omoChanged) throw targetChanged("omo-session-changed");
         if (!inTime()) throw new HerdrError("submit_timeout", "The pending message waited too long; nothing was typed");
       };
       // Keep the final key here so a disconnect, pane switch or new menu can cancel it.
@@ -355,7 +358,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         };
         // the skill-accept key goes on a screen read after revalidate: no masked prompt on it, and still the bound process
         const beforeKey = async (screen: string): Promise<void> => {
-          if (maskedPrompt(withoutEscapes(screen), lease.cols())) {
+          if (maskedPrompt(Bun.stripANSI(screen), lease.cols())) {
             throw new HerdrError("agent_blocked", "The terminal is waiting for masked input; answer it with the secret-input form first");
           }
           await noMaskedPrompt(paneId, lease.cols(), identity);
@@ -381,6 +384,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           throw error;
         });
         wrote = true;
+        if (target?.startsWith("unwritten:agy:")) identity.agyPasted = closeMention(sent);
       }
       // fixed wait: the TUI takes the paste before its Enter, which arriving with it could read as a newline
       await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
@@ -449,7 +453,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       // after the task fires), or that fires while herdr hands the key to the pane
       let refused = false;
       const steeringClaude = steering && beforeEnter.identity.agent === "claude" && !native;
-      const keys = native && working && input !== "enter" ? [...NATIVE_QUEUE_KEYS[agent]] : [steeringClaude ? "ctrl+enter" : "Enter"];
+      const keys = native && working && input !== "enter" ? (agent === "pi" ? [piFollowUpKey(lease.windows === true, { agentDir: identity.piSession?.agentDir })] : [...NATIVE_QUEUE_KEYS[agent]]) : [steeringClaude ? "ctrl+enter" : "Enter"];
       const enterTarget = claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane)) : { writer, confirm: confirm(true, beforeEnter.pane) };
       await (steeringClaude && lease.windows === true
         ? inputController.sendText(enterTarget.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) })
@@ -461,7 +465,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         .catch((error: unknown) => {
           if (refused) refuseResumed();
           if (refusedPi) enterRefused(refusedPi);
-          if (omoChanged || identity.piConflict) enterRefused(new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message));
+          if (omoChanged || identity.piConflict) enterRefused(targetChanged("omo-or-pi-conflict"));
           const targetRefusal = writerRefusal();
           if (targetRefusal) enterRefused(targetRefusal);
           throw error;
@@ -534,7 +538,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           const sampled = agyAnchor.observedSize > agyAnchor.size;
           const accepted = await agyDeliveryAccepted(steeringContext.pane, agyAnchor, closeMention(sent));
           authorizePending(owner, paneId, lease);
-          if (agyVisit(paneId) !== agyAnchor.visit) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+          if (agyVisit(paneId) !== agyAnchor.visit) throw targetChanged("agy-visit-lost");
           if (sampled && agyAnchor.rejected) throw new Error("Agy receipt could not be verified");
           return accepted;
         } : undefined,
@@ -591,7 +595,10 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       }
       if (queued && !wrote && error instanceof InputDraftError && error.identity) return { ok: false, ...fault, refusal: { draft: error.draft, box: error.box, identity: error.identity } };
       return { ok: false, ...fault, ...(unannounced ? { unannounced } : {}) };
-    } finally { piCapacity.release(piReservation); }
+    } finally {
+      delete identity.agyPasted;
+      piCapacity.release(piReservation);
+    }
   }
   return dispatchPendingText;
 }

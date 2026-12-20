@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, ClipboardPaste, CornerDownLeft, Delete, Ellipsis, Eraser, History, Keyboard, KeyboardOff, Lock, Move, Paperclip, TextCursorInput, TextQuote, Trash2 } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardPaste, CornerDownLeft, Delete, Ellipsis, Eraser, History, Keyboard, KeyboardOff, Lock, Move, Paperclip, TextCursorInput, TextQuote, Trash2, type LucideIcon } from "lucide-react";
 
 import "./KeyBar.css";
 
@@ -276,19 +276,12 @@ export function LineKeysButton({ open, onToggle }: { open: boolean; onToggle: ()
 
 type Direction = "up" | "down" | "left" | "right";
 
-const CHEVRON: Record<Direction, string> = {
-  up: "M5 12.5l5-5 5 5",
-  down: "M5 7.5l5 5 5-5",
-  left: "M12.5 5l-5 5 5 5",
-  right: "M7.5 5l5 5-5 5",
-};
+const CHEVRON: Record<Direction, LucideIcon> = { up: ChevronUp, down: ChevronDown, left: ChevronLeft, right: ChevronRight };
 
+// 2.1 on lucide's 24-unit box is the 1.75 on 20 units these keys were drawn with
 function Chevron({ direction }: { direction: Direction }) {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={CHEVRON[direction]} />
-    </svg>
-  );
+  const Icon = CHEVRON[direction];
+  return <Icon strokeWidth={2.1} aria-hidden="true" />;
 }
 
 export const ARROWS: ReadonlyArray<{ key: KeyBarKey; label: string; direction: Direction }> = [
@@ -468,9 +461,26 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
   const picker = useRef<HTMLInputElement | null>(null);
   const attachTo = useRef<((files: File[]) => void) | null>(null);
   useLayoutEffect(() => {
-    const bar = barRef.current;
     const row = rowRef.current;
-    if (!bar || !row) return;
+    if (!row) return;
+    const first = row.firstElementChild;
+    const last = row.lastElementChild;
+    if (typeof IntersectionObserver === "function" && first && last) {
+      const io = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const visible = (entry.rootBounds?.width ?? 1) > 0;
+            const past = visible && entry.intersectionRatio < 0.99;
+            if (entry.target === first) row.toggleAttribute("data-overflow-start", past);
+            if (entry.target === last) row.toggleAttribute("data-overflow-end", past);
+          }
+        },
+        { root: row, threshold: 0.99 },
+      );
+      io.observe(first);
+      if (last !== first) io.observe(last);
+      return () => io.disconnect();
+    }
     let frame = 0;
     // the row scrolls under a finger; the pinned keyboard control, mic and Send key beside it never do
     const measure = (): void => {
@@ -484,14 +494,12 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
     };
     measure();
     row.addEventListener("scroll", schedule, { passive: true });
-    const observer = new ResizeObserver(schedule);
-    observer.observe(bar);
-    observer.observe(row);
-    for (const key of row.children) observer.observe(key);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    observer?.observe(row);
     return () => {
       cancelAnimationFrame(frame);
       row.removeEventListener("scroll", schedule);
-      observer.disconnect();
+      observer?.disconnect();
     };
   }, [items, hasDirectToggle, hasPaste, hasKeyboardToggle, hasSend, pinTrailingSend, hasAttach, floating]);
   const spokenKey = (item: KeyBarKeyItem): string => {

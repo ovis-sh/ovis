@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { APP_BUNDLE_ID, NOTIFICATIONS_BUNDLE_ID, isEditable, isLive, marketingVersion, nextBuildNumber, otherItems, pickProfile, planSubmission, type Profile, reviewedBuild, shippedSince, submit, type Submission, type VersionState, versionRecord, whatsNew } from "./app-store-connect.ts";
 import { exportOptions, manualSigning } from "./ios-manual-signing.ts";
 import { root } from "./shell-workflow-rules.ts";
+import { type GitHubRelease, newestRelease, nextPatch, requireNewestRelease } from "./store-api.ts";
 
 const profile = (overrides: Partial<Profile>): Profile => ({ name: "Ovis", uuid: "u", content: "", expires: "2027-01-01T00:00:00.000+00:00", bundleId: APP_BUNDLE_ID, serials: ["5A1B"], ...overrides });
 
@@ -139,6 +140,48 @@ describe("app-store-connect.ts", () => {
   });
 });
 
+describe("store-api.ts", () => {
+  test("raises a version's patch past the highest patch of its X.Y, never into a gap", () => {
+    expect(nextPatch("1.0.13", [])).toBe("1.0.13");
+    expect(nextPatch("1.0.13", ["1.0.13", "1.0.14", "1.0.16"])).toBe("1.0.17");
+    expect(nextPatch("1.0.20", ["1.0.13", "1.0.16"])).toBe("1.0.20");
+    expect(nextPatch("1.0.13", ["1.1.0", "2.0.4", "0.9.30"])).toBe("1.0.13");
+    expect(nextPatch("1.0.13", ["1.0", "1.0.12"])).toBe("1.0.13");
+    expect(nextPatch("1.0", ["1.0.3"])).toBe("1.0.4");
+    expect(() => nextPatch("1.0.x", [])).toThrow("is not an X.Y.Z version");
+  });
+
+  test("ships a tag only while it is the newest published release, asked again by the job that changes the store", async () => {
+    const release = (tag_name: string, more: Partial<GitHubRelease> = {}): GitHubRelease => ({ tag_name, draft: false, prerelease: false, published_at: "2026-12-18T10:00:00Z", ...more });
+    const list = [release("remote-v62"), release("v0.6.0", { draft: true }), release("v0.5.20", { prerelease: true }), release("v0.5.19"), release("v0.5.9"), release("v0.5.18")];
+    expect(newestRelease(list)?.tag_name).toBe("v0.5.19");
+    expect(newestRelease([])).toBeUndefined();
+
+    const [fetch, repository, token] = [globalThis.fetch, process.env["GITHUB_REPOSITORY"], process.env["GH_TOKEN"]];
+    const asked: { url: string; auth: string | null }[] = [];
+    // a first page full of other releases (remote-v*, prereleases) hides no tag: every page is read
+    const pages = [Array.from({ length: 100 }, (_, at) => release(`remote-v${200 - at}`)), list];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      asked.push({ url, auth: new Headers(init?.headers).get("Authorization") });
+      return new Response(JSON.stringify(pages[Number(new URL(url).searchParams.get("page")) - 1] ?? []));
+    }) as typeof globalThis.fetch;
+    process.env["GITHUB_REPOSITORY"] = "ovis-sh/ovis";
+    process.env["GH_TOKEN"] = "job-token";
+    try {
+      expect((await requireNewestRelease("v0.5.19")).tag_name).toBe("v0.5.19");
+      // a failed job of v0.5.18 re-run after v0.5.19 came out
+      await expect(requireNewestRelease("v0.5.18")).rejects.toThrow("v0.5.18 is not the newest release (v0.5.19): its store build would replace that one's");
+      expect(asked.slice(0, 2)).toEqual([1, 2].map((page) => ({ url: `https://api.github.com/repos/ovis-sh/ovis/releases?per_page=100&page=${page}`, auth: "Bearer job-token" })));
+    } finally {
+      globalThis.fetch = fetch;
+      for (const [name, value] of [["GITHUB_REPOSITORY", repository], ["GH_TOKEN", token]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+});
+
 describe("ios-manual-signing.ts", () => {
   const signing = { teamId: "5987KT43TJ", profiles: { [APP_BUNDLE_ID]: "Ovis App Store", [NOTIFICATIONS_BUNDLE_ID]: "Ovis \"Push\" Store" } };
   const project = readFileSync(join(root, "apps/mobile/ios/App/App.xcodeproj/project.pbxproj"), "utf8");
@@ -151,6 +194,13 @@ describe("ios-manual-signing.ts", () => {
     expect(pbxproj).toContain('\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "Ovis \\"Push\\" Store";\n');
     expect(pbxproj).toContain('\t\t\t\tCODE_SIGN_IDENTITY = "Apple Distribution";\n\t\t\t\tDEVELOPMENT_TEAM = 5987KT43TJ;\n');
     expect(manualSigning(pbxproj, signing).pbxproj).toBe(pbxproj);
+  });
+
+  test("writes a profile name as it is, whatever replacement patterns it holds", () => {
+    const { pbxproj } = manualSigning(project, { teamId: "5987KT43TJ", profiles: { [APP_BUNDLE_ID]: "Ovis $& Store $1", [NOTIFICATIONS_BUNDLE_ID]: "Push $$ $'" } });
+    expect(pbxproj).toContain("\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = \"Ovis $& Store $1\";\n");
+    expect(pbxproj).toContain("\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = \"Push $$ $'\";\n");
+    expect(pbxproj.length - project.length).toBeLessThan(1000);
   });
 
   test("refuses a project without exactly one Release configuration for a bundle", () => {

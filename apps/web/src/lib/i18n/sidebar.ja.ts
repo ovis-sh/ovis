@@ -14,8 +14,6 @@ export const SIDEBAR_JA: Record<string, string> = {
   "Alerts muted": "通知ミュート中",
   "Pin workspace": "ワークスペースを固定",
   "Unpin workspace": "ワークスペースの固定を解除",
-  "Pinned": "固定済み",
-  "Background agents": "バックグラウンドのエージェント",
   "+{n} background": "+{n} バックグラウンド",
   "+{n} ready": "+{n} 準備完了",
   "Background workspaces": "バックグラウンドのワークスペース",
@@ -101,4 +99,5 @@ export const SIDEBAR_JA: Record<string, string> = {
   "Open PR panel": "PR パネルを開く",
   "Open #{number} on GitHub": "GitHub で #{number} を開く",
   "Pull requests on this worktree": "このワークツリーのプルリクエスト",
+  "Back to pull requests": "プルリクエスト一覧に戻る",
 };

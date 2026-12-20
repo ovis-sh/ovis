@@ -57,6 +57,7 @@ import * as machineApi from "./machine-api.ts";
 import * as joinNotices from "../services/access/join-notices.ts";
 import * as sessionHistory from "./session-history-routes.ts";
 import * as herdrUi from "../herdr-host/herdr-ui.ts";
+import * as ghosttyConfig from "../services/ghostty-config.ts";
 import * as fapRoutes from "./fap-routes.ts";
 import * as pluginRoutes from "./plugin-routes.ts";
 
@@ -124,7 +125,7 @@ beforeAll(() => {
     [updateApi, "handleUpdateRequest"], [herdrUpdate, "handleHerdrUpdateRequest"], [portal, "handlePortalRequest"],
     [accountRoutes, "handleAccountRequest"], [relayRoutes, "handleRelayRequest"], [telemetry, "handleTelemetryRequest"],
     [preferencesModule, "handlePreferencesRequest"], [seenModule, "handleSeenRequest"], [systemStats, "handleSystemRequest"],
-    [userFonts, "handleUserFontsRequest"], [usageModule, "handleUsageRequest"], [usageModule, "handleStatuslineRequest"],
+    [userFonts, "handleUserFontsRequest"], [usageModule, "handleUsageRequest"], [usageModule, "handleSharedUsageRequest"], [usageModule, "handleStatuslineRequest"],
     [voiceModule, "handleVoiceRequest"], [alertWebhook, "handleAlertWebhookRequest"], [backgroundAgent, "handleBackgroundAgentRequest"],
     [sessionHistory, "handleSessionHistoryRequest"], [sessionHistory, "handleSessionResumeRequest"], [staticRoutes, "serveStatic"],
     [machineFiles, "handleMachineFileRequest"],
@@ -138,6 +139,7 @@ beforeAll(() => {
   answering(herdrDiscovery, "discoverHerdrSessions", async () => []);
   answering(tailscale, "remoteAccess", async () => ({ pinned: true }));
   answering(herdrUi, "readHerdrUi", () => ({ pinned: true }));
+  answering(ghosttyConfig, "readGhosttyConfig", () => ({ pinned: true }));
   answering(machineProfile, "machineRoster", async () => ({ machines: [] }));
   answering(tailscale, "openTailscaleApp", () => ({ ok: false, code: "tailscale_app_missing" }));
   failing(tailscale, "serveTailscale");
@@ -257,6 +259,7 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "GET", "/api/fonts"],
   ["owner", "GET", "/api/fonts/a.woff2"],
   ["owner", "GET", "/api/usage"],
+  ["owner", "GET", "/api/usage/shared"],
   ["owner", "GET", "/api/usage/peer"],
   ["owner", "POST", "/api/usage/peer"],
   ["owner", "GET", "/api/usage/accounts"],
@@ -288,6 +291,8 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["foreign", "POST", "/api/browser-panels"],
   ["owner", "GET", "/api/herdr-ui"],
   ["owner", "POST", "/api/herdr-ui"],
+  ["owner", "GET", "/api/ghostty-config"],
+  ["owner", "POST", "/api/ghostty-config"],
   ["owner", "GET", "/api/access"],
   ["owner", "GET", "/api/session"],
   ["owner", "GET", "/api/session?passive=1"],
@@ -406,6 +411,7 @@ const EXPECTED: readonly string[] = [
   "owner GET /api/fonts => 299 unmatched timeout(60) handleUserFontsRequest",
   "owner GET /api/fonts/a.woff2 => 299 unmatched timeout(60) handleUserFontsRequest",
   "owner GET /api/usage => 299 /api/usage timeout(60) handleUsageRequest",
+  "owner GET /api/usage/shared => 299 /api/usage/shared timeout(60) handleSharedUsageRequest",
   "owner GET /api/usage/peer => 405 /api/usage/peer timeout(60)",
   "owner POST /api/usage/peer => 403 /api/usage/peer timeout(60)",
   "owner GET /api/usage/accounts => 299 /api/usage/accounts timeout(60) usageAccounts.handle",
@@ -436,6 +442,8 @@ const EXPECTED: readonly string[] = [
   "foreign POST /api/browser-panels => 403 origin-refusal",
   "owner GET /api/herdr-ui => 200 unmatched timeout(60) readHerdrUi",
   "owner POST /api/herdr-ui => 400 unmatched timeout(60)",
+  "owner GET /api/ghostty-config => 200 unmatched timeout(60) readGhosttyConfig",
+  "owner POST /api/ghostty-config => 400 unmatched timeout(60)",
   "owner GET /api/access => 200 /api/access timeout(60) remoteAccess",
   "owner GET /api/session => 500 /api/session timeout(60) core.clientSnapshot",
   "owner GET /api/session?passive=1 => 500 /api/session timeout(60) core.passiveSnapshot",

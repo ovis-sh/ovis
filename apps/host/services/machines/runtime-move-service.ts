@@ -1,3 +1,4 @@
+import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -14,6 +15,7 @@ import { startCoreWire } from "../../herdr-core/core-wire.ts";
 import { HcConnection } from "../../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "../../herdr-core/hc-connect.ts";
 import { coreStartEnv, terminalEnvFor, userTerminalEnv } from "../../herdr-core/terminal-env.ts";
+import { HC_UPDATE_REQUIRED, supportedHcVersion } from "../../../../packages/protocol/hc-version.ts";
 import { findHc } from "../../herdr-core/discovery.ts";
 import { hcEnv } from "../../herdr-core/runtime.ts";
 import { coreEndpoint, CoreLockRefusal, takeCoreLock } from "../../herdr-core/core-lock.ts";
@@ -199,7 +201,7 @@ export function herdrSource(
       const native = REOPEN_OR_STOP.has(agent);
       const check = async () => {
         const now = await read(paneId).catch(() => null);
-        if (!now || now.agent !== agent || (now.agent_status !== "idle" && now.agent_status !== "done")) return "agent_busy";
+        if (!now || now.agent !== agent || !isAgentAtRest(now.agent_status)) return "agent_busy";
         if (native && owners && (!now.moveOwner || owners.get(paneId) !== now.moveOwner)) return "plan_changed";
         if ((session !== null || native) && (now.agent_session?.value ?? null) !== session) return "plan_changed";
         return null;
@@ -249,10 +251,18 @@ export async function coreDestination(stateDir: string, id: string, core: string
   const env = { ...(hcEnv() ?? process.env), HC_SOCKET: core };
   const [found, terminalEnv] = await Promise.all([findHc(), userTerminalEnv(env)]);
   if (found === null) throw new Error("no herdr-core found");
+  if (!supportedHcVersion(found.version)) throw new Error(HC_UPDATE_REQUIRED);
   const hc = new HcConnection(() => spawnHcConnect(found.bin, coreStartEnv(env, terminalEnv)));
-  // the address the move's calls name (apps/host/herdr/wire.ts): served in this process, nothing listens there
+  // The wire lives in this process. Verify the running core before opening a journal or ending a source agent.
   const socket = join(stateDir, `move-${id.slice(0, 8)}.sock`);
-  const wire = startCoreWire(hc, socket, undefined, { terminalEnv: terminalEnvFor(hc, terminalEnv, env) });
+  let wire: ReturnType<typeof startCoreWire>;
+  try {
+    await hc.hello();
+    wire = startCoreWire(hc, socket, undefined, { terminalEnv: terminalEnvFor(hc, terminalEnv, env) });
+  } catch (error) {
+    hc.close();
+    throw error;
+  }
   return {
     appArranged: async () => { const doc = await hc.call("doc.get", { name: LAYOUT_DOC }); return doc.value !== null && doc.value !== undefined; },
     createWorkspace: async (move, cwd, name) => {

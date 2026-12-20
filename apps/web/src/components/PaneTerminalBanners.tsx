@@ -7,6 +7,7 @@ import { useT } from "../lib/i18n.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { useOwnPcRow } from "./PagePcs.tsx";
 import { pcWordText } from "./relayPcState.tsx";
+import { StoppedPaneBanner } from "./StoppedSessionsNotice.tsx";
 
 function TerminalInputStatus({ waiting, resumeHeld, showPcFailure }: { waiting: boolean; resumeHeld: boolean; showPcFailure: boolean }) {
   const t = useT();
@@ -40,11 +41,7 @@ export function PanePlaceholder({ restoreError }: { restoreError: string | null 
       {restoreError === null && (
         <div className="terminal-placeholder">
           <div className="terminal-placeholder-inner">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="2.5" y="4" width="19" height="16" rx="2.5" />
-              <path d="M7 9l3 3-3 3" />
-              <path d="M12.5 15h4.5" />
-            </svg>
+            <SquareTerminal strokeWidth={1.5} aria-hidden="true" />
             <span>{t("Select a pane to open its terminal")}</span>
           </div>
         </div>
@@ -95,6 +92,7 @@ export function PaneTerminalBanners({ paneId, chatView, presented, shown, notice
   const t = useT();
   return (
       <div className="terminal-banners">
+        {paneId !== null && !observing && <StoppedPaneBanner paneId={paneId} />}
         {paneId !== null && held && !noticesDocked && (
           <div className="terminal-banner terminal-banner-warning" role="status">
             <span>{t("Another app has this pane open. It connects here as soon as that app lets go.")}</span>

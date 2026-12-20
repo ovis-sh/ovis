@@ -9,6 +9,7 @@ import { type ChildPipe, type Command, spawnLinkServe } from "./link-serve.ts";
 
 const fake = fileURLToPath(new URL("./link-serve.fake.ts", import.meta.url));
 const UUID = "00000000-0000-7000-8000-0000000000c1";
+const HOST = "00000000-0000-4000-8000-00000000fa11";
 
 /** A timer the test fires by hand: what the bridge would wait for runs only when the test says so. */
 function manualTimer() {
@@ -43,7 +44,7 @@ afterEach(async () => {
   dirs = []; bridges = []; children = [];
 });
 
-function setup(env: Record<string, string> = {}, options: { timer?: Timer; callMs?: number; helloMs?: number; command?: () => Command } = {}) {
+function setup(env: Record<string, string> = {}, options: { timer?: Timer; callMs?: number; helloMs?: number; command?: () => Command; beforeHello?: (start: number) => Promise<void> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "fap-bridge-"));
   dirs.push(dir);
   const record = join(dir, "record.ndjson");
@@ -51,7 +52,16 @@ function setup(env: Record<string, string> = {}, options: { timer?: Timer; callM
     command: options.command ?? (() => ({ argv: [process.execPath, fake] })),
     spawn: (argv) => {
       const child = spawnLinkServe(argv, { env: { ...process.env, FAKE_RECORD: record, FAKE_STATE: join(dir, "starts"), ...env }, cwd: dir });
-      if (!("reason" in child)) children.push(child);
+      if (!("reason" in child)) {
+        const start = children.push(child);
+        if (options.beforeHello) return {
+          ...child,
+          async write(line) {
+            if (line.includes('"method":"hello"')) await options.beforeHello?.(start);
+            await child.write(line);
+          },
+        };
+      }
       return child;
     },
     ...(options.timer ? { timer: options.timer } : {}),
@@ -64,6 +74,31 @@ function setup(env: Record<string, string> = {}, options: { timer?: Timer; callM
 }
 
 describe("the bridge to link serve", () => {
+  it("never writes a pinned operation to a different host or on a revoked grant", async () => {
+    const { bridge, sent } = setup();
+    let dispatched = false;
+    const onDispatch = () => { dispatched = true; };
+    const changed = await bridge.callOnHost("other", "thread_create", {}, { onDispatch });
+    expect(changed).toMatchObject({ kind: "error", error: { details: { reason: "host_changed" } } });
+    const denied = await bridge.callOnHost(HOST, "thread_create", {}, { onDispatch, allowed: () => false });
+    expect(denied).toMatchObject({ kind: "error", error: { code: "scope_denied" } });
+    expect(dispatched).toBe(false);
+    expect(sent().filter(line => line.includes('"method":"call"'))).toHaveLength(0);
+  });
+
+  it("rechecks permission on each new pipe but marks dispatch once", async () => {
+    const { bridge, sent } = setup({ FAKE_FIRST: "goodbye" });
+    let dispatches = 0;
+    let checks = 0;
+    const result = await bridge.callOnHost(HOST, "thread_create", {}, {
+      onDispatch() { dispatches++; },
+      allowed: () => ++checks === 1,
+    });
+    expect(result).toMatchObject({ kind: "error", error: { code: "scope_denied" } });
+    expect([dispatches, checks]).toEqual([1, 2]);
+    expect(sent().filter(line => line.includes("thread_create"))).toHaveLength(1);
+  });
+
   it("writes the frames as the spec writes them", async () => {
     const { bridge, sent } = setup();
     expect(await bridge.call("thread_create", { harness: "codex", prompt: "Run the full suite" })).toMatchObject({ kind: "ok", prompt: { turn_id: "t0001" } });
@@ -89,6 +124,30 @@ describe("the bridge to link serve", () => {
   it("sends a read the pipe lost once more on a fresh pipe", async () => {
     const { bridge } = setup({ FAKE_FIRST: "stall" }, { callMs: 300 });
     expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok", start: 2 });
+  });
+
+  it("releases an aborted read during replacement hello without dropping another reader or dispatching late", async () => {
+    const clock = manualTimer();
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const { bridge, sent } = setup({ FAKE_OPS: JSON.stringify(["thread_read", "thread_list"]), FAKE_FIRST: "stall" }, {
+      timer: clock.timer, callMs: 300,
+      async beforeHello(start) {
+        if (start === 2) { opening.resolve(); await resume.promise; }
+      },
+    });
+    const stop = new AbortController();
+    const read = bridge.callOnHost(HOST, "thread_read", { thread: UUID }, { signal: stop.signal });
+    await opening.promise;
+    const other = bridge.call("thread_list", {});
+    stop.abort();
+    try {
+      expect(await read).toMatchObject({ kind: "error", error: { details: { reason: "aborted", link: { phase: "not_reached" } } } });
+      expect(bridge.status().state).toBe("starting");
+    } finally { resume.resolve(); }
+    expect(await other).toMatchObject({ kind: "ok", start: 2 });
+    expect(sent().filter(line => line.includes("thread_read"))).toHaveLength(1);
+    expect(clock.waiting(QUIET_MS)).toBe(1);
   });
 
   it("answers a write the pipe lost as delivery_unknown and sends it once", async () => {

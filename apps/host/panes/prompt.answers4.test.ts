@@ -70,15 +70,15 @@ describe("an answer and the menu it was made for (4/4)", () => {
       content: [{ type: "toolCall", id, name: "ask_user_question", arguments: { waitForAnswer: false,
         questions: tails.map((tail, at) => ({ header: `Q${at}`, question: `Question ${id}${at}`, options: [{ label: prefix + tail }, { label: "Cancel" }] })) } }] } }) + "\n";
     const rule = "\u2500".repeat(60);
-    const screen = [rule, ` \u2192 1. ${prefix}`, "y checks", "   2. Cancel", "   Type your own answer...",
+    const screen = [rule, ` \u2192 1. ${prefix}`, "y check 42", "   2. Cancel", "   Type your own answer...",
       " Your answer (enter to save, \u2191\u2193 back to options, esc to", " discard)", " > custom draft", " Submit (0/1 answered) \u2014 Enter advances",
       " enter save and next  \u2191\u2193 back to options  tab next question", " esc discard", rule, "/tmp/work \u2022 main", "(\ud83d\ude3a OmO Native)", ""].join("\n");
-    const actual = call("visible", ["y checks"]);
+    const actual = call("visible", ["y check 42"]);
     const read = (calls: string) => parseInteractivePrompt("pi", screen, null, false, openOmoAsks(calls));
     const alone = read(actual);
     expect(alone).toMatchObject({ agent: "omo", kind: "menu", question: "Question visible0" });
-    expect(read(`${actual}${call("incompatible", ["y report", "y summary"])}`)?.id).toBe(alone!.id);
-    expect(read(`${actual}${call("twin", ["y checks", "y checks"])}`)).toBeNull();
+    expect(read(`${actual}${call("incompatible", ["y check 4", "y check 420"])}`)?.id).toBe(alone!.id);
+    expect(read(`${actual}${call("twin", ["y check 42", "y check 42"])}`)).toBeNull();
   });
 
   test.skipIf(process.platform !== "linux")("answers no call when the opened form is clipped and another call fits it too (#2092)", async () => {
@@ -177,6 +177,33 @@ describe("an answer and the menu it was made for (4/4)", () => {
       try {
         expect(await answer((await card())!.id, { option_index: 1 })).toEqual({ status: 200, code: undefined });
         expect(told).toEqual([["p_1", false, undefined]]);
+      } finally { stop(); }
+    });
+  });
+
+  test("reveals a scrolled-off Claude question without marking the wait answered, and waits for the pill to move on", async () => {
+    const scrolled = readFileSync(new URL("../fixtures/claude-ask-2.1.352-scrolled-110.txt", import.meta.url), "utf8");
+    const question = readFileSync(new URL("../fixtures/claude-ask-2.1.352-one-110.txt", import.meta.url), "utf8");
+    await withPane("claude", "blocked", scrolled, async (pane) => {
+      const told: [string, boolean, string | undefined][] = [];
+      const stop = onPromptAnswering((paneId) => (delivered, asking) => { told.push([paneId, delivered, asking]); });
+      let readsAfterSend = 0;
+      let sentAt = false;
+      pane.onSent = (sent) => { if (sent === "text:\u001b[1;5F") sentAt = true; };
+      pane.onRead = () => {
+        if (!sentAt) return;
+        readsAfterSend += 1;
+        // reveal the dialog on a later poll so formMovedOn must wait for the pill to disappear
+        if (readsAfterSend === 2) pane.screen = question;
+      };
+      try {
+        const prompt = (await card())!;
+        expect(labels(prompt)).toEqual(["Show the question"]);
+        expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 200, code: undefined });
+        expect(pane.sent).toEqual(["text:\u001b[1;5F"]);
+        expect(readsAfterSend).toBeGreaterThanOrEqual(2);
+        expect(told).toEqual([["p_1", false, undefined]]);
+        expect((await card())?.question).toBe("Pick A or B?");
       } finally { stop(); }
     });
   });

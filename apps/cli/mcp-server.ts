@@ -3,7 +3,9 @@
  * Supports `--stdio` (default) and loopback-only `--http` with mandatory env-backed Bearer auth
  * and strict loopback `Origin` enforcement. Never spawns host processes.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { parseArgs } from "node:util";
 import {
   createSurface,
   type SurfaceFilter,
@@ -12,6 +14,7 @@ import {
   toOvisError,
   toSafeErrorPayload,
   type JsonSchemaObject,
+  type OvisCaller,
   type OvisClient,
   type OvisSurfaceClient,
   type OvisSurfaceEntry,
@@ -71,6 +74,32 @@ export interface McpHandler {
 export interface McpHandlerOptions extends SurfaceFilter {
   readonly client: OvisSurfaceClient;
   readonly serverVersion?: string;
+  /** told the MCP client's name and each tool call, so the client's requests name them (mcpCaller) */
+  readonly caller?: McpCaller;
+}
+
+/**
+ * Who `ovis mcp` says it is to the host it drives, for the host's remote action log (docs/remote-audit.md):
+ * `mcp:<the client's name from initialize>`, and the tool a request runs for.
+ */
+export interface McpCaller {
+  readonly current: () => OvisCaller;
+  named(name: unknown): void;
+  during<T>(tool: string, call: () => Promise<T>): Promise<T>;
+}
+
+export function mcpCaller(): McpCaller {
+  let client = "unknown";
+  const tool = new AsyncLocalStorage<string>();
+  return {
+    current: () => ({ name: `mcp:${client}`, tool: tool.getStore() }),
+    named(name) {
+      // "Visual Studio Code" is sent as Visual-Studio-Code: the host keeps only a plain name
+      const plain = typeof name === "string" ? name.trim().replace(/\s+/g, "-") : "";
+      if (/^[A-Za-z0-9._@+-]{1,48}$/.test(plain)) client = plain;
+    },
+    during: (name, call) => tool.run(name, call),
+  };
 }
 
 export interface McpHttpServerOptions {
@@ -146,7 +175,8 @@ export function mcpHelp(): string {
     "Tool Filtering:",
     "  --read-only                   List and allow only passive reads",
     "  --only <csv>                  Allow only matching tools or prefixes (e.g. sessions.*,terminals.read)",
-    "                                Name sessions.prompt and sessions.answer explicitly to enable each",
+    "                                Name sessions.prompt, sessions.answer, sessions.spawn, tasks.assign, tasks.artifact,",
+    "                                tasks.background, tasks.interrupt, tasks.release, machines.exec and each jobs tool explicitly",
     "  --exclude <csv>               Exclude matching tools or prefixes (e.g. workspaces.*,files.upload_image)",
     "",
     "Other:",
@@ -254,17 +284,20 @@ function isValidRpcId(id: unknown): id is JsonRpcId {
 }
 
 /** Creates a transport-independent JSON-RPC 2.0 MCP handler driven strictly by `OVIS_SDK_SURFACE`. */
-export function createMcpHandler(options: McpHandlerOptions): McpHandler {
+export function createMcpHandler({ caller, ...options }: McpHandlerOptions): McpHandler {
   const readOnly = options.readOnly === true;
-  // Existing MCP grants (including sessions.*) must not gain access to approval cards on upgrade.
+  // Existing wildcard grants must not gain the ability to answer approvals or run programs on a PC.
   const named = new Set(options.only?.map(pattern => pattern.trim()));
-  const implicit = ["sessions.prompt", "sessions.answer"].filter(name => !named.has(name));
+  const implicit = [
+    "sessions.prompt", "sessions.answer", "sessions.spawn", "tasks.assign", "tasks.artifact", "tasks.background", "tasks.interrupt", "tasks.release",
+    "machines.exec", "jobs.start", "jobs.list", "jobs.read", "jobs.wait", "jobs.cancel",
+  ].filter(name => !named.has(name));
   const surface = createSurface(options.client, { ...options, exclude: [...(options.exclude ?? []), ...implicit] });
-  return rpcHandler({ kind: "sdk", surface, readOnly, serverVersion: options.serverVersion ?? MCP_SERVER_VERSION });
+  return rpcHandler({ kind: "sdk", surface, readOnly, serverVersion: options.serverVersion ?? MCP_SERVER_VERSION, caller });
 }
 
 type Provider =
-  | { kind: "sdk"; surface: ReturnType<typeof createSurface>; readOnly: boolean; serverVersion: string }
+  | { kind: "sdk"; surface: ReturnType<typeof createSurface>; readOnly: boolean; serverVersion: string; caller: McpCaller | undefined }
   | { kind: "codex-statusline"; footer: typeof import("./codex-statusline.ts") };
 
 function rpcHandler(provider: Provider): McpHandler {
@@ -301,6 +334,7 @@ function rpcHandler(provider: Provider): McpHandler {
 
     switch (method) {
       case "initialize": {
+        if (provider.kind === "sdk" && isPlainObject(params) && isPlainObject(params["clientInfo"])) provider.caller?.named(params["clientInfo"]["name"]);
         const clientVersion =
           isPlainObject(params) && typeof params["protocolVersion"] === "string" && params["protocolVersion"].length > 0
             ? params["protocolVersion"]
@@ -358,7 +392,8 @@ function rpcHandler(provider: Provider): McpHandler {
         }
 
         try {
-          const result = await provider.surface.call(toolName, toolArgs ?? {}, signal);
+          const call = () => provider.surface.call(toolName, toolArgs ?? {}, signal);
+          const result = await (provider.caller === undefined ? call() : provider.caller.during(toolName, call));
           return rpcSuccess(id, {
             content: [{ type: "text", text: JSON.stringify(result === undefined ? null : result) }],
           });
@@ -721,26 +756,48 @@ function isMcpFlagToken(token: string): boolean {
   return token === "--" || token === "-h" || token.startsWith("--");
 }
 
-function readNextFlagValue(args: readonly string[], index: number, flag: string, inlineValue?: string): { value: string; nextIndex: number } {
-  if (inlineValue !== undefined) {
-    return { value: inlineValue, nextIndex: index };
-  }
-  const next = args[index + 1];
-  if (next === undefined) {
+/** The flags of `ovis mcp`: a string flag takes `--flag value` or `--flag=value`, a boolean one no value. */
+const MCP_FLAGS = {
+  stdio: { type: "boolean" },
+  http: { type: "boolean" },
+  host: { type: "string" },
+  port: { type: "string" },
+  "token-env": { type: "string" },
+  url: { type: "string" },
+  "ovis-token-env": { type: "string" },
+  "ovis-device-token-env": { type: "string" },
+  "read-only": { type: "boolean" },
+  "no-read-only": { type: "boolean" },
+  only: { type: "string" },
+  exclude: { type: "string" },
+} as const;
+
+/**
+ * The value parseArgs took for a string flag: the word after it, or its `=value`. A following word that is itself a flag
+ * is refused rather than swallowed (`--exclude --read-only` must not drop --read-only); `=` passes a flag-shaped value.
+ */
+function mcpFlagValue(flag: string, value: string | undefined, inlineValue: boolean | undefined): string {
+  if (value === undefined) {
     throw new OvisError({
       kind: "usage",
       code: "missing_argument",
       message: `Flag ${flag} requires a value.`,
     });
   }
-  if (isMcpFlagToken(next)) {
+  if (inlineValue !== true && isMcpFlagToken(value)) {
     throw new OvisError({
       kind: "usage",
       code: "missing_argument",
-      message: `Flag ${flag} requires a value (got option "${next}"). Use ${flag}=${next} for a literal flag-shaped value.`,
+      message: `Flag ${flag} requires a value (got option "${value}"). Use ${flag}=${value} for a literal flag-shaped value.`,
     });
   }
-  return { value: next, nextIndex: index + 1 };
+  return value;
+}
+
+function mcpNoValue(flag: string, value: string | undefined): void {
+  if (value !== undefined) {
+    throw new OvisError({ kind: "usage", code: "invalid_arguments", message: `${flag} does not take a value.` });
+  }
 }
 
 function splitCsvPatterns(raw: string, flag: string): string[] {
@@ -773,64 +830,44 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env)
   const only: string[] = [];
   const exclude: string[] = [];
 
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i]!;
-    const eq = token.indexOf("=");
-    const name = eq > 0 ? token.slice(0, eq) : token;
-    const inlineValue = eq > 0 ? token.slice(eq + 1) : undefined;
+  // Visit tokens in order so the first bad word is the one reported; a short flag, a word or `--` is unknown.
+  const { tokens } = parseArgs({ args: [...argv], options: MCP_FLAGS, strict: false, allowPositionals: true, tokens: true });
+  for (const token of tokens) {
+    const known = token.kind === "option" && Object.hasOwn(MCP_FLAGS, token.name) && token.rawName === `--${token.name}`;
+    const name = known ? token.rawName : "";
+    const value = token.kind === "option" ? token.value : undefined;
+    const inlineValue = token.kind === "option" ? token.inlineValue : undefined;
 
     switch (name) {
       case "--stdio":
-        if (inlineValue !== undefined) {
-          throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "--stdio does not take a value." });
-        }
+        mcpNoValue(name, value);
         stdio = true;
         break;
       case "--http":
-        if (inlineValue !== undefined) {
-          throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "--http does not take a value." });
-        }
+        mcpNoValue(name, value);
         http = true;
         break;
-      case "--host": {
-        const res = readNextFlagValue(argv, i, "--host", inlineValue);
-        host = res.value;
-        i = res.nextIndex;
+      case "--host":
+        host = mcpFlagValue(name, value, inlineValue);
         break;
-      }
-      case "--port": {
-        const res = readNextFlagValue(argv, i, "--port", inlineValue);
-        portRaw = res.value;
-        i = res.nextIndex;
+      case "--port":
+        portRaw = mcpFlagValue(name, value, inlineValue);
         break;
-      }
-      case "--token-env": {
-        const res = readNextFlagValue(argv, i, "--token-env", inlineValue);
-        tokenEnv = res.value;
-        i = res.nextIndex;
+      case "--token-env":
+        tokenEnv = mcpFlagValue(name, value, inlineValue);
         break;
-      }
-      case "--url": {
-        const res = readNextFlagValue(argv, i, "--url", inlineValue);
-        url = res.value;
-        i = res.nextIndex;
+      case "--url":
+        url = mcpFlagValue(name, value, inlineValue);
         break;
-      }
-      case "--ovis-token-env": {
-        const res = readNextFlagValue(argv, i, "--ovis-token-env", inlineValue);
-        ovisTokenEnv = res.value;
-        i = res.nextIndex;
+      case "--ovis-token-env":
+        ovisTokenEnv = mcpFlagValue(name, value, inlineValue);
         break;
-      }
-      case "--ovis-device-token-env": {
-        const res = readNextFlagValue(argv, i, "--ovis-device-token-env", inlineValue);
-        ovisDeviceTokenEnv = res.value;
-        i = res.nextIndex;
+      case "--ovis-device-token-env":
+        ovisDeviceTokenEnv = mcpFlagValue(name, value, inlineValue);
         break;
-      }
       case "--read-only": {
-        if (inlineValue !== undefined) {
-          if (inlineValue === "false" || inlineValue === "0") {
+        if (value !== undefined) {
+          if (value === "false" || value === "0") {
             if (readOnlySetting === true) {
               throw new OvisError({
                 kind: "usage",
@@ -842,7 +879,7 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env)
             readOnly = false;
             break;
           }
-          if (inlineValue === "true" || inlineValue === "1") {
+          if (value === "true" || value === "1") {
             if (readOnlySetting === false) {
               throw new OvisError({
                 kind: "usage",
@@ -857,7 +894,7 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env)
           throw new OvisError({
             kind: "usage",
             code: "invalid_arguments",
-            message: `--read-only expects a boolean value or no value, got "${inlineValue}".`,
+            message: `--read-only expects a boolean value or no value, got "${value}".`,
           });
         }
         if (readOnlySetting === false) {
@@ -872,9 +909,7 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env)
         break;
       }
       case "--no-read-only": {
-        if (inlineValue !== undefined) {
-          throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "--no-read-only does not take a value." });
-        }
+        mcpNoValue(name, value);
         if (readOnlySetting === true) {
           throw new OvisError({
             kind: "usage",
@@ -886,23 +921,17 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env)
         readOnly = false;
         break;
       }
-      case "--only": {
-        const res = readNextFlagValue(argv, i, "--only", inlineValue);
-        only.push(...splitCsvPatterns(res.value, "--only"));
-        i = res.nextIndex;
+      case "--only":
+        only.push(...splitCsvPatterns(mcpFlagValue(name, value, inlineValue), name));
         break;
-      }
-      case "--exclude": {
-        const res = readNextFlagValue(argv, i, "--exclude", inlineValue);
-        exclude.push(...splitCsvPatterns(res.value, "--exclude"));
-        i = res.nextIndex;
+      case "--exclude":
+        exclude.push(...splitCsvPatterns(mcpFlagValue(name, value, inlineValue), name));
         break;
-      }
       default:
         throw new OvisError({
           kind: "usage",
           code: "unknown_option",
-          message: `Unknown argument "${token}" for ovis mcp.`,
+          message: `Unknown argument "${argv[token.index]}" for ovis mcp.`,
           hint: "Run `ovis mcp --help` for supported flags.",
         });
     }
@@ -1040,6 +1069,7 @@ export async function runMcpCommand(
   };
   let parsed: ParsedMcpArgs;
   let client: OvisClient;
+  const caller = mcpCaller();
   // parsing and building the client (a malformed URL among its errors) answer only through the safe output
   try {
     if (argv.includes("--codex-statusline")) {
@@ -1051,13 +1081,13 @@ export async function runMcpCommand(
       return runStdio(rpcHandler({ kind: "codex-statusline", footer }), stdio);
     }
     parsed = parseMcpArgs(argv, deps.env);
-    client = await commandClient(parsed.connectionFlags, deps, parsed.filter.readOnly);
+    client = await commandClient(parsed.connectionFlags, deps, parsed.filter.readOnly, caller.current);
   } catch (error) {
     const ovisError = toOvisError(error);
     stderr(`${JSON.stringify({ error: toSafeErrorPayload(ovisError) }, null, 2)}\n`);
     return ovisError.kind === "usage" ? 2 : 1;
   }
-  const handler = createMcpHandler({ client, ...parsed.filter });
+  const handler = createMcpHandler({ client, ...parsed.filter, caller });
 
   if (parsed.mode === "stdio") {
     return runStdio(handler, { ...stdio, onClose: () => client.close() });

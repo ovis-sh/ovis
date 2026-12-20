@@ -30,7 +30,7 @@ addresses/sessions appear with an error and do not connect.
 
 The connection server uses its own operating-system account’s OpenSSH configuration and ssh-agent (on Windows, when Git for Windows' OpenSSH runs, only an agent named by `SSH_AUTH_SOCK` in the server's environment; see below). The browser never opens SSH itself. Existing keys are tried first; unknown host fingerprints and password/key-passphrase prompts appear in the setup dialog. Secret entry requires HTTPS or localhost. Verify a new fingerprint against the target PC. A changed host key fails closed; correcting trust is a deliberate administrator action, not an automatic reset.
 
-After inspection, **Install and connect** lists the proposed changes. The installer uses a private runtime bundle containing the compiled Ovis server and its Rust PTY host, plus a pinned herdr fallback. It uses an existing herdr where available, starts a daemon only when its socket is absent, and never stops/replaces a running herdr daemon. Agent CLI installation and login remain the remote account’s responsibility. Cancelling a setup closes its SSH processes; already-created remote work is preserved.
+After inspection, **Install and connect** lists the proposed changes. The installer uses a private runtime bundle containing the compiled Ovis server and its Rust PTY host, plus a pinned herdr fallback. It uses an existing herdr where available. Both the installed command and the running herdr server must be 0.9.3 or newer. Setup starts a daemon only when its socket is absent and leaves a running one alone. This minimum does not apply to herdr-core. Agent CLI installation and login remain the remote account’s responsibility. Cancelling a setup closes its SSH processes; already-created remote work is preserved.
 
 Password or encrypted-key authentication also offers registration of an app-specific ed25519 key for unattended reconnection. The private key stays on the connection server under `<stateDir>/ssh/<machine-id>`, mode `0600`; only its public key is appended to the remote account’s `authorized_keys`. The original SSH keys/configuration are preserved. One-time secrets pass in memory through a private askpass socket (a Unix socket, or a named pipe on Windows) that answers only a helper presenting its connection's random token; they are not stored in jobs or configuration files.
 
@@ -246,11 +246,11 @@ server's bridge token, which asks for its own install by revision.
 The request must also come from this app's own page: the `X-Herdr-Update: 1` header, same origin,
 no query. Anything else gets 403 `forbidden`. The app sends the header on every PC request.
 
-Adding a PC of the account ([account.md](account.md#adding-a-pc-of-your-account)) follows the same
-table. A PC added that way admits this server as a device that only watches it: one row for every
-device of this PC, which that PC could not revoke one by one, so it answers every write that comes
-through here, adding PCs there included, with 403 `read_only` until this PC tells it which device
-asks (a later change).
+Saved server connections to a PC of the account ([account.md](account.md#adding-a-pc-of-your-account)) follow the same
+table. A signed-in browser can also open that PC from the sidebar with its own device permissions.
+A saved server connection provides read-only access. The destination sees one device for the whole
+server and cannot revoke individual clients of that server. It rejects terminal input and requests
+to add another PC over the shared connection with 403 `read_only`.
 
 ### Installing Ovis on a PC over SSH
 

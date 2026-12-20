@@ -174,7 +174,7 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     expect(new Set(names).size).toBe(names.length);
 
     const categories = new Set(OVIS_SDK_SURFACE.map((e) => e.category));
-    expect(categories).toEqual(new Set(["machines", "sessions", "agents", "terminals", "workspaces", "files", "usage"]));
+    expect(categories).toEqual(new Set(["machines", "jobs", "tasks", "sessions", "agents", "terminals", "workspaces", "files", "usage", "browser"]));
 
     for (const entry of OVIS_SDK_SURFACE) {
       expect(entry.description.length).toBeGreaterThan(0);
@@ -192,10 +192,13 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       "agents.harnesses",
       "agents.list",
       "agents.read",
+      "browser.list",
+      "browser.state",
       "files.search_conversation",
       "machines.list",
       "sessions.list",
       "sessions.read",
+      "sessions.self",
       "terminals.list",
       "terminals.read",
       "workspaces.list",
@@ -225,7 +228,7 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     const only = ["sessions.*"];
     const watch = createSurface(client, { only, exclude: ["sessions.read"], readOnly: true });
     only[0] = "*";
-    expect(watch.entries.map(entry => entry.name)).toEqual(["sessions.list"]);
+    expect(watch.entries.map(entry => entry.name)).toEqual(["sessions.self", "sessions.list"]);
     await expect(watch.call("sessions.prompt")).rejects.toMatchObject({ code: "read_only" });
     await expect(watch.call("sessions.answer")).rejects.toMatchObject({ code: "read_only" });
     await expect(watch.call("sessions.read")).rejects.toMatchObject({ code: "tool_filtered" });

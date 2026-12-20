@@ -5,14 +5,15 @@ import { claimServerState, machineEngine, machineFailure, machineHerdrBinary, ma
 import { ProfileFolderError, profileFolderRefusal } from "./platform/profile-marker.ts";
 import { holdForLife, OwnerGuardBusy } from "./platform/owner-guard.ts";
 import { fleetPreview } from "./platform/preview.ts";
-import { createCore, type SocketData } from "./core/index.ts";
+import { createCore, serverPorts, StoppedSessions, type SocketData } from "./core/index.ts";
 import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
+import { AuditLog } from "./services/access/audit-log.ts";
 import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { readHerdrProfiles } from "./services/machines/herdr-profiles.ts";
-import { accessSync, chmodSync, constants, existsSync, lstatSync, rmSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
 import { recordDesktopListener } from "./services/desktop-listener.ts";
 import { serverUrl } from "./herdr-core/core-lock.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
@@ -32,7 +33,9 @@ import { endLeftoverAcpKeepers } from "./services/acp-leftovers.ts";
 import { driverApprovals } from "./agents/agent-driver.ts";
 import { CodexServers, codexSession } from "./approvals/codex-servers.ts";
 import { SeenStore } from "./services/notify/seen.ts";
+import { BrowserControls } from "./services/browser/browser-control.ts";
 import { BrowserPanels } from "./services/browser/browser-panels.ts";
+import { AGENT_BROWSER_DIR, AgentBrowser } from "./services/browser/headless-page.ts";
 import type { SeenFinish } from "../../packages/protocol/seen.ts";
 import { TailnetIdentitySource } from "./services/access/tailscale.ts";
 import { SHELL_AGENTS, ShellAgentLocator } from "./agents/shell-agents.ts";
@@ -42,6 +45,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
+import { localHcConnection } from "./services/fap/native-hc.ts";
 import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
@@ -94,7 +98,9 @@ import { UsageLoginService } from "./services/usage/usage-login.ts";
 import { UsageAccountList } from "./services/usage/usage-account-list.ts";
 import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
-import { hostname as hostName } from "node:os";
+import { homedir, hostname as hostName } from "node:os";
+import { startViewBroker } from "./services/fap/view-broker.ts";
+import { installAgentSkills } from "./services/agent-skills.ts";
 import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
 import { cameThroughChannel, newBridgeKey, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
 import { exportPublicKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
@@ -164,6 +170,7 @@ export function herdrCoreInstaller(): HcInstaller {
 
 /** what herdr-core reads off this PC's agents (herdr-core/runtime.ts RuntimeAgents) */
 export const herdrCoreAgents: RuntimeAgents = {
+  localConnection: localHcConnection,
   codexSession,
   adapter: {
     opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title),
@@ -251,6 +258,15 @@ function siblingStatus(dir: string): { use: boolean; refused: string | null } {
   }
 }
 
+// Legacy cleanup and a sibling merge can both remove a row or its origin. Check each folder's
+// own numbers first, while they can still show that its counter is missing or behind (P21, S29).
+function checkedAccount(dir: string): PcAccountState {
+  const registry = readDeviceRegistry(join(dir, "devices.json"), false);
+  const account = PcAccountState.open(dir);
+  if (registry.kind === "ok") account.checkRows(registry.devices);
+  return account;
+}
+
 export function createServer(
   provided: ServerOptions = {},
 ): ServerInstance {
@@ -317,19 +333,14 @@ export function createServer(
   const ovisRelay = (typeof options.relay === "function" ? options.relay() : options.relay)
     ?? new RelayService({ stateDir, accountService: passAccountService(options.accountService?.url), ...(options.accountService?.fetch ? { accountFetch: options.accountService.fetch } : {}) });
   const serverIdNow = () => ovisRelay.currentIdentity()?.server_id ?? null;
-  const activeMigration = migrateAccountState(stateDir);
-  const siblingMigration = sibling ? migrateAccountState(sibling) : null;
-  const sharedRevokes = sibling && !activeMigration ? mergeLocalRevokes(stateDir, sibling) : null;
-  const migrationError = activeMigration ?? sharedRevokes ?? siblingMigration;
-  const pcAccount = PcAccountState.open(stateDir);
-  // A locally numbered account member proves this is not a first installation. A missing PC binding must not be replaced by a sibling's.
-  if (!existsSync(join(stateDir, "account-pc.json"))) {
-    const registry = readDeviceRegistry(join(stateDir, "devices.json"), false);
-    if (registry.kind === "ok" && registry.devices.some(row => row.account && !row.imported && (row.origin?.admit_no ?? 0) > 0)) {
-      pcAccount.unwritten(new Error("The PC's account binding is missing beside its account members"));
-    }
-  }
-  if (sibling && migrationError === null && pcAccount.strict === null) pcAccount.takeSibling(sibling);
+  const pcAccount = checkedAccount(stateDir);
+  const damage = pcAccount.strict ?? (sibling ? checkedAccount(sibling).strict : null);
+  const activeMigration = damage ? null : migrateAccountState(stateDir);
+  const siblingMigration = sibling && !damage ? migrateAccountState(sibling) : null;
+  // Local Revokes apply even while the numbered rows must stay untouched.
+  const sharedRevokes = sibling && !activeMigration ? mergeLocalRevokes(stateDir, sibling, { migrationDeferred: damage !== null }) : null;
+  const migrationError = damage ?? activeMigration ?? sharedRevokes ?? siblingMigration;
+  if (sibling && migrationError === null) pcAccount.takeSibling(sibling);
   const blocked = migrationError ?? pcAccount.strict;
   const untouched = blocked !== null;
   if (blocked) console.error(blocked);
@@ -339,7 +350,7 @@ export function createServer(
   const ownIdentity = opensAll && sibling && siblingIdentity?.kind === "same" ? siblingIdentity.ownId : undefined;
   const otherIdentity = opensAll && sibling && siblingIdentity?.kind === "same" ? siblingIdentity.otherId : undefined;
   const ownBinding = pcAccount?.binding()?.bind_id;
-  const otherBinding = opensAll && sibling ? PcAccountState.open(sibling).binding()?.bind_id : undefined;
+  const otherBinding = opensAll && sibling && !untouched ? PcAccountState.open(sibling).binding()?.bind_id : undefined;
   const pcIdentity = ownIdentity === undefined || otherIdentity === undefined || ownIdentity === otherIdentity ? ownIdentity ?? otherIdentity : undefined;
   const sharedLegacyIdentity = pcIdentity !== undefined && (ownBinding === undefined || otherBinding === undefined || ownBinding === otherBinding)
     ? pcIdentity : undefined;
@@ -353,8 +364,8 @@ export function createServer(
     ...(moved.length ? { moved: (row: StoredDevice) => moved.reduce(markBeforeMove, row) } : {}) } : {}) : null;
   const siblingLegacyCredential = merge ? merge.legacyCredential : !untouched ? recordedLegacyCredential(stateDir) : undefined;
   const accountBlocked = siblingBlocked ?? migrationError ?? accountMerge;
-  // the tailnet nodes the owner removed stay removed in both folders, as their tombstones do (tailnet-nodes.ts)
-  let tailnetMerge: string | null = null;
+  // A skipped merge leaves this folder without the sibling's saved or pending node denials.
+  let tailnetMerge = sibling ? blocked : null;
   if (sibling && !untouched) {
     try { tailnetMerge = mergeTailnetNodes(stateDir, sibling); }
     catch (error) { tailnetMerge = `cannot merge the tailnet nodes of ${sibling}: ${error instanceof Error ? error.message : String(error)}`; }
@@ -363,7 +374,7 @@ export function createServer(
   const opened: { rows: ReturnType<typeof deviceStoreRows> | null } = { rows: null };
   const rowsForDevices = (devices: DeviceStore) => opened.rows = deviceStoreRows({ stateDir, serverId: serverIdNow, pc: pcAccount }, devices,
     key => accountMailbox.listHeld(key));
-  const devices: DeviceStore = new DeviceStore(stateDir, merge?.devicesBlocked ?? pcAccount.strict, accountBlocked, {
+  const devices: DeviceStore = new DeviceStore(stateDir, merge?.devicesBlocked ?? damage ?? pcAccount.strict, accountBlocked, {
     pc: pcAccount, joinedRows: rowsForDevices, siblingLegacyCredential,
     foreignSibling: siblingIdentity !== null && siblingIdentity.kind !== "same",
   });
@@ -711,6 +722,7 @@ export function createServer(
   options.runtimeService?.up?.();
 
   const requestLog = new RequestLog(stateDir);
+  const auditLog = new AuditLog(stateDir);
   // a port file an earlier run left names a port anyone may have taken since
   try { rmSync(join(stateDir, LOCAL_CONFIRM_FILE), { force: true }); }
   catch (error) { console.error(`${LOCAL_CONFIRM_FILE} could not be removed: ${error instanceof Error ? error.message : String(error)}`); }
@@ -762,8 +774,29 @@ export function createServer(
     forward: (id, remotePort, bind, signal) => machines.forwardWebPort(id, remotePort, bind, server.port ?? DEFAULT_PORT, signal, "panel"),
     release: (id, remotePort, bind) => machines.releaseWebPort(id, remotePort, bind),
   }) : null;
-  if (browserPanels) machines?.subscribe((event) => { if (event.type === "machines") browserPanels.observe(event.machines); }, { internal: true });
+  // an agent's control of a panel's page goes with its pane and the panel (BrowserControls.observe); its page is a tab
+  // of the agent's browser, on the agent profile kept in this server's state folder, which the agent may also reach by
+  // the DevTools Protocol on a loopback port of its own (agent-cdp-server.ts)
+  const browserControls = browserPanels && machines
+    ? new BrowserControls({ panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot, openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR)).openPage, cdp: true }) : null;
+  if (browserPanels) machines?.subscribe((event) => {
+    if (event.type !== "machines") return;
+    browserPanels.observe(event.machines);
+    browserControls?.observe();
+  }, { internal: true });
+  // every socket hears that its panels changed: an Ovis this PC is paired with hears it on its status socket and has
+  // its own windows read this PC's panels again (packages/protocol/browser-panel.ts)
+  browserPanels?.subscribe(() => core.broadcastAll({ type: "browser-panels" }));
+  // what a restart of the runtime stops is recorded from the first roster on, so it can be offered after the next one
+  const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
+  stoppedSessions.start();
+  const workerViews = options.fapDisabled || options.localFiles === false || options.profile === "machine" ? undefined : startViewBroker({
+    browser: id => browserControls?.forTerminal(id) ?? null,
+    tasks: () => core.nativeTasks.list(),
+  });
   const services: RequestServices = {
+    workerViews,
+    stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
       stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
       lock: { path: moveLockPath(herdrSocketPath()) },
@@ -780,9 +813,10 @@ export function createServer(
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
       ...(options.herdrImport ? { importFrom: options.herdrImport } : {}),
     }) : null,
-    options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, windowSecret, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartup,
+    options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, windowSecret, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog, portalStartup,
     accountMove,
     browserPanels,
+    browserControls,
     bridgeChannel: channelKey !== undefined,
     get localConfirms() { return devices.accountPolicyActive() ? localConfirms : undefined; },
     get pendingRedemptions() { return devices.accountPolicyActive() ? pendingRedemptions : undefined; },
@@ -904,8 +938,11 @@ export function createServer(
     },
     stop() {
       services.runtimeMove?.stop();
+      stoppedSessions.stop();
       // here, not in stopHost: a failed listen stops the host before the panels exist
+      workerViews?.stop();
       browserPanels?.stop();
+      browserControls?.stop();
       const stopped = stopHost(() => {
         void options.portal?.shutdown();
         registration?.close();
@@ -925,6 +962,7 @@ export function createServer(
       releaseFilePool();
       releaseCommandHistory();
       requestLog.close();
+      auditLog.close();
       return stopped;
     },
   };
@@ -1069,6 +1107,12 @@ async function startServing(): Promise<void> {
   }
   // named after any fallback above, so the line says what this server serves
   if (!profile) console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
+  // the skills an agent in this PC's terminals drives Ovis with, current with this version from every start, an update's
+  // included, unless the person removed them; here, not in createServer, so tests never write to the home folder
+  if (!profile) {
+    try { installAgentSkills({ home: homedir(), env: process.env, version: appBuild.version() }, { automatic: true }); }
+    catch (error) { console.error(`Agent skills: ${error instanceof Error ? error.message : String(error)}`); }
+  }
   const updates = connectUpdater(LAUNCHED_BY_RUST ? launcherUpdates() : undefined);
   const telemetry = new Telemetry({ stateDir, stateFolderHold, version: appBuild.version(), env: process.env, fetch, previousVersion: () => updates.installed().previous_version, runtime: herdrCore === null ? "herdr" : "herdr-core" });
   const portal = profile ? undefined : new PortalService({ stateDir });

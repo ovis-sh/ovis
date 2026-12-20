@@ -14,7 +14,7 @@ import type { PredictiveEcho } from "./terminalInput/predict.ts";
 import type { RendererChoice } from "./ghostty/rendererPick.ts";
 import type { WebLinkTarget } from "./webPanel.ts";
 import type { FileOpenTarget } from "./filePresentation.ts";
-import type { CLAUDE_EFFORTS, CODEX_EFFORTS, AgentModels, AgentPermissions, ClaudeLaunchMode, CodexLaunchMode } from "./agentLaunchMode.ts";
+import type { CLAUDE_EFFORTS, CODEX_EFFORTS, LaunchDefaultsByAgent, AgentPermissions, ClaudeLaunchMode, CodexLaunchMode } from "./agentLaunchMode.ts";
 
 export type Density = "compact" | "comfortable";
 export type PhoneTabs = "row" | "header";
@@ -54,6 +54,8 @@ export function isDictationLanguage(value: unknown): value is DictationLanguage 
 }
 
 export type DefaultView = "auto" | "chat" | "terminal";
+export const TERMINAL_DISPLAY_MODES = ["fit", "wrap", "original"] as const;
+export type TerminalDisplayMode = (typeof TERMINAL_DISPLAY_MODES)[number];
 export const WORKING_STYLES = ["wool", "spark", "minimal", "dot"] as const;
 export type WorkingStyle = (typeof WORKING_STYLES)[number];
 export interface FileFontBase { size: number; chat: number; ui: number }
@@ -105,6 +107,8 @@ export interface Settings {
   /** hc 0.1.23's restore_screen: a terminal hc brings back after a loss shows the screen it lost (apps/host/herdr-core/restore-screen.ts) */
   restoreLostScreen: boolean;
   lockedAgents: string[];
+  /** the tabs every browser of the server draws pinned, by key (lib/tabPins.ts) */
+  pinnedTabs: string[];
   agentNamedGroups: boolean;
   agentGroupNames: string[];
   agentGroupOf: Record<string, string>;
@@ -161,6 +165,10 @@ export interface Settings {
    *  the grid at its original width, panned sideways. The name and its `ovis:mirror-wrap` key are kept from
    *  when only mirrors folded, so a choice made then still holds. */
   terminalMirrorWrap: boolean | null;
+  /** How a terminal pane fits this screen: "fit" resizes the shared pty to this screen's width; "wrap" keeps
+   *  the pane's original width on the PC and folds long rows to fit this screen; "original" keeps the pane's
+   *  original width and pans sideways to view. Kept in a key of its own (TERMINAL_DISPLAY_MODE_STORAGE_KEY). */
+  terminalDisplayMode: TerminalDisplayMode;
   /** a desktop tab out of use for a moment detaches its pane (PaneTerminal's release) and only watches it, so herdr's own
    *  window keeps the pane at its size; paused where the server cannot watch. */
   releasePaneAway: boolean;
@@ -209,9 +217,13 @@ export interface Settings {
   showQuickReplies: boolean;
   /** the plan meters beside Settings in the sidebar (GET /api/usage); off until chosen, as it sends this PC's sign-ins out */
   showUsage: boolean;
+  /** pull requests from each PC's gh: the sidebar's PR badges, the header's Pull requests button and the Files dialog's Pull request tab; on until turned off */
+  showPullRequests: boolean;
   usageCount: UsageCount;
   usageGlance: UsageGlance;
   usageSort: UsageSort;
+  /** `"*"` merges this PC with every connected PC; `""` reads only this PC; otherwise a PC's server_id or roster id */
+  usageSource: string;
   defaultView: DefaultView;
   usageOrder: string[];
   usageHidden: string[];
@@ -246,7 +258,7 @@ export interface Settings {
   /** Settings -> Permissions: the permission flag each other agent starts with from Ovis (lib/agentLaunchMode.ts AGENT_PERMISSIONS); an agent absent adds none */
   agentPermissions: AgentPermissions;
   /** Settings -> Models: the model and effort each agent other than Claude Code and Codex starts with (lib/agentLaunchMode.ts) */
-  agentModels: AgentModels;
+  agentModels: LaunchDefaultsByAgent;
 }
 
 export const DIFF_STYLES = ["unified", "split"] as const;
@@ -285,6 +297,7 @@ export const DEFAULT_SETTINGS: Settings = {
   restoreReplacedServer: false,
   restoreLostScreen: false,
   lockedAgents: [],
+  pinnedTabs: [],
   agentNamedGroups: false,
   agentGroupNames: [],
   agentGroupOf: {},
@@ -314,6 +327,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keyBarHaptics: false,
   terminalSecretField: null,
   terminalMirrorWrap: null,
+  terminalDisplayMode: "fit",
   releasePaneAway: false,
   followHerdrFocus: false,
   codexDrag: false,
@@ -346,9 +360,11 @@ export const DEFAULT_SETTINGS: Settings = {
   quickReplies: ["continue", "yes", "no", "commit and push", "retry"],
   showQuickReplies: false,
   showUsage: false,
+  showPullRequests: true,
   usageCount: "left",
   usageGlance: "session",
   usageSort: "manual",
+  usageSource: "*",
   defaultView: "auto",
   usageOrder: [],
   usageHidden: [],

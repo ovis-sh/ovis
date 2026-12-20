@@ -1,9 +1,11 @@
 import { SETTINGS_KO } from "./i18n/settings.ko.ts";
 import { SETTINGS_ACCESS_KO } from "./i18n/settings-access.ko.ts";
 import { SETTINGS_AGENTS_KO } from "./i18n/settings-agents.ko.ts";
+import { SETTINGS_GITHUB_KO } from "./i18n/settings-github.ko.ts";
 import { SETTINGS_COMPOSER_KO } from "./i18n/settings-composer.ko.ts";
 import { SETTINGS_HELP_KO } from "./i18n/settings-help.ko.ts";
 import { SETTINGS_LAYOUT_KO } from "./i18n/settings-layout.ko.ts";
+import { SETTINGS_GHOSTTY_KO } from "./i18n/settings-ghostty.ko.ts";
 import { TERMINAL_KO } from "./i18n/terminal.ko.ts";
 import { COMPOSER_KO } from "./i18n/composer.ko.ts";
 import { CHAT_KO } from "./i18n/chat.ko.ts";
@@ -21,6 +23,7 @@ import { RELAY_KO } from "./i18n/relay.ko.ts";
 import { DASHBOARD_KO } from "./i18n/dashboard.ko.ts";
 import { RUNTIME_MOVE_KO } from "./i18n/runtime-move.ko.ts";
 import { MOVE_SUGGESTION_KO } from "./i18n/move-suggestion.ko.ts";
+import { STOPPED_SESSIONS_KO } from "./i18n/stopped-sessions.ko.ts";
 import { BROWSER_KO } from "./i18n/browser.ko.ts";
 import { APP_NAMES_KO } from "./i18n/app-names.ts";
 
@@ -34,6 +37,7 @@ import { APP_NAMES_KO } from "./i18n/app-names.ts";
  * braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Open in a new tab": "새 탭에서 열기",
   "Device {number}": "기기 {number}",
   "Last used {date}": "마지막 사용 {date}",
   "Last use unknown": "마지막 사용 기록 없음",
@@ -146,6 +150,7 @@ const BASE: Record<string, string> = {
   "{current} of {total}": "{total}개 중 {current}",
   "Recent folders": "최근 폴더",
   "Dismiss": "닫기",
+  "Restore": "복원",
   "OK": "확인",
   "Input line": "입력창",
   "Settings": "설정",
@@ -153,6 +158,34 @@ const BASE: Record<string, string> = {
   "PC {name}": "PC {name}",
   "Chat": "채팅",
   "Agent default": "에이전트 기본값",
+
+  "Read only": "읽기 전용",
+  "Accept edits": "편집 자동 허용",
+  "Full access": "전체 권한",
+  "Directory": "작업 폴더",
+  "Harness": "하네스",
+  "Execution method": "실행 방식",
+  "Choose a method": "실행 방식 선택",
+  "Choose permissions": "권한 선택",
+  "I allow the full access ceiling for this terminal. The agent uses its own permissions. Review prompts in Terminal.": "이 터미널에서 전체 권한까지 허용합니다. 에이전트의 자체 권한 설정이 적용되며, 승인 요청은 터미널에서 확인하세요.",
+  "I allow this agent to run commands and change files without asking.": "이 에이전트가 별도 승인 없이 명령을 실행하고 파일을 변경하도록 허용합니다.",
+  "No agent is available. Check the installation on this PC and refresh.": "사용 가능한 에이전트가 없어요. 이 PC에 설치되어 있는지 확인한 뒤 새로 고치세요.",
+  "This host cannot start agents.": "이 호스트에서는 에이전트를 시작할 수 없습니다.",
+  "Unavailable methods ({count})": "사용할 수 없는 실행 방식 {count}개",
+  "Unavailable": "사용 불가",
+  "Agents on {pc}": "{pc}의 에이전트",
+  "Back to Terminals": "터미널로 돌아가기",
+  "Working directory": "작업 디렉터리",
+  "Optional working directory": "작업 폴더 (선택 사항)",
+  "Creating…": "만드는 중…",
+  "Start agent": "에이전트 시작",
+  "No background agents.": "백그라운드 에이전트가 없습니다.",
+  "Read-only sessions cannot start agents.": "읽기 전용 세션에서는 에이전트를 시작할 수 없습니다.",
+  "No available execution method": "사용 가능한 실행 방식 없음",
+  "No supported permission level on this PC": "이 PC에서 허용하는 권한 수준 없음",
+  "Could not check available agents on this PC. Refresh to try again.": "이 PC에서 사용 가능한 에이전트를 확인할 수 없어요. 새로 고쳐 다시 시도하세요.",
+  "That agent or execution method is not offered on this PC.": "이 PC에서 사용할 수 없는 에이전트 또는 실행 방식이에요.",
+  "Choose an available permission level and confirm full access if selected.": "사용 가능한 권한을 선택하세요. 전체 권한을 선택한 경우에는 허용 여부를 확인하세요.",
 
   "Command palette": "패널과 명령 검색",
   "Switch chat / terminal": "채팅 / 터미널 전환",
@@ -169,6 +202,28 @@ const BASE: Record<string, string> = {
   "Next agent": "다음 에이전트",
 
   "Working": "작업 중",
+  "Starting the agent's browser…": "에이전트 브라우저 시작 중…",
+  "Send preview frames through this Ovis host instead of direct video": "직접 영상 연결 대신 이 Ovis 호스트를 통해 미리보기 전송",
+  "Preview via host": "호스트 경유 미리보기",
+  "Live views": "실시간 화면",
+  "Up to four agents": "에이전트 최대 4개",
+  "Worker view unavailable": "워커 화면을 확인할 수 없습니다",
+  "Share a window or screen": "창 또는 화면 공유",
+  "Stop sharing": "공유 중지",
+  "Watch shared screen": "공유 화면 보기",
+  "Stop watching": "시청 중지",
+  "View only \u00b7 Direct owner connections": "보기 전용 · 소유자 직접 연결",
+  "Could not share or connect to this screen": "화면을 공유하거나 연결하지 못했습니다",
+  "Waiting for a browser controlled by this worker": "워커가 브라우저를 열면 여기에 표시됩니다",
+  "Worker report": "워커 보고서",
+  "Show worker terminal": "워커 터미널 보기",
+  "Checking terminal…": "터미널 확인 중…",
+  "Worker terminal unavailable": "워커 터미널을 찾을 수 없습니다",
+  "Tasks": "작업",
+  "Close {name} tab": "{name} 탭 닫기",
+  "Expand background panel": "백그라운드 패널 펼치기",
+  "Show next to the terminal": "터미널 옆에 표시",
+  "Select a workspace on this PC to see its tasks.": "이 PC에서 워크스페이스를 선택하면 작업을 볼 수 있습니다.",
   "Background": "백그라운드",
   "Failed|agent state": "오류",
   "—": "—",
@@ -359,6 +414,17 @@ const BASE: Record<string, string> = {
 
   "Submit": "제출",
   "Recommended": "추천",
+  "The change was not confirmed. Refresh to check this task.": "변경 여부를 확인하지 못했습니다. 새로 고쳐 작업 상태를 확인하세요.",
+  "Background agents": "백그라운드 에이전트",
+  "Agents in this workspace": "이 워크스페이스의 에이전트",
+  "Assign task": "작업 맡기기",
+  "Current tab": "현재 탭",
+  "Task instructions": "작업 내용",
+  "Send task": "작업 보내기",
+  "Track this task with FAP. Allow the full access ceiling and keep this tab’s permissions.": "FAP로 이 작업 추적하기. 전체 접근을 허용할 수 있는 환경에서 이 탭의 기존 권한을 그대로 사용합니다.",
+  "Check the selected conversation in Terminal.": "터미널에서 선택한 대화를 확인하세요.",
+  "Connecting to agent…": "에이전트에 연결하는 중…",
+  "No events yet.": "아직 활동이 없습니다.",
   "Agents": "에이전트",
   "Setup guide": "에이전트 설치·연결",
   "Could not confirm this browser is paired. Check that cookies are enabled, then try again.": "이 브라우저의 페어링을 확인할 수 없습니다. 쿠키가 허용되어 있는지 확인한 뒤 다시 시도하세요.",
@@ -381,6 +447,8 @@ const BASE: Record<string, string> = {
   "{h}h {m}m": "{h}시간 {m}분",
 
   "The question on screen changed; check it and answer again.": "화면의 질문이 바뀌었습니다. 확인하고 다시 답하세요.",
+  "The answer could not be confirmed as sent.": "답변 전송을 확인할 수 없습니다.",
+  "The answer could not be confirmed as sent. A draft may be left in Codex's input: check it before you send anything next.": "답변 전송을 확인할 수 없습니다. Codex 입력창에 초안이 남아 있을 수 있으니 다음 전송 전에 확인하세요.",
   "Reconnect": "다시 연결",
   "Discard": "버리기",
   "Undo": "되돌리기",
@@ -489,6 +557,9 @@ const BASE: Record<string, string> = {
   "Zoom or unzoom pane": "패널 확대 또는 해제",
   "Close pane": "패널 닫기",
   "Close tab": "탭 닫기",
+  "Close other tabs": "다른 탭 닫기",
+  "Close tabs to the right": "오른쪽 탭 닫기",
+  "Pinned": "고정됨",
   "Plan: {done} of {total} done": "계획: {total}개 중 {done}개 완료",
   "Plan": "계획",
   "Something went wrong": "문제가 발생했습니다",
@@ -538,7 +609,7 @@ const BASE: Record<string, string> = {
   "{n} s left": "{n}초 남음",
   "Decline": "거절",
   "Allow": "허용",
-  "Approve only if your phone shows this number": "폰에 같은 숫자가 보일 때만 승인하세요",
+  "Approve only if the other device shows this number": "상대 기기에 같은 숫자가 보일 때만 승인하세요",
   "Your account's list on this PC": "이 PC의 계정 목록",
   "Confirm on this PC": "이 PC에서 확인",
   "Run ovis confirm on this PC to open it.": "이 PC 터미널에서 ovis confirm을 실행해 여세요.",
@@ -564,10 +635,17 @@ const BASE: Record<string, string> = {
   "Context {percent}% left": "컨텍스트 {percent}% 남음",
   "{used} of {window} tokens": "{window} 토큰 중 {used}",
   "Permission mode": "권한 모드",
+  "Reasoning": "추론 강도",
+  "This launch only": "이번 실행에만",
+  "Empty: the agent's own model.": "비워 두면 에이전트의 기본 모델을 사용합니다.",
+  "Checking reasoning levels…": "추론 강도를 확인하는 중…",
+  "Levels depend on the model.": "모델에 따라 선택할 수 있는 강도가 다릅니다.",
+  "Saved as dsh-tui's default for every later session, outside Ovis too. A default set in dsh-tui's /settings wins over it.": "이후 모든 dsh-tui 세션의 기본값으로 저장되며 Ovis 밖에서도 적용됩니다. dsh-tui의 /settings에 정해 둔 기본값이 있으면 그 값이 우선합니다.",
+  "Sign in to {agent} to see its models": "{agent}에 로그인하면 모델 목록이 보여요",
   "Model": "모델",
   "Default": "기본값",
   "One model name, without spaces.": "띄어쓰기 없는 모델 이름 하나를 적으세요.",
-  "Effort": "노력 수준",
+  "Effort": "추론 강도",
   "Sandbox and approvals": "샌드박스와 승인",
   "Add this PC to my account": "이 PC를 내 계정에 추가",
   "Signed in. Adding this PC to your account…": "로그인했습니다. 이 PC를 계정에 추가하는 중…",
@@ -766,11 +844,19 @@ const BASE: Record<string, string> = {
   "Most used": "사용량 순",
   "Draft": "초안",
   "Pull requests": "풀 리퀘스트",
+  "Fit to screen": "화면에 맞춤",
+  "Wrap to screen": "화면 폭에 맞춰 줄바꿈",
+  "Original width": "원래 폭으로 보기",
+  "No accounts yet.": "아직 계정이 없어요.",
+  "Used": "사용량",
+  "Remaining": "남은 양",
+  "Read usage from": "사용량 출처 PC",
+  "All PCs": "모든 PC",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
-  settings: { ...SETTINGS_KO, ...SETTINGS_ACCESS_KO, ...SETTINGS_COMPOSER_KO, ...SETTINGS_LAYOUT_KO, ...SETTINGS_AGENTS_KO, ...SETTINGS_HELP_KO },
+  settings: { ...SETTINGS_KO, ...SETTINGS_ACCESS_KO, ...SETTINGS_COMPOSER_KO, ...SETTINGS_LAYOUT_KO, ...SETTINGS_GHOSTTY_KO, ...SETTINGS_AGENTS_KO, ...SETTINGS_GITHUB_KO, ...SETTINGS_HELP_KO },
   terminal: TERMINAL_KO,
   composer: COMPOSER_KO,
   chat: CHAT_KO,
@@ -788,6 +874,7 @@ export const KO_PARTS: Record<string, Record<string, string>> = {
   dashboard: DASHBOARD_KO,
   "runtime-move": RUNTIME_MOVE_KO,
   "move-suggestion": MOVE_SUGGESTION_KO,
+  "stopped-sessions": STOPPED_SESSIONS_KO,
   browser: BROWSER_KO,
 };
 

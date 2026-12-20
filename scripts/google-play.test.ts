@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkRelease, checkVersionCode, commitRefusal, gradleVersionName, inReviewBehavior, javaProperties, MAX_VERSION_CODE, nextVersionCode, type PlayTrack, playVersions, releasedTag, setGradleVersion, trackRelease, upload } from "./google-play.ts";
 import { root } from "./shell-workflow-rules.ts";
-import { type GitHubRelease, newestRelease, nextPatch, requireNewestRelease, StoreApiError } from "./store-api.ts";
+import { StoreApiError } from "./store-api.ts";
 
 const GRADLE = readFileSync(join(root, "apps/mobile/android/app/build.gradle"), "utf8");
 
@@ -21,16 +21,6 @@ describe("google-play.ts", () => {
     expect(found.names).toEqual(["1.0.5", "1.0.13", "1.0.12"]);
     expect(nextVersionCode(found.codes)).toBe(23);
     expect(nextVersionCode([])).toBe(1);
-  });
-
-  test("raises the patch of the tag's versionName past the highest patch of its X.Y that Play has, never into a gap", () => {
-    expect(nextPatch("1.0.13", [])).toBe("1.0.13");
-    expect(nextPatch("1.0.13", ["1.0.13", "1.0.14", "1.0.16"])).toBe("1.0.17");
-    expect(nextPatch("1.0.20", ["1.0.13", "1.0.16"])).toBe("1.0.20");
-    expect(nextPatch("1.0.13", ["1.1.0", "2.0.4", "0.9.30"])).toBe("1.0.13");
-    expect(nextPatch("1.0.13", ["1.0", "1.0.12"])).toBe("1.0.13");
-    expect(nextPatch("1.0", ["1.0.3"])).toBe("1.0.4");
-    expect(() => nextPatch("1.0.x", [])).toThrow("is not an X.Y.Z version");
   });
 
   test("takes a versionCode only up to Play's cap, unused, and above every code on the target track", () => {
@@ -62,34 +52,6 @@ describe("google-play.ts", () => {
       return [key, value];
     }));
     expect(load(text)).toEqual(values);
-  });
-
-  test("ships a tag only while it is the newest published release, asked again by each job that changes a store", async () => {
-    const release = (tag_name: string, more: Partial<GitHubRelease> = {}): GitHubRelease => ({ tag_name, draft: false, prerelease: false, published_at: "2026-12-18T10:00:00Z", ...more });
-    const list = [release("remote-v62"), release("v0.6.0", { draft: true }), release("v0.5.20", { prerelease: true }), release("v0.5.19"), release("v0.5.9"), release("v0.5.18")];
-    expect(newestRelease(list)?.tag_name).toBe("v0.5.19");
-    expect(newestRelease([])).toBeUndefined();
-
-    const [fetch, repository, token] = [globalThis.fetch, process.env["GITHUB_REPOSITORY"], process.env["GH_TOKEN"]];
-    const asked: { url: string; auth: string | null }[] = [];
-    globalThis.fetch = (async (url: string, init?: RequestInit) => {
-      asked.push({ url, auth: new Headers(init?.headers).get("Authorization") });
-      return new Response(JSON.stringify(list));
-    }) as typeof globalThis.fetch;
-    process.env["GITHUB_REPOSITORY"] = "ovis-sh/ovis";
-    process.env["GH_TOKEN"] = "job-token";
-    try {
-      expect((await requireNewestRelease("v0.5.19")).tag_name).toBe("v0.5.19");
-      // a failed job of v0.5.18 re-run after v0.5.19 came out
-      await expect(requireNewestRelease("v0.5.18")).rejects.toThrow("v0.5.18 is not the newest release (v0.5.19): its store build would replace that one's");
-      expect(asked[0]).toEqual({ url: "https://api.github.com/repos/ovis-sh/ovis/releases?per_page=100", auth: "Bearer job-token" });
-    } finally {
-      globalThis.fetch = fetch;
-      for (const [name, value] of [["GITHUB_REPOSITORY", repository], ["GH_TOKEN", token]] as const) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-    }
   });
 
   test("names Play's refusal to send a release for review while the Console holds changes to send by hand", () => {

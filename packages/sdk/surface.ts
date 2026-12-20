@@ -1,5 +1,7 @@
+import type { BrowserApi, BrowserPlace } from "./browser.ts";
 import type { Json, JsonObject } from "../fap-link/link.ts";
 import type { PaneDirection, SplitPaneDirection } from "../protocol/pane-layout.ts";
+import { KEY_HEADER } from "../protocol/browser-control.ts";
 import type { ReadFormat, ReadSource } from "../protocol/runtime-api.ts";
 import type { SessionHistoryAgent } from "../protocol/session-history.ts";
 import type { UsageProviderId } from "../protocol/usage.ts";
@@ -19,6 +21,9 @@ import { OvisError, assertKnownKeys } from "./errors.ts";
 import type { FapLink, FapLinkMode } from "./fap-client.ts";
 import { type FilesApi, encodeBase64 } from "./files.ts";
 import type { MachineClient, MachinesApi } from "./machine-client.ts";
+import type { BackgroundTaskStart, TaskAgent, TaskReport } from "../protocol/native-task.ts";
+import type { NativeClient } from "./core.ts";
+import type { TasksApi } from "./native-tasks.ts";
 import type { SessionsApi } from "./sessions.ts";
 import type { TerminalDelivery, TerminalsApi } from "./terminals.ts";
 import type { OvisTransport } from "./transport.ts";
@@ -53,11 +58,15 @@ export interface OvisSurfaceClient {
   readonly machines: MachinesApi;
   machine(id: string): MachineClient;
   readonly sessions: SessionsApi;
+  readonly exec: NativeClient["exec"];
+  readonly tasks: TasksApi;
+  readonly jobs: NativeClient["jobs"];
   readonly agents: AgentsApi;
   readonly terminals: TerminalsApi;
   readonly workspaces: WorkspacesApi;
   readonly files: FilesApi;
   readonly usage: UsageApi;
+  readonly browser: BrowserApi;
 }
 
 const SURFACE_BY_NAME: ReadonlyMap<string, OvisSurfaceEntry> = new Map(
@@ -568,6 +577,11 @@ export async function invokeSurface(
 
   switch (toolName) {
     // machines.*
+    case "machines.exec":
+      return target.exec({
+        argv: readStringArray(args, "argv", toolName, true), cwd: readString(args, "cwd", toolName, true),
+        timeoutSeconds: readNumber(args, "timeoutSeconds", toolName), signal,
+      });
     case "machines.list": {
       const verifySourceBoot = readString(args, "verifySourceBoot", toolName);
       if (options?.readOnly === true && verifySourceBoot !== undefined) {
@@ -585,6 +599,75 @@ export async function invokeSurface(
       });
     }
 
+    case "jobs.start":
+      return target.jobs.start({ key: readString(args, "key", toolName, true), argv: readStringArray(args, "argv", toolName, true),
+        cwd: readString(args, "cwd", toolName, true), signal });
+    case "jobs.list":
+      return target.jobs.list({ signal });
+    case "jobs.read":
+      return target.jobs.get(readString(args, "id", toolName, true)).result({ signal });
+    case "jobs.wait":
+      return target.jobs.get(readString(args, "id", toolName, true)).wait({ waitMs: readNumber(args, "waitMs", toolName), signal });
+    case "jobs.cancel":
+      return target.jobs.get(readString(args, "id", toolName, true)).cancel({ signal });
+
+    case "tasks.start":
+    case "tasks.background":
+    case "tasks.assign": {
+      const task = {
+        from: readString(args, "from", toolName, true), key: readString(args, "key", toolName, true),
+        prompt: readString(args, "prompt", toolName, true), parentId: readString(args, "parentId", toolName), signal,
+      };
+      const agent = readString(args, "agent", toolName, true);
+      if (toolName === "tasks.background") return target.tasks.start({
+        ...task, agent, backend: "fap", surface: readString(args, "surface", toolName, true),
+        permission: readString(args, "permission", toolName, true) as BackgroundTaskStart["permission"],
+        label: readString(args, "label", toolName), model: readString(args, "model", toolName),
+      });
+      if (toolName === "tasks.start") return target.tasks.start({ ...task, agent: agent as TaskAgent, label: readString(args, "label", toolName) });
+      const expected = readObject(args, "target", toolName, true);
+      const borrow = readString(args, "borrow", toolName);
+      if (borrow !== undefined && borrow !== "full-access") throw new OvisError({ kind: "usage", code: "invalid_task", message: "Choose full-access only for an explicitly selected terminal." });
+      return target.tasks.assign({ ...task, ...(borrow && { borrow }), agent: agent as TaskAgent, to: readString(args, "to", toolName, true), target: {
+        machineId: readString(expected, "machineId", toolName, true),
+        paneId: readString(expected, "paneId", toolName, true),
+        binding: readString(expected, "binding", toolName, true),
+      } });
+    }
+    case "tasks.list":
+      return target.tasks.list({ signal });
+    case "tasks.read":
+      return target.tasks.read(readString(args, "id", toolName, true), { signal });
+    case "tasks.wait":
+      return target.tasks.wait(readString(args, "id", toolName, true), { waitMs: readNumber(args, "waitMs", toolName), signal });
+    case "tasks.cancel":
+    case "tasks.interrupt":
+      return target.tasks.cancel(readString(args, "id", toolName, true), {
+        by: readString(args, "by", toolName, true), ...(toolName === "tasks.interrupt" && { backend: "fap" as const }), signal,
+      });
+    case "tasks.release":
+      return target.tasks.release(readString(args, "id", toolName, true), { by: readString(args, "by", toolName, true), signal });
+    case "tasks.artifact":
+      return target.tasks.artifact(readString(args, "id", toolName, true), readString(args, "path", toolName, true), { signal });
+    case "tasks.report":
+      return target.tasks.report(readString(args, "id", toolName, true), {
+        by: readString(args, "by", toolName, true), outcome: readString(args, "outcome", toolName, true) as TaskReport["outcome"],
+        uploads: readObjectArray(args, "uploads", toolName)?.map(file => ({
+          path: readString(file, "path", toolName, true), base64: file["base64"] as string,
+        })),
+        summary: readString(args, "summary", toolName, true), artifacts: readStringArray(args, "artifacts", toolName), signal,
+      });
+
+    case "sessions.spawn":
+      return target.sessions.spawn({
+        workspaceId: readString(args, "workspaceId", toolName, true), agent: readString(args, "agent", toolName, true) as TaskAgent,
+        label: readString(args, "label", toolName), prompt: readString(args, "prompt", toolName), signal,
+      });
+    case "sessions.self":
+      return target.sessions.self({
+        terminalId: readString(args, "terminalId", toolName), paneId: readString(args, "paneId", toolName),
+        cwd: readString(args, "cwd", toolName, true), physicalCwd: readString(args, "physicalCwd", toolName), signal,
+      });
     case "sessions.list":
       return target.sessions.list({ signal });
     case "sessions.read":
@@ -624,6 +707,35 @@ export async function invokeSurface(
         },
       });
     }
+    case "sessions.delegate": {
+      const expected = readObject(args, "target", toolName);
+      return target.sessions.delegate({
+        from: readString(args, "from", toolName, true),
+        to: readString(args, "to", toolName, true),
+        message: readString(args, "message", toolName, true),
+        key: readString(args, "key", toolName, true),
+        target: expected && {
+          machineId: readString(expected, "machineId", toolName, true),
+          paneId: readString(expected, "paneId", toolName, true),
+          binding: readString(expected, "binding", toolName, true),
+        },
+        signal,
+      });
+    }
+    case "sessions.delegations":
+      return target.sessions.delegations({
+        paneId: readString(args, "paneId", toolName),
+        id: readString(args, "id", toolName),
+        since: readNumber(args, "since", toolName),
+        waitMs: readNumber(args, "waitMs", toolName),
+        signal,
+      });
+    case "sessions.cancel_delegation":
+      return target.sessions.cancelDelegation(readString(args, "id", toolName, true), {
+        by: readString(args, "by", toolName, true),
+        takeBack: readBoolean(args, "takeBack", toolName),
+        signal,
+      });
     case "sessions.history":
     case "sessions.resume": {
       const source = {
@@ -916,6 +1028,54 @@ export async function invokeSurface(
         expectedGitId: readString(args, "expectedGitId", toolName),
         signal,
       });
+
+    // browser.*
+    case "browser.list":
+      return target.browser.list({ signal });
+    case "browser.open":
+      return target.browser.open(readString(args, "paneId", toolName, true), readString(args, "url", toolName, true), { place: ownValue(args, "place") as BrowserPlace | undefined, signal });
+    case "browser.close":
+      return { panel: await target.browser.close(readString(args, "panelId", toolName, true), { tabId: readString(args, "tabId", toolName), signal }) };
+    case "browser.control": {
+      const { control, driver } = await target.browser.control(readString(args, "panelId", toolName, true), readString(args, "paneId", toolName, true), { fresh: readBoolean(args, "fresh", toolName), signal });
+      // the key once, as controlKey: the DevTools Protocol's address names the header it goes in
+      return { control, controlKey: driver.key, ...(driver.cdp === null ? {} : { cdp: { url: driver.cdp.url, header: KEY_HEADER } }) };
+    }
+    case "browser.state":
+      return target.browser.controlState(readString(args, "panelId", toolName, true), { signal });
+    case "browser.navigate":
+    case "browser.read":
+    case "browser.click":
+    case "browser.type":
+    case "browser.press":
+    case "browser.scroll":
+    case "browser.screenshot":
+    case "browser.end": {
+      const driver = target.browser.driver(readString(args, "panelId", toolName, true), readString(args, "controlKey", toolName, true));
+      switch (toolName) {
+        case "browser.navigate": return driver.navigate(readString(args, "url", toolName, true), { signal });
+        case "browser.read": return driver.read({ selector: readString(args, "selector", toolName), signal });
+        case "browser.click": {
+          const selector = readString(args, "selector", toolName);
+          const x = readNumber(args, "x", toolName), y = readNumber(args, "y", toolName);
+          if ((selector === undefined) === (x === undefined || y === undefined)) {
+            throw new OvisError({ kind: "usage", code: "invalid_arguments", message: `${toolName} takes either selector or both x and y.` });
+          }
+          return driver.click(selector ?? { x: x!, y: y! }, { signal });
+        }
+        case "browser.type": return driver.type(readString(args, "text", toolName, true), { selector: readString(args, "selector", toolName), submit: readBoolean(args, "submit", toolName), signal });
+        case "browser.press": return driver.press(readString(args, "key", toolName, true), { signal });
+        case "browser.scroll": {
+          const dy = readNumber(args, "dy", toolName);
+          if (dy === undefined) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: `${toolName} requires dy.` });
+          return driver.scroll(dy, { dx: readNumber(args, "dx", toolName), signal });
+        }
+        case "browser.screenshot": return driver.screenshot({ signal });
+        case "browser.end":
+          await driver.end({ signal });
+          return { ended: true };
+      }
+    }
 
     // files.*
     case "files.stat":

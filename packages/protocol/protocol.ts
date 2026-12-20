@@ -1,6 +1,8 @@
 import type { HerdrKeys } from "./herdr-keys.ts";
 import type { SignInMethod } from "./account-devices-api.ts";
+export type { BackgroundTaskStart, NativeTask, TaskAssignRequest } from "./native-task.ts";
 export type { PcLinks } from "./pc-links.ts";
+export type { FapTerminalQuery, FapTerminalResult, FapTerminalTarget } from "./fap-terminal.ts";
 /**
  * Ovis's own HTTP/WebSocket contract, shared by the Bun server and the React client.
  *
@@ -206,6 +208,9 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  *         OVIS_RUNTIME, no launcher, the OS), runtime_unavailable (this PC lacks it, or serves it already), runtime_switching
  *  GET    /api/herdr-ui                  -> HerdrUiConfig (this server PC's herdr [ui] copy_on_select and
  *         [keys] prefix bindings, for local and remote panes alike), no-store
+ *  GET    /api/ghostty-config[?path=]    -> GhosttyConfigRead (ghostty-config.ts: this server PC's Ghostty config at
+ *         path, absolute or ~/, else where Ghostty looks, with its includes and theme; the keys Ovis can take, the
+ *         others by name only), no-store; 404 ghostty_config_missing (+ paths), 400 invalid_path, 403 read_only (watch)
  *  GET    /api/access                    -> RemoteAccess (how a phone can reach this server: what
  *         Tailscale on this PC already serves, or the command to run), no-store
  *  POST   /api/access/tailscale/serve    -> RemoteAccess once Tailscale serves this server (runs `tailscale serve --bg
@@ -234,6 +239,9 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  *         unreadable saved state or unverifiable cleanup fails closed with 500 internal_error.
  *  GET    /api/relay                     -> RelayStatus, no-store; also included in authenticated
  *         /api/health and /api/access answers.
+ *  GET    /api/relay/usage               -> RelayUsage, no-store: what this PC sent and received through the relay,
+ *         as the PC itself counted it. To the bridge token too, by GET alone, so another PC's app reads it as
+ *         /api/machines/:machine_id/relay/usage.
  *  POST   /api/relay/start               -> RelayStatus; closes an ungated tokenless device gate first
  *  POST   /api/relay/stop                -> RelayStatus; closes sessions with shutdown and WS 1001
  *  POST   /api/relay/offer               -> { url, expires_at }; an offer carrying the active one-time pairing code
@@ -754,6 +762,26 @@ export interface RelayStatus {
     /** false while the pass the relay holds this PC to says new client sessions to it are not allowed and the relay says it holds; absent otherwise */
     readonly new_sessions?: false;
   };
+}
+
+/** Bytes a PC sent to, and received from, the devices that reached it through the relay. */
+export interface RelayTraffic {
+  readonly sent: number;
+  readonly received: number;
+}
+
+/**
+ * GET /api/relay/usage: what this PC sent and received through the relay, counted by the PC on its own relay
+ * connections (apps/host/relay/usage.ts): the frames passed on between it and a device, as the relay counts them
+ * (apps/relay/README.md, "Usage counters"), so neither keepalives nor anything a device sent it directly (the same
+ * Wi-Fi, Tailscale). `session`: since this PC's server started, `seconds` ago (a time passed, not a clock: a device's
+ * need not match the PC's). `today`: the PC's own calendar day so far. `last_7_days`: that day and the six before it.
+ * All zero on a PC that has not used the relay in that time.
+ */
+export interface RelayUsage {
+  readonly session: RelayTraffic & { readonly seconds: number };
+  readonly today: RelayTraffic;
+  readonly last_7_days: RelayTraffic;
 }
 
 /**

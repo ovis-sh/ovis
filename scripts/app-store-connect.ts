@@ -253,6 +253,7 @@ async function withdraw(submission: Submission, record: VersionState): Promise<v
 
 async function prepare(): Promise<void> {
   const tag = requiredEnv("RELEASE_TAG");
+  // re-running this job alone skips verify: a newer release out since then must not be replaced by this one
   const release = await requireNewestRelease(tag);
   const requested = process.env["APP_BUILD"] ?? "";
   const certificates = readFileSync(requiredEnv("DIST_CERT_PEM"), "utf8").match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];

@@ -14,7 +14,7 @@ import { answerServerChallenge, PERMANENT_SERVER_PROOF_REFUSALS, SERVER_PROOF_CL
 import { RELAY_PASS_CLOSE, RELAY_PASS_HEADER, parseRelayPass, relayPassAdmitsNewSessions } from "../../../packages/protocol/relay-pass.ts";
 import { SignedInSessions } from "./admissions.ts";
 import type { ResumeTable } from "./resume.ts";
-import type { RelayErrorCode } from "../../../packages/protocol/protocol.ts";
+import type { RelayErrorCode, RelayTraffic } from "../../../packages/protocol/protocol.ts";
 import { startWakeDetector, type WakeDetector } from "../../../packages/mux/relay-wake.ts";
 import { socketHandler } from "../platform/socket-handler.ts";
 
@@ -30,6 +30,8 @@ const CONTROL_MESSAGE_BYTES = 4096;
 const SIGN_IN_GRACE_MS = 5_000;
 const PASS_REFUSED_RETRY_MS = 30 * 60_000;
 const NEW_SESSION_CLOSE_MS = 2_000;
+/** How long a wake probe waits for a pong on a live control socket before tearing down and redialing. */
+export const WAKE_PROBE_TIMEOUT_MS = 3_000;
 /**
  * The least time between two pass renewals on one control socket. The relay checks one a minute per socket and drops
  * any sooner without a word (apps/relay/core.ts RENEWAL_GAP_MS), counted from when each reached it: 5 s more covers a first
@@ -69,6 +71,12 @@ export interface RelayLinkOptions {
   readonly resumeTable?: ResumeTable<RelaySession>;
   /** The suites this PC accepts, read once per connection as its hello arrives (suites.ts pcSuites); suite 1 alone without it. */
   readonly suites?: () => readonly number[];
+  /**
+   * Each frame this PC sent to a client, or received from one, on a data socket of this relay, by its size in bytes:
+   * the frames the relay passes on and counts itself (apps/relay/core.ts `count`), so neither a socket's proof nor its
+   * keepalive.
+   */
+  readonly onTraffic?: (direction: keyof RelayTraffic, bytes: number) => void;
 }
 
 export interface RelayPassNotice { readonly state: "ok" | "missing" | "invalid" | "expired"; readonly enforce_at: string | null; readonly mode?: "grace" | "enforce" }
@@ -102,6 +110,8 @@ interface DataConnection {
   readonly retire: (code?: number, reason?: string) => void;
 }
 
+const frameBytes = (frame: string | ArrayBuffer): number => typeof frame === "string" ? Buffer.byteLength(frame) : frame.byteLength;
+
 function boundConnection(frame: unknown): string | null {
   if (typeof frame !== "string" || frame.length > 128) return null;
   try {
@@ -123,6 +133,7 @@ export class RelayLink {
   private readonly signedIn: SignedInSessions;
   private cancelRetry: (() => void) | undefined;
   private cancelKeepalive: (() => void) | undefined;
+  private cancelWakeProbe: (() => void) | undefined;
   private readonly clock: MuxClock;
   /** The control socket once it answered its challenge: the one a renewed pass goes to. */
   private proven: WebSocket | undefined;
@@ -159,23 +170,53 @@ export class RelayLink {
     this.wakeDetector = undefined;
   }
 
-  /** Drops any half-open control/warm socket or retry wait immediately after an OS sleep/wake jump. */
+  /**
+   * On OS sleep/wake detection: probe an open proven control socket with a ping (WAKE_PROBE_TIMEOUT_MS)
+   * before tearing it down, so healthy sockets survive short sleeps without unnecessary redial churn;
+   * dead sockets or pending retry waits tear down and redial immediately with reset backoff.
+   */
   private redialOnWake(): void {
     if (this.stopped || this.passRefused) return;
     if (!this.control && !this.cancelRetry) return;
+    const control = this.control;
+    if (control && this.proven === control && control.readyState === WebSocket.OPEN) {
+      if (this.cancelWakeProbe) return;
+      this.cancelWakeProbe = this.clock.setTimeout(() => {
+        this.cancelWakeProbe = undefined;
+        if (this.stopped || this.passRefused || this.control !== control) return;
+        this.redialNow();
+      }, WAKE_PROBE_TIMEOUT_MS);
+      try {
+        control.send('{"type":"ping"}');
+        return;
+      } catch {
+        this.cancelWakeProbe?.();
+        this.cancelWakeProbe = undefined;
+      }
+    }
+    this.redialNow();
+  }
+
+  private redialNow(): void {
     this.cancelRetry?.();
     this.cancelRetry = undefined;
+    this.detachControl()?.close();
+    this.attempts = 0;
+    this.openControl();
+  }
+
+  private detachControl(): WebSocket | undefined {
+    const socket = this.control;
+    this.control = undefined;
+    this.proven = undefined;
     this.cancelKeepalive?.();
     this.cancelKeepalive = undefined;
+    this.cancelWakeProbe?.();
+    this.cancelWakeProbe = undefined;
     this.cancelRenewal?.();
     this.cancelRenewal = undefined;
     this.endWarm();
-    const stale = this.control;
-    this.control = undefined;
-    if (this.proven === stale) this.proven = undefined;
-    stale?.close();
-    this.attempts = 0;
-    this.openControl();
+    return socket;
   }
 
   private socket(connectionId?: string, warm?: string): WebSocket {
@@ -233,7 +274,14 @@ export class RelayLink {
     this.control = socket;
     let proofAnswered = false;
     let lastPong = this.clock.now();
-    this.cancelKeepalive = this.clock.setTimeout(() => socket.close(), 15_000);
+    // The closing handshake can outlast the retry deadline.
+    const timeout = () => {
+      if (this.control !== socket) return;
+      this.detachControl();
+      this.retry();
+      socket.close();
+    };
+    this.cancelKeepalive = this.clock.setTimeout(timeout, 15_000);
     const failed = () => socket.close();
     socket.onopen = socketHandler(() => {
       if (this.stopped || this.control !== socket) { socket.close(); return; }
@@ -241,8 +289,15 @@ export class RelayLink {
       lastPong = this.clock.now();
       const heartbeat = () => {
         if (this.stopped || this.control !== socket) return;
-        if (this.clock.now() - lastPong >= 30_000) { socket.close(); return; }
-        if (proofAnswered) socket.send('{"type":"ping"}');
+        if (!this.cancelWakeProbe) {
+          if (this.clock.now() - lastPong >= 30_000) {
+            this.wakeDetector?.check();
+            if (this.stopped || this.control !== socket) return;
+            if (!this.cancelWakeProbe) { timeout(); return; }
+          } else if (proofAnswered) {
+            socket.send('{"type":"ping"}');
+          }
+        }
         this.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000);
       };
       this.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000);
@@ -259,7 +314,12 @@ export class RelayLink {
       let value: unknown;
       try { value = JSON.parse(event.data); } catch { socket.close(); return; }
       if (typeof value !== "object" || value === null || !("type" in value)) { socket.close(); return; }
-      if (value.type === "pong") { lastPong = this.clock.now(); return; }
+      if (value.type === "pong") {
+        lastPong = this.clock.now();
+        this.cancelWakeProbe?.();
+        this.cancelWakeProbe = undefined;
+        return;
+      }
       if (value.type === "sync" && "connection_ids" in value && Array.isArray(value.connection_ids)
         && value.connection_ids.length <= 8 && value.connection_ids.every((id) => typeof id === "string" && /^[0-9a-f]{32}$/.test(id))) {
         this.attempts = 0;
@@ -282,12 +342,7 @@ export class RelayLink {
     socket.onerror = socketHandler(() => socket.close(), failed);
     socket.onclose = socketHandler((event: CloseEvent) => {
       if (this.control !== socket) return;
-      this.control = undefined;
-      if (this.proven === socket) this.proven = undefined;
-      this.cancelRenewal?.();
-      this.cancelRenewal = undefined;
-      this.cancelKeepalive?.();
-      this.endWarm();
+      this.detachControl();
       // The relay also uses 4401 for late answers. Only an explicit key mismatch is permanent.
       if (event.code === SERVER_PROOF_CLOSE && PERMANENT_SERVER_PROOF_REFUSALS.includes(event.reason)) {
         this.stopWake();
@@ -408,9 +463,10 @@ export class RelayLink {
 
   private serveData(id: string, socket: WebSocket, proven: boolean): void {
     // Runs until the client signs in or pairs, not just until the protected channel opens.
+    const carried = this.options.onTraffic;
     const transport: Transport = {
       onmessage: null, onclose: null, onerror: null,
-      send: (data) => { socket.send(data); },
+      send: (data) => { socket.send(data); carried?.("sent", frameBytes(data)); },
       close: (code, reason) => socket.close(code, reason),
     };
     const retire = (code?: number, reason = "Relay data connection retired"): void =>
@@ -443,6 +499,7 @@ export class RelayLink {
       }
       if (event.data === '{"type":"pong"}') return;
       if (typeof event.data === "string" || event.data instanceof ArrayBuffer) {
+        carried?.("received", frameBytes(event.data));
         transport.onmessage?.({ data: event.data, isBinary: typeof event.data !== "string" });
       } else retire();
     }, failed);
@@ -560,11 +617,7 @@ export class RelayLink {
     this.stopped = true;
     this.stopWake();
     this.cancelRetry?.();
-    this.cancelKeepalive?.();
-    this.cancelRenewal?.();
-    this.endWarm();
-    const control = this.control;
-    this.control = undefined;
+    const control = this.detachControl();
     // decided before anything is closed or awaited: every session last carried by this relay ends, held or live
     const ending = [...this.owned].map((session) => session.shutdown("Relay stopped"));
     // their last stream data, then their GOAWAY, drain on their live carriers; then every connection goes. Each session

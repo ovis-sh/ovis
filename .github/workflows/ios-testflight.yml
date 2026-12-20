@@ -130,7 +130,7 @@ jobs:
           fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
           no-cache: true
       - name: Verify release and download attested shell
         id: release
@@ -150,7 +150,7 @@ jobs:
             }
           ' "$meta" "$RELEASE_TAG"
           # an older release's store build would go out as an update over the newer one's: only the newest one ships
-          newest=$(gh release list --repo "$GH_REPO" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' | bun -e '
+          newest=$(gh release list --repo "$GH_REPO" --exclude-drafts --exclude-pre-releases --limit 5000 --json tagName --jq '.[].tagName' | bun -e '
             const key = (tag: string) => tag.slice(1).split(".").map(Number);
             const tags = (await Bun.stdin.text()).split("\n").filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
             console.log(tags.sort((a, b) => key(a)[0]! - key(b)[0]! || key(a)[1]! - key(b)[1]! || key(a)[2]! - key(b)[2]!).at(-1) ?? "");
@@ -260,7 +260,7 @@ jobs:
           exit 1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
           no-cache: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -532,7 +532,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
           no-cache: true
       # the App Store Connect and signing scripts of this workflow's own commit, which a tag cut before them lacks
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -777,7 +777,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
           no-cache: true
       - name: Wait for the build and submit it for review
         env:

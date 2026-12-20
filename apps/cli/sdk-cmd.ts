@@ -14,12 +14,29 @@ import {
   isSurfaceEntryReadOnly,
   toOvisError,
   toSafeErrorPayload,
+  type HttpTransportOptions,
   type OvisClient,
   type OvisClientHttpOptions,
   type OvisSurfaceEntry,
   type OvisWebSocketLike,
 } from "../../packages/sdk/index.ts";
 import type { commandServer } from "./plugin-port.ts";
+import sdkGuide from "../../skills/ovis-workspace/references/sdk.md" with { type: "text" };
+import agentsGuide from "../../skills/ovis-workspace/references/agents.md" with { type: "text" };
+import machinesGuide from "../../skills/ovis-workspace/references/machines.md" with { type: "text" };
+import orchestrationGuide from "../../skills/ovis-workspace/references/orchestration.md" with { type: "text" };
+import browserGuide from "../../skills/ovis-workspace/references/browser.md" with { type: "text" };
+import recoveryGuide from "../../skills/ovis-workspace/references/recovery.md" with { type: "text" };
+
+const guides = new Map([
+  ["sdk", sdkGuide],
+  ["agents", agentsGuide],
+  ["machines", machinesGuide],
+  ["orchestration", orchestrationGuide],
+  ["browser", browserGuide],
+  ["recovery", recoveryGuide],
+]);
+
 
 export const DEFAULT_OVIS_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
 
@@ -49,11 +66,12 @@ export interface SdkCommandDeps {
  * to it that closes or fails, has it asked again. A shape check, not a proof: it keeps the token from another program on
  * a port named by mistake, not from one that answers as an Ovis, nor from one that took the port between two requests.
  */
-export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommandDeps, readOnly?: boolean): Promise<OvisClient> {
+export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommandDeps, readOnly?: boolean, caller?: HttpTransportOptions["client"]): Promise<OvisClient> {
   const env = deps.env ?? process.env;
   const named = flags.url !== undefined || (env["OVIS_URL"]?.trim() ?? "") !== "";
   const host = named ? undefined : await deps.ownHost?.();
-  const connection = resolveOvisConnection(flags, env, host?.origin);
+  // the name the host's remote action log records for this command (docs/remote-audit.md)
+  const connection = { ...resolveOvisConnection(flags, env, host?.origin), ...(caller === undefined ? {} : { client: caller }) };
   const mode = readOnly ? { fapMode: "read" as const } : {};
   const desktop = host?.desktop ?? null;
   const given = flags.token !== undefined || flags.tokenEnv !== undefined || flags.deviceToken !== undefined || flags.deviceTokenEnv !== undefined;
@@ -346,6 +364,8 @@ export function sdkHelp(subcommand?: string): string {
         "  -h, --help          Show this help",
         "",
       ].join("\n");
+    case "guide":
+      return "Usage: ovis sdk guide <topic>\n\nTopics: " + [...guides.keys()].join(", ") + "\n";
     case "describe":
       return [
         "Usage: ovis sdk describe <toolName> [--json]",
@@ -380,10 +400,15 @@ export function sdkHelp(subcommand?: string): string {
         "Usage: ovis sdk <command> [arguments]",
         "",
         "Inspect and invoke SDK tools on an existing Ovis host.",
+        "Use tasks.start for a new native tab or tasks.assign for a selected agent pane.",
+        "Use tasks.background for a tracked FAP task and tasks.interrupt for its recorded turn.",
+        "With the owner's confirmation, tasks.release ends local tracking of an unknown FAP task. The worker may still run.",
+        "Background tasks require owner access to this PC and an explicit surface and permission preset.",
         "Use sessions.* for native Ovis agent panes and agents.* for FAP threads.",
         "",
         "Commands:",
         "  list [--read-only] [--json]               List available SDK tools",
+        "  guide <topic>                             Read an offline agent guide",
         "  describe <toolName> [--json]              Show tool metadata and JSON Schema",
         "  call <toolName> [--input <json> | --k v]  Invoke a tool and print JSON result",
         "",
@@ -895,7 +920,7 @@ async function handleCall(args: readonly string[], deps: SdkCommandDeps, stdout:
   }
 
   const parsed = parseCallArgs(args);
-  const client = await commandClient(parsed.connectionFlags, deps, parsed.readOnly);
+  const client = await commandClient(parsed.connectionFlags, deps, parsed.readOnly, { name: "ovis-sdk", tool: parsed.toolName });
   try {
     const surface = createSurface(client, { readOnly: parsed.readOnly });
     const result = await surface.call(parsed.toolName, parsed.input, deps.signal);
@@ -926,6 +951,16 @@ export async function runSdkCommand(
 
   try {
     switch (subcommand) {
+      case "guide": {
+        if (rest.length === 0 || rest[0] === "--help" || rest[0] === "-h") {
+          stdout(sdkHelp("guide"));
+          return 0;
+        }
+        const content = rest.length === 1 ? guides.get(rest[0]!) : undefined;
+        if (!content) throw new OvisError({ kind: "usage", code: "unknown_guide", message: sdkHelp("guide") });
+        stdout(content);
+        return 0;
+      }
       case "list":
       case "describe":
         return handleInspect(subcommand, rest, stdout);
@@ -936,7 +971,7 @@ export async function runSdkCommand(
           kind: "usage",
           code: "unknown_command",
           message: `Unknown ovis sdk command "${subcommand}".`,
-          hint: "Valid commands: list, describe, call. Run `ovis sdk --help` for usage.",
+          hint: "Valid commands: list, guide, describe, call. Run `ovis sdk --help` for usage.",
           details: { subcommand },
         });
     }

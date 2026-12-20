@@ -132,7 +132,6 @@ export function dispatchTouch(target: EventTarget, type: "touchstart" | "touchmo
 }
 
 export function terminalMountHarness() {
-  const saved = new Map<string, PropertyDescriptor | undefined>();
   let page: Page;
   let sessions: MachineSessionRegistry;
   let fetchSpy: ReturnType<typeof spyOn> | null = null;
@@ -181,18 +180,15 @@ export function terminalMountHarness() {
     Object.defineProperty(page.window.navigator, "platform", { configurable: true, value: "Linux" });
     Object.defineProperty(page.window.document, "visibilityState", { configurable: true, value: "visible" });
     Object.defineProperty(page.window.document, "hasFocus", { configurable: true, value: () => true });
-    for (const [key, value] of Object.entries({
+    page.setGlobals({
       WebSocket: FakeSocket,
       requestAnimationFrame: raf,
       cancelAnimationFrame: caf,
       localStorage: page.window.localStorage,
       sessionStorage: page.window.sessionStorage,
-      HTMLElement: page.window.HTMLElement,
       HTMLDivElement: page.window.HTMLDivElement,
       HTMLInputElement: page.window.HTMLInputElement,
       HTMLTextAreaElement: page.window.HTMLTextAreaElement,
-      Element: page.window.Element,
-      Node: page.window.Node,
       Event: page.window.Event,
       CustomEvent: page.window.CustomEvent,
       KeyboardEvent: page.window.KeyboardEvent,
@@ -202,10 +198,7 @@ export function terminalMountHarness() {
       InputEvent: page.window.InputEvent,
       CompositionEvent: page.window.CompositionEvent,
       ResizeObserver: TrackedResizeObserver,
-    })) {
-      saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-      Object.defineProperty(globalThis, key, { configurable: true, value });
-    }
+    });
     const realFetch = globalThis.fetch;
     fetchSpy = spyOn(globalThis, "fetch").mockImplementation(((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -220,11 +213,6 @@ export function terminalMountHarness() {
     await page.close();
     fetchSpy?.mockRestore();
     fetchSpy = null;
-    for (const [key, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    saved.clear();
   });
 
   const ref = <T,>(current: T): RefObject<T> => ({ current });
@@ -233,6 +221,7 @@ export function terminalMountHarness() {
   async function mountTerminal(options: {
     fixed?: boolean;
     follow?: boolean;
+    keepWidth?: boolean;
     mirrorWrap?: boolean;
     coarse?: boolean;
     narrow?: boolean;
@@ -271,6 +260,7 @@ export function terminalMountHarness() {
     const followCursorRef = ref<() => void>(noop);
     const fixedGridRef = ref(options.fixed ?? false);
     const followRef = ref(options.follow ?? false);
+    const keepWidthRef = ref(options.keepWidth ?? false);
     const mirrorWrapRef = ref(options.mirrorWrap ?? false);
     const coarseRef = ref(options.coarse ?? false);
     const socketRef = ref<TerminalMountDeps["socketRef"]["current"]>(null);
@@ -307,6 +297,7 @@ export function terminalMountHarness() {
       fixedGridRef,
       followCursorRef,
       followRef,
+      keepWidthRef,
       frameGateRef: ref(new FrameGate()),
       heldRef: ref(false),
       hostRef: ref(host),
@@ -389,7 +380,7 @@ export function terminalMountHarness() {
       scrollbackBytesRef: ref(10_000_000),
       predictiveEchoRef: ref({ mode: "off", underline: true }),
       shownRef: ref(true),
-      sizesPty: () => !options.fixed && !options.follow,
+      sizesPty: () => !options.fixed && !options.follow && !keepWidthRef.current,
       socketRef,
       stackRef: ref(null),
       stalledRef: ref(false),

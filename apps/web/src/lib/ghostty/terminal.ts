@@ -242,6 +242,14 @@ export class GhosttyTerminal {
     return this.vt?.alternate() ?? false;
   }
 
+  /** A program's synchronized update (CSI ?2026h) is open: what it draws is not a finished frame. */
+  get synchronizedOutput(): boolean { return this.syncOutputMode(); }
+
+  /** The program shows its cursor (CSI ?25h). */
+  get cursorShown(): boolean {
+    try { return this.vt?.cursorShown() ?? true; } catch { return true; }
+  }
+
   /** Fast single-WASM-call check for mouse tracking mode (avoids querying all 17 DEC modes in hot touch paths). */
   get mouseTrackingMode(): "none" | "x10" | "vt200" | "drag" | "any" {
     return this.vt ? TRACKING_NAME[this.vt.mouseMode()] : "none";
@@ -969,12 +977,10 @@ export class GhosttyTerminal {
     return at === wanted;
   }
 
-  scrollPages(pages: number): void { this.scrollLines(pages * (this.rows - 1)); }
   scrollToBottom(): void {
     if (this.fromBottom > 0 || this.subRow > 0) this.redraw.end();
     this.moveView(0);
   }
-  scrollToTop(): void { this.scrollLines(-Infinity); }
 
   refresh(_start = 0, _end = this.rows - 1): void { this.schedule(); }
 

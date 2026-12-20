@@ -7,7 +7,7 @@ import { lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { meetsMinVersion, parseVersion } from "../../../packages/protocol/agent-catalog.ts";
 import { terminalWire } from "../../../packages/protocol/agent-descriptions.ts";
-import { codexArgsAt } from "../agents/codex/codex-executable.ts";
+import { codexArgsAt } from "../herdr-core/codex-executable.ts";
 import type { HarnessTask } from "../agents/common/command-driver.ts";
 import { shellCommandLine } from "../platform/shell-quote.ts";
 import type { ApprovalDecision, ApprovalRequest, ApprovalSource } from "./hub.ts";
@@ -42,8 +42,6 @@ export const COMMAND_MS = 5_000;
 export const SOCKET_LOOK_MS = 50;
 /** How many ended turns of a pane's own thread are remembered, for a turn/start answered after its turn was over. */
 export const COMPLETED_KEPT = 32;
-/** The most pages of `model/list` read (0.171.0 answers its whole list in one). */
-export const MODEL_PAGES = 8;
 export const SOCKET_NAME = "codex.sock";
 export const LAUNCH_PREFIX = "ovis-codex-";
 /** A path a `unix://` address and a `ws+unix://` URL both take as it is, and under the shortest limit on one. */
@@ -368,6 +366,15 @@ export interface ThreadBinding { readonly threadId: string }
  */
 export type ServedTurn = { readonly turn: "started"; readonly over: Promise<boolean>; readonly task?: HarnessTask }
   | { readonly turn: "running"; readonly over: Promise<boolean> };
+
+/**
+ * What a new turn is beside a plain message (Connection.startTurn): a skill Codex lists, named with the message that
+ * calls it as its TUI names it (`UserInput::Skill`), or a review in place of a message (`review/start`'s target).
+ */
+export type TurnShape = { readonly skill: { readonly name: string; readonly path: string } } | { readonly review: Json };
+
+/** A review Codex answered with an error, which its review/start gives only before the review starts: `refused` is its message. */
+export type Refused = { readonly refused: string };
 
 /**
  * Whether a thread runs a turn, as its status says: null for one that says neither. A turn that failed leaves

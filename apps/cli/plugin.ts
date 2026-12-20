@@ -35,6 +35,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
 // No application package (node_modules) is loaded with this file: `stop` and `status` must work in a checkout whose
 // install was cut off, so a server that runs from it can be stopped.
@@ -51,7 +52,7 @@ import { forgetServer, liveProcess, provedServer, recordedPid, recordedServer, t
 import { type AppHealth, appHealth, bridgeHealth, health, healthError, profileRecord, serverFetch, type ShownDevice, stateDirWayOut } from "./plugin-server.ts";
 import { stop, stopDependencies, stopSpawned } from "./plugin-stop.ts";
 import { pair, phone } from "./plugin-pair.ts";
-import { handOn, linkCommand, phoneSetup } from "./plugin-commands.ts";
+import { handOn, linkCommand, phoneSetup, skillCommand } from "./plugin-commands.ts";
 
 // a setting the shell still holds under its name from before the rename: this run reads it under its name now, and nothing it
 // starts (`ovis tui`'s terminals, the server) is handed the old one; renameLegacySettings below writes it to the settings files
@@ -796,6 +797,43 @@ async function status(args: readonly string[] = []): Promise<number> {
   return 0;
 }
 
+/**
+ * `ovis audit`: where the remote action log of this PC's state folder is (docs/remote-audit.md), how big, when it was
+ * last written and its last write error; `--tail <n>` prints its last lines as they are kept. It reads the files
+ * themselves, so it answers with Ovis down too.
+ */
+async function audit(args: readonly string[]): Promise<number> {
+  const { auditStatus, auditTail } = await import("../host/services/access/audit-log.ts");
+  // handed to the OS before the command exits, however slowly the pipe it goes to is read
+  const print = (text: string) => new Promise<void>((resolve) => { process.stdout.write(text, () => resolve()); });
+  const stateDir = runningStateDir(APP_STATE_DIR);
+  // parseCommand (plugin-cli.ts) has refused any other flag, a stray word and a --tail without its number
+  const { values } = parseArgs({ args: [...args], options: { tail: { type: "string" }, json: { type: "boolean" } } });
+  if (values.tail !== undefined) {
+    const raw = values.tail;
+    const count = Number(raw);
+    if (!Number.isSafeInteger(count) || count < 1 || count > 100_000) {
+      process.stderr.write(`ovis audit: --tail takes a number of lines from 1 to 100000, not ${raw}\n`);
+      return 2;
+    }
+    await print(auditTail(stateDir, count).map((line) => `${line}\n`).join(""));
+    return 0;
+  }
+  const status = auditStatus(stateDir);
+  if (values.json === true) {
+    await print(`${JSON.stringify(status)}\n`);
+    return 0;
+  }
+  const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+  await print([
+    `remote action log: ${status.path}`,
+    `size: ${size(status.bytes)} in ${status.files} file${status.files === 1 ? "" : "s"} (kept up to ${size(status.limit_bytes)})`,
+    `last write: ${status.last_write_at ?? "none yet"}`,
+    `last write error: ${status.last_error === null ? "none" : `${status.last_error.code} at ${status.last_error.at}`}`,
+  ].join("\n") + "\n");
+  return 0;
+}
+
 /** `ovis logout` (apps/cli/plugin-logout.ts runLogout): Revoke all over the local socket, after a typed yes. */
 async function logout(): Promise<number> {
   const { leaveAccountListing, parseAccountStatusReply, runLogout } = await import("./plugin-logout.ts");
@@ -874,6 +912,7 @@ export async function runPlugin(): Promise<void> {
     case "start": process.exit(await start());
     case "stop": process.exit(await stop(stopDependencies, { ifDown: args.includes("--if-down") }));
     case "status": process.exit(await status(args));
+    case "audit": process.exit(await audit(args));
     case "pair": process.exit(await pair(args));
     case "link": process.exit(await linkCommand(args));
     case "logout": process.exit(await logout());
@@ -882,6 +921,7 @@ export async function runPlugin(): Promise<void> {
     case "tui": process.exit(await runTui(args));
     case "sdk": process.exit(await (await import("./sdk-cmd.ts")).runSdkCommand(args));
     case "mcp": process.exit(await (await import("./mcp-server.ts")).runMcpCommand(args));
+    case "skill": process.exit(await skillCommand(args));
   }
 }
 

@@ -1,7 +1,10 @@
+import { JOB_WAIT_MS } from "../protocol/machine-jobs.ts";
+import { EXEC_MAX_SECONDS } from "../protocol/machine-exec.ts";
+import { BACKGROUND_PERMISSIONS, TASK_AGENTS, TASK_ARTIFACT_MAX, TASK_REPORT_MAX, TASK_WAIT_MS } from "../protocol/native-task.ts";
 import { SESSION_HISTORY_AGENTS } from "../protocol/session-history.ts";
 import { DEFAULT_MAX_FILE_READ_BYTES } from "./files.ts";
 
-export type SurfaceCategory = "machines" | "sessions" | "agents" | "terminals" | "workspaces" | "files" | "usage";
+export type SurfaceCategory = "machines" | "jobs" | "tasks" | "sessions" | "agents" | "terminals" | "workspaces" | "files" | "usage" | "browser";
 export type SurfaceAccess = "read" | "write";
 
 export interface JsonSchemaObject {
@@ -24,6 +27,27 @@ export interface OvisSurfaceEntry {
 const MACHINE_ID_PROP = {
   machineId: { type: "string", description: "Target machine id (defaults to local)." },
 } as const;
+
+const JOB_ID = { type: "string", minLength: 1, description: "The job ID returned on this PC." };
+const JOB_READ = { category: "jobs", access: "read", readOnly: false } as const;
+const JOB_BY_ID = { type: "object", required: ["id"], additionalProperties: false, properties: { ...MACHINE_ID_PROP, id: JOB_ID } } as const;
+
+const TASK_ID = { type: "string", minLength: 1, description: "Task ID from tasks.start, tasks.assign or tasks.background." };
+const TASK_PANE = { type: "string", minLength: 1, description: "Your own pane ID on this PC." };
+const TASK_READ = { category: "tasks", access: "read", readOnly: false } as const;
+const TASK_WRITE = { category: "tasks", access: "write" } as const;
+const TASK_FIELDS = {
+  from: TASK_PANE, agent: { type: "string", enum: TASK_AGENTS }, key: { type: "string", minLength: 1, maxLength: 128 },
+  prompt: { type: "string", minLength: 1, maxLength: 19000 },
+  parentId: { type: "string", minLength: 36, maxLength: 36, description: "Optional parent task UUID for grouping in this workspace. Grants no additional access." },
+};
+const TASK_LABEL = { type: "string", minLength: 1, maxLength: 80 };
+const TASK_CANCEL = { type: "object", additionalProperties: false, required: ["id", "by"], properties: { id: TASK_ID, by: TASK_PANE } } as const;
+const DELEGATE_TARGET = {
+  type: "object", description: "The target row's target from sessions.list.",
+  properties: { machineId: { type: "string" }, paneId: { type: "string" }, binding: { type: "string", minLength: 1 } },
+  required: ["machineId", "paneId", "binding"], additionalProperties: false,
+};
 
 const SESSION_PANE_SCHEMA = {
   type: "object",
@@ -82,6 +106,131 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     },
   },
 
+  {
+    name: "machines.exec", category: "machines", access: "write",
+    description: "Run argv directly on a selected herdr-core PC, with an absolute cwd and no implicit shell. Check code, timedOut and truncated. Never retry an unconfirmed command.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["argv", "cwd"], properties: {
+      ...MACHINE_ID_PROP, argv: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 256 },
+      cwd: { type: "string", minLength: 1 }, timeoutSeconds: { type: "integer", minimum: 1, maximum: EXEC_MAX_SECONDS },
+    } },
+  },
+  {
+    name: "jobs.start", category: "jobs", access: "write",
+    description: "Run a long command in its own terminal on the selected PC. Keep the unique request key and job ID. Repeat the same key only for the same command.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["key", "argv", "cwd"], properties: {
+      ...MACHINE_ID_PROP, key: { type: "string", minLength: 1, maxLength: 128 },
+      argv: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 256 }, cwd: { type: "string", minLength: 1 },
+    } },
+  },
+  {
+    ...JOB_READ, name: "jobs.list", description: "List the selected PC's last known job states. Refresh a job with jobs.read.",
+    inputSchema: { type: "object", additionalProperties: false, properties: MACHINE_ID_PROP },
+  },
+  {
+    ...JOB_READ, name: "jobs.read", description: "Read a job's current state, exit status and bounded terminal output.", inputSchema: JOB_BY_ID,
+  },
+  {
+    ...JOB_READ, name: "jobs.wait", description: "Wait for a job to finish. A timeout returns its current status and leaves it running.",
+    inputSchema: { ...JOB_BY_ID, properties: { ...JOB_BY_ID.properties, waitMs: { type: "integer", minimum: 0, maximum: JOB_WAIT_MS } } },
+  },
+  {
+    name: "jobs.cancel", category: "jobs", access: "write",
+    description: "Stop only the original job terminal on the selected PC. Check the returned state.", inputSchema: JOB_BY_ID,
+  },
+
+  {
+    ...TASK_WRITE, name: "tasks.start",
+    description: "Open a new tab using native agent defaults and delegate once its conversation is verified. To keep an existing tab's permissions, use tasks.assign. Reuse the same key on a lost response. Follow the ID with tasks.wait.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["from", "agent", "key", "prompt"], properties: {
+      ...TASK_FIELDS, label: TASK_LABEL,
+    } },
+  },
+  {
+    ...TASK_WRITE, name: "tasks.background",
+    description: "Start a tracked FAP task on this PC only when the person chooses background execution. Select an available harness, surface and approved permission preset. Keep the same key for retries and follow the ID with tasks.wait.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["from", "agent", "key", "prompt", "surface", "permission"], properties: {
+      ...TASK_FIELDS, label: TASK_LABEL,
+      agent: { type: "string", minLength: 1, maxLength: 128, description: "Harness ID from agents.harnesses." },
+      surface: { type: "string", minLength: 1, maxLength: 128, description: "Exact surface ID offered by this harness." },
+      permission: { type: "string", enum: BACKGROUND_PERMISSIONS },
+      model: { type: "string", minLength: 1, maxLength: 256 },
+    } },
+  },
+  {
+    ...TASK_WRITE, name: "tasks.assign",
+    description: "Reuse the person's chosen idle agent with its current permissions. For each new assignment verify the workspace, terminal and intended conversation using sessions.list. A first agy turn can change the binding. If unsure, stop. Use the verified row's paneId as to and copy its full target. Follow the ID with tasks.wait.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["from", "agent", "key", "prompt", "to", "target"], properties: {
+      ...TASK_FIELDS, borrow: { type: "string", enum: ["full-access"], description: "Only with explicit user approval. Ask the local FAP host to borrow this conversation for one task while keeping its native permissions." }, to: { type: "string", minLength: 1, description: "The selected worker pane ID." }, target: DELEGATE_TARGET,
+    } },
+  },
+  {
+    ...TASK_READ, name: "tasks.list",
+    description: "List recent native and background tasks and their worker reports on this PC, newest first.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+  },
+  {
+    ...TASK_READ, name: "tasks.read",
+    description: "Read a task by ID, including its worker report and artifact paths when provided.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["id"], properties: { id: TASK_ID } },
+  },
+  {
+    ...TASK_READ, name: "tasks.wait",
+    description: "Wait for a worker report, a request for help or an end state. Returns current state on timeout.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["id"], properties: {
+      id: TASK_ID, waitMs: { type: "integer", minimum: 0, maximum: TASK_WAIT_MS },
+    } },
+  },
+  {
+    ...TASK_WRITE, name: "tasks.cancel",
+    description: "Stop a pending native handoff or release a task already delivered. Leaves the worker and its tab running.",
+    inputSchema: TASK_CANCEL,
+  },
+  {
+    ...TASK_WRITE, name: "tasks.interrupt",
+    description: "Interrupt the recorded turn of a background task you started. Leaves the FAP thread open. Check the returned state before taking over.",
+    inputSchema: TASK_CANCEL,
+  },
+  {
+    ...TASK_WRITE, name: "tasks.release",
+    description: "Only after the owner confirms abandonment, release an unknown FAP task from local tracking. The worker may still run. The retry key expires after 24 hours.",
+    inputSchema: TASK_CANCEL,
+  },
+  {
+    ...TASK_WRITE, name: "tasks.report",
+    description: "Report your result once, from the assigned worker pane. Artifact paths are relative to the checkout.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["id", "by", "outcome", "summary"], properties: {
+      id: TASK_ID, by: TASK_PANE, outcome: { type: "string", enum: ["completed", "blocked", "failed"] },
+      summary: { type: "string", minLength: 1, maxLength: TASK_REPORT_MAX },
+      artifacts: { type: "array", maxItems: TASK_ARTIFACT_MAX, items: { type: "string", minLength: 1, maxLength: 512 } },
+      uploads: { type: "array", maxItems: TASK_ARTIFACT_MAX, description: "Optional base64 file data, at most 512 KiB total. List each path in artifacts.",
+        items: { type: "object", required: ["path", "base64"], additionalProperties: false,
+          properties: { path: { type: "string", minLength: 1, maxLength: 512 }, base64: { type: "string" } } } },
+    } },
+  },
+  {
+    ...TASK_READ, name: "tasks.artifact",
+    description: "Fetch one worker upload by task ID and exact relative path on the selected PC. Returns base64, never opens a filesystem path.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["id", "path"], properties: {
+      ...MACHINE_ID_PROP, id: TASK_ID, path: { type: "string", minLength: 1, maxLength: 512 },
+    } },
+  },
+
+  {
+    name: "sessions.spawn", category: "sessions", access: "write",
+    description: "Open a visible agent in a workspace on the named PC. Send the optional prompt only to its verified conversation. Check receipt and reason before following the returned pane. Never automatically retry a launch.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["workspaceId", "agent"], properties: {
+      ...MACHINE_ID_PROP, workspaceId: { type: "string", minLength: 1 }, agent: { type: "string", enum: TASK_AGENTS },
+      label: { type: "string", minLength: 1, maxLength: 80 }, prompt: { type: "string", minLength: 1, maxLength: 19000 },
+    } },
+  },
+  {
+    name: "sessions.self", category: "sessions", access: "read", readOnly: true,
+    description: "Find your own local pane from HC_TERMINAL_ID or HERDR_PANE_ID and the exact working directory. Never guesses from focus.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["cwd"], properties: {
+      terminalId: { type: "string", minLength: 1 }, paneId: { type: "string", minLength: 1 },
+      cwd: { type: "string", minLength: 1 }, physicalCwd: { type: "string", minLength: 1 },
+    } },
+  },
   {
     name: "sessions.list",
     category: "sessions",
@@ -201,6 +350,59 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
         },
       },
       required: ["paneId", "message"],
+    },
+  },
+  {
+    name: "sessions.delegate",
+    category: "sessions",
+    access: "write",
+    description: "Hand a task to the agent in another open pane of this PC (to + its target from sessions.list). "
+      + "A pane with no target is refused before anything is sent: offer its Terminal. The same key never sends a task twice (kept 24 hours after the task ends).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string", minLength: 1, description: "Your own pane id: the delegator." },
+        message: { type: "string", minLength: 1, description: "The task, as the target agent should read it." },
+        key: { type: "string", minLength: 1, maxLength: 128, description: "A key of your own for this task (a UUID). Retry with the same key." },
+        to: { type: "string", minLength: 1, description: "The target pane id, from sessions.list." },
+        target: DELEGATE_TARGET,
+      },
+      required: ["from", "to", "message", "key"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "sessions.delegations",
+    category: "sessions",
+    access: "read",
+    readOnly: false,
+    description: "List the delegated tasks of this PC, of one pane (paneId) or one task (id). With since and waitMs, wait until one changed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string", minLength: 1 },
+        id: { type: "string", minLength: 1 },
+        since: { type: "number", description: "The updated_at you last saw." },
+        waitMs: { type: "integer", minimum: 0, maximum: 60_000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "sessions.cancel_delegation",
+    category: "sessions",
+    access: "write",
+    description: "Cancel a task you delegated (by: your pane id). Not typed yet: it is stopped (cancelled). Already typed: it is released, you stop waiting and the target is not touched. takeBack: you take the task over again.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1 },
+        by: { type: "string", minLength: 1, description: "Your own pane id: the delegator." },
+        takeBack: { type: "boolean" },
+      },
+      required: ["id", "by"],
+      additionalProperties: false,
     },
   },
   {
@@ -993,6 +1195,222 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
         refresh: { type: "boolean" },
         providers: { type: "array", items: { type: "string" } },
       },
+      additionalProperties: false,
+    },
+  },
+
+  // browser.*
+  {
+    name: "browser.list",
+    category: "browser",
+    access: "read",
+    readOnly: true,
+    description: "List the browser panels the host keeps: web pages, each held by tabs, a PC's localhost pages and sites alike.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.open",
+    category: "browser",
+    access: "write",
+    description: "Open any web page (http or https) as a browser panel standing beside a pane: beside paneId (place beside, the default), beside a new pane split off it (split), in a new tab of its workspace (tab), or beside { paneId } or the focused pane of { tabId }. Returns the panel, its tabId and paneId.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...MACHINE_ID_PROP,
+        paneId: { type: "string", minLength: 1 },
+        url: { type: "string", minLength: 1 },
+        place: {
+          anyOf: [
+            { type: "string", enum: ["beside", "split", "tab"] },
+            { type: "object", properties: { paneId: { type: "string", minLength: 1 } }, required: ["paneId"], additionalProperties: false },
+            { type: "object", properties: { tabId: { type: "string", minLength: 1 } }, required: ["tabId"], additionalProperties: false },
+          ],
+        },
+      },
+      required: ["paneId", "url"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.close",
+    category: "browser",
+    access: "write",
+    description: "Let go of a browser panel for one tab, or close it for every tab.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        tabId: { type: "string", minLength: 1 },
+      },
+      required: ["panelId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.control",
+    category: "browser",
+    access: "write",
+    description: "Start driving a browser panel's page as the agent in paneId (a pane of this PC), from this PC, in the agent browser's own profile (sign-ins kept) or, with fresh, an empty one gone with the control. Returns the control, its key and cdp: the page's DevTools Protocol address on this PC's loopback, for Playwright's connectOverCDP with the key in the header cdp.header.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        paneId: { type: "string", minLength: 1 },
+        fresh: { type: "boolean" },
+      },
+      required: ["panelId", "paneId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.state",
+    category: "browser",
+    access: "read",
+    readOnly: true,
+    description: "Read a browser panel's control: who holds the page (agent or person), its address and title, and the last action. No image: use browser.screenshot.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+      },
+      required: ["panelId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.navigate",
+    category: "browser",
+    access: "write",
+    description: "Open another web page (any http or https address) in the controlled page; any other scheme is refused (browser_not_web).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        url: { type: "string", minLength: 1 },
+      },
+      required: ["panelId", "controlKey", "url"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.read",
+    category: "browser",
+    access: "write",
+    description: "Read the controlled page: its text and the elements that can be clicked or typed into, each with a selector.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        selector: { type: "string", minLength: 1, description: "Read only this part of the page." },
+      },
+      required: ["panelId", "controlKey"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.click",
+    category: "browser",
+    access: "write",
+    description: "Click an element of the controlled page by selector, or a point { x, y } of its 1280x800 view.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        selector: { type: "string", minLength: 1 },
+        x: { type: "number" },
+        y: { type: "number" },
+      },
+      required: ["panelId", "controlKey"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.type",
+    category: "browser",
+    access: "write",
+    description: "Type text into the focused element of the controlled page, or into the element selector names after clicking it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        text: { type: "string", minLength: 1 },
+        selector: { type: "string", minLength: 1 },
+        submit: { type: "boolean", description: "Press Enter after the text." },
+      },
+      required: ["panelId", "controlKey", "text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.press",
+    category: "browser",
+    access: "write",
+    description: "Press a key in the controlled page: Enter, Tab, Escape, an arrow key, ... or one character.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        key: { type: "string", minLength: 1 },
+      },
+      required: ["panelId", "controlKey", "key"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.scroll",
+    category: "browser",
+    access: "write",
+    description: "Scroll the controlled page by dy (down when positive) and dx pixels.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+        dy: { type: "number" },
+        dx: { type: "number" },
+      },
+      required: ["panelId", "controlKey", "dy"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.screenshot",
+    category: "browser",
+    access: "write",
+    description: "Take a PNG of the controlled page's view (base64 in data).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+      },
+      required: ["panelId", "controlKey"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser.end",
+    category: "browser",
+    access: "write",
+    description: "End the control of the page. The panel stays open.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        panelId: { type: "string", minLength: 1, description: "Browser panel id from browser.list or browser.open." },
+        controlKey: { type: "string", minLength: 1, description: "The key browser.control returned. Keep it to this task: never in a file or a log." },
+      },
+      required: ["panelId", "controlKey"],
       additionalProperties: false,
     },
   },

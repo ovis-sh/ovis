@@ -1,6 +1,7 @@
 import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { afterEach, expect, it, mock, setSystemTime, spyOn } from "bun:test";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
@@ -8,14 +9,20 @@ import * as claude from "../agents/claude/claude-sessions.ts";
 import * as client from "../herdr/client.ts";
 import * as opencode from "../panes/opencode-native.ts";
 import * as pi from "../agents/pi/pi.ts";
+import { heldToPiLookup, linearPiFound, piRecord } from "../agents/pi/pi-lookup.fake.ts";
 import * as prompt from "../panes/command-sends.ts";
 import * as processStart from "../platform/process-start.ts";
 import * as composer from "./composer.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
+import { CODEX_STARTUP_TRUST } from "../fixtures/codex-startup-trust.ts";
 
-afterEach(() => { forgetAbsentClaudePanes([]); mock.restore(); setSystemTime(); });
+const sessionDirs: string[] = [];
+afterEach(() => {
+  forgetAbsentClaudePanes([]); mock.restore(); setSystemTime();
+  for (const dir of sessionDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const PROMPT = "Enter passphrase for key '/tmp/key': ";
 
@@ -25,9 +32,14 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
   afterDrain?: (pane: Pane, turn: () => Promise<void>) => Promise<void>;
   behind?: number;
   herdrStatus?: string }) {
-  const id = crypto.randomUUID();
-  const path = `/fixture/2026-10-24T01-34-00-000Z_${id}.jsonl`;
-  spyOn(pi, "piTranscriptPath").mockResolvedValue(mode === "pi" ? { unwritten: { id, path } } : null);
+  // a session Pi has written: the lookup authorizes only a file that exists
+  const dir = mkdtempSync(join(tmpdir(), "ovis-birth-pi-"));
+  sessionDirs.push(dir);
+  const path = join(dir, `2026-10-24T01-34-00-000Z_${crypto.randomUUID()}.jsonl`);
+  writeFileSync(path, `${JSON.stringify({ type: "session", version: 3, id: "session" })}\n`);
+  // herdr reports the Pi session the lookup names, as the pane below shows it, and the extension proves its branch
+  spyOn(pi, "piTranscriptPath").mockImplementation(async (_pane, _dir, options) => heldToPiLookup(options, async () => pane,
+    mode === "pi" ? { path, agentDir: null, identity: "1:1", selection: { generation: "g", leaf: "l" } } : null));
   if (mode === "claude") { spyOn(claude, "claudeForegroundSession").mockResolvedValue("session-a"); spyOn(composer, "freeClaudeBox").mockResolvedValue(undefined as never); }
   if (mode === "skill" && !boxCheck) spyOn(composer, "freeAgentInput").mockResolvedValue(undefined);
   if (mode === "skill") { spyOn(prompt, "prepareCommandSend").mockReturnValue({} as never); spyOn(prompt, "bindCommandProcess").mockImplementation(() => {}); spyOn(opencode, "startOpenCodeWatch").mockReturnValue(null); }
@@ -56,8 +68,16 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
     return result;
   });
   const writes: string[] = [];
-  spyOn(client, "paneSendText").mockImplementation(async () => { writes.push("paste"); afterPaste(shown); });
-  spyOn(client, "paneSendKeys").mockImplementation(async (_pane: string, keys: string[]) => {
+  // the transport's own last checks, as herdr's client runs them on its connected socket
+  const refused = async (guard?: () => boolean, confirm?: () => Promise<boolean>) => {
+    if ((confirm && !await confirm()) || (guard && !guard())) throw new client.HerdrError("cancelled", "the write was withheld");
+  };
+  spyOn(client, "paneSendText").mockImplementation(async (_pane, _text, _socket, guard, confirm) => {
+    await refused(guard, confirm);
+    writes.push("paste"); afterPaste(shown);
+  });
+  spyOn(client, "paneSendKeys").mockImplementation(async (_pane: string, keys: string[], _socket, guard, confirm) => {
+    await refused(guard, confirm);
     writes.push(keys.join("+"));
     if (mode === "codex" && keys[0] === "Enter") {
       shown.screen = "• Working (2s • esc to interrupt)\n• Messages to be submitted after next tool call (press esc to interrupt and send immediately)\n  ↳ FOLLOWUP\n› Ask Codex to do anything\n  gpt-6.1 default · /workspace\n";
@@ -66,7 +86,7 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
     }
   });
 
-  const agent = mode === "skill" || mode === "missing" ? "gjc" : mode === "codex-queued" ? "codex" : mode === "devin-queued" ? "devin" : mode === "kiro-queued" ? "kiro" : mode;
+  const agent = mode === "skill" || mode === "missing" ? "gjc" : mode === "codex-queued" || mode === "codex-first" ? "codex" : mode === "devin-queued" ? "devin" : mode === "kiro-queued" ? "kiro" : mode;
   const pane = {
     pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent, agent_status: "working", cwd: "/tmp", focused: false, revision: 0,
     ...(mode === "pi" ? { agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path } } : {}),
@@ -90,7 +110,13 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
     await foregroundChoice("p");
   }
   const text = mode === "skill" ? "@effect" : "FOLLOWUP";
-  await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text, payload: text, delivery: mode === "codex" ? "hold" : "queue" });
+  if (mode === "codex-first") {
+    shown.foreground = [];
+    pane.agent_status = "unknown";
+    await delivery.queueFirstMessage("p", text, "codex", owner.data.connectionId);
+  } else {
+    await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text, payload: text, delivery: mode === "codex" ? "hold" : "queue" });
+  }
   if (mode === "codex") {
     const held = frames.flatMap((frame) => frame.type === "submit-result" && frame.pending ? [frame.pending] : [])[0]!;
     beforeDrain(shown);
@@ -115,7 +141,7 @@ async function drain({ after = () => {}, afterPaste = () => {}, mode = "gjc", ta
 let told: ServerMessage[] = [];
 const listed = (): Array<[string, string | undefined, string | undefined]> => told.flatMap((frame) => frame.type === "pending-messages" ? [frame.messages] : []).at(-1)
   ?.map((message) => [message.state, message.error?.code, message.error?.message]) ?? [];
-type Mode = "gjc" | "claude" | "pi" | "codex" | "codex-queued" | "devin-queued" | "kiro-queued" | "skill" | "missing";
+type Mode = "gjc" | "claude" | "pi" | "codex" | "codex-queued" | "codex-first" | "devin-queued" | "kiro-queued" | "skill" | "missing";
 interface Pane { birth: number | null; screen: string; foreground: Array<{ pid: number; name: string; argv: string[] }>; onProcessRead?: () => void; onScreenRead?: () => void }
 
 it("holds a queued message rather than pasting it over text typed in GJC's box (composer.ts freeAgentInput)", async () => {
@@ -230,11 +256,17 @@ it("queues a message again when such a prompt comes up during the last checks be
     afterDrain: async (pane, turn) => { expect(listed()).toEqual([["queued", undefined, undefined]]); pane.screen = CODEX_COMPOSER; await turn(); } })).toEqual(["paste", "Enter"]);
 });
 
-it("holds a message when the turn ends on the folder question while herdr reports Codex at rest, as it does on a narrow pane", async () => {
-  // the folder question as Codex 0.167 draws it at 40 columns, where herdr 0.9.5 says idle: answering it brings no status event
-  const asked = readFileSync(join(import.meta.dir, "../../web/src/lib/fixtures-input-rows/codex-0.167.0/trust-40.txt"), "utf8");
+it.each(["0.167.0 at 40 columns", "0.177.4 at startup"])("holds a message when the folder question opens while herdr reports Codex at rest (%s)", async (version) => {
+  // At rest there is no status event when the person answers this screen.
+  const asked = version === "0.177.4 at startup" ? CODEX_STARTUP_TRUST
+    : readFileSync(join(import.meta.dir, "../../web/src/lib/fixtures-input-rows/codex-0.167.0/trust-40.txt"), "utf8");
   expect(await drain({ mode: "codex-queued", screen: CODEX_COMPOSER, beforeDrain: (pane) => { pane.screen = asked; },
     afterDrain: async (pane, turn) => { pane.screen = CODEX_COMPOSER; await turn(); } })).toEqual([]);
+  expect(listed()).toEqual(HELD_FOR_SCREEN);
+});
+
+it("holds the first message without typing when Codex is on the roster at trust but has no verified input target", async () => {
+  expect(await drain({ mode: "codex-first", screen: CODEX_STARTUP_TRUST, herdrStatus: "unknown" })).toEqual([]);
   expect(listed()).toEqual(HELD_FOR_SCREEN);
 });
 
@@ -355,7 +387,7 @@ it("keeps a Pi receipt waiting while the agent's start reads as unknown for a mo
   let birth: number | null = 1_000;
   spyOn(processStart, "processStartedAtAsync").mockImplementation(async () => birth);
   spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "pi", argv: ["pi"] }] } as Awaited<ReturnType<typeof client.paneProcessInfo>>);
-  spyOn(pi, "piTranscriptPath").mockResolvedValue({ path, agentDir: null } as Awaited<ReturnType<typeof pi.piTranscriptPath>>);
+  spyOn(pi, "piTranscriptPath").mockImplementation(async (_pane, _dir, options) => heldToPiLookup(options, async () => piRecord("p"), linearPiFound(path)));
   spyOn(client, "paneRead").mockResolvedValue({ text: "" } as Awaited<ReturnType<typeof client.paneRead>>);
   spyOn(client, "paneSendText").mockResolvedValue(undefined);
   spyOn(client, "paneSendKeys").mockResolvedValue(undefined);

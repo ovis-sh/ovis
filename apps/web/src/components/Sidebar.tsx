@@ -28,7 +28,8 @@ import { rosterPanes } from "../lib/dagPane.ts";
 import { useSidebarStatus } from "../lib/sidebarActivity.tsx";
 import { filterWorkspaceGroups, machineFilter } from "../lib/sidebarFilter.ts";
 import { useSidebarFilter } from "../lib/sidebarFilterContext.ts";
-import { showsWorkspaceTree, useSettings } from "../lib/settings.ts";
+import { showsWorkspaceTree } from "../lib/settings.ts";
+import { shallowEqual, useSettingsSelector } from "../lib/settingsSelectors.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
@@ -113,12 +114,17 @@ export interface SidebarProps {
 
 export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, selectedPaneId, actions, watching = false, agentOwnItems }: SidebarProps) {
   const t = useT();
-  const { settings } = useSettings();
-  const twoLine = settings.sidebarRows === "two";
+  const { twoLine, agentTree, backgroundApart, autoTabNames, sidebarContext } = useSettingsSelector(
+    (s) => ({
+      twoLine: s.sidebarRows === "two",
+      agentTree: showsWorkspaceTree(s),
+      backgroundApart: s.sidebarBackgroundWorkspaces,
+      autoTabNames: s.autoTabNames,
+      sidebarContext: s.sidebarContext,
+    }),
+    shallowEqual,
+  );
   const firstLines = useSyncExternalStore(subscribeTabLabels, shownTabLabels, shownTabLabels);
-  // Settings → Appearance → Agents under workspaces, and always with the sidebar switch's Workspaces: that list alone
-  // would show no agent at all, where Better Sidebar's Spaces tab lists what runs under each space
-  const agentTree = showsWorkspaceTree(settings);
   const machineId = useMachineId();
   const snapshot = useOptimisticSnapshot(machineId, rawSnapshot);
   const pressPane = useContext(PanePressContext);
@@ -146,7 +152,6 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   }, [branches, machineId, reportBranches]);
   const [filterFolds, setFilterFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const filtering = filtered !== null;
-  const backgroundApart = settings.sidebarBackgroundWorkspaces;
   const [backgroundCollapsed, setBackgroundCollapsed] = useState(() => storedBackgroundFolded(machineId));
   const [backgroundFilterFold, setBackgroundFilterFold] = useState<boolean | null>(null);
   useEffect(() => {
@@ -733,7 +738,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const singlePaneTab = (paneCountByTab.get(pane.tab_id) ?? 1) === 1;
     const ownTitle = pane.label?.trim() || agent?.title?.trim() || pane.title?.trim() || displayPaneTitle(pane);
     const hasLabel = Boolean(pane.label?.trim());
-    const learnedTitle = isAgent && !hasLabel && settings.autoTabNames ? learnedAgentTitle(pane, ownTitle, machineId, firstLines, entry.canonicalAgent) : null;
+    const learnedTitle = isAgent && !hasLabel && autoTabNames ? learnedAgentTitle(pane, ownTitle, machineId, firstLines, entry.canonicalAgent) : null;
     const hasOwnTitle = hasLabel || (isAgent && hasAgentConversationTitle(pane, ownTitle, machineId, entry.canonicalAgent));
     const tabDrivenTitle = isAgent && !hasLabel && distinctCustomTab !== null && (singlePaneTab || (!hasOwnTitle && learnedTitle === null)) ? distinctCustomTab : null;
     const title = tabDrivenTitle ?? learnedTitle ?? ownTitle;
@@ -772,7 +777,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
         <span className="workspace-agent-badges inline-flex flex-[0_1000_auto] items-center min-w-0 overflow-hidden">
           <BackgroundBadge count={online ? pane.background_tasks : 0} />
           <PlanBadge plan={online ? pane.plan : undefined} />
-          <ContextBadge context={online && settings.sidebarContext ? pane.context : undefined} />
+          <ContextBadge context={online && sidebarContext ? pane.context : undefined} />
         </span>
         <span className={PANE_META_CLASS}>{online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : isAgent ? <StatusBadge compact status={online ? sidebarStatus(machineId, pane) : undefined} /> : null}</span>
       </button>
@@ -837,6 +842,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const draggingRow = dragWorkspaceId === workspace.workspace_id;
     const liftedRow = touchDrag?.source === workspace.workspace_id;
     const workspacePrs = prByWorkspace.get(workspace.workspace_id) ?? [];
+    const hasPrBadge = workspacePrs.length > 0 && !editingWorkspace && Boolean(prContext);
     return <li
       className={cn(
         "workspace workspace-group pane-item relative flex flex-col rounded-md transition-opacity duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
@@ -890,7 +896,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           const activeCustomTab = activeTab ? customTabLabel(activeTab, activeTabPlace) : null;
           const activeSinglePaneTab = (paneCountByTab.get(pane.tab_id) ?? 1) === 1;
           const tabPaneOverride = paneEntry && !pane.label?.trim() && activeSinglePaneTab && activeCustomTab !== null && activeCustomTab !== workspace.label ? activeCustomTab : null;
-          const learnedPaneTitle = paneEntry && settings.autoTabNames
+          const learnedPaneTitle = paneEntry && autoTabNames
             ? learnedAgentTitle(pane, pane.title?.trim() || paneTitle(pane), machineId, firstLines, paneEntry.canonicalAgent)
             : null;
           const syncedPaneTitle = tabPaneOverride ?? learnedPaneTitle;
@@ -970,31 +976,18 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           </span>
         </div>;
         }}</RosterPanes>
-        {workspacePrs.length > 0 && !editingWorkspace && prContext && (
-          <WorkspacePrBadge
-            prs={workspacePrs}
-            twoLine={twoLine}
-            menuOpen={menuOpen}
-            onOpenPanel={(prNumber) => prContext.onOpenWorkspacePr({
-              machineId,
-              paneId: initialPane.pane_id,
-              workspaceTitle: rowTitle,
-              branch: workspacePrs[0]?.head_ref,
-              checkoutPath: workspace.worktree?.checkout_path ?? initialPane.cwd ?? "",
-              prs: workspacePrs,
-              initialPrNumber: prNumber,
-            })}
-          />
-        )}
         <div className={cn(
           "workspace-actions items-center flex-none",
           editingWorkspace ? "hidden" : "flex",
-          !editingWorkspace && !twoLine && "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:absolute [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:inset-y-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:right-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:[&_.sidebar-row-action]:w-full",
+          !editingWorkspace && !twoLine && (hasPrBadge
+            ? "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:relative [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:z-[1] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:self-stretch [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:-ml-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:[&_.sidebar-row-action]:w-full"
+            : "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:absolute [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:inset-y-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:right-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:[&_.sidebar-row-action]:w-full"),
           !editingWorkspace && (menuOpen
             ? cn("overflow-visible opacity-100 visible", twoLine ? "w-auto" : "w-auto [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]")
             : cn(
                 "w-0 overflow-hidden opacity-0 invisible group-focus-within/wh:w-auto group-focus-within/wh:overflow-visible group-focus-within/wh:opacity-100 group-focus-within/wh:visible group-hover/wh:w-auto group-hover/wh:overflow-visible group-hover/wh:opacity-100 group-hover/wh:visible [@media(pointer:coarse)]:w-auto [@media(pointer:coarse)]:overflow-visible [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:visible",
                 !twoLine && "group-focus-within/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] group-hover/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]",
+                !twoLine && hasPrBadge && "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-none group-focus-within/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-auto group-hover/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-auto",
                 selected && "[@media(max-width:768px)]:w-auto [@media(max-width:768px)]:overflow-visible [@media(max-width:768px)]:opacity-100 [@media(max-width:768px)]:visible",
               )),
         )}>
@@ -1017,6 +1010,20 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
             <Ellipsis aria-hidden="true" />
           </button>
         </div>
+        {hasPrBadge && prContext && (
+          <WorkspacePrBadge
+            prs={workspacePrs}
+            onOpenPanel={(pr) => prContext.onOpenWorkspacePr({
+              machineId,
+              paneId: initialPane.pane_id,
+              workspaceTitle: rowTitle,
+              branch: workspacePrs[0]?.head_ref,
+              checkoutPath: workspace.worktree?.checkout_path ?? initialPane.cwd ?? "",
+              prs: workspacePrs,
+              initialPr: pr,
+            })}
+          />
+        )}
       </div>
       {inlineError?.workspaceId === workspace.workspace_id && <p className={INLINE_ERROR_CLASS} role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
       {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}

@@ -1,4 +1,5 @@
 import type { SystemReport } from "../../packages/protocol/system.ts";
+import type { BackgroundTaskStart, TaskAssignRequest } from "../../packages/protocol/protocol.ts";
 import { describe, expect, it, beforeAll, afterAll, afterEach, spyOn } from "bun:test";
 import { DEVICE_COOKIE_CLEARED } from "./services/access/auth.ts";
 import { Database } from "bun:sqlite";
@@ -758,6 +759,26 @@ describe("system API", () => {
   });
 });
 
+describe("relay usage API", () => {
+  it("stays behind the token gate, and of the relay's routes takes the bridge token for this read alone", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ovis-relay-usage-contract-"));
+    const bridge = "b".repeat(64);
+    const gated = createServer({ port: 0, stateDir: dir, token: "relay-usage-test-token", bridgeToken: bridge });
+    const relay = `http://localhost:${gated.port}/api/relay`;
+    const asBridge = { authorization: `Bearer ${bridge}` };
+    try {
+      expect((await fetch(`${relay}/usage`)).status).toBe(401);
+      // another PC's app reads it through its bridge token, by GET only
+      const answered = await fetch(`${relay}/usage`, { headers: asBridge });
+      expect([answered.status, answered.headers.get("cache-control")]).toEqual([200, "no-store"]);
+      const none = { sent: 0, received: 0 };
+      expect(await answered.json()).toEqual({ session: { seconds: expect.any(Number) as unknown as number, ...none }, today: none, last_7_days: none });
+      expect((await fetch(`${relay}/usage`, { method: "POST", headers: asBridge })).status).toBe(401);
+      expect((await fetch(relay, { headers: asBridge })).status).toBe(401);
+    } finally { await gated.stop(); rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
 describe("voice API", () => {
   it("keeps the key on the server, refuses cross-site writes and streams a transcript", async () => {
     const voiceState = mkdtempSync(join(tmpdir(), "herdr-voice-contract-"));
@@ -1224,6 +1245,77 @@ describe("herdr's selection preference", () => {
   });
 });
 
+describe("this PC's Ghostty config", () => {
+  it("answers the keys Ovis can take from a chosen config and its includes, the others by name, uncached and behind the token gate", async () => {
+    const state = mkdtempSync(join(tmpdir(), "ovis-ghostty-config-route-"));
+    const dotfiles = mkdtempSync(join(tmpdir(), "ovis-ghostty-dotfiles-"));
+    const config = join(dotfiles, "ghostty");
+    writeFileSync(config, "font-family = Iosevka\nkeybind = ctrl+z=close_surface\nconfig-file = colors\n");
+    writeFileSync(join(dotfiles, "colors"), "background = #101010\npalette = 1=#cc6666\n");
+    const gated = createServer({ port: 0, stateDir: state, token: "test-ghostty-token" });
+    try {
+      const url = (path: string) => `http://localhost:${gated.port}/api/ghostty-config?path=${encodeURIComponent(path)}`;
+      expect((await fetch(url(config))).status).toBe(401);
+      const headers = { authorization: "Bearer test-ghostty-token" };
+      const response = await fetch(url(config), { headers });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      const body = await response.json();
+      expect(body).toMatchObject({ files: [config, join(dotfiles, "colors")], fontFamily: ["Iosevka"], colors: { background: "#101010", palette: { "1": "#cc6666" } }, others: ["keybind"], unread: [], themes: [] });
+      expect(JSON.stringify(body)).not.toContain("close_surface");
+      const missing = await fetch(url(join(dotfiles, "none")), { headers });
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toEqual({ error: { code: "ghostty_config_unreadable", message: "Not a readable Ghostty config" } });
+      expect((await fetch(url("relative/config"), { headers })).status).toBe(400);
+      expect((await fetch(url(config), { method: "POST", headers: { ...headers, origin: `http://localhost:${gated.port}` } })).status).toBe(400);
+    } finally { await gated.stop(); rmSync(state, { recursive: true, force: true }); rmSync(dotfiles, { recursive: true, force: true }); }
+  });
+
+  it("sends no text of a file that is no Ghostty config, typed or included, and answers a missing, a protected and a sensitive path alike", async () => {
+    const state = mkdtempSync(join(tmpdir(), "ovis-ghostty-secrets-state-"));
+    const secrets = mkdtempSync(join(tmpdir(), "ovis-ghostty-secrets-"));
+    const SECRETS = ["BEGIN OPENSSH PRIVATE KEY", "b3BlbnNzaC1rZXktdjEAAAAA", "sk-ant-oat01-SECRETTOKEN", "claudeAiOauth", "OPENAI_API_KEY", "sk-live-should-not-leak", "root:x:0:0"];
+    const key = join(secrets, "id_ed25519");
+    writeFileSync(key, "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\nroot:x:0:0:root:/root:/bin/bash\n-----END OPENSSH PRIVATE KEY-----\n");
+    const credentials = join(secrets, "credentials.json");
+    writeFileSync(credentials, JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-SECRETTOKEN" } }));
+    const env = join(secrets, ".env");
+    writeFileSync(env, "OPENAI_API_KEY=sk-live-should-not-leak\n");
+    const including = join(secrets, "ghostty");
+    writeFileSync(including, `font-size = 13\nconfig-file = ${key}\nconfig-file = ${credentials}\nconfig-file = ${env}\n`);
+    writeFileSync(join(state, "devices.json"), "{}");
+    const gated = createServer({ port: 0, stateDir: state, token: "test-ghostty-secrets" });
+    try {
+      const headers = { authorization: "Bearer test-ghostty-secrets" };
+      const ask = async (path: string) => {
+        const response = await fetch(`http://localhost:${gated.port}/api/ghostty-config?path=${encodeURIComponent(path)}`, { headers });
+        return { status: response.status, text: await response.text() };
+      };
+      for (const path of [key, credentials, env, including]) {
+        const { text } = await ask(path);
+        expect(SECRETS.filter((secret) => text.includes(secret))).toEqual([]);
+      }
+      expect(JSON.parse((await ask(including)).text)).toMatchObject({ fontSize: "13" });
+      const missing = await ask(join(secrets, "none"));
+      expect(missing.status).toBe(404);
+      expect(JSON.parse(missing.text)).toEqual({ error: { code: "ghostty_config_unreadable", message: "Not a readable Ghostty config" } });
+      for (const refused of [env, join(state, "devices.json"), secrets]) expect(await ask(refused)).toEqual(missing);
+    } finally { await gated.stop(); rmSync(state, { recursive: true, force: true }); rmSync(secrets, { recursive: true, force: true }); }
+  });
+
+  it("is refused on a server that reads no files of this disk", async () => {
+    const state = mkdtempSync(join(tmpdir(), "ovis-ghostty-nofiles-"));
+    const config = join(state, "ghostty");
+    writeFileSync(config, "font-size = 13\n");
+    const gated = createServer({ port: 0, stateDir: state, token: "test-ghostty-nofiles", localFiles: false });
+    try {
+      const response = await fetch(`http://localhost:${gated.port}/api/ghostty-config?path=${encodeURIComponent(config)}`, { headers: { authorization: "Bearer test-ghostty-nofiles" } });
+      expect(response.status).toBe(501);
+      expect(await response.json()).toMatchObject({ error: { code: "unsupported" } });
+    } finally { await gated.stop(); rmSync(state, { recursive: true, force: true }); }
+  });
+});
+
 describe("Portal API", () => {
   it("does not serve requests until startup cleanup completes", async () => {
     const state = mkdtempSync(join(tmpdir(), "herdr-portal-startup-gate-"));
@@ -1309,6 +1401,34 @@ describe("Portal API", () => {
 });
 
 describe("mutation body validation", () => {
+  it("keeps background launches opt-in and refuses caller-supplied programs, cwd and permissions outside the catalog", async () => {
+    const task: BackgroundTaskStart = {
+      from: "caller", agent: "agy", key: crypto.randomUUID(), prompt: "Review",
+      backend: "fap", surface: "default", permission: "read-only",
+    };
+    for (const patch of [{ backend: "native" }, { surface: "" }, { cwd: "/other" }, { args: ["--mode", "auto"] },
+      { permission: undefined }, { permission: "inherit" }, { agent: "other/agy" }, { model: "-x" }, { parentId: "focus" }]) {
+      const response = await fetch(base() + "/api/native-tasks/background", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...task, ...patch }),
+      });
+      expect(response.status).toBe(400);
+      expect((await response.json() as ApiError).error.code).toBe("invalid_task");
+    }
+  });
+
+  it("requires an existing worker selection and refuses launch flags on a tracked assignment", async () => {
+    const task: TaskAssignRequest = {
+      from: "caller", to: "worker", agent: "agy", key: crypto.randomUUID(), prompt: "Review", target: "selection",
+    };
+    for (const body of [{ ...task, target: null }, { ...task, to: task.from }, { ...task, args: ["--mode", "auto"] }]) {
+      const response = await fetch(base() + "/api/native-tasks/assign", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+      expect((await response.json() as ApiError).error.code).toBe("invalid_task");
+    }
+  });
+
   it("rejects non-object JSON without touching herdr or losing the error envelope", async () => {
     for (const path of [
       "/api/workspace/create", "/api/tab/create", "/api/tab/rename", "/api/tab/close", "/api/tab/move", "/api/tab/move-to-workspace", "/api/workspace/rename", "/api/workspace/move", "/api/workspace/close",

@@ -6,6 +6,7 @@ import { indexedAccountStore } from "../../../packages/account/store.ts";
 import { App } from "./App.tsx";
 import { DeviceNoticeWire, NOTICE_SNAPSHOT } from "./lib/deviceNoticeWire.fixture.ts";
 import { fapSocketPath } from "./lib/fap/link.ts";
+import { canShowFapPane, useFapSurface } from "./lib/useFapSurface.ts";
 import { GhosttyTerminal } from "./lib/ghostty/terminal.ts";
 import { holdIntervals, openPage, type Page } from "./lib/page.fixture.ts";
 import { SettingsProvider } from "./lib/settings.ts";
@@ -112,6 +113,7 @@ describe("App FAP surface integration", () => {
       readonly extraMachines?: readonly Record<string, unknown>[];
       readonly initialMachineId?: string;
       readonly initialPaneId?: string;
+      readonly dock?: boolean;
     },
   ): Promise<void> {
     await page.close();
@@ -224,7 +226,7 @@ describe("App FAP surface integration", () => {
 
     try {
       const { window } = page;
-      const matchesQuery = (query: string): boolean => query === "(min-width: 769px)" || query === "(hover: hover) and (pointer: fine)";
+      const matchesQuery = (query: string): boolean => query === "(min-width: 769px)" || query === "(hover: hover) and (pointer: fine)" || (options?.dock === true && query === "(min-width: 980px)");
       const matchMedia = (query: string) => Object.assign(new EventTarget(), { matches: matchesQuery(query), media: query });
       Object.defineProperty(window, "matchMedia", { configurable: true, value: matchMedia });
       window.happyDOM.setViewport({ width: 1440, height: 900 });
@@ -344,7 +346,60 @@ describe("App FAP surface integration", () => {
     });
   }
 
-  it("does not mount FAP without ?fap=1, leaves ordinary popstate alone, and routes FAP popstate through useAddressBar", async () => {
+  it("refuses a worker hidden by zoom or missing from the layout without rejecting a visible worker", () => {
+    const pane = { ...baseSnapshot.panes[0]!, restore_error: null };
+    const rect = { x: 0, y: 0, width: 80, height: 24 };
+    const layout = { workspace_id: "w1", tab_id: "t1", focused_pane_id: "other", zoomed: true,
+      area: rect, panes: [{ pane_id: "p1", rect, focused: false }], splits: [] };
+    const snapshot = { ...baseSnapshot, panes: [pane], layouts: [layout] };
+    expect(canShowFapPane(snapshot, "p1", "new", "term1")).toBe(false);
+    expect(canShowFapPane(snapshot, "p1", "new", undefined, "w1")).toBe(false);
+    layout.zoomed = false;
+    expect(canShowFapPane(snapshot, "p1", "new", "term1")).toBe(true);
+    expect(canShowFapPane(snapshot, "p1", "new", undefined, "w1")).toBe(true);
+    expect(canShowFapPane(snapshot, "p1", "new", undefined, "w2")).toBe(false);
+    expect(canShowFapPane(snapshot, "p1", "old", "term1")).toBe(false);
+    expect(canShowFapPane(snapshot, "p1", "new", "replaced")).toBe(false);
+    layout.panes[0]!.pane_id = "other";
+    expect(canShowFapPane(snapshot, "p1", "new", "term1")).toBe(false);
+  });
+
+  it("keeps an unbound deep link until landing and clears a bound thread when the last workspace closes", async () => {
+    let tabs!: ReturnType<typeof useFapSurface>;
+    function Probe({ scope }: { scope?: string }) {
+      tabs = useFapSurface(scope, false);
+      return null;
+    }
+    page.window.history.replaceState({}, "", "/?fap_thread=first&other=1");
+    await page.render(<Probe />);
+    expect(tabs.open).toBe(true);
+    await page.render(<Probe scope="first-workspace" />);
+    expect(tabs.tabs[0]?.id).toBe("first");
+    await page.render(<Probe />);
+    expect(tabs.open).toBe(false);
+    expect(tabs.tabs).toEqual([]);
+    expect(page.window.location.search).toBe("?other=1");
+  });
+
+  it("preserves titles and siblings on same-workspace history navigation and isolates a new workspace landing", async () => {
+    let tabs!: ReturnType<typeof useFapSurface>;
+    function Probe({ scope }: { scope: string }) {
+      tabs = useFapSurface(scope, false);
+      return null;
+    }
+    await page.render(<Probe scope="one" />);
+    await act(async () => { tabs.toggle(); tabs.navigate("a", "agy", "First"); tabs.navigate("b", "claude", "Second"); });
+    await act(async () => { tabs.pop("?pane=second&fap_thread=b"); });
+    expect(tabs.tabs.map(tab => tab.title)).toEqual(["First", "Second"]);
+    await act(async () => { tabs.pop("?pane=first&fap_thread=a"); });
+    expect(tabs.link.threadId).toBe("a");
+    expect(tabs.tabs.map(tab => tab.title)).toEqual(["First", "Second"]);
+    await act(async () => { tabs.pop("?pane=third&fap_thread=c"); await page.render(<Probe scope="two" />); });
+    expect(tabs.open).toBe(true);
+    expect(tabs.tabs.map(tab => tab.id)).toEqual(["c"]);
+  });
+
+  it("offers threads without connecting until opened, and routes FAP popstate through useAddressBar", async () => {
     await mountApp("http://localhost:4884/", async ({ fapSockets, nextFapSocket }) => {
       await waitForDom(
         page.window,
@@ -352,7 +407,7 @@ describe("App FAP surface integration", () => {
         "normal Alpha tab strip",
       );
       expect(document.body.querySelector('[data-testid="fap-surface"]')).toBeNull();
-      expect(document.body.querySelector('[data-testid="fap-toggle-btn"]')).toBeNull();
+      expect(document.body.querySelector('[data-testid="fap-toggle-btn"]')?.getAttribute("aria-pressed")).toBe("false");
       expect(fapSockets).toHaveLength(0);
 
       // Ordinary Back/Forward between panes must keep FAP unmounted and open no agent sockets.
@@ -394,6 +449,78 @@ describe("App FAP surface integration", () => {
     });
   });
 
+  it("opens from the header beside the same native pane and lets the user expand or dismiss the panel", async () => {
+    await mountApp("http://localhost:4884/?pane=p1", async ({ fapSockets, nextFapSocket }) => {
+      const toggle = await waitForDom(page.window, () => document.querySelector<HTMLButtonElement>('[data-testid="fap-toggle-btn"]'), "background button");
+      const pane = await waitForDom(page.window, () => document.querySelector(".pane-split"), "native pane");
+      expect(fapSockets).toHaveLength(0);
+      await act(async () => { toggle.click(); });
+      await nextFapSocket();
+      const dock = await waitForDom(page.window, () => document.querySelector<HTMLButtonElement>('[data-testid="fap-dock"]'), "expand button");
+      expect(document.querySelector(".pane-split")).toBe(pane);
+      expect(document.querySelector('[data-testid="fap-surface"]')?.getAttribute("data-docked")).toBe("true");
+      expect(page.window.location.search).toContain("fap=1");
+      await act(async () => { dock.click(); });
+      expect(document.querySelector('[data-testid="fap-surface"]')?.getAttribute("data-docked")).toBe("false");
+      expect(document.querySelector(".pane-split")).toBe(pane);
+      expect((pane as HTMLElement).style.display).toBe("none");
+      await act(async () => { dock.click(); });
+      expect(document.querySelector(".pane-split")).toBe(pane);
+      expect((pane as HTMLElement).style.display).not.toBe("none");
+      expect(fapSockets).toHaveLength(1);
+      await act(async () => { toggle.click(); });
+      expect(document.querySelector('[data-testid="fap-surface"]')).toBeNull();
+      expect(page.window.location.search).not.toContain("fap=");
+      expect(document.querySelector(".pane-split")).not.toBeNull();
+    }, { dock: true });
+  });
+
+  it("opens the local task journal directly without probing the optional agent host", async () => {
+    await mountApp("http://localhost:4884/?pane=p1&fap=tasks", async ({ fapSockets }) => {
+      const tasks = await waitForDom(page.window, () => document.querySelector<HTMLButtonElement>('[data-testid="fap-tasks-tab"]'), "task tab");
+      expect(tasks.getAttribute("aria-pressed")).toBe("true");
+      expect(fapSockets).toHaveLength(0);
+      expect(document.querySelector('[data-testid="fap-launcher"]')).toBeNull();
+    });
+  });
+
+  it("switches between open thread views, closes a tab without closing its agent and forgets tabs on workspace changes", async () => {
+    await mountApp("http://localhost:4884/?pane=p1&fap_thread=alpha", async ({ nextFapSocket, fapSockets }) => {
+      const click = async (selector: string) => {
+        const button = await waitForDom(page.window, () => document.querySelector<HTMLButtonElement>(selector), selector);
+        await act(async () => { button.click(); });
+      };
+      await nextFapSocket();
+      await click('[data-testid="fap-directory-tab"]');
+      const directory = await nextFapSocket();
+      const hello = await directory.next();
+      await act(async () => { directory.answer({ jsonrpc: "2.0", id: hello["id"], result: HELLO_FULL }); });
+      const calls = [await directory.next(), await directory.next()];
+      await act(async () => {
+        for (const item of calls) {
+          const list = (item["params"] as { op: string }).op === "thread_list";
+          directory.answer({ jsonrpc: "2.0", id: item["id"], result: list
+            ? { kind: "ok", threads: [{ thread: "review", name: "Review", harness: "claude" }] }
+            : { kind: "ok", harnesses: ["claude"] } });
+        }
+      });
+      await click('[data-thread-id="review"]');
+      expect(document.querySelector('[data-thread-tab="review"]')?.textContent).toBe("Review");
+      expect(page.window.location.search).toContain("fap_thread=review");
+      await click('[data-thread-tab="alpha"]');
+      expect(page.window.location.search).toContain("fap_thread=alpha");
+      await click('[aria-label="Close alpha tab"]');
+      expect(page.window.location.search).toContain("fap_thread=review");
+      expect(document.querySelectorAll("[data-thread-tab]")).toHaveLength(1);
+      await click('[data-pane="p2"]');
+      await waitForDom(page.window, () => document.querySelector('[role="tablist"][aria-label="Tabs of Beta"]'), "new workspace");
+      await click('[data-testid="fap-toggle-btn"]');
+      expect(document.querySelectorAll("[data-thread-tab]")).toHaveLength(0);
+      expect(page.window.location.search).not.toContain("fap_thread=");
+      expect(fapSockets.some(wire => JSON.stringify(wire.sent).includes("thread_close"))).toBe(false);
+    });
+  });
+
   it("lazily mounts FapThreadView on ?fap=1, creates a thread, toggles back to terminals, and closes when picking a pane", async () => {
     await mountApp(
       "http://localhost:4884/?fap=1&fap_harness=claude&fap_cwd=/work/demo",
@@ -432,7 +559,7 @@ describe("App FAP surface integration", () => {
         const createCall = await launcherWire.next();
         expect(createCall).toMatchObject({
           method: "call",
-          params: { op: "thread_create", params: { harness: "claude", cwd: "/work/demo" } },
+          params: { op: "thread_create", params: { harness: "claude", cwd: "/work/demo", permission_preset: "read-only", requests: "wait" } },
         });
         const threadWirePromise = nextFapSocket();
         await act(async () => {
@@ -531,7 +658,7 @@ describe("App FAP surface integration", () => {
         await nextFapSocket();
         expect(cwdInput.value).toBe("");
         // launched from another PC's pane, the launcher names the PC the thread will run on
-        expect(document.body.querySelector(".fap-thread-title")?.textContent).toBe("Agent Link on Test PC");
+        expect(document.body.querySelector(".fap-thread-title")?.textContent).toBe("Agents on Test PC");
       },
       { extraMachines: [remoteMachine], initialMachineId: "remote-pc", initialPaneId: "rp1" },
     );

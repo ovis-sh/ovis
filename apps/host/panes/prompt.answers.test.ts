@@ -593,6 +593,89 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
     });
   });
 
+  test.each(["option", "custom"])("answers a queued Codex question while Codex works on, its clocks redrawn and its rollout written each read: %s", async scenario => {
+    const said = "The training data is split by date, so the evaluation never sees a later example.";
+    let seconds = 40;
+    const working = () => `• Working (${seconds}s • esc to interrupt) · 1 background terminal running\n`;
+    const collapsed = () => `• ${said}\n${working()}• Queued follow-up inputs\n  ? 1 question · ${seconds - 5}s\n    alt+↑ to answer\n› Ask Codex to do anything\n`;
+    const open = (at: number, draft = "Other") => `• ${said}\n${working()}• Queued follow-up inputs\n  Which split?\n  ${at === 0 ? "›" : " "} 1. train\n  ${at === 1 ? "›" : " "} 2. test\n  ${at === 2 ? "›" : " "} 3. ${draft}\n  enter submit   ctrl+] skip   alt+↓ main prompt\n`;
+    await withPane("codex", "working", collapsed(), async pane => {
+      const home = join(pane.root, "codex");
+      pane.cwd = pane.root;
+      mkdirSync(join(home, "sessions"), { recursive: true });
+      const path = join(home, "sessions", "rollout.jsonl");
+      writeFileSync(path, [
+        { type: "session_meta", payload: { id: "original", source: "cli" } },
+        { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: said }] } },
+        { type: "response_item", payload: { type: "function_call", name: "request_user_input_async", call_id: "first", arguments: JSON.stringify({ questions: [{ title: "Which split?", options: ["train", "test"] }] }) } },
+      ].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+      pane.rollout = path;
+      const queued = (await card(home))!;
+      let at = 0, draft = "Other", shown: "collapsed" | "open" | "answered" = "collapsed";
+      const redraw = () => { pane.screen = shown === "collapsed" ? collapsed() : shown === "open" ? open(at, draft) : `${working()}› Ask Codex to do anything\n`; };
+      // every read sees a second later, and Codex has written more of its own bookkeeping into the rollout
+      pane.onRead = () => {
+        seconds += 1;
+        appendFileSync(path, JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { total_tokens: seconds * 100 } } } }) + "\n");
+        redraw();
+      };
+      pane.onSent = key => {
+        if (key === "alt+up") shown = "open";
+        if (key === "down") at += 1;
+        if (key === "text:private") draft = "private";
+        if (key === "enter") shown = "answered";
+        redraw();
+      };
+      const response = await answer(queued.id, scenario === "custom" ? { custom_text: "private" } : { option_index: 1 }, { codexHome: home });
+      expect(response.status).toBe(200);
+      expect(pane.sent).toEqual(scenario === "custom" ? ["alt+up", "down", "down", "text:private", "enter"] : ["alt+up", "down", "enter"]);
+    });
+  });
+
+  test("closes the next queued Codex question while Codex keeps appending rollout bookkeeping on every read", async () => {
+    const said = "The training data is split by date, so the evaluation never sees a later example.";
+    let seconds = 40;
+    const working = () => `• Working (${seconds}s • esc to interrupt) · 1 background terminal running\n`;
+    const collapsed = (count: number) => `• ${said}\n${working()}• Queued follow-up inputs\n  ? ${count} question${count === 1 ? "" : "s"} · ${seconds - 5}s\n    alt+↑ to answer\n› Ask Codex to do anything\n`;
+    const open = (title: string, at: number, pos?: string) => `• ${said}\n${working()}• Queued follow-up inputs\n${pos ? `  ${pos}\n` : ""}  ${title}\n  ${at === 0 ? "›" : " "} 1. train\n  ${at === 1 ? "›" : " "} 2. test\n    3. Other\n  enter submit   ctrl+] skip   alt+↓ main prompt\n`;
+    await withPane("codex", "working", collapsed(2), async pane => {
+      const home = join(pane.root, "codex");
+      pane.cwd = pane.root;
+      mkdirSync(join(home, "sessions"), { recursive: true });
+      const path = join(home, "sessions", "rollout.jsonl");
+      writeFileSync(path, [
+        { type: "session_meta", payload: { id: "original", source: "cli" } },
+        { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: said }] } },
+        { type: "response_item", payload: { type: "function_call", name: "request_user_input_async", call_id: "first", arguments: JSON.stringify({ questions: [{ title: "Which split?", options: ["train", "test"] }] }) } },
+        { type: "response_item", payload: { type: "function_call", name: "request_user_input_async", call_id: "second", arguments: JSON.stringify({ questions: [{ title: "Which seed?", options: ["train", "test"] }] }) } },
+      ].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+      pane.rollout = path;
+      const queued = (await card(home))!;
+      let at = 0, shown: "collapsed2" | "open1" | "open2" | "collapsed1" = "collapsed2";
+      const redraw = () => {
+        pane.screen = shown === "collapsed2" ? collapsed(2)
+          : shown === "open1" ? open("Which split?", at, "1 of 2")
+          : shown === "open2" ? open("Which seed?", 0)
+          : collapsed(1);
+      };
+      pane.onRead = () => {
+        seconds += 1;
+        appendFileSync(path, JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { total_tokens: seconds * 100 } } } }) + "\n");
+        redraw();
+      };
+      pane.onSent = key => {
+        if (key === "alt+up") shown = "open1";
+        if (key === "down") at += 1;
+        if (key === "enter") shown = "open2";
+        if (key === "alt+down") shown = "collapsed1";
+        redraw();
+      };
+      const response = await answer(queued.id, { option_index: 1 }, { codexHome: home });
+      expect(response.status).toBe(200);
+      expect(pane.sent).toEqual(["alt+up", "down", "enter", "alt+down"]);
+    });
+  });
+
   test.each(["cursor", "same-label skip", "custom", "edited input", "unpainted arrow key"])(
     "verifies the Codex menu after the final conversation lookup: %s", async scenario => {
       const said = "The training data is split by date, so the evaluation never sees a later example.";
@@ -636,12 +719,53 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
         const response = await answer(queued.id, custom ? { custom_text: "private" } : { option_index: 1 }, { codexHome: home, beforeKey });
         if (scenario === "unpainted arrow key") expect(typed).toBe(true);
         expect(response.status).toBe(scenario === "custom" ? 200 : 409);
+        // the refusal says whether the answer's own text went to Codex first: only after it was typed, the code unchanged
+        if (response.status === 409) expect(response).toEqual({ status: 409, code: "prompt_changed", answerTyped: scenario === "edited input" ? true : undefined });
         const expected = custom ? ["alt+up", "down", "down", "text:private"] : ["alt+up", "down"];
         if (scenario === "custom") expected.push("enter");
         expect(pane.sent).toEqual(expected);
       });
     },
   );
+
+  test("returns 409 prompt_changed with answer_typed when sendText loses its reply on a Codex queued question, and keeps 502 before typing", async () => {
+    const said = "The training data is split by date, so the evaluation never sees a later example.";
+    const collapsed = `• ${said}\n• WAITING\n• Queued follow-up inputs\n  ? 1 question · 8s\n    alt+↑ to answer\n› Ask Codex to do anything\n`;
+    const open = (at: number, draft = "Other") => `• ${said}\n• Queued follow-up inputs\n  Which split?\n  ${at === 0 ? "›" : " "} 1. train\n  ${at === 1 ? "›" : " "} 2. test\n  ${at === 2 ? "›" : " "} 3. ${draft}\n  enter submit   ctrl+] skip   alt+↓ main prompt\n`;
+    const ask = (id: string) => ({ type: "response_item", payload: { type: "function_call", name: "request_user_input_async", call_id: id,
+      arguments: JSON.stringify({ questions: [{ title: "Which split?", options: ["train", "test"] }] }) } });
+    for (const lostOn of ["text:private", "down"] as const) {
+      await withPane("codex", "working", collapsed, async pane => {
+        const home = join(pane.root, "codex");
+        pane.cwd = pane.root;
+        mkdirSync(join(home, "sessions"), { recursive: true });
+        const path = join(home, "sessions", "rollout.jsonl");
+        writeFileSync(path, [
+          { type: "session_meta", payload: { id: "original", source: "cli" } },
+          { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: said }] } },
+          ask("first"),
+        ].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+        pane.rollout = path;
+        const queued = (await card(home))!;
+        let at = 0;
+        pane.replyLostOn = lostOn;
+        pane.onSent = key => {
+          if (key === "alt+up") pane.screen = open(0);
+          if (key === "down") pane.screen = open(++at);
+          if (key === "text:private") pane.screen = open(at, "private");
+        };
+        const response = await answer(queued.id, { custom_text: "private" }, { codexHome: home });
+        if (lostOn === "text:private") {
+          expect(response).toEqual({ status: 409, code: "prompt_changed", answerTyped: true });
+          expect(pane.sent).toEqual(["alt+up", "down", "down", "text:private", "alt+down"]);
+        } else {
+          expect(response.status).toBe(502);
+          expect(response.answerTyped).toBeUndefined();
+          expect(pane.sent).toEqual(["alt+up", "down", "alt+down"]);
+        }
+      });
+    }
+  });
 
   test.each(["replacement call", "call during open", "call after move", "switch after moving", "switch before typing", "switch before Enter", "missing history"])(
     "refuses a stale collapsed Codex answer with identical labels: %s", async scenario => {
@@ -686,7 +810,10 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
         };
         const beforeKey = async () => { if (scenario === "switch before Enter") pane.rollout = path("b"); };
         const choice = custom ? { custom_text: "private answer" } : { option_index: move ? 1 : 0 };
-        expect(await answer(queued.id, choice, { codexHome: home, beforeKey })).toEqual({ status: 409, code: "prompt_changed" });
+        const refused = await answer(queued.id, choice, { codexHome: home, beforeKey });
+        expect(refused).toEqual({ status: 409, code: "prompt_changed" });
+        // refused before its text was written: nothing of it can be in the editor, and the refusal does not say it may be
+        expect(refused.answerTyped).toBeUndefined();
         expect(pane.sent).toEqual(scenario === "replacement call" ? [] : move ? ["alt+up", "down"]
           : custom ? ["alt+up", "down", "down"] : ["alt+up"]);
       });

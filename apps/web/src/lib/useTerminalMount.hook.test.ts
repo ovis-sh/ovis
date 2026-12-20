@@ -1,6 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test";
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { SUPPORTED_AGENT_KINDS } from "../../../../packages/protocol/supported-agents.ts";
+import { SETTLE_FALLBACK_MS } from "./ghostty/settledCursor.ts";
 import { viewRows } from "./terminalScreen.ts";
 import { dispatchTouch, PANE, terminalMountHarness, type LayoutBox } from "./useTerminalMount.fixture.ts";
 import { predictionStatus } from "./predictionStatus.ts";
@@ -18,6 +20,11 @@ describe("useTerminalMount pane geometry", () => {
       ws.receive({ type: "pty-data", pane_id: PANE, data: "", zstd: Buffer.from(Bun.zstdCompressSync(data)).toString("base64"), flow });
       expect(ws.sent.some((message) => message.type === "pty-ack")).toBe(false);
       await new Promise<void>((resolve) => term.write("", resolve));
+      const ackDeadline = Date.now() + 2_000;
+      while (!ws.sent.some((message) => message.type === "pty-ack")) {
+        if (Date.now() > ackDeadline) throw new Error("timed out waiting for coalesced pty-ack");
+        await Bun.sleep(10);
+      }
       expect(ws.sent.filter((message) => message.type === "pty-ack")).toEqual([{ type: "pty-ack", pane_id: PANE, ...flow }]);
       await receivePty("$");
       expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("한글 $");
@@ -76,7 +83,12 @@ describe("useTerminalMount pane geometry", () => {
       geometry(cols);
       paint(5);
     });
-    expect(ws.sent.filter(frame => frame.type === "pty-ack").map(frame => frame.offset)).toEqual([1, 2, 3, 4, 5]);
+    const ackDeadline = Date.now() + 2_000;
+    while (!ws.sent.some((frame) => frame.type === "pty-ack")) {
+      if (Date.now() > ackDeadline) throw new Error("timed out waiting for coalesced pty-ack");
+      await Bun.sleep(10);
+    }
+    expect(ws.sent.filter(frame => frame.type === "pty-ack").map(frame => frame.offset)).toEqual([5]);
     expect(settled).toEqual([[3, true], [4, false]]);
   });
 
@@ -292,6 +304,49 @@ describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
     // Subsequent echoed output moving cursor down to row 28 continues following vertically (panned stayed false).
     await receivePty("\r\n\r\n\r\nnext");
     expect(host.scrollTop).toBeGreaterThan(trackedTop);
+  });
+
+  it("follows the settled cursor, not the one a redraw parks at the top while its synchronized update is open", async () => {
+    const { host, receivePty } = await mountTerminal({ fixed: true, mirrorWrap: false, cols: 120, rows: 30 });
+    await receivePty("\x1b[26;1H$ ");
+    const settledTop = host.scrollTop;
+    expect(settledTop).toBeGreaterThan(0);
+
+    // a redraw that erases, homes and repaints in parts, as agy does, with the cursor hidden until the input row
+    await receivePty("\x1b[?2026h\x1b[?25l\x1b[2J\x1b[1;1H");
+    expect(host.scrollTop).toBe(settledTop);
+    await receivePty("\x1b[1;1Hheader\x1b[2;1Hbody");
+    expect(host.scrollTop).toBe(settledTop);
+    await receivePty("\x1b[26;1H$ \x1b[?25h\x1b[?2026l");
+    expect(host.scrollTop).toBe(settledTop);
+  });
+
+  it("follows a cursor a program hides, once it shows it again, and anyway after a bounded wait", async () => {
+    const { host, receivePty } = await mountTerminal({ fixed: true, mirrorWrap: false, cols: 120, rows: 30 });
+    await receivePty("\x1b[26;1H$ ");
+    const settledTop = host.scrollTop;
+    await receivePty("\x1b[?25l\x1b[1;1Hx");
+    expect(host.scrollTop).toBe(settledTop);
+    await receivePty("\x1b[26;3H\x1b[?25h");
+    expect(host.scrollTop).toBe(settledTop);
+    // a TUI that never shows its cursor is followed after the wait
+    await receivePty("\x1b[?25l\x1b[1;1Hy");
+    expect(host.scrollTop).toBe(settledTop);
+    const deadline = Date.now() + SETTLE_FALLBACK_MS * 5;
+    while (host.scrollTop !== 0 && Date.now() < deadline) await Bun.sleep(25);
+    expect(host.scrollTop).toBe(0);
+  });
+
+  it("keeps the viewport and history of the primary buffer through a full-screen erase and repaint", async () => {
+    const { term, receivePty } = await mountTerminal({ fixed: true, mirrorWrap: false, cols: 120, rows: 30 });
+    const frames = readFileSync(new URL("./fixtures-input-rows/agy/model-40.frames.jsonl", import.meta.url), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { data: string });
+    await receivePty("\x1b[26;1H$ ");
+    const before = viewRows(term);
+    const base = { baseY: before.baseY, viewportY: before.viewportY };
+    for (const frame of frames) await receivePty(frame.data);
+    await receivePty("\x1b[?2026h\x1b[?25l\x1b[2J\x1b[1;1Hrepaint\x1b[26;1H$ \x1b[?25h\x1b[?2026l");
+    const after = viewRows(term);
+    expect({ baseY: after.baseY, viewportY: after.viewportY }).toEqual(base);
   });
 
   it("re-engages vertical follow-cursor when IME composition starts after a manual pan", async () => {
@@ -877,5 +932,46 @@ describe("useTerminalMount deferred layout resize refit", () => {
       Object.defineProperty(window, "setTimeout", { configurable: true, value: origSetTimeout });
       Object.defineProperty(window, "clearTimeout", { configurable: true, value: origClearTimeout });
     }
+  });
+
+  it("pans sideways in original-width display mode and folds rows in wrap-to-screen mode without resizing the PTY", async () => {
+    const { host, box, ws, followCursorRef, receivePty, deps } = await mountTerminal({
+      keepWidth: true,
+      mirrorWrap: false,
+      cols: 120,
+      rows: 20,
+      hostBox: { clientWidth: 360, clientHeight: 400 },
+    });
+
+    await receivePty("0123456789".repeat(12) + "\r\n");
+    followCursorRef.current();
+    expect(host.hasAttribute("data-adopted-grid")).toBe(true);
+    expect(host.hasAttribute("data-folded")).toBe(false);
+    expect(ws.sent.some((frame) => frame.type === "resize")).toBe(false);
+
+    // Sideways touch drag pans host.scrollLeft in Original width mode even when grid fits vertically.
+    box.scrollHeight = box.clientHeight;
+    dispatchTouch(host, "touchstart", 280, 120, 100);
+    dispatchTouch(host, "touchmove", 180, 122, 120);
+    dispatchTouch(host, "touchend", 180, 122, 140);
+    expect(host.scrollLeft).toBeGreaterThan(0);
+
+    // With mouse reporting on (e.g. herdr attach), horizontal wheel pans keep native scrolling (not canceled),
+    // while vertical wheels at the grid boundary still forward mouse wheel reports.
+    await receivePty("\x1b[?1000h\x1b[?1006h");
+    const wheelTarget = host.querySelector<HTMLElement>(".xterm") ?? host;
+    const horiz = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 40, deltaY: 0, clientX: 40, clientY: 40 });
+    wheelTarget.dispatchEvent(horiz);
+    expect(horiz.defaultPrevented).toBe(false);
+    const vert = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 0, deltaY: -40, clientX: 40, clientY: 40 });
+    wheelTarget.dispatchEvent(vert);
+    expect(vert.defaultPrevented).toBe(true);
+
+    // Switching to Wrap to screen folds wide rows onto the screen width without resizing the PTY.
+    deps.mirrorWrapRef.current = true;
+    followCursorRef.current();
+    expect(host.hasAttribute("data-folded")).toBe(true);
+    expect(host.scrollLeft).toBe(0);
+    expect(ws.sent.some((frame) => frame.type === "resize")).toBe(false);
   });
 });

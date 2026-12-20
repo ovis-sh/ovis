@@ -1,11 +1,12 @@
 /**
  * MachineManager's types, constants and small helpers (machines.ts): the runtime and job state shapes, the error classes,
- * the release checks, the messages the manager shows, and the pane-status and relay-PC helpers it calls.
+ * the release checks, the messages the manager shows, and the relay-PC helpers it calls.
  */
 import type { AccountAddTarget, Machine, MachineSettings, PcUpdateOffer, SetupJob, SetupStepCode, SshTarget } from "../../../../packages/protocol/machines.ts";
-import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { alertStatus } from "../../../../packages/protocol/notify-policy.ts";
 import type { FinishEpochLedger } from "../../panes/finish-epoch-ledger.ts";
+import type { RemoteFailures } from "./remote-failures.ts";
 import { appBuild } from "../updates/app-revision.ts";
 import { type SshConnection, waitsOnTailscale } from "./ssh.ts";
 import { isWssOrigin, type RelayOffer, SERVER_ID_PATTERN } from "../../../../packages/mux/relay-offer.ts";
@@ -13,7 +14,8 @@ import type { InstallPlan } from "./pc-install.ts";
 import type { WebForwards } from "./port-forward.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { AccountPcError } from "./account-pc-offer.ts";
-import { MuxProtocolError } from "../../../../packages/mux/relay-mux.ts";
+import { RelayAdmissionTimeoutError } from "../../../../packages/mux/relay-channel.ts";
+import { MuxProtocolError, PAIR_PC_INELIGIBLE } from "../../../../packages/mux/relay-mux.ts";
 import { type RelayPcKey, RelayPcOutdated, RelayPcRefused, type RelayPcTunnel, type RouteProbes, type WindowRelayPcKey } from "./relay-pc.ts";
 import { importPublicKey } from "../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.ts";
@@ -95,6 +97,7 @@ export interface Runtime {
   remoteIdentity?: string | undefined; // who the PC is, for its bridges' pins (bridge-pins.ts), as its last setup read it
   move?: { herdr?: Machine["herdr"]; snapshot?: SessionSnapshot; snapshotServer?: string | undefined; ownOvisAt?: SshTarget | null } | undefined;
   finishes: FinishEpochLedger;
+  failures: RemoteFailures;
   ownOffer?: PcUpdateOffer | null | undefined;
   /** the release that offer names (its latest_revision): an update asked for installs only that one */
   offerRevision?: string | undefined;
@@ -274,43 +277,26 @@ export function waitsOnApproval(runtime: Runtime, message: string): boolean {
   return true;
 }
 
-export function paneAfterStatus(p: HerdrPane, message: Extract<ServerMessage, { type: "pane-status" }>): HerdrPane {
-  const { background_tasks: before, background_wait: _waited, turn_failed: _failed, plan: planBefore, context: contextBefore, finish_id: _finish, copilot_processing: processing, core_status_time: oldTime, ...pane } = p;
-  const tasks = message.background_tasks === undefined ? before : message.background_tasks > 0 ? message.background_tasks : undefined;
-  const plan = message.plan === undefined ? planBefore : message.plan ?? undefined;
-  const context = message.context === undefined ? contextBefore : message.context ?? undefined;
-  const started = message.agent_status === "working" && p.agent_status !== "working";
-  const sample = started && processing === false ? undefined : processing;
-  const time = message.core_status_time ?? (message.agent_status === p.agent_status ? oldTime : undefined);
-  return { ...pane, agent_status: message.agent_status, ...(time ? { core_status_time: time } : {}), ...(sample === undefined ? {} : { copilot_processing: sample }), ...(message.finish_id === undefined ? {} : { finish_id: message.finish_id }), ...(tasks === undefined ? {} : { background_tasks: tasks }), ...(message.background_wait ? { background_wait: true } : {}), ...(message.turn_failed ? { turn_failed: true } : {}), ...(plan === undefined ? {} : { plan }), ...(context === undefined ? {} : { context }) };
-}
-
-export function snapshotAfterStatus(snapshot: SessionSnapshot, message: Extract<ServerMessage, { type: "pane-status" }>): SessionSnapshot {
-  return { ...snapshot, finish_epoch: message.finish_epoch, panes: snapshot.panes.map((pane) => {
-    if (pane.pane_id === message.pane_id) return paneAfterStatus(pane, message);
-    if (snapshot.finish_epoch === message.finish_epoch) return pane;
-    const { finish_id: _finish, ...rest } = pane;
-    return rest;
-  }) };
-}
-
-/**
- * Why adding another PC of the account failed (pairAccountPc). Once the request was shown there, the PC closing it at its
- * deadline (`timeout`, apps/host/relay/session.ts) is nobody answering, kept apart from a member's Deny: a page remembers a
- * Deny, never an unanswered request.
- */
-export function accountPcFailure(error: unknown, { shown, aborted }: { shown: boolean; aborted: boolean }): AccountPcError {
+export function accountPcFailure(error: unknown, { confirmationSent, aborted }: { confirmationSent: boolean; aborted: boolean }): AccountPcError {
   if (aborted) return new AccountPcError("cancelled", "Cancelled. Nothing was added.", { cause: error });
   if (error instanceof RelayPcOutdated) return new AccountPcError("outdated", error.message, { cause: error });
-  if (shown) {
+  if (confirmationSent) {
     for (let at: unknown = error; at instanceof Error; at = at.cause) {
-      if (at instanceof MuxProtocolError && at.code === "timeout") return new AccountPcError("unanswered", "That PC did not finish adding this one in time. Nothing was added.", { cause: error });
+      if (at instanceof MuxProtocolError && at.code === "resource_exhausted") {
+        return new AccountPcError("throttled", "Too many connections right now. Try again shortly.", { cause: error });
+      }
+      if (at instanceof RelayAdmissionTimeoutError || (at instanceof MuxProtocolError && at.code === "timeout")) {
+        return new AccountPcError("unanswered", "That PC did not finish adding this one in time. Nothing was added.", { cause: error });
+      }
+      if (at instanceof MuxProtocolError && (at.code === "auth_failed" || at.code === "auth_revoked")) {
+        if (at.code === "auth_failed" && at.message === PAIR_PC_INELIGIBLE) {
+          return new AccountPcError("refused", "That PC can no longer accept the connection. Check account access and try again.", { cause: error });
+        }
+        return new AccountPcError("declined", "That PC did not let this one in. Nothing was added.", { cause: error });
+      }
     }
-    return new AccountPcError("declined", "That PC did not let this one in. Nothing was added.", { cause: error });
   }
-  // most often a PC of the account that no device of the account was paired at: nobody there may approve another PC
-  // (apps/host/relay/session.ts accountJoin), however often it is asked
-  if (error instanceof RelayPcRefused) return new AccountPcError("refused", "That PC did not take the request. Only a device of your account that is paired with that PC can let another PC in there.", { cause: error });
+  if (error instanceof RelayPcRefused) return new AccountPcError("refused", "That PC did not take the request. Check account access and the Ovis version on that PC.", { cause: error });
   return new AccountPcError("offline", `That PC could not be reached through the relay: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
 }
 

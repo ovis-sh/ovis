@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { localPageAddress, ownAddress, panelUrl, pcPage, pcPageOf, shouldOpenWebPage, wantsPanel, webPage } from "./webPanel.ts";
+import { keptPage, localPageAddress, ownAddress, pageAddress, pageLabel, panelUrl, pcPage, pcPageOf, shouldOpenWebPage, shownAddress, siteOf, sitePage, wantsPanel, webPage } from "./webPanel.ts";
 
 const lan = { protocol: "http:", hostname: "100.123.228.51", origin: "http://100.123.228.51:7317" };
 const local = { protocol: "http:", hostname: "localhost", origin: "http://localhost:7317" };
@@ -56,11 +56,39 @@ describe("a page of another PC", () => {
     expect(webPage("http://localhost:5173/", "local", lan, true)).toBe("http://100.123.228.51:5173/");
   });
 
-  it("reads no key that names this PC, no PC, or an address that is not a PC's own localhost", () => {
-    for (const page of ["http://localhost:5173/", "pc:local:http://localhost:5173/", "pc::http://localhost:5173/", "pc:desk:http://192.168.0.10:5173/",
-      "pc:desk:javascript:alert(1)", "pc:desk:", "pc:%E0%A4%A:http://localhost:5173/"]) {
+  it("reads no key that names this PC, no PC, or no web page", () => {
+    for (const page of ["http://localhost:5173/", "pc:local:http://localhost:5173/", "pc::http://localhost:5173/",
+      "pc:desk:javascript:alert(1)", "pc:desk:", "pc:%E0%A4%A:http://localhost:5173/", "pc:desk:http://user:pw@localhost:5173/"]) {
       expect(pcPageOf(page)).toBeNull();
     }
+  });
+
+  it("is any page a paired PC's own Ovis keeps, a site too, while a link to a site of another PC is still no panel's", () => {
+    expect(keptPage("https://example.com/a", "desk", local)).toBe(pcPage("desk", "https://example.com/a"));
+    expect(pcPageOf(keptPage("https://example.com/a", "desk", local)!)).toEqual({ machineId: "desk", address: "https://example.com/a" });
+    expect(keptPage("http://localhost:5173/", "desk", local)).toBe(webPage("http://localhost:5173/", "desk", local, true));
+    expect(keptPage("http://localhost:5173/", "local", lan)).toBe(webPage("http://localhost:5173/", "local", lan, true));
+    expect(keptPage("javascript:alert(1)", "desk", local)).toBeNull();
+    expect(webPage("https://example.com/a", "desk", local, true)).toBeNull();
+  });
+});
+
+describe("a site", () => {
+  it("shows only where the server keeps it, on this PC, in a form no window frames, and is kept and named by its own address", () => {
+    const page = webPage("https://example.com/a?b=1", "local", lan, true)!;
+    expect(page).toBe("site:https://example.com/a?b=1");
+    expect(panelUrl(page, lan)).toBeNull();
+    expect(siteOf(page)).toBe("https://example.com/a?b=1");
+    expect(pageAddress(page)).toBe("https://example.com/a?b=1");
+    expect(shownAddress(pageAddress(page), "local", lan)).toBe("https://example.com/a?b=1");
+    expect(webPage("https://example.com/", "local", lan, false)).toBeNull();
+    expect(webPage("https://example.com/", "desk", lan, true)).toBeNull();
+  });
+
+  it("is no localhost page, no other scheme and no key of another form", () => {
+    expect(sitePage("http://localhost:5173/")).toBeNull();
+    expect(sitePage("javascript:alert(1)")).toBeNull();
+    for (const page of ["https://example.com/", "site:http://localhost:5173/", "site:file:///etc/passwd", "pc:desk:http://localhost:5173/"]) expect(siteOf(page)).toBeNull();
   });
 });
 
@@ -70,6 +98,26 @@ describe("ownAddress", () => {
     expect(ownAddress("https://pc.tail.ts.net:8443/")).toBe("https://localhost:8443/");
     expect(ownAddress("http://127.0.0.1:5173/")).toBe("http://localhost:5173/");
     expect(panelUrl(ownAddress(panelUrl("http://localhost:5173/a", lan)!), local)).toBe("http://localhost:5173/a");
+  });
+});
+
+describe("the address a page is kept and named by", () => {
+  it("is the one its PC knows it by, for a page of this PC and of another alike", () => {
+    expect(pageAddress(webPage("http://127.0.0.1:5173/app?x=1", "local", lan, false)!)).toBe("http://localhost:5173/app?x=1");
+    expect(pageAddress(webPage("http://127.0.0.1:5173/app", "desk", lan, true)!)).toBe("http://127.0.0.1:5173/app");
+  });
+
+  it("is shown under the host this window frames a page of this PC at, and as its PC names it for another PC's", () => {
+    expect(shownAddress("http://localhost:5173/app", "local", lan)).toBe("http://100.123.228.51:5173/app");
+    expect(shownAddress("http://localhost:5173/app", "local", local)).toBe("http://localhost:5173/app");
+    expect(shownAddress("http://localhost:5173/app", "desk", lan)).toBe("http://localhost:5173/app");
+    // an address this window cannot frame is still named, as it was kept
+    expect(shownAddress("http://localhost:7317/", "local", lan)).toBe("http://localhost:7317/");
+  });
+
+  it("is labelled without its scheme, and without the path of a page at the root", () => {
+    expect(pageLabel("http://localhost:5173/")).toBe("localhost:5173");
+    expect(pageLabel("https://100.123.228.51:8443/docs/a?x=1#top")).toBe("100.123.228.51:8443/docs/a?x=1");
   });
 });
 

@@ -1,6 +1,6 @@
 /**
  * Japanese for the keys only the browser panel files use:
- * components/BrowserPanelFacts.tsx.
+ * components/BrowserPanelFacts.tsx and components/BrowserControlView.tsx.
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const BROWSER_JA: Record<string, string> = {
@@ -27,5 +27,23 @@ export const BROWSER_JA: Record<string, string> = {
   "{pc} is disconnected.": "{pc} との接続が切れています。",
   "Only the owner's own signed-in or paired devices can open a page of an SSH PC.": "SSH PC のページを開けるのは、所有者自身がサインインまたはペアリングしたデバイスだけです。",
   "Update Ovis to open pages of other PCs.": "ほかの PC のページを開くには Ovis をアップデートしてください。",
+  "A page on {pc}'s own localhost shows here while an agent there drives it. Open Ovis at {pc}'s own address to see it at other times.": "{pc} の localhost のページは、その PC のエージェントが操作している間ここに表示されます。それ以外のときは {pc} 自身のアドレスで Ovis を開いてください。",
   "The page could not be opened.": "ページを開けませんでした。",
+  "Opened {address}": "{address} を開きました",
+  "Read the page": "ページを読みました",
+  "Clicked the page": "ページをクリックしました",
+  "Clicked “{name}”": "「{name}」をクリックしました",
+  "Typed {count} characters": "{count} 文字を入力しました",
+  "Typed {count} characters into “{name}”": "「{name}」に {count} 文字を入力しました",
+  "Pressed {key}": "{key} を押しました",
+  "Scrolled the page": "ページをスクロールしました",
+  "Took a screenshot": "スクリーンショットを撮りました",
+  "You took over the page": "ページを引き継ぎました",
+  "You handed the page back": "ページをエージェントに戻しました",
+  "You have this page. The agent waits.": "このページは今あなたが使っています。エージェントは待機中です。",
+  "An agent is using this page": "エージェントがこのページを使っています",
+  "Let the agent continue": "エージェントに戻す",
+  "The agent's page. Click, scroll or type here to take it over.": "エージェントのページです。ここでクリック、スクロール、入力すると引き継ぎます。",
+  "The agent's browser on {pc}, with a profile of its own: not this browser's cookies or sign-ins": "{pc} のエージェント用ブラウザ。専用のプロファイルを使い、このブラウザの Cookie やログイン情報は使いません",
+  "The agent's browser on {pc} shows this site while an agent drives it.": "このサイトは、エージェントが操作している間 {pc} のエージェント用ブラウザが表示します。",
 };

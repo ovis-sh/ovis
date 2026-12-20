@@ -1,6 +1,6 @@
 import { createContext } from "react";
 
-import { browserPanelUrl, isLoopbackHost } from "../../../../packages/protocol/browser-panel.ts";
+import { browserPanelUrl, isLocalhostPage, isLoopbackHost } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 
 export const WEB_LINK_TARGETS = ["tab", "panel"] as const;
@@ -57,12 +57,44 @@ export function ownAddress(framed: string): string {
   return url.href;
 }
 
+const SITE_PAGE = "site:";
+
+/**
+ * A site a panel the server keeps shows (packages/protocol/browser-panel.ts), as the web panel keeps it: any web
+ * address but a PC's localhost. No window frames it; the agent's browser draws it (components/BrowserPanelSlot.tsx),
+ * so it never has the form of an address this window frames.
+ */
+export function sitePage(uri: string): string | null {
+  const address = browserPanelUrl(uri);
+  return address === null || isLocalhostPage(address) ? null : `${SITE_PAGE}${address}`;
+}
+
+/** The site a page of the web panel is (`sitePage`), by its address, or null for any other page. */
+export function siteOf(page: string): string | null {
+  if (!page.startsWith(SITE_PAGE)) return null;
+  const address = browserPanelUrl(page.slice(SITE_PAGE.length));
+  return address === null || isLocalhostPage(address) ? null : address;
+}
+
+/** A page's address without its scheme, as its panel and its tab name it: `localhost:5173/app`. */
+export function pageLabel(address: string): string {
+  const { host, pathname, search } = new URL(address);
+  return `${host}${pathname === "/" ? "" : pathname}${search}`;
+}
+
 const PC_PAGE = /^pc:([^:]+):(https?:\/\/.+)$/i;
+
+/** A page another PC serves on its own localhost, as that PC names it; a site is never another PC's (sitePage). */
+function pcAddress(uri: string): string | null {
+  const address = browserPanelUrl(uri);
+  return address !== null && isLocalhostPage(address) ? address : null;
+}
 
 /**
  * A page another PC serves on its own localhost, as the web panel keeps it: that PC and the page's address there.
  * It is no address this window may frame as it stands (`localhost:5173` here is this window's own PC), so it never
- * has the form of one: the server says where the page is framed (lib/browserPanels.ts).
+ * has the form of one: the server says where the page is framed (lib/browserPanels.ts). A paired PC's own Ovis keeps
+ * sites too, which the agent's browser there draws: such a panel's page has this form as well (`keptPage`).
  */
 export const pcPage = (machineId: string, address: string): string => `pc:${encodeURIComponent(machineId)}:${address}`;
 
@@ -76,13 +108,37 @@ export function pcPageOf(page: string): { machineId: string; address: string } |
 }
 
 /**
+ * The page a panel a server keeps shows, by its address and PC (lib/browserPanels.ts): as `webPage` for a kept page of
+ * this PC; for another PC, any address its panel names, as only a paired PC's own Ovis keeps a site for it. Never asked
+ * for a link a pane shows: such a site of another PC is no panel's (`webPage`).
+ */
+export function keptPage(url: string, machineId: string, app: AppLocation): string | null {
+  if (machineId === LOCAL_MACHINE) return webPage(url, machineId, app, true);
+  const address = browserPanelUrl(url);
+  return address === null ? null : pcPage(machineId, address);
+}
+
+/**
+ * A page the web panel shows, as its PC names it: the form the server keeps a panel's page in (lib/browserPanels.ts),
+ * and a pane's own panel the page that stands in it (lib/docPanels.ts).
+ */
+export const pageAddress = (page: string): string => pcPageOf(page)?.address ?? siteOf(page) ?? ownAddress(page);
+
+/**
+ * The address a window names a kept page by (`pageAddress`), as the page's own header does: a page of this PC under the
+ * host this window frames it at, another PC's as that PC names it.
+ */
+export const shownAddress = (address: string, machineId: string, app: AppLocation): string =>
+  machineId === LOCAL_MACHINE ? panelUrl(address, app) ?? address : address;
+
+/**
  * What the web panel shows for `uri` opened from a pane of `machineId`, or null where it shows nothing: a page of
- * this PC by the address this window frames (panelUrl); a page of another PC, where the server keeps it as a panel
- * (`kept`), by pcPage.
+ * this PC by the address this window frames (panelUrl); where the server keeps it as a panel (`kept`), a site by
+ * sitePage and a page of another PC by pcPage.
  */
 export function webPage(uri: string, machineId: string, app: AppLocation, kept: boolean): string | null {
-  if (machineId === LOCAL_MACHINE) return panelUrl(uri, app);
-  const address = kept ? browserPanelUrl(uri) : null;
+  if (machineId === LOCAL_MACHINE) return panelUrl(uri, app) ?? (kept ? sitePage(uri) : null);
+  const address = kept ? pcAddress(uri) : null;
   return address === null ? null : pcPage(machineId, address);
 }
 

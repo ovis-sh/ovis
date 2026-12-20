@@ -5,6 +5,7 @@ import type { LeaseClientFrame, LeaseServerFrame } from "./typing-lease.ts";
 import type { MachineAction, MachineEvent } from "./machines.ts";
 import type { CoreStatusTime, PaneContext, PlanSummary, SessionSnapshot } from "./protocol.ts";
 import type { TaskReceipt } from "./session-turn.ts";
+import type { DelegationsFrame } from "./delegation.ts";
 import type { AgentStatus } from "./runtime-api.ts";
 
 /** WebSocket at /ws
@@ -85,8 +86,10 @@ export type ClientMessage =
    * "machine-events-notify"): each roster comes as its revision (machines-changed) for the client to read with GET
    * /api/machines, never whole; the other documents still come whole. An older server ignores it and sends the roster.
    * `actions`: the PC actions this client words (MACHINE_ACTIONS, as a roster read's `actions=`); an older server ignores it.
+   * `browser_panels`: this client reads the browser panels again when told (`browser-panels` events, as the event
+   * stream's `browser_panels=1`); a client that does not say so is never sent one.
    */
-  | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean; actions?: readonly MachineAction[] }
+  | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean; actions?: readonly MachineAction[]; browser_panels?: boolean }
   /** the typing lease (feature `typing-lease`, typing-lease.ts) */
   | LeaseClientFrame
   /** keep_size: the grid is covered (the chat lens), so the attach leaves the shared pty's size as it is */
@@ -173,8 +176,12 @@ export type ClientMessage =
    * The WebSocket upgrade's optional `receipt_resume_id` identifies the browser even before attach.
    * A recent acceptance for this pane, device and browser answers `replayed`, as does one whose message still waits in
    * the queue or whose turn still runs (task-receipts); an uncertain result repeats its refusal. Neither writes again.
-   * A replayed pending item is a copy, not a lease. */
-  | { type: "submit"; id: number; pane_id: string; text: string; payload: string; typed?: boolean; delivery?: "immediate" | "queue" | "hold"; queue_agent?: string; clear_draft?: string; send_anyway?: true; resend_id?: string; resend_generation?: number; agent_only?: true; command_key?: string; expected_target?: string; pending_target?: string }
+   * A replayed pending item is a copy, not a lease.
+   * `withheld` (feature "withheld-enter"): the same message again, after a submit_partial whose message is
+   * FALLBACK_ENTER_WITHHELD_MESSAGE for a Claude Code pane: `send` presses Enter, `take_back` clears the box, each only
+   * while the Claude the text was pasted into still shows exactly that paste in its box (else input_changed, nothing
+   * pressed). Immediate only, with nothing else that changes delivery. Older servers ignore it and send the message again. */
+  | { type: "submit"; id: number; pane_id: string; text: string; payload: string; typed?: boolean; delivery?: "immediate" | "queue" | "hold"; queue_agent?: string; clear_draft?: string; send_anyway?: true; resend_id?: string; resend_generation?: number; agent_only?: true; command_key?: string; expected_target?: string; pending_target?: string; withheld?: "send" | "take_back" }
   /** `withdrawal_only`: Edit's discard may withdraw only queued/held input; uncertain text stays
    * with its owner and returns pending_uncertain, rather than being dismissed. Older servers ignore
    * this optional field and retain their existing discard behaviour, without this protection.
@@ -284,7 +291,7 @@ export interface ClientConnectionTrace {
  * `task-receipts`: a `task-lookup` is answered (session-turn.ts). Listed only to a connection whose sends the PC can
  * tell from another browser's: a paired device, or one behind a PC that names its browsers.
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "typing-lease" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "session-target" | "pending-target" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "task-receipts";
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "typing-lease" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "session-target" | "pending-target" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "task-receipts" | "withheld-enter";
 
 /** Where a connection's machine events go on once the PC ends them on its socket (machine-events-ended). */
 export type MachineEventsFallback = "sse" | "poll";
@@ -394,6 +401,14 @@ export type ServerMessage =
   | { type: "terminals-lost" }
   /** session structure changed (pane created/closed): refetch /api/session */
   | { type: "session-changed" }
+  /** every delegated task the PC keeps, whole, after each change (delegation.ts); never sent while there is none */
+  | DelegationsFrame
+  /**
+   * The browser panels this PC's own Ovis keeps changed (browser-panel.ts): a window that shows them through another
+   * Ovis, one this PC is paired with, reads them again there. It says nothing of what changed. Older PCs never send it;
+   * older clients ignore it.
+   */
+  | { type: "browser-panels" }
   /**
    * herdr moved pane `from` to another workspace under the new ID `to`, wherever the move was made. Sent
    * before the `session-changed` of that move. The server's own state follows it: pending messages are

@@ -1,8 +1,8 @@
 import { afterAll, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { coreFolder, corePids, IsolatedCore, isolatedHcEnv, isolationProblem, recordStaleStartForTest, signalChildGroup, stopTestCores, stoppedCleanly } from "./test-hc.ts";
+import { coreFolder, corePids, IsolatedCore, isolatedHcEnv, isolationProblem, recordStaleStartForTest, settle, signalChildGroup, stopTestCores, stoppedCleanly } from "./test-hc.ts";
 
 // A stand-in hc that writes down how it was run: no real core is started or stopped.
 const root = mkdtempSync(join(tmpdir(), "ovis-test-hc-"));
@@ -328,6 +328,56 @@ it.skipIf(!proc)("asks a core's status only while every recorded pid lives and i
   rmSync(record, { force: true });
   expect(await stopTestCores(bin, [{ env: isolatedHcEnv(join(root, "none")), pids: [gone] }], 200)).toEqual({ stopped: [null], killed: [], unproven: [], socketsLeft: [] });
   expect(ran()).toBe("");
+});
+
+/**
+ * A stand-in for the app-server daemon a logged-in Codex leaves in `home`: a copy of sleep installed where Codex installs
+ * its daemon (so its program lies in that folder, as the real one's does), started orphaned in a session of its own.
+ */
+const codexDaemon = async (home: string) => {
+  const release = join(home, ".codex", "packages", "app-server-daemon", "releases", "0.0.0", "bin");
+  mkdirSync(release, { recursive: true });
+  const program = join(release, "codex");
+  copyFileSync(Bun.which("sleep")!, program);
+  symlinkSync(join(release, ".."), join(home, ".codex", "packages", "app-server-daemon", "current"));
+  const pid = Number((await new Response(Bun.spawn(["/bin/sh", "-c", 'setsid "$0" 60 >/dev/null 2>&1 & echo $!', program], { stdout: "pipe" }).stdout).text()).trim());
+  return { pid, program: realpathSync(program) };
+};
+
+it.skipIf(process.platform !== "linux")("ends the Codex app-server daemon a Codex left in the core's own folder, and only there", async () => {
+  // a folder reached through a link, as under a linked TMPDIR: /proc names the daemon's program by its real path
+  const linked = join(root, "linked");
+  symlinkSync(mkdtempSync(join(root, "real-")), linked);
+  const own = coreFolder(linked);
+  const daemon = await codexDaemon(own.env["HOME"]!);
+  // the same program outside the daemon's folder, a daemon in a home no folder of the core's holds, and one a core's
+  // CODEX_HOME names outside its folder are not the core's
+  const other = join(own.root, "other-codex");
+  copyFileSync(Bun.which("sleep")!, other);
+  const bystander = Number((await new Response(Bun.spawn(["/bin/sh", "-c", '"$0" 60 >/dev/null 2>&1 & echo $!', other], { stdout: "pipe" }).stdout).text()).trim());
+  const unowned = isolatedHcEnv(join(root, "no-folder"));
+  const theirs = await codexDaemon(unowned["HOME"]);
+  const pointed = coreFolder(root);
+  const outside = join(root, "outside-codex");
+  const user = await codexDaemon(outside);
+  pointed.env["CODEX_HOME"] = join(outside, ".codex");
+  const processes = [daemon, { pid: bystander, program: realpathSync(other) }, theirs, user];
+  const pids = processes.map(child => child.pid);
+  try {
+    // When the shell prints $!, the child can still be running sh or setsid.
+    const ready = () => processes.every(({ pid, program }) => {
+      try { return readlinkSync(`/proc/${pid}/exe`) === program; } catch { return false; }
+    });
+    await settle(ready, 1000);
+    expect(ready()).toBe(true);
+    expect(await stopTestCores(silent, [{ env: own.env, pids: [], root: own.root }, { env: unowned, pids: [] }, { env: pointed.env, pids: [], root: pointed.root }], 200))
+      .toEqual({ stopped: [null, null, null], killed: [], unproven: [], socketsLeft: [] });
+    // Linux removes /proc/<pid>/exe before the orphan is reaped and kill(pid, 0) stops finding it.
+    await settle(() => !alive(daemon.pid), 1000);
+    expect(pids.map(alive)).toEqual([false, true, true, true]);
+  } finally {
+    for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
+  }
 });
 
 it("stops the test's own core, in its environment alone", async () => {

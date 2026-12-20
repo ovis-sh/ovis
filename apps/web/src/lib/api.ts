@@ -4,9 +4,10 @@ import { resumeConnectionTraces } from "./connectionTrace.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
 import type { MovePlanResponse } from "../../../../packages/protocol/runtime-move.ts";
 import { parseSystemReport } from "./systemReport.ts";
+import { parseRelayUsage } from "./relayUsage.ts";
 import { otherPcServer } from "./relay/otherPcs.ts";
 import { LOCAL_MACHINE, machinePath } from "../../../../packages/protocol/machines.ts";
-import type { ConversationResponse, InteractivePrompt, DeviceKind, PaneDirection, PaneReadResult, SlashCommand, SplitPaneDirection } from "../../../../packages/protocol/protocol.ts";
+import type { ConversationResponse, InteractivePrompt, DeviceKind, PaneDirection, PaneReadResult, RelayUsage, SlashCommand, SplitPaneDirection } from "../../../../packages/protocol/protocol.ts";
 import type { TelemetryChange, TelemetryStatus } from "../../../../packages/protocol/telemetry.ts";
 import { MAX_ATTACHMENT_BYTES } from "../../../../packages/protocol/attachments.ts";
 import { uploadableImage } from "./composerImageMime.ts";
@@ -21,7 +22,7 @@ export const { getJson, postJson, sendJson, errorFrom } = host.http;
 
 export const {
   fetchUsageLoginProviders, fetchUsageLoginAccounts, followUsageLogin, fetchUsageLoginPrompt, sendUsageLoginCode,
-  cancelUsageLogin, startUsageLogin, fetchUsage, removeUsageAccount, restoreUsageAccount, fetchStatusline,
+  cancelUsageLogin, startUsageLogin, fetchUsage, fetchSharedUsage, removeUsageAccount, restoreUsageAccount, fetchStatusline,
   setStatusline, cliProxyRequest, fetchUpdateStatus, fetchUpdateNotes, fetchInstalledNotes, requestUpdate,
   fetchHerdrUpdate, switchRuntime, fetchMoveSuggestion, answerMoveSuggestion, startMove, stopMovePane,
   prepareStopAll, confirmStopAll, prepareEndPrevious, confirmEndPrevious, reopenMoveAgents, installHerdrCore,
@@ -50,7 +51,7 @@ export const {
   fetchSession, searchPaneConversation, fetchPluginActions, runPluginAction, fetchPluginActionStatus,
   fetchPaneScroll, scrollPane, findPane, fetchPaneSelection, closePane, focusPane, fetchPaneModel,
   fetchAgentModels, changePaneModel, renamePane, renameAgent, zoomPane, swapPane, setSplitRatio, resizePane,
-  clearPane, fetchAgentKinds, fetchAgentCatalog, startAgentInstall, fetchIntegrations, fetchAgentCommands,
+  clearPane, fetchAgentKinds, fetchAgentCatalog, startAgentInstall, fetchIntegrations, fetchAgentSkills, changeAgentSkills, fetchAgentCommands,
   fetchPaneOmoActivity, fetchPaneBackgroundAgent, fetchPaneArtifacts, fetchPaneBtw, askSideQuestion,
   closeSideQuestion, fetchPanePlan, fetchPaneFiles, fetchPaneDocuments, answerPanePrompt,
 } = host.panes;
@@ -96,8 +97,12 @@ export async function fetchSystem(machineId = "local", signal?: AbortSignal): Pr
   return report;
 }
 
-/** PCs whose herdr rejected `recent_unwrapped`: an older herdr, read row by row from then on. */
-const wrappedOnly = new Set<string>();
+/** What the PC `machineId` sent and received through the relay, as that PC counted itself. */
+export async function fetchRelayUsage(machineId = "local", signal?: AbortSignal): Promise<RelayUsage> {
+  const usage = parseRelayUsage(await host.access.fetchRelayUsage(machineId, signal));
+  if (usage === null) throw new ApiError(machinePath(machineId, "relay/usage"), 502, t("The other PC's answer could not be read"), "remote_response_invalid");
+  return usage;
+}
 
 /**
  * GET /api/pane/read as the chat view reads it: herdr's own scrollback (up to
@@ -107,17 +112,7 @@ const wrappedOnly = new Set<string>();
  * width instead of breaking where the pty's columns ended.
  */
 export async function fetchPaneTranscript(paneId: string, lines: number, machineId = "local", signal?: AbortSignal): Promise<PaneReadResult> {
-  const read = async (source: "recent" | "recent_unwrapped"): Promise<PaneReadResult> => {
-    return withChatReadDeadline((bounded) => host.panes.readTranscript(paneId, lines, source, machineId, bounded), chatReadDeadlineMs(machineId), signal);
-  };
-  if (wrappedOnly.has(machineId)) return read("recent");
-  try {
-    return await read("recent_unwrapped");
-  } catch (error) {
-    if (!(error instanceof ApiError) || error.code !== "invalid_request") throw error;
-    wrappedOnly.add(machineId);
-    return read("recent");
-  }
+  return withChatReadDeadline((bounded) => host.panes.readTranscript(paneId, lines, "recent_unwrapped", machineId, bounded), chatReadDeadlineMs(machineId), signal);
 }
 
 export type ConversationPageQuery = ConversationPage & {

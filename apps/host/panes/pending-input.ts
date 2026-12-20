@@ -1,5 +1,8 @@
+import { isAgentAtRest } from "../../../packages/protocol/agent-status.ts";
 import type { AgentStatus, PendingMessage } from "../../../packages/protocol/protocol.ts";
+import type { AgentSessionInfo } from "../../../packages/protocol/runtime-api.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
+import type { CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 
 export interface PendingIdentity {
   agent: string | null;
@@ -7,8 +10,12 @@ export interface PendingIdentity {
   session: string | null;
   /** Undefined is unbound, null an unproven binding. A known selection never follows a new thread. */
   codexSelection?: string | null | undefined;
+  /** A clear and return can repeat the same UUID and timestamp. Keep the report object as a veto only. */
+  readonly codexReport?: CodexResumeHint | undefined;
   requireEmptyCodexEditor?: true;
   agySelection?: string | undefined;
+  /** Only between a successful paste and the guarded Enter on an unwritten Agy session. */
+  agyPasted?: string | undefined;
   agyVisit?: string | undefined;
   claudeSelection?: string | undefined;
   /** A cold submit first verified without waiting behind other input. Only an explicit Send now can adopt it. */
@@ -23,13 +30,37 @@ export interface PendingIdentity {
   omoSessionHeld?: boolean | undefined;
   /** the session Claude's PID record names: it changes with /clear and /resume in the same process, hook or not */
   claudeSession?: string | null | undefined;
-  /** Pi discovery identified a different writer while the submitted message was waiting. */
+  /** Pi discovery identified a different writer, or a receipt lookup missed herdr's own Pi report, while the message was on its way. */
   piConflict?: boolean;
   /** A send admitted before Pi discovery finished requires this program at every handoff. */
   requireProgram?: true;
-  /** Pi can navigate within a file without changing the backend session or inode. */
-  piSession?: { readonly path: string; readonly fileIdentity: string | null; readonly selection?: string | undefined };
+  /**
+   * Pi can navigate within a file without changing the backend session or inode. `named`: the file as the extension named it,
+   * as Pi wrote it; herdr's own report of the pinned file names exactly that. `seenAt`/`missedAt`: herdr's report as evidence
+   * (pi-target.ts reportHolds), when the earliest read that named the file was answered and when the latest read that named
+   * nothing was asked. The pin is made once and never replaced; the two only move in place, so every copy of the message (its
+   * held receipt, a resend of it) keeps what any of them saw.
+   */
+  piSession?: { path: string; named: string; fileIdentity: string | null; selection?: string | undefined;
+    readonly agentDir?: string | undefined;
+    /**
+     * An unwritten pin: a Pi that had just started (its own extension said its branch is readable and empty) and the session
+     * file it will write, not on disk yet. It binds the prospective path to this one process (pid and start); it holds only
+     * while that file is still absent, or is that same file written by that same process, when it upgrades once to a normal
+     * pin (pi-target.ts checkPiTarget). Any other path, process or state holds the message.
+     */
+    unwritten?: { readonly pid: number; readonly started: number; readonly generation?: string };
+    seenAt?: number; missedAt?: number;
+    /** when a read, of any send of the message, last showed the report lost: every send under way then is held */
+    lostAt?: number };
+  /** The pane snapshot this identity was read from, as a read of herdr's report (pending.ts currentIdentity). An unpinned Pi message keeps its latest for the pin a Send now makes. */
+  reportRead?: ReportRead;
+  /** When the send using this identity's Pi pin arrived (report-clock.ts): a loss found after it holds that send. */
+  piSince?: number;
 }
+
+/** One read of herdr's agent record for a pane: its report as herdr gave it, and when this process asked and had the answer (pi-target.ts piClock). */
+export type ReportRead = { readonly startedAt: number; readonly endedAt: number; readonly report: AgentSessionInfo | null };
 
 /** Whether two reads of a process's start name the same process. macOS allows a second: its birth was once read from
  * `ps`'s whole elapsed seconds, now from the kernel exactly. */
@@ -72,7 +103,7 @@ export interface PendingRecord<Owner, Lease> {
   inFlight: boolean;
 }
 type Fault = { code: string; message: string };
-interface HeldCopyReply { ok: boolean; code?: string; message?: string }
+interface HeldCopyReply { ok: boolean; code?: string; message?: string; check?: string }
 type Removed = { id: string; outcome: "sent" | "discarded" | "consumed" | "dismissed" };
 /**
  * `joined`: until then a ready status may be the end of the turn a Send now's Enter joined, or of one that ended just
@@ -81,7 +112,6 @@ type Removed = { id: string; outcome: "sent" | "discarded" | "consumed" | "dismi
  * `since`: when the Enter was committed.
  */
 interface TurnGate { by: string; committed: boolean; sawWorking: boolean; completed: boolean; deadline: number | null; restart?: "interruption" | "working"; joined?: number; lenient?: true; since?: number }
-const ready = (status: AgentStatus | undefined) => status === "idle" || status === "done";
 export const PENDING_START_TIMEOUT_MS = 10_000;
 export const MAX_PENDING_PER_OWNER = 32;
 export const MAX_PENDING_PER_PANE = 1;
@@ -306,6 +336,11 @@ export class PendingInputs<Owner, Lease> {
   unverifiedLaunch(id: string): Fault | undefined { return this.records.get(id)?.identity.unverifiedLaunch; }
   resendTarget(id: string): string | undefined { return this.records.get(id)?.identity.pendingTarget; }
   resendAgySelection(id: string): string | undefined { return this.records.get(id)?.identity.agySelection; }
+  /** The identity a held Pi copy was pinned to (agent, terminal, process, herdr's report, branch), for a resend of that copy. */
+  resendPi(id: string): PendingIdentity | undefined {
+    const identity = this.records.get(id)?.identity;
+    return identity?.agent === "pi" ? { ...identity } : undefined;
+  }
 
   holds(paneId: string): boolean { return [...this.records.values()].some((item) => item.paneId === paneId); }
 
@@ -314,7 +349,7 @@ export class PendingInputs<Owner, Lease> {
   }
 
   next(paneId: string): PendingRecord<Owner, Lease> | null {
-    if (!ready(this.statuses.get(paneId)) || this.gates.has(paneId) || this.turns.has(paneId)
+    if (!isAgentAtRest(this.statuses.get(paneId)) || this.gates.has(paneId) || this.turns.has(paneId)
       || [...this.records.values()].some((item) => item.paneId === paneId && (item.inFlight || this.blocksQueue(item)))) return null;
     return [...this.records.values()].find((item) => item.paneId === paneId && item.message.state === "queued") ?? null;
   }
@@ -520,7 +555,7 @@ export class PendingInputs<Owner, Lease> {
     // Escape may expose ready before the submitted steering starts its replacement turn.
     // Neither that readiness nor another old-working snapshot can drain the next message.
     if (gate.restart === "interruption") {
-      if (ready(status)) gate.restart = "working";
+      if (isAgentAtRest(status)) gate.restart = "working";
       return;
     }
     if (gate.restart === "working") {
@@ -530,7 +565,7 @@ export class PendingInputs<Owner, Lease> {
     if (status === "working") { gate.sawWorking = true; gate.deadline = null; delete gate.lenient; }
     // the agent left the pane (herdr reads no agent): its turn's end may never be read, so the start timeout decides again
     else if (status === "unknown" && gate.sawWorking && gate.deadline === null) gate.deadline = this.now() + this.startTimeoutMs;
-    if (ready(status) && gate.sawWorking) {
+    if (isAgentAtRest(status) && gate.sawWorking) {
       if (gate.joined !== undefined && at < gate.joined) {
         delete gate.joined;
         Object.assign(gate, { sawWorking: false, deadline: this.now() + this.startTimeoutMs, lenient: true });
