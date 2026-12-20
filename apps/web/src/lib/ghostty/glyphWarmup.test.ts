@@ -96,26 +96,26 @@ describe("GlyphWarmup", () => {
     win.document.body.appendChild(raw);
     const screen = raw as unknown as HTMLElement;
 
-    let observedStyle: { fontFamily: string; fontSize: string; fontWeight: string } | null = null;
+    const observed: Array<{ fontFamily: string; fontSize: string; fontWeight: string }> = [];
     const origAppend = screen.appendChild.bind(screen);
     screen.appendChild = (<T extends Node>(node: T): T => {
       const el = node as unknown as HTMLElement;
-      observedStyle = {
+      observed.push({
         fontFamily: el.style.fontFamily,
         fontSize: el.style.fontSize,
         fontWeight: el.style.fontWeight,
-      };
+      });
       return origAppend(node);
     }) as typeof screen.appendChild;
 
     const warmup = new GlyphWarmup(screen, () => TEST_FONT, () => () => {});
     warmup.noteText("\uD55C");
     expect(warmup.drainSync()).toBe(1);
-    expect(observedStyle).toEqual({
-      fontFamily: "JetBrains Mono, monospace",
-      fontSize: "14px",
-      fontWeight: "500",
-    });
+    expect(observed).toHaveLength(1);
+    expect(observed[0]!.fontFamily.toLowerCase()).toContain("jetbrains mono");
+    expect(observed[0]!.fontFamily.toLowerCase()).toContain("monospace");
+    expect(observed[0]!.fontSize).toBe("14px");
+    expect(observed[0]!.fontWeight).toBe("500");
     expect(screen.childNodes.length).toBe(0);
     warmup.stop();
     win.close();

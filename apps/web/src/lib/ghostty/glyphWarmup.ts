@@ -37,7 +37,7 @@ const warmedByFont = new Map<string, Set<string>>();
 export interface WarmupFont {
   readonly fontFamily: string;
   readonly fontSize: number;
-  readonly fontWeight?: string | number;
+  readonly fontWeight?: string | number | undefined;
 }
 
 export interface IdleDeadlineLike {

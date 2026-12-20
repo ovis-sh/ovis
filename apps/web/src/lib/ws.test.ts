@@ -3620,6 +3620,7 @@ it("tracks smoothed RTT (srttMs) from ping/pong probes", () => {
   let now = 1000;
   const origNow = performance.now.bind(performance);
   performance.now = () => now;
+  const page = fakePage();
   const client = new HerdrSocket("ws://test/ws");
   try {
     const socket = openSocket(client);
@@ -3639,15 +3640,16 @@ it("tracks smoothed RTT (srttMs) from ping/pong probes", () => {
     // EWMA: 240 * 7/8 + 400 / 8 = 260
     expect(client.srttMs()).toBe(260);
 
-    // A stale pong whose ping id is no longer in probeIds (superseded by a fresh wake probe) must not pollute srttMs.
+    // A stale pong arriving after hiding the page pauses the probe (clearing probeIds) must not pollute srttMs.
     client.wake();
     const stalePing = pings(socket).at(-1)!;
-    client.wake();
+    page.hide();
     now = 15_000;
     socket.receive({ type: "pong", id: stalePing.id });
     expect(client.srttMs()).toBe(260);
   } finally {
     client.close();
+    page.restore();
     performance.now = origNow;
   }
 });
