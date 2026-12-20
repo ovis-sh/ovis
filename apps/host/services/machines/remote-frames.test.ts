@@ -1,7 +1,7 @@
 import { afterEach, expect, it, spyOn } from "bun:test";
+import { tempFolders } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as ts from "typescript/ast";
 import { parseSourceFile } from "../../../../scripts/ts-api.ts";
@@ -91,12 +91,11 @@ it("preserves a remote Codex selection and refuses malformed selections on eithe
   }
 });
 
-const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+const newDir = tempFolders("ovis-remote-frames-");
+afterEach(newDir.removeAll);
 
 it("sets a damaged profile aside byte for byte and requires fresh approvals (#2045)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ovis-remote-frames-"));
-  dirs.push(dir);
+  const dir = newDir();
   const path = join(dir, "herdr-profile-state.json");
   const damage = Buffer.from([0, 255, 254, 0, 128]);
   writeFileSync(path, damage);
@@ -111,8 +110,7 @@ it("sets a damaged profile aside byte for byte and requires fresh approvals (#20
 });
 
 it("restores a herdr profile's approvals without a cached snapshot it cannot read, and keeps one it can", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ovis-remote-frames-"));
-  dirs.push(dir);
+  const dir = newDir();
   // the binding herdr-profile-state.ts keeps for a profile of destination "pc" on the default session
   const bound = createHash("sha256").update(JSON.stringify(["pc", null, "default"])).digest("hex");
   writeFileSync(join(dir, "herdr-profile-state.json"), JSON.stringify([
@@ -126,8 +124,7 @@ it("restores a herdr profile's approvals without a cached snapshot it cannot rea
 });
 
 it("restores a saved PC without a saved snapshot it cannot read, and keeps one it can", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "ovis-remote-frames-"));
-  dirs.push(dir);
+  const dir = newDir();
   const good = snapshot([pane]) as unknown as SessionSnapshot;
   const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
   writeFileSync(join(dir, "machines.json"), JSON.stringify([

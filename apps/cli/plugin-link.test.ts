@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tempFolders } from "../../packages/protocol/fs-test-helpers.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { FakeAccountService } from "../../packages/mux/account-service-fake.ts";
@@ -25,12 +25,11 @@ const FINISHED = `${ADDED_HERE}Finished without letting a device in. ${FIRST_JOI
 const SERVICE = "https://account.test";
 const RELAY = "wss://relay.test";
 
-const scratch: string[] = [];
-afterEach(() => { for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+const newDir = tempFolders();
+afterEach(newDir.removeAll);
 
 function identity() {
-  const dir = mkdtempSync(join(tmpdir(), "ovis-link-"));
-  scratch.push(dir);
+  const dir = newDir("ovis-link-");
   return loadRelayIdentity(dir);
 }
 
@@ -3618,8 +3617,7 @@ describe("ovis link, on the PC itself", () => {
   });
 
   it("runs the copy of link the app updated to, as phone-setup does", async () => {
-    const scratchDir = mkdtempSync(join(tmpdir(), "ovis-link-release-"));
-    scratch.push(scratchDir);
+    const scratchDir = newDir("ovis-link-release-");
     const root = join(import.meta.dir, "../..");
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => new URL(request.url).pathname === "/api/health"
       ? Response.json({ ok: true, herdr: { version: "0.9.5", protocol: 1 }, auth: { required: false, authenticated: true } })
@@ -3644,8 +3642,7 @@ describe("ovis link, on the PC itself", () => {
   });
 
   it("add refuses an output that is not a terminal, --print too, only under the fleet preview, set in its environment or in the plugin's settings file", async () => {
-    const scratchDir = mkdtempSync(join(tmpdir(), "ovis-link-preview-"));
-    scratch.push(scratchDir);
+    const scratchDir = newDir("ovis-link-preview-");
     const root = join(import.meta.dir, "../..");
     const paths: string[] = [];
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => {
@@ -3694,8 +3691,7 @@ describe("ovis link, on the PC itself", () => {
 
   for (const signal of ["SIGTERM", "SIGHUP"] as const) {
     it.skipIf(process.platform === "win32")(`--code takes its code back when ${signal} ends it, not only on Ctrl+C`, async () => {
-      const scratchDir = mkdtempSync(join(tmpdir(), "ovis-link-signal-"));
-      scratch.push(scratchDir);
+      const scratchDir = newDir("ovis-link-signal-");
       const pc = identity();
       const root = join(import.meta.dir, "../..");
       const cancels: unknown[] = [];
@@ -3736,8 +3732,7 @@ describe("ovis link, on the PC itself", () => {
   }
 
   it.skipIf(process.platform === "win32")("passes a SIGTERM on to the copy of link the app updated to, so it can take its code back", async () => {
-    const scratchDir = mkdtempSync(join(tmpdir(), "ovis-link-release-term-"));
-    scratch.push(scratchDir);
+    const scratchDir = newDir("ovis-link-release-term-");
     const root = join(import.meta.dir, "../..");
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(null, { status: 404 }) });
     try {

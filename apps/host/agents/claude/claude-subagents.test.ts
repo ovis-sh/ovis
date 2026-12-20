@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
+import { tempFolders } from "../../../../packages/protocol/fs-test-helpers.ts";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
-import { appendFileSync, chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import type { HerdrPane, OmoTask } from "../../../../packages/protocol/protocol.ts";
@@ -14,12 +14,12 @@ import { scanClaudeTasks } from "./claude-task-scan.ts";
 import { commandHistory, commandHistorySize, holdCommandHistory, waitCommandHistory, watchCommandHistory } from "./claude-command-history.ts";
 import { runFileTask } from "../../services/files/file-tasks.ts";
 import { backgroundAgentDetail, validDetailId } from "./claude-subagent-detail.ts";
-import { detailIo, plain, readLines, remember } from "./claude-subagent-files.ts";
+import { detailIo, heldFolder, intact, plain, readLines, remember } from "./claude-subagent-files.ts";
 import { ClaudeSubagentStatus, LOOP_HOLD_MS } from "./claude-subagent-status.ts";
 
-const roots: string[] = [];
+const newDir = tempFolders();
 afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  newDir.removeAll();
   forgetSubagents();
 });
 
@@ -28,8 +28,7 @@ const at = (minutes: number): string => new Date(NOW - 60 * 60 * 1000 + minutes 
 const json = (value: unknown): string => `${JSON.stringify(value)}\n`;
 
 function session() {
-  const root = mkdtempSync(join(tmpdir(), "herdr-subagents-"));
-  roots.push(root);
+  const root = newDir("herdr-subagents-");
   const path = join(root, "projects", "p", "11111111-1111-4111-8111-111111111111.jsonl");
   const dir = join(root, "projects", "p", "11111111-1111-4111-8111-111111111111", "subagents");
   mkdirSync(dir, { recursive: true });
@@ -425,8 +424,7 @@ describe("backgroundAgentDetail", () => {
     }
     expect(validDetailId("x".repeat(128))).toBe(true);
     const dir = join(s.path, "..", SESSION, "subagents");
-    const outside = mkdtempSync(join(tmpdir(), "herdr-subagents-outside-"));
-    roots.push(outside);
+    const outside = newDir("herdr-subagents-outside-");
     writeFileSync(join(outside, "agent-l1.meta.json"), JSON.stringify({ agentType: "x", description: "outside" }));
     writeFileSync(join(outside, "agent-l1.jsonl"), json({ type: "user", message: { content: "secret" } }));
     // an agent whose files are links, to anywhere, is none of this session's
@@ -488,8 +486,7 @@ describe("backgroundAgentDetail", () => {
     const sessionDir = join(project, SESSION);
     const subagents = join(sessionDir, "subagents");
     s.agent("a1", { description: "inside" });
-    const outside = mkdtempSync(join(tmpdir(), "herdr-subagents-swap-"));
-    roots.push(outside);
+    const outside = newDir("herdr-subagents-swap-");
     const outsideSession = join(outside, SESSION);
     mkdirSync(join(outsideSession, "subagents"), { recursive: true });
     for (const id of ["a1", "o1"]) {
@@ -618,8 +615,7 @@ describe("backgroundAgentDetail", () => {
 
   it.skipIf(process.platform === "win32")("reads no transcript replaced before its open: a link, even to itself, or another file (#3363)", () => {
     const s = session();
-    const outside = mkdtempSync(join(tmpdir(), "herdr-subagents-link-"));
-    roots.push(outside);
+    const outside = newDir("herdr-subagents-link-");
     const elsewhere = join(outside, "agent-a1.jsonl");
     const ended = own({ type: "assistant", timestamp: at(30), message: { id: "m30", model: "outside-model", stop_reason: "end_turn", content: [] } });
     writeFileSync(elsewhere, ended);
@@ -649,8 +645,7 @@ describe("backgroundAgentDetail", () => {
     const s = session();
     const sessionDir = join(s.path, "..", SESSION);
     const subagents = join(sessionDir, "subagents");
-    const outside = mkdtempSync(join(tmpdir(), "herdr-subagents-after-"));
-    roots.push(outside);
+    const outside = newDir("herdr-subagents-after-");
     const outsideSession = join(outside, SESSION);
     mkdirSync(join(outsideSession, "subagents"), { recursive: true });
     writeFileSync(join(outsideSession, "subagents", "agent-a1.meta.json"), JSON.stringify({ agentType: "x", description: "outside title", toolUseId: "toolu_a1" }));
@@ -718,8 +713,7 @@ describe("backgroundAgentDetail", () => {
     const s = session();
     const subagents = join(s.path, "..", SESSION, "subagents");
     s.agent("a1", { description: "inside" });
-    const outside = mkdtempSync(join(tmpdir(), "herdr-subagents-stale-"));
-    roots.push(outside);
+    const outside = newDir("herdr-subagents-stale-");
     mkdirSync(join(outside, "subagents"));
     writeFileSync(join(outside, "subagents", "agent-a1.meta.json"), JSON.stringify({ agentType: "x", description: "outside title", toolUseId: "toolu_a1" }));
     const old = join(outside, "subagents", "agent-a1.jsonl");
@@ -798,8 +792,7 @@ describe("backgroundAgentDetail", () => {
     const subagents = join(sessionDir, "subagents");
     const file = s.agent("a1", { description: "inside", steps: [] });
     writeFileSync(file, own({ type: "user", timestamp: at(1), message: { role: "user", content: "inside dispatch" } }));
-    const outside = mkdtempSync(join(tmpdir(), "herdr-subagents-swap-"));
-    roots.push(outside);
+    const outside = newDir("herdr-subagents-swap-");
     const outsideSession = join(outside, SESSION);
     mkdirSync(join(outsideSession, "subagents"), { recursive: true });
     writeFileSync(join(outsideSession, "subagents", "agent-a1.meta.json"), JSON.stringify({ agentType: "x", description: "outside title" }));
@@ -839,8 +832,7 @@ describe("backgroundAgentDetail", () => {
     const file = s.agent("a1", { description: "inside", steps: [] });
     const meta = join(subagents, "agent-a1.meta.json");
     writeFileSync(file, own({ type: "user", timestamp: at(1), message: { role: "user", content: "inside dispatch" } }));
-    const outside = mkdtempSync(join(tmpdir(), "herdr-subagents-moved-"));
-    roots.push(outside);
+    const outside = newDir("herdr-subagents-moved-");
     const { openSync, readSync } = detailIo;
     const during = (name: string, act: () => void) => {
       const opened = new Map<number, string>();
@@ -1049,7 +1041,12 @@ describe("ClaudeSubagentStatus", () => {
     status.poll();
     status.poll();
     expect(status.countOf("p1")).toBe(1);
-    renameSync(dir, `${dir}.old`);
+    {
+      using opened = heldFolder(s.path);
+      expect(intact(opened.folder!)).toBe(true);
+      renameSync(dir, `${dir}.old`);
+      expect(intact(opened.folder!)).toBe(false);
+    }
     mkdirSync(dir);
     s.agent("a2");
     s.agent("a3");
@@ -2268,8 +2265,7 @@ describe("ClaudeSubagentStatus deps and sequence", () => {
 
 describe("readLines", () => {
   it("keeps skipping a line that runs past the window it was read in", () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-subagents-lines-"));
-    roots.push(root);
+    const root = newDir("herdr-subagents-lines-");
     const file = join(root, "t.jsonl");
     writeFileSync(file, "a-long-line-with-no-end-in-view\nnext\n");
     const lines: string[] = [];
@@ -3530,8 +3526,7 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
   }
 
   function makeAsyncFixture(ended = false, mixed = false) {
-    const root = mkdtempSync(join(tmpdir(), "ovis-async-subagents-"));
-    roots.push(root);
+    const root = newDir("ovis-async-subagents-");
     const path = join(root, "s1.jsonl");
     const dir = join(root, "s1", "subagents");
     mkdirSync(dir, { recursive: true });

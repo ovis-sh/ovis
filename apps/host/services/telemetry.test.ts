@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { tempFolders } from "../../../packages/protocol/fs-test-helpers.ts";
 import * as fs from "node:fs";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SUPPORTED_AGENT_KINDS } from "../../../packages/protocol/supported-agents.ts";
 import { ACTIVE_LATE_DAYS, COUNTS_LATE_DAYS, emptyUsage, harnessOf, TELEMETRY_COUNT_MAX, TELEMETRY_HARNESSES, type TelemetryActive, type TelemetryChange, type TelemetryCounts, type TelemetryEvent, type TelemetryRuntime, type TelemetrySettings, type TelemetryUsage } from "../../../packages/protocol/telemetry.ts";
@@ -11,16 +11,15 @@ import { DEFAULT_SETTINGS, type Settings } from "../../web/src/lib/settings-mode
 import { handleTelemetryRequest, Telemetry } from "./telemetry.ts";
 import { COUNTS_SETTLE_MS, installMethod, telemetryBlocked, USAGE_RESEND_MS, visitSurface, type VisitPane } from "./telemetry-records.ts";
 
-const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+const newDir = tempFolders("telemetry-");
+afterEach(newDir.removeAll);
 
 /** a fixture receiver: never the real ACTIVE_URL */
 const TEST_ACTIVE_URL = "https://telemetry.test/v1/active";
 const TEST_COUNTS_URL = "https://telemetry.test/v1/counts";
 
 function setup(options: { version?: string; env?: Record<string, string>; status?: number; previous?: string | null; stateDir?: string; grace?: number; fetch?: typeof fetch; now?: string; runtime?: TelemetryRuntime; countsOn?: boolean } = {}) {
-  const stateDir = options.stateDir ?? mkdtempSync(join(tmpdir(), "telemetry-"));
-  if (!options.stateDir) dirs.push(stateDir);
+  const stateDir = options.stateDir ?? newDir();
   const sent: TelemetryEvent[] = [];
   const actives: TelemetryActive[] = [];
   const counts: TelemetryCounts[] = [];
@@ -243,8 +242,7 @@ describe("telemetry events", () => {
   });
 
   test("a state directory that cannot be written leaves the app running and sends nothing", async () => {
-    const parent = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(parent);
+    const parent = newDir();
     writeFileSync(join(parent, "file"), "");
     const { telemetry, sent } = setup({ stateDir: join(parent, "file", "state") });
     await telemetry.report();
@@ -325,8 +323,7 @@ describe("telemetry events", () => {
   });
 
   test("notice upgrades preserve the install ID and disabled state, and invalid or legacy settings become null", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     const settings = settingsSnapshot();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({
       install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84",
@@ -401,8 +398,7 @@ describe("daily active message", () => {
     await unseen.telemetry.active(panes("claude"));
     expect(unseen.actives).toEqual([]);
 
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: 3, reported_version: "0.4.1", settings: null }));
     const older = setup({ stateDir });
     await older.telemetry.active(panes("claude"));
@@ -496,8 +492,7 @@ describe("daily active message", () => {
     const day = { day: "2026-10-07", harnesses: ["claude"], sent: null, visited: true, usage: { ...emptyUsage(), prompt_answers: 2 }, sent_usage: null, sent_at: null };
     const cases: [number, { active: (typeof day)[]; settings: TelemetrySettings | null }][] = [[2, { active: [], settings: null }], [3, { active: [], settings: null }], [4, { active: [], settings: null }]];
     for (const [older, kept] of cases) {
-      const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-      dirs.push(stateDir);
+      const stateDir = newDir();
       writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: older, reported_version: "0.4.1", settings: settingsSnapshot(), active: [day] }));
       const { telemetry, actives } = setup({ stateDir });
       expect(telemetry.status().notice_seen).toBe(false);
@@ -530,8 +525,7 @@ describe("daily active message", () => {
   });
 
   test("an event owed across an off goes after the on with what holds then: no settings, no version it replaced", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.0", settings: null, active: [], usage_after_notice: true, counts: [] }));
     const { telemetry, sent } = setup({ stateDir, status: 503 });
     expect((await handleTelemetryRequest(telemetryPost({ settings: settingsSnapshot({ theme: "light" }), generation: 0 }), telemetry)).status).toBe(200);
@@ -546,8 +540,7 @@ describe("daily active message", () => {
   });
 
   test("an on with nothing owed names the version running then as what a later update replaced", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", settings: null, active: [], usage_after_notice: true, counts: [] }));
     const { telemetry } = setup({ stateDir });
     telemetry.change({ enabled: false });
@@ -557,8 +550,7 @@ describe("daily active message", () => {
   });
 
   test("a day a 0.5.4 file kept and did not deliver is dropped (it may be from before the notice); a delivered one stays delivered", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({
       install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", settings: null, usage_after_notice: true, counts: [],
       active: [
@@ -588,8 +580,7 @@ describe("daily active message", () => {
   });
 
   test("a send begun before another server's off and on neither sends nor writes back the days that off deleted", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     const days: string[] = [];
     const { telemetry, clock } = setup({
       stateDir,
@@ -632,8 +623,7 @@ describe("daily active message", () => {
   });
 
   test("an older build's settings snapshot is not sent: it waits for a page to tell them again", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.0", settings: settingsSnapshot({ theme: "dark" }), active: [], usage_after_notice: true, counts: [] }));
     const { telemetry, sent } = setup({ stateDir });
     expect(telemetry.status().next).toMatchObject({ event: "update", previous_version: "0.4.0", settings: null });
@@ -643,8 +633,7 @@ describe("daily active message", () => {
   });
 
   test("a start with sending forbidden is an off: a later update names no version from before it, and settings told then are not kept", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", settings: null, active: [], usage_after_notice: true, visits_after_notice: true, counts: [] }));
     const blocked = setup({ stateDir, env: { OVIS_TELEMETRY: "0" } });
     expect((await handleTelemetryRequest(telemetryPost({ settings: settingsSnapshot({ theme: "light" }) }), blocked.telemetry)).status).toBe(200);
@@ -654,8 +643,7 @@ describe("daily active message", () => {
   });
 
   test("an install event answered after another server's off and on does not count as reported", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.0", settings: null, active: [], usage_after_notice: true, visits_after_notice: true, counts: [] }));
     const sent: TelemetryEvent[] = [];
     const telemetry = new Telemetry({
@@ -687,8 +675,7 @@ describe("daily active message", () => {
   });
 
   test("a 0.5.4 file's delivered day is cut back to what was delivered: what was added after it is not sent", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     const sentUsage = { ...emptyUsage(), surfaces: ["browser"] };
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({
       install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", settings: null, usage_after_notice: true, counts: [],
@@ -728,8 +715,7 @@ describe("daily active message", () => {
   });
 
   test("a 0.5.4 file that is off with days and a snapshot holds none of them after one start", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     const day = { day: "2026-10-08", harnesses: ["claude"], sent: null, visited: true, usage: emptyUsage(), sent_usage: null, wire_usage: null, sent_at: null };
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: false, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", settings: settingsSnapshot(), usage_after_notice: true, active: [day], counts: [{ day: "2026-10-08", version: "0.4.1", narrow: null, wide: { counts: { chat_send: 2 }, shown: [] } }] }));
     setup({ stateDir });
@@ -737,8 +723,7 @@ describe("daily active message", () => {
   });
 
   test("a marked file left off with a snapshot (a stop between the mark and the cleaned write) holds none after one start", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", replaced_forgotten: false, forgotten: 0, visits_after_notice: true, settings: settingsSnapshot(), usage_after_notice: true, active: [], counts: [] }));
     writeFileSync(join(stateDir, "telemetry-off"), "");
     setup({ stateDir });
@@ -746,8 +731,7 @@ describe("daily active message", () => {
   });
 
   test("an off another server makes while this server applies an on wins: the on writes nothing and leaves the mark", () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: null, notice_version: NOTICE_VERSION, reported_version: "0.4.1", replaced_forgotten: false, forgotten: 0, visits_after_notice: true, settings: null, usage_after_notice: true, active: [], counts: [] }));
     let offAtClock = false;
     const telemetry = new Telemetry({
@@ -975,8 +959,7 @@ describe("daily active message", () => {
   });
 
   test("an unreadable active list in the state file is read as no visits", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({
       install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", settings: null,
       active: [{ day: "yesterday", harnesses: [], sent: null }, { day: "2026-10-07", harnesses: ["pi", "claude"], sent: null }, { day: "2026-10-07", harnesses: ["cursor"], sent: null }, { day: "2026-10-08", harnesses: ["claude"], sent: ["claude"] }],
@@ -1032,8 +1015,7 @@ describe("daily usage", () => {
 
   test("usage that went out without its answer still holds the hour, across a restart: a retry carries what went", async () => {
     for (const restart of [false, true]) {
-      const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-      dirs.push(stateDir);
+      const stateDir = newDir();
       const bodies: TelemetryActive[] = [];
       const lost = (async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
         if (String(url) === TEST_ACTIVE_URL) bodies.push(JSON.parse(String(init?.body)) as TelemetryActive);
@@ -1110,8 +1092,7 @@ describe("daily usage", () => {
 
   test("nothing of the day's usage is kept before the current notice, on a new install or after an older notice", async () => {
     for (const older of [null, NOTICE_VERSION - 1]) {
-      const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-      dirs.push(stateDir);
+      const stateDir = newDir();
       if (older !== null) {
         writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: older, reported_version: "0.4.1", settings: null, active: [] }));
       }
@@ -1131,8 +1112,7 @@ describe("daily usage", () => {
   });
 
   test("usage a build before the notice rule kept is dropped once, and sends nothing for it", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     const kept = { surfaces: ["ios-app"], ingress: ["tailscale"], prompt_answers: 3, alerts_delivered: 2, alerts_opened: 1 };
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({
       install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", settings: null,
@@ -1199,8 +1179,7 @@ describe("daily usage", () => {
   });
 
   test("a state file from before usage keeps its delivered days delivered", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({
       install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", settings: null,
       active: [{ day: "2026-10-07", harnesses: ["claude"], sent: ["claude"] }, { day: "2026-10-08", harnesses: ["claude"], sent: ["claude"] }],
@@ -1742,8 +1721,7 @@ describe("another server on the same state directory", () => {
   });
 
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("an older build's off that could not be marked at start is marked at the next read", () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     const file = join(stateDir, "telemetry.json");
     const older = { install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: false, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", settings: null, active: [] };
     writeFileSync(file, JSON.stringify(older));
@@ -1755,8 +1733,7 @@ describe("another server on the same state directory", () => {
   });
 
   test("a switch an older build turned off stays off when a late write of the state file says on", () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     const file = join(stateDir, "telemetry.json");
     const older = { install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: false, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: "0.4.1", settings: null, active: [] };
     writeFileSync(file, JSON.stringify(older));
@@ -1767,8 +1744,7 @@ describe("another server on the same state directory", () => {
   });
 
   test("days still to send stop going once another server turns the counts off", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     const days: string[] = [];
     const { telemetry, clock } = setup({
       grace: 129_600_000,
@@ -1823,8 +1799,7 @@ describe("another server on the same state directory", () => {
   });
 
   test("an install event held back by an off marked just before it goes is sent once the counts are on again", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({ install_id: "0b5f3c2e-8a51-4c47-9d0e-3f6a2b1c9e84", enabled: true, notice_seen_at: "2026-10-01T00:00:00.000Z", notice_version: NOTICE_VERSION, reported_version: null, settings: null, active: [] }));
     const sent: TelemetryEvent[] = [];
     let markAtClock = false;
@@ -1999,8 +1974,7 @@ describe("telemetry counts", () => {
   });
 
   test("a day still waiting is not sent once another server on the same state turned the counts off and on again", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     const taken: TelemetryCounts[] = [];
     let other: Telemetry | null = null;
     const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -2083,8 +2057,7 @@ describe("telemetry counts", () => {
     expect(savedFile(stateDir).counts.map((entry: { day: string }) => entry.day)).toEqual(["2026-11-15"]);
   });
   test("a day the receiver took is not sent again when its removal could not be written", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "telemetry-"));
-    dirs.push(stateDir);
+    const stateDir = newDir();
     const taken: TelemetryCounts[] = [];
     const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       if (String(url) === TEST_COUNTS_URL) { taken.push(JSON.parse(String(init?.body))); chmodSync(stateDir, 0o500); }

@@ -1,22 +1,21 @@
 import { afterEach, expect, it, spyOn } from "bun:test";
+import { tempFolders } from "../../../packages/protocol/fs-test-helpers.ts";
 import * as fs from "node:fs";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clientRequestId, RequestLog, requestMethod } from "./request-log.ts";
 import { setRequestRoute } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 
-const roots: string[] = [];
+const newDir = tempFolders();
 const writers: RequestLog[] = [];
 afterEach(() => {
   for (const writer of writers.splice(0)) writer.close();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  newDir.removeAll();
 });
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "herdr-request-log-"));
-  roots.push(root);
+  const root = newDir("herdr-request-log-");
   const writer = new RequestLog(root);
   writers.push(writer);
   const path = join(root, "http-requests.jsonl");
@@ -25,8 +24,7 @@ function fixture() {
 }
 
 it.skipIf(process.platform === "win32")("preserves an existing state directory's permissions", () => {
-  const root = mkdtempSync(join(tmpdir(), "herdr-request-permissions-"));
-  roots.push(root);
+  const root = newDir("herdr-request-permissions-");
   chmodSync(root, 0o750);
   const writer = new RequestLog(root);
   writers.push(writer);
@@ -35,8 +33,7 @@ it.skipIf(process.platform === "win32")("preserves an existing state directory's
 });
 
 it.skipIf(process.platform === "win32")("neither follows nor writes a symlinked log path", async () => {
-  const root = mkdtempSync(join(tmpdir(), "herdr-request-symlink-"));
-  roots.push(root);
+  const root = newDir("herdr-request-symlink-");
   const target = join(root, "untouched.txt");
   writeFileSync(target, "unchanged", { mode: 0o640 });
   symlinkSync(target, join(root, "http-requests.jsonl"));

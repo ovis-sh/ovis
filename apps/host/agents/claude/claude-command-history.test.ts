@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
+import { tempFolders } from "../../../../packages/protocol/fs-test-helpers.ts";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
-import { appendFileSync, chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { commandHistory, commandHistorySettled, commandHistorySize, historyVersion, holdCommandHistory, resetCommandHistory, waitCommandHistory, watchCommandHistory } from "./claude-command-history.ts";
@@ -11,16 +11,15 @@ import { forgetSubagents, wholeClaudeSubagents } from "./claude-subagents.ts";
 import { scanClaudeTasks } from "./claude-task-scan.ts";
 import { TranscriptBusyError, transcriptReader, type TranscriptFile } from "../../platform/transcript-reader.ts";
 
-const roots: string[] = [];
+const newDir = tempFolders();
 const release: (() => void)[] = [];
 afterEach(() => {
   for (const done of release.splice(0)) done();
   resetCommandHistory();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  newDir.removeAll();
 });
 function fixture(name = "parent") {
-  const root = mkdtempSync(join(tmpdir(), "ovis-command-history-"));
-  roots.push(root);
+  const root = newDir("ovis-command-history-");
   const path = join(root, name);
   writeFileSync(path, "");
   return { path, root, limit: () => statSync(path).size };
@@ -948,8 +947,7 @@ describe("incremental state machine parity and I/O (#5607)", () => {
 
   // `base` is the clock the test dates its completions from: a launch dated from a later clock would come after them.
   function makeSubagentTranscript(ids: readonly string[], body: string, mtimeSec: number, base: number) {
-    const root = mkdtempSync(join(tmpdir(), "ovis-history-probe-"));
-    roots.push(root);
+    const root = newDir("ovis-history-probe-");
     const dir = join(root, "session", "subagents");
     mkdirSync(dir, { recursive: true });
     const atIso = (step: number) => new Date(base + step * 1000).toISOString();
