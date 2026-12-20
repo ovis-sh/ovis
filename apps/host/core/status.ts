@@ -259,7 +259,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (change === "session" || change === "terminal" || (change === "agent" && cards.waiting(id))) push.closed(id);
     cards.forget(id);
     turns.forget(id);
-    plans.forget(id);
+    plans.forget(id, change === "absent" ? "retired" : "handoff");
     agy.forget(id);
     codex.working(id, false);
     claudeEnds.forget(id);
@@ -428,6 +428,12 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     // A hook changes only the presentation. Reuse the counter without recording
     // a turn transition that could release input or count a second finish.
     broadcastAll(views.frame(paneId, status, { finish_epoch: finishes.epoch, finish_id: finishes.current(paneId) }));
+  }
+  /** Release a hook's failure immediately, even if herdr stayed at working. */
+  function showResumedTurn(paneId: string): void {
+    const next = completions.current(paneId) === "blocked" ? "blocked" : "working";
+    broadcastDisplayStatus(paneId, next);
+    alert(paneId, next);
   }
   const codexChoices = lifetime.map<string, string>();
   const stopServed = onServedStatus((paneId) => {
@@ -928,11 +934,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       if (roster.agent(paneId) !== "codex" || ownStatus.wraps(paneId)) return;
       const action = turns.forPane(paneId).codexHook(event, servedStatus(paneId)?.threadId, codex.failed(paneId));
       if (action === "failed") failures.tell(paneId, "codex", servedStatus(paneId)?.threadId);
-      if (action === "resumed") {
-        const next = completions.current(paneId) === "blocked" ? "blocked" : "working";
-        broadcastDisplayStatus(paneId, next);
-        alert(paneId, next);
-      }
+      if (action === "resumed") showResumedTurn(paneId);
       return;
     }
     if (kind === "copilot") return copilotHookTurn(paneId, event);
@@ -946,9 +948,13 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     }
     if (kind !== "claude" || roster.agent(paneId) !== "claude" || ownStatus.wraps(paneId)) return;
     const evidence = turns.forPane(paneId);
+    const failed = evidence.failure !== undefined;
     switch (evidence.claudeHook(event)) {
       case "ignore": return;
-      case "began": hookRestEnds(paneId); return;
+      case "began":
+        if (failed && !evidence.stopped) showResumedTurn(paneId);
+        hookRestEnds(paneId);
+        return;
       case "earlier-failure": push.onFailed(paneId, undefined, true).catch(logPushError); return;
       case "failed": failures.tell(paneId, "claude"); return;
       case "stop": break;
@@ -1015,7 +1021,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     agy.forget(id);
     copilotActivity.forget(id);
     cards.forget(id);
-    plans.forget(id);
+    plans.forget(id, "retired");
     cardFollowUp.delete(id);
     failures.forget(id);
     codexChoices.delete(id);

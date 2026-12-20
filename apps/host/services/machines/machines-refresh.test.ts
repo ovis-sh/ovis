@@ -7,6 +7,7 @@ import type { ServerMessage, SessionSnapshot } from "../../../../packages/protoc
 import { CompletionTracker } from "../../panes/completion.ts";
 import { handleMachineRequest } from "../../routes/machine-api.ts";
 import { bridgeAgentNews, MachineManager, SOURCE_CHECK_INTERVAL_MS } from "./machines.ts";
+import { RemoteFailures } from "./remote-failures.ts";
 import { privateStateFs } from "../../platform/private-state.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import { REMOTE_LIMITS, RemoteResponseTooLarge } from "../../platform/remote-json.ts";
@@ -270,6 +271,66 @@ it("alerts once for a new remote failed rest, after a wait and never from histor
     await until(() => delivered === 7);
     expect(failures).toEqual([["remote", "fixture:p1"]]);
   } finally { stop(); remote.finish(); }
+});
+
+it.each(["bridge", "runtime", "epoch", "terminal", "selection", "exit", "reconnect"] as const)(
+  "establishes a fresh failure baseline on a remote %s change", change => {
+    const alerts = new RemoteFailures();
+    const roster = snapshot("working");
+    roster.order_epoch = "one";
+    roster.herdr_lifetime = "runtime";
+    roster.finish_epoch = "epoch";
+    const original = roster.panes[0]!;
+    original.agent_session = { agent: "codex", kind: "id", source: "hook", value: "same", selection: "first" };
+    alerts.seed(roster);
+    const next = structuredClone(roster);
+    const row = next.panes[0]!;
+    if (change === "bridge") next.order_epoch = "two";
+    if (change === "runtime") next.herdr_lifetime = "replacement";
+    if (change === "epoch") next.finish_epoch = "next";
+    if (change === "terminal") row.terminal_id = "another";
+    if (change === "selection") {
+      const missing = structuredClone(roster);
+      missing.panes[0]!.agent_session = null;
+      alerts.seed(missing);
+      row.agent_session!.selection = "other";
+    }
+    if (change === "exit") alerts.forget(row.pane_id);
+    if (change === "reconnect") alerts.reset();
+    row.agent_status = "idle";
+    row.turn_failed = true;
+    alerts.seed(next);
+    const frame = { type: "pane-status", pane_id: row.pane_id, agent_status: "idle", finish_epoch: next.finish_epoch, turn_failed: true } as const;
+    expect(alerts.changed(frame)).toBe(false);
+    expect(alerts.changed({ type: "pane-status", pane_id: row.pane_id, agent_status: "working", finish_epoch: next.finish_epoch })).toBe(false);
+    expect(alerts.changed({ ...frame, pane_id: "gone", finish_epoch: "foreign" })).toBe(false);
+    expect(alerts.changed(frame)).toBe(true);
+    expect(alerts.changed(frame)).toBe(false);
+  });
+
+it("a remote roster that sees a failure first cannot consume its live alert", async () => {
+  const { manager, drive, runtime, remote, send, failures } = await remoteFixture();
+  const initial = snapshot("working");
+  initial.finish_epoch = "bridge";
+  remote.set(initial);
+  await drive.refresh(runtime);
+  const failed = snapshot("idle");
+  failed.finish_epoch = "bridge";
+  failed.panes[0]!.turn_failed = true;
+  remote.set(failed);
+  await drive.refresh(runtime);
+  expect(failures).toEqual([]);
+  let delivered = 0;
+  const stop = manager.subscribe(event => {
+    if (event.type === "machine-message" && event.message.type === "pane-status") delivered++;
+  });
+  const frame = { type: "pane-status", pane_id: "fixture:p1", agent_status: "idle", finish_epoch: "bridge", turn_failed: true } as const;
+  try {
+    send(frame);
+    send({ ...frame, plan: null });
+    await until(() => delivered === 2);
+    expect(failures).toEqual([["remote", "fixture:p1"]]);
+  } finally { stop(); }
 });
 
 it("records a remote bridge failure and a later recovery without its address or token", async () => {

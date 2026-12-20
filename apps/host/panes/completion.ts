@@ -255,6 +255,12 @@ export class CompletionTracker {
     this.finished.delete(paneId);
     this.failedRest.delete(paneId);
     this.reported.delete(paneId);
+    // An event received before the handoff was attributed to the previous
+    // occupant. Let each pending read project the new pane's own observation.
+    // A close remains conclusive, and changes for other panes still apply.
+    for (const { changes } of this.pending.values()) {
+      if (changes.get(paneId) !== null) changes.delete(paneId);
+    }
     this.save();
   }
 

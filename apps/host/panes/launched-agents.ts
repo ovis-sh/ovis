@@ -46,7 +46,9 @@ export class LaunchedAgents {
     if (from === to) return;
     const launch = this.panes.get(from);
     const agent = this.started.get(from);
-    if (launch && !this.panes.has(to)) this.panes.set(to, launch);
+    // A confirmed first prompt removes startup suppression but leaves the
+    // newer launch registered at the destination until that agent exits.
+    if (launch && !this.panes.has(to) && !this.started.has(to)) this.panes.set(to, launch);
     if (agent && !this.started.has(to)) this.started.set(to, agent);
     this.panes.delete(from);
     this.started.delete(from);

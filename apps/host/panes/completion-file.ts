@@ -31,14 +31,21 @@ export class CompletionFile {
       if (current === null || state["herdr"] !== current) return finishes;
       const agents = record(state["finishedAgents"]);
       const owners = record(state["finishedOwners"]);
-      for (const id of Array.isArray(state["finished"]) ? state["finished"] : []) {
-        if (typeof id !== "string") continue;
+      // Only unscoped entries use the legacy array. A rollback writer that
+      // discards the owners table must also lose those finishes. Otherwise
+      // the next upgrade could give them to different conversations.
+      const legacy = Array.isArray(state["finished"]) ? state["finished"] : [];
+      for (const id of legacy) {
+        if (typeof id !== "string" || Object.hasOwn(owners, id)) continue;
         const agent = agents[id];
         finishes.set(id, typeof agent === "string" ? agent : null);
-        const { terminal, session } = record(owners[id]);
-        if (typeof terminal === "string" && terminal) {
-          this.restored.set(id, { terminal, ...(typeof session === "string" ? { session } : {}) });
-        }
+      }
+      for (const [id, entry] of Object.entries(owners)) {
+        const { terminal, session } = record(entry);
+        if (typeof terminal !== "string" || !terminal || (session !== undefined && typeof session !== "string")) continue;
+        const agent = agents[id];
+        finishes.set(id, typeof agent === "string" ? agent : null);
+        this.restored.set(id, { terminal, ...(typeof session === "string" ? { session } : {}) });
       }
       this.saved = this.serialize(current, finishes);
     } catch { /* Missing or unreadable state starts empty. */ }
@@ -89,7 +96,7 @@ export class CompletionFile {
       } else if (saved) owners.set(id, saved);
     }
     return JSON.stringify({
-      herdr, finished, finishedAgents: Object.fromEntries(agents),
+      herdr, finished: finished.filter(id => !owners.has(id)), finishedAgents: Object.fromEntries(agents),
       ...(owners.size ? { finishedOwners: Object.fromEntries(owners) } : {}),
     });
   }

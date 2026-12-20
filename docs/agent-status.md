@@ -27,9 +27,10 @@ publishes the result.
 It has no queue. A display-only failure reuses the current finish counter.
 If a question or background work holds a failure alert, the hub checks the turn again
 when the wait ends. A replacement question keeps priority. A new turn cancels the old alert.
-On a remote PC the initial roster establishes a baseline. A new failed rest on the same
-bridge is eligible for the user's error alerts. A repeated frame carrying only a plan or
-context update cannot repeat the alert.
+On a remote PC the initial roster establishes the [failure alert baseline](../apps/host/services/machines/remote-failures.ts).
+Only a live event advances that baseline for the same conversation. A refresh can show
+a new failure before the event arrives without consuming its alert. A repeated frame
+carrying only a plan or context update cannot repeat the alert.
 
 ## Status vocabulary
 
@@ -73,6 +74,12 @@ a digest of the reported agent, conversation kind and value. Selection tokens ca
 when the bridge starts again. They apply within one run. A missing session preserves the
 last proof until a later report can confirm or reject it. The file contains no transcript
 or raw conversation path. It cannot establish that a message was sent.
+
+The `finished` array holds entries for which the bridge has no terminal identity.
+Entries tied to a particular terminal live only in `finishedOwners`. An older bridge
+can read the array. If it rewrites the file after a downgrade, it discards the
+terminal-specific finishes along with their ownership evidence. A later upgrade
+cannot assign those finishes to another conversation.
 
 ## Which observation wins
 
@@ -133,7 +140,15 @@ without a more specific rule keeps the runtime's status, including `unknown`.
 | [OpenCode input](../packages/protocol/opencode-input.ts) | A resting agent can have a draft in its terminal. The live frame identifies a draft even when the viewport is scrolled or a different part of the screen is repainting. |
 | [Background tasks](../apps/host/panes/background-wait.ts) | A running count and a wait on the current turn are separate facts. In the [task registry](../packages/protocol/task-agents.ts), Antigravity, Grok and Pi can hold a finish. Kimi and Muse supply a count only. |
 | [Plans and context](../apps/host/panes/session-plan.ts) | Both the terminal and selection must match. A lookup that returns after a switch or close cannot replace a newer plan. |
-| [FAP](../apps/web/src/lib/fap/useFapThread.ts) | An opt-in thread has its own event sequence and turn IDs. A late end cannot settle the active successor. A late response cannot clear a replacement question with the same ID. |
+| [FAP](../apps/web/src/lib/fap/useFapThread.ts) | An opt-in thread has its own event sequence and turn IDs. A late end retires only the ended turn's requests. A late response cannot clear a replacement question with the same ID. |
+
+The [FAP event log](https://github.com/sisyphuslabs/fap/blob/2b7c5e74772d26a0bc75677ec998aa243874b28b/docs/protocol/events.mdx#L229-L238)
+assigns increasing sequence numbers across event kinds. Gaps are valid. The
+[cursor](https://github.com/sisyphuslabs/fap/blob/2b7c5e74772d26a0bc75677ec998aa243874b28b/docs/protocol/events.mdx#L364-L377)
+precedes the first event a subscriber should apply. Vocabulary 2 includes the
+`turn_started` and `turn_ended` lifecycle events. A state summary from another turn
+cannot replace the active ID. Only the [running turn](https://github.com/sisyphuslabs/fap-drivers/blob/a0773849d78db2f6fbf7f8a40df985afed7bef61/scripts/src/core/requests/request-log.ts#L41-L62)
+can accept answers.
 
 ## Updating the contract
 

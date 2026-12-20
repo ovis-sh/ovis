@@ -6,6 +6,7 @@ import type { AccountAddTarget, Machine, MachineSettings, PcUpdateOffer, SetupJo
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { alertStatus } from "../../../../packages/protocol/notify-policy.ts";
 import type { FinishEpochLedger } from "../../panes/finish-epoch-ledger.ts";
+import type { RemoteFailures } from "./remote-failures.ts";
 import { appBuild } from "../updates/app-revision.ts";
 import { type SshConnection, waitsOnTailscale } from "./ssh.ts";
 import { isWssOrigin, type RelayOffer, SERVER_ID_PATTERN } from "../../../../packages/mux/relay-offer.ts";
@@ -96,6 +97,7 @@ export interface Runtime {
   remoteIdentity?: string | undefined; // who the PC is, for its bridges' pins (bridge-pins.ts), as its last setup read it
   move?: { herdr?: Machine["herdr"]; snapshot?: SessionSnapshot; snapshotServer?: string | undefined; ownOvisAt?: SshTarget | null } | undefined;
   finishes: FinishEpochLedger;
+  failures: RemoteFailures;
   ownOffer?: PcUpdateOffer | null | undefined;
   /** the release that offer names (its latest_revision): an update asked for installs only that one */
   offerRevision?: string | undefined;

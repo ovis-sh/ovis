@@ -335,6 +335,32 @@ describe("CompletionTracker", () => {
     expect(tracker.seen("idle")).toBe(true);
   }));
 
+  it("a downgrade cannot turn a conversation-specific finish into a pane-wide one", () => withTempDir("herdr-completion-rollback-", dir => {
+    const file = join(dir, "completions.json");
+    const initialize = () => new CompletionTracker(file, () => "herdr-a");
+    const writer = initialize();
+    writer.ownerOf = id => id === "bound" ? {
+      agent: "codex", terminal_id: "term",
+      agent_session: { agent: "codex", kind: "id", value: "thread", source: "hook" },
+    } : undefined;
+    for (const id of ["bound", "legacy"]) {
+      writer.observe(id, "working", "codex");
+      writer.observe(id, "idle", "codex");
+    }
+    const saved = readFileSync(file, "utf8");
+    expect(initialize().observe("bound", "idle", "codex")).toBe("done");
+    // The older writer reads only the finished array. When another pane
+    // finishes it rewrites all entries it understood and drops unknown fields.
+    const old = JSON.parse(saved) as { herdr: string; finished: string[]; finishedAgents: Record<string, string> };
+    const finished = [...old.finished, "unrelated"];
+    const finishedAgents = Object.fromEntries(finished.map(id => [id, old.finishedAgents[id] ?? "codex"]));
+    writeFileSync(file, JSON.stringify({ herdr: old.herdr, finished, finishedAgents }));
+    const restored = initialize();
+    expect(restored.observe("bound", "idle", "codex")).toBe("idle");
+    expect(restored.observe("legacy", "idle", "codex")).toBe("done");
+    expect(restored.observe("unrelated", "idle", "codex")).toBe("done");
+  }));
+
   it("drops what was kept for another herdr, whose pane ids name other panes, and a broken file", () => withTempDir("herdr-completion-", (dir) => {
     const file = join(dir, "completions.json");
     const before = new CompletionTracker(file, () => "herdr-a");

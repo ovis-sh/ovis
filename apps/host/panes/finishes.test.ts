@@ -212,3 +212,13 @@ it("moves a launch with its terminal and never hides the replacement's work", ()
   expect(launched.settle("q", "working", 103)).toBe("working");
   expect(launched.startedPanes([{ pane_id: "q", agent: "claude" }]).size).toBe(0);
 });
+
+it("a late move cannot put a submitted destination back into startup", () => {
+  const launched = new LaunchedAgents();
+  launched.launched("from", "claude", 100);
+  launched.launched("to", "claude", 110);
+  launched.submitted("to", 115);
+  launched.moved("from", "to");
+  expect(launched.settle("to", "working", 120)).toBe("working");
+  expect(launched.settle("from", "working", 120)).toBe("working");
+});

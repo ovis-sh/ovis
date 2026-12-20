@@ -79,11 +79,16 @@ export class SessionPlans {
     return tracked?.where != null && tracked.key === keyOf(pane);
   }
 
-  /** A new occupant cannot inherit a plan or an unfinished lookup for the old one. */
-  forget(paneId: string): void {
+  /** Omission retains details on the wire. Explicitly clear them on a handoff,
+   * but send no status on a retired address after a move or close. */
+  forget(paneId: string, mode: "handoff" | "retired" = "handoff"): void {
+    const previous = this.panes.get(paneId);
     this.wanted.delete(paneId);
     this.looking.delete(paneId);
     this.panes.delete(paneId);
+    if (!previous || mode === "retired") return;
+    if (previous.summary !== null) this.deps.onChange(paneId, null);
+    if (previous.context !== null) this.deps.onContext?.(paneId, null);
   }
 
   async refresh(panes: HerdrPane[]): Promise<void> {
@@ -92,12 +97,7 @@ export class SessionPlans {
     this.refreshed = true;
     for (const pane of panes) if (pane.agent === "claude" || pane.agent === "codex" || pane.agent === "omo") this.wanted.set(pane.pane_id, keyOf(pane));
     for (const [id, read] of this.looking) if (this.wanted.get(id) !== read.key) this.looking.delete(id);
-    for (const [paneId, tracked] of this.panes) {
-      if (this.wanted.has(paneId)) continue;
-      this.panes.delete(paneId);
-      if (tracked.summary !== null) this.deps.onChange(paneId, null);
-      if (tracked.context !== null) this.deps.onContext?.(paneId, null);
-    }
+    for (const id of this.panes.keys()) if (!this.wanted.has(id)) this.forget(id);
     await Promise.all(panes.map((pane) => this.ensure(pane)));
   }
 

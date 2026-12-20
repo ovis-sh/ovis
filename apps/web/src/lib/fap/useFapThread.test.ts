@@ -699,6 +699,15 @@ describe("useFapThread hook", () => {
       await swapAnswer;
     });
     expect(latest().state.pendingRequests.some(shownWith("sha256:cccc"))).toBe(true);
+    const closing = latest().state.pendingRequests.find(shownWith("sha256:cccc"))!;
+    await act(async () => {
+      const endReceived = received(7);
+      fake.event(subId, { kind: "turn_ended", seq: 7, turn_id: "t1", status: "interrupted", response: "", at: "2026-12-11T00:00:03Z" });
+      await endReceived;
+      await latest().answerRequest(closing, "allow_once");
+    });
+    expect(fake.unread()).toBe(0);
+    expect(latest().state.pendingRequests.some(shownWith("sha256:cccc"))).toBe(false);
   });
 
   it("moves to unavailable on connect() rejection and post-hello link loss, and reconnects on manual retry()", async () => {
@@ -874,6 +883,19 @@ describe("useFapThread hook", () => {
 describe("FAP turn identity", () => {
   const at = "2026-12-11T00:00:00Z";
   const running = () => reduceFapEvent(createInitialFapThreadState(), { kind: "turn_started", seq: 10, at, turn_id: "current", model: "model" });
+
+  it("retires only the ended turn's unanswered cards and keeps the active request", () => {
+    const request = {
+      kind: "request", v: 2, seq: 11, at, turn_id: "old", request_id: "first", request_kind: "approval", title: "First", blocking: true,
+    } as const;
+    const older = reduceFapEvent(running(), request);
+    const both = reduceFapEvent(older, { ...request, seq: 12, request_id: "second", turn_id: "current" });
+    const end = { kind: "turn_ended", seq: 13, at, turn_id: "old", status: "lost", response: "" } as const;
+    const remaining = reduceFapEvent(both, end);
+    expect(remaining.pendingRequests.map(row => row.requestId)).toEqual(["second"]);
+    expect(remaining.activeTurnId).toBe("current");
+    expect(reduceFapEvent(remaining, { ...end, seq: 14, turn_id: "current" }).pendingRequests).toEqual([]);
+  });
 
   it("keeps the current blocking request through an old cursor, replay and unrelated resolution", () => {
     const request = {

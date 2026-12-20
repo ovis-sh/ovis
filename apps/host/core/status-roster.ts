@@ -202,7 +202,8 @@ export class StatusRoster {
         agent: pane.agent ?? null,
         terminal: pane.terminal_id || before?.terminal,
         session: continuedStatusSession(kept, reported),
-        read: newerEvent ? before.read : read,
+        // A same-program event supersedes the read only for the same visit.
+        read: newerEvent && !change ? before.read : read,
         changed: change ? read : before?.changed ?? 0,
         generation: change || !before ? ++this.generation : before.generation,
         ...(!change && before?.event ? { event: before.event } : {}),

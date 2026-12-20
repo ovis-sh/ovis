@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrPane, ServerMessage } from "../../../packages/protocol/protocol.ts";
+import { at, claude as planTranscript } from "../panes/session-plan.fixture.ts";
 import { collectorSnapshot, handlers, useStatusFixtures } from "./status.fake.ts";
 
 const { hub, root } = useStatusFixtures();
@@ -11,6 +12,63 @@ const pane = (agent_status: string, selection = "first", agent = "codex"): Herdr
 });
 
 describe("a status belongs to the selected conversation", () => {
+  it.each(["selection", "terminal", "agent", "close", "move", "absence"] as const)(
+    "clears a live pane's plan and context once and stays silent on retired IDs (%s)", async change => {
+      const file = planTranscript();
+      file.create("First session");
+      file.add({ type: "assistant", timestamp: at(3), message: {
+        role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 100 },
+      } });
+      const h = hub(file.path);
+      const first = pane("idle", "first", "claude");
+      h.herdrSays(first);
+      await h.snapshot();
+      await h.status.plans.refresh([first]);
+      h.status.plans.poll();
+      expect(h.status.plans.summaryOf("p")?.total).toBe(1);
+      expect(h.status.plans.contextOf("p")?.used).toBe(100);
+
+      const frames: ServerMessage[] = [];
+      const send = spyOn(h.client, "send").mockImplementation((raw: string) => { frames.push(JSON.parse(raw)); return 1; });
+      try {
+        if (change === "agent") handlers.onStatus("p", "working", "aider");
+        else if (change === "move") handlers.onPaneMoved("p", "q");
+        else if (change === "close") handlers.onPaneClosed("p");
+        else {
+          if (change === "absence") h.herdrSays();
+          if (change === "terminal") h.herdrSays({ ...first, terminal_id: "new" });
+          if (change === "selection") h.herdrSays(pane("idle", "second", "claude"));
+          await h.snapshot();
+        }
+        const deltas = frames.filter(frame => frame.type === "pane-status").filter(frame => frame.pane_id === "p");
+        if (change === "close" || change === "move" || change === "absence") expect(deltas).toHaveLength(0);
+        else {
+          expect(deltas.filter(frame => frame.plan === null)).toHaveLength(1);
+          expect(deltas.filter(frame => frame.context === null)).toHaveLength(1);
+        }
+      } finally { send.mockRestore(); }
+    });
+
+  it.each(["selection", "terminal"])("drops events from the previous %s while preserving other panes in an overlapping read", async change => {
+    const h = hub();
+    const first = pane("idle", "first", "aider");
+    const peer = { ...first, pane_id: "peer", terminal_id: "other" };
+    h.herdrSays(first, peer);
+    await h.snapshot();
+    const next = change === "selection" ? pane("idle", "second", "aider") : { ...first, terminal_id: "new" };
+    h.herdrSays(next, peer);
+    h.herdrAgents(next, peer);
+    const release = await h.heldSnapshot();
+    handlers.onStatus("p", "blocked", "aider");
+    handlers.onStatus("peer", "working", "aider");
+    const answer = await release();
+    for (const rows of [answer.panes, answer.agents]) {
+      expect(rows[0]).toMatchObject(next);
+      expect(rows[1]?.agent_status).toBe("working");
+    }
+    expect((await h.snapshot()).panes[0]?.agent_status).toBe("idle");
+  });
+
   it.each(["same", "terminal", "thread", "omitted"] as const)(
     "rechecks an unread finish after a bridge restart (report: %s)", async change => {
       const stateDir = mkdtempSync(join(root, "restart-"));
@@ -52,6 +110,8 @@ describe("a status belongs to the selected conversation", () => {
     h.status.hookTurn("p", agent, { turn: "began", prompt: "same" });
     expect((await h.snapshot()).panes[0]?.turn_failed).toBe(true);
     h.status.hookTurn("p", agent, { turn: "began", prompt: "next" });
+    expect(h.lastFailed()).toBe(false);
+    expect(h.last().status).toBe("working");
     expect((await h.snapshot()).panes[0]?.turn_failed).toBeUndefined();
   });
 

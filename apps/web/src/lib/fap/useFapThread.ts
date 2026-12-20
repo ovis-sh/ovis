@@ -475,7 +475,8 @@ export function createInitialFapThreadState(initial?: InitialFapThreadConfig): F
   };
 }
 
-/** A late lifecycle report cannot change a newer turn or its pending question.
+/** The FAP cursor precedes the first deliverable event. Stored sequence
+ * numbers increase across all event kinds and may have gaps (docs/agent-status.md).
  * Check at intake as well as in the reducer. A click can precede the render. */
 function staleStatusEvent(event: Delivered, latest: number | undefined): boolean {
   if (latest === undefined || !("seq" in event) || event.seq > latest) return false;
@@ -803,8 +804,10 @@ function reduceThreadEvent(state: FapThreadState, event: Exclude<ThreadEvent, { 
         });
         timeline = upsertTimeline(timeline, "message", id);
       }
-      // A delayed result can fill in its own history, never finalize another turn.
-      if (base.activeTurnId && event.turn_id !== base.activeTurnId) return { ...base, messages, timeline };
+      // Only the live turn can take answers. A late end retires its own
+      // requests even when the next turn has already opened another card.
+      const pendingRequests = base.pendingRequests.filter(request => request.turnId !== event.turn_id);
+      if (base.activeTurnId && event.turn_id !== base.activeTurnId) return { ...base, messages, timeline, pendingRequests };
       return {
         ...base,
         turnStatus: "idle",
@@ -813,6 +816,7 @@ function reduceThreadEvent(state: FapThreadState, event: Exclude<ThreadEvent, { 
         lastTurnStatus: event.status,
         lastTurnError: event.error,
         interrupting: false,
+        pendingRequests,
         messages,
         timeline,
       };
@@ -1201,6 +1205,10 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
           } else if (line?.kind === "request_resolved") {
             const request = receivedRequestsRef.current.get(line.request_id);
             if (request && sameRequestTurn(request, line)) receivedRequestsRef.current.delete(line.request_id);
+          } else if (event.kind === "turn_ended") {
+            for (const [id, request] of receivedRequestsRef.current) {
+              if (request.turnId === event.turn_id) receivedRequestsRef.current.delete(id);
+            }
           }
           dispatch({ type: "event", event });
           if (isEntityLine(event) && event.kind === "replay_complete") {
