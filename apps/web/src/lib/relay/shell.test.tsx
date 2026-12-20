@@ -1,3 +1,4 @@
+import { drain } from "../test-helpers.ts";
 import { createShellTestPage } from "./shell.fixture.ts";
 import { SERVICE, deviceStore as pairedDevices, shellMount, shellProps, signedInStore, until } from "./shellMount.fixture.ts";
 import { sweepLocks } from "./pcSweepLocks.fixture.ts";
@@ -64,7 +65,6 @@ async function untilStored(holds: () => boolean): Promise<void> {
     await next;
   }
 }
-const drain = async (): Promise<void> => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); };
 
 describe("the hosted shell's front page", () => {
   let browser: ReturnType<typeof createShellTestPage>;

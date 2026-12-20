@@ -1,3 +1,4 @@
+import { drain } from "../test-helpers.ts";
 import { createShellTestPage } from "./shell.fixture.ts";
 import { SERVICE, deviceStore, shellMount, shellProps, signedInStore, until } from "./shellMount.fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
@@ -18,7 +19,6 @@ const AP = "wss://relay-ap.ovis.sh";
 
 const keyFor = () => { const pair = generateKeyPair(); return { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey) }; };
 
-const drain = async (): Promise<void> => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); };
 
 describe("the hosted shell's front page", () => {
   let browser: ReturnType<typeof createShellTestPage>;

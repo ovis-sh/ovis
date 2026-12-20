@@ -68,3 +68,8 @@ export function memoryStorage(initial: Record<string, string> = {}): Storage {
     clear: () => { data.clear(); },
   };
 }
+
+/** Let already queued promise chains finish in this turn, without advancing Bun's fake timers. */
+export function drain(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
