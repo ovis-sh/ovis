@@ -403,7 +403,7 @@ export function createInitialFapThreadState(initial?: InitialFapThreadConfig): F
 function staleStatusEvent(event: Delivered, latest: number | undefined): boolean {
   if (latest === undefined || !("seq" in event) || event.seq > latest) return false;
   switch (event.kind) {
-    case "cursor": case "state": case "turn_started": case "turn_ended":
+    case "cursor": case "state": case "config": case "turn_started": case "turn_ended":
     case "request": case "request_resolved": return true;
     default: return false;
   }
@@ -778,7 +778,7 @@ type ReducerAction =
   | { readonly type: "reset"; readonly initial?: InitialFapThreadConfig | undefined }
   | { readonly type: "event"; readonly event: Delivered }
   | { readonly type: "set_interrupting"; readonly interrupting: boolean }
-  | { readonly type: "set_config"; readonly field: ConfigField; readonly value: string; readonly previous: string | undefined }
+  | { readonly type: "set_config"; readonly field: ConfigField; readonly value: string; readonly revision: number }
   | { readonly type: "merge_models"; readonly models: readonly PaneModelChoice[] }
   | { readonly type: "resolve_request_optimistic"; readonly requestId: string; readonly seq: number }
   | { readonly type: "mark_subagent_cancelling"; readonly entityId: string }
@@ -799,7 +799,7 @@ function threadReducer(state: FapThreadState, action: ReducerAction): FapThreadS
       return state.interrupting === action.interrupting ? state : { ...state, interrupting: action.interrupting };
     case "set_config":
       // A live config event received while the request was out is more recent than the local choice.
-      if (state.config[action.field] !== action.previous) return state;
+      if (state.config.revision[action.field] !== action.revision) return state;
       return { ...state, config: selectConfig(state.config, action.field, action.value) };
     case "merge_models":
       return { ...state, config: mergeModels(state.config, action.models) };
@@ -1174,15 +1174,15 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     const handle = threadRef.current;
     if (!handle || readOnlyRef.current || changing.current || !value.trim()) return;
     if (field === "model" ? !canSetModel : !canSetReasoning) return;
-    const previous = stateRef.current.config[field];
-    if (value === previous) return;
+    const { config } = stateRef.current;
+    if (value === config[field]) return;
     changing.current = handle;
     setPendingConfig({ field, value });
     setActionError(undefined);
     try {
       if (field === "model") await handle.setModel(value);
       else await handle.setReasoning(value);
-      if (threadRef.current === handle) dispatch({ type: "set_config", field, value, previous });
+      if (threadRef.current === handle) dispatch({ type: "set_config", field, value, revision: config.revision[field] });
     } catch (error) {
       if (threadRef.current === handle) handleActionFailure(error, field === "model" ? "Failed to change model." : "Failed to change reasoning level.");
     } finally {

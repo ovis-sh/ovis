@@ -14,6 +14,8 @@ export interface FapConfigState {
   readonly availableModels: readonly string[];
   readonly availableReasoning: readonly string[];
   readonly modelLabels: ReadonlyMap<string, string>;
+  /** Each field can change and return to its earlier value before a request settles. */
+  readonly revision: Readonly<Record<ConfigField, number>>;
 }
 
 export type ConfigField = "model" | "reasoning";
@@ -49,12 +51,15 @@ export function initialConfig(initial?: InitialFapThreadConfig): FapConfigState 
     availableModels: selectedFirst(model, fapChoices(initial?.availableModels).map(({ id }) => id)),
     availableReasoning: selectedFirst(reasoning, fapChoices(initial?.availableReasoning ?? ["low", "medium", "high"]).map(({ id }) => id)),
     modelLabels: new Map(),
+    revision: { model: 0, reasoning: 0 },
   };
 }
 
 export function selectConfig(config: FapConfigState, field: ConfigField, value: string): FapConfigState {
-  if (field === "model") return { ...config, model: value, availableModels: selectedFirst(value, config.availableModels) };
-  return { ...config, reasoning: value, availableReasoning: selectedFirst(value, config.availableReasoning) };
+  if (config[field] === value) return config;
+  const revision = { ...config.revision, [field]: config.revision[field] + 1 };
+  if (field === "model") return { ...config, revision, model: value, availableModels: selectedFirst(value, config.availableModels) };
+  return { ...config, revision, reasoning: value, availableReasoning: selectedFirst(value, config.availableReasoning) };
 }
 
 export function mergeModels(config: FapConfigState, choices: readonly PaneModelChoice[]): FapConfigState {
@@ -77,9 +82,11 @@ export function mergeConfigOptions(current: FapConfigState, options: readonly Js
       config = mergeModels(config, fapChoices(raw));
     } else if (["reasoning", "reasoning_effort", "thinking", "thinking_level"].includes(key)) {
       // A model's own levels supersede the initial fallback and the previous model's levels.
-      const reasoning = value ?? config.reasoning;
-      const levels = Array.isArray(raw) ? fapChoices(raw).map(({ id }) => id) : config.availableReasoning;
-      config = { ...config, reasoning, availableReasoning: selectedFirst(reasoning, levels) };
+      if (value) config = selectConfig(config, "reasoning", value);
+      if (Array.isArray(raw)) {
+        const levels = fapChoices(raw).map(({ id }) => id);
+        config = { ...config, availableReasoning: selectedFirst(config.reasoning, levels) };
+      }
     }
   }
   return config;

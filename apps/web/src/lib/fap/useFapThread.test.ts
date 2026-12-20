@@ -466,6 +466,34 @@ describe("useFapThread hook", () => {
     expect(fake.unread()).toBe(0);
   });
 
+  it.each(["model", "reasoning"] as const)("keeps a newer %s that changed back before the local reply", async (field) => {
+    const fake = fakeSocket();
+    const { latest, waitForState } = await mountHook({
+      threadId: "thr-choices", bootId: "boot-1", support: socketSupport(fake), model: "one", reasoning: "low",
+      availableModels: ["one", "two"], availableReasoning: ["low", "high"],
+    });
+    await replyNext(fake, THREAD_HELLO);
+    const sub = (await fake.next())["id"];
+    await fake.next(); // credit
+    await act(async () => fake.reply(sub, { sub }));
+    const [original, wanted] = field === "model" ? ["one", "two"] as const : ["low", "high"] as const;
+    let pending!: Promise<void>;
+    await act(async () => { pending = field === "model" ? latest().setModel(wanted) : latest().setReasoning(wanted); });
+    const change = await fake.next();
+    const config = (seq: number, currentValue: string) => fake.event(sub, {
+      kind: "config", v: 2, seq, turn_id: "t1", at: "2026-12-11T00:00:01Z", options: [{ id: field, currentValue }],
+    });
+    await act(async () => { config(1, wanted); config(2, original); });
+    await waitForState((value) => value.state.lastSeq === 2, "latest config");
+    await act(async () => {
+      config(1, wanted);
+      fake.reply(change["id"], { kind: "ok" });
+      await pending;
+    });
+    expect(latest().state.config[field]).toBe(original);
+    expect(latest().pendingConfig).toBeNull();
+  });
+
   it("skips models prefetch when harness is omitted and sends level on setReasoning", async () => {
     const fake = fakeSocket();
     const support = socketSupport(fake);
