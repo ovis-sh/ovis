@@ -429,11 +429,16 @@ describe("the code made for a PC in no account", () => {
         expect(store.linkAccountKey(phone.id, key, key, "acct_1")).not.toBeNull();
         expect(() => store.pairingForNoAccount(null, expired + 1)).toThrow(PcInAccountError);
       } else {
+        const closedAt: number[] = [];
+        store.onRevoke(phone.id, () => closedAt.push(clock.now()));
         clock.advance(PAIRING_LINK_MS - 5_000 - 1_500);
         expect(retry()).toBe(2);
         clock.advance(1_499);
         expect(retry()).toBe(1);
+        expect(closedAt).toEqual([]);
         clock.advance(1);
+        // Reading the code also expires old rows. Its timer must close the session without that read.
+        expect(closedAt).toEqual([30_000]);
         const next = store.pairingForNoAccount(null, expired);
         expect(next.code).toMatch(/^\d{6}$/);
         expect(store.activePairing(expired)).toEqual(next);
