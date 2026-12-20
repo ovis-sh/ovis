@@ -20,6 +20,7 @@ const workspace: WorkspaceInfo = {
 
 describe("WorktreeDialog", () => {
   let page: Page;
+  let createdAgent: unknown;
   const HTMLElementBefore = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
 
   beforeEach(() => {
@@ -30,12 +31,16 @@ describe("WorktreeDialog", () => {
       writable: true,
       value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     });
+    createdAgent = undefined;
     spyOn(globalThis, "fetch").mockImplementation(
       Object.assign(
-        async (input: string | URL | Request) => {
+        async (input: string | URL | Request, init?: RequestInit) => {
           const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.includes("/agents/models")) return Response.json({ models: [{ id: "gpt-6-mini", label: "GPT-6 Mini" }], efforts: [] });
           if (url.includes("/agents")) return Response.json({ agents: [{ kind: "codex", label: "Codex" }] });
           if (url.includes("/worktree/create")) {
+            if (typeof init?.body !== "string") throw new Error("Expected a JSON launch request");
+            createdAgent = JSON.parse(init.body).agent;
             return Response.json({ workspace_id: "w2", pane_id: "p2", path: "/wt/feat", branch: "feat", agent_started: true });
           }
           if (url.includes("/worktree/list")) {
@@ -115,6 +120,20 @@ describe("WorktreeDialog", () => {
     expect(opened[0]?.workspace_id).toBe("w2");
     await dispatchEscape(trigger);
     expect(closed).toBe(1);
+  });
+
+  it("starts the selected worktree agent on this launch's model", async () => {
+    page.window.localStorage.setItem("ovis:new-session-agent", "codex");
+    await page.render(<SettingsProvider>
+      <WorktreeDialog mode="create" workspace={workspace} onClose={() => {}} onOpened={() => {}} />
+    </SettingsProvider>);
+    await act(async () => { document.querySelector<HTMLButtonElement>("button#worktree-model")!.click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-model-id="gpt-6-mini"]')!.click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-effort-id=""]')!.click(); });
+    await act(async () => {
+      document.querySelector("form.worktree-modal")!.dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(createdAgent).toEqual({ kind: "codex", args: ["--model", "gpt-6-mini"] });
   });
 
   it("lists worktree rows in open mode with preserved markers", async () => {

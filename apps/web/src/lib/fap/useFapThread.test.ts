@@ -13,6 +13,17 @@ import {
 } from "./useFapThread.ts";
 
 describe("reduceFapEvent", () => {
+  it("keeps the labels and levels the thread reports, dropping a previous model's unsupported levels", () => {
+    const state = createInitialFapThreadState({ availableReasoning: ["low", "high", "max"] });
+    const next = reduceFapEvent(state, { kind: "config", v: 2, seq: 1, turn_id: "t1", at: "2026-12-11T00:00:01Z", options: [
+      { id: "model", currentValue: "agent/small", options: [{ value: "agent/small", label: "Small" }, "other"] },
+      { id: "thinking_level", currentValue: "low", options: ["off", "low"] },
+    ] });
+    expect(next.config.modelLabels.get("agent/small")).toBe("Small");
+    expect(next.config.availableReasoning).toEqual(["low", "off"]);
+    expect(next.config.availableModels).toEqual(["agent/small", "other"]);
+  });
+
   it("reduces V2 messages, streaming chunks, tool calls, plans, subagents, usage, config, requests, notices, and turns", () => {
     let state = createInitialFapThreadState({ model: "claude-sonnet-4-5" });
 
@@ -359,13 +370,30 @@ describe("useFapThread hook", () => {
         params: { op: "models", params: { harness: "codex" } },
       });
 
-      await act(async () => fake.reply(modelsFrame!["id"], { kind: "ok", models: ["gpt-5.4", "gpt-5.4-mini"] }));
+      await act(async () => fake.reply(modelsFrame!["id"], { kind: "ok", models: ["gpt-5.4", { id: "gpt-5.4-mini", name: "GPT-5.4 Mini" }] }));
 
       await waitForState(
         (state) => state.state.config.availableModels.length === 2,
         "prefetched model list",
       );
       expect(latest().state.config.availableModels).toEqual(["gpt-5.4", "gpt-5.4-mini"]);
+      expect(latest().state.config.modelLabels.get("gpt-5.4-mini")).toBe("GPT-5.4 Mini");
+      expect(latest().state.config.model).toBeUndefined();
+
+      let pending!: Promise<void>;
+      await act(async () => { pending = latest().setModel("gpt-5.4-mini"); });
+      const change = await fake.next();
+      expect(change["params"]).toMatchObject({ op: "thread_set_model", params: { model: "gpt-5.4-mini" } });
+      expect(latest().pendingConfig).toEqual({ field: "model", value: "gpt-5.4-mini" });
+      await act(async () => { await latest().setReasoning("high"); });
+      expect(fake.unread()).toBe(0);
+      await act(async () => {
+        fake.reply(change["id"], { kind: "error", error: { code: "model_not_found", message: "No longer listed" } });
+        await pending;
+      });
+      expect(latest().pendingConfig).toBeNull();
+      expect(latest().state.config.model).toBeUndefined();
+      expect(latest().actionError).toBeDefined();
     } finally {
       await act(async () => {
         await client.close();
@@ -420,6 +448,22 @@ describe("useFapThread hook", () => {
 
     expect(latest().state.subagents[0]).toMatchObject({ id: "sub-1", state: "running", cancellable: true });
     expect(latest().actionError).toBe("Failed to reach the Ovis host.");
+  });
+
+  it("does not send model or reasoning changes when the link omits their operations", async () => {
+    const fake = fakeSocket();
+    const { latest } = await mountHook({ threadId: "thr-fixed", bootId: "boot-1", support: socketSupport(fake), availableModels: ["one", "two"] });
+    await replyNext(fake, { ...THREAD_HELLO, ops: ["thread_send"] });
+    const subscribe = await fake.next();
+    await fake.next(); // credit
+    await act(async () => fake.reply(subscribe["id"], { sub: subscribe["id"] }));
+    expect(latest().canSetModel).toBe(false);
+    expect(latest().canSetReasoning).toBe(false);
+    await act(async () => {
+      await latest().setModel("two");
+      await latest().setReasoning("high");
+    });
+    expect(fake.unread()).toBe(0);
   });
 
   it("skips models prefetch when harness is omitted and sends level on setReasoning", async () => {
