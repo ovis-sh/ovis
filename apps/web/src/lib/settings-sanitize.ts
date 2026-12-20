@@ -18,7 +18,7 @@ import { sanitizeTabPins } from "./tabPins.ts";
 import { WEB_LINK_TARGETS } from "./webPanel.ts";
 import { FILE_OPEN_TARGETS } from "./filePresentation.ts";
 import { CLAUDE_EFFORTS, CLAUDE_LAUNCH_MODES, CODEX_EFFORTS, CODEX_LAUNCH_MODES, launchChoiceFault, sanitizeAgentModels, sanitizeAgentPermissions } from "./agentLaunchMode.ts";
-import { CHAT_WIDTHS, DEFAULT_SETTINGS, DIFF_STYLES, isDictationLanguage, TERMINAL_DISPLAY_MODES, VOICE_BUTTONS, VOICE_ENGINES, WORKING_STYLES, type AgentSort, type ChatWidth, type FileFontBase, type Settings, type TerminalDisplayMode, type VoiceButton, type VoiceEngineChoice, type WorkingStyle } from "./settings-model.ts";
+import { CHAT_WIDTHS, CORNERS, DEFAULT_SETTINGS, DIFF_STYLES, isDictationLanguage, TERMINAL_DISPLAY_MODES, VOICE_BUTTONS, VOICE_ENGINES, WORKING_STYLES, type AgentSort, type ChatWidth, type Corners, type FileFontBase, type Settings, type TerminalDisplayMode, type VoiceButton, type VoiceEngineChoice, type WorkingStyle } from "./settings-model.ts";
 
 export const QUICK_REPLIES_MAX = 12;
 export const USAGE_KEYS_MAX = 64;
@@ -93,6 +93,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     herdrPrefixKeys: typeof record["herdrPrefixKeys"] === "boolean" ? record["herdrPrefixKeys"] : DEFAULT_SETTINGS.herdrPrefixKeys,
     theme,
     density: density === "compact" || density === "comfortable" ? density : DEFAULT_SETTINGS.density,
+    corners: CORNERS.includes(record["corners"] as Corners) ? record["corners"] as Corners : DEFAULT_SETTINGS.corners,
     sidebarRows: record["sidebarRows"] === "one" || record["sidebarRows"] === "two" ? record["sidebarRows"] : DEFAULT_SETTINGS.sidebarRows,
     sidebarFilter: typeof record["sidebarFilter"] === "boolean" ? record["sidebarFilter"] : DEFAULT_SETTINGS.sidebarFilter,
     sidebarContext: typeof record["sidebarContext"] === "boolean" ? record["sidebarContext"] : DEFAULT_SETTINGS.sidebarContext,

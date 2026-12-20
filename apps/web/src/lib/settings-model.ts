@@ -17,6 +17,8 @@ import type { FileOpenTarget } from "./filePresentation.ts";
 import type { CLAUDE_EFFORTS, CODEX_EFFORTS, LaunchDefaultsByAgent, AgentPermissions, ClaudeLaunchMode, CodexLaunchMode } from "./agentLaunchMode.ts";
 
 export type Density = "compact" | "comfortable";
+export const CORNERS = ["rounded", "square"] as const;
+export type Corners = (typeof CORNERS)[number];
 export type PhoneTabs = "row" | "header";
 export type SidebarRows = "one" | "two";
 export type AgentOrder = "waiting" | "workspace" | "activity";
@@ -81,6 +83,7 @@ export interface Settings {
   herdrPrefixKeys: boolean;
   theme: ThemeSetting;
   density: Density;
+  corners: Corners;
   phoneTabs: PhoneTabs;
   sidebarRows: SidebarRows;
   sidebarFilter: boolean;
@@ -285,6 +288,7 @@ export const DEFAULT_SETTINGS: Settings = {
   herdrPrefixKeys: false,
   theme: "system",
   density: "comfortable",
+  corners: "rounded",
   phoneTabs: "row",
   sidebarRows: "one",
   sidebarFilter: false,

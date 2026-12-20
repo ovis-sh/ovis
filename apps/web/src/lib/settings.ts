@@ -59,7 +59,7 @@ type TelemetrySourceSettings = Omit<Settings,
   | "piApprovals" | "agentPermissions" | "agentModels"
   | "followHerdrFocus" | "sidebarPeek" | "sidebarBackgroundWorkspaces" | "codexDrag" | "composerArtifacts" | "composerPasteSend" | "composerAttachLongPaste" | "composerBtw" | "terminalMirrorWrap" | "terminalDisplayMode" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "sidebarHideAgentsList" | "sidebarListSwitch" | "sidebarLists" | "foldHelpers" | "pcLoad"
   | "expandThinking" | "foldWork" | "foldUpdates" | "customThemes" | "markdownStyle" | "autoTabNames" | "voiceEngine" | "agentGroups" | "agentGroupSort" | "agentSort" | "terminalImages" | "terminalScrollbackMb" | "predictiveEcho" | "predictiveEchoUnderline" | "terminalRenderer" | "terminalAttachButton"
-  | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "chatKeyRow" | "terminalDoubleTapPaste" | "keyBarHaptics" | "terminalSecretField" | "terminalLineHeight" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs" | "workingStyle">;
+  | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "chatKeyRow" | "terminalDoubleTapPaste" | "keyBarHaptics" | "terminalSecretField" | "terminalLineHeight" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs" | "corners" | "workingStyle">;
 
 function differsFromDefault(value: unknown, defaultValue: unknown): boolean {
   return JSON.stringify(value) !== JSON.stringify(defaultValue);
@@ -130,7 +130,7 @@ export const SETTING_SCOPE = {
   agentMarks: "shared", agentLocks: "shared", lockedAgents: "shared", pinnedTabs: "shared", opencodeParentEnds: "shared", ompHeldFiles: "shared", restoreReplacedServer: "shared", restoreLostScreen: "shared", agentNamedGroups: "shared", agentGroupNames: "shared", agentGroupOf: "shared", autoSendQueued: "shared", autoTabNames: "shared", showThinking: "shared", quickReplies: "shared",
   showQuickReplies: "shared", showUsage: "shared", showPullRequests: "shared", usageCount: "shared",
   usageGlance: "shared", usageSort: "shared", usageSource: "shared", usageOrder: "shared", usageHidden: "shared", defaultView: "device", suggestionChip: "device",
-  terminalInputMode: "device", keyBarExtras: "device", keyBarItems: "device", keyBarCustomItems: "device", keyBarOwnKeys: "device", keyBarRevision: "device", keyBarCustomStyle: "device", shortcutOverrides: "device", herdrPrefixKeys: "device", density: "device", phoneTabs: "device",
+  terminalInputMode: "device", keyBarExtras: "device", keyBarItems: "device", keyBarCustomItems: "device", keyBarOwnKeys: "device", keyBarRevision: "device", keyBarCustomStyle: "device", shortcutOverrides: "device", herdrPrefixKeys: "device", density: "device", corners: "device", phoneTabs: "device",
   terminalFontSize: "device",
   terminalLineHeight: "device",
   terminalWheelSpeed: "device", terminalFontFamily: "device", paneClipboard: "device", releasePaneAway: "device",
@@ -265,6 +265,7 @@ export const AGENT_GROUP_SORT_STORAGE_KEY = "ovis:agent-group-sort";
 /** the Agents list header's sort (AgentSort), in a key of its own for the same reason */
 export const AGENT_SORT_STORAGE_KEY = "ovis:agent-sort";
 export const PHONE_TABS_STORAGE_KEY = "ovis:phone-tabs";
+export const CORNERS_STORAGE_KEY = "ovis:corners";
 export const WORKING_STYLE_STORAGE_KEY = "ovis:working-style";
 /** Settings → Voice input → Speech recognition, in a key of its own: an older tab's whole-record save would put it back on Auto. */
 export const VOICE_ENGINE_STORAGE_KEY = "ovis:voice-engine";
@@ -439,6 +440,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["markdownStyle", MARKDOWN_STYLE_STORAGE_KEY],
   ["voiceEngine", VOICE_ENGINE_STORAGE_KEY],
   ["phoneTabs", PHONE_TABS_STORAGE_KEY],
+  ["corners", CORNERS_STORAGE_KEY],
   ["workingStyle", WORKING_STYLE_STORAGE_KEY],
   ["uiFontFamily", UI_FONT_STORAGE_KEY],
   ["terminalMirrorWrap", MIRROR_WRAP_STORAGE_KEY],
@@ -540,7 +542,7 @@ export function loadSettings(): Settings {
   const barInMain = typeof main === "object" && main !== null && (Array.isArray((main as Record<string, unknown>)["keyBarItems"]) || Array.isArray((main as Record<string, unknown>)["keyBarExtras"]));
   const merged = stored.themes === null ? settings : sanitizeSettings({ ...settings, ...stored.themes });
   const voiceLanguage = readStorageJson(VOICE_LANGUAGE_STORAGE_KEY);
-  const { agentGroups, agentGroupSort, agentSort, usageSort, usageSource, phoneTabs, workingStyle, keyBarCustomStyle, voiceEngine, sidebarLists, terminalScrollbackMb, predictiveEcho, terminalDisplayMode } = sanitizeSettings({
+  const { agentGroups, agentGroupSort, agentSort, usageSort, usageSource, phoneTabs, corners, workingStyle, keyBarCustomStyle, voiceEngine, sidebarLists, terminalScrollbackMb, predictiveEcho, terminalDisplayMode } = sanitizeSettings({
     agentGroups: readStorageJson(AGENT_GROUPS_STORAGE_KEY),
     agentSort: readStorageJson(AGENT_SORT_STORAGE_KEY),
     usageSort: readStorageJson(USAGE_SORT_STORAGE_KEY) ?? merged.usageSort,
@@ -548,6 +550,7 @@ export function loadSettings(): Settings {
     sidebarLists: readStorageJson(SIDEBAR_LISTS_STORAGE_KEY),
     agentGroupSort: readStorageJson(AGENT_GROUP_SORT_STORAGE_KEY),
     phoneTabs: readStorageJson(PHONE_TABS_STORAGE_KEY),
+    corners: readStorageJson(CORNERS_STORAGE_KEY),
     workingStyle: readStorageJson(WORKING_STYLE_STORAGE_KEY),
     keyBarCustomStyle: readStorageJson(KEY_BAR_CUSTOM_STYLE_STORAGE_KEY),
     voiceEngine: readStorageJson(VOICE_ENGINE_STORAGE_KEY),
@@ -567,6 +570,7 @@ export function loadSettings(): Settings {
     sidebarFilter: readBool(SIDEBAR_FILTER_STORAGE_KEY, DEFAULT_SETTINGS.sidebarFilter),
     pcLoad: readChosen(PC_LOAD_STORAGE_KEY),
     phoneTabs,
+    corners,
     workingStyle,
     voiceEngine,
     voiceLanguage: isDictationLanguage(voiceLanguage) ? voiceLanguage : merged.voiceLanguage,
@@ -711,6 +715,7 @@ export function applyToDocument(settings: Settings, entry: DrawnTheme, language:
   if (getComputedStyle(root).getPropertyValue(entry.vars === undefined ? "--bg" : "--pdf-page").trim() !== "") root.style.removeProperty("background-color");
   else root.style.backgroundColor = entry.bg;
   root.dataset["density"] = settings.density;
+  root.dataset["corners"] = settings.corners;
   root.dataset["chatWidth"] = settings.chatWidth;
   root.dataset["marks"] = settings.agentMarks;
   root.dataset["markdownStyle"] = settings.markdownStyle;
@@ -766,18 +771,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {
-      if (event.storageArea !== window.localStorage || (event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== VOICE_ENGINE_STORAGE_KEY && event.key !== VOICE_LANGUAGE_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== WORKING_STYLE_STORAGE_KEY && event.key !== FOLD_WORK_STORAGE_KEY && event.key !== FOLD_UPDATES_STORAGE_KEY && event.key !== TERMINAL_SECRET_FIELD_STORAGE_KEY && event.key !== TERMINAL_DISPLAY_MODE_STORAGE_KEY && event.key !== TERMINAL_LINE_HEIGHT_STORAGE_KEY && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== KEY_BAR_REVISION_STORAGE_KEY && event.key !== KEY_BAR_CUSTOM_STYLE_STORAGE_KEY && event.key !== SIDEBAR_LISTS_STORAGE_KEY && event.key !== SIDEBAR_LIST_SWITCH_STORAGE_KEY && event.key !== COMPOSER_ATTACH_LONG_PASTE_STORAGE_KEY && event.key !== RENDERER_KEY && event.key !== null)) return;
+      if (event.storageArea !== window.localStorage || (event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== VOICE_ENGINE_STORAGE_KEY && event.key !== VOICE_LANGUAGE_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== CORNERS_STORAGE_KEY && event.key !== WORKING_STYLE_STORAGE_KEY && event.key !== FOLD_WORK_STORAGE_KEY && event.key !== FOLD_UPDATES_STORAGE_KEY && event.key !== TERMINAL_SECRET_FIELD_STORAGE_KEY && event.key !== TERMINAL_DISPLAY_MODE_STORAGE_KEY && event.key !== TERMINAL_LINE_HEIGHT_STORAGE_KEY && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== KEY_BAR_REVISION_STORAGE_KEY && event.key !== KEY_BAR_CUSTOM_STYLE_STORAGE_KEY && event.key !== SIDEBAR_LISTS_STORAGE_KEY && event.key !== SIDEBAR_LIST_SWITCH_STORAGE_KEY && event.key !== COMPOSER_ATTACH_LONG_PASTE_STORAGE_KEY && event.key !== RENDERER_KEY && event.key !== null)) return;
       // the recognition another tab chose: audio must not keep going where this tab last sent it; the phone's tab
       // placement is the device's, so a tab still open moves its row with the one that changed it; so does where a
       // password is typed, and what draws a terminal. The key bar is the device's as well: a tab still open draws the bar another tab
       // arranged, in the style it chose, and an edit made here is never made on a bar that tab has since changed; the
       // sidebar switch and its lists too, so a tab still open never keeps a choice it would not open with
       const loaded = loadSettings();
-      const { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, foldWork, foldUpdates, terminalSecretField, terminalDisplayMode, terminalLineHeight, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer } = loaded;
+      const { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, corners, workingStyle, foldWork, foldUpdates, terminalSecretField, terminalDisplayMode, terminalLineHeight, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer } = loaded;
       // the arrays this tab holds stay the same ones while their keys are the same: an unrelated save redraws no bar
       const bar = <K extends "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys">(key: K): Settings[K] =>
         JSON.stringify(loaded[key]) === JSON.stringify(held.current[key]) ? held.current[key] : loaded[key];
-      const taken = { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, foldWork, foldUpdates, terminalSecretField, terminalDisplayMode, terminalLineHeight, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer, keyBarItems: bar("keyBarItems"), keyBarCustomItems: bar("keyBarCustomItems"), keyBarOwnKeys: bar("keyBarOwnKeys") };
+      const taken = { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, corners, workingStyle, foldWork, foldUpdates, terminalSecretField, terminalDisplayMode, terminalLineHeight, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer, keyBarItems: bar("keyBarItems"), keyBarCustomItems: bar("keyBarCustomItems"), keyBarOwnKeys: bar("keyBarOwnKeys") };
       stored.current = { ...stored.current, ...taken };
       advance({ ...held.current, ...taken });
     };
