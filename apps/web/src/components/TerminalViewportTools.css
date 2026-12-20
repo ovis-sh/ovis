@@ -31,8 +31,8 @@
 @media (hover: hover) {
   .terminal-jump-bottom:hover:not(:disabled) {
     background: color-mix(in srgb, var(--bg-hover) 86%, transparent);
-    border-color: var(--border-input);
-    box-shadow: var(--shadow-pop), var(--surface-highlight);
+    border-color: var(--border-hairline-active);
+    box-shadow: var(--shadow-menu);
   }
 }
 @media (pointer: coarse) {
