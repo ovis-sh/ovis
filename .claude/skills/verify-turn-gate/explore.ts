@@ -603,7 +603,7 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
       }
       out.push([`Discard ${r.message.id}`, (_w, inst) => { inst.discard(item(inst, r.message.id)); }]);
     }
-    // ---- Native transcript confirms an uncertain row: pending.ts reconcileCodexDeliveries -> PendingInputs.confirmRecorded ----
+    // ---- Native transcript confirms an uncertain row: pending.ts reconcileCodexDeliveries and reconcileAgyDeliveries -> PendingInputs.confirmRecorded ----
     if (live && free(w0.pane)) for (const r of inst0.records.values()) {
       if (r.paneId !== w0.pane || r.inFlight || r.message.state !== "uncertain") continue;
       out.push([`${r.message.id}: native transcript confirms it (confirmRecorded)`, (_w, inst) => { inst.confirmRecorded(item(inst, r.message.id), () => true); }]);

@@ -78,7 +78,12 @@ function pane() {
     on.keys = (pressed) => { keys?.(pressed); if (pressed.includes("Enter")) entered = reads; };
     on.read = (count) => { if (entered > 0) run(count - entered); };
   };
-  return { resolve, delivery, page, typed, now, on, settled, event, queue, rows, results, sendNow, queuesOnEnter, afterEnter, selection };
+  /** what server-core's transcriptChanged runs once the conversation monitor sees the pane's ledger change */
+  const transcriptChanged = async (): Promise<void> => {
+    await Promise.all([delivery.reconcilePiDeliveries("p"), delivery.reconcileCodexDeliveries("p"), delivery.reconcileAgyDeliveries("p")]);
+    await settled();
+  };
+  return { resolve, delivery, page, typed, now, on, settled, event, queue, rows, results, sendNow, queuesOnEnter, afterEnter, selection, transcriptChanged };
 }
 
 it.each(["", "\nGemini 4 Neon (High) · Auto · ctx 26% · 5h 4%"])("hands a follow-up to Agy's queue with one Enter (custom status %p)", async extra => {
@@ -472,6 +477,93 @@ describe("Send now on a working agy (#4325)", () => {
     await d.settled();
     expect(d.typed).toEqual(["paste:X", "Enter"]);
     expect(d.results.at(-1)).toEqual({ ok: false, code: "agy_send_now_queued" });
+  });
+
+  // `"queuedMessages": "send-immediately"` (#6898): agy takes the message off its box at Enter and draws no queued row,
+  // but records its USER_INPUT only when the tool call at work ends, seconds after the steering window gave up
+  const step = (type: string, index: number) => JSON.stringify({ step_index: index, type, content: "Checking." }) + "\n";
+
+  it.each([false, true])("settles the row once agy records the input after its tool call ends (#6898, own step before Enter: %p)", async (stepFirst) => {
+    const { d, store, path } = receipt(input("an earlier request"));
+    d.resolve.mockResolvedValue(store);
+    d.event("working");
+    await d.queue("X");
+    spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard) => {
+      // agy can write a step of its own between the capture and the Enter's write
+      if (stepFirst && keys.includes("Enter")) appendFileSync(path, step("PLANNER_RESPONSE", 1));
+      if (guard && !guard()) throw new herdr.HerdrError("cancelled", "write withheld");
+      d.typed.push(keys.join(","));
+    });
+    const [row] = d.delivery.pending.list(d.page as never, "p") as Row[];
+    await d.sendNow("X");
+    await d.settled();
+    expect(d.results.at(-1)).toEqual({ ok: false, code: "agy_send_now_queued" });
+    expect(d.rows()).toEqual(["X uncertain"]);
+    // the tool call ends: agy records the input it took, then works on it
+    appendFileSync(path, input("X", 2) + step("PLANNER_RESPONSE", 3));
+    await d.transcriptChanged();
+    expect(d.rows()).toEqual([]);
+    expect(d.delivery.pending.outcome(d.page as never, "p", row!.id)).toBe("consumed");
+    expect(d.typed).toEqual(["paste:X", "Enter"]);
+  });
+
+  it("settles two identical Send now rows one record each, in the order they were sent (#6898)", async () => {
+    const { d, store, path } = receipt();
+    d.resolve.mockResolvedValue(store);
+    d.event("working");
+    await d.queue("X");
+    await d.queue("X");
+    const [first, second] = (d.delivery.pending.list(d.page as never, "p") as Row[]).map((row) => row.id);
+    for (const [at, id] of [first!, second!].entries()) {
+      await d.delivery.pendingFrames["pending-action"](d.page as never, { type: "pending-action", id: 100 + at, pane_id: "p", pending_id: id, action: "steer" } as never);
+      await d.settled();
+    }
+    expect(d.results.slice(-2)).toEqual([{ ok: false, code: "agy_send_now_queued" }, { ok: false, code: "agy_send_now_queued" }]);
+    expect(d.rows()).toEqual(["X uncertain", "X uncertain"]);
+    // one record is one send's: the first one sent
+    appendFileSync(path, input("X", 0));
+    await d.transcriptChanged();
+    expect((d.delivery.pending.list(d.page as never, "p") as Row[]).map((row) => row.id)).toEqual([second!]);
+    appendFileSync(path, input("X", 1) + step("PLANNER_RESPONSE", 2));
+    await d.transcriptChanged();
+    expect(d.rows()).toEqual([]);
+    expect(d.typed).toEqual(["paste:X", "Enter", "paste:X", "Enter"]);
+  });
+
+  it("leaves the row for review when an input typed in agy's own terminal is recorded first (#6898)", async () => {
+    const { d, store, path } = receipt();
+    d.resolve.mockResolvedValue(store);
+    d.event("working");
+    await d.queue("X");
+    await d.sendNow("X");
+    await d.settled();
+    expect(d.results.at(-1)).toEqual({ ok: false, code: "agy_send_now_queued" });
+    appendFileSync(path, input("typed in the terminal", 0) + input("X", 1));
+    await d.transcriptChanged();
+    expect(d.rows()).toEqual(["X uncertain"]);
+    expect(d.typed).toEqual(["paste:X", "Enter"]);
+  });
+
+  it("keeps a message agy really queued until agy records it, and types nothing more (#6898)", async () => {
+    const { d, store, path } = receipt();
+    d.resolve.mockResolvedValue(store);
+    d.event("working");
+    await d.queue("X");
+    d.on.keys = (keys) => { if (keys.includes("Enter")) d.now.screen = agyScreen([queuedRow("X"), "  ● apk-builder · Running · Gemini 4 Neon"]); };
+    await d.sendNow("X");
+    await d.settled();
+    expect(d.results.at(-1)).toEqual({ ok: false, code: "agy_send_now_queued" });
+    // agy goes on with its turn: its own steps are no receipt
+    appendFileSync(path, step("PLANNER_RESPONSE", 0) + step("GENERIC", 1));
+    await d.transcriptChanged();
+    expect(d.rows()).toEqual(["X uncertain"]);
+    // ready, agy sends what it queued
+    d.on.keys = undefined;
+    d.now.status = "idle"; d.event("idle");
+    appendFileSync(path, input("X", 2));
+    await d.transcriptChanged();
+    expect(d.rows()).toEqual([]);
+    expect(d.typed).toEqual(["paste:X", "Enter"]);
   });
 
   // agy holds what Enter queues while its turn waits on a subagent or a background task (its changelog: "Waiting on ...",

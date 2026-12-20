@@ -1,6 +1,6 @@
 import { createHash, type Hash } from "node:crypto";
 import { open, lstat, type FileHandle } from "node:fs/promises";
-import { constants, lstatSync, type BigIntStats } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, type BigIntStats } from "node:fs";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { agyUserText } from "./agy.ts";
 import { agyVisit, resolveAgyStore, sameAgyStore, type AgyStore } from "./agy-store.ts";
@@ -10,10 +10,11 @@ const MAX_APPEND_BYTES = 512 * 1024;
 const MAX_LINES = 2048;
 const TAIL_BYTES = 64 * 1024;
 const READ_MS = 250;
+const MAX_WAITING = 64;
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-interface AgyDeliveryAnchor {
+export interface AgyDeliveryAnchor {
   store: AgyStore;
   visit: string;
   file: BigIntStats;
@@ -23,6 +24,10 @@ interface AgyDeliveryAnchor {
   observedSize: number;
   observedPrefix: string;
   rejected: boolean;
+  /** The ledger's size at the Enter's write guard, where agy's own steps had grown it: nothing before it is this send's. */
+  enter?: number;
+  /** The step of the input that proved this send. */
+  matched?: number;
 }
 
 const inTime = (deadline: number): void => { if (Date.now() >= deadline) throw new Error("Agy receipt read expired"); };
@@ -115,11 +120,25 @@ export async function captureAgyDelivery(pane: HerdrPane): Promise<AgyDeliveryAn
   finally { await file?.close().catch(() => {}); }
 }
 
-/** The connection can open after another client's input reached the ledger. Drop that receipt at the write guard. */
+/**
+ * The connection can open after another client's input reached the ledger. Drop that receipt at the write guard.
+ * Agy appends its own steps while it works (#6898): only an input, or a record still being written, drops it then.
+ */
 export function checkAgyDeliveryStart(anchor: AgyDeliveryAnchor): void {
+  let fd: number | undefined;
   try {
-    if (!unchanged(anchor.file, lstatSync(anchor.store.path, { bigint: true }))) anchor.rejected = true;
+    const now = lstatSync(anchor.store.path, { bigint: true });
+    if (unchanged(anchor.file, now)) return;
+    if (!sameFile(anchor.file, now) || now.size <= anchor.file.size || now.size - anchor.file.size > BigInt(MAX_APPEND_BYTES)) throw new Error("Agy log replaced before Enter");
+    fd = openSync(anchor.store.path, READ_FLAGS);
+    const bytes = Buffer.alloc(Number(now.size) - anchor.size);
+    if (!sameFile(anchor.file, fstatSync(fd, { bigint: true })) || readSync(fd, bytes, 0, bytes.length, anchor.size) !== bytes.length
+      || bytes.at(-1) !== 10) throw new Error("Agy record before Enter incomplete");
+    const lines = utf8.decode(bytes).split("\n").slice(0, -1);
+    if (lines.length > MAX_LINES || lines.some((line) => entry(line).type === "USER_INPUT")) throw new Error("Agy input before Enter");
+    anchor.enter = Number(now.size);
   } catch { anchor.rejected = true; }
+  finally { if (fd !== undefined) closeSync(fd); }
 }
 
 /** Synchronous pre-Alt+M check: withhold Alt+M if the ledger grew or changed after the last sampled probe (#6667). */
@@ -130,8 +149,12 @@ export function agyLogStillAtProbe(anchor: AgyDeliveryAnchor): boolean {
   } catch { return false; }
 }
 
-/** Match a single new completed input. While the append is in progress, neither acknowledge nor press Alt+M. */
-export async function agyDeliveryAccepted(pane: HerdrPane, anchor: AgyDeliveryAnchor, text: string): Promise<boolean | "retry"> {
+/**
+ * Match a single new completed input. While the append is in progress, neither acknowledge nor press Alt+M.
+ * `claimed`: a later read (AgyDeliveries), where the inputs earlier sends took are skipped and those after this
+ * send's own are later sends' or the person's.
+ */
+export async function agyDeliveryAccepted(pane: Pick<HerdrPane, "agent" | "pane_id">, anchor: AgyDeliveryAnchor, text: string, claimed?: ReadonlySet<number>): Promise<boolean | "retry"> {
   if (anchor.rejected) return false;
   const deadline = Date.now() + READ_MS;
   let file: FileHandle | undefined;
@@ -166,19 +189,66 @@ export async function agyDeliveryAccepted(pane: HerdrPane, anchor: AgyDeliveryAn
     if (lines.length - 1 > MAX_LINES) throw new Error("Agy receipt line budget exceeded");
     let step = anchor.step;
     let users = 0;
-    let matched = false;
+    let matched: number | undefined;
+    let end = anchor.size;
     for (const line of lines.slice(0, -1)) {
       inTime(deadline);
+      const start = end;
+      end += Buffer.byteLength(line) + 1;
       const value = entry(line);
       if ((value.step_index as number) <= step) throw new Error("Agy steps rewound");
       step = value.step_index as number;
-      if (value.type !== "USER_INPUT") continue;
-      users++;
-      if (users > 1 || value.source !== "USER_EXPLICIT" || value.status !== "DONE" || typeof value.content !== "string"
-        || agyUserText(value.content) !== text) throw new Error("Ambiguous Agy user input");
-      matched = true;
+      if (value.type !== "USER_INPUT" || claimed?.has(step)) continue;
+      if (++users > 1 && claimed) continue;
+      // An input written before the Enter is another client's, even after the write guard let agy's own steps pass.
+      if (users > 1 || start < (anchor.enter ?? anchor.size) || value.source !== "USER_EXPLICIT" || value.status !== "DONE"
+        || typeof value.content !== "string" || agyUserText(value.content) !== text) throw new Error("Ambiguous Agy user input");
+      matched = step;
     }
-    return matched;
+    if (matched !== undefined) anchor.matched = matched;
+    return matched !== undefined;
   } catch { anchor.rejected = true; return false; }
   finally { await file?.close().catch(() => {}); }
+}
+
+/**
+ * Send now rows whose Enter agy took without a queued row to send at once (`agy_send_now_queued`): agy records an input
+ * it takes during a tool call only when the call ends (#6898). Each waits, in send order, for the first input after its
+ * Enter that no earlier send took: one record confirms one row, never its text alone.
+ */
+export class AgyDeliveries<T> {
+  private readonly panes = new Map<string, { waiting: { anchor: AgyDeliveryAnchor; text: string; value: T }[]; claimed: Set<number> }>();
+
+  /** A send its steering window confirmed claims its record from those still waiting; an unconfirmed one waits for its own. */
+  track(pane: string, anchor: AgyDeliveryAnchor, text: string, value: T): void {
+    let entry = this.panes.get(pane);
+    const first = entry?.waiting[0]?.anchor;
+    // A send to another visit or ledger cannot be confirmed by this one.
+    if (first && (first.visit !== anchor.visit || !sameFile(first.file, anchor.file))) {
+      this.panes.delete(pane);
+      entry = undefined;
+    }
+    if (anchor.matched !== undefined) { entry?.claimed.add(anchor.matched); return; }
+    if (anchor.rejected || (entry?.waiting.length ?? 0) >= MAX_WAITING) return;
+    if (!entry) this.panes.set(pane, entry = { waiting: [], claimed: new Set() });
+    entry.waiting.push({ anchor, text, value });
+  }
+
+  has(pane: string): boolean { return this.panes.has(pane); }
+
+  /** The sends whose record the ledger shows now. One that can no longer be proven is dropped: its row stays for review. */
+  async reconcile(pane: string): Promise<T[]> {
+    const entry = this.panes.get(pane);
+    if (!entry) return [];
+    const confirmed: T[] = [];
+    for (const receipt of [...entry.waiting]) {
+      if (await agyDeliveryAccepted({ pane_id: pane, agent: "agy" }, receipt.anchor, receipt.text, entry.claimed) === true) {
+        entry.claimed.add(receipt.anchor.matched!);
+        confirmed.push(receipt.value);
+      } else if (!receipt.anchor.rejected) continue;
+      entry.waiting.splice(entry.waiting.indexOf(receipt), 1);
+    }
+    if (entry.waiting.length === 0 && this.panes.get(pane) === entry) this.panes.delete(pane);
+    return confirmed;
+  }
 }
