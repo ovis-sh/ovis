@@ -138,9 +138,19 @@ export class GlyphAtlas {
     const nextHeight = Math.min(this.size, this._height * 2);
     const next = gl.createTexture();
     if (!next) return false;
+    const hasGetError = typeof gl.getError === "function";
+    if (hasGetError) {
+      for (let i = 0; i < 8 && gl.getError() !== gl.NO_ERROR; i++) { /* drain prior GL errors */ }
+    }
+    const glOk = (): boolean => !hasGetError || gl.getError() === gl.NO_ERROR;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, next);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.size, nextHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    if (!glOk()) {
+      gl.bindTexture(gl.TEXTURE_2D, this.texture);
+      gl.deleteTexture(next);
+      return false;
+    }
     for (const param of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, param, gl.NEAREST);
     for (const param of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, param, gl.CLAMP_TO_EDGE);
     const fbo = gl.createFramebuffer();
@@ -150,13 +160,14 @@ export class GlyphAtlas {
       gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texture, 0);
       if (gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
         gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, this.size, this._height);
-        copied = true;
+        copied = glOk();
       }
       gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
       gl.deleteFramebuffer(fbo);
     }
     if (!copied) {
+      gl.bindTexture(gl.TEXTURE_2D, this.texture);
       gl.deleteTexture(next);
       return false;
     }

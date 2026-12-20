@@ -304,8 +304,13 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   let suspendedToDom = false;
   /** the DOM layer, swapped in where WebGL2 was drawing: its rows are filled by the next draw's full paint */
   const domLayer = (fallback: RendererFallback, temporary = false): DomRows => {
-    if (!temporary) suspendedToDom = false;
-    if (dom) return dom;
+    if (dom) {
+      if (!temporary && suspendedToDom) {
+        suspendedToDom = false;
+        onKind("dom", fallback);
+      }
+      return dom;
+    }
     suspendedToDom = temporary;
     textLayer.dispose();
     text.textContent = "";
@@ -349,7 +354,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
 
   const drawImages = (images: GhosttyImage[]): void => {
     // a picture under the text cannot go between the backdrop's text and the pane: this pane draws with DOM from now on
-    if (dom === null && images.some((image) => image.layer < 2)) domLayer("pictures-below-text");
+    if ((dom === null || suspendedToDom) && images.some((image) => image.layer < 2)) domLayer("pictures-below-text");
     below.textContent = "";
     above.textContent = "";
     const live = new Set(images.map((image) => `${image.id}:${image.generation}`));

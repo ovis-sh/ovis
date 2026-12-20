@@ -92,7 +92,7 @@ describe("terminal font stack", () => {
       expect(existsSync(new URL(/url\("([^"]+)"\)/.exec(face)![1]!, new URL("../fonts/", import.meta.url)))).toBe(true);
     }
     const mono = /--font-mono:\s*([^;]+);/.exec(readFileSync(new URL("../styles.css", import.meta.url), "utf8"))![1]!;
-    expect(mono.startsWith('"Symbols Nerd Font Mono", "JetBrains Mono Web", ')).toBe(true);
+    expect(mono.startsWith('"Ovis Powerline", "Symbols Nerd Font Mono", "JetBrains Mono Web", ')).toBe(true);
   });
 
   it("draws Hangul in the bundled coding face where no Korean coding font is installed, before the generic monospace", () => {

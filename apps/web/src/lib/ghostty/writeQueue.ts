@@ -70,8 +70,11 @@ export class WriteQueue {
           this.head = 0;
         }
         const hadHold = !whileHeld && this.holdTimer !== null;
-        this.host.parse(data, callback);
-        if (hadHold && this.holdTimer !== null) sawHoldBytes = true;
+        try {
+          this.host.parse(data, callback);
+        } finally {
+          if (hadHold && this.holdTimer !== null) sawHoldBytes = true;
+        }
       }
     } finally {
       this.inDrain = false;
