@@ -1,17 +1,18 @@
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { FakeHcCore } from "../../../../packages/hc/core.fake.ts";
 import { CoreAttachSession } from "../../herdr-core/attach-session.ts";
 import { NativeHcConnection } from "./native-hc.ts";
 
-it("drains small native terminal frames in one turn unless the viewer pauses", async () => {
+it("credits each small native terminal frame as it arrives unless the viewer pauses", async () => {
   const original = new FakeHcCore();
   const closed = Promise.withResolvers<null>();
-  const ready = Promise.withResolvers<void>();
   const start = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
   const terminal = { address: "t1", argv: [], cols: 80, rows: 24, created_ms: 1, cwd: "/", labels: {}, screen: "exact", state: "live" };
   async function* frames() {
     await start.promise;
-    for (const data of ["first", "second", "third", "fourth"]) {
+    for (const data of ["first", "second"]) {
       yield { kind: "data" as const, bytes: Buffer.from(data) };
     }
     await closed.promise;
@@ -29,25 +30,27 @@ it("drains small native terminal frames in one turn unless the viewer pauses", a
     },
     close() {},
   }));
-  const seen: string[] = [];
+  using opening = spyOn(client, "open");
   const session = new CoreAttachSession({
     hc: client, terminal: terminal.address, cols: terminal.cols, rows: terminal.rows,
     onData(data, source) {
-      if (source === "display-query") ready.resolve();
-      else seen.push(data);
+      if (source === "display-query") return;
+      if (data.endsWith("first")) first.resolve();
+      if (data === "second") second.resolve();
     },
     onPaintEnd() {}, onExit() {},
   });
   try {
-    await ready.promise;
+    const { channel } = await (opening.mock.results[0]!.value as ReturnType<typeof client.open>);
+    using credit = spyOn(channel, "credit");
     session.pause();
     start.resolve();
-    await new Promise<void>(resolve => setImmediate(resolve));
-    expect(seen).toHaveLength(1);
-    expect(seen[0]).toEndWith("first");
+    await first.promise;
+    expect(credit).not.toHaveBeenCalled();
     session.resume();
-    await new Promise<void>(resolve => setImmediate(resolve));
-    expect(seen.slice(1)).toEqual(["second", "third", "fourth"]);
+    expect(credit.mock.calls).toEqual([[5]]);
+    await second.promise;
+    expect(credit.mock.calls).toEqual([[5], [6]]);
   } finally {
     session.kill();
     await session.exited;
