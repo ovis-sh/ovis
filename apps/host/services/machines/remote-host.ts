@@ -200,9 +200,9 @@ fi`;
 /**
  * `NOTOOL <command>` for each of `commands` this shell cannot find: only commands the check's verdict rests on, without
  * which it prints a false HOMEUNSAFE or UNSAFE (it cannot read a folder's owner, mode, mount, ACL or listing, or make a
- * missing one). Its refusal is then told as that command missing (refuseUnsafe), not as a folder others could change
- * (#7044). Any other command a script runs is never named, so a refusal it cannot explain still names the path to fix. It
- * decides nothing itself.
+ * missing one). When id, stat or awk is among them, its refusal is told as those missing (refuseUnsafe), not as a folder
+ * others could change (#7044). Any other command a script runs is never named, so a refusal it cannot explain still names
+ * the path to fix. It decides nothing itself.
  */
 const posixTools = (commands: string): string => `for ovis_x in ${commands}; do command -v "$ovis_x" >/dev/null 2>&1 || printf 'NOTOOL %s\\n' "$ovis_x"; done`;
 
@@ -259,15 +259,19 @@ function identityLines(lines: string[]): Pick<HostInspection, "hostKeys" | "logi
   return { hostKeys: lines.filter((line) => line.startsWith("hostkey ")).map((line) => line.slice(8).trim()), ...(login ? { login } : {}) };
 }
 
+/** the commands every verdict of POSIX_CHECKS is read through: a folder's owner and mode, the account, the mount or ACL */
+const VERDICT_COMMANDS = ["id", "stat", "awk"];
+
 /**
  * Throws the refusal a check printed (POSIX_CHECKS, or the Windows ones): a home folder others may change, or another path;
- * told as the commands it could not find instead (posixTools) when it named any, as it could not judge the path then.
+ * told as every command it could not find instead (posixTools) when id, stat or awk is among them, as it could not judge
+ * the path then. Any other command missing leaves the path's own refusal.
  */
 export function refuseUnsafe(lines: string[]): void {
   const home = lines.find((line) => line.startsWith("HOMEUNSAFE "))?.slice(11).trim();
   const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
   const missing = lines.filter((line) => line.startsWith("NOTOOL ")).map((line) => line.slice(7).trim());
-  if ((home || unsafe) && missing.length > 0) throw new ToolMissing(missing);
+  if ((home || unsafe) && missing.some((command) => VERDICT_COMMANDS.includes(command))) throw new ToolMissing(missing);
   if (home) throw new HomeUnsafe(home);
   if (unsafe) throw new RegistryUnsafe(unsafe);
 }

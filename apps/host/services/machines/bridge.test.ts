@@ -324,25 +324,27 @@ describe("the bridges' folders", () => {
     symlinkSync(Bun.which("stat")!, join(own, "stat"));
     const { fake } = nixos(["id", "awk", "ls", "mkdir"]);
     const tools = systemTools(fake, asRoot());
-    const spawned = spawnOn(fake);
+    let spawned = spawnOn(fake);
     const said = spyOn(console, "error").mockImplementation(() => {});
     const before = process.env["PATH"]!;
     process.env["PATH"] = `${own}:${before}`;
     try {
       expect(() => ensureBridgeRegistry(bridges, tools)).toThrow(toolMissing("stat"));
       expect(existsSync(join(home, ".ovis"))).toBe(false);
-      // a server's own registration checks with this PC's own tools, none here as this PC is no NixOS
+      // a server's own registration checks with the PATH systemTools picks on this PC, each folder of it looked up in a
+      // root that holds no command, so every command is missing whichever PATH that is
+      spawned.mockRestore();
+      spawned = spawnOn(join(root, "no-commands"));
       expect(registerBridge(4242, "new-token", { registry: bridges }).registered).toBe(false);
       expect(said).toHaveBeenCalledWith(`This bridge was not registered: ${toolMissing(everyCommand)}`);
     } finally { process.env["PATH"] = before; said.mockRestore(); spawned.mockRestore(); }
   });
 
-  it.skipIf(process.platform !== "linux")("tells a home folder others could change as that when only a command the check does not run is missing", () => {
+  it.skipIf(process.platform === "win32")("tells a home folder others could change as that when only ls or mkdir is missing", () => {
     const home = join(root, "home");
     mkdirSync(home, { mode: 0o700 });
     chmodSync(home, 0o775);
-    // ls reads macOS ACLs alone
-    const { fake } = nixos(["id", "stat", "awk", "mkdir"]);
+    const { fake } = nixos(["id", "stat", "awk"]);
     const spawned = spawnOn(fake);
     try { expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"), systemTools(fake, asRoot()))).toThrow(homeUnsafe(realpathSync(home))); }
     finally { spawned.mockRestore(); }

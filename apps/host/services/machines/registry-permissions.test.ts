@@ -207,6 +207,15 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     expect(await readWithout(home, ["base64", "stat"])).toBe(toolMissing("stat"));
   });
 
+  // a Mac's check reads the home folder's ACL through ls first
+  it.skipIf(process.platform !== "linux")("keeps a ~/.ovis that is a link as the refusal when ls is missing, refused before any ls runs", async () => {
+    const { home, ovis } = pc();
+    rmSync(ovis, { recursive: true });
+    mkdirSync(join(home, "ovis-moved", "bridges"), { recursive: true, mode: 0o700 });
+    symlinkSync(join(home, "ovis-moved"), ovis);
+    expect(await readWithout(home, ["ls"])).toBe(registryUnsafe(ovis));
+  });
+
   it.skipIf(process.platform !== "darwin")("refuses a path whose ls -led fails, whatever it printed", async () => {
     const { home } = pc();
     // ls prints a clean listing, then fails
