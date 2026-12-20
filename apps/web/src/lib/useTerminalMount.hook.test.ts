@@ -727,14 +727,19 @@ describe("desktop wheel travel in a mouse-reporting terminal", () => {
 
   const up = "\x1b[<64;5;3M";
   const down = "\x1b[<65;5;3M";
-  for (const agent of [...SUPPORTED_AGENT_KINDS, "gentle-shell"]) for (const terminalHistory of [false, true]) {
-    const reports = terminalHistory && ["codex", "claude", "pi", "gentle-shell"].includes(agent) ? 3 : 1;
-    it(`scrolls ${agent} on ${terminalHistory ? "herdr-core" : "herdr"} at the selected speed without scaling touch steps`, async () => {
-      const { wheel, deps } = await fullscreen(agent, terminalHistory);
-      expect(wheel(-120)).toBe(up.repeat(reports));
-      deps.wheelStateRef.current.speed = 2;
-      expect(wheel(120)).toBe(down.repeat(reports * 2));
-      expect(wheel(-1, { deltaMode: 1 }, false)).toBe(up);
+  for (const terminalHistory of [false, true]) {
+    it(`scrolls each agent on ${terminalHistory ? "herdr-core" : "herdr"} at the selected speed without scaling touch steps`, async () => {
+      const { wheel, deps } = await fullscreen("claude", terminalHistory);
+      // A pane can change agents without remounting its terminal.
+      for (const agent of [...SUPPORTED_AGENT_KINDS, "gentle-shell"]) {
+        deps.agentRef.current = agent;
+        const reports = terminalHistory && ["codex", "claude", "pi", "gentle-shell"].includes(agent) ? 3 : 1;
+        expect(wheel(-120), agent).toBe(up.repeat(reports));
+        deps.wheelStateRef.current.speed = 2;
+        expect(wheel(120), agent).toBe(down.repeat(reports * 2));
+        expect(wheel(-1, { deltaMode: 1 }, false), agent).toBe(up);
+        deps.wheelStateRef.current.speed = 1;
+      }
     });
   }
 
