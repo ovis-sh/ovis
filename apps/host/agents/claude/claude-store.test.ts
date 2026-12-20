@@ -195,7 +195,10 @@ describe("a claude attach pane's job (#1645)", () => {
     for (const after of [["--verbose"], ["--setting-sources"], ["-d", "api,hooks"], ["--debug", "api"], ["--debug", "api", "notes"], ["-d", "--verbose"], ["--model", "opus"]]) {
       expect(claudeAttachArgs(["claude", "attach", "release", ...after])).toEqual(first("release", false));
     }
-    expect(claudeAttachArgs(["claude", "--model", "opus", "attach", JOB])).toEqual(behind);
+    for (const model of ["opus", "sonnet", "haiku"]) {
+      expect(claudeAttachArgs(["claude", "--model", model, "attach", JOB])).toEqual(behind);
+      expect(claudeAttachArgs(["claude", `--model=${model}`, "attach", "00000001"])?.ref).toBe("00000001");
+    }
     expect(claudeAttachArgs(["claude", "--model=opus", "--dangerously-skip-permissions", "attach", JOB])).toEqual(behind);
     expect(claudeAttachArgs(["claude", "--add-dir", "a", "b", "--verbose", "attach", JOB])).toEqual(behind);
     expect(claudeAttachArgs(["claude", "--debug", "--verbose", "attach", JOB])).toEqual(behind);
@@ -591,9 +594,9 @@ describe("claudeTranscriptFile", () => {
     const { home: dir, projects } = home();
     const started = transcript(projects, claudeProjectDir("/w/started-here"));
     expect(await claudeTranscriptFile(dir, SESSION, ["/w/moved-on", null, "/w/started-here"])).toBe(started);
-    renameSync(join(projects, claudeProjectDir("/w/started-here")), join(projects, "-some-other-name"));
-    expect(await claudeTranscriptFile(dir, SESSION, ["/w/moved-on"])).toBe(join(projects, "-some-other-name", `${SESSION}.jsonl`));
-    rmSync(join(projects, "-some-other-name"), { recursive: true });
+    renameSync(join(projects, claudeProjectDir("/w/started-here")), join(projects, "-Some-다른-이름-é"));
+    expect(await claudeTranscriptFile(dir, SESSION, ["/w/moved-on"])).toBe(join(projects, "-Some-다른-이름-é", `${SESSION}.jsonl`));
+    rmSync(join(projects, "-Some-다른-이름-é"), { recursive: true });
     expect(await claudeTranscriptFile(dir, SESSION, ["/w/moved-on"])).toBeNull();
   });
 

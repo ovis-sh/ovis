@@ -569,19 +569,21 @@ describe("settings saved across app versions", () => {
     apply({ chatFontSize: 11, fileFontSize: 12 });
     expect(Number(props.get("--file-source-scale"))).toBeGreaterThan(1);
     const base = { size: 24, chat: 21, ui: 14 };
-    apply({ chatFontSize: 21, fileFontSize: 24, fileFontBase: base });
-    const chosen = props.get("--file-source-scale");
-    apply({ chatFontSize: 11, fileFontSize: 24, fileFontBase: base });
-    expect(props.get("--file-source-scale")).toBe(chosen);
-    apply({ chatFontSize: 24, fileFontSize: 24, fileFontBase: base });
-    expect(props.get("--file-source-scale")).toBe(chosen);
-    const source = (): number => Number(props.get("--ui-scale")) * Number(props.get("--file-source-scale"));
-    apply({ uiFontSize: 14, chatFontSize: 21, fileFontSize: 24, fileFontBase: base });
-    const kept = source();
-    apply({ uiFontSize: 21, chatFontSize: 21, fileFontSize: 24, fileFontBase: base });
-    expect(source()).toBeCloseTo(kept, 12);
-    apply({ uiFontSize: 11, fileFontSize: 24, fileFontBase: base });
-    expect(source()).toBeCloseTo(kept, 12);
+    const source = () => Number(props.get("--ui-scale")) * Number(props.get("--file-source-scale"));
+    for (const anchor of [base, { size: 12, chat: 16, ui: 20 }]) {
+      const choice = { fileFontSize: anchor.size, fileFontBase: anchor, chatFontSize: anchor.chat, uiFontSize: anchor.ui };
+      apply(choice);
+      const chosen = props.get("--file-source-scale");
+      const kept = source();
+      for (const chatFontSize of [11, 24]) {
+        apply({ ...choice, chatFontSize });
+        expect(props.get("--file-source-scale")).toBe(chosen);
+      }
+      for (const uiFontSize of [11, 21]) {
+        apply({ ...choice, uiFontSize });
+        expect(source()).toBeCloseTo(kept, 12);
+      }
+    }
     apply({ chatFontSize: 21, fileFontSize: 20, fileFontBase: base });
     expect(props.get("--file-source-scale")).toBe(String(20 / 21));
     apply({ chatFontSize: 21 });

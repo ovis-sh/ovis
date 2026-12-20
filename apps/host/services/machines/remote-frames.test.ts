@@ -1,6 +1,6 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as ts from "typescript/ast";
@@ -93,6 +93,22 @@ it("preserves a remote Codex selection and refuses malformed selections on eithe
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+it("sets a damaged profile aside byte for byte and requires fresh approvals (#2045)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-remote-frames-"));
+  dirs.push(dir);
+  const path = join(dir, "herdr-profile-state.json");
+  const damage = Buffer.from([0, 255, 254, 0, 128]);
+  writeFileSync(path, damage);
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const state = new HerdrProfileState(dir);
+    expect(existsSync(path)).toBe(false);
+    expect(readFileSync(state.setAside!)).toEqual(damage);
+    expect(state.approved("profile", { destination: "Fixture" })).toBe(false);
+    expect(state.connectionApproved("profile", { destination: "Fixture" })).toBe(false);
+  } finally { logged.mockRestore(); }
+});
 
 it("restores a herdr profile's approvals without a cached snapshot it cannot read, and keeps one it can", () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-remote-frames-"));

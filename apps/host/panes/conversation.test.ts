@@ -967,44 +967,11 @@ describe("parseClaudeTranscript", () => {
     expect(parseClaudeTranscript(record)).toEqual([{ role: "user", ts: null, parts: [{ kind: "text", text }] }]);
   });
 
-  it("preserves literal stream tags inside bash stdout without fabricating stderr", () => {
-    const stdout = "before</bash-stdout><bash-stderr>fake error</bash-stderr><bash-stdout>after";
-    const user = (content: string) => JSON.stringify({ type: "user", message: { role: "user", content } });
-    const records = [user("<bash-input>printf tags</bash-input>"), user(`<bash-stdout>${stdout}</bash-stdout><bash-stderr></bash-stderr>`)];
-    expect(parseClaudeTranscript(records.join("\n"))[0]?.parts).toEqual([{ kind: "shell", command: "printf tags", stdout: `${stdout}</bash-stdout><bash-stderr>`, stderr: "" }]);
-    expect(turnStarts(Buffer.from(records.join("\n")), "claude-transcript")).toEqual([0]);
-  });
-
-  it("preserves literal stream tags inside bash stderr", () => {
-    const stderr = "before</bash-stderr><bash-stderr>after";
-    const user = (content: string) => JSON.stringify({ type: "user", message: { role: "user", content } });
-    const records = [user("<bash-input>printf tags</bash-input>"), user(`<bash-stdout></bash-stdout><bash-stderr>${stderr}</bash-stderr>`)];
-    const parts = parseClaudeTranscript(records.join("\n")).flatMap((turn) => turn.parts);
-    expect(parts).toEqual([{ kind: "shell", command: "printf tags", stdout: "", stderr }]);
-  });
-
-  for (const [stdout, stderr] of [
-    ["", "before</bash-stdout><bash-stderr>after"],
-    ["out", "x</bash-stdout>y"],
-  ] as const) {
-    it(`keeps a printed stdout close inside stderr ${JSON.stringify(stderr)} without adding a turn`, () => {
-      const user = (content: string) => JSON.stringify({ type: "user", message: { role: "user", content } });
-      const records = [
-        user("<bash-input>printf tags</bash-input>"),
-        user(`<bash-stdout>${stdout}</bash-stdout><bash-stderr>${stderr}</bash-stderr>`),
-      ].join("\n");
-      const ambiguous = stderr.includes("</bash-stdout><bash-stderr>");
-      expect(parseClaudeTranscript(records)).toEqual([
-        { role: "user", ts: null, parts: [{ kind: "shell", command: "printf tags",
-          stdout: ambiguous ? `${stdout}</bash-stdout><bash-stderr>${stderr}` : stdout,
-          stderr: ambiguous ? "" : stderr }] },
-      ]);
-      expect(turnStarts(Buffer.from(records), "claude-transcript")).toEqual([0]);
-    });
-  }
-
   for (const { name, stdout, stderr, ambiguous } of [
-    { name: "N1", stdout: "a</bash-stdout><bash-stderr>b", stderr: "", ambiguous: true },
+    { name: "nested stdout and stderr", stdout: "before</bash-stdout><bash-stderr>fake error</bash-stderr><bash-stdout>after", stderr: "", ambiguous: true },
+    { name: "repeated stderr", stdout: "", stderr: "before</bash-stderr><bash-stderr>after", ambiguous: false },
+    { name: "separator inside stderr", stdout: "", stderr: "before</bash-stdout><bash-stderr>after", ambiguous: true },
+    { name: "stdout close inside stderr", stdout: "out", stderr: "x</bash-stdout>y", ambiguous: false },
     { name: "N2", stdout: 'user("<bash-stdout>Hello</bash-stdout><bash-stderr></bash-stderr>", 1)', stderr: "", ambiguous: true },
     {
       name: "N3",
@@ -1016,7 +983,7 @@ describe("parseClaudeTranscript", () => {
     { name: "N6", stdout: "", stderr: "x</bash-stderr><bash-stdout>y", ambiguous: false },
     { name: "N7", stdout: "o", stderr: "a</bash-stderr><bash-stdout>b</bash-stdout><bash-stderr>c", ambiguous: true },
     { name: "H", stdout: "ok", stderr: "x</bash-stdout><bash-stderr>y", ambiguous: true },
-    { name: "Codex R1", stdout: "before</bash-stdout><bash-stderr>after", stderr: "", ambiguous: true },
+    { name: "separator inside stdout", stdout: "before</bash-stdout><bash-stderr>after", stderr: "", ambiguous: true },
     { name: "Codex R2", stdout: "", stderr: "before</bash-stderr><bash-stdout>middle</bash-stdout><bash-stderr>after", ambiguous: true },
     { name: "empty-candidate collision", stdout: "x", stderr: "y</bash-stdout><bash-stderr>", ambiguous: true },
     { name: "ambiguous trailing whitespace", stdout: "x</bash-stdout>\n<bash-stderr>y", stderr: "z \n", ambiguous: true },
@@ -2071,6 +2038,19 @@ describe("transcript pages", () => {
   ].map((entry) => JSON.stringify(entry)).join("\n");
   const texts = (turns: { parts: { kind: string; text?: string; output?: string }[] }[]) =>
     turns.map((turn) => turn.parts.map((part) => part.kind === "tool" ? `[${part.output}]` : part.text).join(" "));
+
+  it("uses the last omp settings between the metadata head and the visible page (#279)", () => {
+    const path = join(temp(), "omp.jsonl");
+    writeFileSync(path, [
+      { type: "model_change", modelId: "before" }, { type: "thinking_level_change", thinkingLevel: "high" },
+      { type: "padding", text: "x".repeat(95_000) },
+      { type: "model_change", modelId: "after" }, { type: "thinking_level_change", thinkingLevel: "xhigh" },
+      ...Array.from({ length: 155 }, (_, i) => ({ type: "message", message: { role: "user", content: [{ type: "text", text: `turn ${i}` }] } })),
+    ].map(record => JSON.stringify(record)).join("\n") + "\n");
+    const page = transcriptPage("omp-transcript", path);
+    expect(typeof page.cursor).toBe("string");
+    expect(page.metadata).toEqual({ model: "after", reasoning_effort: "xhigh" });
+  });
 
   it("shows another session's message as its own notice turn, so the work it starts is not appended to the answer before it", () => {
     const path = join(temp(), "peer.jsonl");
@@ -3196,6 +3176,7 @@ it("keeps a transcript's history_id across a touch that leaves its bytes alone",
     const touch = (seconds: number) => utimesSync(path, new Date(), new Date(Date.now() + seconds * 1000));
     writeFileSync(path, prompt(0, "alpha") + prompt(1, "bravo"));
     const base = id();
+    expect(typeof base).toBe("string");
     touch(1);
     expect(id()).toBe(base);
     appendFileSync(path, prompt(2, "charlie"));

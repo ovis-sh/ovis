@@ -64,7 +64,7 @@ describe("claudeSettingsDir", () => {
   });
 
   it("gives a path herdr-core's PowerShell start takes from a profile folder cmd would read part of (#3084)", () => {
-    const dir = claudeSettingsDir({ LOCALAPPDATA: "C:\\Users\\R&D\\AppData\\Local" });
+    const dir = claudeSettingsDir({ LOCALAPPDATA: "C:\\Users\\한 글 & Dév\\AppData\\Local" });
     const path = join(dir, `${"0".repeat(64)}.json`);
     for (const program of ["powershell", "pwsh"] as const) expect(powershellNativeArgs(program, ["--settings", path])).toEqual(["--settings", path]);
   });

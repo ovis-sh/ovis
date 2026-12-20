@@ -94,54 +94,22 @@ describe("a page held for a scroll read on stale zero-history metrics", () => {
     expect(emptyHistoryRef.current).toBe(false);
   });
 
-  it("scrolls the shell's history once when the read began in time but returns after the hold", async () => {
+  it.each([
+    { delay: 1100, history: 273, scroll: [PAGE], keys: [] },
+    { delay: 3100, history: 273, scroll: [], keys: [] },
+    { delay: 1100, history: 0, scroll: [], keys: [-1] },
+    { delay: 3100, history: 0, scroll: [], keys: [] },
+  ])("routes PageUp once or expires it when a timely read takes $delay ms ($history history rows)", async ({ delay, history, scroll, keys }) => {
     await act(async () => { pageScroll.current!(-1); });
     await advance(0);
     expect(reads).toHaveLength(1);
-    // the read began at the press and takes longer than the hold to come back
-    await advance(1100);
-    await answer(metrics(273));
-    expect(scrolledTo).toEqual([PAGE]);
-    await drain();
-    expect(scrolledTo).toEqual([PAGE]);
-    expect(applicationPages).toEqual([]);
-  });
-
-  it("does not scroll the history when the read that began in time returns seconds later", async () => {
-    await act(async () => { pageScroll.current!(-1); });
-    await advance(0);
-    expect(reads).toHaveLength(1);
-    await advance(3100);
-    await answer(metrics(273));
-    expect(scrolledTo).toEqual([]);
-    await drain();
-    expect(scrolledTo).toEqual([]);
-    expect(applicationPages).toEqual([]);
-  });
-
-  it("sends the page to the program once when the read began in time but returns after the hold", async () => {
-    await act(async () => { pageScroll.current!(-1); });
-    await advance(0);
-    expect(reads).toHaveLength(1);
-    // still the program's screen: no history, so the page goes to the program as a key
-    await advance(1100);
-    await answer(metrics(0));
-    expect(applicationPages).toEqual([-1]);
-    await drain(0);
-    expect(applicationPages).toEqual([-1]);
-    expect(scrolledTo).toEqual([]);
-  });
-
-  it("sends nothing to the program when the read that began in time returns seconds later", async () => {
-    await act(async () => { pageScroll.current!(-1); });
-    await advance(0);
-    expect(reads).toHaveLength(1);
-    await advance(3100);
-    await answer(metrics(0));
-    expect(applicationPages).toEqual([]);
-    await drain(0);
-    expect(applicationPages).toEqual([]);
-    expect(scrolledTo).toEqual([]);
+    await advance(delay);
+    await answer(metrics(history));
+    expect(scrolledTo).toEqual([...scroll]);
+    expect(applicationPages).toEqual([...keys]);
+    await drain(history);
+    expect(scrolledTo).toEqual([...scroll]);
+    expect(applicationPages).toEqual([...keys]);
   });
 
   it("drops the page when the read that answers it began after the hold expired", async () => {
