@@ -1,3 +1,4 @@
+import { TestClock } from "../../../../packages/protocol/time.test-helpers.ts";
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { act } from "react";
 import * as api from "./api.ts";
@@ -770,41 +771,26 @@ describe("useTerminalMount input controllers", () => {
       expect((await pasted).text).toBe("pasted text");
     });
 
-    async function takeBackIdlePane() {
-      let now = 10_000;
-      const timers = new Map<number, { at: number; run: () => void }>();
-      let nextId = 1;
+    function idleClock(start: number, held: (delay: number) => boolean) {
+      const clock = new TestClock(start);
       const window = page().window;
       const realSetTimeout = window.setTimeout.bind(window);
       const realClearTimeout = window.clearTimeout.bind(window);
-      spies.push(spyOn(performance, "now").mockImplementation(() => now));
+      spies.push(spyOn(performance, "now").mockImplementation(() => clock.now()));
+      // Negative handles belong to the timers the test drives. Other timers stay with the page.
       spies.push(spyOn(window, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
-        if (ms === IDLE_RELEASE_MS || ms === RESUME_HOLD_HINT_MS || ms === 5_000) {
-          const id = -nextId++;
-          timers.set(id, { at: now + ms, run });
-          return id;
-        }
+        if (ms !== undefined && held(ms)) return -clock.timers.setTimeout(run, ms);
         return realSetTimeout(run, ms);
       }) as typeof window.setTimeout));
       spies.push(spyOn(window, "clearTimeout").mockImplementation(((id: Parameters<typeof realClearTimeout>[0]) => {
-        if (typeof id === "number" && timers.has(id)) { timers.delete(id); return; }
+        if (typeof id === "number" && clock.tasks.delete(-id)) return;
         realClearTimeout(id);
       }) as typeof window.clearTimeout));
-      const advance = (ms: number): void => {
-        const target = now + ms;
-        for (;;) {
-          let due: [number, { at: number; run: () => void }] | null = null;
-          for (const entry of timers) {
-            if (entry[1].at <= target && (due === null || entry[1].at < due[1].at)) due = entry;
-          }
-          if (due === null) break;
-          timers.delete(due[0]);
-          now = due[1].at;
-          due[1].run();
-        }
-        now = target;
-      };
+      return (ms: number) => clock.advance(ms);
+    }
 
+    async function takeBackIdlePane() {
+      const advance = idleClock(10_000, ms => ms === IDLE_RELEASE_MS || ms === RESUME_HOLD_HINT_MS || ms === 5_000);
       const traceCalls: Array<[string, Record<string, unknown>, boolean]> = [];
       spies.push(spyOn(HerdrSocket.prototype, "recordResumeHold").mockImplementation((kind, detail, incident) => {
         traceCalls.push([kind, detail ?? {}, incident ?? false]);
@@ -948,40 +934,7 @@ describe("useTerminalMount input controllers", () => {
     });
 
     it("refreshes idle activity on window focus and does not idle-release before server features confirm watch", async () => {
-      let now = 20_000;
-      const timers = new Map<number, { at: number; run: () => void }>();
-      let nextId = 1;
-      const window = page().window;
-      const realSetTimeout = window.setTimeout.bind(window);
-      const realClearTimeout = window.clearTimeout.bind(window);
-      spies.push(spyOn(performance, "now").mockImplementation(() => now));
-      spies.push(spyOn(window, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
-        if (ms !== undefined && ms > 0 && ms <= IDLE_RELEASE_MS && ms !== 1_000) {
-          const id = -nextId++;
-          timers.set(id, { at: now + ms, run });
-          return id;
-        }
-        return realSetTimeout(run, ms);
-      }) as typeof window.setTimeout));
-      spies.push(spyOn(window, "clearTimeout").mockImplementation(((id: Parameters<typeof realClearTimeout>[0]) => {
-        if (typeof id === "number" && timers.has(id)) { timers.delete(id); return; }
-        realClearTimeout(id);
-      }) as typeof window.clearTimeout));
-      const advance = (ms: number): void => {
-        const target = now + ms;
-        for (;;) {
-          let due: [number, { at: number; run: () => void }] | null = null;
-          for (const entry of timers) {
-            if (entry[1].at <= target && (due === null || entry[1].at < due[1].at)) due = entry;
-          }
-          if (due === null) break;
-          timers.delete(due[0]);
-          now = due[1].at;
-          due[1].run();
-        }
-        now = target;
-      };
-
+      const advance = idleClock(20_000, ms => ms > 0 && ms <= IDLE_RELEASE_MS && ms !== 1_000);
       const releasedRef = { current: false };
       const { ws } = await mountTerminal({
         deps: {

@@ -16,13 +16,13 @@ import { MuxEngine } from "../../../packages/mux/relay-mux-engine.ts";
 import type { HttpRequest, SessionFrame } from "../../../packages/mux/relay-mux-engine.ts";
 import { decodeFrame, FrameType } from "../../../packages/mux/relay-mux.ts";
 import type { MuxFrame, SessionError } from "../../../packages/mux/relay-mux.ts";
-import { bounded, deferred } from "../../../packages/mux/relay-time.test-helpers.ts";
+import { bounded, deferred } from "../../../packages/protocol/time.test-helpers.ts";
 import { createServer } from "../index.ts";
 import { RelaySession } from "./session.ts";
 import { relayClock } from "./clock.ts";
 import type { RelaySessionOptions } from "./session-options.ts";
 
-export { bounded, deferred, TestClock } from "../../../packages/mux/relay-time.test-helpers.ts";
+export { bounded, deferred, TestClock } from "../../../packages/protocol/time.test-helpers.ts";
 
 export async function relayPhone(transport: Transport, serverPublicKey: string) {
   const welcome = deferred<Extract<SessionFrame, { type: typeof FrameType.WELCOME }>>();

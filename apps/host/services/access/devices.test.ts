@@ -7,7 +7,7 @@ import type { DevicePairedEvent, PairedDevice } from "../../../../packages/proto
 import { handleDeviceRequest } from "./device-requests.ts";
 import { DeviceGoneError, DeviceStore, newStreamKey, normalizeLabel, PairingRateLimitedError, PcInAccountError, sameBrowser, streamCookie, streamKeys } from "./devices.ts";
 import { readDeviceRegistry } from "./device-registry.ts";
-import { TestClock } from "../../../../packages/mux/relay-time.test-helpers.ts";
+import { TestClock } from "../../../../packages/protocol/time.test-helpers.ts";
 import { privateStateFs, privateStateRefusal } from "../../platform/private-state.ts";
 import { PcAccountState } from "../../account/pc-binding.ts";
 import { RevokeAllIntent } from "../../account/revoke-all-intent.ts";

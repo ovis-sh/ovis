@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { TestClock } from "./relay-time.test-helpers.ts";
+import { TestClock } from "../protocol/time.test-helpers.ts";
 import type { MuxClock } from "./relay-mux-engine.ts";
 import { MUX_FLIGHT, MuxEngine } from "./relay-mux-engine.ts";
 import { decodeFrame, encodeFrame, FrameType } from "./relay-mux.ts";
