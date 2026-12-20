@@ -81,7 +81,8 @@ it("pans one pointer and pinches with two pointers while tracking the dragging s
     pointer(stage, "pointerdown", { x: 60, y: 30, pointerId: 2 });
     pointer(stage, "pointermove", { x: 80, y: 30, pointerId: 2 });
   });
-  expect(stage.style.transform).toBe("translate(3px, 10.5px) scale(1.5)");
+  // The stationary finger at (20, 30) stays on the same content point (8, 13).
+  expect(stage.style.transform).toBe("translate(8px, 10.5px) scale(1.5)");
   expect(stage.dataset.dragging).toBe("true");
 
   await act(async () => { pointer(stage, "pointercancel", { x: 80, y: 30, pointerId: 2 }); });

@@ -65,7 +65,8 @@ export function usePanZoom(stage: HTMLDivElement | null): PanZoom {
       const other = [...held.entries()].find(([id]) => id !== event.pointerId)![1];
       const was = Math.hypot(before.x - other.x, before.y - other.y);
       const now = Math.hypot(after.x - other.x, after.y - other.y);
-      const mid = { x: (after.x + other.x) / 2 - box.left, y: (after.y + other.y) / 2 - box.top };
+      // Scale about the initial midpoint before applying its movement exactly once.
+      const mid = { x: (before.x + other.x) / 2 - box.left, y: (before.y + other.y) / 2 - box.top };
       const shift = { x: (after.x - before.x) / 2, y: (after.y - before.y) / 2 };
       if (was > 0) setView((current) => {
         const zoomed = zoomAt(current, now / was, mid.x, mid.y);
