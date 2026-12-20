@@ -29,12 +29,20 @@ afterEach(async () => { await page?.close(); page = null; });
 
 type Held = ReturnType<typeof heldPcCheck>;
 
-function hostedLoad(check: (target: ProbeTarget) => Promise<PcFinding>, devices: RelayDevice[] = []): () => Promise<ShellPcsDeps> {
+function hostedLoad(check: (target: ProbeTarget) => Promise<PcFinding>, devices: RelayDevice[] = [], onSweep?: () => void): () => Promise<ShellPcsDeps> {
   const saved: RelayDeviceStore = {
     list: async () => devices, get: async (id) => devices.find(pc => pc.server_id === id),
     remove: async () => {}, update: async () => { throw new Error("the list cannot change pairings"); },
   };
-  return async () => ({ store: saved, createPcSweep: (store, view, options) => createPcSweep(store, view, { ...options, probe: check }), keyIdOf });
+  return async () => ({
+    store: saved, keyIdOf,
+    createPcSweep: (store, view, options) => {
+      const sweep = createPcSweep(store, view, { ...options, probe: check });
+      const start = sweep.check;
+      sweep.check = () => { onSweep?.(); return start(); };
+      return sweep;
+    },
+  });
 }
 
 const accountRow = (pc: typeof office, off: boolean): AccountOtherPc => ({ server_id: pc.server_id, server_public_key: pc.server_public_key, name: pc.name, relay: pc.relay, open: false, off });
@@ -146,26 +154,29 @@ it.each([["arrives before the deadline", true], ["never answers", false]] as con
     const checked: string[] = [];
     const expected = arrives ? [home.server_id, office.server_id] : [home.server_id];
     let loads = 0;
+    let sweeps = 0;
     const deps = hostedLoad(async ({ server_id }) => {
       checked.push(server_id);
       return { kind: "answered", route: "relay", rttMs: 3 };
-    }, [home]);
+    }, [home], () => { sweeps++; });
     const load = () => { loads++; return deps(); };
     jest.useFakeTimers();
     try {
       await renderHosted(load, null);
       expect(loads).toBe(1);
       await act(async () => { jest.advanceTimersByTime(ACCOUNT_WAIT_MS - 1); });
+      expect(sweeps).toBe(0);
       expect(checked).toEqual([]);
       if (arrives) await renderHosted(load, [accountRow(office, false)]);
       else await act(async () => { jest.advanceTimersByTime(1); });
       await act(async () => { await locks.released(); });
       expect([...checked].sort()).toEqual([...expected].sort());
-      // An account read after mount shares the sweep with the saved PC. The old timer cannot start another one.
+      // A second sweep can skip both recent probes, so count starts even when the network stays quiet.
       if (arrives) {
         await act(async () => { jest.advanceTimersByTime(1); });
         expect(checked).toHaveLength(2);
       }
+      expect(sweeps).toBe(1);
       expect(loads).toBe(1);
     } finally { jest.useRealTimers(); }
   },
