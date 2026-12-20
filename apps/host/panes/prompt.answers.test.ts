@@ -468,20 +468,19 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
     for (const readMs of [100, 150]) {
       await withCard("claude", "blocked", approval, async (pane, prompt) => {
         const started = Date.now();
-        const sleep = Bun.sleep;
         let sentAt: number | undefined;
         let elapsed = 0;
         const reads: number[] = [];
-        pane.onSent = () => { sentAt = elapsed; };
+        using poll = spyOn(Bun, "sleep");
+        pane.onSent = () => {
+          sentAt = elapsed;
+          poll.mockImplementation(async ms => { elapsed += Number(ms); });
+        };
         pane.onRead = () => {
           if (sentAt !== undefined) reads.push(elapsed - sentAt);
           elapsed += readMs;
         };
         using _now = spyOn(Date, "now").mockImplementation(() => started + elapsed);
-        using _sleep = spyOn(Bun, "sleep").mockImplementation(async ms => {
-          if (sentAt === undefined || typeof ms !== "number") return sleep(ms);
-          elapsed += ms;
-        });
         await expectAnswer(pane, prompt.id, { option_index: 0 }, 200, ["enter"]);
         // A read already in flight may finish after the deadline, but none may start at the deadline.
         expect(reads).toEqual(readMs === 100 ? [50, 200, 350, 500, 650, 800, 950] : [50, 250, 450, 650, 850]);
