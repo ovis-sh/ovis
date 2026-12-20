@@ -8,6 +8,7 @@ import { createDomRows, isKittyPlaceholder, type DomRows } from "./domRows.ts";
 import { createNativeScroller, type NativeScrollSync } from "./nativeScroller.ts";
 import type { RendererKind } from "./rendererPick.ts";
 import type { RowSelection, TextLayer } from "./textLayer.ts";
+import { WheelMotion } from "./wheelMotion.ts";
 import { glHost, hostDropped, type GlHost } from "./webgl/host.ts";
 import { createGlRows } from "./webgl/rows.ts";
 import { STYLE_FAINT, STYLE_INVERSE, type GhosttyColors, type GhosttyImage, type GhosttyRun, type GhosttyVt } from "./vt.ts";
@@ -144,6 +145,7 @@ export function newLines(before: readonly string[], after: readonly string[]): s
 
 export interface RowsRenderer {
   readonly layer: HTMLElement;
+  readonly wheelMotion: WheelMotion;
   /** True while the virtualized native `overflow-y: auto` scroller owns `.ghostty-text`. */
   readonly nativeScrollActive: boolean;
   /** Toggles browser-native compositor scrolling for touch local history. */
@@ -322,6 +324,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   let textLayer: TextLayer = dom ?? createGlRows(text, host!, currentStyle, () => cachedPalette, (reason) => domLayer(reason));
   /** true when this pane switched to DOM temporarily while the WebGL2 context is lost >1s and waiting for restore */
   let suspendedToDom = false;
+  const motion = new WheelMotion((frame) => textLayer.moveRows(frame));
   /** the DOM layer, swapped in where WebGL2 was drawing: its rows are filled by the next draw's full paint */
   const domLayer = (fallback: RendererFallback, temporary = false): DomRows => {
     if (dom) {
@@ -331,6 +334,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       }
       return dom;
     }
+    motion.stop();
     suspendedToDom = temporary;
     textLayer.dispose();
     text.textContent = "";
@@ -344,6 +348,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   const restoreGl = (): void => {
     if (!suspendedToDom || !host || host.dropped || host.suspended || nativeScroller.active) return;
     suspendedToDom = false;
+    motion.stop();
     dom?.dispose();
     dom = null;
     text.textContent = "";
@@ -373,6 +378,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   };
 
   const drawImages = (images: GhosttyImage[]): void => {
+    if (images.length > 0) motion.stop();
     // a picture under the text cannot go between the backdrop's text and the pane: this pane draws with DOM from now on
     if ((dom === null || suspendedToDom) && images.some((image) => image.layer < 2)) domLayer("pictures-below-text");
     below.textContent = "";
@@ -474,8 +480,10 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   onKind(textLayer.kind, kind === "webgl2" && !host ? (glHost() ? "outside-pane-grid" : hostDropped() ? "context-lost" : "unsupported") : undefined);
   return {
     layer,
+    wheelMotion: motion,
     get nativeScrollActive() { return nativeScroller.active; },
     setNativeScroll(enabled, onUserScroll) {
+      motion.stop();
       userScrollHandler = onUserScroll ?? null;
       if (enabled) {
         if (nativeScroller.active) return;
@@ -491,9 +499,11 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       }
     },
     resetNative() {
+      motion.stop();
       nativeScroller.reset();
     },
     fit(nextCols, nextRows, nextCellW, nextCellH, engineCell) {
+      motion.stop();
       cols = nextCols;
       rowCount = nextRows;
       cellW = nextCellW;
@@ -501,6 +511,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       engineCellW = engineCell?.width ?? nextCellW;
       engineCellH = engineCell?.height ?? nextCellH;
       ownRuns.length = Math.min(ownRuns.length, rowCount);
+      rowText.length = rowCount;
       Object.assign(layer.style, { width: `${cellW * cols}px`, height: `${cellH * rowCount}px` });
       layer.style.setProperty("--ghostty-cw", `${cellW}px`);
       layer.style.setProperty("--ghostty-ch", `${cellH}px`);
@@ -509,6 +520,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       if (nativeScroller.active) nativeScroller.reset();
     },
     restyle() {
+      motion.stop();
       dom?.clearMeasures();
       applyStyle();
       if (cellW > 0) measureLetterSpacing(true);
@@ -516,12 +528,14 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       if (nativeScroller.active) nativeScroller.reset();
     },
     draw(selection, atBottom, announceNew) {
+      if (motion.watching && (!vt.alternate() || needsFullPaint || decoded.size > 0)) motion.stop();
+      const before = motion.watching ? rowText.slice(0, rowCount) : null;
+      const old = before && ownRuns.slice(0, rowCount);
       const { changed, dirty } = textLayer.paint((visit) => vt.frame((y, runs) => {
         ownRuns[y] = runs;
+        rowText[y] = runsPlainText(runs);
         visit(y, guessed(y, runs));
-      }), selection, (y) => {
-        rowText[y] = runsPlainText(ownRuns[y]!);
-      });
+      }), selection, before && old ? () => motion.update(before, rowText, old, cellH) : undefined);
       let repainted = false;
       if (needsFullPaint) {
         needsFullPaint = false;
@@ -634,6 +648,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       domLayer("native-scroll");
     },
     dispose() {
+      motion.stop();
       suspendedToDom = false;
       stopDrop?.();
       stopSuspend?.();
