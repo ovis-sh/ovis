@@ -194,7 +194,7 @@ export function AboutPage({ updates, herdrVersion, herdrRuntime, herdrRuntimeFac
         <SettingsRow icon={Globe} label={t("Website")} keywords="ovis.sh">
           <ExternalLink kind="link" className="btn" href="https://ovis.sh/">{t("Open ovis.sh")}</ExternalLink>
         </SettingsRow>
-        <SettingsRow icon={Code} label={t("Source code")} keywords="GitHub">
+        <SettingsRow icon={Code} label={t("Source code")} keywords="GitHub ovis.sh">
           <ExternalLink kind="link" className="btn" href="https://github.com/ovis-sh/ovis">{t("Star on GitHub")}</ExternalLink>
         </SettingsRow>
         <SettingsRow icon={MessagesSquare} label={t("Questions and chat")}>
