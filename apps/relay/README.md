@@ -245,7 +245,8 @@ with jitter. See [the retry rules](../../docs/relay.md#how-a-connection-is-made)
 The Worker checks for a proven control or warm socket still in `CLOSING` during its existing
 alarms. The same socket must stay there for ten quiet minutes in the same in-memory instance,
 with no live client, data socket or pending handshake. Hibernation or another request, frame,
-close or error clears the observation. The check adds no timer or storage write.
+close or error clears the observation. If the last idle socket is still closing, the Worker
+keeps one follow-up alarm for that deadline. An empty room waking from hibernation leaves it off.
 
 Set `RELAY_STUCK_CLOSE_MODE` in the appropriate environment in `wrangler.toml`.
 

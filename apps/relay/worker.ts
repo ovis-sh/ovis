@@ -268,7 +268,8 @@ export class RelayRoom {
    * The runtime can keep listing a socket after close(). There is no per-socket
    * terminate. Only consider a close we initiated on a proven PC, never a phone
    * or an unanswered challenge. A device, a pending upgrade or any intervening
-   * activity vetoes the reset. Check and reset synchronously before the sweep.
+   * activity vetoes the reset. Check synchronously after the sweep so we see
+   * the last standby socket entering CLOSING.
    */
   private checkStuckClose(): void {
     const mode = this.env?.RELAY_STUCK_CLOSE_MODE;
@@ -303,9 +304,15 @@ export class RelayRoom {
   }
 
   async alarm(): Promise<void> {
-    if (this.policy && this.policy.mode !== "off" && !this.room.empty) await this.loadPass();
-    this.checkStuckClose();
-    const next = this.room.sweep();
+    const hadPeers = !this.room.empty;
+    if (hadPeers && this.policy && this.policy.mode !== "off") await this.loadPass();
+    let next = this.room.sweep();
+    // A final close can outlive the last idle check. After hibernation an empty
+    // room has no in-memory observation and must not restart a ten-minute loop.
+    if (hadPeers || this.stuck) this.checkStuckClose();
+    if (this.stuck && !this.stuck.reported) {
+      next = Math.min(next ?? Infinity, this.stuck.since + STUCK_CLOSE_MS);
+    }
     // the alarm that fired is spent: set the next one outright
     if (next !== null) await (this.alarmWrites = this.alarmWrites.catch(() => undefined).then(() => this.state.storage.setAlarm(Math.max(next, Date.now() + 1000))));
   }

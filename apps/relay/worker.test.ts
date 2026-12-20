@@ -503,6 +503,50 @@ describe("relay Durable Object", () => {
     await expect(alarm(10)).rejects.toThrow("Relay standby socket stuck closing");
   });
 
+  for (const outcome of ["observed", "hibernated", "completed"] as const) {
+    test(`the last idle PC close has a bounded follow-up when ${outcome}`, async () => {
+      const fake = fakeState();
+      const events: string[] = [];
+      const env = { RELAY_STUCK_CLOSE_MODE: "observe", USAGE: {
+        writeDataPoint: (point: { blobs: string[] }) => events.push(...point.blobs),
+      } };
+      setSystemTime(new Date(1_000_000));
+      let room = new RelayRoom(fake.state, env);
+      await fake.state.ready;
+      const control = await connectServer(room, fake);
+      control.peerGone = outcome !== "completed";
+      setSystemTime(new Date(1_000_000 + IDLE_MS));
+      fake.state.alarm = null;
+      await room.alarm();
+      expect(control.closedWith?.reason).toBe("idle");
+      if (outcome !== "completed") {
+        const deadline = Date.now() + 600_000;
+        expect(await fake.state.storage.getAlarm()).toBe(deadline);
+        if (outcome === "hibernated") {
+          room = new RelayRoom(fake.state, env);
+          await fake.state.ready;
+        }
+        setSystemTime(new Date(deadline));
+        fake.state.alarm = null;
+        await room.alarm();
+      }
+      expect(events.filter(event => event === "stuck-close")).toHaveLength(outcome === "observed" ? 1 : 0);
+      expect(fake.state.alarm).toBeNull();
+    });
+  }
+
+  test("a pending reset keeps its original deadline when the last live companion goes idle", async () => {
+    const { fake, room, alarm } = await residentRoom("reset");
+    const deadline = Date.now() + 600_000;
+    await alarm(7);
+    expect(fake.state.alarm).toBeLessThan(deadline);
+    setSystemTime(new Date(fake.state.alarm!));
+    fake.state.alarm = null;
+    await room.alarm();
+    expect(await fake.state.storage.getAlarm()).toBe(deadline);
+    await expect(alarm(10)).rejects.toThrow("Relay standby socket stuck closing");
+  });
+
   test("hibernation, a completed close or a new connection clears the stuck-close observation", async () => {
     const { fake, room, gone, alarm } = await residentRoom("reset");
     const after = new RelayRoom(fake.state, { RELAY_STUCK_CLOSE_MODE: "reset" });
