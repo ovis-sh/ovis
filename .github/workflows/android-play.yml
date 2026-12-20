@@ -396,9 +396,11 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
           # reads the public release list again, as a re-run of this job alone skips verify
           GH_TOKEN: ${{ github.token }}
-        # rewrites defaultConfig's versionCode and versionName in this checkout's build.gradle only
+        # rewrites defaultConfig's versionCode and versionName in this checkout's build.gradle only; done=true when the
+        # track already holds the tag, completed (a retry after a commit whose answer was lost), so nothing is left to do
         run: bun store-tools/scripts/google-play.ts version "$MOBILE_ROOT/android/app/build.gradle"
       - name: Build the signed app bundle
+        if: steps.version.outputs.done != 'true'
         working-directory: ${{ needs.prepare.outputs.mobile_root }}/android
         env:
           OVIS_UPLOAD_PROPERTIES: ${{ runner.temp }}/android-signing/upload.properties
@@ -407,6 +409,7 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           ./gradlew --no-daemon bundleRelease
       - name: Verify the bundle's signer and carried shell
+        if: steps.version.outputs.done != 'true'
         env:
           MOBILE_ROOT: ${{ needs.prepare.outputs.mobile_root }}
           RELEASE_TAG: ${{ inputs.tag }}
@@ -453,12 +456,15 @@ jobs:
             console.log(`Verified ${Object.keys(actual).length} carried shell files for ${prov.tag} (${prov.revision.slice(0, 10)})`);
           '
       - name: Upload to Google Play
+        if: steps.version.outputs.done != 'true'
         env:
           MOBILE_ROOT: ${{ needs.prepare.outputs.mobile_root }}
           PLAY_SERVICE_ACCOUNT_PATH: ${{ runner.temp }}/android-signing/play-service-account.json
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           TRACK: ${{ inputs.track }}
+          # the track's releases as the version step saw them: a rollout halted or staged during the build stops the upload
+          TRACK_STATE: ${{ steps.version.outputs.track_state }}
           RELEASE_TAG: ${{ inputs.tag }}
           # asks again, right before the commit, whether the tag is still the newest release
           GH_TOKEN: ${{ github.token }}
@@ -472,11 +478,16 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           TRACK: ${{ inputs.track }}
           SHELL_SHA256: ${{ needs.verify.outputs.shell_sha256 }}
+          DONE: ${{ steps.version.outputs.done }}
         run: |
           {
             echo "### Google Play release"
             echo "- Release tag: \`$RELEASE_TAG\`"
-            echo "- App version: \`$VERSION_NAME ($VERSION_CODE)\` on the \`$TRACK\` track"
+            if [ "$DONE" = true ]; then
+              echo "- Already released, completed, on the \`$TRACK\` track: nothing was built or uploaded"
+            else
+              echo "- App version: \`$VERSION_NAME ($VERSION_CODE)\` on the \`$TRACK\` track"
+            fi
             echo "- Shell SHA-256: \`$SHELL_SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Clean up signing credentials

@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkRelease, checkVersionCode, commitRefusal, gradleVersionName, inReviewBehavior, javaProperties, MAX_VERSION_CODE, nextVersionCode, type PlayTrack, playVersions, releasedTag, setGradleVersion, trackRelease, upload } from "./google-play.ts";
+import { alreadyReleased, checkRelease, checkVersionCode, commitRefusal, gradleVersionName, inReviewBehavior, javaProperties, MAX_VERSION_CODE, nextVersionCode, type PlayTrack, playVersions, releasedTag, setGradleVersion, trackRelease, trackState, upload } from "./google-play.ts";
 import { root } from "./shell-workflow-rules.ts";
 import { StoreApiError } from "./store-api.ts";
 
@@ -75,11 +75,35 @@ describe("google-play.ts", () => {
       { track: "production", releases: [{ name: "22 (1.0.14) v0.5.18", versionCodes: ["22"] }, { name: "21 (1.0.13)" }] },
       { track: "internal", releases: [{ name: "23 (1.0.15) v0.5.19", versionCodes: ["23"] }] },
     ];
-    expect(releasedTag(tracks, "production", "v0.5.18")).toBe("22 (1.0.14) v0.5.18");
+    expect(releasedTag(tracks, "production", "v0.5.18")?.name).toBe("22 (1.0.14) v0.5.18");
     expect(releasedTag(tracks, "production", "v0.5.19")).toBeUndefined();
-    expect(releasedTag(tracks, "internal", "v0.5.19")).toBe("23 (1.0.15) v0.5.19");
+    expect(releasedTag(tracks, "internal", "v0.5.19")?.name).toBe("23 (1.0.15) v0.5.19");
     expect(releasedTag(tracks, "production", "v0.5.1")).toBeUndefined();
     expect(releasedTag([], "production", "v0.5.18")).toBeUndefined();
+  });
+
+  test("counts a tag released, completed, on the track as done, and refuses one there in any other state", () => {
+    const on = (status?: string): PlayTrack[] => [{ track: "production", releases: [{ name: "24 (1.0.15) v0.5.19", versionCodes: ["24"], ...(status ? { status } : {}) }] }];
+    expect(alreadyReleased(on("completed"), "production", "v0.5.19")).toBe(true);
+    expect(alreadyReleased(on("completed"), "internal", "v0.5.19")).toBe(false);
+    expect(alreadyReleased(on("completed"), "production", "v0.5.20")).toBe(false);
+    expect(() => alreadyReleased(on("halted"), "production", "v0.5.19")).toThrow('v0.5.19 is on the production track of Google Play as "24 (1.0.15) v0.5.19", halted, not completed');
+    expect(() => alreadyReleased(on("inProgress"), "production", "v0.5.19")).toThrow("inProgress, not completed");
+    expect(() => alreadyReleased(on(), "production", "v0.5.19")).toThrow("in an unknown state, not completed");
+  });
+
+  test("sees a track's rollout change, whatever order Play lists its releases and codes in", () => {
+    const track = (releases: PlayTrack["releases"]): PlayTrack[] => [{ track: "production", releases }, { track: "internal", releases: [{ name: "30", status: "completed" }] }];
+    const staged = { name: "23 (1.0.14) v0.5.18", versionCodes: ["23", "22"], status: "inProgress", userFraction: 0.2 };
+    const old = { name: "21 (1.0.13)", versionCodes: ["21"], status: "completed" };
+    const seen = trackState(track([staged, old]), "production");
+    expect(trackState(track([old, { ...staged, versionCodes: ["22", "23"] }]), "production")).toBe(seen);
+    expect(trackState([{ track: "production", releases: [staged, old] }], "production")).toBe(seen);
+    for (const changed of [{ ...staged, status: "halted" }, { ...staged, userFraction: 0.5 }, { name: staged.name, versionCodes: staged.versionCodes, status: "completed" }]) {
+      expect(trackState(track([changed, old]), "production")).not.toBe(seen);
+    }
+    expect(trackState(track([staged, old, { name: "25 (1.0.16)", versionCodes: ["25"], status: "draft" }]), "production")).not.toBe(seen);
+    expect(seen).not.toMatch(/[\r\n]/);
   });
 
   test("releases one completed version code with English and Korean notes, named as Play Console names it plus the tag", () => {
@@ -96,7 +120,8 @@ describe("upload against a stand-in Google Play", () => {
   const ACCOUNT = { client_email: "ci@ovis.iam.gserviceaccount.com", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString(), token_uri: "https://oauth2.test/token" };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const PRODUCTION: PlayTrack = { track: "production", releases: [{ name: "23 (1.0.14) v0.5.18", versionCodes: ["23"] }] };
-  interface Play { tracks: PlayTrack[]; newest?: string; commit?: Response }
+  /** `seen`: the tracks as the version step saw them, before the build (default: `tracks`, unchanged since). */
+  interface Play { tracks: PlayTrack[]; seen?: PlayTrack[]; newest?: string; commit?: Response }
 
   /** Uploads build 24 of v0.5.19 to `track` of `play`, and returns Play's calls ("METHOD path?query") and the error. */
   async function run(play: Play, track: string): Promise<{ calls: string[]; error?: Error }> {
@@ -104,7 +129,7 @@ describe("upload against a stand-in Google Play", () => {
     const dir = mkdtempSync(join(tmpdir(), "google-play-upload-"));
     writeFileSync(join(dir, "account.json"), JSON.stringify(ACCOUNT));
     writeFileSync(join(dir, "app-release.aab"), "bundle");
-    const env: Record<string, string> = { PLAY_SERVICE_ACCOUNT_PATH: join(dir, "account.json"), VERSION_CODE: "24", VERSION_NAME: "1.0.15", TRACK: track, RELEASE_TAG: "v0.5.19", RELEASE_NOTES: "Fixes.", RELEASE_NOTES_KO: "수정.", GITHUB_REPOSITORY: "ovis-sh/ovis" };
+    const env: Record<string, string> = { PLAY_SERVICE_ACCOUNT_PATH: join(dir, "account.json"), VERSION_CODE: "24", VERSION_NAME: "1.0.15", TRACK: track, RELEASE_TAG: "v0.5.19", RELEASE_NOTES: "Fixes.", RELEASE_NOTES_KO: "수정.", GITHUB_REPOSITORY: "ovis-sh/ovis", TRACK_STATE: trackState(play.seen ?? play.tracks, track) };
     const saved = { fetch: globalThis.fetch, env: Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]])) };
     globalThis.fetch = (async (url: string, init?: RequestInit) => {
       const { hostname, pathname, search } = new URL(url);
@@ -153,6 +178,9 @@ describe("upload against a stand-in Google Play", () => {
       { play: { tracks: [{ track: "production", releases: [{ name: "24 (1.0.15) v0.5.19", versionCodes: ["24"] }] }] }, error: "v0.5.19 is already released on the production track" },
       { play: { tracks: [{ track: "production", releases: [{ name: "25 (1.0.15)", versionCodes: ["25"] }] }] }, error: "versionCode 24 is not above 25, the highest on the production track" },
       { play: { tracks: [PRODUCTION], newest: "v0.5.20" }, error: "v0.5.19 is not the newest release (v0.5.20)" },
+      // a production rollout halted, or a new one staged, while the bundle was built
+      { play: { seen: [PRODUCTION], tracks: [{ track: "production", releases: [{ ...PRODUCTION.releases![0]!, status: "halted" }] }] }, error: "The production track of Google Play changed while the bundle was built" },
+      { play: { seen: [PRODUCTION], tracks: [{ track: "production", releases: [...PRODUCTION.releases!, { name: "25 (1.0.15)", versionCodes: ["25"], status: "inProgress", userFraction: 0.1 }] }] }, error: "Nothing was committed: check the track in Play Console" },
     ];
     for (const { play, error } of stale) {
       const result = await run(play, "production");

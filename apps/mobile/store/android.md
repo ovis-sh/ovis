@@ -101,9 +101,13 @@ gh workflow run android-play.yml --ref main -f tag=v0.5.17 -f track=production
   `bundleRelease` with `OVIS_UPLOAD_PROPERTIES` and `OVIS_GOOGLE_SERVICES`, checks that the upload key alone signed
   the bundle and that it carries the verified shell, and releases it on `track` (`internal` or `production`)
   with `release_notes` (en-US) and `release_notes_ko` (ko-KR) (`scripts/google-play.ts`). The release is named
-  `versionCode (versionName) tag`, and a tag already released on the track is refused.
+  `versionCode (versionName) tag`. A tag already released on the track, completed, is done: a retry after a
+  commit whose answer was lost builds and uploads nothing and succeeds. A release of the tag there in any other
+  state (halted, draft, in progress) is refused.
 - Right before it changes the track, `upload` reads the track again in its own edit and asks again whether the
-  tag is the newest release, so a change made during the build stops it. Committing the release sends it for
+  tag is the newest release, so a change made during the build stops it: a release added, or a rollout halted,
+  staged or completed since `upload` picked the version (it compares every release's codes, status and rollout
+  fraction). Committing the release sends it for
   review. On production, changes already in review (the last release, say) are withdrawn and sent again with
   it; on `internal`, Play refuses while anything is in review, and the job fails with nothing committed. While
   Play Console holds changes waiting for a manual **Send for review**, Play refuses as well: send those changes

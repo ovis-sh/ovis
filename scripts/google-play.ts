@@ -1,16 +1,18 @@
 /**
  * Google Play for .github/workflows/android-play.yml (apps/mobile/store/android.md), through the Android Publisher v3
  * API as the service account whose JSON key is at PLAY_SERVICE_ACCOUNT_PATH:
- *   version <build.gradle>    refuses RELEASE_TAG unless it is the newest release, or when a release on TRACK already
- *                             carries it, then sets defaultConfig's versionCode (VERSION_CODE, else one above every code
- *                             Play has; above TRACK's codes and at most Play's cap either way) and versionName
- *                             (VERSION_NAME, else the file's own, its patch raised past every patch of its X.Y that Play
- *                             has) in the CI checkout's build.gradle only
+ *   version <build.gradle>    refuses RELEASE_TAG unless it is the newest release; outputs done=true when TRACK already
+ *                             holds it completed (a retry after a commit whose answer was lost), and refuses a release
+ *                             of it there in any other state; else sets defaultConfig's versionCode (VERSION_CODE, else
+ *                             one above every code Play has; above TRACK's codes and at most Play's cap either way) and
+ *                             versionName (VERSION_NAME, else the file's own, its patch raised past every patch of its
+ *                             X.Y that Play has) in the CI checkout's build.gradle only, and outputs TRACK's releases
+ *                             (track_state)
  *   upload-properties <upload.properties> <upload.jks>
  *                             writes the upload key's properties for Gradle from ANDROID_UPLOAD_STORE_PASSWORD,
  *                             ANDROID_UPLOAD_KEY_ALIAS and ANDROID_UPLOAD_KEY_PASSWORD
- *   upload <app-release.aab>  uploads the bundle, checks again in that edit what version checked (and that RELEASE_TAG
- *                             is still the newest release), releases it, completed, on TRACK, named with RELEASE_TAG,
+ *   upload <app-release.aab>  uploads the bundle, checks again in that edit what version checked (TRACK's releases are
+ *                             still TRACK_STATE, and RELEASE_TAG is still the newest release), releases it, completed, on TRACK, named with RELEASE_TAG,
  *                             with RELEASE_NOTES (en-US) and RELEASE_NOTES_KO (ko-KR), and commits the edit, which sends
  *                             it for review: on production replacing what is in review, elsewhere never
  */
@@ -29,7 +31,8 @@ const SEMVER = /(?<![\w.])\d+\.\d+\.\d+\b/g;
 /** The highest versionCode Google Play takes. */
 export const MAX_VERSION_CODE = 2_100_000_000;
 
-export interface PlayTrack { track: string; releases?: { name?: string; versionCodes?: string[] }[] }
+export interface PlayRelease { name?: string; versionCodes?: string[]; status?: string; userFraction?: number }
+export interface PlayTrack { track: string; releases?: PlayRelease[] }
 export interface Release { name: string; versionCodes: string[]; status: "completed"; releaseNotes: { language: string; text: string }[] }
 
 /** Every version code and every version name (as release names carry them, "21 (1.0.13)") that Play already has. */
@@ -43,15 +46,36 @@ export function playVersions(tracks: PlayTrack[], bundleCodes: number[]): { code
 
 export const nextVersionCode = (codes: number[]): number => Math.max(0, ...codes) + 1;
 
-/** The name of the release on `track` that already carries release tag `tag`, which this workflow puts last in it. */
-export const releasedTag = (tracks: PlayTrack[], track: string, tag: string): string | undefined =>
-  tracks.filter((candidate) => candidate.track === track).flatMap((candidate) => candidate.releases ?? []).find((release) => release.name?.split(" ").at(-1) === tag)?.name;
+/** The release on `track` that already carries release tag `tag`, which this workflow puts last in its name. */
+export const releasedTag = (tracks: PlayTrack[], track: string, tag: string): PlayRelease | undefined =>
+  tracks.filter((candidate) => candidate.track === track).flatMap((candidate) => candidate.releases ?? []).find((release) => release.name?.split(" ").at(-1) === tag);
+
+/**
+ * Whether `track` already holds `tag`: true when it is released there, completed (a retry after a commit whose answer
+ * was lost, which has nothing left to do); a release of it in any other state (halted, draft, in progress) is refused.
+ */
+export function alreadyReleased(tracks: PlayTrack[], track: string, tag: string): boolean {
+  const released = releasedTag(tracks, track, tag);
+  if (!released) return false;
+  if (released.status !== "completed") throw new Error(`${tag} is on the ${track} track of Google Play as "${released.name}", ${released.status ?? "in an unknown state"}, not completed: finish or remove that release in Play Console, then re-run`);
+  return true;
+}
+
+/**
+ * `track`'s releases as one line (names, codes, status, rollout fraction), so that the upload, after the build, sees
+ * whether the track changed since the version step looked: a rollout halted, staged or completed, a release added.
+ */
+export const trackState = (tracks: PlayTrack[], track: string): string => JSON.stringify(
+  tracks.filter((candidate) => candidate.track === track).flatMap((candidate) => candidate.releases ?? [])
+    .map((release) => [release.name ?? "", [...(release.versionCodes ?? [])].sort(), release.status ?? "", release.userFraction ?? null])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+);
 
 /** Refuses a tag already released on `track`, and a versionCode Play would not take or that is no update there. */
 export function checkRelease(tracks: PlayTrack[], track: string, tag: string, code: number, codes: number[]): void {
   // a re-run after a commit whose answer was lost would release the same build again
   const released = releasedTag(tracks, track, tag);
-  if (released) throw new Error(`${tag} is already released on the ${track} track of Google Play, as "${released}": nothing to do`);
+  if (released) throw new Error(`${tag} is already released on the ${track} track of Google Play, as "${released.name}": nothing to do`);
   checkVersionCode(code, codes, tracks, track);
 }
 
@@ -145,6 +169,11 @@ async function version(gradlePath: string): Promise<void> {
   const tracks = (await play<{ tracks?: PlayTrack[] }>(`/edits/${edit}/tracks`))?.tracks ?? [];
   const bundles = (await play<{ bundles?: { versionCode: number }[] }>(`/edits/${edit}/bundles`))?.bundles ?? [];
   await play(`/edits/${edit}`, "DELETE");
+  if (alreadyReleased(tracks, track, tag)) {
+    console.log(`${tag} is already released, completed, on the ${track} track of Google Play: nothing to build or upload`);
+    writeOutputs({ done: "true" });
+    return;
+  }
   const { codes, names } = playVersions(tracks, bundles.map((bundle) => bundle.versionCode));
   const gradle = readFileSync(gradlePath, "utf8");
   const code = process.env["VERSION_CODE"] ? Number(process.env["VERSION_CODE"]) : nextVersionCode(codes);
@@ -152,7 +181,7 @@ async function version(gradlePath: string): Promise<void> {
   const name = process.env["VERSION_NAME"] || nextPatch(gradleVersionName(gradle), names);
   writeFileSync(gradlePath, setGradleVersion(gradle, code, name));
   console.log(`versionCode ${code}, versionName ${name} (Play has codes up to ${Math.max(0, ...codes)})`);
-  writeOutputs({ version_code: String(code), version_name: name });
+  writeOutputs({ done: "false", version_code: String(code), version_name: name, track_state: trackState(tracks, track) });
 }
 
 export async function upload(aab: string): Promise<void> {
@@ -175,6 +204,7 @@ export async function upload(aab: string): Promise<void> {
     // the version step's checks were made in an edit since deleted, before the build: make them again in this one, as
     // the Console or another release may have changed the track meanwhile
     const tracks = (await play<{ tracks?: PlayTrack[] }>(`/edits/${edit}/tracks`))?.tracks ?? [];
+    if (trackState(tracks, track) !== requiredEnv("TRACK_STATE")) throw new Error(`The ${track} track of Google Play changed while the bundle was built (a release added, or a rollout halted, staged or completed). Nothing was committed: check the track in Play Console, then re-run this job`);
     checkRelease(tracks, track, tag, code, playVersions(tracks, []).codes);
     await requireNewestRelease(tag);
     await play(`/edits/${edit}/tracks/${track}`, "PUT", { track, releases: [release] });

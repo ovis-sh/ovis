@@ -93,6 +93,12 @@ describe("android-play.yml", () => {
     const send = step(upload.steps, "Upload to Google Play");
     expect(send.run).toBe('bun store-tools/scripts/google-play.ts upload "$MOBILE_ROOT/android/app/build/outputs/bundle/release/app-release.aab"');
     expect(send.env?.["VERSION_CODE"]).toBe("${{ steps.version.outputs.version_code }}");
+    // the track as the version step saw it, compared again before the track changes
+    expect(send.env?.["TRACK_STATE"]).toBe("${{ steps.version.outputs.track_state }}");
+    // a tag already released, completed (a retry after a commit whose answer was lost), builds and uploads nothing
+    for (const name of ["Build the signed app bundle", "Verify the bundle's signer and carried shell", "Upload to Google Play"]) {
+      expect(step(upload.steps, name).if).toBe("steps.version.outputs.done != 'true'");
+    }
     expect([send.env?.["TRACK"], send.env?.["RELEASE_TAG"], send.env?.["GH_TOKEN"]]).toEqual(["${{ inputs.track }}", "${{ inputs.tag }}", "${{ github.token }}"]);
     const cleanup = step(upload.steps, "Clean up signing credentials");
     expect([cleanup.if, cleanup.run]).toEqual(["always()", 'rm -rf "$RUNNER_TEMP/android-signing"']);
