@@ -309,9 +309,11 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, wall
   /**
    * The PC's pane, as its terminal bridge answers this app: what reached it, its attaches, and the pings it answers.
    * `controls`: each frame that changes what the PC holds for a pane (`type pane_id`), in the order it came; `grids`, the
-   * grid each resize and watch asked for (`type pane_id colsxrows`).
+   * grid each resize and watch asked for (`type pane_id colsxrows`); `sizing`, each frame that decides whether this page
+   * sizes a pane and at what grid, in order: an attach drives it at its grid unless it keeps the size, a resize drives
+   * it, a release-size or a detach lets it go.
    */
-  const pane = { received: [] as string[], roles: [] as string[], attaches: 0, controls: [] as string[], grids: [] as string[], holdPongs: false, heldPongs: [] as { stream: WsStream; id: number }[], holdReceipts: false };
+  const pane = { received: [] as string[], roles: [] as string[], attaches: 0, controls: [] as string[], grids: [] as string[], sizing: [] as string[], holdPongs: false, heldPongs: [] as { stream: WsStream; id: number }[], holdReceipts: false };
   const http: string[] = [];
   let slow: () => void = () => {};
   const slowAnswered = new Promise<void>((resolve) => { slow = resolve; });
@@ -319,9 +321,12 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, wall
   const bridge = (stream: WsStream): void => {
     const attached = new Set<string>();
     stream.onMessage = (raw) => {
-      const message = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw)) as { type: string; id?: number; pane_id?: string; text?: string; enabled?: boolean; cols?: number; rows?: number };
+      const message = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw)) as { type: string; id?: number; pane_id?: string; text?: string; enabled?: boolean; cols?: number; rows?: number; keep_size?: boolean };
       if (["attach", "detach", "conversation-watch", "resize", "release-size", "watch", "unwatch"].includes(message.type)) pane.controls.push(`${message.type} ${message.pane_id}`);
       if (message.type === "resize" || message.type === "watch") pane.grids.push(`${message.type} ${message.pane_id} ${message.cols}x${message.rows}`);
+      if (["attach", "detach", "resize", "release-size"].includes(message.type)) {
+        pane.sizing.push(`${message.type} ${message.pane_id}${message.cols === undefined ? "" : ` ${message.cols}x${message.rows}`}${message.keep_size === true ? " keep_size" : ""}`);
+      }
       if (message.type === "attach") { pane.attaches++; attached.add(message.pane_id!); reply(stream, { type: "input-ready", pane_id: message.pane_id, ready: true }); }
       else if (message.type === "detach") attached.delete(message.pane_id!);
       // as the PC's own bridge (core/terminals.ts): Chat's interest needs the pane attached on this stream
@@ -2470,6 +2475,33 @@ describe("Pane frames while the carrier is down: once the same stream resumes, t
     expect(h.pane.controls).toEqual([`attach ${PANE}`, `resize ${PANE}`, `conversation-watch ${PANE}`]);
     expect(h.pane.grids).toEqual([`resize ${PANE} 120x40`]);
     expect([h.pane.attaches, h.disconnects]).toEqual([1, 0]);
+  });
+
+  // a newer size frame replaces the one kept for its pane by going last, so it never lands before an attach or a detach kept since
+  it("a pane resized, let go and attached again at another size while the relay reconnects: the PC gets the detach, the attach and then the last size", async () => {
+    const h = await setup();
+    const tap = await down(h);
+    h.socket.resize(PANE, 100, 30);
+    h.socket.detach(PANE);
+    h.socket.attach(PANE, 120, 30);
+    h.socket.resize(PANE, 130, 40);
+    tap.release("toPhone");
+    await h.resumed();
+    await until(() => h.pane.sizing.length === 4, "the pane's frames at the PC");
+    expect(h.pane.sizing).toEqual([`attach ${PANE} 80x24`, `detach ${PANE}`, `attach ${PANE} 120x30`, `resize ${PANE} 130x40`]);
+  });
+
+  it("a pane released, let go, attached again and released while the relay reconnects: the PC gets the detach, the attach and then the release", async () => {
+    const h = await setup();
+    const tap = await down(h);
+    h.socket.releaseSize(PANE);
+    h.socket.detach(PANE);
+    h.socket.attach(PANE, 120, 30);
+    h.socket.releaseSize(PANE);
+    tap.release("toPhone");
+    await h.resumed();
+    await until(() => h.pane.sizing.length === 4, "the pane's frames at the PC");
+    expect(h.pane.sizing).toEqual([`attach ${PANE} 80x24`, `detach ${PANE}`, `attach ${PANE} 120x30`, `release-size ${PANE}`]);
   });
 
   it("more than a stream keeps for its resume: the stream ends, and the next one replays the page's state, with nothing kept sent", async () => {
