@@ -147,7 +147,7 @@ export async function runSupervisor(source?: string) {
     child = candidate;
     const deadline = Date.now() + 20_000;
     const ours = (body: { web_ui?: { boot_id?: string } }) => body.web_ui?.boot_id === bootId;
-    while (Date.now() < deadline && !stopping && candidate.exitCode === null) {
+    while (Date.now() < deadline && !stopping && candidate.exitCode === null && candidate.signalCode === null) {
       try {
         const bridge = await fetch(`${origin}/api/health?scope=bridge`, { signal: AbortSignal.timeout(1000) });
         const own = await bridge.json() as { web_ui?: { boot_id?: string }; runtime?: string };
@@ -169,8 +169,8 @@ export async function runSupervisor(source?: string) {
       } catch { /* wait for this exact bridge, never mistake another port owner for it */ }
       await Bun.sleep(100);
     }
-    // read before the stop ends it
-    const running = candidate.exitCode === null;
+    // read before the stop ends it; a bridge a signal ended has no exit code, and is no slow one
+    const running = candidate.exitCode === null && candidate.signalCode === null;
     await stopChild();
     const message = "The new bridge failed its startup health check.";
     throw running ? new SlowStart(message) : new Error(message);
