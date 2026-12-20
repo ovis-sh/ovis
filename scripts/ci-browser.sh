@@ -188,6 +188,7 @@ run_script scripts/phone-safe-area-demo-regression.ts
 run_script scripts/phone-back-demo-regression.ts
 run_script scripts/reconnect-header-demo-regression.ts
 run_script scripts/tab-agent-mark-demo-regression.ts
+run_script scripts/square-tabs-demo-regression.ts
 run_script scripts/header-context-demo-regression.ts
 run_script scripts/chat-greeting-demo-regression.ts
 run_script scripts/chat-local-send-follow-demo-regression.ts
