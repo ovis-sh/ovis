@@ -1,6 +1,59 @@
 import { expect, it } from "bun:test";
 import { FakeHcCore } from "../../../../packages/hc/core.fake.ts";
+import { CoreAttachSession } from "../../herdr-core/attach-session.ts";
 import { NativeHcConnection } from "./native-hc.ts";
+
+it("drains small native terminal frames in one turn unless the viewer pauses", async () => {
+  const original = new FakeHcCore();
+  const closed = Promise.withResolvers<null>();
+  const ready = Promise.withResolvers<void>();
+  const start = Promise.withResolvers<void>();
+  const terminal = { address: "t1", argv: [], cols: 80, rows: 24, created_ms: 1, cwd: "/", labels: {}, screen: "exact", state: "live" };
+  async function* frames() {
+    await start.promise;
+    for (const data of ["first", "second", "third", "fourth"]) {
+      yield { kind: "data" as const, bytes: Buffer.from(data) };
+    }
+    await closed.promise;
+  }
+  const client = new NativeHcConnection(() => original.transport(), "/test/socket", () => false, async () => ({
+    hello: { core: { id: "fake0000" }, features: [] },
+    async call() { throw new Error("Unexpected call"); },
+    async subscribe() { throw new Error("Unexpected subscription"); },
+    async attach() {
+      return {
+        result: { channel: 1, terminal, automatic_input: false, resize_notifications: false },
+        frames: frames(), closed: closed.promise, async close() { closed.resolve(null); },
+        write() {}, answer() {}, resize() {}, focus() {}, facts() {},
+      };
+    },
+    close() {},
+  }));
+  const seen: string[] = [];
+  const session = new CoreAttachSession({
+    hc: client, terminal: terminal.address, cols: terminal.cols, rows: terminal.rows,
+    onData(data, source) {
+      if (source === "display-query") ready.resolve();
+      else seen.push(data);
+    },
+    onPaintEnd() {}, onExit() {},
+  });
+  try {
+    await ready.promise;
+    session.pause();
+    start.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEndWith("first");
+    session.resume();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(seen.slice(1)).toEqual(["second", "third", "fourth"]);
+  } finally {
+    session.kill();
+    await session.exited;
+    client.close();
+  }
+});
 
 it("refuses an old core before opening a native SDK connection", async () => {
   const original = new FakeHcCore({ version: "0.1.22" });
