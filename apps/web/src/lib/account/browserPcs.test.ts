@@ -554,3 +554,268 @@ it("retries failed legacy migration cleanup through the useBrowserTrees lifecycl
     resetLegacyRelayMigration();
   }
 });
+
+it("retains cleanup markers across an incomplete host snapshot so transient read errors never resurrect a removed PC", async () => {
+  resetLegacyRelayMigration();
+  const page = openPage();
+  const idbDescriptor = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fakeIndexedDB().factory });
+  const serverKeys = generateKeyPair();
+  const serverPublicKey = exportPublicKey(serverKeys.publicKey);
+  const serverId = deriveServerId(serverKeys.publicKey);
+  const legacyKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const legacyPkcs8 = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("pkcs8", legacyKey.privateKey)));
+  const legacySpki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", legacyKey.publicKey)));
+  let phase: "initial" | "unreadable" | "recovered" | "deleted" = "initial";
+  let deleteCalls = 0;
+  let unreadableGets = 0;
+  const firstDelete = Promise.withResolvers<void>();
+  const unreadableSeen = Promise.withResolvers<void>();
+  const secondDelete = Promise.withResolvers<void>();
+  const legacyItem = {
+    id: "legacy-transient-1", name: "Transient Box", server_id: serverId, server_public_key: serverPublicKey,
+    relay: "wss://relay.ovis.sh", device_id: "legacy-dev-transient", label: "Old Host", public_spki: legacySpki, private_pkcs8: legacyPkcs8,
+  };
+  const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const path = new URL(String(input instanceof Request ? input.url : input), "http://localhost").pathname;
+    if (path === "/api/machines/legacy-relay") {
+      if (phase === "unreadable") {
+        unreadableGets++;
+        unreadableSeen.resolve();
+        return Response.json({ pcs: [], complete: false });
+      }
+      if (phase === "deleted") return Response.json({ pcs: [], complete: true });
+      return Response.json({ pcs: [legacyItem], complete: true });
+    }
+    if (path === "/api/machines/legacy-relay/legacy-transient-1" && init?.method === "DELETE") {
+      deleteCalls++;
+      if (deleteCalls === 1) {
+        firstDelete.resolve();
+        return Response.json({ removed: false, remaining: 1, failed: true, error: { code: "delete_failed", message: "EACCES" } }, { status: 500 });
+      }
+      phase = "deleted";
+      secondDelete.resolve();
+      return Response.json({ removed: true, remaining: 0 }, { status: 200 });
+    }
+    return new Response(null, { status: 404 });
+  };
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(fakeFetch as typeof fetch);
+  const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+  setTransport({ ...nativeTransport, fetch: fakeFetch });
+  const others = new OtherPcs({
+    open: async () => ({ ...nativeTransport, route: "relay", close() {} }),
+    events: () => () => {},
+    hidden: () => false,
+    onVisibility: () => () => {},
+    setTimeout: () => () => {},
+    storage: null,
+    foldKey: (value) => value,
+  });
+  let hidden = false;
+  Object.defineProperty(page.window.document, "hidden", { configurable: true, get: () => hidden });
+  Object.defineProperty(page.window.document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });
+  const rowShown = Promise.withResolvers<void>();
+  const unsub = others.subscribe(() => {
+    if (others.rows().some((row) => row.id === otherPcId(serverId))) rowShown.resolve();
+  });
+  function Host() {
+    useBrowserTrees(others, null, [], "own-pc", [], true, () => {});
+    return null;
+  }
+  try {
+    // 1. Initial migration imports the PC, but DELETE fails with 500.
+    await page.render(createElement(Host));
+    await firstDelete.promise;
+    await rowShown.promise;
+    expect(deleteCalls).toBe(1);
+    expect((await indexedDeviceStore.get(serverId))?.device_id).toBe("legacy-dev-transient");
+
+    // 2. Owner explicitly removes the imported pairing.
+    await indexedDeviceStore.remove(serverId);
+    expect(await indexedDeviceStore.get(serverId)).toBeUndefined();
+
+    // 3. A subsequent migration runs while the legacy file is temporarily unreadable ({ pcs: [], complete: false }).
+    phase = "unreadable";
+    hidden = true;
+    await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+    hidden = false;
+    await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+    await unreadableSeen.promise;
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(unreadableGets).toBe(1);
+    expect(deleteCalls).toBe(1);
+
+    // 4. File access recovers. The retained cleanup marker deletes the legacy file without resurrecting it in IndexedDB.
+    phase = "recovered";
+    hidden = true;
+    await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+    hidden = false;
+    await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+    await secondDelete.promise;
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(deleteCalls).toBe(2);
+    expect(await indexedDeviceStore.get(serverId)).toBeUndefined();
+    expect(others.rows().map((row) => row.id)).not.toContain(otherPcId(serverId));
+  } finally {
+    unsub();
+    others.dispose();
+    setTransport(nativeTransport);
+    fetchSpy.mockRestore();
+    warnSpy.mockRestore();
+    await page.close();
+    if (idbDescriptor) Object.defineProperty(globalThis, "indexedDB", idbDescriptor);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
+    resetLegacyRelayMigration();
+  }
+});
+
+it("closes and refuses an active saved-fallback transport across visible windows when another window removes or replaces the pairing, and also rereads on focus/visibility", async () => {
+  resetLegacyRelayMigration();
+  const pageA = openPage("http://localhost/");
+  const idbDescriptor = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fakeIndexedDB().factory });
+  const serverKeys = generateKeyPair();
+  const serverPublicKey = exportPublicKey(serverKeys.publicKey);
+  const serverId = deriveServerId(serverKeys.publicKey);
+  const firstKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const firstSpki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", firstKey.publicKey)));
+  const secondKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const secondSpki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", secondKey.publicKey)));
+  const thirdKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const thirdSpki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", thirdKey.publicKey)));
+  const accountStore = memoryAccountStore();
+  await accountStore.set("session", { service: "https://account.ovis.sh", account: "acct", sign_in_id: "signin", provider: "github", access_token: "a", refresh_token: "r", expires_at: Date.now() + 60_000 });
+  await accountStore.set("signin_key", { account: "acct", sign_in_id: "signin", key: await newKey(), no: 1 });
+  await indexedDeviceStore.update(serverId, () => ({
+    server_id: serverId, server_public_key: serverPublicKey, relay: "wss://relay.ovis.sh", name: "Desk",
+    device_id: "saved-win-1", label: "First Pairing", private_key: firstKey.privateKey, public_spki: firstSpki,
+  }));
+  const accountPc: MyPc = {
+    server_id: serverId, name: "Desk", offline: false, outdated: false, last_seen_at: null,
+    added_at: null, listed: true, joined: true, paired: false, linked: false, accountOpen: true,
+    join: { relay: "wss://relay.ovis.sh", server_public_key: serverPublicKey },
+  };
+  const openedTransports: Array<{ label: string; closed: boolean; onClosed: ReturnType<typeof Promise.withResolvers<void>>; requests: string[] }> = [];
+  const connected = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const opener = browserPcOpen(accountStore, (async (_offer: unknown, options?: { accountOpensAll?: boolean; label?: string }) => {
+    if (options?.accountOpensAll) throw new AccountOpenUnsupportedError();
+    const record = { label: options?.label ?? "", closed: false, onClosed: Promise.withResolvers<void>(), requests: [] as string[] };
+    openedTransports.push(record);
+    return {
+      ...nativeTransport,
+      route: "relay",
+      fetch: async (input: RequestInfo | URL) => {
+        const path = new URL(String(input instanceof Request ? input.url : input), "http://localhost").pathname;
+        record.requests.push(path);
+        return Response.json({});
+      },
+      close() { record.closed = true; record.onClosed.resolve(); },
+    } as never;
+  }) as never, indexedDeviceStore);
+  const others = new OtherPcs({
+    open: opener,
+    events: (_machineId, _transport, callbacks) => {
+      callbacks.machines([{
+        id: "local", kind: "local", name: "Desk", enabled: true, state: "connected", error: null,
+        snapshot: { connected: true, workspaces: [], panes: [], sessions: [], tabs: [] } as never,
+      }]);
+      connected[openedTransports.length - 1]?.resolve();
+      return () => {};
+    },
+    hidden: () => false,
+    onVisibility: () => () => {},
+    setTimeout: () => () => {},
+    storage: null,
+    foldKey: (value) => value,
+  });
+  const routed = routedTransport(nativeTransport, others);
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => Response.json({ pcs: [], complete: true }), { preconnect: globalThis.fetch.preconnect }));
+  setTransport({ ...nativeTransport, fetch: async () => Response.json({ pcs: [], complete: true }) });
+  const check = {
+    account: "acct",
+    source: { store: accountStore },
+    pcs: { browserSignInId: "signin", directory: [accountPc] },
+  } as unknown as Parameters<typeof useBrowserTrees>[1];
+  const noMachines: Machine[] = [];
+  const noRemovals: never[] = [];
+  const noop = () => {};
+  function WindowA() {
+    useBrowserTrees(others, check, noMachines, "own-pc", noRemovals, true, noop);
+    return null;
+  }
+  // Simulate a separate same-origin window B committing to shared IndexedDB so Window A never sees window B's local Event.
+  const runInOtherWindow = async (fn: () => Promise<void>): Promise<void> => {
+    const windowB = new (pageA.window.constructor as new (opts: { url: string }) => Window)({ url: "http://localhost/" });
+    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    Object.defineProperty(globalThis, "window", { configurable: true, value: windowB });
+    try { await fn(); }
+    finally {
+      if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow);
+      await (windowB as unknown as { happyDOM: { close: () => Promise<void> } }).happyDOM.close();
+    }
+  };
+  try {
+    others.setInUse(otherPcId(serverId));
+    await pageA.render(createElement(WindowA));
+    await connected[0]!.promise;
+    expect(openedTransports).toHaveLength(1);
+    expect(openedTransports[0]).toMatchObject({ label: "First Pairing", closed: false });
+    expect((await routed.fetch(machinePath(otherPcId(serverId), "/api/ping"))).status).toBe(200);
+    expect(openedTransports[0]!.requests).toContain("/api/ping");
+
+    // Window B replaces the saved pairing while Window A remains visible (no focus/visibilitychange on Window A).
+    await runInOtherWindow(async () => {
+      await indexedDeviceStore.update(serverId, () => ({
+        server_id: serverId, server_public_key: serverPublicKey, relay: "wss://relay.ovis.sh", name: "Desk",
+        device_id: "saved-win-2", label: "Second Pairing", private_key: secondKey.privateKey, public_spki: secondSpki,
+      }));
+    });
+    await connected[1]!.promise;
+    expect(openedTransports[0]!.closed).toBe(true);
+    expect(openedTransports[1]).toMatchObject({ label: "Second Pairing", closed: false });
+    expect((await routed.fetch(machinePath(otherPcId(serverId), "/api/ping"))).status).toBe(200);
+    expect(openedTransports[1]!.requests).toContain("/api/ping");
+
+    // Window B removes the saved pairing while Window A remains visible: BroadcastChannel delivers the invalidation immediately.
+    await runInOtherWindow(async () => {
+      await indexedDeviceStore.remove(serverId);
+    });
+    await openedTransports[1]!.onClosed.promise;
+    expect(openedTransports[1]!.closed).toBe(true);
+    await expect(routed.fetch(machinePath(otherPcId(serverId), "/api/ping"))).rejects.toThrow();
+    expect(openedTransports).toHaveLength(2);
+    expect(openedTransports[1]!.requests.filter((path) => path === "/api/ping")).toHaveLength(1);
+
+    // Fallback when BroadcastChannel is unavailable: focus / visibility return rereads IndexedDB and closes a removed transport.
+    await indexedDeviceStore.update(serverId, () => ({
+      server_id: serverId, server_public_key: serverPublicKey, relay: "wss://relay.ovis.sh", name: "Desk",
+      device_id: "saved-win-3", label: "Third Pairing", private_key: thirdKey.privateKey, public_spki: thirdSpki,
+    }));
+    await connected[2]!.promise;
+    expect(openedTransports[2]).toMatchObject({ label: "Third Pairing", closed: false });
+    const bcDescriptor = Object.getOwnPropertyDescriptor(globalThis, "BroadcastChannel");
+    Object.defineProperty(globalThis, "BroadcastChannel", { configurable: true, value: undefined });
+    try {
+      await runInOtherWindow(async () => {
+        await indexedDeviceStore.remove(serverId);
+      });
+      // Without BroadcastChannel, focus on Window A rereads IndexedDB and closes the stale fallback transport.
+      await act(async () => { pageA.window.dispatchEvent(new pageA.window.Event("focus")); });
+      await openedTransports[2]!.onClosed.promise;
+      expect(openedTransports[2]!.closed).toBe(true);
+      await expect(routed.fetch(machinePath(otherPcId(serverId), "/api/ping"))).rejects.toThrow();
+      expect(openedTransports).toHaveLength(3);
+    } finally {
+      if (bcDescriptor) Object.defineProperty(globalThis, "BroadcastChannel", bcDescriptor);
+      else Reflect.deleteProperty(globalThis, "BroadcastChannel");
+    }
+  } finally {
+    others.dispose();
+    setTransport(nativeTransport);
+    fetchSpy.mockRestore();
+    await pageA.close();
+    if (idbDescriptor) Object.defineProperty(globalThis, "indexedDB", idbDescriptor);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
+    resetLegacyRelayMigration();
+  }
+});

@@ -242,7 +242,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       setRequestRoute(parts.length === 2 ? "/api/machines/legacy-relay/:id" : "/api/machines/legacy-relay");
       if (!ownWindow || !owner || readOnly) return fail("owner_only", "Legacy relay PCs can only be migrated from this PC's own window.", 403);
       if (parts.length === 1 && request.method === "GET") {
-        return jsonResponse({ pcs: manager.legacyRelayPcs() }, 200, { "cache-control": "no-store" });
+        return jsonResponse(manager.legacyRelayPcsSnapshot(), 200, { "cache-control": "no-store" });
       }
       if (request.method === "DELETE") {
         const result = manager.deleteLegacyRelayPc(parts[1]);

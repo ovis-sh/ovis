@@ -230,6 +230,34 @@ test("a listing for a wait that was stopped opens no window, and reads nothing o
   } finally { pc.restore(); }
 });
 
+test("a periodic relist refuses to PUT when the row is absent and returns without writing when the invitation is already fresh", async () => {
+  const signedIn = { account: "acct_1" as string | null };
+  const pc = listing(signedIn);
+  let rows: Array<{ server_id: string; added_at: string; invited_at?: string; listing_id?: string }> = [];
+  let refreshes = 0;
+  const baseService = {
+    ...pc.service,
+    listPcs: async () => rows,
+    refreshPc: async () => { refreshes++; return "refreshed" as const; },
+    forSignIn() { return this; },
+  } as unknown as AccountService;
+  try {
+    // Absent row during periodic relist (even without seenListed / listingId, e.g. resumed v0.5.17 marker): declined, zero writes.
+    await expect(listThisPc(baseService, { relistMs: 540_000, for: { serverId: pc.serverId, account: "acct_1", running: () => true } }))
+      .rejects.toMatchObject({ name: "AddPcWaitOver", why: "declined" });
+    expect(pc.calls).toEqual([]);
+    expect(refreshes).toBe(0);
+
+    // Recently refreshed row (< 1 minute old): returns listingId and invitedAt with zero writes (no PUT, no refreshPc).
+    const recent = Date.now() - 5_000;
+    rows = [{ server_id: pc.serverId, added_at: new Date(recent).toISOString(), invited_at: new Date(recent).toISOString(), listing_id: "listing-fresh" }];
+    const kept = await listThisPc(baseService, { relistMs: 540_000, for: { serverId: pc.serverId, account: "acct_1", running: () => true, listingId: "listing-fresh" } });
+    expect(kept).toMatchObject({ serverId: pc.serverId, listingId: "listing-fresh", invitedAt: recent });
+    expect(pc.calls).toEqual([]);
+    expect(refreshes).toBe(0);
+  } finally { pc.restore(); }
+});
+
 test("a wait kept or forgotten is told to whoever listens, until they stop", () => {
   const heard: (string | null)[] = [];
   const off = onAddPcWaiting((waiting) => heard.push(waiting?.name ?? null));

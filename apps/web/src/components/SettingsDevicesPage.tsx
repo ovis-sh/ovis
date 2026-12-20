@@ -52,7 +52,7 @@ import { ACCOUNT_QR_WATCH_EVENT, accountQrNoticeWaiting } from "../lib/accountQr
 import { ADD_CONNECTION_EVENT, takeAddConnection, type AddConnectionTab } from "../lib/addConnectionRequest.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { otherPcServer } from "../lib/relay/otherPcs.ts";
-import { SAVED_PCS_CHANGED_EVENT } from "../lib/account/browserPcs.ts";
+import { notifySavedDeviceWrite, SAVED_PCS_CHANGED_EVENT, watchSavedDeviceWrites } from "../lib/relay/device.ts";
 
 
 function deviceKind(label: string, t: ReturnType<typeof useT>): string | null {
@@ -398,23 +398,31 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
   const t = useT();
   const [removing, setRemoving] = useState<{ readonly machine: Machine; readonly name: string; readonly savedServerId?: string } | null>(null);
   const [savedIds, setSavedIds] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => watchSavedDeviceWrites(), []);
   useEffect(() => {
     let live = true;
+    let seq = 0;
     const loadSaved = (): void => {
+      const mine = ++seq;
       void import("../lib/relay/device.ts")
         .then(({ indexedDeviceStore }) => indexedDeviceStore.list())
         .then((rows) => {
-          if (!live) return;
+          if (!live || mine !== seq) return;
           const next = new Set(rows.filter((row) => row.device_id !== null).map((row) => row.server_id));
           setSavedIds((prev) => prev.size === next.size && [...prev].every((id) => next.has(id)) ? prev : next);
         })
         .catch(() => { /* IndexedDB unavailable */ });
     };
+    const onVisibility = (): void => { if (typeof document === "undefined" || !document.hidden) loadSaved(); };
     loadSaved();
     window.addEventListener(SAVED_PCS_CHANGED_EVENT, loadSaved);
+    window.addEventListener("focus", loadSaved);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       live = false;
       window.removeEventListener(SAVED_PCS_CHANGED_EVENT, loadSaved);
+      window.removeEventListener("focus", loadSaved);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
   const page = usePagePcs();
@@ -483,7 +491,7 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
           if (removing.savedServerId !== undefined) {
             const { indexedDeviceStore } = await import("../lib/relay/device.ts");
             await indexedDeviceStore.remove(removing.savedServerId);
-            window.dispatchEvent(new window.Event(SAVED_PCS_CHANGED_EVENT));
+            notifySavedDeviceWrite();
           } else {
             await machineRequest(`/${encodeURIComponent(removing.machine.id)}`, "DELETE");
           }

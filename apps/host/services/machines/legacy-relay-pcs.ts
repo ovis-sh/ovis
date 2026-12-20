@@ -43,63 +43,96 @@ interface SavedRelayKey {
   readonly direct?: unknown;
 }
 
-function isRegularOwnFile(path: string): boolean {
-  try {
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.isSymbolicLink()) return false;
-  } catch { return false; }
-  return privateStateRefusal(path) === null;
+export interface LegacyRelayPcsSnapshot {
+  readonly pcs: LegacyRelayPc[];
+  /** False when any legacy index, directory, or regular key file could not be read cleanly (distinct from ENOENT absence). */
+  readonly complete: boolean;
 }
 
-function readLegacyNames(stateDir: string): Map<string, string> {
+const isEnoent = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === "ENOENT";
+
+function inspectOwnRegularFile(path: string): "ok" | "absent" | "skip" | "unreadable" {
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.isSymbolicLink()) return "skip";
+  } catch (error) {
+    return isEnoent(error) ? "absent" : "unreadable";
+  }
+  return privateStateRefusal(path) === null ? "ok" : "unreadable";
+}
+
+function isRegularOwnFile(path: string): boolean {
+  return inspectOwnRegularFile(path) === "ok";
+}
+
+function readLegacyNames(stateDir: string): { readonly names: Map<string, string>; readonly complete: boolean } {
   const names = new Map<string, string>();
   const indexPath = join(stateDir, "relay-pcs.json");
-  if (!isRegularOwnFile(indexPath)) return names;
+  const status = inspectOwnRegularFile(indexPath);
+  if (status === "absent" || status === "skip") return { names, complete: true };
+  if (status === "unreadable") return { names, complete: false };
+  let text: string;
+  try { text = readFileSync(indexPath, "utf8"); }
+  catch (error) { return { names, complete: isEnoent(error) }; }
   try {
-    const raw: unknown = JSON.parse(readFileSync(indexPath, "utf8"));
-    if (!Array.isArray(raw)) return names;
+    const raw: unknown = JSON.parse(text);
+    if (!Array.isArray(raw)) return { names, complete: false };
     for (const item of raw as StoredLegacyEntry[]) {
       if (typeof item?.id === "string" && SAFE_LEGACY_ID.test(item.id) && typeof item.name === "string" && item.name.trim() !== "") {
         names.set(item.id, item.name.trim());
       }
     }
-  } catch { /* ignore damaged index; key files below are still scanned */ }
-  return names;
+    return { names, complete: true };
+  } catch {
+    return { names, complete: false };
+  }
 }
 
-function parseLegacyKeyFile(id: string, keyPath: string, indexName: string | undefined): LegacyRelayPc | null {
-  if (!isRegularOwnFile(keyPath)) return null;
+function parseLegacyKeyFile(id: string, keyPath: string, indexName: string | undefined): { readonly kind: "pc"; readonly pc: LegacyRelayPc } | { readonly kind: "absent" | "unreadable" } {
+  const status = inspectOwnRegularFile(keyPath);
+  if (status === "absent" || status === "skip") return { kind: "absent" };
+  if (status === "unreadable") return { kind: "unreadable" };
+  let text: string;
+  try { text = readFileSync(keyPath, "utf8"); }
+  catch (error) { return { kind: isEnoent(error) ? "absent" : "unreadable" }; }
   let saved: SavedRelayKey;
-  try { saved = JSON.parse(readFileSync(keyPath, "utf8")) as SavedRelayKey; } catch { return null; }
+  try { saved = JSON.parse(text) as SavedRelayKey; } catch { return { kind: "unreadable" }; }
   if (saved?.v !== 1 || typeof saved.device_id !== "string" || saved.device_id === ""
     || typeof saved.private_pkcs8 !== "string" || saved.private_pkcs8 === ""
     || typeof saved.public_spki !== "string" || saved.public_spki === ""
-    || typeof saved.label !== "string" || saved.label === "") return null;
+    || typeof saved.label !== "string" || saved.label === "") return { kind: "unreadable" };
   let offer;
-  try { offer = validateOffer(saved.offer); } catch { return null; }
+  try { offer = validateOffer(saved.offer); } catch { return { kind: "unreadable" }; }
   const direct = Array.isArray(saved.direct)
     ? saved.direct.filter((carrier): carrier is string => typeof carrier === "string" && isDirectCarrier(carrier)).slice(0, MAX_DIRECT_CARRIERS)
     : [];
   const name = (indexName ?? offer.name ?? offer.server_id.slice(0, 8)).slice(0, 64);
   return {
-    id,
-    name,
-    server_id: offer.server_id,
-    server_public_key: offer.server_public_key,
-    relay: offer.relay,
-    device_id: saved.device_id,
-    label: saved.label,
-    public_spki: saved.public_spki,
-    private_pkcs8: saved.private_pkcs8,
-    ...(direct.length > 0 ? { direct } : {}),
+    kind: "pc",
+    pc: {
+      id,
+      name,
+      server_id: offer.server_id,
+      server_public_key: offer.server_public_key,
+      relay: offer.relay,
+      device_id: saved.device_id,
+      label: saved.label,
+      public_spki: saved.public_spki,
+      private_pkcs8: saved.private_pkcs8,
+      ...(direct.length > 0 ? { direct } : {}),
+    },
   };
 }
 
-/** Reads every valid legacy host-stored relay PC credential from `relay-pcs.json` and `relay-pcs/<id>.json`. */
-export function readLegacyRelayPcs(stateDir: string): LegacyRelayPc[] {
-  const names = readLegacyNames(stateDir);
+/**
+ * Reads every valid legacy host-stored relay PC credential from `relay-pcs.json` and `relay-pcs/<id>.json`,
+ * reporting `complete: false` if any filesystem or parse failure prevented an authoritative directory snapshot.
+ */
+export function readLegacyRelayPcsSnapshot(stateDir: string): LegacyRelayPcsSnapshot {
+  const index = readLegacyNames(stateDir);
+  let complete = index.complete;
   const keyDir = join(stateDir, "relay-pcs");
-  const ids = new Set<string>(names.keys());
+  const ids = new Set<string>(index.names.keys());
   try {
     const dirStat = lstatSync(keyDir);
     if (dirStat.isDirectory() && !dirStat.isSymbolicLink()) {
@@ -109,13 +142,21 @@ export function readLegacyRelayPcs(stateDir: string): LegacyRelayPc[] {
         if (SAFE_LEGACY_ID.test(id)) ids.add(id);
       }
     }
-  } catch { /* no legacy relay-pcs directory */ }
+  } catch (error) {
+    if (!isEnoent(error)) complete = false;
+  }
   const pcs: LegacyRelayPc[] = [];
   for (const id of ids) {
-    const parsed = parseLegacyKeyFile(id, join(keyDir, `${id}.json`), names.get(id));
-    if (parsed !== null) pcs.push(parsed);
+    const parsed = parseLegacyKeyFile(id, join(keyDir, `${id}.json`), index.names.get(id));
+    if (parsed.kind === "pc") pcs.push(parsed.pc);
+    else if (parsed.kind === "unreadable") complete = false;
   }
-  return pcs;
+  return { pcs, complete };
+}
+
+/** Reads every valid legacy host-stored relay PC credential from `relay-pcs.json` and `relay-pcs/<id>.json`. */
+export function readLegacyRelayPcs(stateDir: string): LegacyRelayPc[] {
+  return readLegacyRelayPcsSnapshot(stateDir).pcs;
 }
 
 /**

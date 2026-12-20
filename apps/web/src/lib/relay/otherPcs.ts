@@ -381,9 +381,10 @@ export class OtherPcs {
         ? next?.browser === undefined
         : next?.browser?.signInId === prior.browser.signInId && next.browser.account === prior.browser.account
           && next.browser.serverPublicKey === prior.browser.serverPublicKey && next.relay === prior.relay;
-      const savedSame = sameSaved(prior.saved, next?.saved);
-      if (browserSame && (prior.saved === undefined || savedSame)) continue;
       const id = otherPcId(prior.server_id);
+      const savedSame = sameSaved(prior.saved, next?.saved);
+      const liveAccountWithoutSaved = prior.saved === undefined && this.connections.get(id)?.transport !== undefined;
+      if (browserSame && (savedSame || liveAccountWithoutSaved)) continue;
       this.lastSelf.delete(id);
       this.herdrOf.delete(id);
       this.watched.delete(id);

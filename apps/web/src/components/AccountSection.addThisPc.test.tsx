@@ -67,7 +67,11 @@ describe("AddThisPc", () => {
   let listingIdNow: string | undefined;
   /** optional hook invoked at each listAllPcs snapshot read */
   let onListAll: (() => void) | null;
-  /** the PCs the account lists, as GET /v1/pcs answers; null: none (the default, which no wait reads as a decline) */
+  /** epoch ms timestamp of the directory row's invited_at/added_at (null: current fake time) */
+  let invitedAtNow: number | null;
+  /** optional forced return value for refreshPc (null: default listing-bound behavior) */
+  let refreshOutcome: "refreshed" | "changed" | "legacy" | null;
+  /** the PCs the account lists, as GET /v1/pcs answers; null: none until putPc records one */
   let listedNow: string[] | null;
   /** unconfirmed PCs in the same directory snapshot (used by listAllPcs when non-empty) */
   let unconfirmedNow: string[];
@@ -75,17 +79,32 @@ describe("AddThisPc", () => {
   /** the account service; `bound` is the account of the one sign-in it acts for (forSignIn), which refuses once another is stored */
   const service = (bound?: string, boundSignIn?: string): AccountService => {
     const mine = (): void => { if (bound !== undefined && (signedIn !== bound || (boundSignIn !== undefined && boundSignIn !== `r-${signInNo}`))) throw new SignedOutError(); };
-    const rowOf = (id: string, unconfirmed?: boolean) => ({
-      server_id: id, label: "desk", added_at: new Date(Date.now()).toISOString(), last_seen_at: null, public_key: null, relay: null, new_until: null, admitted_at: null,
-      ...(unconfirmed ? { unconfirmed: true } : {}),
-      ...(listingIdNow === undefined ? {} : { listing_id: listingIdNow }),
-    });
+    const rowOf = (id: string, unconfirmed?: boolean) => {
+      const stamp = new Date(invitedAtNow ?? Date.now()).toISOString();
+      return {
+        server_id: id, label: "desk", added_at: stamp, invited_at: stamp, last_seen_at: null, public_key: null, relay: null, new_until: null, admitted_at: null,
+        ...(unconfirmed ? { unconfirmed: true } : {}),
+        ...(listingIdNow === undefined ? {} : { listing_id: listingIdNow }),
+      };
+    };
     return {
       listPcs: async () => { mine(); await held.listPcs; return (listedNow ?? []).map((id) => rowOf(id)); },
       listAllPcs: async () => { mine(); onListAll?.(); await held.listPcs; return [...(listedNow ?? []).map((id) => rowOf(id)), ...unconfirmedNow.map((id) => rowOf(id, true))]; },
+      refreshPc: async (id: string, listingId: string | undefined) => {
+        mine(); directory.push("refreshPc");
+        if (refreshOutcome !== null) return refreshOutcome;
+        const present = (listedNow ?? []).includes(id) || unconfirmedNow.includes(id);
+        if (!present || (listingId !== undefined && listingIdNow !== undefined && listingId !== listingIdNow)) return "changed";
+        invitedAtNow = Date.now();
+        return "refreshed";
+      },
       putPc: async (id: string) => {
         mine(); directory.push("putPc"); puts.push(`${signedIn}/${id}`); await held.putPc;
         if (putRefusal !== null) throw putRefusal;
+        if (listedNow === null && unconfirmedNow.length === 0) {
+          listedNow = [id];
+          invitedAtNow = Date.now();
+        }
         if (putReturn === null) return null;
         return {
           server_id: id, label: "desk", added_at: putReturn.added_at ?? new Date(Date.now()).toISOString(),
@@ -127,6 +146,8 @@ describe("AddThisPc", () => {
     putReturn = null;
     listingIdNow = undefined;
     onListAll = null;
+    invitedAtNow = null;
+    refreshOutcome = null;
     listedNow = null;
     unconfirmedNow = [];
     held = { listPcs: null, putPc: null, session: null, relay: null, start: null, press: null, health: null };
@@ -292,6 +313,7 @@ describe("AddThisPc", () => {
     expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
     // a newer press waits with digits: its wait is kept
     onePress.admits = false;
+    listedNow = null;
     await press(renderer, "Add this PC to my account");
     expect(tab.getItem(MARKER)).not.toBeNull();
     onePress.pcStatus = 200;
@@ -685,6 +707,8 @@ describe("AddThisPc", () => {
   });
 
   test("a reloaded tab that was waiting goes on waiting and checks this PC's identity, without a press or a directory write", async () => {
+    listedNow = [SERVER];
+    invitedAtNow = at - 60_000;
     tab.setItem(MARKER, kept(20 * 60_000, 60_000));
     const renderer = await mount();
     expect(words(renderer)).toContain("choose Add on desk.");
@@ -744,6 +768,8 @@ describe("AddThisPc", () => {
   });
 
   test("a wait kept for this PC of the hosted app goes on, on its own page", async () => {
+    listedNow = [SERVER];
+    invitedAtNow = at - 60_000;
     Object.defineProperty(globalThis, "location", { configurable: true, writable: true, value: { pathname: `/s/${SERVER}/`, origin: "http://localhost" } });
     tab.setItem(MARKER, kept(60_000));
     expect(buttons(await mount())).toEqual(["Stop waiting"]);
@@ -764,6 +790,8 @@ describe("AddThisPc", () => {
   });
 
   test("an address that changes PC before the relist ends the wait", async () => {
+    listedNow = [SERVER];
+    invitedAtNow = at - 60_000;
     tab.setItem(MARKER, kept(60_000));
     pc.offer = offerOf(otherKey, "laptop");
     pc.healthId = SERVER;
@@ -812,6 +840,8 @@ describe("AddThisPc", () => {
   });
 
   test("on the hosted app's page for the PC, which names it, a PC that does not say which PC it is still checks wait state", async () => {
+    listedNow = [SERVER];
+    invitedAtNow = at - 60_000;
     Object.defineProperty(globalThis, "location", { configurable: true, writable: true, value: { pathname: `/s/${SERVER}/`, origin: "http://localhost" } });
     tab.setItem(MARKER, kept(60_000));
     pc.healthId = null;
@@ -842,25 +872,31 @@ describe("AddThisPc", () => {
   });
 
   test("lists the PC again nine minutes after it was last listed, also across a reload", async () => {
+    listedNow = [SERVER];
+    invitedAtNow = at - 8 * 60_000;
+    listingIdNow = "listing-relist-1";
     tab.setItem(MARKER, kept(8 * 60_000));
     await mount();
     expect(directory).toEqual([]);
     await advance(60_000 - 1);
     expect(directory).toEqual([]);
     await advance(1);
-    expect(directory).toEqual(["putPc"]);
+    expect(directory).toEqual(["refreshPc"]);
     expect(JSON.parse(tab.getItem(MARKER)!).listedAt).toBe(at + 60_000);
     await advance(RELIST_MS - 1);
-    expect(directory).toEqual(["putPc"]);
+    expect(directory).toEqual(["refreshPc"]);
     await advance(1);
-    expect(directory).toEqual(["putPc", "putPc"]);
+    expect(directory).toEqual(["refreshPc", "refreshPc"]);
   });
 
   test("a reloaded tab whose listing is already due lists the PC at once", async () => {
+    listedNow = [SERVER];
+    invitedAtNow = at - (9 * 60_000 + 30_000);
+    listingIdNow = "listing-due-1";
     tab.setItem(MARKER, kept(20 * 60_000, 9 * 60_000 + 30_000));
     await mount();
     await advance(0);
-    expect(directory).toEqual(["putPc"]);
+    expect(directory).toEqual(["refreshPc"]);
     expect(JSON.parse(tab.getItem(MARKER)!).listedAt).toBe(Date.now());
   });
 
@@ -871,10 +907,12 @@ describe("AddThisPc", () => {
     expect(directory).toEqual(["putPc"]);
     pc.relayError = null;
     await advance(REOPEN_MS);
-    expect(directory).toEqual(["putPc", "putPc"]);
+    expect(directory).toEqual(["putPc", "refreshPc"]);
   });
 
   test("a reloaded tab whose PC does not answer yet asks again and then goes on waiting", async () => {
+    listedNow = [SERVER];
+    invitedAtNow = at - 60_000;
     tab.setItem(MARKER, kept(60_000));
     pc.statusDown = true;
     const renderer = await mount();
@@ -924,6 +962,7 @@ describe("AddThisPc", () => {
     await advance(WAITING_MS);
     expect(asked.length).toBe(stopped);
 
+    listedNow = null;
     await press(renderer, "Keep waiting");
     expect(buttons(renderer)).toEqual(["Stop waiting"]);
     expect(JSON.parse(tab.getItem(MARKER)!)).toEqual({ name: "desk", until: Date.now() + WAITING_MS, serverId: SERVER, account: ACCOUNT, listedAt: Date.now() });
@@ -982,7 +1021,7 @@ describe("AddThisPc", () => {
     await settle();
     expect(healthReads()).toBeGreaterThan(before);
     await advance(RELIST_MS - 4 * REOPEN_MS);
-    expect(directory).toEqual(["putPc", "putPc"]);
+    expect(directory).toEqual(["putPc", "refreshPc"]);
     await advance(WAITING_MS);
     expect(buttons(renderer)).toEqual(["Keep waiting"]);
     expect(tab.getItem(MARKER)).toBeNull();
@@ -1426,6 +1465,8 @@ describe("AddThisPc", () => {
   });
 
   test("a copy whose wait another copy stopped lists nothing under a hidden page either, and keeps nothing again", async () => {
+    listedNow = [SERVER];
+    invitedAtNow = at - 8 * 60_000;
     tab.setItem(MARKER, kept(8 * 60_000));
     const welcome = await mount();
     const settings = await mount();
@@ -1449,6 +1490,7 @@ describe("AddThisPc", () => {
   test("a sign-out or another sign-in in another tab ends the wait with the next reopen, not nine minutes later", async () => {
     for (const now of [null, "acct_someone_else"]) {
       signedIn = ACCOUNT;
+      listedNow = null;
       const renderer = await waitingFrom();
       const opened = relayReads();
       signedIn = now;
@@ -1496,7 +1538,7 @@ describe("AddThisPc", () => {
     expect(directory).toEqual(["putPc"]);
     await advance(2 * REOPEN_MS);
     await advance(REOPEN_MS);
-    expect(directory).toEqual(["putPc", "putPc"]);
+    expect(directory).toEqual(["putPc", "refreshPc"]);
   });
 
   test("says the other devices can open the PC only once the device that added it has enrolled it", async () => {
@@ -1582,6 +1624,7 @@ describe("AddThisPc", () => {
 
     // the same after Stop waiting, and under another sign-in it is not called yours
     pc.account = null;
+    listedNow = null;
     const other = await waitingFrom();
     await press(other, "Stop waiting");
     pc.account = "acct_someone_else";
@@ -1644,6 +1687,8 @@ describe("AddThisPc", () => {
   });
 
   test("Stop waiting in the other copy while this one lists the PC again writes nothing either", async () => {
+    listedNow = [SERVER];
+    invitedAtNow = at - 8 * 60_000;
     tab.setItem(MARKER, kept(8 * 60_000));
     const welcome = await mount();
     const settings = await mount();
@@ -1704,13 +1749,13 @@ describe("AddThisPc", () => {
     await waitingFrom();
     const settings = await mount();
     await advance(RELIST_MS);
-    expect(directory).toEqual(["putPc", "putPc"]);
+    expect(directory).toEqual(["putPc", "refreshPc"]);
     expect(JSON.parse(tab.getItem(MARKER)!).listedAt).toBe(at + RELIST_MS);
     await advance(RELIST_MS);
-    expect(directory).toEqual(["putPc", "putPc", "putPc"]);
+    expect(directory).toEqual(["putPc", "refreshPc", "refreshPc"]);
     await remove(settings);
     await advance(RELIST_MS);
-    expect(directory).toEqual(["putPc", "putPc", "putPc", "putPc"]);
+    expect(directory).toEqual(["putPc", "refreshPc", "refreshPc", "refreshPc"]);
   });
 
   const passes = (): number => asked.filter((request) => request.path === "/api/account/relay-account").length;
@@ -2059,6 +2104,90 @@ describe("AddThisPc", () => {
       onListAll = null;
       await remove(renderer);
     }
+  });
+
+  test("does not issue PUT or recreate a listing declined right after a periodic relist observes a recently refreshed invitation", async () => {
+    const start = Date.now();
+    putReturn = { unconfirmed: true, added_at: new Date(start).toISOString(), asking_until: new Date(start + 15 * 60_000).toISOString(), listing_id: "listing-fresh-1" };
+    listingIdNow = "listing-fresh-1";
+    unconfirmedNow = [SERVER];
+    listedNow = [];
+    invitedAtNow = start;
+    const renderer = await mount();
+    await press(renderer, "Add this PC to my account");
+    expect(directory).toEqual(["putPc"]);
+    expect(buttons(renderer)).toEqual(["Stop waiting"]);
+
+    // Advance to just before this tab's 9-minute relist; simulate another tab having refreshed invited_at 5 seconds earlier.
+    await advance(RELIST_MS - 1_000);
+    invitedAtNow = Date.now() - 4_000;
+
+    // At RELIST_MS: listThisPc reads the snapshot with the recently refreshed invited_at (< 1 minute old),
+    // and another device presses No immediately after that snapshot.
+    let relistSnapshots = 0;
+    onListAll = () => {
+      relistSnapshots++;
+      if (relistSnapshots === 2) {
+        // After listThisPc's snapshot read returns, simulate another device pressing No before any write could be sent.
+        queueMicrotask(() => { unconfirmedNow = []; });
+      }
+    };
+    await advance(1_000);
+    onListAll = null;
+    expect(relistSnapshots).toBeGreaterThanOrEqual(2);
+    // Periodic relist returned without writing: zero second PUT and zero refreshPc.
+    expect(directory).toEqual(["putPc"]);
+
+    // The next 30-second check detects the decline cleanly and never recreates the listing.
+    await advance(REOPEN_MS);
+    expect(words(renderer)).toContain("Another device of your account declined adding this PC.");
+    expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
+    expect(tab.getItem(MARKER)).toBeNull();
+    expect(directory).toEqual(["putPc"]);
+    await remove(renderer);
+  });
+
+  test("does not recreate an already-declined listing when reloading a v0.5.17 legacy wait marker, and captures listingId when the row still exists", async () => {
+    // (a) Legacy v0.5.17 marker (no listed / no listingId) where another device already declined before reload —
+    // tested both when relist is still minutes away and when relist is immediately due at mount.
+    for (const listedAgo of [60_000, 9 * 60_000 + 30_000]) {
+      directory = [];
+      listedNow = [];
+      unconfirmedNow = [];
+      listingIdNow = undefined;
+      tab.setItem(MARKER, kept(20 * 60_000, listedAgo));
+      const renderer = await mount();
+      await advance(0);
+      expect(words(renderer)).toContain("Another device of your account declined adding this PC.");
+      expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
+      expect(tab.getItem(MARKER)).toBeNull();
+      await advance(RELIST_MS);
+      expect(directory).toEqual([]);
+      await remove(renderer);
+    }
+
+    // (b) Legacy v0.5.17 marker where the directory row still exists: resumes waiting, captures listingId,
+    // renews via listing-bound refreshPc (zero PUT), and ends the wait without PUT if later replaced/declined.
+    directory = [];
+    listedNow = [];
+    unconfirmedNow = [SERVER];
+    listingIdNow = "listing-v0517";
+    invitedAtNow = Date.now() - 8 * 60_000;
+    tab.setItem(MARKER, kept(8 * 60_000));
+    const resumed = await mount();
+    expect(buttons(resumed)).toEqual(["Stop waiting"]);
+    expect(JSON.parse(tab.getItem(MARKER)!)).toMatchObject({ listed: true, listingId: "listing-v0517" });
+    await advance(60_000);
+    expect(directory).toEqual(["refreshPc"]);
+
+    // Another device replaces or declines listing-v0517 before the next check: wait ends cleanly with zero PUT.
+    listingIdNow = "listing-newer";
+    await advance(REOPEN_MS);
+    expect(words(resumed)).toContain("Another device of your account declined adding this PC.");
+    expect(buttons(resumed)).toEqual(["Add this PC to my account"]);
+    expect(tab.getItem(MARKER)).toBeNull();
+    expect(directory).toEqual(["refreshPc"]);
+    await remove(resumed);
   });
 
 });

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { exportPublicKey, generateKeyPair } from "../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.ts";
 import { toBase64Url } from "../../../../packages/crypto/base64url.ts";
-import { deleteLegacyRelayPc, readLegacyRelayPcs } from "./legacy-relay-pcs.ts";
+import { deleteLegacyRelayPc, readLegacyRelayPcs, readLegacyRelayPcsSnapshot } from "./legacy-relay-pcs.ts";
 import { MachineManager } from "./machines.ts";
 import { handleMachineRequest } from "../../routes/machine-api.ts";
 import type { PushService } from "../notify/push-payload.ts";
@@ -144,5 +144,38 @@ describe("legacy host-stored relay PCs migration", () => {
     expect(retried.status).toBe(200);
     expect(await retried.json()).toEqual({ removed: true, remaining: 0 });
     expect(existsSync(join(dir, "relay-pcs.json"))).toBe(false);
+  });
+
+  it("distinguishes unreadable legacy files from absence via complete: false on GET /api/machines/legacy-relay", async () => {
+    const dir = tempStateDir();
+    const seeded = await seedLegacyPc(dir, "legacy-unreadable", "Unreadable PC");
+    const manager = new MachineManager(dir, {} as PushService, {} as CompletionTracker, async () => { throw new Error("isolated local offline"); });
+    cleanup.push(() => manager.stop());
+    const keyPath = join(dir, "relay-pcs", `${seeded.id}.json`);
+    const getReq = () => new Request("http://127.0.0.1:7317/api/machines/legacy-relay", {
+      headers: { origin: "http://127.0.0.1:7317" },
+    });
+
+    expect(readLegacyRelayPcsSnapshot(dir)).toMatchObject({ pcs: [{ id: seeded.id }], complete: true });
+
+    if (process.getuid?.() !== 0) {
+      chmodSync(keyPath, 0o000);
+      try {
+        const res = await handleMachineRequest(getReq(), manager, { owner: true, ownWindow: true });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ pcs: [], complete: false });
+      } finally {
+        chmodSync(keyPath, 0o600);
+      }
+    }
+
+    const recovered = await handleMachineRequest(getReq(), manager, { owner: true, ownWindow: true });
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({ pcs: [{ id: seeded.id, server_id: seeded.serverId }], complete: true });
+
+    expect(deleteLegacyRelayPc(dir, seeded.id)).toEqual({ removed: true, remaining: 0 });
+    const empty = await handleMachineRequest(getReq(), manager, { owner: true, ownWindow: true });
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toEqual({ pcs: [], complete: true });
   });
 });

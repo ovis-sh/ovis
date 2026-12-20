@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { Check } from "lucide-react";
 
 import { PcNameForm } from "./PcNameForm.tsx";
-import { AddPcWaitOver, AddPcWaitToken, PcNameTaken, addInOnePress, keepAddPcWaiting, listedInAccount, listThisPc, onAddPcWaiting, pagePc, pcAnswers, readAddPcWaiting, takeOnePress, thisPcMembership, type AddPcWaiting, type OnePress, type ListedPc } from "../lib/account/addThisPc.ts";
+import { AddPcWaitOver, AddPcWaitToken, PcNameTaken, addInOnePress, findListingInAccount, keepAddPcWaiting, listThisPc, onAddPcWaiting, pagePc, pcAnswers, readAddPcWaiting, takeOnePress, thisPcMembership, type AddPcWaiting, type OnePress, type ListedPc } from "../lib/account/addThisPc.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { fetchBridgeHealth, fetchRelay, requestRelay } from "../lib/api.ts";
 import { ADDED_POLL_MS, announceRelayStatus } from "../lib/useRelay.ts";
@@ -307,13 +307,22 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
      * request (No on its notice). The wait ends rather than list the PC again, which would ask once more.
      */
     // If the server confirmed the listing on PUT (mark.listed === true), start seenListed=true so an immediate
-    // decline before the first 30s check is detected right away instead of being recreated by the 9-minute relist.
+    // decline before the first 30s check is detected right away. For resumed waits (including v0.5.17 markers
+    // persisted without listed/listingId), require an existing directory row and capture its listingId when present.
     let seenListed = mark?.listed === true || mark?.listingId !== undefined;
     const deniedElsewhere = async (): Promise<boolean> => {
       if (mark === null) return false;
-      const isListed = await listedInAccount(accountService(), mark.serverId, mark.account, mark.listingId);
-      if (isListed === true) seenListed = true;
-      return isListed === false && seenListed;
+      const found = await findListingInAccount(accountService(), mark.serverId, mark.account, mark.listingId);
+      if (found === null) return false;
+      if (found.present) {
+        seenListed = true;
+        if (mark.listed !== true || (found.listingId !== undefined && mark.listingId !== found.listingId)) {
+          mark = { ...mark, listed: true, ...(found.listingId === undefined ? {} : { listingId: found.listingId }) };
+          if (live && shared && !withdrawn()) keepAddPcWaiting(mark);
+        }
+        return false;
+      }
+      return seenListed || begun.resumed;
     };
     const declined = (): void => { live = false; forget(); setState({ kind: "declined" }); };
     const expired = (): boolean => {
@@ -397,12 +406,15 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
         // listed only under the account the press was made in: another sign-in since then ends the wait
         if (!await stillSignedIn()) { if (live) stopped(); return true; }
         if (!live || over) return true;
-        // denied on another device since a check saw it listed: never listed again by itself
-        if (seenListed && await deniedElsewhere()) { if (live && !withdrawn()) declined(); return true; }
+        // denied on another device since a check saw it listed (or absent on a resumed wait): never listed again by itself
+        if ((seenListed || begun.resumed) && await deniedElsewhere()) { if (live && !withdrawn()) declined(); return true; }
         if (!live || over) return true;
         if (withdrawn()) { left(); return true; }
         const kept = shared ? readAddPcWaiting() : null;
-        if (mark !== null && kept !== null && kept.token === owned && kept.listedAt > mark.listedAt) { mark = kept; return true; }
+        if (mark !== null && kept !== null && kept.token === owned) {
+          if (kept.listedAt > mark.listedAt) { mark = kept; return true; }
+          if (kept.listingId !== undefined && mark.listingId === undefined) mark = kept;
+        }
         const wait = mark === null ? undefined : {
           serverId: mark.serverId, account: mark.account, running: (): boolean => live && !withdrawn(),
           ...(seenListed ? { seenListed: true } : {}),
@@ -413,12 +425,17 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
           relistMs: RELIST_MS, for: wait, ...(mark === null ? {} : { name: mark.name }),
         });
         if (shared && flying === null) relistOnItsWay = mine = { token: owned, listed: listedNow };
-        const { membership, listingId: nextListingId } = await listedNow;
+        const { membership, listingId: nextListingId, invitedAt: nextInvitedAt } = await listedNow;
         if (!live) return true;
         if (withdrawn()) { left(); return true; }
         if (membership !== undefined) { await joined(membership.account, membership.enrolling); return true; }
+        seenListed = true;
         if (mark !== null) {
-          mark = { ...mark, listedAt: Date.now(), ...(nextListingId === undefined ? {} : { listingId: nextListingId }) };
+          const now = Date.now();
+          const listedAt = nextInvitedAt !== undefined && nextInvitedAt <= now && nextInvitedAt + RELIST_MS > now
+            ? Math.max(mark.listedAt, nextInvitedAt)
+            : now;
+          mark = { ...mark, listed: true, listedAt, ...(nextListingId === undefined ? {} : { listingId: nextListingId }) };
           keepAddPcWaiting(mark);
         }
         return true;

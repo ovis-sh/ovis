@@ -429,6 +429,89 @@ describe("direct carriers in the relay transport", () => {
     expect(relaySignal?.aborted).toBe(true);
   });
 
+  it.each(["key_approval_declined", "key_approval_expired"] as const)("treats explicit relay-side %s as terminal and immediately aborts a still-pending direct lane", async (reason) => {
+    const pc = await pcFixture();
+    const store = new MemoryStore();
+    const timers = new TestClock();
+    const directReady = deferred<void>();
+    const relayStarted = deferred<void>();
+    const relayOutcome = deferred<void>();
+    let directSignal: AbortSignal | undefined;
+    const openChannel = async (_channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct !== undefined) {
+        directSignal = options.signal;
+        await directReady.promise;
+        options.keyProof?.("DIR-3333");
+        return new Promise<RelayChannel>(() => {});
+      }
+      relayStarted.resolve();
+      options?.keyProof?.("REL-3333");
+      await relayOutcome.promise;
+      throw new MuxProtocolError("auth_failed", reason);
+    };
+    const transport = new RelayTransport(pc.offer, {
+      store, openChannel, directSocket: pc.directSocket, clock: timers,
+      keyProof: () => {},
+    });
+    cleanup.push(() => transport.close());
+    const opening = transport.connect().catch((caught: unknown) => caught);
+    // Direct takes longer than the 100ms head start, so relay starts concurrently and both reach KEY_PENDING.
+    timers.advance(DIRECT_HEAD_START_MS + 10);
+    await bounded(relayStarted.promise);
+    directReady.resolve();
+    await Promise.resolve();
+    expect(directSignal?.aborted).toBe(false);
+    // Relay returns an explicit decline/expiry outcome while direct is still waiting on approval.
+    relayOutcome.resolve();
+    const error = await bounded(opening);
+    expect(error).toBeInstanceOf(MuxProtocolError);
+    expect((error as MuxProtocolError).code).toBe("auth_failed");
+    expect((error as MuxProtocolError).message).toBe(reason);
+    expect(directSignal?.aborted).toBe(true);
+  });
+
+  it("lets a pending direct approval win when relay fails with generic competing-carrier auth_failed", async () => {
+    const pc = await pcFixture();
+    const store = new MemoryStore();
+    const timers = new TestClock();
+    const directReady = deferred<void>();
+    const directProceed = deferred<void>();
+    const relayStarted = deferred<void>();
+    const relayFailed = deferred<void>();
+    let directSignal: AbortSignal | undefined;
+    const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct !== undefined) {
+        directSignal = options.signal;
+        await directReady.promise;
+        options.keyProof?.("DIR-4444");
+        await directProceed.promise;
+        options.signal?.throwIfAborted();
+        const { keyProof: _keyProof, ...rest } = options;
+        return pc.openChannel(channelOffer, rest);
+      }
+      relayStarted.resolve();
+      await relayFailed.promise;
+      throw new MuxProtocolError("auth_failed", "auth_failed");
+    };
+    const transport = new RelayTransport(pc.offer, {
+      store, openChannel, directSocket: pc.directSocket, clock: timers,
+      keyProof: () => {},
+    });
+    cleanup.push(() => transport.close());
+    const opening = transport.connect();
+    timers.advance(DIRECT_HEAD_START_MS + 10);
+    await bounded(relayStarted.promise);
+    directReady.resolve();
+    relayFailed.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(directSignal?.aborted).toBe(false);
+    directProceed.resolve();
+    await bounded(opening);
+    expect(transport.route).toBe("direct");
+    expect(store.saved?.device_id).toBeTruthy();
+  });
+
   it("is told the PC's Tailscale carrier only once the app's socket says it opens one", async () => {
     const pc = await pcFixture(["ws://100.64.0.7:7319"]);
     const store = new MemoryStore();

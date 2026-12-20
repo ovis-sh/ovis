@@ -194,6 +194,8 @@ export interface ListedPc {
   readonly waitUntil?: number;
   /** The directory listing identity returned when this PC was listed or refreshed. */
   readonly listingId?: string;
+  /** Epoch ms timestamp of a still-fresh invitation observed during a no-write periodic relist. */
+  readonly invitedAt?: number;
 }
 
 export class AddPcWaitOver extends Error {
@@ -294,9 +296,12 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
   // A first link or one-press bind can finish while the listing is being read. A refresh must not remove it.
   const membership = await readMembership();
   if (membership !== undefined) return { ...result, membership };
-  // During a periodic relist of a previously observed listing, a missing or replaced row means another device declined or superseded it: never recreate via PUT.
-  if (wait !== undefined && (wait.seenListed === true || wait.listingId !== undefined)) {
-    if (existing === undefined || (wait.listingId !== undefined && typeof existing.listing_id === "string" && existing.listing_id !== wait.listingId)) {
+  // Periodic relist (`wait !== undefined`) only maintains an existing waiting listing; it never recreates
+  // a missing, replaced, or already-completed listing via unconditional PUT. Only an explicit Add press does.
+  if (wait !== undefined) {
+    if (existing === undefined
+      || (wait.listingId !== undefined && typeof existing.listing_id === "string" && existing.listing_id !== wait.listingId)
+      || typeof existing.completed_at === "string") {
       throw new AddPcWaitOver("declined");
     }
   }
@@ -304,9 +309,12 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
   // only an old service omits the ID; a row with an unusable one is a malformed answer, whatever its age: nothing is written for it
   if (existing?.listing_id === null) throw new AccountServiceError(502, "invalid_answer", "The account service sent an unusable listing ID");
   let refreshed = false;
+  let reusedFresh = false;
   // an add the account already holds as complete is no invitation to renew: a PC out of that account is added again by a new press
   const completed = typeof existing?.completed_at === "string";
-  if (existing !== undefined && !completed && Date.now() - Date.parse(existing.invited_at ?? existing.added_at) >= NEW_PC_MS - options.relistMs) {
+  const invitedAtMs = existing === undefined ? Number.NaN : Date.parse(existing.invited_at ?? existing.added_at);
+  const needsRefresh = existing !== undefined && !completed && (Number.isNaN(invitedAtMs) || Date.now() - invitedAtMs >= NEW_PC_MS - options.relistMs);
+  if (existing !== undefined && !completed && needsRefresh) {
     running();
     const outcome = await directory.refreshPc(offer.server_id, existing.listing_id);
     // A new service preserves an admission even if the PC binds after the first status read. Read again
@@ -316,7 +324,7 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
     switch (outcome) {
       case "refreshed": refreshed = true; break;
       case "changed":
-        if (wait !== undefined && (wait.seenListed === true || wait.listingId !== undefined)) throw new AddPcWaitOver("declined");
+        if (wait !== undefined) throw new AddPcWaitOver("declined");
         throw new AccountServiceError(409, "listing_changed", "This add is no longer waiting for that action");
       case "legacy":
         running();
@@ -324,6 +332,11 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
         break;
       default: outcome satisfies never;
     }
+  } else if (wait !== undefined && existing !== undefined) {
+    // Periodic relist saw our listing still present and recently refreshed (e.g. by another tab):
+    // return without writing so an unconditional PUT can never recreate a listing declined right after this snapshot.
+    refreshed = true;
+    reusedFresh = true;
   }
   let putRow: DirectoryPc | null = null;
   if (!refreshed) {
@@ -337,6 +350,7 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
   const unconfirmed = listingRow === undefined ? undefined : listingRow.unconfirmed === true;
   const waitUntil = unconfirmed === true && listingRow !== undefined ? approvalUntilOf(listingRow) : undefined;
   const listingId = typeof listingRow?.listing_id === "string" ? listingRow.listing_id : undefined;
+  const invitedAt = reusedFresh && Number.isFinite(invitedAtMs) ? invitedAtMs : undefined;
   // The person adds this PC from its own window (the page is on the PC's own address): kept in this device's own
   // record of its PCs, by the relay key of the PC's own pairing link. From any other page the add is one press with
   // no number compared, which proves nothing about whose PC it is, and nothing is kept of it.
@@ -357,7 +371,7 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
       (error: unknown) => console.warn("Ovis: this PC did not take the account for its relay pass", error instanceof Error ? error.name : error),
     );
   }
-  return { ...result, ...(unconfirmed === undefined ? {} : { unconfirmed }), ...(waitUntil === undefined ? {} : { waitUntil }), ...(listingId === undefined ? {} : { listingId }) };
+  return { ...result, ...(unconfirmed === undefined ? {} : { unconfirmed }), ...(waitUntil === undefined ? {} : { waitUntil }), ...(listingId === undefined ? {} : { listingId }), ...(invitedAt === undefined ? {} : { invitedAt }) };
 }
 
 /**
@@ -427,12 +441,17 @@ export async function takeOnePress(account: string): Promise<"added" | "none" | 
   }
 }
 
+export type AccountListingLookup =
+  | { readonly present: true; readonly listingId?: string }
+  | { readonly present: false }
+  | null;
+
 /**
- * Whether the account still lists `serverId` (confirmed or unconfirmed), read as the stored sign-in of `account`:
- * false once a device of the account denied the PC's request (No removes the listing); null when it could not be read,
- * or another sign-in is stored.
+ * Looks up `serverId` in `account`'s directory (confirmed or unconfirmed) using a single consistent snapshot
+ * when available, returning `{ present: true, listingId? }` if a matching row exists, `{ present: false }`
+ * once no matching row exists (declined/removed/replaced), or `null` when it could not be read or another sign-in is stored.
  */
-export async function listedInAccount(service: AccountService, serverId: string, account: string, listingId?: string): Promise<boolean | null> {
+export async function findListingInAccount(service: AccountService, serverId: string, account: string, listingId?: string): Promise<AccountListingLookup> {
   const session = await service.session();
   if (session?.account !== account) return null;
   const directory = service.forSignIn(session);
@@ -440,14 +459,31 @@ export async function listedInAccount(service: AccountService, serverId: string,
   try {
     // Prefer a single consistent snapshot covering both confirmed and unconfirmed listings so an approval
     // transitioning the PC from unconfirmed to confirmed can never fall between two separate reads.
-    if (typeof directory.listAllPcs === "function") return (await directory.listAllPcs()).some(matches);
-    if ((await directory.listPcs()).some(matches)) return true;
-    if (typeof directory.listUnconfirmedPcs === "function" && (await directory.listUnconfirmedPcs()).some(matches)) return true;
-    return false;
+    let found: DirectoryPc | undefined;
+    if (typeof directory.listAllPcs === "function") {
+      found = (await directory.listAllPcs()).find(matches);
+    } else {
+      found = (await directory.listPcs()).find(matches);
+      if (found === undefined && typeof directory.listUnconfirmedPcs === "function") {
+        found = (await directory.listUnconfirmedPcs()).find(matches);
+      }
+    }
+    if (found === undefined) return { present: false };
+    return typeof found.listing_id === "string" ? { present: true, listingId: found.listing_id } : { present: true };
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     return null;
   }
+}
+
+/**
+ * Whether the account still lists `serverId` (confirmed or unconfirmed), read as the stored sign-in of `account`:
+ * false once a device of the account denied the PC's request (No removes the listing); null when it could not be read,
+ * or another sign-in is stored.
+ */
+export async function listedInAccount(service: AccountService, serverId: string, account: string, listingId?: string): Promise<boolean | null> {
+  const found = await findListingInAccount(service, serverId, account, listingId);
+  return found === null ? null : found.present;
 }
 
 /**

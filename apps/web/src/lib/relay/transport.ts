@@ -529,6 +529,8 @@ export class RelayTransport implements Transport {
             if (directDone) { if (directFailure?.error instanceof SecurityOfferChangedError) fail(error); else directOnce(error); }
             return;
           }
+          // Explicit decline/expiry on the relay lane is always terminal, even while a direct lane is still pending.
+          if (explicitApprovalOutcome(error)) { fail(error); return; }
           // a direct lane's changed-offer refusal is the answer when the relay found no carrier either
           if (directDone) fail(directFailure && (directFailure.error instanceof SecurityOfferChangedError || !isFatalRelayError(error, this.options)) ? directFailure.error : error);
           else if (isFatalRelayError(error, this.options) && !codeRaceAuthFailed(error)) fail(error);
