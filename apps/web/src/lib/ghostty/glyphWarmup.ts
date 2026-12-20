@@ -200,7 +200,10 @@ export class GlyphWarmup {
     host.style.fontFamily = font.fontFamily;
     host.style.fontSize = `${font.fontSize}px`;
     host.style.fontWeight = font.fontWeight !== undefined ? String(font.fontWeight) : "";
-    this.#element.appendChild(host);
+    // Mount on document.body (outside .xterm-screen) so forcing layout on the probe never
+    // disturbs terminal-subtree style/transition state (e.g. .ghostty-cursor under forced-colors).
+    const parent = doc.body ?? this.#element;
+    parent.appendChild(host);
     try {
       for (const char of chars) {
         const span = doc.createElement("span");

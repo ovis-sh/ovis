@@ -97,8 +97,9 @@ describe("GlyphWarmup", () => {
     const screen = raw as unknown as HTMLElement;
 
     const observed: Array<{ fontFamily: string; fontSize: string; fontWeight: string }> = [];
-    const origAppend = screen.appendChild.bind(screen);
-    screen.appendChild = (<T extends Node>(node: T): T => {
+    const body = win.document.body as unknown as HTMLElement;
+    const origAppend = body.appendChild.bind(body);
+    body.appendChild = (<T extends Node>(node: T): T => {
       const el = node as unknown as HTMLElement;
       observed.push({
         fontFamily: el.style.fontFamily,
@@ -106,7 +107,7 @@ describe("GlyphWarmup", () => {
         fontWeight: el.style.fontWeight,
       });
       return origAppend(node);
-    }) as typeof screen.appendChild;
+    }) as typeof body.appendChild;
 
     const warmup = new GlyphWarmup(screen, () => TEST_FONT, () => () => {});
     warmup.noteText("\uD55C");
@@ -117,6 +118,7 @@ describe("GlyphWarmup", () => {
     expect(observed[0]!.fontSize).toBe("14px");
     expect(observed[0]!.fontWeight).toBe("500");
     expect(screen.childNodes.length).toBe(0);
+    expect(body.childNodes.length).toBe(1);
     warmup.stop();
     win.close();
   });
