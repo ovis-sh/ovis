@@ -181,7 +181,8 @@ export function splitStreamingMarkdownBlocks(source: string): string[] | null {
     if (listMatch !== null) {
       const indent = listMatch[1]!.length;
       const ordered = /\d/.test(listMatch[2]!);
-      if (listState === null || indent < listState.indent || (indent === listState.indent && ordered !== listState.ordered)) {
+      // A one-column indent starts another list, not a child of the previous one.
+      if (listState === null || !continuesMarkdownList(listMatch, listState.indent, listState.ordered)) {
         listState = { indent, ordered };
       }
     } else if (listState !== null) {

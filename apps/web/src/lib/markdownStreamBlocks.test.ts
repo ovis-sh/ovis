@@ -142,6 +142,13 @@ describe("splitStreamingMarkdownBlocks", () => {
     expect(parseMarkdown(source)).toHaveLength(1);
   });
 
+  it("tracks a new list one column deeper before a blank line", () => {
+    const source = " 1. outer\n  1. one\n\n  1. two";
+    const blocks = splitStreamingMarkdownBlocks(source);
+    expect(blocks).toEqual([source]);
+    expect(blocks!.flatMap((block) => parseMarkdown(block))).toEqual(parseMarkdown(source));
+  });
+
   it("uses the parser's list-marker indentation when a tab-indented list continues into a spaced nested item", () => {
     const nested = "\t1. one\n  \n   1. two\n\nAfter";
     const blocks = splitStreamingMarkdownBlocks(nested);
