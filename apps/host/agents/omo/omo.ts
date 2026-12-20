@@ -8,7 +8,7 @@ import type { PaneProcessInfo } from "../../../../packages/protocol/runtime-api.
 import { paneProcessInfo, snapshotProcessInfo } from "../../herdr/client.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { processAlive, processStartedAt, processStartedAtAsync } from "../../platform/process-start.ts";
-import { descendantProcesses, type ProcessRow } from "../../platform/windows-processes.ts";
+import { descendantProcesses, freshWindowsProcessTableEntry, tryWindowsProcessTable, windowsTableWatermark, type ProcessRow } from "../../platform/windows-processes.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
 
 const OMO_PROCESS = /(^|\/)omo(\.js)?$|\/omo-ai\//;
@@ -436,13 +436,25 @@ export function withOmoDescendants(info: ProcessInfo, rows: readonly ProcessRow[
   return omo.length === 0 ? info : { ...info, process_info: { ...info?.process_info, foreground_processes: [...foreground, ...omo] } };
 }
 
-export const processInfo = async (paneId: string, known?: PaneProcessInfo): Promise<ProcessInfo> => {
+export const processInfo = async (paneId: string, known?: PaneProcessInfo,
+  table: () => Promise<ProcessRow[] | null> = recentProcessTable): Promise<ProcessInfo> => {
   const [info, rows] = await Promise.all([
     known !== undefined ? Promise.resolve({ process_info: known }) : paneProcessInfo(paneId).then((process_info) => ({ process_info }), () => null),
-    process.platform === "win32" ? recentProcessTable() : Promise.resolve([]),
+    process.platform === "win32" ? table() : Promise.resolve([]),
   ]);
-  return withOmoDescendants(info, rows, processAlive);
+  return withOmoDescendants(info, rows ?? [], processAlive);
 };
+
+/**
+ * Whether an omo process in the pane holds `sessionId` now, found as discovery finds one (processInfo), but from a
+ * process table read after this call rather than the one discovery shares for a few seconds: on Windows the tracker's
+ * session is that cache's answer, and an OmO that left the pane since is not taken for it (#7039).
+ */
+export async function omoHoldsNow(pane: HerdrPane, sessionId: string, home = userHome()): Promise<boolean> {
+  const after = windowsTableWatermark();
+  const info = await processInfo(pane.pane_id, undefined, () => freshWindowsProcessTableEntry(() => tryWindowsProcessTable(), after).rows);
+  return resolvePaneRuntime(pane, info, home, processEnviron).omos.some(({ identity }) => identity.heldIds.includes(sessionId));
+}
 
 /**
  * When each foreground process of `infos` started, read before the checks that compare it, without holding the

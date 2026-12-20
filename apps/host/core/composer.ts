@@ -26,6 +26,7 @@ import type { CommandSend } from "../panes/outcome.ts";
 import { commandDataRoute, sendCommandAsData } from "../panes/command-data-send.ts";
 import { processStartedAt } from "../platform/process-start.ts";
 import { isOmpProcess, ompLoadsIntegration } from "../agents/omp/omp.ts";
+import { omoHoldsNow } from "../agents/omo/omo.ts";
 import { processEnviron } from "../platform/process-env.ts";
 import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudeWrappedPasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
@@ -563,8 +564,8 @@ interface Submission {
   nonPiOnly?: boolean;
   /**
    * What the pending router verified this send for. herdr labels an idle OmO `pi`, and on Windows no held OmO process is
-   * found in front to say otherwise (#7039): the same terminal as an OmO whose session the writer checks again before
-   * each write is that OmO, not a Pi.
+   * found in front to say otherwise (#7039): the same terminal as an OmO is that OmO, not a Pi, while a fresh look at the
+   * pane's processes finds an omo there holding the session the send was verified for (omoHoldsNow).
    */
   verified?: Pick<PendingIdentity, "agent" | "terminalId" | "omoSession"> | undefined;
   clearDraft?: string | undefined;
@@ -645,8 +646,9 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       }
     };
     const verified = submission.verified;
-    const nowPi = async (pane: HerdrPane | undefined): Promise<boolean> => !(verified?.agent === "omo" && verified.omoSession != null
-      && pane?.terminal_id === verified.terminalId) && await paneIs(pane, "pi");
+    const nowPi = async (pane: HerdrPane | undefined): Promise<boolean> => await paneIs(pane, "pi")
+      && !(verified?.agent === "omo" && verified.omoSession != null && pane?.terminal_id === verified.terminalId
+        && await omoHoldsNow(pane, verified.omoSession));
     const unsupported = () => new HerdrError("session_target_unsupported", "This operation cannot address the selected conversation. Nothing was sent.");
     if (expectedTarget !== undefined && (!agentOnly || fromTerminal || sendAnyway || clearDraft !== undefined)) throw unsupported();
     let clearedDraft = false;

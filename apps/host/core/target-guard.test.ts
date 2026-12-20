@@ -15,6 +15,7 @@ import * as herdr from "../herdr/client.ts";
 import * as processStart from "../platform/process-start.ts";
 import * as processEnv from "../platform/process-env.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
+import { recentProcessTable } from "../agents/common/agent-processes.ts";
 import { FALLBACK_ENTER_WITHHELD_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import * as codexApprovals from "../approvals/codex.ts";
 import * as codexMod from "../agents/codex/codex.ts";
@@ -1168,28 +1169,42 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
 
   /**
    * #7039 as a native Windows PC shows it: herdr labels an idle OmO pane `pi` (its `tokens.app` says `omo`), lists only the
-   * pane's PowerShell in front, and no process start time can be read there, so no held OmO process is ever found.
+   * pane's PowerShell in front, and no process start time can be read there, so no held OmO process is ever found. The
+   * OmO runs below that shell (the process table, `windows.rows`), and its holder record names its pid for session A.
    */
   const PANE_NOW_PI = "The pane now runs Pi. Check its conversation before sending.";
-  async function onWindowsPiLabel(run: (pane: Record<string, unknown>, writes: string[], hooks: { beforeWrite?: () => void }) => Promise<void>): Promise<void> {
+  const WINDOWS_SHELL_ROW = { pid: 18040, parent: 1, path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", commandLine: "powershell.exe" };
+  // pids no Linux test box hands out, so nothing of theirs is read from /proc
+  const WINDOWS_OMO_ROW = { pid: 2147483601, parent: 18040, path: "C:\\Program Files\\nodejs\\node.exe", commandLine: 'node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"' };
+  const WINDOWS_PI_ROW = { pid: 2147483602, parent: 18040, path: "C:\\Program Files\\nodejs\\node.exe", commandLine: 'node.exe "C:\\npm\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js"' };
+  async function onWindowsPiLabel(run: (pane: Record<string, unknown>, writes: string[], hooks: { beforeWrite?: () => void },
+    windows: { rows: windowsProcesses.ProcessRow[] }) => Promise<void>): Promise<void> {
     const platformDesc = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const profile = process.env["USERPROFILE"];
+    const home = mkdtempSync(join(tmpdir(), "ovis-7039-"));
     Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+    process.env["USERPROFILE"] = home;
+    windowsProcesses.forgetWindowsProcessTable();
     try {
+      const holders = join(home, ".omo", "agent", "sessions", omoMod.omoSessionFolder("C:\\work"), "session-holders", "session-A");
+      mkdirSync(holders, { recursive: true });
+      writeFileSync(join(holders, `${WINDOWS_OMO_ROW.pid}.json`), JSON.stringify({ pid: WINDOWS_OMO_ROW.pid, cwd: "C:\\work" }));
       const pane = {
         pane_id: "p", terminal_id: "t1", workspace_id: "w", tab_id: "t", agent: "pi", agent_status: "idle", agent_session: null,
         cwd: "C:\\work", tokens: { app: "omo" }, terminal_title: "OmO - work", focused: false, revision: 0,
       };
       const writes: string[] = [];
       const hooks: { beforeWrite?: () => void } = {};
+      const windows = { rows: [WINDOWS_SHELL_ROW, WINDOWS_OMO_ROW] as windowsProcesses.ProcessRow[] };
       spyOn(herdr, "paneGet").mockImplementation(async () => ({ ...pane }) as never);
       spyOn(herdr, "paneRead").mockResolvedValue({ text: "" } as never);
       spyOn(herdr, "paneProcessInfo").mockResolvedValue({
         pane_id: "p", shell_pid: 18040, foreground_process_group_id: 18040,
         foreground_processes: [{ pid: 18040, name: "powershell.exe", argv: ["powershell.exe"] }],
       } as never);
-      spyOn(windowsProcesses, "windowsProcessTable").mockResolvedValue([
-        { pid: 18040, parent: 1, path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", commandLine: "powershell.exe" },
-      ]);
+      spyOn(windowsProcesses, "windowsProcessTable").mockImplementation(async () => [...windows.rows]);
+      spyOn(windowsProcesses, "tryWindowsProcessTable").mockImplementation(async () => [...windows.rows]);
+      spyOn(processStart, "processAlive").mockImplementation((pid) => windows.rows.some((row) => row.pid === pid));
       spyOn(processStart, "processStartedAt").mockReturnValue(null);
       spyOn(processStart, "processStartedAtAsync").mockResolvedValue(null);
       spyOn(processEnv, "processEnviron").mockReturnValue(null);
@@ -1203,9 +1218,13 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
         if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "guard");
         writes.push(`paste:${text}`);
       });
-      await run(pane, writes, hooks);
+      await run(pane, writes, hooks, windows);
     } finally {
       Object.defineProperty(process, "platform", platformDesc);
+      if (profile === undefined) delete process.env["USERPROFILE"];
+      else process.env["USERPROFILE"] = profile;
+      windowsProcesses.forgetWindowsProcessTable();
+      rmSync(home, { recursive: true, force: true });
     }
   }
 
@@ -1229,8 +1248,30 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(writes).toEqual(["prompt:hello"]);
   }));
 
-  it("#7039: still refuses a Windows pane herdr labels pi when no OmO session was verified for its terminal", () => onWindowsPiLabel(async (pane, writes) => {
+  it("#7039: refuses once a standalone Pi took the OmO's terminal, while the cached answers still name OmO session A", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    // a Pi with a number of its own, and one Windows handed the exited OmO's number to
+    for (const [index, pi] of [WINDOWS_PI_ROW, { ...WINDOWS_PI_ROW, pid: WINDOWS_OMO_ROW.pid }].entries()) {
+      windows.rows = [WINDOWS_SHELL_ROW, WINDOWS_OMO_ROW];
+      windowsProcesses.forgetWindowsProcessTable();
+      // the process table discovery shares for a few seconds was read while OmO still ran
+      expect((await recentProcessTable()).map((row) => row.pid)).toContain(WINDOWS_OMO_ROW.pid);
+      // OmO left (its holder record for session A stays behind) and a standalone Pi runs in the same terminal
+      windows.rows = [WINDOWS_SHELL_ROW, pi];
+      const { submit, result } = makeDelivery({
+        // the tracker has not looked again: it still names the pane omo, with session A
+        clientSnapshot: async () => ({ panes: [{ ...pane, agent: "omo" }] }),
+        submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
+        omo: { sessionOf: () => ({ sessionId: "session-A", cwd: "C:\\work" }) },
+      });
+      await submit(index + 1, "for OmO only");
+      expect(result(index + 1), String(pi.pid)).toMatchObject({ ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    }
+    expect(writes).toEqual([]);
+  }));
+
+  it("#7039: still refuses a Windows pane herdr labels pi when no OmO session was verified for its terminal", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
     const sessionA = { sessionId: "session-A", cwd: "C:\\work" };
+    windows.rows = [WINDOWS_SHELL_ROW];
     const cases = [
       // no OmO tracked there: the send was checked against the shell, and herdr labels the pane pi when it is written to
       { snapshot: { ...pane, agent: null }, session: null },
