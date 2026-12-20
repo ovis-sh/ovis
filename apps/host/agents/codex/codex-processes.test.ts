@@ -2136,56 +2136,43 @@ describe("a thread of another folder Codex has loaded, as a resume through the p
     expect(await resolve()).toBe(rollout);
   });
 
-  heldIt("takes no answer another loaded conversation gave, however long ago", async () => {
+  async function expectAmbiguousPick(records: Parameters<typeof elsewhereThread>[1], drawn = `• ${otherAnswer}`) {
     otherFolderThread();
-    elsewhereThread("01a16b22-7e1f-7072-8897-aaaaaaaaaaaa", [otherAnswer, ...Array.from({ length: 20 }, (_, index) => `Later answer number ${index}.`)]);
+    const peer = "01a16b22-7e1f-7072-8897-dddddddddddd";
+    elsewhereThread(peer, records);
     foreground = picker;
-    screen = `• ${otherAnswer}`;
-    await loaded(other, "01a16b22-7e1f-7072-8897-aaaaaaaaaaaa");
+    screen = drawn;
+    await loaded(other, peer);
     expect(await resolve()).toBeNull();
+  }
+
+  heldIt("takes no answer another loaded conversation gave, however long ago", async () => {
+    await expectAmbiguousPick([otherAnswer, ...Array.from({ length: 20 }, (_, index) => `Later answer number ${index}.`)]);
   });
 
   heldIt("takes no tool output from the screen, however far back another loaded conversation wrote it", async () => {
-    otherFolderThread();
-    const peer = "01a16b22-7e1f-7072-8897-dddddddddddd";
-    elsewhereThread(peer, [
+    await expectAmbiguousPick([
       { type: "response_item", payload: { type: "function_call_output", call_id: "first", output: `${"x".repeat(5000)}\n${otherAnswer}` } },
       { type: "response_item", payload: { type: "function_call_output", call_id: "second", output: "y".repeat(1_100_000) } },
-    ]);
-    foreground = picker;
-    screen = `  >_ OpenAI Codex (v0.164.0)\n\n• Ran cat diagnostic.log\n  └ ${otherAnswer}\n\n• Ran cat big.log\n  └ yyyyyyyy\n    … +1 lines\n\n› `;
-    await loaded(other, peer);
-    expect(await resolve()).toBeNull();
+    ], `  >_ OpenAI Codex (v0.164.0)\n\n• Ran cat diagnostic.log\n  └ ${otherAnswer}\n\n• Ran cat big.log\n  └ yyyyyyyy\n    … +1 lines\n\n› `);
   });
 
   heldIt("weighs what another loaded conversation's tool calls hold, a command over several lines long ago too", async () => {
-    otherFolderThread();
     const half = otherAnswer.indexOf(" ", otherAnswer.length / 2);
-    const peer = "01a16b22-7e1f-7072-8897-dddddddddddd";
-    elsewhereThread(peer, [
+    await expectAmbiguousPick([
       { type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: "call",
         arguments: JSON.stringify({ cmd: `cat <<'EOF'\n${otherAnswer.slice(0, half)}\n${otherAnswer.slice(half + 1)}\nEOF` }) } },
       { type: "response_item", payload: { type: "function_call_output", call_id: "call", output: "y".repeat(1_100_000) } },
-    ]);
-    foreground = picker;
-    screen = `  >_ OpenAI Codex (v0.164.0)\n\n• Ran cat <<'EOF'\n  │ ${otherAnswer.slice(0, half)}\n  │ ${otherAnswer.slice(half + 1)}\n  │ EOF\n\n› `;
-    await loaded(other, peer);
-    expect(await resolve()).toBeNull();
+    ], `  >_ OpenAI Codex (v0.164.0)\n\n• Ran cat <<'EOF'\n  │ ${otherAnswer.slice(0, half)}\n  │ ${otherAnswer.slice(half + 1)}\n  │ EOF\n\n› `);
   });
 
   heldIt("weighs the command another loaded conversation ran in code mode, long ago too", async () => {
-    otherFolderThread();
     // code mode keeps the command it ran only in the completed item; the call holds the script
-    const peer = "01a16b22-7e1f-7072-8897-dddddddddddd";
-    elsewhereThread(peer, [
+    await expectAmbiguousPick([
       { type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "call", input: "await run(atob(\"cHJpbnRm\"))" } },
       { type: "event_msg", payload: { type: "item_completed", item: { type: "CommandExecution", id: "call", command: `printf '%s' '${otherAnswer}'`, aggregated_output: "done" } } },
       { type: "response_item", payload: { type: "custom_tool_call_output", call_id: "call", output: "y".repeat(1_100_000) } },
-    ]);
-    foreground = picker;
-    screen = `  >_ OpenAI Codex (v0.164.0)\n\n• Ran printf '%s' '${otherAnswer}'\n  └ done\n\n› `;
-    await loaded(other, peer);
-    expect(await resolve()).toBeNull();
+    ], `  >_ OpenAI Codex (v0.164.0)\n\n• Ran printf '%s' '${otherAnswer}'\n  └ done\n\n› `);
   });
 
   heldIt("takes no tool call's title, wrapped or not, for an answer another loaded conversation gave in the same words", async () => {
@@ -2210,40 +2197,38 @@ describe("a thread of another folder Codex has loaded, as a resume through the p
   });
 
   heldIt("weighs what another loaded conversation reasoned, long ago too", async () => {
-    otherFolderThread();
-    const peer = "01a16b22-7e1f-7072-8897-dddddddddddd";
-    elsewhereThread(peer, [
+    await expectAmbiguousPick([
       { type: "response_item", payload: { type: "reasoning", summary: [{ type: "summary_text", text: otherAnswer }], encrypted_content: "gAAAA" } },
       { type: "response_item", payload: { type: "function_call_output", call_id: "call", output: "y".repeat(1_100_000) } },
     ]);
-    foreground = picker;
-    screen = `• ${otherAnswer}`;
-    await loaded(other, peer);
-    expect(await resolve()).toBeNull();
   });
 
   heldIt("weighs every record of another loaded conversation's last 1 MiB, of a kind its history is not read for", async () => {
-    otherFolderThread();
-    const peer = "01a16b22-7e1f-7072-8897-dddddddddddd";
-    elsewhereThread(peer, [{ type: "response_item", payload: { type: "summary_card", text: otherAnswer } }]);
-    foreground = picker;
-    screen = `• ${otherAnswer}`;
-    await loaded(other, peer);
-    expect(await resolve()).toBeNull();
+    await expectAmbiguousPick([{ type: "response_item", payload: { type: "summary_card", text: otherAnswer } }]);
   });
 
-  heldIt("weighs another loaded conversation's answer in any layout Codex shows it in: a link by its target, a table, an escape decoded", async () => {
-    const target = "docs/investigations/codex-resume-picker-cross-folder-session-identification-verification-results-896.md";
-    const shown = `Verification results (${target}:12), as the run left them.`;
+  async function expectUniquePick(shown: string) {
     const rollout = otherFolderThread([{ type: "agent_message", message: shown }]);
     foreground = picker;
-    // Codex shows a link as its label and its target relative to the folder, a `#L12` as `:12`: the
-    // other one's screen
     screen = `• ${shown}`;
     const alone = await loaded(other);
     expect(await resolve()).toBe(rollout);
     alone.kill();
     await alone.exited;
+  }
+
+  async function expectCompetingAnswer(shown: string, reply: string) {
+    await expectUniquePick(shown);
+    const peer = "01a16b22-7e1f-7072-8897-dddddddd0300";
+    elsewhereThread(peer, [reply]);
+    await loaded(other, peer);
+    expect(await resolve()).toBeNull();
+  }
+
+  heldIt("weighs another loaded conversation's answer in any layout Codex shows it in: a link by its target, a table, an escape decoded", async () => {
+    const target = "docs/investigations/codex-resume-picker-cross-folder-session-identification-verification-results-896.md";
+    const shown = `Verification results (${target}:12), as the run left them.`;
+    await expectUniquePick(shown);
     // in each form Codex shows so: a path in its folder, a file URL, percent-encoded, a <destination>
     // with a title, references, a path through a symlink to its folder (which the store keeps
     // resolved while the TUI shows it relative to the folder as it was given), escapes it decodes,
@@ -2282,49 +2267,19 @@ describe("a thread of another folder Codex has loaded, as a resume through the p
   heldIt("weighs an autolink another loaded conversation answered with, which Codex shows with its address after it", async () => {
     const url = "https://example.com/investigations/codex-resume-picker-cross-folder-results-896";
     const shown = `See ${url} (${url}), as the run left them.`;
-    const rollout = otherFolderThread([{ type: "agent_message", message: shown }]);
-    foreground = picker;
-    screen = `• ${shown}`;
-    const alone = await loaded(other);
-    expect(await resolve()).toBe(rollout);
-    alone.kill();
-    await alone.exited;
-    const peer = "01a16b22-7e1f-7072-8897-dddddddd0100";
-    elsewhereThread(peer, [`See <${url}>, as the run left them.`]);
-    await loaded(other, peer);
-    expect(await resolve()).toBeNull();
+    await expectCompetingAnswer(shown, `See <${url}>, as the run left them.`);
   });
 
   heldIt("weighs another loaded conversation's answer in a script without spaces, a reference link inside a word", async () => {
     const paragraph = (guide: string) => `这次修改已经完成并通过验证。请参阅${guide}了解配置方式和注意事项，确认当前工作目录以及会话恢复结果。测试覆盖了正常启动和断线恢复流程，所有检查均已通过。`;
-    const rollout = otherFolderThread([{ type: "agent_message", message: paragraph("使用指南") }]);
-    foreground = picker;
-    screen = `• ${paragraph("使用指南")}`;
-    const alone = await loaded(other);
-    expect(await resolve()).toBe(rollout);
-    alone.kill();
-    await alone.exited;
-    const peer = "01a16b22-7e1f-7072-8897-dddddddd0400";
-    elsewhereThread(peer, [`${paragraph("[使用指南][guide]")}\n\n[guide]: https://example.com/guide`]);
-    await loaded(other, peer);
-    expect(await resolve()).toBeNull();
+    await expectCompetingAnswer(paragraph("使用指南"), `${paragraph("[使用指南][guide]")}\n\n[guide]: https://example.com/guide`);
   });
 
   heldIt("weighs the words an answer ends with, the first only as far as the screen's match of it goes", async () => {
     const target = "docs/investigations/codex-resume-picker-cross-folder-session-identification-verification-results-896.md";
     const word = "abcdefghijklmnopqrstuvwxyz0123456789";
     const shown = `${"q".repeat(20)}${word} results (${target}:12), as the run left them.`;
-    const rollout = otherFolderThread([{ type: "agent_message", message: shown }]);
-    foreground = picker;
-    screen = `• ${shown}`;
-    const alone = await loaded(other);
-    expect(await resolve()).toBe(rollout);
-    alone.kill();
-    await alone.exited;
-    const peer = "01a16b22-7e1f-7072-8897-dddddddd0300";
-    elsewhereThread(peer, [`[${"q".repeat(9)}${word} results](${join(root, "elsewhere-0300", target)}:12), as the run left them.`]);
-    await loaded(other, peer);
-    expect(await resolve()).toBeNull();
+    await expectCompetingAnswer(shown, `[${"q".repeat(9)}${word} results](${join(root, "elsewhere-0300", target)}:12), as the run left them.`);
   });
 
   heldIt("takes no answer the screen shows only across another conversation's answers, side by side", async () => {
@@ -2346,41 +2301,15 @@ describe("a thread of another folder Codex has loaded, as a resume through the p
 
   heldIt("weighs a named entity another loaded conversation wrote as the letter Codex shows", async () => {
     const answer = (word: string) => `The ${word} verification completed successfully, and every remaining check passed as expected.`;
-    const rollout = otherFolderThread([{ type: "agent_message", message: answer("réexaminations") }]);
-    foreground = picker;
-    screen = `• ${answer("réexaminations")}`;
-    const alone = await loaded(other);
-    expect(await resolve()).toBe(rollout);
-    alone.kill();
-    await alone.exited;
-    const peer = "01a16b22-7e1f-7072-8897-dddddddd0600";
-    elsewhereThread(peer, [answer("r&eacute;examinations")]);
-    await loaded(other, peer);
-    expect(await resolve()).toBeNull();
+    await expectCompetingAnswer(answer("réexaminations"), answer("r&eacute;examinations"));
   });
 
   heldIt("offers nothing while weighing another loaded conversation's named entities would take too long", async () => {
-    const rollout = otherFolderThread();
-    foreground = picker;
-    screen = `• ${otherAnswer}`;
-    const alone = await loaded(other);
-    expect(await resolve()).toBe(rollout);
-    alone.kill();
-    await alone.exited;
-    const peer = "01a16b22-7e1f-7072-8897-dddddddd0900";
-    elsewhereThread(peer, [`Another conversation resumed through ${"z&shy;".repeat(100_000)}`]);
-    await loaded(other, peer);
-    expect(await resolve()).toBeNull();
+    await expectCompetingAnswer(otherAnswer, `Another conversation resumed through ${"z&shy;".repeat(100_000)}`);
   });
 
   heldIt("offers nothing while the loaded conversations' histories are larger than is read", async () => {
-    const rollout = otherFolderThread();
-    foreground = picker;
-    screen = `• ${otherAnswer}`;
-    const alone = await loaded(other);
-    expect(await resolve()).toBe(rollout);
-    alone.kill();
-    await alone.exited;
+    await expectUniquePick(otherAnswer);
     const peer = "01a16b22-7e1f-7072-8897-dddddddd0700";
     truncateSync(elsewhereThread(peer, ["Something else entirely."]), 129 * 1024 * 1024);
     await loaded(other, peer);
@@ -3130,20 +3059,23 @@ shortIt("resolves a submitted hello and short reply without requiring a longer a
   expect(await resolve()).toBe(path);
 });
 
-shortIt("resolves its exact first exchange beside a different same-directory conversation", async () => {
+async function olderNeighbor(reply = "A different short reply.") {
   const created = await shortSession();
   const other = join(home, "sessions", "other.jsonl");
-  shortRollout(other, "Other fixture", "A different short reply.");
-  addShortThread("other", other, created - 60_000, "Other fixture");
+  shortRollout(other, "Other fixture", reply);
+  addShortThread("other", other, created - 60_000);
+  return other;
+}
+
+shortIt("resolves its exact first exchange beside a different same-directory conversation", async () => {
+  await olderNeighbor();
+  expect(await resolve()).toBe(path);
   peerScreens.set("peer", "OpenAI Codex (v1.0)\n› Other fixture\n• A different short reply.\n› ");
   expect(await resolveBesidePeer()).toBe(path);
 });
 
-shortIt("resolves a short first exchange beside an older same-directory conversation that Codex compressed (.jsonl.zst)", async () => {
-  const created = await shortSession();
-  const other = join(home, "sessions", "other.jsonl");
-  shortRollout(other, "Other fixture", "A different short reply.");
-  addShortThread("other", other, created - 60_000, "Other fixture");
+shortIt("resolves a short first exchange beside a conversation Codex compressed (.jsonl.zst)", async () => {
+  const other = await olderNeighbor();
   writeFileSync(`${other}.zst`, Bun.zstdCompressSync(fs.readFileSync(other)));
   rmSync(other);
   expect(await resolve()).toBe(path);
@@ -3158,10 +3090,7 @@ shortIt("rejects unknown or matching peer screens when a header has scrolled awa
 });
 
 shortIt("accepts a headerless peer only with a substantial match to a different conversation", async () => {
-  const created = await shortSession();
-  const other = join(home, "sessions", "other.jsonl");
-  shortRollout(other, "Other fixture", answer);
-  addShortThread("other", other, created - 60_000, "Other fixture");
+  await olderNeighbor(answer);
   peerScreens.set("peer", `› Other fixture\n• ${answer}\n› `);
   expect(await resolveBesidePeer()).toBe(path);
   for (const mixed of [
@@ -3180,11 +3109,6 @@ shortIt("leaves a short first exchange undecided while the title offers another 
   otherFolderThread([{ type: "user_message", message: shortPrompt }, { type: "agent_message", message: shortAnswer }]);
   title = `${shortPrompt} | elsewhere | ${other}`;
   expect(await resolve()).toBeNull();
-});
-
-shortIt("resolves a seconds-only schema when creation is provably after process start", async () => {
-  await shortSession(false);
-  expect(await resolve()).toBe(path);
 });
 
 shortIt("rejects a thread made before its process could have started, and takes one made as it starts", async () => {
@@ -3207,6 +3131,7 @@ shortIt("rejects a thread made before its process could have started, and takes 
 
 shortIt("takes a seconds-only thread made in its process's second", async () => {
   await shortSession(false);
+  expect(await resolve()).toBe(path); // creation is strictly after process start
   const bound = spyOn(processStart, "processStartLowerBound");
   try {
     const db = new Database(join(home, "state_5.sqlite"));
@@ -3397,42 +3322,19 @@ shortIt("requires a submitted first prompt and exact answer, not a composer or q
   expect(await resolve()).toBeNull();
 });
 
-shortIt("retains older resumed later turns as competitors to a new first prompt", async () => {
+const matchingExchange = [said("user_message", shortPrompt), said("agent_message", shortAnswer)]
+  .map(entry => JSON.stringify(entry) + "\n").join("");
+
+shortIt("rejects a first exchange that an older resumed thread already contains on its first read", async () => {
   const created = await shortSession();
   const old = join(home, "sessions", "old.jsonl");
   shortRollout(old, "Original request", "Original answer");
-  appendFileSync(old, [
-    { type: "event_msg", payload: { type: "user_message", message: shortPrompt } },
-    { type: "event_msg", payload: { type: "agent_message", message: shortAnswer } },
-  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  appendFileSync(old, matchingExchange);
   addShortThread("old", old, created - 60_000, "Original request");
   expect(await resolve()).toBeNull();
 });
 
-shortIt("allows a readable older thread whose exchange cannot explain the screen", async () => {
-  const created = await shortSession();
-  const old = join(home, "sessions", "old.jsonl");
-  shortRollout(old, "Original request", "An unrelated original answer.");
-  addShortThread("old", old, created - 60_000, "Original request");
-  expect(await resolve()).toBe(path);
-});
-
-shortIt("checks every exchange in a tool-heavy older thread instead of rejecting its file size", async () => {
-  const created = await shortSession();
-  const old = join(home, "sessions", "tool-heavy.jsonl");
-  shortRollout(old, "Original request", "An unrelated original answer.");
-  const output = JSON.stringify({ type: "response_item", payload: { type: "function_call_output", call_id: "tool", output: "x".repeat(64 * 1024) } }) + "\n";
-  appendFileSync(old, output.repeat(20));
-  addShortThread("old", old, created - 60_000, "Original request");
-  expect(await resolve()).toBe(path);
-  appendFileSync(old, [
-    { type: "event_msg", payload: { type: "user_message", message: shortPrompt } },
-    { type: "event_msg", payload: { type: "agent_message", message: shortAnswer } },
-  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
-  expect(await resolve()).toBeNull();
-});
-
-shortIt("reads an older rollout once, then only what is appended to it", async () => {
+shortIt("accepts a different older exchange, then checks only new records even past 1 MiB of tools", async () => {
   const created = await shortSession();
   const old = join(home, "sessions", "tool-heavy.jsonl");
   shortRollout(old, "Original request", "An unrelated original answer.");
@@ -3441,6 +3343,7 @@ shortIt("reads an older rollout once, then only what is appended to it", async (
   addShortThread("old", old, created - 60_000, "Original request");
   utimesSync(old, 1_700_000_000, 1_700_000_000);
   expect(await resolve()).toBe(path);
+  // Corrupt a cached byte while preserving the size and mtime. Rereading the prefix would reject this thread.
   const fd = openSync(old, "r+");
   writeSync(fd, "\"", statSync(old).size - 100);
   closeSync(fd);
@@ -3448,18 +3351,12 @@ shortIt("reads an older rollout once, then only what is appended to it", async (
   expect(await resolve()).toBe(path);
   appendFileSync(old, output);
   expect(await resolve()).toBe(path);
-  appendFileSync(old, [
-    { type: "event_msg", payload: { type: "user_message", message: shortPrompt } },
-    { type: "event_msg", payload: { type: "agent_message", message: shortAnswer } },
-  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  appendFileSync(old, matchingExchange);
   expect(await resolve()).toBeNull();
 });
 
 shortIt("rejects cumulative retained messages over the short matching limit", async () => {
-  const created = await shortSession();
-  const other = join(home, "sessions", "other.jsonl");
-  shortRollout(other, "Other fixture", "A different short reply.");
-  addShortThread("other", other, created - 60_000, "Other fixture");
+  const other = await olderNeighbor();
   const message = JSON.stringify({ type: "event_msg", payload: { type: "agent_message", message: "x".repeat(64 * 1024) } }) + "\n";
   appendFileSync(other, message.repeat(15));
   expect(await resolve()).toBe(path);
@@ -4052,26 +3949,35 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
     "• The local server is ready. http://127.0.0.1:4317 (http://127.0.0.1:4317) is the address.", "", "  Use a development account to sign in.", `  ${voiceTip}`,
   ]), ...idle].join("\n");
 
-  heldIt("weighs a picked conversation that quotes the voice tip before caching a folder match (#5564)", async () => {
-    finishedRollout(path, thread, [[tipPrompt, linkedReply]]);
-    elsewhereThread(other, finishedRecords(tipPrompt, `${linkedReply}\n${voiceTip}`));
-    foreground = picker;
-    screen = tippedScreen();
-    await loaded(other);
-    await expect(paneTranscript(root, home, labelledSnapshot())).rejects.toMatchObject({ message: "no_session_path" });
-    expect(await codexOpenRollout(root, root, home)).toBeNull();
-  });
+  // Codex 0.177.4 rotates its tips; two seen live under a finished answer, as its binary holds them (the key as drawn)
+  const rotatingTips = ["└ Tip: Use /fork to branch the current chat into a new one.", "└ Tip: Press ^r to search previously entered prompts."];
+  for (const tip of [voiceTip, rotatingTips[0]!]) {
+    heldIt(`weighs a loaded reply quoting the tip before caching a folder match (#5564) ${tip}`, async () => {
+      finishedRollout(path, thread, [[tipPrompt, linkedReply]]);
+      elsewhereThread(other, finishedRecords(tipPrompt, `${linkedReply}\n${tip}`));
+      foreground = picker;
+      screen = tippedScreen().replace(voiceTip, tip);
+      await loaded(other);
+      await expect(paneTranscript(root, home, labelledSnapshot())).rejects.toMatchObject({ message: "no_session_path" });
+      expect(await codexOpenRollout(root, root, home)).toBeNull();
+    });
+  }
 
-  heldIt("keeps a unique linked reply above the voice tip with a different loaded peer (#5564)", async () => {
-    finishedRollout(path, thread, [[tipPrompt, linkedReply]]);
-    elsewhereThread(other, finishedRecords("What changed?", "The report is ready."));
-    foreground = picker;
-    screen = tippedScreen();
-    await loaded(thread, other);
-    expect(await resolve()).toBe(path);
-    screen = screen.replace("? for shortcuts", "? for shortcu");
-    expect(await resolve()).toBe(path);
-  });
+  const wrappedTip = "└ Tip: Run codex mcp add openaiDeveloperDocs --url https://developers.openai.com/mcp to enable the\n    OpenAI documentation MCP in Codex.";
+  for (const tip of [voiceTip, ...rotatingTips, wrappedTip]) {
+    heldIt(`keeps a unique linked reply above a tip with a different loaded peer (#5564) ${tip.split("\n")[0]}`, async () => {
+      finishedRollout(path, thread, [[tipPrompt, linkedReply]]);
+      elsewhereThread(other, finishedRecords("What changed?", "The report is ready."));
+      foreground = picker;
+      screen = tippedScreen().replace(voiceTip, tip);
+      await loaded(thread, other);
+      expect(await resolve()).toBe(path);
+      if (tip === voiceTip) {
+        screen = screen.replace("? for shortcuts", "? for shortcu");
+        expect(await resolve()).toBe(path);
+      }
+    });
+  }
 
   const clippedTail = "The ridge survey followed the old trail across the northern slopes, where the team counted eleven cairns.";
   const clippedTip = () => [`  ${clippedTail}`, `  ${voiceTip}`, "", footer, ...idle].join("\n");
@@ -4209,36 +4115,6 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
     screen = [`› ${asked}`, "", "• BEGIN", "", "  END", `  ${voiceTip}`, "", "  ↳ Hook · Stop completed", "  ran the project's stop-check", "", footer, ...idle].join("\n");
     await loaded(thread, other);
     expect(await resolve()).toBeNull();
-  });
-
-  // Codex 0.177.4 rotates its tips; two seen live under a finished answer, as its binary holds them (the key as drawn)
-  const rotatingTips = ["└ Tip: Use /fork to branch the current chat into a new one.", "└ Tip: Press ^r to search previously entered prompts."];
-  for (const tip of rotatingTips) heldIt(`keeps a unique linked reply above another Codex tip with a different loaded peer: ${tip} (#5564)`, async () => {
-    finishedRollout(path, thread, [[tipPrompt, linkedReply]]);
-    elsewhereThread(other, finishedRecords("What changed?", "The report is ready."));
-    foreground = picker;
-    screen = tippedScreen().replace(voiceTip, tip);
-    await loaded(thread, other);
-    expect(await resolve()).toBe(path);
-  });
-
-  heldIt("keeps a unique linked reply above a Codex tip that wraps (#5564)", async () => {
-    finishedRollout(path, thread, [[tipPrompt, linkedReply]]);
-    elsewhereThread(other, finishedRecords("What changed?", "The report is ready."));
-    foreground = picker;
-    screen = tippedScreen().replace(voiceTip, "└ Tip: Run codex mcp add openaiDeveloperDocs --url https://developers.openai.com/mcp to enable the\n    OpenAI documentation MCP in Codex.");
-    await loaded(thread, other);
-    expect(await resolve()).toBe(path);
-  });
-
-  heldIt("weighs a picked conversation that quotes another Codex tip before caching a folder match (#5564)", async () => {
-    finishedRollout(path, thread, [[tipPrompt, linkedReply]]);
-    elsewhereThread(other, finishedRecords(tipPrompt, `${linkedReply}\n${rotatingTips[0]}`));
-    foreground = picker;
-    screen = tippedScreen().replace(voiceTip, rotatingTips[0]!);
-    await loaded(other);
-    await expect(paneTranscript(root, home, labelledSnapshot())).rejects.toMatchObject({ message: "no_session_path" });
-    expect(await codexOpenRollout(root, root, home)).toBeNull();
   });
 
   heldIt("refuses a visible suffix that also ends a clipped reply quoting the voice tip (#5564)", async () => {
@@ -5132,24 +5008,15 @@ describe("a Codex pane whose last answer is shorter than 64 letters and digits b
     expect(await resolve()).toBeNull();
   });
 
-  it("binds a short answer whose prompt the pane wraps inside a word", async () => {
+  it.each([
+    ["prompt inside a word", "Reply with just the word ok about electroencephalography and nothing else.", "ok",
+      ["› Reply with just the word ok about electroencephalo", "  graphy and nothing else."], ["• ok"]],
+    ["answer inside a word", asked, "electroencephalography", [`› ${asked}`], ["• electroencephalo", "  graphy"]],
+    ["answer at a space", asked, shortAnswer, [`› ${asked}`], ["• The fixture is ready", "  for inspection."]],
+  ] as const)("binds a short turn when the pane wraps its %s", async (_wrap, prompt, reply, promptRows, answerRows) => {
     foreground = live;
-    writeRollout(path, thread, turn("t1", "Reply with just the word ok about electroencephalography and nothing else.", "ok"));
-    screen = footed(["› Reply with just the word ok about electroencephalo", "  graphy and nothing else."], ["• ok"]);
-    expect(await resolve()).toBe(path);
-  });
-
-  it("binds a short answer the pane wraps inside a word", async () => {
-    foreground = live;
-    writeRollout(path, thread, turn("t1", asked, "electroencephalography"));
-    screen = footed([`› ${asked}`], ["• electroencephalo", "  graphy"]);
-    expect(await resolve()).toBe(path);
-  });
-
-  it("binds a short answer the pane wraps at a space onto a second row", async () => {
-    foreground = live;
-    writeRollout(path, thread, turn("t1", asked, "The fixture is ready for inspection."));
-    screen = footed([`› ${asked}`], ["• The fixture is ready", "  for inspection."]);
+    writeRollout(path, thread, turn("t1", prompt, reply));
+    screen = footed([...promptRows], [...answerRows]);
     expect(await resolve()).toBe(path);
   });
 
