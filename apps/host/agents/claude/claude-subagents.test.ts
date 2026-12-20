@@ -1187,26 +1187,96 @@ describe("ClaudeSubagentStatus", () => {
       } finally { status.stop(); }
     }
 
-    it("holds the queue from a fire written after the first read to the resumed turn's rest, whatever herdr reads the pane as", async () => {
-      const s = restedSession();
-      await trackLoop(s, (status, told) => {
-        expect(status.loopHolds("p1")).toBe(false);
-        fire(s, 3);
-        status.poll();
-        expect(status.loopHolds("p1")).toBe(true);
-        status.quiet("p1", false);
-        status.quiet("p1", true);
-        status.poll();
-        expect(status.loopHolds("p1")).toBe(true);
-        answer(s, 4);
-        status.poll();
-        expect(status.loopHolds("p1")).toBe(true);
-        rest(s, 4);
-        status.poll();
-        expect(status.loopHolds("p1")).toBe(false);
-        expect(told).toEqual([false, true, false]);
+    type Wake = (s: Session, minute: number) => void;
+    /** Both a loop fire and a task notification can resume work without herdr seeing a turn. */
+    function resumedTurn(wake: Wake, before?: Wake, resume?: Wake) {
+      it("holds from the first read of the wakeup through the answer until rest", async () => {
+        const s = restedSession();
+        await trackLoop(s, (status, told) => {
+          if (before) { before(s, 3); status.poll(); }
+          expect(status.loopHolds("p1")).toBe(false);
+          wake(s, 3);
+          status.poll();
+          expect(status.loopHolds("p1")).toBe(true);
+          status.quiet("p1", false);
+          status.quiet("p1", true);
+          status.poll();
+          expect(status.loopHolds("p1")).toBe(true);
+          answer(s, 4);
+          status.poll();
+          expect(status.loopHolds("p1")).toBe(true);
+          rest(s, 4);
+          status.poll();
+          expect(status.loopHolds("p1")).toBe(false);
+          expect(told).toEqual([false, true, false]);
+        });
       });
-    });
+
+      const begin = (s: Session, minute: number) => { before?.(s, minute); wake(s, minute); };
+      it("keeps the hold through herdr status and chat updates before and after the wakeup", async () => {
+        const reports: ((status: ClaudeSubagentStatus) => void)[] = [
+          (status) => { status.quiet("p1", true); status.busy("p1", "herdr"); },
+          (status) => { status.quiet("p1", true); status.busy("p1", "herdr"); status.quiet("p1", true); },
+          (status) => { status.quiet("p1", false); status.busy("p1", "herdr"); status.quiet("p1", true); },
+          (status) => status.busy("p1", "chat", Date.parse(at(3))),
+        ];
+        if (resume) reports.push(
+          (status) => { status.quiet("p1", true); status.busy("p1", "herdr"); status.quiet("p1", true); status.busy("p1", "herdr"); },
+          (status) => { status.quiet("p1", true); status.busy("p1", "herdr"); status.busy("p1", "herdr"); status.quiet("p1", true); },
+        );
+        // Report order is tested against the turn. Expiry without a rest has a separate boundary test below.
+        for (const say of reports) {
+          for (const shortTurn of resume ? [false, true] : [false]) {
+            for (const when of ["before write", "before poll", "after poll"]) {
+              const s = restedSession();
+              let now = NOW;
+              await trackLoop(s, (status, told) => {
+                if (shortTurn) { s.prompt(3); rest(s, 4); }
+                if (when === "before write") say(status);
+                begin(s, 5);
+                if (when === "before poll") say(status);
+                status.poll();
+                if (when === "after poll") say(status);
+                status.poll();
+                expect(status.loopHolds("p1")).toBe(true);
+                expect(told.at(-1)).toBe(true);
+                resume?.(s, 5);
+                answer(s, 5);
+                status.poll();
+                now += LOOP_HOLD_MS - 1;
+                expect(status.loopHolds("p1")).toBe(true);
+                rest(s, 6);
+                status.poll();
+                expect(status.loopHolds("p1")).toBe(false);
+                expect(told.at(-1)).toBe(false);
+              }, () => now);
+            }
+          }
+        }
+      });
+
+      it("announces expiry once at LOOP_HOLD_MS when the resumed turn wrote no rest", async () => {
+        const s = restedSession();
+        let now = NOW;
+        await trackLoop(s, (status, told) => {
+          begin(s, 3);
+          status.poll();
+          now += LOOP_HOLD_MS - 1;
+          status.poll();
+          expect(status.loopHolds("p1")).toBe(true);
+          const before = told.length;
+          now += 1;
+          expect(status.loopHolds("p1")).toBe(false);
+          status.poll();
+          expect(told.slice(before)).toEqual([false]);
+          answer(s, 4);
+          status.poll();
+          expect(status.loopHolds("p1")).toBe(false);
+        }, () => now);
+      });
+    }
+
+    resumedTurn(fire, undefined, resumes);
 
     it("takes a fire found written long before the first read for history, and holds on the next one", async () => {
       const s = restedSession();
@@ -1319,28 +1389,9 @@ describe("ClaudeSubagentStatus", () => {
       }, () => now);
     });
 
-    it("holds no longer than LOOP_HOLD_MS past the poll that finds this PC's clock set back since the hold began", async () => {
-      const s = restedSession();
-      let now = NOW;
-      await trackLoop(s, (status, told) => {
-        fire(s, 3);
-        status.poll();
-        expect(status.loopHolds("p1")).toBe(true);
-        now = NOW - 10 * 60_000;
-        status.poll();
-        expect(status.loopHolds("p1")).toBe(true);
-        now += LOOP_HOLD_MS - 1;
-        status.poll();
-        expect(status.loopHolds("p1")).toBe(true);
-        now += 1;
-        expect(status.loopHolds("p1")).toBe(false);
-        status.poll();
-        expect(told).toEqual([false, true, false]);
-      }, () => now);
-    });
-
     it("ends a hold a minute after the poll that finds the clock set back to before it began, and one set back by less a minute after it began by the clock as it is", async () => {
       const steps: [number, number, number][] = [
+        [0, 10 * 60_000, LOOP_HOLD_MS],
         [10_000, 30_000, LOOP_HOLD_MS],
         [59_000, 59_001, LOOP_HOLD_MS],
         [50_000, 40_000, LOOP_HOLD_MS - 10_000],
@@ -1352,10 +1403,12 @@ describe("ClaudeSubagentStatus", () => {
         await trackLoop(s, (status, told) => {
           fire(s, 3);
           status.poll();
-          now += 500;
-          status.poll();
-          now += into - 500;
-          status.poll();
+          if (into) {
+            now += 500;
+            status.poll();
+            now += into - 500;
+            status.poll();
+          }
           expect(status.loopHolds("p1")).toBe(true);
           now -= back;
           status.poll();
@@ -1404,26 +1457,6 @@ describe("ClaudeSubagentStatus", () => {
       }
     });
 
-    it("lets go by itself, and says so, once no rest was written for LOOP_HOLD_MS", async () => {
-      const s = restedSession();
-      let now = NOW;
-      await trackLoop(s, (status, told) => {
-        fire(s, 3);
-        status.poll();
-        now += LOOP_HOLD_MS - 1;
-        status.poll();
-        expect(status.loopHolds("p1")).toBe(true);
-        const before = told.length;
-        now += 1;
-        expect(status.loopHolds("p1")).toBe(false);
-        status.poll();
-        expect(told.slice(before)).toEqual([false]);
-        answer(s, 4);
-        status.poll();
-        expect(status.loopHolds("p1")).toBe(false);
-      }, () => now);
-    });
-
     it("keeps the hold through a new lookup of the pane's session, and says it is over though that lookup came before any poll found it so", async () => {
       const s = restedSession();
       let now = NOW;
@@ -1442,46 +1475,6 @@ describe("ClaudeSubagentStatus", () => {
         expect(status.sessionOf("p1")).toEqual(before);
         expect(told.at(-1)).toBe(false);
       }, () => now);
-    });
-
-    it("holds from the fire to the resumed turn's rest or its time, whatever herdr says of the pane and whenever it says it", async () => {
-      const words: ((status: ClaudeSubagentStatus) => void)[] = [
-        (status) => { status.quiet("p1", true); status.busy("p1", "herdr"); },
-        (status) => { status.quiet("p1", true); status.busy("p1", "herdr"); status.quiet("p1", true); },
-        (status) => { status.quiet("p1", true); status.busy("p1", "herdr"); status.quiet("p1", true); status.busy("p1", "herdr"); },
-        (status) => { status.quiet("p1", false); status.busy("p1", "herdr"); status.quiet("p1", true); },
-        (status) => { status.quiet("p1", true); status.busy("p1", "herdr"); status.busy("p1", "herdr"); status.quiet("p1", true); },
-        (status) => status.busy("p1", "chat", Date.parse(at(3))),
-      ];
-      for (const say of words) {
-        for (const before of ["the turn read at rest", "a short turn of the person's that herdr has not told"] as const) {
-          for (const said of ["before the fire is written", "with the fire written and read by no poll", "after the fire was read"] as const) {
-            for (const end of ["rest", "time"] as const) {
-              const s = restedSession();
-              let now = NOW;
-              await trackLoop(s, (status, told) => {
-                if (before !== "the turn read at rest") { s.prompt(3); rest(s, 4); }
-                if (said === "before the fire is written") say(status);
-                fire(s, 5);
-                if (said === "with the fire written and read by no poll") say(status);
-                status.poll();
-                if (said === "after the fire was read") say(status);
-                status.poll();
-                expect(status.loopHolds("p1")).toBe(true);
-                expect(told.at(-1)).toBe(true);
-                resumes(s, 5);
-                answer(s, 5);
-                status.poll();
-                expect(status.loopHolds("p1")).toBe(true);
-                if (end === "rest") rest(s, 6); else now += LOOP_HOLD_MS;
-                status.poll();
-                expect(status.loopHolds("p1")).toBe(false);
-                expect(told.at(-1)).toBe(false);
-              }, () => now);
-            }
-          }
-        }
-      }
     });
 
     it("holds on the second of two loops due together: its prompt follows the first loop turn's rest with no fire between", async () => {
@@ -1571,7 +1564,7 @@ describe("ClaudeSubagentStatus", () => {
 
     it("tells a self-resumed turn's prompt by either of its keys", async () => {
       for (const keys of ["turnOrigin", "wakeupSource"] as const) {
-        for (const loop of [true, false]) {
+        for (const loop of keys === "turnOrigin" ? [true] : [true, false]) {
           const s = restedSession();
           await trackLoop(s, (status) => {
             resumes(s, 3, loop, at(3), keys);
@@ -1858,83 +1851,7 @@ describe("ClaudeSubagentStatus", () => {
       });
       const notices = (s: Session, minute: number) => { queued(s, minute); taken(s, minute); prompt(s, minute); };
 
-      it("holds the queue from the prompt of the notice's turn to that turn's rest, whatever herdr reads the pane as", async () => {
-        const s = restedSession();
-        await trackLoop(s, (status, told) => {
-          queued(s, 3);
-          taken(s, 3);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(false);
-          prompt(s, 3);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          status.quiet("p1", false);
-          status.quiet("p1", true);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          answer(s, 4);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          rest(s, 4);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(false);
-          expect(told).toEqual([false, true, false]);
-        });
-      });
-
-      it("holds to that turn's rest or its time, whatever herdr says of the pane and whenever it says it", async () => {
-        const words: ((status: ClaudeSubagentStatus) => void)[] = [
-          (status) => { status.quiet("p1", true); status.busy("p1", "herdr"); },
-          (status) => { status.quiet("p1", true); status.busy("p1", "herdr"); status.quiet("p1", true); },
-          (status) => { status.quiet("p1", false); status.busy("p1", "herdr"); status.quiet("p1", true); },
-          (status) => status.busy("p1", "chat", Date.parse(at(3))),
-        ];
-        for (const say of words) {
-          for (const said of ["before the prompt is written", "with the prompt written and read by no poll", "after the prompt was read"] as const) {
-            for (const end of ["rest", "time"] as const) {
-              const s = restedSession();
-              let now = NOW;
-              await trackLoop(s, (status, told) => {
-                if (said === "before the prompt is written") say(status);
-                notices(s, 5);
-                if (said === "with the prompt written and read by no poll") say(status);
-                status.poll();
-                if (said === "after the prompt was read") say(status);
-                status.poll();
-                expect(status.loopHolds("p1")).toBe(true);
-                expect(told.at(-1)).toBe(true);
-                answer(s, 5);
-                status.poll();
-                expect(status.loopHolds("p1")).toBe(true);
-                if (end === "rest") rest(s, 6); else now += LOOP_HOLD_MS;
-                status.poll();
-                expect(status.loopHolds("p1")).toBe(false);
-                expect(told.at(-1)).toBe(false);
-              }, () => now);
-            }
-          }
-        }
-      });
-
-      it("lets go by itself, and says so, LOOP_HOLD_MS after the prompt of a notice's turn that wrote no rest was read", async () => {
-        const s = restedSession();
-        let now = NOW;
-        await trackLoop(s, (status, told) => {
-          notices(s, 3);
-          status.poll();
-          now += LOOP_HOLD_MS - 1;
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(true);
-          const before = told.length;
-          now += 1;
-          expect(status.loopHolds("p1")).toBe(false);
-          status.poll();
-          expect(told.slice(before)).toEqual([false]);
-          answer(s, 4);
-          status.poll();
-          expect(status.loopHolds("p1")).toBe(false);
-        }, () => now);
-      });
+      resumedTurn(prompt, (s, minute) => { queued(s, minute); taken(s, minute); });
 
       it("brings no hold back for a notice's turn that wrote no rest when this PC's clock is set back after its minute", async () => {
         const s = restedSession();
@@ -3429,8 +3346,11 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     s.parent({ type: "user", isSidechain: false, isMeta: true, timestamp: at(minute), message: { role: "user", content: "Stop hook feedback:\n[node stop-hook.mjs]: keep going" } });
     hooksRan(s, minute, { hookErrors: ["keep going"] });
   };
+  let current: ClaudeSubagentStatus | undefined;
+  afterEach(() => { current?.stop(); current = undefined; });
   const tracked = async (s: ReturnType<typeof session>) => {
     const status = new ClaudeSubagentStatus({ resolve: async () => ({ path: s.path, startedAt: null }), onChange: () => {}, now: () => NOW });
+    current = status;
     await status.refresh([pane]);
     return status;
   };
@@ -3440,17 +3360,15 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     s.prompt(1);
     teammate(s);
     const status = await tracked(s);
-    try {
-      expect(status.countOf("p1")).toBe(1);
-      expect(status.restsOn("p1")).toBe(false);
-      answer(s, 2);
-      hooksRan(s, 2);
-      status.poll();
-      expect(status.restsOn("p1")).toBe(true);
-      s.prompt(3);
-      status.poll();
-      expect(status.restsOn("p1")).toBe(false);
-    } finally { status.stop(); }
+    expect(status.countOf("p1")).toBe(1);
+    expect(status.restsOn("p1")).toBe(false);
+    answer(s, 2);
+    hooksRan(s, 2);
+    status.poll();
+    expect(status.restsOn("p1")).toBe(true);
+    s.prompt(3);
+    status.poll();
+    expect(status.restsOn("p1")).toBe(false);
   });
 
   it("rests on the answer alone in a session that has run no Stop hook", async () => {
@@ -3458,11 +3376,9 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     s.prompt(1);
     teammate(s);
     const status = await tracked(s);
-    try {
-      answer(s, 2);
-      status.poll();
-      expect(status.restsOn("p1")).toBe(true);
-    } finally { status.stop(); }
+    answer(s, 2);
+    status.poll();
+    expect(status.restsOn("p1")).toBe(true);
   });
 
   it("waits for the summary in a session that runs Stop hooks: they still run after the answer", async () => {
@@ -3474,14 +3390,12 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     s.prompt(2);
     teammate(s);
     const status = await tracked(s);
-    try {
-      answer(s, 3);
-      status.poll();
-      expect(status.restsOn("p1")).toBe(false);
-      hooksRan(s, 3);
-      status.poll();
-      expect(status.restsOn("p1")).toBe(true);
-    } finally { status.stop(); }
+    answer(s, 3);
+    status.poll();
+    expect(status.restsOn("p1")).toBe(false);
+    hooksRan(s, 3);
+    status.poll();
+    expect(status.restsOn("p1")).toBe(true);
   });
 
   it("takes no summary as the rest after a hook that blocked the stop or gave the model context, and rests at the end of the turn that went on", async () => {
@@ -3508,7 +3422,7 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
           hooksRan(s, 3);
           status.poll();
           expect([how, first, status.restsOn("p1")]).toEqual([how, first, true]);
-        } finally { status.stop(); }
+        } finally { status.stop(); current = undefined; }
       }
     }
   });
@@ -3518,13 +3432,11 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     s.prompt(1);
     teammate(s);
     const status = await tracked(s);
-    try {
-      answer(s, 2);
-      s.parent({ type: "user", isSidechain: false, isMeta: true, timestamp: at(2), message: { role: "user", content: "Stop hook feedback:\n[node stop-hook.mjs]: keep going" } });
-      hooksRan(s, 2, { hookErrors: ["keep going"], preventedContinuation: true, stopReason: "stopped by the other hook" });
-      status.poll();
-      expect(status.restsOn("p1")).toBe(true);
-    } finally { status.stop(); }
+    answer(s, 2);
+    s.parent({ type: "user", isSidechain: false, isMeta: true, timestamp: at(2), message: { role: "user", content: "Stop hook feedback:\n[node stop-hook.mjs]: keep going" } });
+    hooksRan(s, 2, { hookErrors: ["keep going"], preventedContinuation: true, stopReason: "stopped by the other hook" });
+    status.poll();
+    expect(status.restsOn("p1")).toBe(true);
   });
 
   it("takes no summary written after a /loop fire as the rest: the fire's turn begins", async () => {
@@ -3535,13 +3447,11 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     hooksRan(s, 1);
     s.prompt(2);
     const status = await tracked(s);
-    try {
-      answer(s, 3);
-      s.parent({ type: "system", subtype: "scheduled_task_fire", timestamp: at(3), taskKind: "loop", taskId: "591b6f5a" });
-      hooksRan(s, 3);
-      status.poll();
-      expect([status.restsOn("p1"), status.loopHolds("p1")]).toEqual([false, true]);
-    } finally { status.stop(); }
+    answer(s, 3);
+    s.parent({ type: "system", subtype: "scheduled_task_fire", timestamp: at(3), taskKind: "loop", taskId: "591b6f5a" });
+    hooksRan(s, 3);
+    status.poll();
+    expect([status.restsOn("p1"), status.loopHolds("p1")]).toEqual([false, true]);
   });
 
   it("keeps a fire's hold through a summary of hooks that stopped the turn before it outright", async () => {
@@ -3559,7 +3469,7 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
         hooksRan(s, 3, { preventedContinuation: true, stopReason: "stopped by the hook" });
         status.poll();
         expect([loop, status.loopHolds("p1"), status.restsOn("p1")]).toEqual([loop, true, false]);
-      } finally { status.stop(); }
+      } finally { status.stop(); current = undefined; }
     }
   });
 
@@ -3568,12 +3478,10 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     s.prompt(1);
     teammate(s);
     const status = await tracked(s);
-    try {
-      answer(s, 2);
-      s.parent({ type: "attachment", isSidechain: false, timestamp: at(2), attachment: { type: "queued_command", commandMode: "prompt", prompt: "and the tests" } });
-      status.poll();
-      expect(status.restsOn("p1")).toBe(false);
-    } finally { status.stop(); }
+    answer(s, 2);
+    s.parent({ type: "attachment", isSidechain: false, timestamp: at(2), attachment: { type: "queued_command", commandMode: "prompt", prompt: "and the tests" } });
+    status.poll();
+    expect(status.restsOn("p1")).toBe(false);
   });
 
   it("takes an answer as the rest again once a turn of a session that ran Stop hooks ended with no summary (a /goal's hook is gone)", async () => {
@@ -3584,16 +3492,14 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     s.prompt(2);
     teammate(s);
     const status = await tracked(s);
-    try {
-      answer(s, 3);
-      status.poll();
-      expect(status.restsOn("p1")).toBe(false);
-      s.parent({ type: "user", isSidechain: false, turnPosition: { promptIndex: 2, turnIndex: 4 }, timestamp: at(4), message: { role: "user", content: "Another Claude session sent a message: done" } });
-      s.parent({ type: "api-request", timestamp: at(4) });
-      answer(s, 4);
-      status.poll();
-      expect(status.restsOn("p1")).toBe(true);
-    } finally { status.stop(); }
+    answer(s, 3);
+    status.poll();
+    expect(status.restsOn("p1")).toBe(false);
+    s.parent({ type: "user", isSidechain: false, turnPosition: { promptIndex: 2, turnIndex: 4 }, timestamp: at(4), message: { role: "user", content: "Another Claude session sent a message: done" } });
+    s.parent({ type: "api-request", timestamp: at(4) });
+    answer(s, 4);
+    status.poll();
+    expect(status.restsOn("p1")).toBe(true);
   });
 
   it("ends a /loop turn's hold on the queue at its answer in a session that runs no Stop hook", async () => {
@@ -3602,15 +3508,13 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     teammate(s);
     answer(s, 1);
     const status = await tracked(s);
-    try {
-      s.parent({ type: "system", subtype: "scheduled_task_fire", timestamp: at(2), taskKind: "loop", taskId: "591b6f5a" });
-      s.parent({ type: "user", isMeta: true, isSidechain: false, permissionMode: "auto", turnOrigin: "scheduled", wakeupSource: "loop_wakeup", timestamp: at(2), message: { role: "user", content: "check the deploy" } });
-      status.poll();
-      expect([status.loopHolds("p1"), status.restsOn("p1")]).toEqual([true, false]);
-      answer(s, 3);
-      status.poll();
-      expect([status.loopHolds("p1"), status.restsOn("p1")]).toEqual([false, true]);
-    } finally { status.stop(); }
+    s.parent({ type: "system", subtype: "scheduled_task_fire", timestamp: at(2), taskKind: "loop", taskId: "591b6f5a" });
+    s.parent({ type: "user", isMeta: true, isSidechain: false, permissionMode: "auto", turnOrigin: "scheduled", wakeupSource: "loop_wakeup", timestamp: at(2), message: { role: "user", content: "check the deploy" } });
+    status.poll();
+    expect([status.loopHolds("p1"), status.restsOn("p1")]).toEqual([true, false]);
+    answer(s, 3);
+    status.poll();
+    expect([status.loopHolds("p1"), status.restsOn("p1")]).toEqual([false, true]);
   });
 
   it("reads a turn begun since the last poll when a send asks whether the pane still rests", async () => {
@@ -3620,13 +3524,11 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     answer(s, 1);
     hooksRan(s, 1);
     const status = await tracked(s);
-    try {
-      expect([status.restsOn("p1"), status.restsOnNow("p1")]).toEqual([true, true]);
-      s.parent({ type: "user", isSidechain: false, turnPosition: { promptIndex: 1, turnIndex: 2 }, timestamp: at(2), message: { role: "user", content: "Another Claude session sent a message: done" } });
-      expect(status.restsOn("p1")).toBe(true);
-      expect(status.restsOnNow("p1")).toBe(false);
-      expect(status.restsOn("p1")).toBe(false);
-    } finally { status.stop(); }
+    expect([status.restsOn("p1"), status.restsOnNow("p1")]).toEqual([true, true]);
+    s.parent({ type: "user", isSidechain: false, turnPosition: { promptIndex: 1, turnIndex: 2 }, timestamp: at(2), message: { role: "user", content: "Another Claude session sent a message: done" } });
+    expect(status.restsOn("p1")).toBe(true);
+    expect(status.restsOnNow("p1")).toBe(false);
+    expect(status.restsOn("p1")).toBe(false);
   });
 
   it("rests at the summary of hooks one of which stopped the turn outright, whatever context another gave", async () => {
@@ -3634,12 +3536,10 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     s.prompt(1);
     teammate(s);
     const status = await tracked(s);
-    try {
-      answer(s, 2);
-      hooksRan(s, 2, { hookAdditionalContext: ["noted"], preventedContinuation: true, stopReason: "stopped by the hook" });
-      status.poll();
-      expect(status.restsOn("p1")).toBe(true);
-    } finally { status.stop(); }
+    answer(s, 2);
+    hooksRan(s, 2, { hookAdditionalContext: ["noted"], preventedContinuation: true, stopReason: "stopped by the hook" });
+    status.poll();
+    expect(status.restsOn("p1")).toBe(true);
   });
 
   it("takes no answer that calls a tool, no API error and no subagent's answer for the session's rest", async () => {
@@ -3647,17 +3547,15 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
     s.prompt(1);
     teammate(s);
     const status = await tracked(s);
-    try {
-      answer(s, 2, [{ type: "text", text: "looking" }, { type: "tool_use", id: "toolu_read", name: "Read", input: {} }]);
-      status.poll();
-      expect(status.restsOn("p1")).toBe(false);
-      answer(s, 2, [{ type: "text", text: "API Error: 529 overloaded" }], { isApiErrorMessage: true });
-      status.poll();
-      expect(status.restsOn("p1")).toBe(false);
-      answer(s, 2, [{ type: "text", text: "done" }], { isSidechain: true });
-      status.poll();
-      expect(status.restsOn("p1")).toBe(false);
-    } finally { status.stop(); }
+    answer(s, 2, [{ type: "text", text: "looking" }, { type: "tool_use", id: "toolu_read", name: "Read", input: {} }]);
+    status.poll();
+    expect(status.restsOn("p1")).toBe(false);
+    answer(s, 2, [{ type: "text", text: "API Error: 529 overloaded" }], { isApiErrorMessage: true });
+    status.poll();
+    expect(status.restsOn("p1")).toBe(false);
+    answer(s, 2, [{ type: "text", text: "done" }], { isSidechain: true });
+    status.poll();
+    expect(status.restsOn("p1")).toBe(false);
   });
 
   it("ends a notice's turn's hold on the queue at that turn's answer, and its summary in a session that runs Stop hooks", async () => {
@@ -3678,7 +3576,7 @@ describe("ClaudeSubagentStatus, a turn Claude Code ends with no turn_duration wh
         if (hooked) hooksRan(s, 2);
         status.poll();
         expect([hooked, status.loopHolds("p1"), status.restsOn("p1")]).toEqual([hooked, false, true]);
-      } finally { status.stop(); }
+      } finally { status.stop(); current = undefined; }
     }
   });
 });

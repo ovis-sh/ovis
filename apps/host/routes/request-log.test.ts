@@ -84,6 +84,7 @@ it("rotates complete records at one MiB, retaining only the previous file even a
     expect(rows.at(-1)?.request_id).not.toBe(rows[0]?.request_id);
     expect(Buffer.byteLength(full)).toBeLessThanOrEqual(limit);
     await write();
+    expect(statSync(path).size).toBeLessThanOrEqual(1024);
     expect(readFileSync(`${path}.1`, "utf8")).toBe(full);
     expect(records()).toEqual([expect.objectContaining({ status: 204 })]);
     expect(existsSync(`${path}.2`)).toBe(false);
