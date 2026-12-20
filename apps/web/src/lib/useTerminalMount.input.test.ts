@@ -1,4 +1,3 @@
-import { TestClock } from "../../../../packages/protocol/time.test-helpers.ts";
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { act } from "react";
 import * as api from "./api.ts";
@@ -156,7 +155,7 @@ function sentFrame(ws: FakeSocket, match: (frame: FakeSocket["sent"][number]) =>
 }
 
 describe("useTerminalMount input controllers", () => {
-  const { mountTerminal, page, flushRaf } = terminalMountHarness();
+  const { mountTerminal, page, flushRaf, holdTimers } = terminalMountHarness();
   const spies: { mockRestore(): void }[] = [];
   afterEach(() => {
     for (const spy of spies.splice(0)) spy.mockRestore();
@@ -772,20 +771,8 @@ describe("useTerminalMount input controllers", () => {
     });
 
     function idleClock(start: number, held: (delay: number) => boolean) {
-      const clock = new TestClock(start);
-      const window = page().window;
-      const realSetTimeout = window.setTimeout.bind(window);
-      const realClearTimeout = window.clearTimeout.bind(window);
+      const clock = holdTimers(held, start);
       spies.push(spyOn(performance, "now").mockImplementation(() => clock.now()));
-      // Negative handles belong to the timers the test drives. Other timers stay with the page.
-      spies.push(spyOn(window, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
-        if (ms !== undefined && held(ms)) return -clock.timers.setTimeout(run, ms);
-        return realSetTimeout(run, ms);
-      }) as typeof window.setTimeout));
-      spies.push(spyOn(window, "clearTimeout").mockImplementation(((id: Parameters<typeof realClearTimeout>[0]) => {
-        if (typeof id === "number" && clock.tasks.delete(-id)) return;
-        realClearTimeout(id);
-      }) as typeof window.clearTimeout));
       return (ms: number) => clock.advance(ms);
     }
 
