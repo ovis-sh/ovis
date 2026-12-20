@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { tempFolders } from "../packages/protocol/fs-test-helpers.ts";
+import { withTempDir, tempFolders } from "../packages/protocol/fs-test-helpers.ts";
 import { chmodSync, closeSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -944,93 +944,83 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     expect(lines.filter((call) => call.startsWith("docker run -d ")).every((call) => !call.includes("--env-file"))).toBe(true);
   });
 
-  it("mounts the build cache read-only in every runner container, with only its own outbox to write", () => {
-    const home = mkdtempSync(join(tmpdir(), "herdr-runner-build-cache-test-"));
-    try {
-      const stateHome = join(home, "state");
-      const { result, calls } = runRunner({ count: 2, stateHome, args: ["--build-cache", join(home, "shm"), "--build-cache-writer", "devswha"] });
-      expect(result.status).toBe(0);
-      const root = join(home, "shm/owner/repo");
-      const outboxes = join(stateHome, "ovis-ci-runner/build-outbox/owner/repo");
-      const lines = calls.split("\n");
-      const host = spawnSync("hostname", ["-s"], { encoding: "utf8" }).stdout.trim();
-      const locks = `herdr-ci-${host}-build-cache-locks`;
-      expect(lines).toContain(`docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=16m,mode=1777 ${locks}`);
-      const runners = lines.filter((call) => runnerRun.test(call));
-      expect(runners).toHaveLength(2);
-      for (const call of runners) {
-        const name = /--name (\S+)/.exec(call)![1]!;
-        expect(call).toContain(`-v ${root}/entries:/build-cache:ro -v ${locks}:/build-cache-locks -v ${outboxes}/${name}:/build-cache-outbox `);
-        expect(call).toContain("-e OVIS_BUILD_CACHE_DIR=/build-cache -e OVIS_BUILD_CACHE_LOCKS=/build-cache-locks -e OVIS_BUILD_CACHE_OUTBOX=/build-cache-outbox -e OVIS_BUILD_CACHE_WRITER=devswha ");
-        // the cache itself is never mounted writable, nor anything under it
-        expect(call).not.toMatch(/entries:\/build-cache(?!:ro)/);
-        expect(call).not.toContain(`-v ${root}/used`);
-      }
-      expect(lines.filter((call) => call.startsWith("docker run -d ")).every((call) => !call.includes("build-cache"))).toBe(true);
-      const mode = (path: string) => spawnSync("stat", ["-c", "%a", path], { encoding: "utf8" }).stdout.trim();
-      const first = join(outboxes, `herdr-ci-${host}-1`);
-      expect([mode(join(root, "entries")), mode(join(root, "used")), mode(first)]).toEqual(["755", "755", "1777"]);
-      mkdirSync(join(first, "junk"), { recursive: true });
-      writeFileSync(join(first, "junk/blob"), "x");
-      mkdirSync(join(outboxes, ".taken", "left"), { recursive: true });
-      const again = runRunner({ stateHome, args: ["--build-cache", join(home, "shm")] });
-      expect(again.calls.split("\n").filter((call) => call.includes(`-v ${first}:/outbox `) && call.includes("--user 1001:1001"))).toHaveLength(1);
-      expect(again.calls.split("\n").filter((call) => call.includes(`--cap-add DAC_OVERRIDE --user 0:0 -v ${outboxes}/.taken:/taken `)).length).toBeGreaterThanOrEqual(1);
-      // an outbox that cannot be emptied (here: one this user may not write) still holds the earlier job's claim:
-      // its runner starts without the build cache, so nothing reads that claim as the new job's
-      writeFileSync(join(first, `${"a".repeat(64)}.claim`), "7 1\n");
-      chmodSync(first, 0o555);
-      try {
-        const kept = runRunner({ stateHome, args: ["--build-cache", join(home, "shm")] });
-        expect(kept.result.stderr).toContain("its build cache outbox could not be emptied: starting it without the build cache");
-        const started = kept.calls.split("\n").filter((call) => call.includes(`--name herdr-ci-${host}-1 `));
-        expect(started).toHaveLength(1);
-        expect(started[0]).not.toMatch(/:\/build-cache|OVIS_BUILD_CACHE_|build-cache-locks/);
-      } finally {
-        chmodSync(first, 0o1777);
-      }
-      for (const mb of ["0", "00", "0000"]) expect(runRunner({ args: ["--build-cache", join(home, "shm"), "--build-cache-mb", mb] }).result.status).toBe(2);
-      expect(runRunner({ args: ["--build-cache", join(home, "shm"), "--build-cache-writer", "a b"] }).result.status).toBe(2);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
+  it("mounts the build cache read-only in every runner container, with only its own outbox to write", () => withTempDir("herdr-runner-build-cache-test-", (home) => {
+    const stateHome = join(home, "state");
+    const { result, calls } = runRunner({ count: 2, stateHome, args: ["--build-cache", join(home, "shm"), "--build-cache-writer", "devswha"] });
+    expect(result.status).toBe(0);
+    const root = join(home, "shm/owner/repo");
+    const outboxes = join(stateHome, "ovis-ci-runner/build-outbox/owner/repo");
+    const lines = calls.split("\n");
+    const host = spawnSync("hostname", ["-s"], { encoding: "utf8" }).stdout.trim();
+    const locks = `herdr-ci-${host}-build-cache-locks`;
+    expect(lines).toContain(`docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=16m,mode=1777 ${locks}`);
+    const runners = lines.filter((call) => runnerRun.test(call));
+    expect(runners).toHaveLength(2);
+    for (const call of runners) {
+      const name = /--name (\S+)/.exec(call)![1]!;
+      expect(call).toContain(`-v ${root}/entries:/build-cache:ro -v ${locks}:/build-cache-locks -v ${outboxes}/${name}:/build-cache-outbox `);
+      expect(call).toContain("-e OVIS_BUILD_CACHE_DIR=/build-cache -e OVIS_BUILD_CACHE_LOCKS=/build-cache-locks -e OVIS_BUILD_CACHE_OUTBOX=/build-cache-outbox -e OVIS_BUILD_CACHE_WRITER=devswha ");
+      // the cache itself is never mounted writable, nor anything under it
+      expect(call).not.toMatch(/entries:\/build-cache(?!:ro)/);
+      expect(call).not.toContain(`-v ${root}/used`);
     }
-  });
-
-  it("labels the build cache and its outboxes for containers under SELinux, and runs without the cache when it cannot", () => {
-    const home = mkdtempSync(join(tmpdir(), "herdr-runner-build-cache-selinux-test-"));
+    expect(lines.filter((call) => call.startsWith("docker run -d ")).every((call) => !call.includes("build-cache"))).toBe(true);
+    const mode = (path: string) => spawnSync("stat", ["-c", "%a", path], { encoding: "utf8" }).stdout.trim();
+    const first = join(outboxes, `herdr-ci-${host}-1`);
+    expect([mode(join(root, "entries")), mode(join(root, "used")), mode(first)]).toEqual(["755", "755", "1777"]);
+    mkdirSync(join(first, "junk"), { recursive: true });
+    writeFileSync(join(first, "junk/blob"), "x");
+    mkdirSync(join(outboxes, ".taken", "left"), { recursive: true });
+    const again = runRunner({ stateHome, args: ["--build-cache", join(home, "shm")] });
+    expect(again.calls.split("\n").filter((call) => call.includes(`-v ${first}:/outbox `) && call.includes("--user 1001:1001"))).toHaveLength(1);
+    expect(again.calls.split("\n").filter((call) => call.includes(`--cap-add DAC_OVERRIDE --user 0:0 -v ${outboxes}/.taken:/taken `)).length).toBeGreaterThanOrEqual(1);
+    // an outbox that cannot be emptied (here: one this user may not write) still holds the earlier job's claim:
+    // its runner starts without the build cache, so nothing reads that claim as the new job's
+    writeFileSync(join(first, `${"a".repeat(64)}.claim`), "7 1\n");
+    chmodSync(first, 0o555);
     try {
-      const stateHome = join(home, "state");
-      const args = ["--build-cache", join(home, "cache")];
-      const outboxes = join(stateHome, "ovis-ci-runner/build-outbox/owner/repo");
-      const host = spawnSync("hostname", ["-s"], { encoding: "utf8" }).stdout.trim();
-      const slot = join(outboxes, `herdr-ci-${host}-1`);
-      const runs = (calls: string) => calls.split("\n").filter((call) => runnerRun.test(call));
-
-      const off = runRunner({ stateHome, args });
-      expect(off.calls).not.toContain("chcon");
-      expect(runs(off.calls)[0]).toContain(":/build-cache:ro ");
-
-      // an earlier job's directory the launcher could not empty, holding a file this user may not relabel
-      mkdirSync(join(slot, "left"), { recursive: true });
-      writeFileSync(join(slot, "left/foreign"), "x");
-      const on = runRunner({ stateHome, args, selinux: "on" });
-      expect(on.result.status).toBe(0);
-      const lines = on.calls.split("\n");
-      const before = (call: string) => lines.indexOf(call) >= 0 && lines.indexOf(call) < lines.findIndex((line) => runnerRun.test(line));
-      expect(before(`chcon -R -t container_file_t -l s0 ${join(home, "cache/owner/repo")}`)).toBe(true);
-      expect(before(`chcon -t container_file_t -l s0 ${outboxes}`)).toBe(true);
-      expect(before(`chcon -t container_file_t -l s0 ${slot}`)).toBe(true);
-      expect(on.result.stderr).not.toContain("container_file_t for SELinux");
-      expect(runs(on.calls)[0]).toContain(":/build-cache:ro ");
-
-      const refused = runRunner({ stateHome, args, selinux: "chcon-fails" });
-      expect(refused.result.status).toBe(0);
-      expect(refused.result.stderr).toContain("container_file_t for SELinux: running without it");
-      expect(runs(refused.calls)[0]).not.toMatch(/:\/build-cache|OVIS_BUILD_CACHE_/);
+      const kept = runRunner({ stateHome, args: ["--build-cache", join(home, "shm")] });
+      expect(kept.result.stderr).toContain("its build cache outbox could not be emptied: starting it without the build cache");
+      const started = kept.calls.split("\n").filter((call) => call.includes(`--name herdr-ci-${host}-1 `));
+      expect(started).toHaveLength(1);
+      expect(started[0]).not.toMatch(/:\/build-cache|OVIS_BUILD_CACHE_|build-cache-locks/);
     } finally {
-      rmSync(home, { recursive: true, force: true });
+      chmodSync(first, 0o1777);
     }
-  });
+    for (const mb of ["0", "00", "0000"]) expect(runRunner({ args: ["--build-cache", join(home, "shm"), "--build-cache-mb", mb] }).result.status).toBe(2);
+    expect(runRunner({ args: ["--build-cache", join(home, "shm"), "--build-cache-writer", "a b"] }).result.status).toBe(2);
+  }));
+
+  it("labels the build cache and its outboxes for containers under SELinux, and runs without the cache when it cannot", () => withTempDir("herdr-runner-build-cache-selinux-test-", (home) => {
+    const stateHome = join(home, "state");
+    const args = ["--build-cache", join(home, "cache")];
+    const outboxes = join(stateHome, "ovis-ci-runner/build-outbox/owner/repo");
+    const host = spawnSync("hostname", ["-s"], { encoding: "utf8" }).stdout.trim();
+    const slot = join(outboxes, `herdr-ci-${host}-1`);
+    const runs = (calls: string) => calls.split("\n").filter((call) => runnerRun.test(call));
+
+    const off = runRunner({ stateHome, args });
+    expect(off.calls).not.toContain("chcon");
+    expect(runs(off.calls)[0]).toContain(":/build-cache:ro ");
+
+    // an earlier job's directory the launcher could not empty, holding a file this user may not relabel
+    mkdirSync(join(slot, "left"), { recursive: true });
+    writeFileSync(join(slot, "left/foreign"), "x");
+    const on = runRunner({ stateHome, args, selinux: "on" });
+    expect(on.result.status).toBe(0);
+    const lines = on.calls.split("\n");
+    const before = (call: string) => lines.indexOf(call) >= 0 && lines.indexOf(call) < lines.findIndex((line) => runnerRun.test(line));
+    expect(before(`chcon -R -t container_file_t -l s0 ${join(home, "cache/owner/repo")}`)).toBe(true);
+    expect(before(`chcon -t container_file_t -l s0 ${outboxes}`)).toBe(true);
+    expect(before(`chcon -t container_file_t -l s0 ${slot}`)).toBe(true);
+    expect(on.result.stderr).not.toContain("container_file_t for SELinux");
+    expect(runs(on.calls)[0]).toContain(":/build-cache:ro ");
+
+    const refused = runRunner({ stateHome, args, selinux: "chcon-fails" });
+    expect(refused.result.status).toBe(0);
+    expect(refused.result.stderr).toContain("container_file_t for SELinux: running without it");
+    expect(runs(refused.calls)[0]).not.toMatch(/:\/build-cache|OVIS_BUILD_CACHE_/);
+  }));
 
   it("pins every container it starts to --cpuset-cpus, and none without it", () => {
     const { result, calls } = runRunner({ count: 2, args: ["--cpuset-cpus", "0-95"] });
@@ -1243,28 +1233,23 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     expect(calls).not.toContain("docker run");
   });
 
-  it("checks a host env file named - as that file, never the launcher's stdin", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "herdr-runner-dash-"));
-    try {
-      writeFileSync(join(cwd, "-"), "GH_TOKEN\n");
-      // stubs first on PATH: a launcher that wrongly went on must never reach the real gh or docker
-      const bin = join(cwd, "bin");
-      mkdirSync(bin);
-      for (const tool of ["gh", "docker"]) {
-        writeFileSync(join(bin, tool), "#!/bin/sh\nexit 1\n");
-        chmodSync(join(bin, tool), 0o755);
-      }
-      const result = spawnSync("bash", [script, "--repo", "owner/repo", "--once", "--env-file", "-"], {
-        cwd, encoding: "utf8", timeout: 10_000, input: "",
-        env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` },
-      });
-      expect(result.error).toBeUndefined();
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain("refused line(s): 1\n");
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
+  it("checks a host env file named - as that file, never the launcher's stdin", () => withTempDir("herdr-runner-dash-", (cwd) => {
+    writeFileSync(join(cwd, "-"), "GH_TOKEN\n");
+    // stubs first on PATH: a launcher that wrongly went on must never reach the real gh or docker
+    const bin = join(cwd, "bin");
+    mkdirSync(bin);
+    for (const tool of ["gh", "docker"]) {
+      writeFileSync(join(bin, tool), "#!/bin/sh\nexit 1\n");
+      chmodSync(join(bin, tool), 0o755);
     }
-  });
+    const result = spawnSync("bash", [script, "--repo", "owner/repo", "--once", "--env-file", "-"], {
+      cwd, encoding: "utf8", timeout: 10_000, input: "",
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("refused line(s): 1\n");
+  }));
 
   it("refuses to start when it cannot read the host env file to check it", () => {
     const { result, calls } = runRunner({ envFile: "present", grepReadError: true });
