@@ -515,17 +515,34 @@ export function Composer({
 
   const pasteCutNote = useRef<string | null>(null);
 
+  const clearComposingPrefix = useCallback((element: HTMLTextAreaElement | null = textareaRef.current): void => {
+    if (!composingPrefix.current) return;
+    composingPrefix.current = "";
+    if (element) element.maxLength = MAX_COMPOSER_CHARS;
+  }, []);
+
   /** `history`: the browser's undo or redo that made the edit */
   const syncTextarea = (element: HTMLTextAreaElement, history?: BoxEdit["history"]): void => {
     if (viewOnly) return;
-    const prefix = composingPrefix.current;
-    if (!element.value.startsWith(prefix)) return;
+    let prefix = composingPrefix.current;
+    if (prefix && !element.value.startsWith(prefix)) {
+      // A native edit (e.g. select-all paste, cut, or undo) crossed or removed the retained prefix:
+      // drop the synthetic prefix so DOM and saved draft stay synchronized.
+      clearComposingPrefix(element);
+      prefix = "";
+    }
     const value = element.value.slice(prefix.length);
     const selectionStart = Math.max(0, element.selectionStart - prefix.length);
     const selectionEnd = Math.max(0, element.selectionEnd - prefix.length);
     const draftField = fieldText(boxed(composerDrafts.read(draftKey).text));
     // the composer still shows while the masked field is not drawn: what was typed or committed there goes nowhere
-    if (secretUp?.()) { if (value !== draftField) element.value = draftField; return; }
+    if (secretUp?.()) {
+      if (value !== draftField) {
+        clearComposingPrefix(element);
+        element.value = draftField;
+      }
+      return;
+    }
     // a long text a phone keyboard put in at once goes in as a file, as a paste does (useComposerPaste): also one the
     // box clipped back to the very text its selection held, which leaves the value as it was
     if (takeKeyboardInsert(element)) return;
@@ -586,7 +603,7 @@ export function Composer({
     });
     const element = textareaRef.current;
     if (!element) return;
-    element.selectionStart = element.selectionEnd = clampedCaret;
+    element.selectionStart = element.selectionEnd = composingPrefix.current.length + clampedCaret;
     if (activeRef.current) element.focus();
   }, []);
   const swipeable = offered !== null && text === "" && !viewOnly;
@@ -625,6 +642,7 @@ export function Composer({
       // Replacing a composing word can make Chrome drop compositionend. Commit it first,
       // then setTextAndCaret restores focus in the same gesture.
       if (composingRef.current) textareaRef.current?.blur();
+      clearComposingPrefix();
       const replacement = typeof choice === "string" ? `@${choice} `
         : currentTrigger.kind === "slash" ? slashCommandReplacement(choice, kind, currentTrigger) : atSkillReplacement(choice);
       const completed = applyCompletion(text, currentTrigger, replacement);
@@ -645,7 +663,7 @@ export function Composer({
         });
       }
     },
-    [kind, machineId, onOpenHistory, setTextAndCaret, text],
+    [clearComposingPrefix, kind, machineId, onOpenHistory, setTextAndCaret, text],
   );
 
   /** `clearDraft`: the terminal draft a DraftRefusal named, which the user asked to clear and send over;
@@ -935,7 +953,7 @@ export function Composer({
   );
 
   const { pasteAttachmentAsText, onPaste, onBeforeInput, takeKeyboardInsert } = useComposerPaste({
-    textRef, textareaRef, composingRef, compositionStart, places, placed, pastedTexts, pasteCutNote, syncPlaces, removeAttachment,
+    textRef, textareaRef, composingRef, composingPrefix, compositionStart, places, placed, pastedTexts, pasteCutNote, syncPlaces, removeAttachment,
     uploadImages, placeHere, readSelection, drafted, setTextAndCaret, setNote, attachLongPaste: settings.composerAttachLongPaste, viewOnly, secretUp,
   });
   // React's onBeforeInput is not the native event: its inputType tells a keyboard's insertion from a paste or a composition
@@ -1051,7 +1069,7 @@ export function Composer({
             syncTextarea(event.currentTarget);
             const prefix = composingPrefix.current;
             if (prefix) {
-              composingPrefix.current = "";
+              clearComposingPrefix(event.currentTarget);
               const field = event.currentTarget;
               if (field.value.startsWith(prefix)) field.setRangeText("", 0, prefix.length, "preserve");
             }
