@@ -421,7 +421,7 @@ function SectionHead({ children }: { children?: ReactNode }) {
 export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide, view = "agents" }: AgentsSettingsProps) {
   const accountsView = view === "accounts";
   const t = useT();
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const searching = useContext(SettingsQuery).length > 0;
   const api = useMachineApi();
   const machineId = useMachineId();
@@ -565,6 +565,7 @@ export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide
             <Network size={20} aria-hidden="true" />
             <div className="usage-connection-info flex flex-1 flex-col min-w-0 gap-1 [&_.settings-hint]:[overflow-wrap:anywhere]"><span className="settings-label">{t("Hub")}</span><span className="settings-hint" role="status">{hub.url} · {hub.ok ? t("Connected") : hub.problem ?? t("Check the hub connection")}</span></div>
             {!watching && <div className="usage-connection-actions flex flex-wrap ms-auto [@media(max-width:640px)]:basis-full [@media(max-width:640px)]:justify-end">
+              {hub.ok && !settings.showUsage && <button className="btn" type="button" onClick={() => update({ showUsage: true })}>{t("Show plan limits")}</button>}
               <button className="btn btn-ghost" type="button" onClick={() => setDialog({ kind: "hub" })}>{t("Edit")}</button>
               <button className="btn btn-ghost" type="button" onClick={() => setConfirmRemoval(true)}>{t("Remove")}</button>
             </div>}
