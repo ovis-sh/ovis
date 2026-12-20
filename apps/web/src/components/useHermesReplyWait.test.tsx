@@ -72,3 +72,17 @@ test("an unmatched send survives initial load of an older assistant turn and cle
     expect(await draw([send], reply, true, "pane", true)).toBe("clear");
   } finally { await page.close(); }
 });
+
+test("superseded pending receipts on initial render stay dismissed after remounting", async () => {
+  const { page, draw } = fixture();
+  const older = receipt();
+  const newer: WaitingSend = { ...receipt(), id: 2 };
+  try {
+    expect(await draw([older, newer])).toBe("waiting");
+    expect(await draw([older, newer], undefined, false)).toBe("clear");
+  } finally { await page.close(); }
+  const remounted = fixture();
+  try {
+    expect(await remounted.draw([older])).toBe("clear");
+  } finally { await remounted.page.close(); }
+});

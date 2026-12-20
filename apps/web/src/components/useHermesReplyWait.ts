@@ -41,6 +41,7 @@ export function useHermesReplyWait({ scope, enabled, loaded = true, sends, match
     if (fresh) {
       seen.current = latest.id;
       if (wait !== null && wait.send !== latest) dismissed.add(wait.send);
+      for (const send of sends) if (send !== latest && send.id < latest.id) dismissed.add(send);
     }
     const tailKey = tail === undefined ? null : turnRevision(tail, true);
     let next = fresh ? { scope, send: latest, recorded: null, beforeTail: loaded ? tailKey : undefined } : wait;
