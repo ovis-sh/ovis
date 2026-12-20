@@ -360,6 +360,9 @@ export const SETTINGS_ZH: Record<string, string> = {
 
   "Could not read this PC's alert destination ({error}). Close Settings and open it again.": "无法读取此 PC 的外部提醒设置（{error}）。请关闭设置后重新打开。",
   "Density": "密度",
+  "Corners": "边角样式",
+  "Rounded": "圆角",
+  "Square": "直角",
   "Comfortable": "宽松",
   "Compact": "紧凑",
   "Language": "语言",

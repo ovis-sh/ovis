@@ -70,7 +70,7 @@ export function StatusBar({ machineId, workspaceId, machine, logoutWarning, plac
           <span className="status-bar-text">{t("{count} waiting for you", { count: waiting })}</span>
         </button>}
         <span className={cn("status-bar-item status-bar-conn", lost && "is-lost text-status-reconnecting")} data-state={connection}>
-          <span className={cn("status-bar-dot w-[var(--dot-size-sm)] h-[var(--dot-size-sm)] rounded-pill", lost ? "bg-status-reconnecting" : "bg-status-done")} aria-hidden="true" />
+          <span className={cn("status-bar-dot w-[var(--dot-size-sm)] h-[var(--dot-size-sm)] rounded-circle", lost ? "bg-status-reconnecting" : "bg-status-done")} aria-hidden="true" />
           <span className="status-bar-text">{connectionWord}</span>
         </span>
       </span>

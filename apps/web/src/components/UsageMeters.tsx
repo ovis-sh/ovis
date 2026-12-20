@@ -625,7 +625,7 @@ export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a si
                 )}
                 role="status"
               >
-                <span aria-hidden="true" className={cn("w-[var(--dot-size-sm)] h-[var(--dot-size-sm)] rounded-pill shrink-0", sourceStatus.kind === "fallback" ? "bg-notice" : "bg-text-dim/70")} />
+                <span aria-hidden="true" className={cn("w-[var(--dot-size-sm)] h-[var(--dot-size-sm)] rounded-circle shrink-0", sourceStatus.kind === "fallback" ? "bg-notice" : "bg-text-dim/70")} />
                 <span className="min-w-0 truncate" title={sourceNote}>{sourceNote}</span>
               </p>
             )}

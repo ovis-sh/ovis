@@ -977,8 +977,8 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
         {open ? <ChevronDown className={cn(SECTION_CARET_CLASS, "me-0")} aria-hidden="true" /> : <ChevronRight className={cn(SECTION_CARET_CLASS, "me-0")} aria-hidden="true" />}
         <span className="agent-helpers-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap" aria-hidden="true">{t("Helpers")}</span>
         <span className="visually-hidden">{helpersOfTitle}</span>
-        {blockedCount > 0 && <span className="agent-named-group-dot flex-none w-[var(--space-2)] h-[var(--space-2)] rounded-pill bg-status-blocked" data-state="blocked" title={t("{count} need you", { count: blockedCount })}><span className="visually-hidden">{t("{count} need you", { count: blockedCount })}</span></span>}
-        {workingCount > 0 && <span className="agent-named-group-dot flex-none w-[var(--space-2)] h-[var(--space-2)] rounded-pill bg-status-working" data-state="working" title={t("{count} working", { count: workingCount })}><span className="visually-hidden">{t("{count} working", { count: workingCount })}</span></span>}
+        {blockedCount > 0 && <span className="agent-named-group-dot flex-none w-[var(--space-2)] h-[var(--space-2)] rounded-circle bg-status-blocked" data-state="blocked" title={t("{count} need you", { count: blockedCount })}><span className="visually-hidden">{t("{count} need you", { count: blockedCount })}</span></span>}
+        {workingCount > 0 && <span className="agent-named-group-dot flex-none w-[var(--space-2)] h-[var(--space-2)] rounded-circle bg-status-working" data-state="working" title={t("{count} working", { count: workingCount })}><span className="visually-hidden">{t("{count} working", { count: workingCount })}</span></span>}
         <span className={cn(SECTION_COUNT_CLASS, "text-meta")}>{helpers.length}</span>
       </button>
     </li>;
@@ -1036,8 +1036,8 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
       <button type="button" className={cn("agent-named-group-toggle min-h-[var(--side-row)] gap-[var(--space-1)] group-first/ng:mt-0 disabled:cursor-default hover-fine:hover:enabled:text-text", GROUP_TOGGLE_BASE)} aria-expanded={!groupFolded} disabled={filter.active} onClick={() => toggleGroupFold(foldKey)}>
         {groupFolded ? <ChevronRight className={cn(SECTION_CARET_CLASS, "opacity-100 group-disabled:invisible")} aria-hidden="true" /> : <ChevronDown className={cn(SECTION_CARET_CLASS, "opacity-100 group-disabled:invisible")} aria-hidden="true" />}
         <span className="agent-named-group-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{name ?? t("No group")}</span>
-        {blockedCount > 0 && <span className="agent-named-group-dot flex-none w-[var(--space-2)] h-[var(--space-2)] rounded-pill bg-status-blocked" data-state="blocked" title={t("{count} need you", { count: blockedCount })}><span className="visually-hidden">{t("{count} need you", { count: blockedCount })}</span></span>}
-        {workingCount > 0 && <span className="agent-named-group-dot flex-none w-[var(--space-2)] h-[var(--space-2)] rounded-pill bg-status-working" data-state="working" title={t("{count} working", { count: workingCount })}><span className="visually-hidden">{t("{count} working", { count: workingCount })}</span></span>}
+        {blockedCount > 0 && <span className="agent-named-group-dot flex-none w-[var(--space-2)] h-[var(--space-2)] rounded-circle bg-status-blocked" data-state="blocked" title={t("{count} need you", { count: blockedCount })}><span className="visually-hidden">{t("{count} need you", { count: blockedCount })}</span></span>}
+        {workingCount > 0 && <span className="agent-named-group-dot flex-none w-[var(--space-2)] h-[var(--space-2)] rounded-circle bg-status-working" data-state="working" title={t("{count} working", { count: workingCount })}><span className="visually-hidden">{t("{count} working", { count: workingCount })}</span></span>}
         <span className={cn(SECTION_COUNT_CLASS, "text-[length:inherit]")}>{groupRows.length}</span>
       </button>
     </li>;

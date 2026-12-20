@@ -90,7 +90,7 @@ export function BrowserControlView({ state, onInput, onHandBack }: BrowserContro
           "browser-control-holder min-w-0 font-medium",
           person
             ? "text-text-strong"
-            : "text-status-working before:content-[''] before:inline-block before:w-[var(--dot-size-sm)] before:h-[var(--dot-size-sm)] before:rounded-pill before:bg-status-working before:me-[var(--space-1-5)] before:align-middle",
+            : "text-status-working before:content-[''] before:inline-block before:w-[var(--dot-size-sm)] before:h-[var(--dot-size-sm)] before:rounded-circle before:bg-status-working before:me-[var(--space-1-5)] before:align-middle",
         )}>
           {person ? t("You have this page. The agent waits.") : t("An agent is using this page")}
         </span>

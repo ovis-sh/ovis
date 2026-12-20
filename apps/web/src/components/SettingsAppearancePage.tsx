@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ALargeSmall, ArrowDownUp, ChevronLeft, ChevronRight, CircleDot, FileText, Filter, Gauge, Languages, Layers, ListTree, MessageSquare, MousePointer2, MoveVertical, Palette, PanelLeft, PanelTop, Rows3, Search, Shapes, Smartphone, Sparkles, SquareTerminal, SunMoon, Tag, Type } from "lucide-react";
+import { ALargeSmall, ArrowDownUp, ChevronLeft, ChevronRight, CircleDot, FileText, Filter, Gauge, Languages, Layers, ListTree, MessageSquare, MousePointer2, MoveVertical, Palette, PanelLeft, PanelTop, Rows3, Search, Shapes, Smartphone, Sparkles, Square, SquareTerminal, SunMoon, Tag, Type } from "lucide-react";
 
 import { Markdown } from "./Markdown.tsx";
 import { chatFontSize, MARKDOWN_STYLES, MOBILE_TERMINAL_QUERY, terminalFontSize, terminalLineHeightSetting, useSettings, uiFontSize, type MarkdownStyle } from "../lib/settings.ts";
@@ -178,7 +178,7 @@ function WorkingStylePreview({ style }: { style: WorkingStyle }) {
     <span ref={visibleRef} className={`working-style-preview is-${style} inline-flex items-center gap-1 min-w-[calc(var(--thumb-w)+var(--icon-size))] h-[var(--thumb-h)] px-2 border border-border rounded-sm bg-bg`}>
       {style === "wool" && <WorkingWool className="working-style-preview-wool [--work-wool-size:var(--icon-size-sm)] flex-none relative w-[var(--work-wool-size)] h-[var(--work-wool-size)] text-accent motion-reduce:[&_.work-wool-p1]:transform-none motion-reduce:[&_.work-wool-p1]:animate-none motion-reduce:[&_.work-wool-p2]:transform-none motion-reduce:[&_.work-wool-p2]:animate-none motion-reduce:[&_.work-wool-p3]:transform-none motion-reduce:[&_.work-wool-p3]:animate-none motion-reduce:[&_.work-wool-p4]:transform-none motion-reduce:[&_.work-wool-p4]:animate-none" />}
       {style === "spark" && <WorkingSpark className="working-style-preview-spark flex-none w-[var(--icon-size-xs)] h-[var(--icon-size-xs)] text-accent origin-center [animation:work-spark-orbit_var(--dur-spark)_steps(8,end)_infinite] [animation-play-state:var(--visible-animation-state,running)] motion-reduce:transform-none motion-reduce:animate-none" />}
-      {style === "dot" && <span className="working-style-preview-dot flex-none w-[var(--dot-size-sm)] h-[var(--dot-size-sm)] rounded-pill bg-status-working [animation:pulse_var(--dur-pulse)_var(--ease-pulse)_infinite] [animation-play-state:var(--visible-animation-state,running)] motion-reduce:transform-none motion-reduce:animate-none" />}
+      {style === "dot" && <span className="working-style-preview-dot flex-none w-[var(--dot-size-sm)] h-[var(--dot-size-sm)] rounded-circle bg-status-working [animation:pulse_var(--dur-pulse)_var(--ease-pulse)_infinite] [animation-play-state:var(--visible-animation-state,running)] motion-reduce:transform-none motion-reduce:animate-none" />}
       <span className="working-style-preview-bar flex-[1_1_auto] h-[var(--space-px-3)] rounded-pill bg-text-dim opacity-72" />
     </span>
   );
@@ -253,8 +253,8 @@ function ThemePicker() {
             {others.length > 0 && <span className="theme-cards-rule flex-none self-stretch w-[var(--hairline)] mt-[var(--space-1-5)] mb-5 bg-border-strong" aria-hidden="true" />}
             {others.map(card)}
           </div>
-          {!ends.start && <Button variant="icon" size="bar" className="theme-strip-arrow is-start absolute top-[calc(var(--bar-control-h)+var(--space-half))] -left-2 -translate-y-1/2 border-border-hairline-active rounded-pill bg-surface-overlay shadow-card [@media(hover:none)]:hidden" aria-label={t("Earlier themes")} title={t("Earlier themes")} tabIndex={-1} onClick={() => scroll(-1)}><ChevronLeft aria-hidden="true" /></Button>}
-          {!ends.end && <Button variant="icon" size="bar" className="theme-strip-arrow is-end absolute top-[calc(var(--bar-control-h)+var(--space-half))] -right-2 -translate-y-1/2 border-border-hairline-active rounded-pill bg-surface-overlay shadow-card [@media(hover:none)]:hidden" aria-label={t("Later themes")} title={t("Later themes")} tabIndex={-1} onClick={() => scroll(1)}><ChevronRight aria-hidden="true" /></Button>}
+          {!ends.start && <Button variant="icon" size="bar" className="theme-strip-arrow is-start absolute top-[calc(var(--bar-control-h)+var(--space-half))] -left-2 -translate-y-1/2 border-border-hairline-active [&.theme-strip-arrow]:rounded-circle bg-surface-overlay shadow-card [@media(hover:none)]:hidden" aria-label={t("Earlier themes")} title={t("Earlier themes")} tabIndex={-1} onClick={() => scroll(-1)}><ChevronLeft aria-hidden="true" /></Button>}
+          {!ends.end && <Button variant="icon" size="bar" className="theme-strip-arrow is-end absolute top-[calc(var(--bar-control-h)+var(--space-half))] -right-2 -translate-y-1/2 border-border-hairline-active [&.theme-strip-arrow]:rounded-circle bg-surface-overlay shadow-card [@media(hover:none)]:hidden" aria-label={t("Later themes")} title={t("Later themes")} tabIndex={-1} onClick={() => scroll(1)}><ChevronRight aria-hidden="true" /></Button>}
         </div>
       </div>
       {/* the side drawn now when the theme has it, so the change shows; its only side otherwise */}
@@ -375,6 +375,9 @@ export function AppearancePage() {
     <SettingsGroup section="interface">
       <SettingsRow icon={Rows3} label={t("Density")} description={t("On this device, Compact makes text one step smaller and rows shorter, so more fits on the screen. Comfortable is the roomier default.")} wide reset={["density"]}>
         <Segmented label={t("Density")} value={settings.density} onChange={(density) => update({ density })} options={[{ value: "comfortable", label: t("Comfortable") }, { value: "compact", label: t("Compact") }]} />
+      </SettingsRow>
+      <SettingsRow icon={Square} label={t("Corners")} description={t("Choose rounded or square corners for buttons, menus and panels on this device.")} wide reset={["corners"]}>
+        <Segmented label={t("Corners")} value={settings.corners} onChange={(corners) => update({ corners })} options={[{ value: "rounded", label: t("Rounded") }, { value: "square", label: t("Square") }]} />
       </SettingsRow>
       {/* a choice for a phone's screen, made on the phone */}
       {phone && <SettingsRow icon={Smartphone} label={t("Tabs on a phone")} description={t("On this device, where a phone shows the open workspace's tabs. Under the header: a row of their own shows two or three tabs at once and takes a little height from the pane. In the header: the tabs take the title's place, so the pane keeps its height, but about one tab shows at a time; swipe the row, or tap the arrow beside it to list them all.")} keywords={t("tab row tab bar tabs header phone mobile")} wide reset={["phoneTabs"]}>

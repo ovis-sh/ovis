@@ -277,7 +277,11 @@ All spacing derives from a 4px base.
 | `--radius-lg` | `12px` | Menus and chat surfaces |
 | `--radius-xl` | `16px` | Modals and bottom sheets |
 | `--radius-2xl` | `24px` | The composer's input card |
-| `--radius-pill` | `999px` | Pills and dots |
+| `--radius-pill` | `999px` | Pills and tracks |
+| `--radius-circle` | `50%` | Status dots, spinners and switch thumbs |
+
+Appearance → Corners defaults to Rounded on each device. Square sets `[data-corners="square"]`
+on the root and zeroes every radius above except `--radius-circle`.
 
 ### Sizes
 

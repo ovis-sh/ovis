@@ -80,7 +80,7 @@ export function MachineHeader({ machine, accountStatus, folded, onToggle, compac
   const foldLabel = folded ? t("Expand {name}", { name: machine.name }) : t("Collapse {name}", { name: machine.name });
   const warning = logoutWarningText(machineLogoutWarning(machine), t);
   const dotClass = (state: string): string => {
-    const base = "machine-dot ml-2 size-[var(--dot-size)] flex-none rounded-pill";
+    const base = "machine-dot ml-2 size-[var(--dot-size)] flex-none rounded-circle";
     switch (state) {
       case "connected": return `${base} is-connected bg-status-done`;
       case "polling": return `${base} is-polling bg-transparent shadow-[inset_0_0_0_var(--hairline)_var(--status-done)]`;

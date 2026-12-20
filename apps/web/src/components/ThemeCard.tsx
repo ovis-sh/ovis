@@ -51,7 +51,7 @@ export function ThemeCard({ card, name, row, side, checked, focusable = checked,
         <span className="theme-card-pane flex flex-[1_1_auto] flex-col gap-[var(--space-px-3)] p-1 border rounded-sm" style={{ background: c.elevated, borderColor: c.border }}>
           <i className="block h-[var(--space-px-3)] rounded-pill" style={{ background: c.text }} />
           <i className="block h-[var(--space-px-3)] rounded-pill w-[70%] opacity-70" style={{ background: c.textDim }} />
-          <b className="w-2 h-2 mt-auto ml-auto rounded-pill" style={{ background: c.primary }} />
+          <b className="w-2 h-2 mt-auto ml-auto rounded-circle" style={{ background: c.primary }} />
         </span>
       </span>
       <span className="theme-card-name overflow-hidden text-ellipsis whitespace-nowrap">{name}</span>

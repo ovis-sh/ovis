@@ -23,6 +23,7 @@ export const SETTINGS_HELP_ZH: Record<string, string> = {
   "The text size of menus, lists, dialogs and the sidebar. The chat follows it until Chat font is given a size of its own, and the terminal keeps its own.": "菜单、列表、对话框和侧边栏的字号。在“聊天字体”中单独设置字号之前，聊天跟随这个字号；终端保持自己的字号。",
   "The font and text size of every terminal pane. Type fixed-width (monospace) font names separated by commas: the first one this device has is used.": "所有终端窗格的字体和字号。用逗号分隔等宽字体的名称，会使用其中此设备上有的第一个。",
   "The font and text size of chat messages and the message box; code keeps its monospace font. Names are separated by commas and the first one this device has is used.": "聊天消息和消息输入框的字体和字号，代码仍使用等宽字体。用逗号分隔字体名称，会使用其中此设备上有的第一个。",
+  "Choose rounded or square corners for buttons, menus and panels on this device.": "选择在此设备上将按钮、菜单和面板显示为圆角或直角。",
   "On this device, Compact makes text one step smaller and rows shorter, so more fits on the screen. Comfortable is the roomier default.": "在此设备上，“紧凑”会把文字缩小一级、行高调低，让一屏显示更多内容。“宽松”是较为舒展的默认值。",
   "The language of the app. System follows each browser's language; a language chosen here applies on every device.": "应用的显示语言。“跟随系统”让每个浏览器跟随它自己的语言；在这里选定的语言会对所有设备生效。",
   "One line gives each workspace and each agent in the sidebar a single line with its name; Two lines add a second line: under a workspace's name, what its pane is on, and in the Agents list, under an agent's task, its workspace. The choice applies on every device.": "“单行”让侧边栏中的每个工作区和 Agent 各用一行显示名称；“双行”再加一行：工作区在名称下方显示其窗格正在做的事，Agent 列表中的 Agent 在所做的事下方显示工作区名称。这个选择对所有设备生效。",

@@ -210,7 +210,7 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
       }}
     >
       {context && <p id={contextId} className="visually-hidden">{context}</p>}
-      <header className="prompt-card-header flex-none flex items-center gap-[var(--space-2)] px-[var(--space-2)] [&>h2]:m-0 [&>h2]:inline-flex [&>h2]:items-center [&>h2]:gap-[var(--space-2)] [&>h2]:text-text-strong [&>h2]:text-sm [&>h2]:font-semibold [&>h2]:[overflow-wrap:anywhere] [&>h2]:before:content-[''] [&>h2]:before:flex-none [&>h2]:before:w-[var(--dot-size)] [&>h2]:before:h-[var(--dot-size)] [&>h2]:before:rounded-pill [&>h2]:before:bg-accent">
+      <header className="prompt-card-header flex-none flex items-center gap-[var(--space-2)] px-[var(--space-2)] [&>h2]:m-0 [&>h2]:inline-flex [&>h2]:items-center [&>h2]:gap-[var(--space-2)] [&>h2]:text-text-strong [&>h2]:text-sm [&>h2]:font-semibold [&>h2]:[overflow-wrap:anywhere] [&>h2]:before:content-[''] [&>h2]:before:flex-none [&>h2]:before:w-[var(--dot-size)] [&>h2]:before:h-[var(--dot-size)] [&>h2]:before:rounded-circle [&>h2]:before:bg-accent">
         {prompt.can_step_back && (
           <button
             type="button"
@@ -285,7 +285,7 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
           {prompt.steps.map((step, index) => {
             const isClickable = !step.current && (step.can_navigate || step.answered && prompt.can_step_back && !prompt.steps!.some((other) => other.can_navigate));
             const markClass = cn(
-              "prompt-card-step-mark flex-none w-[var(--icon-size)] h-[var(--icon-size)] inline-grid place-items-center rounded-pill font-mono text-2xs [&_svg]:w-[var(--icon-size-xs)] [&_svg]:h-[var(--icon-size-xs)] [&_svg]:stroke-[3]",
+              "prompt-card-step-mark flex-none w-[var(--icon-size)] h-[var(--icon-size)] inline-grid place-items-center rounded-circle font-mono text-2xs [&_svg]:w-[var(--icon-size-xs)] [&_svg]:h-[var(--icon-size-xs)] [&_svg]:stroke-[3]",
               step.current ? "bg-primary text-primary-text" : cn("bg-hover text-text-dim", step.answered && "text-accent"),
             );
             return (

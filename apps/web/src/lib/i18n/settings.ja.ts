@@ -360,6 +360,9 @@ export const SETTINGS_JA: Record<string, string> = {
 
   "Could not read this PC's alert destination ({error}). Close Settings and open it again.": "この PC の外部通知の設定を読み取れませんでした（{error}）。設定を閉じてもう一度開いてください。",
   "Density": "表示密度",
+  "Corners": "角の形",
+  "Rounded": "角丸",
+  "Square": "直角",
   "Comfortable": "ゆったり",
   "Compact": "コンパクト",
   "Language": "言語",

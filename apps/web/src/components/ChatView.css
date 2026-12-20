@@ -770,7 +770,7 @@ ol.markdown-list {
   display: none;
   width: var(--dot-size-sm);
   height: var(--dot-size-sm);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-circle);
   background: var(--status-working);
   animation: pulse var(--dur-pulse) var(--ease-pulse) infinite;
   animation-play-state: var(--visible-animation-state, running);
@@ -787,7 +787,7 @@ ol.markdown-list {
   display: none;
   width: var(--dot-size-sm);
   height: var(--dot-size-sm);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-circle);
   background: var(--status-working);
   animation: pulse var(--dur-pulse) var(--ease-pulse) infinite;
   animation-play-state: var(--visible-animation-state, running);

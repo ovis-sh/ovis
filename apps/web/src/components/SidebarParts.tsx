@@ -71,7 +71,7 @@ const BADGE_PILL_BASE =
 const BADGE_PILL_TONE: Record<KnownStatus, string> = {
   idle: "border-transparent text-text-dim bg-elevated",
   working:
-    "border-transparent text-status-working bg-status-working-tint before:content-[''] before:w-[5px] before:h-[5px] before:rounded-pill before:bg-current before:[animation:badge-breathe_var(--dur-breathe)_steps(6)_infinite] motion-reduce:before:animate-none",
+    "border-transparent text-status-working bg-status-working-tint before:content-[''] before:w-[5px] before:h-[5px] before:rounded-circle before:bg-current before:[animation:badge-breathe_var(--dur-breathe)_steps(6)_infinite] motion-reduce:before:animate-none",
   blocked: "border-transparent text-status-blocked bg-status-blocked-tint",
   failed: "border-transparent text-status-blocked bg-status-blocked-tint",
   done: "border-transparent text-status-done bg-status-done-tint",

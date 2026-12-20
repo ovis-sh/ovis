@@ -299,7 +299,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
       >
         {plan && <><ListChecks aria-hidden="true" /><span className="bg-tasks-label">{t("Plan")}</span><span className="bg-tasks-plan tabular-nums" aria-hidden="true">{plan.done}/{plan.total}</span>{current && <span className="bg-tasks-current" aria-hidden="true">{current}</span>}</>}
         {plan && tasksShown && hasRunningBackground && <span className="bg-tasks-sep flex-none self-stretch w-[var(--hairline)] m-1 bg-current opacity-40" aria-hidden="true" />}
-        {(!plan || hasRunningBackground) && tasksShown && <>{count > 0 && <span ref={pillState === "working" ? dotRef : undefined} className={cn("bg-tasks-dot flex-none w-[var(--dot-size-sm)] h-[var(--dot-size-sm)] rounded-pill bg-current", pillState === "working" && PULSE_ANIM, pillState === "background" && "opacity-65")} aria-hidden="true" />}<Layers aria-hidden="true" /><span className={`bg-tasks-label${plan ? " is-secondary" : ""}`}>{tasksLabel}</span>{count > 0 && <span className="bg-tasks-count" aria-hidden="true">{count}</span>}</>}
+        {(!plan || hasRunningBackground) && tasksShown && <>{count > 0 && <span ref={pillState === "working" ? dotRef : undefined} className={cn("bg-tasks-dot flex-none w-[var(--dot-size-sm)] h-[var(--dot-size-sm)] rounded-circle bg-current", pillState === "working" && PULSE_ANIM, pillState === "background" && "opacity-65")} aria-hidden="true" />}<Layers aria-hidden="true" /><span className={`bg-tasks-label${plan ? " is-secondary" : ""}`}>{tasksLabel}</span>{count > 0 && <span className="bg-tasks-count" aria-hidden="true">{count}</span>}</>}
       </UiPopoverTrigger>
       <UiPopoverContent
         id={id}

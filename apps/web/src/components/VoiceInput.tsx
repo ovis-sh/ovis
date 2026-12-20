@@ -342,7 +342,7 @@ export function VoiceRecordingPill({ dictation, align }: { dictation: Dictation;
       </button>
       <span
         className={cn(
-          "voice-pill-dot flex-none w-[var(--dot-size)] h-[var(--dot-size)] rounded-pill bg-accent transition-opacity duration-[var(--dur-fast)] ease-out",
+          "voice-pill-dot flex-none w-[var(--dot-size)] h-[var(--dot-size)] rounded-circle bg-accent transition-opacity duration-[var(--dur-fast)] ease-out",
           state === "starting" && "opacity-40",
           state === "transcribing" && "[animation:pulse_var(--dur-pulse)_var(--ease-pulse)_infinite] motion-reduce:animate-none",
         )}

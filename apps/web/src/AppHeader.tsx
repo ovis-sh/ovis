@@ -109,7 +109,7 @@ function ConnectionChip({ connected, word, title, quiet }: { connected: boolean;
       role="status"
       title={title}
     >
-      <span className={cn("conn-dot flex-none w-[var(--dot-size)] h-[var(--dot-size)] rounded-pill", connected ? "bg-status-done" : "bg-status-reconnecting", !connected && !quiet && "[animation:pulse_var(--dur-pulse)_var(--ease-pulse)_infinite] motion-reduce:animate-none")} aria-hidden="true" />
+      <span className={cn("conn-dot flex-none w-[var(--dot-size)] h-[var(--dot-size)] rounded-circle", connected ? "bg-status-done" : "bg-status-reconnecting", !connected && !quiet && "[animation:pulse_var(--dur-pulse)_var(--ease-pulse)_infinite] motion-reduce:animate-none")} aria-hidden="true" />
       <span className={cn("conn-text", !connected && "[@media(max-width:900px)]:[.app-header:not(.has-tab-row)_&]:absolute [@media(max-width:900px)]:[.app-header:not(.has-tab-row)_&]:w-[1px] [@media(max-width:900px)]:[.app-header:not(.has-tab-row)_&]:h-[1px] [@media(max-width:900px)]:[.app-header:not(.has-tab-row)_&]:overflow-hidden [@media(max-width:900px)]:[.app-header:not(.has-tab-row)_&]:[clip:rect(0,0,0,0)] [@media(max-width:900px)]:[.app-header:not(.has-tab-row)_&]:whitespace-nowrap")}>{shown}</span>
     </span>
   );
@@ -284,7 +284,7 @@ export function AppHeader({
       >
         <Ellipsis />
       </button>
-      {waitingDot ? <span className="header-more-dot is-waiting absolute top-[var(--space-1)] right-[var(--space-1)] w-[var(--dot-size)] h-[var(--dot-size)] rounded-pill bg-status-blocked pointer-events-none after:content-[attr(data-count)] after:absolute after:top-1/2 after:right-0 after:-translate-y-1/2 after:box-border after:min-w-[calc(1em*var(--lh-tight))] after:px-[var(--space-half)] after:rounded-pill after:bg-status-blocked after:text-status-ink after:text-meta after:font-semibold after:leading-[var(--lh-tight)] after:text-center after:[font-variant-numeric:var(--font-numeric)]" data-count={waiting} aria-hidden="true" /> : alertsOffDot && <span className="header-more-dot absolute top-[var(--space-1)] right-[var(--space-1)] w-[var(--dot-size)] h-[var(--dot-size)] rounded-pill bg-accent pointer-events-none" aria-hidden="true" />}
+      {waitingDot ? <span className="header-more-dot is-waiting absolute top-[var(--space-1)] right-[var(--space-1)] w-[var(--dot-size)] h-[var(--dot-size)] rounded-circle bg-status-blocked pointer-events-none after:content-[attr(data-count)] after:absolute after:top-1/2 after:right-0 after:-translate-y-1/2 after:box-border after:min-w-[calc(1em*var(--lh-tight))] after:px-[var(--space-half)] after:rounded-pill after:bg-status-blocked after:text-status-ink after:text-meta after:font-semibold after:leading-[var(--lh-tight)] after:text-center after:[font-variant-numeric:var(--font-numeric)]" data-count={waiting} aria-hidden="true" /> : alertsOffDot && <span className="header-more-dot absolute top-[var(--space-1)] right-[var(--space-1)] w-[var(--dot-size)] h-[var(--dot-size)] rounded-pill bg-accent pointer-events-none" aria-hidden="true" />}
     </span>
     );
   }}</SessionSummaryContext.Consumer>;

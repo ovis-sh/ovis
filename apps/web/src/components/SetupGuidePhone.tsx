@@ -28,7 +28,7 @@ const PAIRED_CLS = "setup-paired inline-flex items-center gap-[var(--space-1)] t
 const RELAY_STATE_CLS = "setup-phone-relay-state inline-flex items-center gap-[var(--space-2)] [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)]";
 const QR_ADDRESS_CLS = "setup-qr-address flex items-center gap-[var(--space-1)] min-w-0 [&_code]:[overflow-wrap:anywhere] [&_code]:text-text-strong [&_code]:font-mono [&_code]:text-sm";
 const PATH_HEAD_CLS = "setup-path-head flex items-center gap-[var(--space-2)] text-text-strong text-md font-semibold";
-const PATH_NUM_CLS = "setup-path-num inline-grid flex-none place-items-center w-5 h-5 rounded-pill bg-accent-tint text-accent text-meta";
+const PATH_NUM_CLS = "setup-path-num inline-grid flex-none place-items-center w-5 h-5 rounded-circle bg-accent-tint text-accent text-meta";
 
 const PAIRING_POLL_MS = 3000;
 

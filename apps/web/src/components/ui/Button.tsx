@@ -93,7 +93,7 @@ export function Button({
           data-button-spinner=""
           aria-hidden="true"
           className={cn(
-            "pointer-events-none absolute inset-0 m-auto h-[var(--icon-size-sm)] w-[var(--icon-size-sm)] rounded-pill border-2 border-current border-t-transparent opacity-85 [animation:boot-spin_var(--dur-spin)_steps(8)_infinite] motion-reduce:animate-none",
+            "pointer-events-none absolute inset-0 m-auto h-[var(--icon-size-sm)] w-[var(--icon-size-sm)] rounded-circle border-2 border-current border-t-transparent opacity-85 [animation:boot-spin_var(--dur-spin)_steps(8)_infinite] motion-reduce:animate-none",
             SPINNER_TONE[variant],
           )}
         />

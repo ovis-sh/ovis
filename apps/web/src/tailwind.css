@@ -117,6 +117,7 @@
   --radius-xl: var(--radius-xl);
   --radius-2xl: var(--radius-2xl);
   --radius-pill: var(--radius-pill);
+  --radius-circle: var(--radius-circle);
 
   /* Shadows */
   --shadow-drawer: var(--shadow-drawer);

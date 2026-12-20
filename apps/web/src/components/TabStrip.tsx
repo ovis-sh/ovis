@@ -532,7 +532,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
           !inSheet && (compact ? "order-2" : (browserTabs || phoneRow) && "order-2 ml-auto"),
           settings.statusIndicators !== "classic" && "tab-strip-glyph",
           classicIdle
-            ? "w-[var(--dot-size)] min-w-0 h-[var(--dot-size)] rounded-pill shadow-[inset_0_0_0_1.5px_var(--status-marker-idle)]"
+            ? "w-[var(--dot-size)] min-w-0 h-[var(--dot-size)] rounded-circle shadow-[inset_0_0_0_1.5px_var(--status-marker-idle)]"
             : "min-w-[calc(var(--dot-size)+3px)] h-[calc(var(--dot-size)+3px)]",
           DOT_STATUS_COLOR[status],
         )}

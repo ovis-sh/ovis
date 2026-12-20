@@ -220,7 +220,7 @@ function ProviderAccounts({ id, providers, removed, onLocalLogin, onFollow }: { 
           <span className="usage-accounts-account text-text-strong text-sm font-medium" title={usage.account ?? undefined}>{usage.account ?? PROVIDER_NAME[id]}</span>
           <span className="usage-account-meta flex items-center flex-wrap gap-2 text-text-dim text-xs">
             <span>{facts.map((fact, nth) => <Fragment key={nth}>{nth > 0 && " "}<span className="usage-account-fact inline-block">{fact}{nth < facts.length - 1 && " ·"}</span></Fragment>)}</span>
-            <span className={`usage-account-status${usage.problem ? " has-problem" : ""}${recordOnly ? " is-recorded" : ""} inline-flex items-center gap-1.5 before:content-[''] before:w-[var(--dot-size-sm)] before:h-[var(--dot-size-sm)] before:rounded-pill ${recordOnly ? "before:bg-text-dim" : usage.problem ? "before:bg-status-blocked" : "before:bg-status-done"}`} title={recordedNote(shown, now)?.join("\n")}>{status}</span>
+            <span className={`usage-account-status${usage.problem ? " has-problem" : ""}${recordOnly ? " is-recorded" : ""} inline-flex items-center gap-1.5 before:content-[''] before:w-[var(--dot-size-sm)] before:h-[var(--dot-size-sm)] before:rounded-circle ${recordOnly ? "before:bg-text-dim" : usage.problem ? "before:bg-status-blocked" : "before:bg-status-done"}`} title={recordedNote(shown, now)?.join("\n")}>{status}</span>
           </span>
           {onLocalLogin && canSignInAgain(usage) && <UsageSignInAgain usage={usage} onStarted={onLocalLogin} onFollow={onFollow} />}
         </div>
@@ -288,7 +288,7 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
         : null;
   const signIn = agent.sign_in;
   const stateClass = (tone: "ok" | "warn" | "none" | "dim"): string => {
-    const dot = "before:content-[''] before:inline-block before:w-[var(--dot-size-sm)] before:h-[var(--dot-size-sm)] before:mt-[calc(-1*var(--space-half))] before:mr-2 before:rounded-pill before:align-middle";
+    const dot = "before:content-[''] before:inline-block before:w-[var(--dot-size-sm)] before:h-[var(--dot-size-sm)] before:mt-[calc(-1*var(--space-half))] before:mr-2 before:rounded-circle before:align-middle";
     if (tone === "ok") return `agents-state is-ok block text-text-dim text-sm ${dot} before:bg-status-done`;
     if (tone === "warn") return `agents-state is-warn block text-danger-text text-sm ${dot} before:bg-status-blocked`;
     if (tone === "none") return `agents-state is-none block text-text-dim text-sm ${dot} before:shadow-[inset_0_0_0_1.5px_var(--text-dim)]`;

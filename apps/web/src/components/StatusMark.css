@@ -8,7 +8,7 @@
 .sidebar-status-dot {
   width: var(--space-2);
   height: var(--space-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-circle);
   background: currentColor;
 }
 

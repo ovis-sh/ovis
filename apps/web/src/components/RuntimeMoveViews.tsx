@@ -133,7 +133,7 @@ export function MovingView({ t, status, leadId, mode }: { t: Translate; status: 
               <li key={step} className="flex flex-col gap-[var(--space-1-5)] px-[var(--space-3)] py-[var(--space-2)] text-text-dim text-sm data-[state=now]:text-text-strong data-[state=now]:font-medium" data-state={state}>
                 <div className="flex items-center gap-[var(--space-2)] min-h-[var(--pointer-target)]">
                   <span className="runtime-move-mark inline-flex flex-none items-center justify-center w-[var(--icon-size-md)] h-[var(--icon-size-md)] text-status-done [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)]" aria-hidden="true">
-                    {state === "done" ? <Check /> : <span className={`block w-[var(--dot-size)] h-[var(--dot-size)] rounded-pill ${state === "now" ? "bg-status-working" : "bg-border-strong"}`} />}
+                    {state === "done" ? <Check /> : <span className={`block w-[var(--dot-size)] h-[var(--dot-size)] rounded-circle ${state === "now" ? "bg-status-working" : "bg-border-strong"}`} />}
                   </span>
                   <span>{moveStepText(t, step, mode)}</span>
                   {state === "now" && <span className="runtime-move-count ml-auto text-text-dim font-mono text-meta tabular-nums">{status.done}/{status.total}</span>}

@@ -69,7 +69,7 @@
   width: var(--dot-size-sm);
   height: var(--dot-size-sm);
   margin-inline-end: var(--space-1-5);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-circle);
   background: var(--accent);
   box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 55%, transparent);
   vertical-align: 1px;

@@ -360,6 +360,9 @@ export const SETTINGS_KO: Record<string, string> = {
 
   "Could not read this PC's alert destination ({error}). Close Settings and open it again.": "이 PC의 외부 알림 설정을 읽지 못했습니다({error}). 설정을 닫았다가 다시 여세요.",
   "Density": "밀도",
+  "Corners": "모서리",
+  "Rounded": "둥글게",
+  "Square": "각지게",
   "Comfortable": "여유",
   "Compact": "촘촘",
   "Language": "언어",

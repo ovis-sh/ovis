@@ -16,7 +16,7 @@ export interface SettingsPageEntry {
  */
 export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
   return [
-    { id: "appearance", label: t("Appearance"), aliases: t("theme themes palette dark light mode colors density language sidebar logos") },
+    { id: "appearance", label: t("Appearance"), aliases: `${t("theme themes palette dark light mode colors density language sidebar logos")} ${t("Corners")}` },
     { id: "chat", label: t("Chat"), aliases: `${t("chat message width composer enter send thinking code")} ${t("Expand thinking")} ${t("Collapse work")}` },
     { id: "terminal", label: t("Terminal"), aliases: t("terminal key bar keyboard clipboard") },
     { id: "alerts", label: t("Alerts"), aliases: t("notifications sound push bell needs input finished") },
