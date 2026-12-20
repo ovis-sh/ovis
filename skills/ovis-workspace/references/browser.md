@@ -14,13 +14,13 @@ tabs or profiles. Never share a sign-in, sensitive form, or another person's tab
 In the **same script** that owns `page`, using Bun or a Node runtime that loads TypeScript, run the following.
 
 ```ts
-const { shareBrowserPage } = await import(
-  process.env.HOME + "/.local/state/ovis-fap-lab/current/app/packages/sdk/browser-share.ts"
-);
-const url = process.env.OVIS_URL;
+const lab = process.env.HOME + "/.local/state/ovis-fap-lab";
 const terminalId = process.env.HC_TERMINAL_ID;
-if (!url || !terminalId) throw new Error("Use the terminal running the harness in the lab");
-const live = await shareBrowserPage(page, { url, terminalId });
+if (!terminalId || process.env.OVIS_CLI !== lab + "/bin/ovis") {
+  throw new Error("Use the terminal running the harness in the lab");
+}
+const { shareBrowserPage } = await import(lab + "/current/app/packages/sdk/browser-share.ts");
+const live = await shareBrowserPage(page, { url: "http://127.0.0.1:7423", terminalId });
 try {
   // Run the requested browser work on this same page.
 } finally {
@@ -28,7 +28,9 @@ try {
 }
 ```
 
-The helper requires the lab's loopback URL and the actual harness terminal. It stops when the page
+The example uses this lab's loopback address after checking the terminal's dedicated CLI. HC can
+strip `OVIS_URL` from the environment. For other deployments, pass the verified URL of the
+corresponding local server and load its matching SDK. Sharing stops when the page
 or final viewer panel closes, the verified source changes, or the host disconnects. An unavailable
 preview must never redirect the task to a different page. A harness tool that hides its page handle
 needs its own integration. For an existing personal tab, the person can select **Workspace activity →
