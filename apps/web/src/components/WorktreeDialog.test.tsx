@@ -4,6 +4,7 @@ import { act } from "react";
 import type { WorkspaceInfo, WorktreeOpened } from "../../../../packages/protocol/protocol.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
 import { MachineContext } from "../lib/machineContext.tsx";
 import { WorktreeDialog } from "./WorktreeDialog.tsx";
 
@@ -21,6 +22,7 @@ const workspace: WorkspaceInfo = {
 describe("WorktreeDialog", () => {
   let page: Page;
   let createdAgent: unknown;
+  let modelList: Promise<Response>;
   const HTMLElementBefore = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
 
   beforeEach(() => {
@@ -32,11 +34,12 @@ describe("WorktreeDialog", () => {
       value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     });
     createdAgent = undefined;
+    modelList = Promise.resolve(Response.json({ models: [{ id: "gpt-6-mini", label: "GPT-6 Mini" }], efforts: [] }));
     spyOn(globalThis, "fetch").mockImplementation(
       Object.assign(
         async (input: string | URL | Request, init?: RequestInit) => {
           const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-          if (url.includes("/agents/models")) return Response.json({ models: [{ id: "gpt-6-mini", label: "GPT-6 Mini" }], efforts: [] });
+          if (url.includes("/agents/models")) return (await modelList).clone();
           if (url.includes("/agents")) return Response.json({ agents: [{ kind: "codex", label: "Codex" }] });
           if (url.includes("/worktree/create")) {
             if (typeof init?.body !== "string") throw new Error("Expected a JSON launch request");
@@ -134,6 +137,24 @@ describe("WorktreeDialog", () => {
       document.querySelector("form.worktree-modal")!.dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
     });
     expect(createdAgent).toEqual({ kind: "codex", args: ["--model", "gpt-6-mini"] });
+  });
+
+  it("holds the worktree launch until discovery settles and keeps valid CLI flags when no list is available", async () => {
+    const waiting = Promise.withResolvers<Response>();
+    modelList = waiting.promise;
+    page.window.localStorage.setItem("ovis:new-session-agent", "codex");
+    page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ codexLaunchModel: "custom", codexLaunchEffort: "high" }));
+    await page.render(<SettingsProvider>
+      <WorktreeDialog mode="create" workspace={workspace} onClose={() => {}} onOpened={() => {}} />
+    </SettingsProvider>);
+    const submit = () => act(async () => {
+      document.querySelector("form.worktree-modal")!.dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    await submit();
+    expect(createdAgent).toBeUndefined();
+    await act(async () => { waiting.resolve(Response.json({ error: { code: "no_model_list", message: "No list" } }, { status: 404 })); });
+    await submit();
+    expect(createdAgent).toEqual({ kind: "codex", args: ["--model", "custom", "-c", "model_reasoning_effort=high"] });
   });
 
   it("lists worktree rows in open mode with preserved markers", async () => {

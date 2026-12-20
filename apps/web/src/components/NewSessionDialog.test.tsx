@@ -156,6 +156,30 @@ describe("NewSessionDialog", () => {
     expect([saved.codexLaunchModel, saved.codexLaunchEffort]).toEqual(["gpt-6", "high"]);
   });
 
+  it.each(["workspace", "tab"])("checks a saved effort before the %s can submit, even from the keyboard", async (kind) => {
+    const waiting = Promise.withResolvers<Response>();
+    models = () => waiting.promise;
+    page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ codexLaunchModel: "mini", codexLaunchEffort: "high" }));
+    const tab = kind === "tab" ? { workspaceId: "w1", workspaceLabel: "Test", cwd: "/work", number: 2 } : null;
+    await page.render(<SettingsProvider>
+      <NewSessionDialog open defaultCwd="/work" tab={tab} prefill={{ cwd: null, name: null, agent: "codex" }}
+        onClose={() => {}} onCreated={() => {}} />
+    </SettingsProvider>);
+    const start = document.querySelector<HTMLButtonElement>(".new-session-submit")!;
+    const submit = () => act(async () => {
+      document.querySelector("form.new-session-modal")!.dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(start.disabled).toBe(true);
+    await submit();
+    expect(createdAgent).toBeUndefined();
+    await act(async () => { waiting.resolve(Response.json({ models: [{ id: "mini", label: "Mini", efforts: [{ id: "low", label: "low" }] }], efforts: [] })); });
+    expect(start.disabled).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>("#new-session-effort")?.value).toBe("");
+    await submit();
+    expect(createdAgent).toEqual({ kind: "codex", args: ["--model", "mini"] });
+    expect(JSON.parse(page.window.localStorage.getItem(SETTINGS_STORAGE_KEY) ?? "{}").codexLaunchEffort).toBe("high");
+  });
+
   it("keeps focus and a manual ID when a model list arrives late, and refuses malformed launches", async () => {
     const waiting = Promise.withResolvers<Response>();
     models = () => waiting.promise;
@@ -166,6 +190,7 @@ describe("NewSessionDialog", () => {
     const input = document.querySelector<HTMLInputElement>("input#new-session-model")!;
     await act(async () => { input.focus(); });
     await page.type(input, "my/local-model");
+    expect(document.querySelector<HTMLButtonElement>(".new-session-submit")?.disabled).toBe(false);
     await act(async () => { waiting.resolve(Response.json({ models: [{ id: "gpt-6", label: "GPT-6" }], efforts: [] })); });
     expect(document.activeElement === input).toBe(true);
     expect(input.value).toBe("my/local-model");

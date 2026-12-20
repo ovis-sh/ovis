@@ -165,7 +165,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const promptEdited = useRef(false);
   const gitFieldRef = useRef<HTMLInputElement>(null);
   const [agents, setAgents] = useState<AgentKind[]>(() => peekAgentKinds(machineId) ?? []);
-  const agentLaunch = useLaunchAgent(() => prefill?.agent ?? rememberedAgent(), settings);
+  const agentLaunch = useLaunchAgent(() => prefill?.agent ?? rememberedAgent(), settings, open && !watching);
   const agentKind = agentLaunch.kind;
   const [cwd, setCwd] = useState(defaultCwd ?? "");
   const [name, setName] = useState("");
@@ -361,8 +361,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const fieldsDisabled = pending || refreshing || createdPaneId !== null;
   const can = launchCapabilities(agentKind);
   const launched = dialogLaunch({ agent: agentKind, ...agentLaunch.selection, ultracode, prompt: agentKind !== "" ? prompt : "" }, modes);
-  const fault = "fault" in launched ? launched.fault : null;
-  const launch = "fault" in launched ? null : launched;
+  const launch = "fault" in launched || agentLaunch.checkingEffort ? null : launched;
   const pickerHints = Object.fromEntries(agents.flatMap((agent) => {
     const takes = launchCapabilities(agent.kind);
     return takes.model && takes.efforts.length > 0 ? [[agent.kind, t("model, effort")]] : [];
@@ -890,7 +889,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
           <span className="field-hint">{t("This launch only")}</span>
         </div>}
         <LaunchModelFields key={agentKind} agent={agentKind} name={agentLabel} prefix="new-session" selection={agentLaunch.selection}
-          disabled={fieldsDisabled} discover={!watching} onChange={agentLaunch.change} />
+          disabled={fieldsDisabled} catalog={agentLaunch.catalog} onChange={agentLaunch.change} />
         {can.ultracode && <div className="new-session-ultracode relative mb-4 flex min-w-0 items-center gap-2 [&_.settings-toggle]:-ms-1 [&_.settings-toggle]:flex-none" title={t("Dynamic workflows at any effort level. Needs Claude Code 2.1.284 or later.")}>
           <Toggle id="new-session-ultracode" checked={ultracode} label={t("Ultracode")} disabled={fieldsDisabled} describedBy="new-session-ultracode-hint" onChange={setUltracode} />
           <label className={cn("new-session-ultracode-label flex-none text-sm", fieldsDisabled ? "cursor-default text-text-dim" : "cursor-pointer text-text")} htmlFor="new-session-ultracode">{t("Ultracode")}</label>
@@ -938,7 +937,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
       </UiDialogBody>
       <UiDialogFooter>
         <button type="button" className="btn btn-ghost" disabled={pending} onClick={cancelDialog}>{t("Cancel")}</button>
-        <button type="submit" className="btn btn-primary new-session-submit min-w-[5.5rem]" disabled={pending || refreshing || fault !== null || (!tab && sourceMode === "git" && (gitResolving || gitResolved === null || gitError !== null))}>
+        <button type="submit" className="btn btn-primary new-session-submit min-w-[5.5rem]" disabled={pending || refreshing || (!createdPaneId && launch === null) || (!tab && sourceMode === "git" && (gitResolving || gitResolved === null || gitError !== null))}>
           {t(pending
             ? "Starting…"
             : createdPaneId !== null

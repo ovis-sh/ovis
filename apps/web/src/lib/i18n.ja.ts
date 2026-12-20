@@ -640,6 +640,7 @@ const BASE: Record<string, string> = {
   "Reasoning": "推論",
   "This launch only": "今回の起動のみ",
   "Empty: the agent's own model.": "空のままならエージェント自身のモデルを使います。",
+  "Checking reasoning levels…": "推論レベルを確認中…",
   "Levels depend on the model.": "選べるレベルはモデルによって異なります。",
   "Saved as dsh-tui's default for every later session, outside Ovis too. A default set in dsh-tui's /settings wins over it.": "以降のすべての dsh-tui セッションの既定値として保存され、Ovis の外でも使われます。dsh-tui の /settings で既定値を設定している場合はそちらが優先されます。",
   "Sign in to {agent} to see its models": "{agent} にサインインするとモデル一覧が表示されます",

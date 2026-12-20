@@ -106,9 +106,9 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
   const initialDraft = mode === "create" ? readWorktreeDraft(draftKey) : null;
   const { createWorktree, fetchAgentKinds, fetchDirectories, listWorktrees, openWorktree } = useMachineApi();
   const [agents, setAgents] = useState<AgentKind[]>(() => mode === "create" ? (peekAgentKinds(machineId) ?? []) : []);
-  const agentLaunch = useLaunchAgent(() => initialDraft?.agentKind ?? rememberedAgent(), settings);
+  const agentLaunch = useLaunchAgent(() => initialDraft?.agentKind ?? rememberedAgent(), settings, mode === "create");
   const agentKind = agentLaunch.kind;
-  const invalid = launchChoiceFault(agentKind, agentLaunch.selection) !== null;
+  const invalid = agentLaunch.checkingEffort || launchChoiceFault(agentKind, agentLaunch.selection) !== null;
   // this launch's permission mode: the agent's saved one (Settings → Permissions) until one is picked here
   const [permission, setPermission] = useState<string | null>(null);
   useEffect(() => { setPermission(null); }, [agentKind]);
@@ -314,7 +314,7 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
               <span className="field-hint">{t("This launch only")}</span>
             </label>}
             <LaunchModelFields key={agentKind} agent={agentKind} name={agents.find(({ kind }) => kind === agentKind)?.label ?? agentKind}
-              prefix="worktree" selection={agentLaunch.selection} disabled={locked} onChange={agentLaunch.change} />
+              prefix="worktree" selection={agentLaunch.selection} catalog={agentLaunch.catalog} disabled={locked} onChange={agentLaunch.change} />
           </>
         ) : others === null && !error ? (
           <p className="field-hint" role="status">{t("Reading worktrees…")}</p>

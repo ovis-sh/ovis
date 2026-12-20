@@ -645,6 +645,7 @@ const BASE: Record<string, string> = {
   "Reasoning": "推理",
   "This launch only": "仅本次启动",
   "Empty: the agent's own model.": "留空则使用代理自身的模型。",
+  "Checking reasoning levels…": "正在检查推理强度…",
   "Levels depend on the model.": "可选的级别取决于模型。",
   "Saved as dsh-tui's default for every later session, outside Ovis too. A default set in dsh-tui's /settings wins over it.": "会保存为之后所有 dsh-tui 会话的默认值，在 Ovis 之外也生效。若在 dsh-tui 的 /settings 中设置了默认值，则以该值为准。",
   "Sign in to {agent} to see its models": "登录 {agent} 后即可看到模型列表",

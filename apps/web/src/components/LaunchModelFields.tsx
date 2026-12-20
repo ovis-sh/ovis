@@ -1,35 +1,13 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AgentModels, AgentModelsMissing } from "../../../../packages/protocol/agent-models.ts";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { launchCapabilities, launchChoiceFault, launchDefaults, modelDraftAfterSync, withLaunchDefaults, type LaunchSelection } from "../lib/agentLaunchMode.ts";
 import { useT } from "../lib/i18n.ts";
-import { launchCatalog } from "../lib/launchModels.ts";
-import { useMachineApi } from "../lib/machineContext.tsx";
+import { useLaunchCatalog } from "../lib/useLaunchAgent.ts";
 import { modelOptionText } from "../lib/modelName.ts";
 import { useSettings } from "../lib/settings.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { ModelFieldButton, type ModelPickerData } from "./ModelPicker.tsx";
 import { SettingsQuery, SettingsRow } from "./SettingsControls.tsx";
 import { cn } from "./ui/cn.ts";
-
-type Listing = AgentModels | AgentModelsMissing | null;
-
-/** The host caches discovery. Never start a CLI just because Settings search mounted a hidden page. */
-function useLaunchCatalog(agent: string, enabled: boolean) {
-  const { fetchAgentModels } = useMachineApi();
-  const [result, setResult] = useState<{ agent: string; source: typeof fetchAgentModels; list: Listing } | null>(null);
-  useEffect(() => {
-    if (!enabled) return;
-    const abort = new AbortController();
-    const receive = (list: Listing) => {
-      if (!abort.signal.aborted) setResult({ agent, source: fetchAgentModels, list });
-    };
-    fetchAgentModels(agent, abort.signal).then(receive, () => receive(null));
-    return () => abort.abort();
-  }, [agent, enabled, fetchAgentModels]);
-  const list = enabled && result?.agent === agent && result.source === fetchAgentModels ? result.list : null;
-  const catalog = useMemo(() => launchCatalog(agent, typeof list === "string" ? null : list), [agent, list]);
-  return { ...catalog, missing: typeof list === "string" ? list : null };
-}
 
 export function LaunchDefaultsHeader() {
   const t = useT();
@@ -48,15 +26,15 @@ interface FieldsProps {
   selection: LaunchSelection;
   onChange: (patch: Partial<LaunchSelection>) => void;
   disabled?: boolean;
-  discover?: boolean;
+  catalog: ReturnType<typeof useLaunchCatalog>;
   onReset?: () => void;
 }
 
 /** Same model, effort and manual-entry behavior in Settings and each launch dialog. */
-export function LaunchModelFields({ agent, name, prefix, selection, onChange, disabled = false, discover = true, onReset }: FieldsProps) {
+export function LaunchModelFields({ agent, name, prefix, selection, onChange, disabled = false, catalog, onReset }: FieldsProps) {
   const t = useT();
   const can = launchCapabilities(agent);
-  const { options, effortsFor, missing } = useLaunchCatalog(agent, can.model && discover);
+  const { options, effortsFor, missing } = catalog;
   const { model, effort } = selection;
   const input = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
@@ -65,10 +43,6 @@ export function LaunchModelFields({ agent, name, prefix, selection, onChange, di
   const levels = effortsFor(model);
   const selectedLevel = levels.find(({ id }) => id === effort);
   const unsupported = !!effort && !selectedLevel;
-  // Discovery can finish after the saved model is shown. Only reset this launch, never rewrite Settings on read.
-  useEffect(() => {
-    if (!onReset && !disabled && unsupported) onChange({ effort: "" });
-  }, [disabled, onChange, onReset, unsupported]);
   if (!can.model && !can.efforts.length) return null;
 
   const defaultLevel = levels.find((level) => level.default);
@@ -145,6 +119,7 @@ export function LaunchModelFields({ agent, name, prefix, selection, onChange, di
         {effortField}
         <span id={`${effortId}-hint`} className="field-hint">
           {agent === "dsh-tui" ? t("Saved as dsh-tui's default for every later session, outside Ovis too. A default set in dsh-tui's /settings wins over it.")
+            : catalog.pending && effort ? t("Checking reasoning levels…")
             : defaultLevel ? <>{t("Default")} · <span translate="no">{defaultLevel.label || defaultLevel.id}</span></> : t("Levels depend on the model.")}
         </span>
       </div>}
@@ -155,13 +130,14 @@ export function LaunchModelFields({ agent, name, prefix, selection, onChange, di
 export function LaunchDefaultRow({ agent, name, watching }: { agent: string; name: string; watching: boolean }) {
   const { settings, update } = useSettings();
   const searching = useContext(SettingsQuery).length > 0;
+  const catalog = useLaunchCatalog(agent, !searching && !watching);
   const { model, effort } = launchDefaults(agent, settings);
   const [draft, setDraft] = useState(model);
   useEffect(() => { setDraft((value) => modelDraftAfterSync(agent, value, model)); }, [agent, model]);
   const save = (patch: Partial<LaunchSelection>) => update((latest) => withLaunchDefaults(latest, agent, patch));
   return (
     <LaunchModelFields agent={agent} name={name} prefix={`settings-${agent}-launch`} selection={{ model: draft, effort }}
-      discover={!searching && !watching}
+      catalog={catalog}
       onReset={() => { setDraft(""); save({ model: "", effort: "" }); }}
       onChange={(patch) => {
         if (patch.model !== undefined) {

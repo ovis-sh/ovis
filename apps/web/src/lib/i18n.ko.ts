@@ -638,6 +638,7 @@ const BASE: Record<string, string> = {
   "Reasoning": "추론 강도",
   "This launch only": "이번 실행에만",
   "Empty: the agent's own model.": "비워 두면 에이전트의 기본 모델을 사용합니다.",
+  "Checking reasoning levels…": "추론 강도를 확인하는 중…",
   "Levels depend on the model.": "모델에 따라 선택할 수 있는 강도가 다릅니다.",
   "Saved as dsh-tui's default for every later session, outside Ovis too. A default set in dsh-tui's /settings wins over it.": "이후 모든 dsh-tui 세션의 기본값으로 저장되며 Ovis 밖에서도 적용됩니다. dsh-tui의 /settings에 정해 둔 기본값이 있으면 그 값이 우선합니다.",
   "Sign in to {agent} to see its models": "{agent}에 로그인하면 모델 목록이 보여요",
