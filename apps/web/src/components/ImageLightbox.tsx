@@ -8,7 +8,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, Download, ImageOff, Minus, Plus
 import { canCopyImage, copyImage } from "../lib/clipboard.ts";
 import { useT } from "../lib/i18n.ts";
 import { actualSizeFactor, arrowAction, wrapIndex, zoomPercent, type GalleryImage } from "../lib/imageViewer.ts";
-import { saveInApp, saveRoute, shareFile } from "../lib/saveImage.ts";
+import { imageFile, saveInApp, saveRoute, shareFile } from "../lib/saveImage.ts";
 import { nativeModalOver } from "../lib/useFocusTrap.ts";
 import { useResourceUrl } from "../lib/useResourceUrl.ts";
 import { usesRelay } from "../lib/transport.ts";
@@ -73,7 +73,7 @@ export function ImageLightbox({ images, index, onClose, filmstrip = true }: {
     setStageNode(node);
   }, []);
   const panZoom = usePanZoom(stageNode);
-  const { view, setView, dragging } = panZoom;
+  const { view, setView, dragging, pointers: activePointers, onPointerUp: up } = panZoom;
   const picture = useRef<HTMLImageElement>(null);
   const [current, setCurrent] = useState(() => wrapIndex(index, images.length));
   const latest = useRef(view);
@@ -81,7 +81,6 @@ export function ImageLightbox({ images, index, onClose, filmstrip = true }: {
   const [fit, setFit] = useState(1);
   const [failed, setFailed] = useState<string | null>(null);
   const [copied, setCopied] = useState<"done" | "failed" | null>(null);
-  const activePointers = useRef(new Set<number>());
   const gesture = useRef<{ primary: boolean; downOnImage: boolean; moved: boolean; multi: boolean; x: number; y: number } | null>(null);
   const count = images.length;
   const activeIndex = Math.min(current, Math.max(0, count - 1));
@@ -210,7 +209,6 @@ export function ImageLightbox({ images, index, onClose, filmstrip = true }: {
     } else if (gesture.current !== null) {
       gesture.current.multi = true;
     }
-    activePointers.current.add(event.pointerId);
     panZoom.onPointerDown(event);
   };
   const move = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -221,12 +219,7 @@ export function ImageLightbox({ images, index, onClose, filmstrip = true }: {
     }
     panZoom.onPointerMove(event);
   };
-  const up = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    activePointers.current.delete(event.pointerId);
-    panZoom.onPointerUp(event);
-  };
   const cancel = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    activePointers.current.delete(event.pointerId);
     panZoom.onPointerCancel(event);
     if (activePointers.current.size === 0) {
       gesture.current = null;

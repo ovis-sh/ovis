@@ -19,6 +19,7 @@ export function zoomAt(view: View, factor: number, px: number, py: number): View
 interface Point { x: number; y: number }
 
 interface PanZoom {
+  readonly pointers: { readonly current: ReadonlyMap<number, Point> };
   readonly view: View;
   readonly setView: Dispatch<SetStateAction<View>>;
   readonly dragging: boolean;
@@ -81,5 +82,5 @@ export function usePanZoom(stage: HTMLDivElement | null): PanZoom {
     if (pointers.current.size === 0) setDragging(false);
   }, []);
 
-  return { view, setView, dragging, onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp };
+  return { pointers, view, setView, dragging, onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp };
 }
