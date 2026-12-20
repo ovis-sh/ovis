@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { shellQuote } from "../access/machine-security.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { homeUnsafe, registryUnsafe } from "./machine-setup.ts";
+import { homeUnsafe, registryUnsafe, toolMissing } from "./machine-setup.ts";
 import { BUNDLE_DIR, detectHost, LINUX_MOUNT_TYPE, MACOS_ACL, posixHost, windowsHost } from "./remote-host.ts";
 import { SshConnection } from "./ssh.ts";
 
@@ -179,6 +179,16 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
   it.skipIf(process.platform !== "linux")("refuses a home folder on an NFSv4 mount, whose ACLs follow no mode bits", async () => {
     const { home } = pc();
     expect(await read(home, shims(home, { awk: "echo nfs4" }))).toBe(homeUnsafe(home));
+  });
+
+  it("says which command the account's PATH lacks, never that its home folder is unsafe (#7044)", async () => {
+    const { home } = pc();
+    // every command the read runs but stat, each a link to this PC's own
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    for (const command of ["id", "awk", "ls", "grep", "uname", "cut", "head", "base64", "tr"]) symlinkSync(Bun.which(command)!, join(bin, command));
+    const at = { run: async (script: string) => Bun.spawnSync(["/bin/sh", "-c", script], { env: { HOME: home, PATH: bin } }).stdout.toString() } as unknown as SshConnection;
+    expect(await posixHost.descriptors(at).then(() => "read", (error: Error) => error.message)).toBe(toolMissing("stat"));
   });
 
   it.skipIf(process.platform !== "darwin")("refuses a path whose ls -led fails, whatever it printed", async () => {

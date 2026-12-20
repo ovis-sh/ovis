@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Socket } from "bun";
 import { bridgeRegistry, descriptorLive, ensureBridgeRegistry, legacyRegistry, loopbackRelay, registerBridge, RELAY_CLIENT_AHEAD_BYTES, relayTarget, stillChecked, type BridgeDescriptor } from "./bridge.ts";
-import { homeUnsafe, registryUnsafe } from "./machine-setup.ts";
+import { homeUnsafe, registryUnsafe, toolMissing } from "./machine-setup.ts";
 import { guardLibrary, guardPath, OwnerGuardReleaseFailed } from "../../platform/owner-guard.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
 import { claimStateFolder } from "../../platform/state-folder.ts";
@@ -243,6 +243,48 @@ describe("the bridges' folders", () => {
     chmodSync(join(home, ".ovis"), 0o770);
     expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow(registryUnsafe(join(realpathSync(home), ".ovis")));
     expect(existsSync(join(home, ".ovis", "bridges"))).toBe(false);
+  });
+
+  /**
+   * The check run on a PC laid out as NixOS lays out its commands (#7044): /bin holds only sh and /usr/bin only env, and
+   * `commands` are in /run/current-system/sw/bin, each a link to this PC's own. Every folder the check's PATH names is
+   * looked up in `fake`, a root laid out so; a folder of this test's own (under `root`) and the shell itself are used as
+   * they are. NixOS itself is not run.
+   */
+  function asNixos(fake: string, commands: readonly string[]) {
+    const sw = join(fake, "run", "current-system", "sw", "bin");
+    for (const dir of [sw, join(fake, "usr", "bin"), join(fake, "bin")]) mkdirSync(dir, { recursive: true });
+    symlinkSync("/bin/sh", join(fake, "bin", "sh"));
+    symlinkSync(Bun.which("env")!, join(fake, "usr", "bin", "env"));
+    for (const command of commands) symlinkSync(Bun.which(command)!, join(sw, command));
+    const spawn = Bun.spawnSync.bind(Bun);
+    return spyOn(Bun, "spawnSync").mockImplementation(((command: string[], options: { env: Record<string, string> }) =>
+      spawn(command, { ...options, env: { ...options.env, PATH: options.env["PATH"]!.split(":").map((dir) => dir.startsWith(root) ? dir : join(fake, dir)).join(":") } })) as unknown as typeof Bun.spawnSync);
+  }
+
+  it.skipIf(process.platform === "win32")("finds the system's own commands where NixOS keeps them, outside /usr/bin and /bin", () => {
+    const home = join(root, "home"), bridges = join(home, ".ovis", "bridges");
+    mkdirSync(home, { mode: 0o700 });
+    const spawned = asNixos(join(root, "nixos"), ["id", "stat", "awk", "ls", "mkdir"]);
+    try { ensureBridgeRegistry(bridges); } finally { spawned.mockRestore(); }
+    expect([mode(join(home, ".ovis")), mode(bridges)]).toEqual([0o700, 0o700]);
+  });
+
+  it.skipIf(process.platform === "win32")("says which command it cannot find, never taking one from this server's PATH, and runs unregistered", () => {
+    const home = join(root, "home"), bridges = join(home, ".ovis", "bridges"), own = join(root, "own-path");
+    mkdirSync(home, { mode: 0o700 });
+    mkdirSync(own);
+    symlinkSync(Bun.which("stat")!, join(own, "stat"));
+    const spawned = asNixos(join(root, "nixos"), ["id", "awk", "ls", "mkdir"]);
+    const said = spyOn(console, "error").mockImplementation(() => {});
+    const before = process.env["PATH"]!;
+    process.env["PATH"] = `${own}:${before}`;
+    try {
+      expect(() => ensureBridgeRegistry(bridges)).toThrow(toolMissing("stat"));
+      expect(existsSync(join(home, ".ovis"))).toBe(false);
+      expect(registerBridge(4242, "new-token", { registry: bridges }).registered).toBe(false);
+      expect(said).toHaveBeenCalledWith(`This bridge was not registered: ${toolMissing("stat")}`);
+    } finally { process.env["PATH"] = before; said.mockRestore(); spawned.mockRestore(); }
   });
 
   it.skipIf(process.platform === "win32")("writes nothing into a bridges folder swapped after its check, the registration's guard included", () => {
