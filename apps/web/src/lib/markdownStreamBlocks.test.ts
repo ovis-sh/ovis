@@ -136,6 +136,12 @@ describe("splitStreamingMarkdownBlocks", () => {
     ]);
   });
 
+  it("keeps siblings together across a tab and a single space", () => {
+    const source = "\t1. one\n\n 1. two";
+    expect(splitStreamingMarkdownBlocks(source)).toEqual([source]);
+    expect(parseMarkdown(source)).toHaveLength(1);
+  });
+
   it("uses the parser's list-marker indentation when a tab-indented list continues into a spaced nested item", () => {
     const nested = "\t1. one\n  \n   1. two\n\nAfter";
     const blocks = splitStreamingMarkdownBlocks(nested);

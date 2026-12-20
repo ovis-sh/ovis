@@ -29,6 +29,17 @@ interface ListState {
   readonly ordered: boolean;
 }
 
+// A tab can continue a paragraph even though a list marker uses source offsets.
+function continuationIndent(line: string): number {
+  let columns = 0;
+  for (const ch of line) {
+    if (ch === " ") columns++;
+    else if (ch === "\t") columns += 4;
+    else break;
+  }
+  return columns;
+}
+
 /**
  * Matches `packages/protocol/markdown.ts`'s `parseMarkdown` code-fence openers strictly (3-backtick fences only):
  * - Top-level: 0-3 spaces before ``` (closes only on `^\s{0,3}```\s*$`).
@@ -174,7 +185,7 @@ export function splitStreamingMarkdownBlocks(source: string): string[] | null {
         listState = { indent, ordered };
       }
     } else if (listState !== null) {
-      if (line.length - line.trimStart().length < listState.indent + 2) listState = null;
+      if (continuationIndent(line) < listState.indent + 2) listState = null;
     }
 
     currentLines.push(line);
