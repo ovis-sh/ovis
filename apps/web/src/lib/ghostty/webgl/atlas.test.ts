@@ -67,6 +67,16 @@ describe("procedural box-drawing and block glyphs", () => {
       return { ctx, rects, get strokes() { return strokes; } };
     };
 
+    // Halves and quadrants meet at the same pixel even on odd-sized cells.
+    for (const [glyph, rect] of [
+      ["▀", [0, 0, 9, 9]], ["▄", [0, 9, 9, 10]], ["▌", [0, 0, 4, 19]], ["▐", [4, 0, 5, 19]],
+      ["▘", [0, 0, 4, 9]], ["▝", [4, 0, 5, 9]], ["▖", [0, 9, 4, 10]], ["▗", [4, 9, 5, 10]],
+    ] as const) {
+      const block = record();
+      expect(drawBoxGlyph(block.ctx, glyph, 9, 19, 1)).toBe(true);
+      expect(block.rects).toEqual([[...rect]]);
+    }
+
     // Full block covers the entire 8x20 cell with zero seams.
     const full = record();
     expect(drawBoxGlyph(full.ctx, "█", 8, 20, 1)).toBe(true);

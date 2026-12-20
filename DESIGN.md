@@ -83,7 +83,7 @@ a `[data-theme][data-palette]` block of `apps/web/src/styles.css`.
 
 ### Light terminal ANSI colours
 
-Each colour is at least 4.5:1 on its row's `--term-bg`. Dark rows use xterm's defaults.
+Each colour is at least 4.5:1 on its row's `--term-bg`. Dark rows use the One Dark palette (`DEFAULT_DARK_ANSI`) for unset ANSI colours.
 Normal and bright slots may share a colour to preserve the palette while keeping both readable.
 
 | ANSI | xterm key | amber | charcoal | codex | catppuccin | catppuccin-latte | tokyo-night-day | gruvbox-light | one-light | solarized-light | kanagawa-lotus | rose-pine-dawn |

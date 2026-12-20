@@ -285,18 +285,23 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   let cachedPalette = themeColors(cachedStyle.theme);
   const currentStyle = (): RendererStyle => cachedStyle;
 
-  const applyStyle = (): void => {
-    cachedStyle = style();
-    const { fontFamily, fontSize, fontWeight, cursorBlink, theme } = cachedStyle;
-    cachedPalette = themeColors(theme);
-    vt.setColors(cachedPalette);
-    layer.style.color = cachedPalette.foreground;
-    cursor.style.setProperty("--ghostty-cursor-color", cachedPalette.cursor);
-    const nextBlink = cursorBlink === true ? "true" : "false";
+  let programBlinks = false;
+  const updateBlink = (): void => {
+    const nextBlink = cachedStyle.cursorBlink === true && programBlinks ? "true" : "false";
     if (nextBlink !== lastCursorBlink) {
       lastCursorBlink = nextBlink;
       cursor.setAttribute("data-blink", nextBlink);
     }
+  };
+
+  const applyStyle = (): void => {
+    cachedStyle = style();
+    const { fontFamily, fontSize, fontWeight, theme } = cachedStyle;
+    cachedPalette = themeColors(theme);
+    vt.setColors(cachedPalette);
+    layer.style.color = cachedPalette.foreground;
+    cursor.style.setProperty("--ghostty-cursor-color", cachedPalette.cursor);
+    updateBlink();
     Object.assign(layer.style, {
       fontFamily,
       fontSize: `${fontSize}px`,
@@ -413,6 +418,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     }
     const c = vt.cursor();
     if (c.visible) {
+      programBlinks = c.blinking;
+      updateBlink();
       const { x, y } = patch.cursor ?? c;
       const nextStyle = cursorStyleName(c.style);
       if (nextStyle !== lastCursorStyle) {

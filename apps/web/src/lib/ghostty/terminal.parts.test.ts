@@ -15,6 +15,7 @@ interface Inside {
   subRow: number;
   announceUntil: number;
   fitEngine(): void;
+  flushDraw(): void;
   inputModes(): Record<string, unknown>;
   makeRowSelection(drawn: { start: [number, number]; end: [number, number]; column: boolean } | null, viewportY: number): (y: number) => readonly [number, number] | null;
   drawUnderline(range: { start: [number, number]; end: [number, number] } | null): void;
@@ -378,12 +379,19 @@ describe("the opened terminal", () => {
     expect(underline.style.display).toBe("none");
   });
 
-  test("forwards cursorBlink option to .ghostty-cursor data-blink and updates live on change", async () => {
-    const { term } = await openedTerminal();
+  test("a program can change blink without moving the cursor, and the option can disable it", async () => {
+    const { term, priv } = await openedTerminal();
     const cursor = term.element!.querySelector<HTMLElement>(".ghostty-cursor")!;
-    expect(cursor.getAttribute("data-blink")).toBe("false");
+    const blink = (shape: number) => {
+      priv.vt!.write(`\x1b[${shape} q`);
+      priv.flushDraw();
+      return cursor.getAttribute("data-blink");
+    };
+    expect(blink(1)).toBe("false");
     term.options.cursorBlink = true;
     expect(cursor.getAttribute("data-blink")).toBe("true");
+    expect(blink(2)).toBe("false");
+    expect(blink(1)).toBe("true");
     term.options.cursorBlink = false;
     expect(cursor.getAttribute("data-blink")).toBe("false");
   });

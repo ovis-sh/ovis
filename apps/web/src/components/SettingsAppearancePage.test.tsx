@@ -6,31 +6,16 @@ import { AppearancePage } from "./SettingsAppearancePage.tsx";
 
 describe("SettingsAppearancePage terminal line height", () => {
   let page: Page;
-  const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
 
   beforeEach(() => {
     page = openPage();
-    for (const [key, value] of Object.entries({
+    page.setGlobals({
       ResizeObserver: page.window.ResizeObserver,
       IntersectionObserver: page.window.IntersectionObserver,
-      HTMLElement: page.window.HTMLElement,
-      Element: page.window.Element,
-      Node: page.window.Node,
-    })) {
-      savedGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-      Object.defineProperty(globalThis, key, { configurable: true, value });
-    }
+    });
   });
 
-  afterEach(async () => {
-    await page.render(null);
-    await page.close();
-    for (const [key, descriptor] of savedGlobals) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    savedGlobals.clear();
-  });
+  afterEach(() => page.close());
 
   it("renders Terminal line height at 1.2× by default, steps by 0.05 within [1.0, 1.6], persists, and resets", async () => {
     await page.render(createElement(SettingsProvider, null, createElement(AppearancePage)));

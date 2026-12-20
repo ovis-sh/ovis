@@ -326,11 +326,13 @@ test("a refit resizes wide glyphs even when the terminal has no new output", () 
   queue([[0, [{ x: 0, fg: null, bg: null, flags: 0, cells: [{ text: "한", wide: true }] }]]]);
   renderer.draw(() => null, true, false);
   expect(html()).toContain("한");
-  expect(html()).not.toContain("scaleX");
+  const original = html();
+  expect(original).not.toContain("font-size:");
   renderer.fit(10, 1, 16, 16);
-  expect(html()).toContain("scaleX");
-  renderer.fit(10, 1, 12, 16);
+  expect(html()).toContain(`font-size:${13 * 1.08}px`);
   expect(html()).not.toContain("scaleX");
+  renderer.fit(10, 1, 12, 16);
+  expect(html()).toBe(original);
   renderer.dispose();
 });
 
@@ -724,7 +726,7 @@ test("a picture is placed and sized in CSS pixels from the engine's placement in
 test("cursor exposes --ghostty-cursor-color, data-style (including hollow), and data-blink without inline background", () => {
   Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: (tag: string) => makeElement(tag) } });
   const screen = makeElement("div");
-  let cursorState = { visible: true, x: 2, y: 1, style: 1 };
+  let cursorState = { visible: true, blinking: true, x: 2, y: 1, style: 1 };
   let cursorBlink: boolean | undefined = undefined;
   let cursorColor = "#abcdef";
   const vt = {
@@ -748,25 +750,34 @@ test("cursor exposes --ghostty-cursor-color, data-style (including hollow), and 
   expect(cursor.style["background"]).toBeUndefined();
   expect(cursor.attributes["data-blink"]).toBe("false");
 
+  renderer.draw(() => null, true, false);
   cursorBlink = true;
   renderer.restyle();
   expect(cursor.attributes["data-blink"]).toBe("true");
 
+  cursorState.blinking = false;
+  renderer.draw(() => null, true, false);
+  renderer.restyle();
+  expect(cursor.attributes["data-blink"]).toBe("false");
+  cursorState.blinking = true;
+  renderer.draw(() => null, true, false);
+  expect(cursor.attributes["data-blink"]).toBe("true");
+
   expect([0, 1, 2, 3].map(cursorStyleName)).toEqual(["bar", "block", "underline", "hollow"]);
 
-  cursorState = { visible: true, x: 2, y: 1, style: 0 };
+  cursorState = { visible: true, blinking: true, x: 2, y: 1, style: 0 };
   renderer.draw(() => null, true, false);
   expect(cursor.attributes["data-style"]).toBe("bar");
   expect({ left: cursor.style["left"], top: cursor.style["top"], width: cursor.style["width"], height: cursor.style["height"] })
     .toEqual({ left: "16px", top: "16px", width: "2px", height: "16px" });
 
-  cursorState = { visible: true, x: 3, y: 1, style: 2 };
+  cursorState = { visible: true, blinking: true, x: 3, y: 1, style: 2 };
   renderer.draw(() => null, true, false);
   expect(cursor.attributes["data-style"]).toBe("underline");
   expect({ left: cursor.style["left"], top: cursor.style["top"], width: cursor.style["width"], height: cursor.style["height"] })
     .toEqual({ left: "24px", top: "30px", width: "8px", height: "2px" });
 
-  cursorState = { visible: true, x: 4, y: 2, style: 3 };
+  cursorState = { visible: true, blinking: true, x: 4, y: 2, style: 3 };
   renderer.draw(() => null, true, false);
   expect(cursor.attributes["data-style"]).toBe("hollow");
   expect({ left: cursor.style["left"], top: cursor.style["top"], width: cursor.style["width"], height: cursor.style["height"] })

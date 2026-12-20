@@ -230,13 +230,13 @@
   pointer-events: none;
 }
 
-/* Floating frosted-glass terminal FindBar: overlays top-right without shrinking the grid or resizing the PTY. */
-.terminal-stack > .find-bar {
-  position: absolute;
-  top: calc(var(--space-2) + var(--header-over, 0px));
-  right: var(--space-3);
-  z-index: calc(var(--z-banner) + 2);
-  width: min(var(--popover-w), calc(100% - 2 * var(--space-3)));
+/* The floating banner stack puts notices below search even when its controls wrap or it shows an error. */
+.pane-frame.has-find-bar .terminal-banners {
+  width: calc(100% - 2 * var(--space-3));
+}
+.terminal-banners > .find-bar {
+  pointer-events: auto;
+  width: min(var(--popover-w), 100%);
   padding: var(--space-1-5) var(--space-2);
   border: var(--hairline) solid var(--border-hairline-active);
   border-radius: var(--radius-lg);
@@ -246,13 +246,13 @@
   box-shadow: var(--shadow-menu), var(--surface-highlight);
 }
 
-.terminal-stack > .find-bar .find-bar-controls {
+.terminal-banners > .find-bar .find-bar-controls {
   display: flex;
   align-items: center;
   gap: var(--space-1);
 }
 
-.terminal-stack > .find-bar .find-bar-query {
+.terminal-banners > .find-bar .find-bar-query {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
@@ -262,11 +262,11 @@
   color: var(--text-dim);
 }
 
-.terminal-stack > .find-bar .find-bar-query > svg {
+.terminal-banners > .find-bar .find-bar-query > svg {
   flex: none;
 }
 
-.terminal-stack > .find-bar .find-bar-input {
+.terminal-banners > .find-bar .find-bar-input {
   width: 100%;
   min-width: 0;
   height: var(--bar-control-h);
@@ -276,11 +276,11 @@
   background: color-mix(in srgb, var(--bg-input) 82%, transparent);
 }
 
-.terminal-stack > .find-bar .find-bar-input:focus-visible {
+.terminal-banners > .find-bar .find-bar-input:focus-visible {
   border-color: var(--accent);
 }
 
-.terminal-stack > .find-bar .find-bar-count {
+.terminal-banners > .find-bar .find-bar-count {
   flex: none;
   padding-inline: var(--space-1);
   color: var(--text-dim);
@@ -289,20 +289,20 @@
   white-space: nowrap;
 }
 
-.terminal-stack > .find-bar .find-bar-actions {
+.terminal-banners > .find-bar .find-bar-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--space-half);
   flex: none;
 }
 
-.terminal-stack > .find-bar .find-bar-btn {
+.terminal-banners > .find-bar .find-bar-btn {
   width: var(--bar-control-h);
   height: var(--bar-control-h);
   border-radius: var(--radius-sm);
 }
 
-.terminal-stack > .find-bar .find-bar-error {
+.terminal-banners > .find-bar .find-bar-error {
   margin: var(--space-1-5) 0 0;
   padding-inline: var(--space-1);
   color: var(--status-blocked);
@@ -310,46 +310,42 @@
   line-height: var(--lh-tight);
 }
 
-.pane-frame.has-find-bar .terminal-banners {
-  top: calc(var(--space-2) + var(--header-over, 0px) + var(--bar-control-h) + var(--space-5));
-}
-
 @media (max-width: 768px) {
-  .terminal-stack > .find-bar {
-    left: var(--space-2);
+  .pane-frame.has-find-bar .terminal-banners {
     right: var(--space-2);
-    width: auto;
+    width: calc(100% - 2 * var(--space-2));
+    max-width: none;
+  }
+
+  .terminal-banners > .find-bar {
+    width: 100%;
   }
 }
 
 @media (max-width: 480px) {
-  .terminal-stack > .find-bar .find-bar-controls {
+  .terminal-banners > .find-bar .find-bar-controls {
     flex-wrap: wrap;
   }
 
-  .terminal-stack > .find-bar .find-bar-query {
+  .terminal-banners > .find-bar .find-bar-query {
     flex-basis: 100%;
   }
 
-  .terminal-stack > .find-bar .find-bar-count {
+  .terminal-banners > .find-bar .find-bar-count {
     margin-inline-end: auto;
   }
 }
 
 @media (pointer: coarse) {
-  .terminal-stack > .find-bar .find-bar-input {
+  .terminal-banners > .find-bar .find-bar-input {
     height: var(--touch-target);
   }
 
-  .terminal-stack > .find-bar .find-bar-btn {
+  .terminal-banners > .find-bar .find-bar-btn {
     min-width: var(--touch-target);
     min-height: var(--touch-target);
     width: var(--touch-target);
     height: var(--touch-target);
-  }
-
-  .pane-frame.has-find-bar .terminal-banners {
-    top: calc(var(--space-2) + var(--header-over, 0px) + var(--touch-target) + var(--space-5));
   }
 }
 
@@ -822,12 +818,13 @@
   58%, 90% { opacity: 0.18; }
   100% { opacity: var(--cursor-opacity, 0.82); }
 }
-.pane-terminal .terminal.xterm.focus .ghostty-cursor[data-blink="true"] {
-  animation: ghostty-cursor-blink 1.15s ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .pane-terminal .terminal.xterm.focus .ghostty-cursor[data-blink="true"] {
+    animation: ghostty-cursor-blink 1.15s ease-in-out infinite;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .pane-terminal .ghostty-cursor {
-    animation: none;
     transition: none;
   }
 }
@@ -920,7 +917,7 @@
 }
 
 @media (prefers-contrast: more) {
-  .terminal-stack > .find-bar,
+  .terminal-banners > .find-bar,
   .terminal-font-size,
   .terminal-banner,
   .terminal-selection-menu {
@@ -930,7 +927,7 @@
     border-color: var(--border-contrast);
   }
 
-  .terminal-stack > .find-bar .find-bar-input {
+  .terminal-banners > .find-bar .find-bar-input {
     background: var(--bg-input);
   }
 

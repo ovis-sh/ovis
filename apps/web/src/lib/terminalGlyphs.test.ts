@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { coversAny, followLateFaces, glyphFit, iconScale, type LateFace, oversizedIcon, stretchedView } from "./terminalGlyphs.ts";
+import { stubGlobals } from "./test-helpers.ts";
+import { coversAny, fitCompositionView, followLateFaces, glyphFit, iconScale, type LateFace, oversizedIcon, stretchedView } from "./terminalGlyphs.ts";
 
 // iPhone Safari at 13px: Menlo cells are 7.84px, Hangul from Apple SD Gothic Neo 11.24px
 const IOS_CELL = 7.8367;
@@ -112,6 +113,38 @@ const follow = (faces: FakeFace[]) => {
 };
 
 const settled = (faces: FakeFace[]) => Promise.allSettled(faces.map((each) => each.loaded));
+
+it("refits an active IME syllable when its font arrives without another composition event", async () => {
+  const hangul = face("Ovis Hangul Mono", HANGUL_RANGE);
+  const frames: (() => void)[] = [];
+  let changed!: () => void;
+  const view = { textContent: "한", classList: { contains: () => true }, style: { transform: "" } } as unknown as HTMLElement;
+  const ctx = { measureText: () => ({ width: hangul.status === "loaded" ? 12 : 14 }) };
+  const restore = stubGlobals({
+    document: { fonts: [hangul], createElement: () => ({ style: {}, getContext: () => ctx }) },
+    requestAnimationFrame: (frame: () => void) => frames.push(frame),
+    MutationObserver: class {
+      constructor(notify: () => void) { changed = notify; }
+      observe() {}
+      disconnect() {}
+    },
+  });
+  let stop: (() => void) | undefined;
+  try {
+    stop = fitCompositionView(view, () => 8, () => ({ family: STACK, size: 14 }));
+    changed();
+    expect(view.style.fontSize).toBe("14px");
+    hangul.arrive();
+    await hangul.loaded;
+    expect(frames).toHaveLength(1);
+    frames[0]!();
+    expect(Number.parseFloat(view.style.fontSize)).toBeCloseTo(14 * 1.08);
+    expect(Number.parseFloat(view.style.letterSpacing)).toBeCloseTo(16 - 12 * 1.08);
+  } finally {
+    stop?.();
+    restore();
+  }
+});
 
 describe("followLateFaces", () => {
   it("measures again once for faces that arrive between two frames, and again for a later one", async () => {

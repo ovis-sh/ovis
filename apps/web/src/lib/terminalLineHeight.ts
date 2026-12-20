@@ -66,8 +66,8 @@ export function fitLineHeight(term: GhosttyTerminal, scale?: number): boolean {
   measure.font = `${fontSize}px ${fontFamily}`;
   const metrics = measure.measureText("W");
   const rawHeight = metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent;
-  // match measureChar() (ghostty/cellMetrics.ts) when scaling so fractional font metrics stay aligned with cellDimensions
-  const charHeight = effectiveScale > 1 ? Math.ceil(rawHeight) : rawHeight;
+  // Use the same base as measureChar() even at 1× so increasing the scale never shrinks a row.
+  const charHeight = Math.ceil(rawHeight);
   const lineHeight = terminalLineHeight(charHeight, fontSize, window.devicePixelRatio || 1, effectiveScale);
   if (term.options.lineHeight === lineHeight) return false;
   term.options.lineHeight = lineHeight;

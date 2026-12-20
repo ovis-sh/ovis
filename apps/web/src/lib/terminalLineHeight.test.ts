@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { stubGlobals } from "./test-helpers.ts";
 import { cellDimensions } from "./ghostty/cellMetrics.ts";
 import type { GhosttyTerminal } from "./ghostty/terminal.ts";
 import { fitLineHeight, terminalLineHeight } from "./terminalLineHeight.ts";
@@ -93,6 +94,20 @@ describe("terminalLineHeight", () => {
 });
 
 describe("fitLineHeight", () => {
+  it("uses the rounded character height at both 1× and 1.05× on a fractional DPR screen", () => {
+    const dpr = 2.625;
+    const ctx = { measureText: () => ({ fontBoundingBoxAscent: 12.16, fontBoundingBoxDescent: 4 }) };
+    const restore = stubGlobals({ document: { createElement: () => ({ getContext: () => ctx }) }, window: { devicePixelRatio: dpr } });
+    try {
+      const term = { options: { fontFamily: "monospace", fontSize: 14, lineHeight: 1 } } as unknown as GhosttyTerminal;
+      const heights = [1, 1.05].map((scale) => {
+        fitLineHeight(term, scale);
+        return cellDimensions({ width: 8.4, height: 17 }, 80, 41, { lineHeight: term.options.lineHeight, letterSpacing: 0, dpr }).device.height;
+      });
+      expect(heights).toEqual([46, 47]);
+    } finally { restore(); }
+  });
+
   it("remembers the last scale per terminal for subsequent 1-arg calls and reports changes", () => {
     const savedDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
     const savedWin = Object.getOwnPropertyDescriptor(globalThis, "window");

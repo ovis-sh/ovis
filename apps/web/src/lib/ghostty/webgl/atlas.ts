@@ -86,21 +86,21 @@ export function drawBoxGlyph(
   const cp = text.charCodeAt(0);
   ctx.fillStyle = "#ffffff";
   if (cp >= 0x2580 && cp <= 0x259f) {
+    const mx = Math.floor(w / 2), my = Math.floor(h / 2);
     if (cp === 0x2588) { ctx.fillRect(0, 0, w, h); return true; }
-    if (cp === 0x2580) { ctx.fillRect(0, 0, w, Math.round(h / 2)); return true; }
+    if (cp === 0x2580) { ctx.fillRect(0, 0, w, my); return true; }
     if (cp >= 0x2581 && cp <= 0x2587) {
-      const bh = Math.max(1, Math.round((h * (cp - 0x2580)) / 8));
+      const bh = cp === 0x2584 ? h - my : Math.max(1, Math.round((h * (cp - 0x2580)) / 8));
       ctx.fillRect(0, h - bh, w, bh);
       return true;
     }
     if (cp >= 0x2589 && cp <= 0x258f) {
-      const bw = Math.max(1, Math.round((w * (8 - (cp - 0x2588))) / 8));
+      const bw = cp === 0x258c ? mx : Math.max(1, Math.round((w * (8 - (cp - 0x2588))) / 8));
       ctx.fillRect(0, 0, bw, h);
       return true;
     }
     if (cp === 0x2590) {
-      const x = Math.floor(w / 2);
-      ctx.fillRect(x, 0, w - x, h);
+      ctx.fillRect(mx, 0, w - mx, h);
       return true;
     }
     if (cp === 0x2594) { ctx.fillRect(0, 0, w, Math.max(1, Math.round(h / 8))); return true; }
@@ -122,7 +122,6 @@ export function drawBoxGlyph(
       return true;
     }
     const mask = QUADRANTS[cp - 0x2596]!;
-    const mx = Math.floor(w / 2), my = Math.floor(h / 2);
     if (mask & 1) ctx.fillRect(0, 0, mx, my);
     if (mask & 2) ctx.fillRect(mx, 0, w - mx, my);
     if (mask & 4) ctx.fillRect(0, my, mx, h - my);
@@ -413,23 +412,9 @@ export class GlyphAtlas {
     const w = inkLeft + Math.max(1, Math.ceil(Math.max(this.advance * cells, natural * sx, inkRight * sx))), h = Math.max(1, Math.ceil(this.lineBox * sy));
     // the baseline on a whole pixel of the slot, as the row puts it on a whole pixel of the canvas
     const baseline = Math.round(this.ascent * sy);
-    let placed = this.packer.place(w, h);
-    while (!placed && this._height < this.size) {
-      if (!this.grow()) break;
-      placed = this.packer.place(w, h);
-    }
-    if (!placed) {
-      this.clear();
-      return null;
-    }
+    const placed = this.prepareSlot(w, h);
+    if (!placed) return null;
     const slot: GlyphSlot = { ...placed, baseline, inkLeft, coloured: COLOUR_GLYPH.test(text) };
-    if (w > this.scratch.width || h > this.scratch.height) {
-      this.scratch.width = Math.max(this.scratch.width, w);
-      this.scratch.height = Math.max(this.scratch.height, h);
-      // resizing resets the 2D context state
-      this.scratchFont = "";
-    }
-    ctx.clearRect(0, 0, w, h);
     this.setFont(this.css(font, bold, italic));
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = "#ffffff";
@@ -437,11 +422,7 @@ export class GlyphAtlas {
     ctx.setTransform(sx, 0, 0, sy, 0, 0);
     ctx.fillText(text, inkLeft / sx, baseline / sy);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const gl = this.gl;
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, slot.x, slot.y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, this.scratch);
+    this.upload(slot);
     slots.set(key, slot);
     return slot;
   }
@@ -460,22 +441,43 @@ export class GlyphAtlas {
     const key = `${text}\u0000${w}\u0000${h}\u0000${stroke}`;
     const known = this.boxSlots.get(key);
     if (known !== undefined) return known;
-    const placed = this.packer.place(w, h);
+    const placed = this.prepareSlot(w, h);
+    if (!placed) return null;
+    drawBoxGlyph(this.ctx, text, w, h, dpr);
+    this.upload(placed);
+    const slot: GlyphSlot = { ...placed, baseline: 0, inkLeft: 0, coloured: false };
+    this.boxSlots.set(key, slot);
+    return slot;
+  }
+
+  // Box art and text share the growing atlas and scratch canvas. Resizing the canvas
+  // for each block would also reset the font before measuring the next text glyph.
+  private prepareSlot(w: number, h: number): Slot | null {
+    let placed = this.packer.place(w, h);
+    while (!placed && this._height < this.size) {
+      if (!this.grow()) break;
+      placed = this.packer.place(w, h);
+    }
     if (!placed) {
       this.clear();
       return null;
     }
-    this.scratch.width = w;
-    this.scratch.height = h;
+    if (w > this.scratch.width || h > this.scratch.height) {
+      this.scratch.width = Math.max(this.scratch.width, w);
+      this.scratch.height = Math.max(this.scratch.height, h);
+      // resizing resets the 2D context state
+      this.scratchFont = "";
+    }
     this.ctx.clearRect(0, 0, w, h);
-    drawBoxGlyph(this.ctx, text, w, h, dpr);
+    return placed;
+  }
+
+  private upload(slot: Slot): void {
     const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, placed.x, placed.y, gl.RGBA, gl.UNSIGNED_BYTE, this.scratch);
-    const slot: GlyphSlot = { ...placed, baseline: 0, inkLeft: 0, coloured: false };
-    this.boxSlots.set(key, slot);
-    return slot;
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, slot.x, slot.y, slot.w, slot.h, gl.RGBA, gl.UNSIGNED_BYTE, this.scratch);
   }
 
   private css(font: AtlasFont, bold: boolean, italic: boolean): string {

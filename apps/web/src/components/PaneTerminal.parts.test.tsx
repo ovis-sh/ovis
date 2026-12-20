@@ -118,6 +118,9 @@ describe("PaneTerminal parts (characterisation)", () => {
     expect(page.container.querySelector(".terminal-banner-observe")).toBeNull();
     await draw(pane({ paneId: "p1", role: "observe" }));
     expect(text(".terminal-banner-observe")).toEqual(["View only"]);
+    await draw(pane({ paneId: "p1", role: "observe", findRequest: 1 }));
+    expect(page.one(".terminal-banners").firstElementChild).toBe(page.one(".find-bar"));
+    expect(text(".terminal-banner-observe")).toEqual(["View only"]);
   });
 
   it("draws the composer on a chat pane, and takes it away once the pane ended", async () => {
@@ -329,7 +332,8 @@ describe("PaneTerminal parts (characterisation)", () => {
     expect(paneTerminalCss).toContain('.terminal.xterm.focus .ghostty-cursor[data-blink="true"]');
     expect(paneTerminalCss).toContain("color-mix(in srgb, var(--ghostty-cursor-color, var(--term-cursor)) 28%, transparent)");
 
-    expect(paneTerminalCss).toMatch(/\.terminal-stack\s*>\s*\.find-bar\s*\{[^}]*position:\s*absolute;[^}]*background:\s*var\(--card-glass\);[^}]*backdrop-filter:\s*var\(--glass-blur\);/);
+    expect(paneTerminalCss).toMatch(/\.terminal-banners\s*\{[^}]*position:\s*absolute;[^}]*flex-direction:\s*column;/);
+    expect(paneTerminalCss).toMatch(/\.terminal-banners\s*>\s*\.find-bar\s*\{[^}]*background:\s*var\(--card-glass\);[^}]*backdrop-filter:\s*var\(--glass-blur\);/);
     expect(paneTerminalCss).toMatch(/\.terminal-banner\s*\{[^}]*background:\s*var\(--card-glass\);[^}]*backdrop-filter:\s*var\(--glass-blur\);/);
     expect(paneTerminalCss).toMatch(/\.terminal-font-size\s*\{[^}]*background:\s*var\(--card-glass\);[^}]*backdrop-filter:\s*var\(--glass-blur\);/);
     expect(paneTerminalCss).toMatch(/\.terminal-selection-menu\s*\{[^}]*background:\s*var\(--card-glass\);[^}]*backdrop-filter:\s*var\(--glass-blur\);/);

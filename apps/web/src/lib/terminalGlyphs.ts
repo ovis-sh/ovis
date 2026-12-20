@@ -7,10 +7,8 @@
  * as falling apart (kana and Han too, at 0.87em to 1em).
  *
  * So each span the renderer draws with extra spacing is adjusted after the fact:
- * - a glyph in two cells that fills less than FILL of them is drawn wider, up to
- *   MAX_SCALE, the way a CJK coding font sizes it against its Latin. It is widened before it
- *   is enlarged: the row is as tall as the Latin font's line, and a syllable enlarged to fill
- *   Menlo's 1.2em of two cells grew as tall as the row, so Korean lines nearly touched;
+ * - a glyph in two cells that fills less than FILL of them grows uniformly up to MAX_SCALE
+ *   so the syllable keeps its shape and adjacent lines stay apart.
  * - the glyph is centered in its cells: padding moves the text right by half the spacing
  *   left over, a negative margin takes it back after the span so the next span keeps its
  *   column, and a clip trims the trailing half so an underline stays on its own cells.
@@ -215,7 +213,10 @@ export function fitCompositionView(view: HTMLElement, cellWidth: () => number, f
   const measure = document.createElement("canvas").getContext("2d");
   if (!measure) return () => {};
   const fits = new Map<string, GlyphFit | null>();
-  const faces = followLateFaces(document.fonts as FontFaceSet | undefined, (callback) => { requestAnimationFrame(callback); }, () => { fits.clear(); });
+  const faces = followLateFaces(document.fonts as FontFaceSet | undefined, (callback) => { requestAnimationFrame(callback); }, () => {
+    fits.clear();
+    if (view.classList.contains("active")) fit();
+  });
   const probe = document.createElement("span").style;
   // the input layer's own transform of the box (a long text at the right edge is moved left to show its end), which
   // the stretch is added to, and the transform written here last
