@@ -163,7 +163,20 @@ await withDemoBrowser({
   const prefix = "/herdr-web-ui/demo/app/";
   for (const renderer of ["dom", "webgl2"]) {
     const page = await open(browser, port, prefix, renderer, DESKTOP, panes.web);
-    try { await codexWheel(page, renderer); } finally { await page.context().close(); }
+    try {
+      await codexWheel(page, renderer);
+      for (const height of [DESKTOP.height, DESKTOP.height + 9]) {
+        await page.setViewportSize({ width: DESKTOP.width, height });
+        await twoFrames(page);
+        const space = await page.locator(PANE).evaluate((pane) => {
+          const host = pane.getBoundingClientRect();
+          const grid = pane.querySelector(".xterm-screen")!.getBoundingClientRect();
+          return { left: grid.left - host.left, top: grid.top - host.top, bottom: host.bottom - grid.bottom };
+        });
+        assert.equal(space.left, 8, renderer + " horizontal padding");
+        assert.ok(space.top >= 16 && Math.abs(space.top - space.bottom) <= 1, renderer + " balances space around whole rows " + JSON.stringify(space));
+      }
+    } finally { await page.context().close(); }
   }
   {
     // At 125% the top bar leaves the backdrop half a device pixel down. The compositor must keep the
@@ -655,6 +668,13 @@ await withDemoBrowser({
       assert.ok(near(red, [255, 0, 0]) && near(blue, [0, 0, 255]), `two panes, ${when}: each pane's marker is drawn where the pane is (${red.join(",")} / ${blue.join(",")})`);
     };
     await showsBoth("split");
+    const frames = await page.locator("[data-layout-pane]:not(.is-hidden)").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        return { left: box.left, right: box.right, shadow: getComputedStyle(node).boxShadow };
+      }).sort((a, b) => a.left - b.left));
+    assert.equal(frames[1]!.left - frames[0]!.right, 1, "one CSS pixel separates the pane borders");
+    assert.ok(frames.every((frame) => frame.shadow === "none"), "the active border has no extra ring");
     // the left pane stays idle while the shared atlas starts over and the right one fills it with other glyphs: once the
     // panes move, the left one is drawn again with its own glyphs, not with what took their places in the atlas
     const glyphLeft = await cellPixels(page, 4, 0, paneOf(left));
