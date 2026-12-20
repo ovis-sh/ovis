@@ -1294,6 +1294,14 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(writes).toEqual([]);
   }));
 
+  it("#7039: refuses on Windows when the OmO's process has valid holder records for two sessions, A among them", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    holdRecord(windows.home, "session-C", WINDOWS_OMO_ROW.pid, OMO_STARTED);
+    const { submit, result } = omoDelivery(pane);
+    await submit(1, "for OmO session A only");
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    expect(writes).toEqual([]);
+  }));
+
   it("#7039: refuses in time, after one read, when the fresh process table does not come within its bound", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
     let finish: (rows: windowsProcesses.ProcessRow[] | null) => void = () => {};
     windows.read = () => new Promise((done) => { finish = done; });
