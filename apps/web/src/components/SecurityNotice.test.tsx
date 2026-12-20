@@ -1,17 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { act, createElement } from "react";
+import * as clipboard from "../lib/clipboard.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { SecurityNotice } from "./SecurityNotice.tsx";
 
 let browser: Page;
 beforeEach(() => { browser = openPage(); });
-afterEach(async () => { await browser.close(); });
+afterEach(async () => { await browser.close(); mock.restore(); });
 
 const shown = (): string => browser.container.querySelector(".security-notice-text")?.textContent ?? "";
 const draw = (pc: string | undefined, machineId = "local", row?: { id: string; bridge_fallback?: true; leftover_bridge?: { command: string | null } }): Promise<void> =>
   browser.render(createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId, pc, ...(row ? { row } : {}) })));
-const ok = (): Promise<void> => act(async () => { browser.one<HTMLButtonElement>("button").click(); });
+const button = (name: string): HTMLButtonElement | undefined => [...browser.container.querySelectorAll<HTMLButtonElement>("button")].find((found) => found.textContent === name);
+const ok = (): Promise<void> => act(async () => { button("OK")!.click(); });
 
 describe("SSH bridge security notices", () => {
   it("asks quietly to update Ovis on an SSH PC its server reaches without the protected channel, until OK", async () => {
@@ -42,6 +44,29 @@ describe("SSH bridge security notices", () => {
     expect(shown()).not.toContain("or run");
     await ok();
     expect(shown()).toBe("");
+  });
+
+  it("copies the whole stop command with one press, however long, and says Copied", async () => {
+    // a Mac's: the notice's one line cuts it long before its end (#7159)
+    const command = `[ "$(born_of=48213; LC_ALL=C TZ=UTC ps -o lstart= -p $born_of 2>/dev/null | sed 's/^ *//;s/ *$//;s/  */ /g')" = 'Mon Dec 15 09:41:07 2026' ] && case "$(ps -o args= -p 48213)" in *ovis-server*remote*) kill 48213;; esac`;
+    const copied = spyOn(clipboard, "copyText").mockImplementation(() => Promise.resolve(true));
+    const id = `ssh-old-copy-${crypto.randomUUID()}`;
+    await draw("Mac", id, { id, leftover_bridge: { command } });
+    expect(button("Copy")).toBeDefined();
+    await act(async () => { button("Copy")!.click(); });
+    expect(copied.mock.calls.map(([text]) => text)).toEqual([command]);
+    expect(button("Copied")).toBeDefined();
+    expect(button("OK")).toBeDefined();
+  });
+
+  it("offers no Copy without a stop command, or on the protected-channel notice", async () => {
+    const noCmd = `ssh-old-nocopy-${crypto.randomUUID()}`;
+    await draw("Office", noCmd, { id: noCmd, leftover_bridge: { command: null } });
+    expect(button("Copy")).toBeUndefined();
+    const fallback = `ssh-fallback-nocopy-${crypto.randomUUID()}`;
+    await draw("Desk", fallback, { id: fallback, bridge_fallback: true, leftover_bridge: { command: "kill 1234" } });
+    expect(shown()).toBe("Update Ovis on Desk for a safer connection.");
+    expect(button("Copy")).toBeUndefined();
   });
 
   it("renders nothing when the row has no bridge notice", async () => {

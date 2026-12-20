@@ -257,6 +257,7 @@ run_script scripts/render-crash-demo-regression.ts
 run_script scripts/recent-folders-part1-regression.ts
 run_script scripts/recent-folders-part2-regression.ts
 run_script scripts/unconfirmed-pc-notice-regression.ts
+run_script scripts/leftover-bridge-notice-regression.ts
 run_script scripts/notice-prompt-geometry-regression.ts
 run_script scripts/my-pcs-row-layout-regression.ts
 run_script scripts/browser-control-status-layout-regression.ts
