@@ -78,11 +78,12 @@ it("accepts one locally published harness page and reserves viewing for direct o
       expect((await query({ ...start, ...patch })).status).toBe(409);
     }
     const grant = (await query({ ...start, source: "user" })).body as { id: string; publisher: string };
-    expect(shared.list()[0]?.shared?.source).toBe("harness");
+    expect(shared.list()).toEqual([]);
     const view = { scope, action: "preview", id: grant.id };
     expect((await query(view)).status).toBe(403);
     const picture = { scope, action: "picture", ...grant, frame };
     expect((await query(picture)).status).toBe(200);
+    expect(shared.list()[0]?.shared?.source).toBe("harness");
     state.sdk = false;
     expect((await query(picture)).status).toBe(409);
     state.here = false;
@@ -107,8 +108,8 @@ it("accepts one locally published harness page and reserves viewing for direct o
     state.sdk = false;
     expect((await query(view)).status).toBe(409);
     const window = (await query({ ...start, source: "harness" })).body as { id: string; publisher: string };
-    expect(shared.list()[0]?.shared?.source).toBe("user");
     expect((await query({ ...picture, ...window })).status).toBe(200);
+    expect(shared.list()[0]?.shared?.source).toBe("user");
     expect((await query({ ...view, id: window.id })).body).toEqual({ frame });
     state.sdk = true;
     expect((await query({ ...picture, ...window })).status).toBe(409);

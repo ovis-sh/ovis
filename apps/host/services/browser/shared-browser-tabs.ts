@@ -39,9 +39,10 @@ export class SharedBrowserTabs {
   }
 
   private remove(id: string) {
+    const visible = this.entries.get(id)?.frame;
     this.entries.delete(id);
     if (!this.entries.size) { clearInterval(this.timer); this.timer = undefined; }
-    this.changed();
+    if (visible) this.changed();
   }
 
   private current(id: string, roster: SessionSnapshot) {
@@ -55,7 +56,9 @@ export class SharedBrowserTabs {
 
   list(): BrowserPanel[] {
     this.expire();
-    return [...this.entries.values()].map(e => e.panel);
+    // Registering a publisher may precede its first capture by several seconds. A blank
+    // document must never replace an open page or trigger a failed preview retry.
+    return [...this.entries.values()].flatMap(e => e.frame ? [e.panel] : []);
   }
 
   begin(ref: BrowserShare, roster: SessionSnapshot): BrowserPublisher | null {
@@ -69,7 +72,6 @@ export class SharedBrowserTabs {
     this.entries.set(id, { panel, publisher, seen: this.now(), generation: generation(pane), frame: null });
     this.timer ??= setInterval(() => this.expire(), 1000);
     this.timer.unref?.();
-    this.changed();
     return { id, publisher };
   }
 
@@ -79,8 +81,10 @@ export class SharedBrowserTabs {
     if (!entry || entry.publisher !== publisher || entry.panel.shared.source !== source) return false;
     if (frame === null) { this.remove(id); return true; }
     if (typeof frame !== "string" || frame.length > MAX_SHARED_JPEG || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(frame)) return false;
+    const first = !entry.frame;
     entry.seen = this.now();
     entry.frame = frame;
+    if (first) this.changed();
     return true;
   }
 
@@ -91,7 +95,7 @@ export class SharedBrowserTabs {
 
   place(id: string, roster: SessionSnapshot, paneId: unknown) {
     const entry = this.current(id, roster);
-    if (!entry) return;
+    if (!entry?.frame) return;
     const { panel } = entry;
     const tabId = roster.panes.find(p => p.pane_id === paneId)?.tab_id;
     const tabs = roster.panes.filter(p => p.tab_id === tabId);

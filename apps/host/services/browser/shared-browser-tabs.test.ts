@@ -21,10 +21,9 @@ it("publishes one opaque page, without putting its grant or pixels in the normal
   const shares = new SharedBrowserTabs(() => { changes++; });
   try {
     const { id, publisher } = shares.begin(ref, original)!;
-    const p = shares.list()[0]!;
-    expect(sharedTabSource(p.url)).toBe("harness");
-    expect(browserPanelUrl(p.url)).toBeNull();
-    expect(p.owners).toEqual([{ pane_id: "p", terminal_id: "t", tab_id: "a", placement: "pane" }]);
+    expect(shares.list()).toHaveLength(0);
+    expect(shares.place(id, original, "q")).toBeUndefined();
+    expect(changes).toBe(0);
     expect(shares.send(id, publisher, "user", original, jpeg)).toBe(false);
     expect(shares.send(id, "wrong", "harness", original, jpeg)).toBe(false);
     for (const bad of ["https://example.org", "data:image/svg+xml;base64,/9j/AA==", jpeg + "x".repeat(200_000), {}]) {
@@ -33,6 +32,11 @@ it("publishes one opaque page, without putting its grant or pixels in the normal
     expect(shares.preview(id, original)?.frame).toBeNull();
     expect(shares.send(id, publisher, "harness", original, jpeg)).toBe(true);
     expect(shares.preview(id, original)).toEqual({ frame: jpeg });
+    const p = shares.list()[0]!;
+    expect(sharedTabSource(p.url)).toBe("harness");
+    expect(browserPanelUrl(p.url)).toBeNull();
+    expect(p.owners).toEqual([{ pane_id: "p", terminal_id: "t", tab_id: "a", placement: "pane" }]);
+    expect(shares.send(id, publisher, "harness", original, jpeg)).toBe(true);
     expect(JSON.stringify(shares.list())).not.toContain(publisher);
     expect(JSON.stringify(shares.list())).not.toContain(jpeg);
     expect(changes).toBe(1);
@@ -65,7 +69,8 @@ it("does not inherit a terminal, moved workspace, changed agent, old runtime, or
 it("ties a separate tab to the original source, showing a terminal again on split or agent launch", () => {
   const shares = new SharedBrowserTabs(() => {});
   try {
-    const { id } = shares.begin(ref, original)!;
+    const { id, publisher } = shares.begin(ref, original)!;
+    expect(shares.send(id, publisher, "harness", original, jpeg)).toBe(true);
     expect(shares.place(id, original, "p")).toBeUndefined();
     expect(shares.place(id, snapshot(agent, { ...view, workspace_id: "other" }), "q")).toBeUndefined();
     expect(shares.place(id, original, "q")?.owners.at(-1)?.placement).toBe("tab");
