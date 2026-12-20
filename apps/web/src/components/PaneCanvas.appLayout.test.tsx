@@ -34,7 +34,6 @@ const snapshot: SessionSnapshot = {
 };
 
 describe("the pane canvas on a PC the Herdr app lays out", () => {
-  const descriptors = new Map<string, PropertyDescriptor | undefined>();
   let page: Page;
   let phone = false;
   let mediaListeners = new Set<() => void>();
@@ -64,19 +63,11 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
     Object.defineProperty(page.window, "cancelAnimationFrame", { configurable: true, value: () => {} });
     Object.defineProperty(page.window.navigator, "platform", { configurable: true, value: "Linux" });
     Object.defineProperty(page.window.document, "visibilityState", { configurable: true, value: "visible" });
-    for (const [key, value] of Object.entries({ localStorage: page.window.localStorage, HTMLElement: page.window.HTMLElement })) {
-      descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-      Object.defineProperty(globalThis, key, { configurable: true, value });
-    }
+    page.setGlobals({ localStorage: page.window.localStorage });
   });
 
   afterEach(async () => {
     await page.close();
-    for (const [key, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    descriptors.clear();
   });
 
   let actions: (target: HerdrPane) => RowMenuItem[] = () => [];
@@ -372,9 +363,9 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
     expect(asking()).toHaveLength(0);
   });
 
-  it("asks before the title's Close stops a working or blocked agent, as the menu's Close does", async () => {
-    for (const agent_status of ["working", "blocked"] as const) {
-      const busy: SessionSnapshot = { ...snapshot, panes: [snapshot.panes[0]!, { ...snapshot.panes[1]!, agent_status }] };
+  it("asks before the title's Close stops a working, blocked or background agent, as the menu's Close does", async () => {
+    for (const state of [{ agent_status: "working" }, { agent_status: "blocked" }, { agent_status: "done", background_wait: true }] as const) {
+      const busy: SessionSnapshot = { ...snapshot, panes: [snapshot.panes[0]!, { ...snapshot.panes[1]!, ...state }] };
       expect(await pressClose(busy, "p2")).toEqual([]);
       expect(asking()).toHaveLength(1);
       // the pressed Close holds the focus before the confirmation opens, so Cancel hands it back there (Safari focuses no clicked button)
