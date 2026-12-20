@@ -144,30 +144,6 @@ export function createSurface(client: OvisSurfaceClient, filter: SurfaceFilter =
   };
 }
 
-/** Recursively copies only own enumerable properties onto null-prototype objects so inherited/prototype keys cannot sneak past validation. */
-function cleanValue(value: unknown, seen: WeakSet<object>): unknown {
-  if (value === null || typeof value !== "object") return value;
-  if (seen.has(value)) return value;
-  seen.add(value);
-  try {
-    if (Array.isArray(value)) {
-      return value.map((item) => cleanValue(item, seen));
-    }
-    const clean = Object.create(null) as Record<string, unknown>;
-    for (const key of Object.keys(value as Record<string, unknown>)) {
-      Object.defineProperty(clean, key, {
-        value: cleanValue((value as Record<string, unknown>)[key], seen),
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-    return clean;
-  } finally {
-    seen.delete(value);
-  }
-}
-
 function asObjectInput(input: unknown, toolName: string): Record<string, unknown> {
   if (input === undefined || input === null) return Object.create(null) as Record<string, unknown>;
   if (typeof input !== "object" || Array.isArray(input)) {
@@ -177,7 +153,26 @@ function asObjectInput(input: unknown, toolName: string): Record<string, unknown
       message: `Input for ${toolName} must be a JSON object.`,
     });
   }
-  return cleanValue(input, new WeakSet()) as Record<string, unknown>;
+  // Copy own keys without recursing through potentially deep, not-yet-validated JSON.
+  const root = Object.create(null) as Record<string, unknown>;
+  const copies = new WeakMap<object, object>([[input, root]]);
+  const pending: [object, object][] = [[input, root]];
+  for (const [source, target] of pending) {
+    for (const [key, value] of Object.entries(source)) {
+      let copy: unknown = value;
+      if (value !== null && typeof value === "object") {
+        copy = copies.get(value);
+        if (copy === undefined) {
+          const child: object = Array.isArray(value) ? new Array(value.length) : Object.create(null);
+          copies.set(value, child);
+          pending.push([value, child]);
+          copy = child;
+        }
+      }
+      Object.defineProperty(target, key, { value: copy, enumerable: true, writable: true, configurable: true });
+    }
+  }
+  return root;
 }
 
 function formatIssuePath(path: readonly PropertyKey[]): string {
@@ -209,7 +204,7 @@ function valueAtPath(root: Record<string, unknown>, path: readonly PropertyKey[]
 }
 
 function isMissingRequiredIssue(issue: z.ZodError["issues"][number], args: Record<string, unknown>): boolean {
-  if (issue.code !== "invalid_type" && issue.code !== "invalid_union") return false;
+  if (issue.code !== "invalid_type" && issue.code !== "invalid_union" && issue.code !== "invalid_value") return false;
   const lastSegment = issue.path[issue.path.length - 1];
   return typeof lastSegment === "string" && valueAtPath(args, issue.path) === undefined;
 }

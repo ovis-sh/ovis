@@ -6,8 +6,7 @@
  * internal names. Nothing here reads a file or the network.
  */
 
-import { mcpHelp } from "./mcp-server.ts";
-import { sdkHelp } from "./sdk-cmd.ts";
+import { mcpHelp, sdkHelp } from "./sdk-help.ts";
 
 export type Command = "start" | "stop" | "status" | "audit" | "pair" | "link" | "logout" | "phone" | "phone-setup" | "tui" | "sdk" | "mcp" | "skill";
 

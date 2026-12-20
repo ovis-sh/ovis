@@ -45,17 +45,6 @@ function normalizeJsonSchemaNode(node: Record<string, unknown>): void {
     node["anyOf"] = (node["type"] as readonly string[]).map((t) => ({ type: t }));
     delete node["type"];
   }
-  if (node["type"] === "object") {
-    // Zod v4 emits `propertyNames: { type: "string" }` for `z.record(z.string(), ...)`.
-    if (typeof node["propertyNames"] === "object" && node["propertyNames"] !== null) {
-      delete node["propertyNames"];
-    }
-    // Unconstrained `z.record(z.string(), z.unknown())` -> plain `{ type: "object" }`.
-    const ap = node["additionalProperties"];
-    if (typeof ap === "object" && ap !== null && !Array.isArray(ap) && Object.keys(ap as Record<string, unknown>).length === 0) {
-      delete node["additionalProperties"];
-    }
-  }
   if (typeof node["properties"] === "object" && node["properties"] !== null) {
     for (const prop of Object.values(node["properties"] as Record<string, unknown>)) {
       if (typeof prop === "object" && prop !== null && !Array.isArray(prop)) {
@@ -86,7 +75,16 @@ function toSurfaceJsonSchema(schema: z.ZodType): JsonSchemaObject {
 }
 
 const NON_EMPTY = z.string().min(1);
-const ANY_OBJECT = z.record(z.string(), z.unknown());
+// z.record drops an own "__proto__" key. Validate the cleaned record without rebuilding it.
+const ANY_OBJECT = z.custom<Record<string, unknown>>(
+  (value) => value !== null && typeof value === "object" && !Array.isArray(value),
+).meta({ type: "object" });
+const ENV = ANY_OBJECT.refine((value) => Object.values(value).every((item) => typeof item === "string"))
+  .meta({ type: "object", additionalProperties: { type: "string" } });
+
+// Unlike z.int(), unbounded SDK fields accept all integral JSON numbers.
+const NON_NEGATIVE_INTEGER = z.number().min(0).refine(Number.isInteger).meta({ type: "integer" });
+const POSITIVE_INTEGER = z.number().min(1).refine(Number.isInteger).meta({ type: "integer" });
 
 const MACHINE_ID_PROP = {
   machineId: z.string().optional().meta({ description: "Target machine id (defaults to local)." }),
@@ -422,14 +420,14 @@ const SURFACE_SPECS: readonly SurfaceEntrySpec[] = [
       ...SESSION_PANE_FIELDS,
       answer: z.strictObject({
         prompt_id: NON_EMPTY,
-        option_index: z.int().min(0).optional(),
-        option_indices: z.array(z.int().min(0)).optional(),
+        option_index: NON_NEGATIVE_INTEGER.optional(),
+        option_indices: z.array(NON_NEGATIVE_INTEGER).optional(),
         custom_text: z.string().optional(),
         step_back: z.boolean().optional(),
         step_next: z.boolean().optional(),
-        step_index: z.int().min(0).optional(),
+        step_index: NON_NEGATIVE_INTEGER.optional(),
         draft: z.strictObject({
-          option_indices: z.array(z.int().min(0)),
+          option_indices: z.array(NON_NEGATIVE_INTEGER),
           custom_text: z.string(),
         }).optional(),
       }),
@@ -632,8 +630,8 @@ const SURFACE_SPECS: readonly SurfaceEntrySpec[] = [
     schema: z.strictObject({
       ...THREAD_SCOPE_FIELDS,
       cursor: z.string().optional(),
-      max_bytes: z.int().min(1).optional(),
-      wait_ms: z.int().min(1).optional(),
+      max_bytes: POSITIVE_INTEGER.optional(),
+      wait_ms: POSITIVE_INTEGER.optional(),
       limit: z.int().min(1).max(200).optional(),
       view: z.enum(["messages", "full"]).optional(),
     }),
@@ -752,7 +750,7 @@ const SURFACE_SPECS: readonly SurfaceEntrySpec[] = [
       ...THREAD_SCOPE_FIELDS,
       force: z.boolean().optional(),
       graceful: z.boolean().optional(),
-      wait_ms: z.int().min(1).optional(),
+      wait_ms: POSITIVE_INTEGER.optional(),
     }),
   },
   {
@@ -818,7 +816,7 @@ const SURFACE_SPECS: readonly SurfaceEntrySpec[] = [
       ...TERMINAL_PANE_FIELDS,
       source: z.enum(["visible", "recent", "recent_unwrapped", "detection"]).optional(),
       format: z.enum(["text", "ansi"]).optional(),
-      lines: z.int().min(0).optional(),
+      lines: NON_NEGATIVE_INTEGER.optional(),
     }),
   },
   {
@@ -902,7 +900,7 @@ const SURFACE_SPECS: readonly SurfaceEntrySpec[] = [
       agent: AGENT_LAUNCH_SCHEMA.optional(),
       first_message: z.string().optional(),
       first_message_connection: z.string().optional(),
-      env: z.record(z.string(), z.string()).optional(),
+      env: ENV.optional(),
     }),
   },
   {
@@ -937,7 +935,7 @@ const SURFACE_SPECS: readonly SurfaceEntrySpec[] = [
       agent: AGENT_LAUNCH_SCHEMA.optional(),
       first_message: z.string().optional(),
       first_message_connection: z.string().optional(),
-      env: z.record(z.string(), z.string()).optional(),
+      env: ENV.optional(),
     }),
   },
   {
