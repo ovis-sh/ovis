@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
 
+import { stubGlobals } from "./test-helpers.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { CONVERSATION_ANSWER_MAX_BYTES, CONVERSATION_ANSWERS_BYTES, CONVERSATION_ANSWERS_KEPT, fetchPaneConversation, fetchPaneTranscript, conversationAnswerBytes, paneSessionsMoving, peekPaneConversation, pinPaneConversation, prefetchPaneConversation, PRESS_READ_MS, unpinPaneConversation } from "./api.ts";
 import { observePaneSessions, paneCommandScope, paneSessionEvents } from "./liveSessions.ts";
@@ -9,12 +10,9 @@ import { forgetWaitingSends, settleWaitingSends, waitingBaseline, waitingKey } f
 import type { ConversationResponse } from "../../../../packages/protocol/protocol.ts";
 
 const realFetch = globalThis.fetch;
-const globals = globalThis as unknown as { window?: unknown };
-const realWindow = globals.window;
 let restoreClock: (() => void) | undefined;
 afterEach(() => {
   globalThis.fetch = realFetch;
-  globals.window = realWindow;
   restoreClock?.();
   restoreClock = undefined;
   observePaneSessions([{ id: "local", snapshot: { panes: [] } }], paneSessionEvents());
@@ -276,7 +274,8 @@ describe("conversation read started by a press", () => {
 
   /** A press held past its read's answer (a click lasts 50-150 ms): the answer is in the cache before the chat mounts. */
   async function heldPast(paneId: string, before?: ConversationResponse): Promise<void> {
-    for (let turn = 0; turn < 50 && peekPaneConversation(paneId, "local", 10) === before; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+    await settleRefresh();
+    expect(peekPaneConversation(paneId, "local", 10)).not.toBe(before);
   }
 
   async function mount(paneId: string): Promise<{ drawn: ConversationResponse | undefined; read: ConversationResponse }> {
@@ -307,20 +306,19 @@ describe("conversation read started by a press", () => {
 
   it("is not taken once it failed: the chat that mounts after it asks the server again (#2593)", async () => {
     let status = 503;
-    let failed!: () => void;
-    const failure = new Promise<void>((resolve) => { failed = resolve; });
+    const failed = Promise.withResolvers<void>();
     const sent: string[] = [];
     globalThis.fetch = (async (url: string) => {
       sent.push(String(url));
       if (status === 200) return Response.json({ source: "claude-transcript", history_id: "history-a", cursor: null, turns: [] }, { headers: { etag: '"a"' } });
       const response = Response.json({ error: { code: "conversation_read_pending", message: "retry" } }, { status });
       const body = response.json.bind(response);
-      response.json = async () => { try { return await body(); } finally { failed(); } };
+      response.json = async () => { try { return await body(); } finally { failed.resolve(); } };
       return response;
     }) as typeof fetch;
     prefetchPaneConversation("press:failed", "local", 10);
-    await failure;
-    await new Promise((resolve) => setImmediate(resolve));
+    await failed.promise;
+    await settleRefresh();
     status = 200;
     const mounted = await fetchPaneConversation("press:failed", "local", { prompts: 10, fresh: true });
     expect(mounted.history_id).toBe("history-a");
@@ -338,8 +336,7 @@ describe("conversation read started by a press", () => {
   it("is not taken by another page, PC or page size, nor once its press is old", async () => {
     const sent = answering();
     let now = 0;
-    const clock = spyOn(performance, "now").mockImplementation(() => now);
-    restoreClock = () => { clock.mockRestore(); };
+    using _clock = spyOn(performance, "now").mockImplementation(() => now);
     prefetchPaneConversation("press:p4", "local", 10);
     await fetchPaneConversation("press:p4", "local", { prompts: 25 });
     await fetchPaneConversation("press:p4", "pc-a", { prompts: 10 });
@@ -409,7 +406,8 @@ describe("conversation read started by a press", () => {
     history = "session-b";
     paneSessionsMoving("gap-pc");
     first.resolve();
-    for (let turn = 0; turn < 50 && sent.length < 2; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+    await settleRefresh();
+    expect(sent).toHaveLength(2);
     expect(peekPaneConversation("press:gap", "gap-pc", 10)?.history_id).not.toBe("session-a");
     const mounted = await fetchPaneConversation("press:gap", "gap-pc", { prompts: 10, fresh: true });
     expect(mounted.history_id).toBe("session-b");
@@ -424,7 +422,7 @@ describe("conversation read started by a press", () => {
     }) as typeof fetch;
     named("local", { "press:unnamed": null });
     prefetchPaneConversation("press:unnamed", "local", 10);
-    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toEqual([]);
     history = "session-b";
     named("local", { "press:unnamed": null });
     const { read } = await mount("press:unnamed");
@@ -469,16 +467,15 @@ describe("conversation read started by a press", () => {
       return Response.json({ source: "claude-transcript", history_id: history, cursor: null, turns: [] }, { headers: { etag: `"${history}"` } });
     }) as typeof fetch;
     let now = 0;
-    const clock = spyOn(performance, "now").mockImplementation(() => now);
-    restoreClock = () => { clock.mockRestore(); };
+    using _clock = spyOn(performance, "now").mockImplementation(() => now);
     prefetchPaneConversation("press:late", "local", 10);
     now = PRESS_READ_MS;
     const mounted = fetchPaneConversation("press:late", "local", { prompts: 10, fresh: true });
-    for (let turn = 0; turn < 50 && answers.length < 2; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(answers).toHaveLength(2);
     answers[1]!("newer");
     await mounted;
     answers[0]!("older");
-    for (let turn = 0; turn < 50 && peekPaneConversation("press:late", "local", 10)?.history_id === "newer"; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+    await settleRefresh();
     expect(peekPaneConversation("press:late", "local", 10)?.history_id).toBe("newer");
   });
 });
@@ -645,15 +642,15 @@ function refreshClock(): { advance(ms: number): void; pending(): number } {
   let next = 1;
   const timers = new Map<number, { at: number; callback: () => void }>();
   const clock = spyOn(performance, "now").mockImplementation(() => now);
-  restoreClock = () => { clock.mockRestore(); };
-  globals.window = {
+  const restore = stubGlobals({ window: {
     setTimeout(callback: () => void, delay: number): number {
       const id = next++;
       timers.set(id, { at: now + delay, callback });
       return id;
     },
     clearTimeout(id: number | undefined): void { if (id !== undefined) timers.delete(id); },
-  };
+  } });
+  restoreClock = () => { clock.mockRestore(); restore(); };
   return {
     advance(ms: number): void {
       now += ms;
@@ -666,9 +663,9 @@ function refreshClock(): { advance(ms: number): void; pending(): number } {
   };
 }
 
-async function settleRefresh(): Promise<void> {
-  for (let step = 0; step < 20; step++) await Promise.resolve();
-}
+// The fake fetches return in-memory responses. Let their promise chains finish before
+// advancing the test clock or checking that a late body did not change the cache.
+const settleRefresh = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function pushedRefresh(): ConversationRefresh {
   const refresh = new ConversationRefresh();
@@ -1097,70 +1094,75 @@ describe("conversation invalidation refresh", () => {
   });
 });
 
-it.each([200, 409])("a timed-out read cannot replace or clear the last conversation ETag after a late %s response", async (status) => {
-  const originalTimer = globalThis.setTimeout;
-  const clock = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay: number) => originalTimer(callback, delay === 15_000 ? 10 : delay)) as typeof setTimeout);
-  try {
-    const pane = "deadline-cache:p1";
-    globalThis.fetch = (async (_url: string) => Response.json({ source: "codex-transcript", turns: [], cursor: null }, { headers: { etag: '"current"' } })) as typeof fetch;
-    const current = await fetchPaneConversation(pane);
-    let resolve!: (body: ConversationResponse) => void;
-    const late = new Promise<ConversationResponse>((done) => { resolve = done; });
-    const lateResponse = Response.json({}, { status, headers: { etag: '"obsolete"' } });
-    lateResponse.json = () => late;
-    globalThis.fetch = (async (_url: string) => lateResponse) as typeof fetch;
-    await expect(fetchPaneConversation(pane)).rejects.toThrow("timed out");
-    resolve({ source: "codex-transcript", turns: [], cursor: null });
-    await Promise.resolve();
-    const asked: (string | null)[] = [];
-    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-      asked.push(new Headers(init?.headers).get("if-none-match"));
-      return new Response(null, { status: 304 });
-    }) as typeof fetch;
-    expect(await fetchPaneConversation(pane)).toBe(current);
-    expect(asked).toEqual(['"current"']);
-  } finally { clock.mockRestore(); }
-});
-
-it.each([200, 409])("an aborted screen's late %s body cannot replace or purge the current cache", async (status) => {
-  const pane = `aborted-cache:${status}`;
-  globalThis.fetch = (async () => Response.json({ source: "claude-transcript", history_id: "H1", turns: [], cursor: null }, { headers: { etag: '"current"' } })) as unknown as typeof fetch;
-  const current = await fetchPaneConversation(pane);
-  const late = Promise.withResolvers<ConversationResponse>();
-  const bodyStarted = Promise.withResolvers<void>();
+function delayedBody(status: number) {
+  const started = Promise.withResolvers<void>();
+  const body = Promise.withResolvers<ConversationResponse>();
   const response = Response.json({}, { status, headers: { etag: '"obsolete"' } });
-  response.json = () => { bodyStarted.resolve(); return late.promise; };
-  globalThis.fetch = (async () => response) as unknown as typeof fetch;
-  const screen = new AbortController();
-  const pending = fetchPaneConversation(pane, "local", { signal: screen.signal });
-  await bodyStarted.promise;
-  screen.abort();
-  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-  late.resolve({ source: "claude-transcript", history_id: "obsolete", turns: [], cursor: null });
-  await settleRefresh();
-  expect(peekPaneConversation(pane)).toBe(current);
-});
+  response.json = () => { started.resolve(); return body.promise; };
+  return { response, started: started.promise, finish: body.resolve };
+}
 
+async function expectCached(pane: string, current: ConversationResponse, prompts?: number) {
+  expect(peekPaneConversation(pane, "local", prompts)).toBe(current);
+  const etags: (string | null)[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    etags.push(new Headers(init?.headers).get("if-none-match"));
+    return new Response(null, { status: 304 });
+  }) as typeof fetch;
+  expect(await fetchPaneConversation(pane, "local", { prompts })).toBe(current);
+  expect(etags).toEqual(['"current"']);
+}
+
+for (const cause of ["deadline", "screen abort"] as const) {
+  it.each([200, 409])(`a late %s body keeps the current conversation and ETag after ${cause}`, async (status) => {
+    const pane = `abandoned-${cause}-${status}`;
+    const source = cause === "deadline" ? "codex-transcript" : "claude-transcript";
+    globalThis.fetch = (async (_url: string) => Response.json({
+      source, ...(cause === "deadline" ? {} : { history_id: "H1" }), turns: [], cursor: null,
+    }, { headers: { etag: '"current"' } })) as typeof fetch;
+    const current = await fetchPaneConversation(pane);
+    const late = delayedBody(status);
+    let signal: AbortSignal | null = null;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      signal = init?.signal ?? null;
+      return late.response;
+    }) as typeof fetch;
+    const screen = new AbortController();
+    if (cause === "deadline") jest.useFakeTimers();
+    try {
+      const pending = fetchPaneConversation(pane, "local", cause === "deadline" ? {} : { signal: screen.signal });
+      await late.started;
+      if (cause === "deadline") {
+        jest.advanceTimersByTime(14_999);
+        expect(signal).toMatchObject({ aborted: false });
+        jest.advanceTimersByTime(1);
+        await expect(pending).rejects.toThrow("timed out");
+      } else {
+        screen.abort();
+        await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      }
+      expect(signal).toMatchObject({ aborted: true });
+    } finally { if (cause === "deadline") jest.useRealTimers(); }
+    late.finish({ source, history_id: "obsolete", turns: [], cursor: null });
+    await settleRefresh();
+    await expectCached(pane, current);
+  });
+}
 
 describe("screen cancellation across press and session reads", () => {
   it.each([200, 409])("cancels only the taken press read, keeping a newer cache after its late %s body", async (status) => {
     const pane = `press:cancel:${status}`;
     named("local", { [pane]: "a" });
-    const late = Promise.withResolvers<ConversationResponse>();
-    const bodyStarted = Promise.withResolvers<void>();
+    const late = delayedBody(status);
     const signals: AbortSignal[] = [];
     let calls = 0;
     globalThis.fetch = (async (_url: string, init?: RequestInit) => {
       signals.push(init!.signal as AbortSignal);
-      if (++calls === 1) {
-        const response = Response.json({}, { status });
-        response.json = () => { bodyStarted.resolve(); return late.promise; };
-        return response;
-      }
+      if (++calls === 1) return late.response;
       return Response.json({ source: "claude-transcript", history_id: "current", turns: [], cursor: null }, { headers: { etag: '"current"' } });
     }) as unknown as typeof fetch;
     prefetchPaneConversation(pane, "local", 10);
-    await bodyStarted.promise;
+    await late.started;
     const screen = new AbortController();
     const adopted = fetchPaneConversation(pane, "local", { prompts: 10, signal: screen.signal });
     const newer = await fetchPaneConversation(pane, "local", { prompts: 10 });
@@ -1168,13 +1170,9 @@ describe("screen cancellation across press and session reads", () => {
     screen.abort();
     await expect(adopted).rejects.toMatchObject({ name: "AbortError" });
     expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
-    late.resolve({ source: "claude-transcript", history_id: "obsolete", turns: [], cursor: null });
+    late.finish({ source: "claude-transcript", history_id: "obsolete", turns: [], cursor: null });
     await settleRefresh();
-    expect(peekPaneConversation(pane, "local", 10)).toBe(newer);
-    const etags: (string | null)[] = [];
-    globalThis.fetch = (async (_url: string, init?: RequestInit) => { etags.push(new Headers(init?.headers).get("if-none-match")); return new Response(null, { status: 304 }); }) as unknown as typeof fetch;
-    expect(await fetchPaneConversation(pane, "local", { prompts: 10 })).toBe(newer);
-    expect(etags).toEqual(['"current"']);
+    await expectCached(pane, newer, 10);
   });
 
   it("an already hidden screen neither starts a request nor consumes another screen's pending press", async () => {
