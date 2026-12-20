@@ -66,7 +66,10 @@ if (signInReturn === null && reader === null && !query.get("settings")) {
     loadChatView();
   } else if (openingView === "terminal") {
     void preloadGhostty();
-    void monoFaceArrived(initialSettings.terminalFontSize);
+    // Defer terminal font preload past window.load so navigation never blocks if a font fetch is slow.
+    const preloadMono = () => { void monoFaceArrived(initialSettings.terminalFontSize); };
+    if (document.readyState === "complete") preloadMono();
+    else window.addEventListener("load", preloadMono, { once: true });
   }
 }
 

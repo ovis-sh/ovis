@@ -1,5 +1,7 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { MachineContext } from "./lib/machineContext.tsx";
+import { availableTarget, loadRecentTargets, rememberTarget, RECENT_KEY } from "./lib/machinePalette.ts";
+import { usePhoneSheetBack } from "./lib/sheetHistory.ts";
 import { openPresentation } from "./lib/filePresentation.ts";
 import { liveGroupKeys } from "./lib/namedAgentGroups.ts";
 import { ownWindowHere } from "./lib/account/addThisPc.ts";
@@ -140,9 +142,27 @@ export function AppDialogs({
   sessionHistoryWorkspace, filesDialog, prOverviewOpen, onClosePrOverview, workspacePrDialog, onCloseWorkspacePr, onOpenGitUrl, onOpenNewWorkspace
 }: AppDialogsProps) {
   const t = useT();
+  const paletteCanCloseRef = useRef<() => boolean>(() => true);
+  useEffect(() => { if (!paletteOpen) paletteCanCloseRef.current = () => true; }, [paletteOpen]);
+  usePhoneSheetBack(() => (paletteCanCloseRef.current() ? (setPaletteOpen(false), undefined) : false), paletteOpen);
+
+  const recentMachineIds = JSON.stringify(sidebarMachines.map((machine) => machine.id));
+  const selectedAvailable = selectedPaneId !== null && availableTarget(sidebarMachines, { machineId: selectedMachineId, paneId: selectedPaneId }) !== null;
+  useEffect(() => {
+    if (selectedPaneId === null || !selectedAvailable) return;
+    const ids = JSON.parse(recentMachineIds) as string[];
+    const recent = loadRecentTargets(
+      (key) => window.localStorage.getItem(key),
+      [selectedMachineId, ...ids.filter((id) => id !== selectedMachineId)],
+    );
+    try {
+      window.localStorage.setItem(RECENT_KEY, JSON.stringify(rememberTarget({ machineId: selectedMachineId, paneId: selectedPaneId }, recent)));
+    } catch { /* private mode: keep this page's history */ }
+  }, [selectedPaneId, selectedMachineId, recentMachineIds, selectedAvailable]);
+
   return (
     <>
-      {newSessionOpen && <MachineContext.Provider value={newSessionMachineId}><LazySurface mode="sheet" label={t("New workspace")} onClose={closeNewSession} resetKey={newSessionMachineId}><NewSessionDialog
+      {newSessionOpen && <MachineContext.Provider value={newSessionMachineId}><LazySurface mode="sheet" onClose={closeNewSession} resetKey={newSessionMachineId}><NewSessionDialog
         key={newSessionMachineId}
         machineName={machines.find((m) => m.id === newSessionMachineId)?.name ?? newSessionMachineId}
         worktrees={machines.find((m) => m.id === newSessionMachineId)?.snapshot?.workspaces.flatMap((workspace) => workspace.worktree?.is_linked_worktree ? [workspace.worktree.checkout_path] : []) ?? []}
@@ -229,10 +249,10 @@ export function AppDialogs({
           || !machinesRef.current.find((m) => m.id === machineId)?.snapshot?.panes.some((p) => p.pane_id === opened.pane_id));
       }} /></LazySurface>}
       {unsentFor && <LazySurface mode="sheet" onClose={closeUnsent} resetKey={unsentFor}><UnsentTextDialog machines={machines} target={unsentFor} canRecover={unsentFor.pane.agent != null} onClose={closeUnsent} onRecover={recover} /></LazySurface>}
-      {paletteOpen && <LazySurface mode="modal" label={t("Command palette")} onClose={() => setPaletteOpen(false)} resetKey={selectedMachineId}><CommandPalette key={selectedMachineId} machines={sidebarMachines} onSelect={selectTarget} open={paletteOpen} initialQuery={paletteQuery} onClose={() => setPaletteOpen(false)} snapshot={snapshot} online={selectedMachine?.state === "connected"} selectedPaneId={selectedPaneId}
+      {paletteOpen && <LazySurface mode="modal" onClose={() => setPaletteOpen(false)} resetKey={selectedMachineId}><CommandPalette key={selectedMachineId} machines={sidebarMachines} onSelect={selectTarget} open={paletteOpen} initialQuery={paletteQuery} onClose={() => setPaletteOpen(false)} manageBack={false} canCloseRef={paletteCanCloseRef} snapshot={snapshot} online={selectedMachine?.state === "connected"} selectedPaneId={selectedPaneId}
         view={terminalPeek !== null ? "terminal" : view} actions={actions} watching={viewOnly(selectedMachineId)} /></LazySurface>}
       {prOverviewOpen && <MachineContext.Provider value={selectedMachineId}>
-        <LazySurface mode="modal" label={t("Pull requests")} onClose={onClosePrOverview} resetKey={selectedMachineId}>
+        <LazySurface mode="modal" onClose={onClosePrOverview} resetKey={selectedMachineId}>
           <PullRequestsOverviewDialog
             open={prOverviewOpen}
             machineName={selectedMachine?.name ?? selectedMachineId}

@@ -429,8 +429,6 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
   const keyboard = useSyncExternalStore(keyboardControl.subscribe, keyboardView, keyboardView);
   const barRef = useRef<HTMLDivElement | null>(null);
   const rowRef = useRef<HTMLDivElement | null>(null);
-  const startSentinelRef = useRef<HTMLSpanElement | null>(null);
-  const endSentinelRef = useRef<HTMLSpanElement | null>(null);
   useLayoutEffect(() => {
     const bar = barRef.current;
     if (!bar) return;
@@ -464,23 +462,23 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
   const attachTo = useRef<((files: File[]) => void) | null>(null);
   useLayoutEffect(() => {
     const row = rowRef.current;
-    const start = startSentinelRef.current;
-    const end = endSentinelRef.current;
     if (!row) return;
-    if (typeof IntersectionObserver === "function" && start && end) {
+    const first = row.firstElementChild;
+    const last = row.lastElementChild;
+    if (typeof IntersectionObserver === "function" && first && last) {
       const io = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
             const visible = (entry.rootBounds?.width ?? 1) > 0;
-            const past = visible && !entry.isIntersecting;
-            if (entry.target === start) row.toggleAttribute("data-overflow-start", past);
-            else if (entry.target === end) row.toggleAttribute("data-overflow-end", past);
+            const past = visible && entry.intersectionRatio < 0.99;
+            if (entry.target === first) row.toggleAttribute("data-overflow-start", past);
+            if (entry.target === last) row.toggleAttribute("data-overflow-end", past);
           }
         },
-        { root: row, threshold: 0 },
+        { root: row, threshold: 0.99 },
       );
-      io.observe(start);
-      io.observe(end);
+      io.observe(first);
+      if (last !== first) io.observe(last);
       return () => io.disconnect();
     }
     let frame = 0;
@@ -652,9 +650,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
       </KeyPanel>}
       {pinnedStart}
       <div className={cn(KEY_ROW_BASE_CLASS, floating ? "gap-[var(--space-half)]" : "gap-[var(--space-1)]")} ref={rowRef}>
-        <span ref={startSentinelRef} aria-hidden="true" className={cn("flex-none w-px h-px pointer-events-none", floating ? "-mr-[calc(var(--space-half)+1px)]" : "-mr-[calc(var(--space-1)+1px)]")} />
         {rowItems.map(renderItem)}
-        <span ref={endSentinelRef} aria-hidden="true" className={cn("flex-none w-px h-px pointer-events-none", floating ? "-ml-[calc(var(--space-half)+1px)]" : "-ml-[calc(var(--space-1)+1px)]")} />
       </div>
       {pinnedEnd}
       {onAttach && <input ref={picker} type="file" multiple hidden onChange={(event) => {

@@ -88,9 +88,12 @@ export function useEdgeFades(ref: RefObject<HTMLElement | null>, axis: "block" |
     list.addEventListener("scroll", schedule, { passive: true });
     const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     resized?.observe(list);
+    const changed = typeof MutationObserver === "undefined" ? null : new MutationObserver(schedule);
+    changed?.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class"] });
     return () => {
       list.removeEventListener("scroll", schedule);
       resized?.disconnect();
+      changed?.disconnect();
       cancel?.();
     };
   }, [ref, axis]);

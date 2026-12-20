@@ -733,6 +733,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const offSocketDisconnect = socket.onDisconnect(syncSocketState);
       const offCarrierSync = socket.onCarrier(syncSocketState);
       const offCarrierLostSync = socket.onCarrierLost(syncSocketState);
+      const offReadinessSync = socket.onReadiness(syncSocketState);
       const onOffline = (): void => syncSocketState();
       const onVisibilitySync = (): void => {
         if (document.visibilityState !== "hidden") syncSocketState();
@@ -860,6 +861,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         offSocketDisconnect();
         offCarrierSync();
         offCarrierLostSync();
+        offReadinessSync();
         window.removeEventListener("offline", onOffline);
         document.removeEventListener("visibilitychange", onVisibilitySync);
         observer.disconnect();

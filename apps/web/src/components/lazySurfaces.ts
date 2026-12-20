@@ -12,4 +12,3 @@ export const PullRequestsOverviewDialog = lazyComponent(() => import("./PullRequ
 export const WorktreeRequestDialog = lazyComponent(() => import("./WorktreeDialog.tsx").then((m) => m.WorktreeRequestDialog));
 export const KeyBarMic = lazyComponent(() => import("./KeyBarMic.tsx").then((m) => m.KeyBarMic));
 export const SideQuestions = lazyComponent(() => import("./SideQuestions.tsx").then((m) => m.SideQuestions));
-export const TerminalInput = lazyComponent(() => import("./TerminalInput.tsx").then((m) => m.TerminalInput));
