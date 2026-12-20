@@ -1,6 +1,6 @@
 import { fetchPaneConversation, fetchPaneScroll, fetchPaneSelection, scrollPane } from "./api.ts";
 import { copyText, hasNativeClipboardWrite } from "./clipboard.ts";
-import { pulseSelection } from "./copyPulse.ts";
+import { cancelPulseSelection, pulseSelection } from "./copyPulse.ts";
 import { unwrapAgentRows } from "./agentCopy.ts";
 import { wheelSteps } from "./wheelSteps.ts";
 import { terminalScreen } from "./terminalScreen.ts";
@@ -371,6 +371,7 @@ export function createMouseSelection(m: TerminalMount) {
       // a selection is the user's own copy: no program's copy fills the clipboard over it
       if (terminalScreen(term).hasSelection()) cancelCopy();
       else {
+        cancelPulseSelection(host);
         m.copiedText = null;
         m.selectionGeneration++;
         setSelectionQuote(null);

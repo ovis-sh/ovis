@@ -5,7 +5,7 @@
   the copy inside a user gesture.
 - Copying a terminal selection briefly pulses the copied cell boxes as visual confirmation.
 - Single Korean 2-set jamo typed under sticky Ctrl or Alt modifiers on a phone keyboard now send
-  their corresponding QWERTY chords (such as `Ctrl + ㅊ` for `Ctrl+C`).
+  their corresponding QWERTY chords (such as `Ctrl+C` from the 2-set C-key jamo).
 
 ### Fixed
 - Touch-selection drags no longer stall when streaming terminal output detaches the row node that

@@ -608,7 +608,8 @@ export function PaneTerminal({
   useHeldDraftStore({ paneId, machineId, draftState, draft, setDraft });
   const [clipboardNote, setClipboardNote] = useState<string | null>(null);
   const clipboardTimerRef = useRef<number | null>(null);
-  const [pendingCopy, setPendingCopy] = useState<{ pane: string; text: string } | null>(null);
+  const [pendingCopy, setPendingCopy] = useState<{ id: number; pane: string; text: string } | null>(null);
+  const pendingCopySeqRef = useRef(0);
   const pendingCopyTimerRef = useRef<number | null>(null);
   const clearPendingCopy = useCallback(() => {
     if (pendingCopyTimerRef.current !== null) window.clearTimeout(pendingCopyTimerRef.current);
@@ -717,24 +718,31 @@ export function PaneTerminal({
 
   const offerClipboardCopy = useCallback((pane: string, text: string) => {
     if (pendingCopyTimerRef.current !== null) window.clearTimeout(pendingCopyTimerRef.current);
-    setPendingCopy({ pane, text });
+    const id = ++pendingCopySeqRef.current;
+    setPendingCopy({ id, pane, text });
     pendingCopyTimerRef.current = window.setTimeout(() => {
       pendingCopyTimerRef.current = null;
-      setPendingCopy(null);
+      setPendingCopy((current) => (current?.id === id ? null : current));
     }, 15_000);
   }, []);
 
   const confirmPendingCopy = useCallback(() => {
     const offer = pendingCopy;
     if (offer === null) return;
-    clearPendingCopy();
+    // Keep the button mounted while copyText runs so its focus-stability guard does not skip
+    // the execCommand("copy") fallback when the Clipboard API is unavailable or denied.
     void copyText(offer.text).then((copied) => {
+      if (copied) {
+        if (pendingCopyTimerRef.current !== null) window.clearTimeout(pendingCopyTimerRef.current);
+        pendingCopyTimerRef.current = null;
+        setPendingCopy((current) => (current === offer ? null : current));
+      }
       if (paneRef.current === offer.pane) noteClipboard(copied ? "copied to clipboard" : "clipboard write blocked by the browser");
     });
-  }, [pendingCopy, clearPendingCopy, noteClipboard]);
+  }, [pendingCopy, noteClipboard]);
 
   const activePendingCopy = pendingCopy !== null && pendingCopy.pane === paneId
-    ? { copy: confirmPendingCopy, dismiss: clearPendingCopy }
+    ? { id: pendingCopy.id, copy: confirmPendingCopy, dismiss: clearPendingCopy }
     : null;
 
   const readTarget = coarse && active && presented && shown && !follow && !chatMounted && !viewOnly && paneId !== null && !ended
@@ -897,6 +905,7 @@ export function PaneTerminal({
     ? <ComposerNotices notices={shownNotices} onDismiss={(notice) => {
       if (notice.id.endsWith(":still-open")) { setStillOpen(null); return; }
       if (notice.id.endsWith(":answer-left")) { clearAnswerLeft(notice.id.slice(0, -":answer-left".length)); return; }
+      if (notice.id.endsWith(":pending-copy")) { clearPendingCopy(); return; }
       setDismissedNotices((dismissed) => dismissNotice(dismissed, notice));
     }} />
     : null;

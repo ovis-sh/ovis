@@ -65,7 +65,7 @@ export interface PaneNoticeInputs {
   sendDraft: () => void;
   discardDraft: () => void;
   clipboardNote: string | null;
-  pendingCopy?: { copy: () => void; dismiss: () => void } | null;
+  pendingCopy?: { id?: number; copy: () => void; dismiss: () => void } | null;
   stillOpen: StillOpen | null;
   showStillOpen: () => void;
   /** an answer refused after its text was typed into the agent (`owner`: the pane, paneStorageId; `at`: when) */
@@ -101,7 +101,7 @@ export function paneNoticeItems({ paneId, machineId, observing, canTakeOver, onO
       </>,
     });
     if (pendingCopy) noticeItems.push({
-      id: `${owner}:pending-copy`, priority: "notice", revision: "pending-copy", warning: false, mark: <ClipboardCheck />,
+      id: `${owner}:pending-copy`, priority: "notice", revision: String(pendingCopy.id ?? "pending-copy"), warning: false, mark: <ClipboardCheck />,
       text: t("Copy terminal text to this device?"),
       actions: <>
         <button type="button" className={COMPOSER_NOTICE_ACTION_CLASS} onClick={pendingCopy.copy}>{t("Copy")}</button>

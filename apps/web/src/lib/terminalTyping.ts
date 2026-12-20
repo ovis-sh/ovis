@@ -49,12 +49,12 @@ export function createKeyEntry(m: TerminalMount) {
       compositionCommitPendingRef.current = false;
     }, 0);
   };
-  // A phone keyboard that composes even Latin words (predictive text) or Korean 2-set jamo lets a
-  // letter typed under the key bar's Ctrl or Alt out only with the whole word/syllable, as text:
-  // the letter goes out at once as its chord, and the composition's text so far counts as sent, so
-  // the commit, whenever it comes, sends none of it. The blur and focus then start the input method
-  // afresh with the keyboard left up. Single 2-set Hangul jamo map to their physical QWERTY key
-  // (e.g. ㅊ -> c); multi-jamo syllables and non-2-set letters fall through to the refusal path.
+  // A phone keyboard that composes even Latin words (predictive text) lets a letter typed under the key bar's
+  // Ctrl or Alt out only with the whole word, as text: the letter goes out at once as its chord, and the
+  // composition's text so far counts as sent, so the word's commit, whenever it comes, sends none of it.
+  // The blur and focus then start the input method afresh with the keyboard left up. Only a Latin letter:
+  // an intermediate Hangul jamo may still become a multi-jamo syllable, so standalone 2-set jamo are
+  // resolved only once committed in `typeData`.
   const composedUnderModifier = (event: Event): void => {
     if (!(event instanceof InputEvent) || event.inputType !== "insertCompositionText") return;
     const modifiers = modifiersRef.current;
@@ -63,9 +63,7 @@ export function createKeyEntry(m: TerminalMount) {
     const textarea = term.textarea;
     const letter = term.unsentComposition();
     const atEnd = textarea !== undefined && textarea.selectionEnd === textarea.value.length;
-    const chord = atEnd && letter === event.data
-      ? (/^[a-zA-Z]$/.test(letter) ? terminalChord(letter, modifiers) : twoSetChord(letter, modifiers))
-      : null;
+    const chord = atEnd && letter === event.data && /^[a-zA-Z]$/.test(letter) ? terminalChord(letter, modifiers) : null;
     if (chord === null) return;
     // a word ended just before goes out first, then only this composition counts as sent
     term.flushCommits();

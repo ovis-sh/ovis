@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { COPY_PULSE_CLASS, pulseSelection } from "./copyPulse.ts";
+import { cancelPulseSelection, COPY_PULSE_CLASS, pulseSelection } from "./copyPulse.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 
 describe("pulseSelection", () => {
@@ -49,7 +49,9 @@ describe("pulseSelection", () => {
     expect(cancelled).toBe(1);
     expect(screen.querySelectorAll(`:scope > .${COPY_PULSE_CLASS}`).length).toBe(1);
 
-    listeners.get("finish")?.();
+    // Clearing selection immediately cancels and removes the pulse layer
+    cancelPulseSelection(host);
+    expect(cancelled).toBe(2);
     expect(screen.querySelector(`:scope > .${COPY_PULSE_CLASS}`)).toBeNull();
   });
 

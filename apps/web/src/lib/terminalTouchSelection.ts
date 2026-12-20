@@ -1,5 +1,5 @@
 import { copyText } from "./clipboard.ts";
-import { pulseSelection } from "./copyPulse.ts";
+import { cancelPulseSelection, pulseSelection } from "./copyPulse.ts";
 import { fitLineHeight } from "./terminalLineHeight.ts";
 import { pinchFontSize } from "./pinchFontSize.ts";
 import { finalStep, HERDR_MOUSE_SCROLL_LINES, wheelSteps } from "./wheelSteps.ts";
@@ -57,6 +57,7 @@ export function createTouchSelection(m: TerminalMount) {
     touchRange = null;
     handleFixedAnchor = null;
     stopEdgeScroll();
+    cancelPulseSelection(host);
     setTouchHandles(null);
   };
   const syncTouchHandles = (): void => {

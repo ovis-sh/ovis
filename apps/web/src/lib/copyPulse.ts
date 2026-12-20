@@ -3,6 +3,14 @@ export const COPY_PULSE_CLASS = "terminal-copy-pulse";
 
 const playing = new WeakMap<Element, Animation>();
 
+/** Cancels any running copy pulse overlay on `host` (e.g. when the user clears the selection). */
+export function cancelPulseSelection(host: HTMLElement | null | undefined): void {
+  if (!host) return;
+  playing.get(host)?.cancel();
+  playing.delete(host);
+  for (const old of host.querySelectorAll(`.${COPY_PULSE_CLASS}`)) old.remove();
+}
+
 /**
  * Briefly flashes the currently painted `.xterm-selection` boxes so a copy is visibly confirmed
  * on both DOM and WebGL2 renderers without forcing a canvas redraw or layout.
