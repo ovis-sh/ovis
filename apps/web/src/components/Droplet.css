@@ -14,7 +14,6 @@
     --droplet-w: var(--droplet-fit, var(--droplet-max));
     --droplet-h: 44px;
     --droplet-drop: 32px;
-    --droplet-radius: 22px;
   }
 }
 
