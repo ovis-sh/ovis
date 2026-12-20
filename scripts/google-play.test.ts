@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { alreadyReleased, checkRelease, checkVersionCode, commitRefusal, gradleVersionName, inReviewBehavior, javaProperties, MAX_VERSION_CODE, nextVersionCode, type PlayTrack, playVersions, releasedTag, setGradleVersion, trackRelease, trackState, upload } from "./google-play.ts";
+import { alreadyReleased, checkRelease, checkVersionCode, commitRefusal, gradleVersionName, inReviewBehavior, javaProperties, MAX_VERSION_CODE, nextVersionCode, type PlayRelease, type PlayTrack, playVersions, releasedTag, setGradleVersion, trackRelease, trackState, upload } from "./google-play.ts";
 import { root } from "./shell-workflow-rules.ts";
 import { StoreApiError } from "./store-api.ts";
 
@@ -93,7 +93,7 @@ describe("google-play.ts", () => {
   });
 
   test("sees a track's rollout change, whatever order Play lists its releases and codes in", () => {
-    const track = (releases: PlayTrack["releases"]): PlayTrack[] => [{ track: "production", releases }, { track: "internal", releases: [{ name: "30", status: "completed" }] }];
+    const track = (releases: PlayRelease[]): PlayTrack[] => [{ track: "production", releases }, { track: "internal", releases: [{ name: "30", status: "completed" }] }];
     const staged = { name: "23 (1.0.14) v0.5.18", versionCodes: ["23", "22"], status: "inProgress", userFraction: 0.2 };
     const old = { name: "21 (1.0.13)", versionCodes: ["21"], status: "completed" };
     const seen = trackState(track([staged, old]), "production");

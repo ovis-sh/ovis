@@ -72,7 +72,8 @@ export const WHATS_NEW_MAX = 4000;
  */
 export function checkNotes(notes: { en: string; ko: string }): void {
   for (const [input, value] of [["release_notes", notes.en], ["release_notes_ko", notes.ko]] as const) {
-    const length = [...value].length;
+    // UTF-16 units: never fewer than the characters Apple counts, so notes this passes Apple takes
+    const { length } = value;
     if (length > WHATS_NEW_MAX) throw new Error(`${input} is ${length} characters, above the ${WHATS_NEW_MAX} App Store Connect takes for What's New: shorten it, then re-run`);
   }
 }
