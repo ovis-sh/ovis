@@ -145,6 +145,8 @@ export class SocketState {
   mode: ClientRole = "interact";
   /** the role the PC last had from this connection, sent or acknowledged: a resume sends the role only when it differs */
   hostMode: ClientRole | null = null;
+  /** the pane frames send() kept while the stream read CLOSING (its relay carrier down), for the PC if that stream resumes */
+  readonly unsent: ClientMessage[] = [];
   presence: boolean | null = null;
   stopped = false;
   stoppedHidden = false;

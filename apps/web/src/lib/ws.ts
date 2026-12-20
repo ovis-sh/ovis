@@ -385,6 +385,7 @@ export class HerdrSocket {
     this.clearPendingAcks(false);
     this.conn.socket?.retire();
     this.conn.socket = null;
+    this.conn.unsent.length = 0;
     this.clearConnectTimer();
     this.clearLiveness();
     if (this.conn.linkUpAt !== null) this.conn.linkChanges += 1;
@@ -651,8 +652,13 @@ export class HerdrSocket {
     const stops = [transport.onRouteChange?.(() => {
       if (transport.route !== undefined && !this.conn.left && this.conn.socket?.readyState !== SOCKET_OPEN) this.wake();
       // a resumed carrier: the stream never closed and reads OPEN again, which no socket event says (DESIGN 2.5)
-      // a role set while the carrier was down (setMode sent nothing) goes first, before the proof's notice offers what waited
-      else if (transport.route !== undefined && this.connected) { if (this.conn.hostMode !== this.conn.mode) this.sendRole(); this.tellCarrier({ state: "up" }); }
+      // a role set while the carrier was down (setMode sent nothing) goes first, then the pane frames send() kept, in order,
+      // all before the proof's notice offers what waited
+      else if (transport.route !== undefined && this.connected) {
+        if (this.conn.hostMode !== this.conn.mode) this.sendRole();
+        for (const message of this.conn.unsent.splice(0)) this.rawSend(message);
+        this.tellCarrier({ state: "up" });
+      }
       // the carrier went: the stream may read open until a resume is tried, but nothing it carries gets through now
       else if (transport.route === undefined) for (const handler of [...this.conn.carrierLostHandlers]) handler();
     }), transport.onResumeNotice?.((notice) => this.tellCarrier(notice)),
@@ -727,8 +733,11 @@ export class HerdrSocket {
 
   private send(message: ClientMessage): void {
     if (this.connected) this.rawSend(message);
-    // Role/attach/geometry already live in state. Replaying both that state and
-    // a queue used to attach twice and duplicate the initial terminal replay.
+    // A stream reads CLOSING while its relay carrier is down and may resume as it was, the PC holding what it had: it
+    // gets what it missed once the stream resumes (watchRoute). Input never comes here (wsInput, wsSubmit).
+    else if (this.conn.socket?.readyState === SOCKET_CLOSING) this.conn.unsent.push(message);
+    // A new connection replays role/attach/geometry from state and drops what was kept (endConnection):
+    // replaying both that state and a queue used to attach twice and duplicate the initial terminal replay.
   }
 
   private emit(message: ServerMessage): void {
