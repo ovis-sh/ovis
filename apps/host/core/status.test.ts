@@ -288,14 +288,12 @@ it("never persists an old reply when it first observes a replacement herdr", asy
   h.herdrSays(pane);
   handlers.onStatus(pane.pane_id, "working", "aider");
   const release = await h.heldSnapshot();
-  const writes = spyOn(documents, "writeStateDocument");
-  try {
-    identity = "new";
-    h.herdrSays({ ...pane, agent_status: "working" });
-    await release();
-    const saved = writes.mock.calls.filter(([file]) => file.endsWith("completions.json")).map(([, text]) => JSON.parse(text));
-    expect(saved.filter(state => state.herdr === "new").flatMap(state => state.finished)).toEqual([]);
-  } finally { writes.mockRestore(); }
+  using writes = spyOn(documents, "writeStateDocument");
+  identity = "new";
+  h.herdrSays({ ...pane, agent_status: "working" });
+  await release();
+  const saved = writes.mock.calls.filter(([file]) => file.endsWith("completions.json")).map(([, text]) => JSON.parse(text));
+  expect(saved.filter(state => state.herdr === "new").flatMap(state => state.finished)).toEqual([]);
 });
 
 it("does not carry a Copilot stop or queued input into a replacement herdr", async () => {
@@ -1020,17 +1018,15 @@ describe("the status hub's agy tasks", () => {
     writeFileSync(path, line({ step_index: 1, type: "GENERIC", status: "RUNNING", created_at: new Date(at - 3_600_000).toISOString(),
       content: "Tool is running as a background task with task id: s1/task-2" }));
     const h = hub();
-    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "s1", path, pid: 1, started: "x" });
-    const bound = spyOn(processStart, "processStartUpperBoundAsync").mockResolvedValue(null);
-    try {
-      const pane = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: "agy", agent_status: "idle" };
-      h.herdrSays(pane);
-      handlers.onBaseline([pane]);
-      await h.snapshot();
-      await h.status.taskAgents.refresh([pane as HerdrPane]);
-      const result = (await h.snapshot()).panes[0]!;
-      expect([result.background_tasks, result.background_wait === true, h.alerts.includes("working")]).toEqual([1, false, false]);
-    } finally { store.mockRestore(); bound.mockRestore(); }
+    using _store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "s1", path, pid: 1, started: "x" });
+    using _bound = spyOn(processStart, "processStartUpperBoundAsync").mockResolvedValue(null);
+    const pane = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: "agy", agent_status: "idle" };
+    h.herdrSays(pane);
+    handlers.onBaseline([pane]);
+    await h.snapshot();
+    await h.status.taskAgents.refresh([pane as HerdrPane]);
+    const result = (await h.snapshot()).panes[0]!;
+    expect([result.background_tasks, result.background_wait === true, h.alerts.includes("working")]).toEqual([1, false, false]);
   });
 
   it("seeds an already resting pane without inventing a rest on a delayed first scan", async () => {
@@ -1038,19 +1034,17 @@ describe("the status hub's agy tasks", () => {
     writeFileSync(path, line({ timestamp: (at - 720_000) / 1000, params: { update: { sessionUpdate: "background_tasks",
       tasks: [{ task_id: "server", status: "running", started_at: new Date(at - 720_000).toISOString() }] } } }));
     const h = hub();
-    const store = spyOn(grokStore, "resolveGrokSession").mockResolvedValue(null);
-    const bound = spyOn(processStart, "processStartLowerBound").mockReturnValue(at - 750_000);
-    try {
-      const pane = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: "grok", agent_status: "idle",
-        agent_session: { agent: "grok", kind: "id", source: "herdr:grok", value: "s1" } };
-      h.herdrSays(pane);
-      handlers.onBaseline([pane]);
-      await h.snapshot();
-      store.mockResolvedValue({ path, pid: 1 });
-      await h.status.taskAgents.track(pane as HerdrPane);
-      const result = (await h.snapshot()).panes[0]!;
-      expect([result.background_tasks, result.background_wait === true]).toEqual([1, false]);
-    } finally { store.mockRestore(); bound.mockRestore(); }
+    using store = spyOn(grokStore, "resolveGrokSession").mockResolvedValue(null);
+    using _bound = spyOn(processStart, "processStartLowerBound").mockReturnValue(at - 750_000);
+    const pane = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: "grok", agent_status: "idle",
+      agent_session: { agent: "grok", kind: "id", source: "herdr:grok", value: "s1" } };
+    h.herdrSays(pane);
+    handlers.onBaseline([pane]);
+    await h.snapshot();
+    store.mockResolvedValue({ path, pid: 1 });
+    await h.status.taskAgents.track(pane as HerdrPane);
+    const result = (await h.snapshot()).panes[0]!;
+    expect([result.background_tasks, result.background_wait === true]).toEqual([1, false]);
   });
 
   it("holds an unseen turn that replaces a task without increasing the running count", async () => {
@@ -2827,26 +2821,22 @@ describe("the status hub's GJC turn at rest under its background job", () => {
     const session = "abcdef12-3456-4789-8abc-def012345678";
     const omoPath = join(root, `2026-11-15T00-00-00_${session}.jsonl`);
     writeFileSync(omoPath, prompt(1000));
-    const omoFound = spyOn(omo, "omoPanes").mockResolvedValue(new Map([[pane.pane_id, { path: omoPath, startedAt: null }]]));
-    try {
-      await h.status.omo.refresh([taken]);
-      expect(h.last().status).toBe("working");
-      writeFileSync(join(proj, ".omo", "senpi-task", "tasks", "st_1.json"), JSON.stringify({ status: "running", parent_session_id: session }));
-      appendFileSync(omoPath, answer(2000));
-      await h.status.omo.poll();
-      expect(h.last()).toEqual({ status: "done", tasks: 1, bg: true });
-      const told = h.alerts.length;
-      // And GJC's next discovery (a snapshot reads OmO first, then GJC on the panes OmO named) no longer finds GJC there.
-      await h.status.clientSnapshot();
-      expect(h.status.gjc.runs(pane.pane_id)).toBe(false);
-      // Then OmO's wait stands, and no finish is alerted while its task runs.
-      expect(h.last().bg).toBe(true);
-      expect(h.alerts.slice(told)).not.toContain("done");
-      await h.status.omo.poll();
-      expect((await h.status.clientSnapshot()).panes[0]?.background_wait).toBe(true);
-    } finally {
-      omoFound.mockRestore();
-    }
+    using _omoFound = spyOn(omo, "omoPanes").mockResolvedValue(new Map([[pane.pane_id, { path: omoPath, startedAt: null }]]));
+    await h.status.omo.refresh([taken]);
+    expect(h.last().status).toBe("working");
+    writeFileSync(join(proj, ".omo", "senpi-task", "tasks", "st_1.json"), JSON.stringify({ status: "running", parent_session_id: session }));
+    appendFileSync(omoPath, answer(2000));
+    await h.status.omo.poll();
+    expect(h.last()).toEqual({ status: "done", tasks: 1, bg: true });
+    const told = h.alerts.length;
+    // And GJC's next discovery (a snapshot reads OmO first, then GJC on the panes OmO named) no longer finds GJC there.
+    await h.status.clientSnapshot();
+    expect(h.status.gjc.runs(pane.pane_id)).toBe(false);
+    // Then OmO's wait stands, and no finish is alerted while its task runs.
+    expect(h.last().bg).toBe(true);
+    expect(h.alerts.slice(told)).not.toContain("done");
+    await h.status.omo.poll();
+    expect((await h.status.clientSnapshot()).panes[0]?.background_wait).toBe(true);
   });
 
   it("ends the wait when a new gjc started in the pane resumes the same session", async () => {
@@ -3024,21 +3014,17 @@ describe("the status hub's GJC turn at rest under its background job", () => {
     expect(h.last()).toEqual({ status: "done", tasks: 1, bg: true });
     const tick = BackgroundWait.prototype.tick;
     const ranOut = Promise.withResolvers<void>();
-    const timer = spyOn(BackgroundWait.prototype, "tick").mockImplementation(function (this: BackgroundWait) {
+    using _timer = spyOn(BackgroundWait.prototype, "tick").mockImplementation(function (this: BackgroundWait) {
       const out = tick.call(this);
       if (out.includes(pane.pane_id)) ranOut.resolve();
       return out;
     });
-    try {
-      // When the hub's wait timer finds the limit past.
-      setSystemTime(Date.now() + WAIT_LIMIT_MS);
-      await ranOut.promise;
-      // Then the rest is the finish.
-      expect(h.last()).toMatchObject({ status: "done", bg: false });
-      expect(h.alerts.at(-1)).toBe("done");
-    } finally {
-      timer.mockRestore();
-    }
+    // When the hub's wait timer finds the limit past.
+    setSystemTime(Date.now() + WAIT_LIMIT_MS);
+    await ranOut.promise;
+    // Then the rest is the finish.
+    expect(h.last()).toMatchObject({ status: "done", bg: false });
+    expect(h.alerts.at(-1)).toBe("done");
   });
 
   it("reads BG for a whole turn read by one poll that left a job running, though the rest before it is older than a wait is held", async () => {

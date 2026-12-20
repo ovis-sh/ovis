@@ -318,23 +318,21 @@ it("resolves a foreground Codex launched from continues before herdr sets pane.a
     { pid: 900000, argv: ["node", "/usr/local/bin/continues"] },
     { pid: 900001, argv: ["/usr/bin/codex"] },
   ];
-  const bound = spyOn(processStart, "processStartLowerBound").mockReturnValue(500);
-  const upper = spyOn(processStart, "processStartUpperBound").mockReturnValue(500);
+  using _bound = spyOn(processStart, "processStartLowerBound").mockReturnValue(500);
+  using _upper = spyOn(processStart, "processStartUpperBound").mockReturnValue(500);
   const snapshot = { panes: [{
     pane_id: root, workspace_id: root, tab_id: root, terminal_id: root,
     cwd: root, agent_status: "unknown", agent_session: reportedSession, focused: false, revision: 0,
   }], workspaces: [], tabs: [], agents: [], layouts: [], protocol: 1, version: "test" } as unknown as SessionSnapshot;
   screen = answer;
-  try {
-    expect(await paneTranscript(root, home, snapshot)).toMatchObject({ source: "codex-transcript", path });
-    expect(await codexOpenRollout(root, root, home)).toBe(path);
-    reportedSession = null;
-    const withoutSession = { ...snapshot, panes: [{ ...snapshot.panes[0]!, agent_session: null }] } as SessionSnapshot;
-    expect(await paneTranscript(root, home, withoutSession)).toMatchObject({ source: "codex-transcript", path });
-    reportedSession = { source: "herdr:codex", agent: "codex", kind: "id", value: thread };
-    foreground = [{ pid: 900000, argv: ["/bin/bash"] }];
-    await expect(paneTranscript(root, home, snapshot)).rejects.toMatchObject({ message: "no_session_path" });
-  } finally { bound.mockRestore(); upper.mockRestore(); }
+  expect(await paneTranscript(root, home, snapshot)).toMatchObject({ source: "codex-transcript", path });
+  expect(await codexOpenRollout(root, root, home)).toBe(path);
+  reportedSession = null;
+  const withoutSession = { ...snapshot, panes: [{ ...snapshot.panes[0]!, agent_session: null }] } as SessionSnapshot;
+  expect(await paneTranscript(root, home, withoutSession)).toMatchObject({ source: "codex-transcript", path });
+  reportedSession = { source: "herdr:codex", agent: "codex", kind: "id", value: thread };
+  foreground = [{ pid: 900000, argv: ["/bin/bash"] }];
+  await expect(paneTranscript(root, home, snapshot)).rejects.toMatchObject({ message: "no_session_path" });
 });
 
 for (const remote of [["--remote", "ws://fixture.invalid:4500"], ["--remote=ws://fixture.invalid:4500"]]) {
@@ -633,11 +631,9 @@ async function codexHolding(...rollouts: string[]): Promise<ReturnType<typeof Bu
 it.skipIf(process.platform !== "linux")("reads the native rollout behind a verified local tmux attach client", async () => {
   const child = await codexHolding(path);
   foreground = [{ pid: 2147483647, argv: ["/usr/bin/tmux", "-S", "/synthetic/tmux.sock", "attach-session", "-t", "work"] }];
-  const nested = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv: ["codex"], identity: `client:1,pane:${child.pid}:1`, argvRead: true, argvState: "local" as const });
-  try {
-    expect(await resolveHow()).toEqual({ path, how: "held" });
-    expect(await codexOpenRollout(root, root, home)).toBe(path);
-  } finally { nested.mockRestore(); }
+  using _nested = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv: ["codex"], identity: `client:1,pane:${child.pid}:1`, argvRead: true, argvState: "local" as const });
+  expect(await resolveHow()).toEqual({ path, how: "held" });
+  expect(await codexOpenRollout(root, root, home)).toBe(path);
 });
 
 it.skipIf(process.platform !== "linux")("refuses to pick one of two rollouts held by the same tmux TUI", async () => {
@@ -646,12 +642,10 @@ it.skipIf(process.platform !== "linux")("refuses to pick one of two rollouts hel
   writeFileSync(second, JSON.stringify({ type: "session_meta", payload: { id, cwd: root } }) + "\n");
   const child = await codexHolding(path, second);
   foreground = [{ pid: 2147483647, argv: ["tmux", "attach"] }];
-  const proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv: ["codex"],
+  using _proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv: ["codex"],
     argvRead: true, argvState: "local", identity: "stable" });
-  try {
-    expect(await resolve()).toBeNull();
-    expect(await codexOpenRollout(root, root, home)).toBeNull();
-  } finally { proof.mockRestore(); }
+  expect(await resolve()).toBeNull();
+  expect(await codexOpenRollout(root, root, home)).toBeNull();
 });
 
 it("resolves Windows codex descendants under shell_pid when foreground_processes only reports the shell", async () => {
@@ -836,26 +830,24 @@ it("fails closed when the Windows process table cannot be read for codex shell_p
 it.skipIf(process.platform !== "linux")("refuses a singleton from a truncated tmux descriptor scan", async () => {
   const child = await codexHolding(path, ...Array<string>(512).fill("/dev/null"));
   foreground = [{ pid: 2147483647, argv: ["tmux", "attach"] }];
-  const proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv: ["codex"],
+  using _proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv: ["codex"],
     argvRead: true, argvState: "local", identity: "stable" });
-  try { expect(await codexOpenRollout(root, root, home)).toBeNull(); }
-  finally { proof.mockRestore(); }
+  expect(await codexOpenRollout(root, root, home)).toBeNull();
 });
 
 it.skipIf(process.platform !== "linux")("refuses a held tmux rollout with no file identity in the background reader", async () => {
   const child = await codexHolding(path);
   foreground = [{ pid: 2147483647, argv: ["tmux", "attach"] }];
-  const attachment = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv: ["codex"],
+  using _attachment = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv: ["codex"],
     argvRead: true, argvState: "local", identity: "stable" });
   const original = fs.statSync;
-  const stat = spyOn(fs, "statSync").mockImplementation(new Proxy(original, {
+  using _stat = spyOn(fs, "statSync").mockImplementation(new Proxy(original, {
     apply(target, receiver, args) {
       if (String(args[0]).startsWith(`/proc/${child.pid}/fd/`)) throw new Error("fixture identity unavailable");
       return Reflect.apply(target, receiver, args);
     },
   }));
-  try { expect(await codexOpenRollout(root, root, home)).toBeNull(); }
-  finally { stat.mockRestore(); attachment.mockRestore(); }
+  expect(await codexOpenRollout(root, root, home)).toBeNull();
 });
 
 it.skipIf(process.platform === "win32").each([
@@ -947,12 +939,10 @@ ${child.pid} 2147483644 2147483644 2147483644 pts/2 R codex
 2147483643 ${child.pid} 2147483644 2147483644 pts/2 Z chrome
 `);
   const discover = tmux.tmuxCodexProcess;
-  const nested = spyOn(tmux, "tmuxCodexProcess").mockImplementation((info) =>
+  using _nested = spyOn(tmux, "tmuxCodexProcess").mockImplementation((info) =>
     discover(info, "linux", async () => mapping, async () => rows(), (pid) => pid));
-  try {
-    expect(await resolve()).toBe(path);
-    expect(await codexOpenRollout(root, root, home)).toBe(path);
-  } finally { nested.mockRestore(); }
+  expect(await resolve()).toBe(path);
+  expect(await codexOpenRollout(root, root, home)).toBe(path);
 });
 
 it.skipIf(process.platform !== "linux")("requires outer shell proof for a held rollout and keeps the nested guard when it fails", async () => {
@@ -969,17 +959,15 @@ it.skipIf(process.platform !== "linux")("requires outer shell proof for a held r
 ${child.pid} 2147483642 ${child.pid} ${child.pid} pts/2 S codex
 `);
   const discover = tmux.tmuxCodexProcess;
-  const nested = spyOn(tmux, "tmuxCodexProcess").mockImplementation((info) =>
+  using _nested = spyOn(tmux, "tmuxCodexProcess").mockImplementation((info) =>
     discover(info, "linux", async () => mapping, async () => rows(), (pid) => pid));
-  try {
-    expect(await resolve()).toBe(path);
-    expect(await codexOpenRollout(root, root, home)).toBe(path);
-    shellPid = 2147483641;
-    reportedSession = { source: "fixture", agent: "codex", kind: "native", value: thread };
-    screen = answer;
-    expect(await resolve()).toBeNull();
-    expect(await codexOpenRollout(root, root, home)).toBeNull();
-  } finally { nested.mockRestore(); }
+  expect(await resolve()).toBe(path);
+  expect(await codexOpenRollout(root, root, home)).toBe(path);
+  shellPid = 2147483641;
+  reportedSession = { source: "fixture", agent: "codex", kind: "native", value: thread };
+  screen = answer;
+  expect(await resolve()).toBeNull();
+  expect(await codexOpenRollout(root, root, home)).toBeNull();
 });
 
 describe.skipIf(process.platform !== "linux")("tmux attachment continuity", () => {
@@ -987,14 +975,13 @@ describe.skipIf(process.platform !== "linux")("tmux attachment continuity", () =
     const child = await codexHolding(path);
     foreground = [{ pid: 2147483647, argv: ["tmux", "attach"] }];
     const attachment = { pid: child.pid, argv: ["codex"], argvRead: true, argvState: "local" as const, identity: "stable" };
-    const proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValueOnce(attachment).mockImplementation(async () => {
+    using _proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValueOnce(attachment).mockImplementation(async () => {
       const replacement = join(root, "replacement.jsonl");
       writeFileSync(replacement, fs.readFileSync(path));
       fs.renameSync(replacement, path);
       return attachment;
     });
-    try { expect(await resolve()).toBeNull(); }
-    finally { proof.mockRestore(); }
+    expect(await resolve()).toBeNull();
   });
 
   it.each(["chat", "background"])("revalidates interpreter argv after the held FD lookup for %s", async (reader) => {
@@ -1008,24 +995,21 @@ ${child.pid} 2147483646 ${child.pid} ${child.pid} pts/2 S node
 `);
     const discover = tmux.tmuxCodexProcess;
     let generation = 0;
-    const nested = spyOn(tmux, "tmuxCodexProcess").mockImplementation((info) => {
+    using nested = spyOn(tmux, "tmuxCodexProcess").mockImplementation((info) => {
       const argument = String(++generation);
       return discover(info, "linux", async () => mapping, async () => rows, (pid) => pid,
         () => ["node", "codex.js", argument]);
     });
-    try {
-      expect(await (reader === "chat" ? resolve() : codexOpenRollout(root, root, home))).toBeNull();
-      expect(nested).toHaveBeenCalledTimes(2);
-    } finally { nested.mockRestore(); }
+    expect(await (reader === "chat" ? resolve() : codexOpenRollout(root, root, home))).toBeNull();
+    expect(nested).toHaveBeenCalledTimes(2);
   });
 
   it.each(["chat", "background"])("refuses a rejected final identity read for %s without rejecting the lookup", async (reader) => {
     const child = await codexHolding(path);
     foreground = [{ pid: 2147483647, argv: ["tmux", "attach"] }];
-    const nested = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv: ["codex"], identity: "stable-fixture", argvRead: true, argvState: "local" as const });
+    using _nested = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv: ["codex"], identity: "stable-fixture", argvRead: true, argvState: "local" as const });
     failedReads.add(reader === "chat" ? 2 : 3);
-    try { await expect(reader === "chat" ? resolve() : codexOpenRollout(root, root, home)).resolves.toBeNull(); }
-    finally { nested.mockRestore(); }
+    await expect(reader === "chat" ? resolve() : codexOpenRollout(root, root, home)).resolves.toBeNull();
   });
 
   it.each(["missing", "switched", "reused"])("refuses a tmux binding that is %s after reading its held rollout", async (change) => {
@@ -1033,9 +1017,8 @@ ${child.pid} 2147483646 ${child.pid} ${child.pid} pts/2 S node
     foreground = [{ pid: 2147483647, argv: ["tmux", "attach"] }];
     const first = { pid: child.pid, argv: ["codex"], identity: "client:1,pane:1", argvRead: true, argvState: "local" as const };
     const next = change === "missing" ? null : { ...first, ...(change === "switched" ? { pid: 2147483646 } : {}), identity: "client:1,pane:2" };
-    const nested = spyOn(tmux, "tmuxCodexProcess").mockResolvedValueOnce(first).mockResolvedValue(next);
-    try { expect(await resolve()).toBeNull(); }
-    finally { nested.mockRestore(); }
+    using _nested = spyOn(tmux, "tmuxCodexProcess").mockResolvedValueOnce(first).mockResolvedValue(next);
+    expect(await resolve()).toBeNull();
   });
 });
 
@@ -1062,15 +1045,13 @@ it.skipIf(process.platform === "win32")("does not read a rollout renamed over th
   expect(await transcriptPaths.readCommandTranscript(root)).not.toBeNull();
   const resolver = codexModule.codexTranscriptPath;
   let swapped = false;
-  const swap = spyOn(codexModule, "codexTranscriptPath").mockImplementation(async (...args: Parameters<typeof resolver>) => {
+  using _swap = spyOn(codexModule, "codexTranscriptPath").mockImplementation(async (...args: Parameters<typeof resolver>) => {
     const chosen = await resolver(...args);
     if (chosen?.path === path) { fs.renameSync(foreign, path); swapped = true; }
     return chosen;
   });
-  try {
-    expect(await transcriptPaths.readCommandTranscript(root)).toBeNull();
-    expect(swapped).toBe(true);
-  } finally { swap.mockRestore(); }
+  expect(await transcriptPaths.readCommandTranscript(root)).toBeNull();
+  expect(swapped).toBe(true);
 });
 
 it.skipIf(process.platform !== "linux")("selects the resumed rollout when Linux foreground metadata omits argv", async () => {
@@ -1766,14 +1747,13 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
   launchIt("still proves a direct sibling server when the TUI child listing is unreadable", async () => {
     const tui = await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)]);
     const original = fs.readFileSync;
-    const read = spyOn(fs, "readFileSync").mockImplementation(new Proxy(original, {
+    using _read = spyOn(fs, "readFileSync").mockImplementation(new Proxy(original, {
       apply(target, receiver, args) {
         if (args[0] === `/proc/${tui}/task/${tui}/children`) throw new Error("fixture child listing unavailable");
         return Reflect.apply(target, receiver, args);
       },
     }));
-    try { expect(await resolve()).toBe(rollout); }
-    finally { read.mockRestore(); }
+    expect(await resolve()).toBe(rollout);
   });
 
   /** The PATH the wrapped `ss` is found on: a test environment without one fails here, at setup. */
@@ -1865,23 +1845,22 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
     foreground = [{ pid: 2147483647, argv: ["tmux", "attach"] }];
     let rechecked = false;
     const attachment = { pid, argv, identity: "stable", argvRead: true, argvState: "remote" as const };
-    const nested = spyOn(tmux, "tmuxCodexProcess").mockResolvedValueOnce(attachment).mockImplementation(async () => {
+    using _nested = spyOn(tmux, "tmuxCodexProcess").mockResolvedValueOnce(attachment).mockImplementation(async () => {
       rechecked = true;
       return attachment;
     });
     const original = fs.readFileSync;
-    const read = spyOn(fs, "readFileSync").mockImplementation(new Proxy(original, {
+    using _read = spyOn(fs, "readFileSync").mockImplementation(new Proxy(original, {
       apply(target, receiver, args) {
         return rechecked && change === "lost writer lock" && args[0] === "/proc/locks" ? "" : Reflect.apply(target, receiver, args);
       },
     }));
     const start = processStart.processStartIdentity;
-    const birth = spyOn(processStart, "processStartIdentity").mockImplementation((target) => {
+    using _birth = spyOn(processStart, "processStartIdentity").mockImplementation((target) => {
       const actual = start(target);
       return rechecked && change === "reused server birth" && target !== pid && actual !== null ? actual + 1 : actual;
     });
-    try { expect(await resolve()).toBeNull(); }
-    finally { nested.mockRestore(); read.mockRestore(); birth.mockRestore(); }
+    expect(await resolve()).toBeNull();
   });
 
   launchIt("takes none, not even by the screen, while the server holds another thread's lock too: a /new not written yet", async () => {
@@ -2562,14 +2541,12 @@ describe("a thread of another folder Codex has loaded, as a resume through the p
     const readFile = fs.readFileSync;
     const tearing = async (torn: number): Promise<{ found: string | null; reads: number }> => {
       let reads = 0;
-      const spy = spyOn(fs, "readFileSync").mockImplementation(((file: string, options: "utf8") => {
+      using _spy = spyOn(fs, "readFileSync").mockImplementation(((file: string, options: "utf8") => {
         if (file !== "/proc/locks") return readFile(file, options);
         reads += 1;
         return reads > torn ? whole : withoutPeer;
       }) as typeof fs.readFileSync);
-      try {
-        return { found: await resolve(), reads };
-      } finally { spy.mockRestore(); }
+      return { found: await resolve(), reads };
     };
     expect(await tearing(0)).toEqual({ found: null, reads: 1 });
     expect(await tearing(Infinity)).toEqual({ found: rollout, reads: 3 });
@@ -2577,16 +2554,14 @@ describe("a thread of another folder Codex has loaded, as a resume through the p
     expect(await tearing(2)).toEqual({ found: null, reads: 3 });
     const readDirectory = fs.readdirSync;
     let listings = 0;
-    const late = spyOn(fs, "readdirSync").mockImplementation(((directory: string, ...rest: unknown[]) => {
+    using _late = spyOn(fs, "readdirSync").mockImplementation(((directory: string, ...rest: unknown[]) => {
       const names = (readDirectory as (path: string, ...more: unknown[]) => string[])(directory, ...rest);
       if (directory !== `/proc/${holder.pid}/fd` || ++listings > 1) return names;
       return names.filter((descriptor) => {
         try { return !fs.readlinkSync(`${directory}/${descriptor}`).endsWith(`${peer}.lock`); } catch { return true; }
       });
     }) as typeof fs.readdirSync);
-    try {
-      expect(await tearing(1)).toEqual({ found: null, reads: 2 });
-    } finally { late.mockRestore(); }
+    expect(await tearing(1)).toEqual({ found: null, reads: 2 });
   }, 20_000);
 });
 
@@ -3115,35 +3090,31 @@ shortIt("rejects a thread made before its process could have started, and takes 
   await shortSession();
   // Put the start at a second boundary, independently of btime/ps rounding or fixture setup time.
   const started = 1_001_000;
-  const bound = spyOn(processStart, "processStartLowerBound").mockReturnValue(started);
+  using _bound = spyOn(processStart, "processStartLowerBound").mockReturnValue(started);
   const setCreated = (created: number) => {
     const db = new Database(join(home, "state_5.sqlite"));
     db.query("UPDATE threads SET created_at = ?, created_at_ms = ?").run(Math.floor(created / 1000), created);
     db.close();
   };
-  try {
-    setCreated(started - 1);
-    expect(await resolve()).toBeNull();
-    setCreated(started);
-    expect(await resolve()).toBe(path);
-  } finally { bound.mockRestore(); }
+  setCreated(started - 1);
+  expect(await resolve()).toBeNull();
+  setCreated(started);
+  expect(await resolve()).toBe(path);
 });
 
 shortIt("takes a seconds-only thread made in its process's second", async () => {
   await shortSession(false);
   expect(await resolve()).toBe(path); // creation is strictly after process start
-  const bound = spyOn(processStart, "processStartLowerBound");
-  try {
-    const db = new Database(join(home, "state_5.sqlite"));
-    db.query("UPDATE threads SET created_at = 1000").run();
-    db.close();
-    for (const started of [1_000_000, 1_000_999]) {
-      bound.mockReturnValue(started);
-      expect(await resolve()).toBe(path);
-    }
-    bound.mockReturnValue(1_001_000);
-    expect(await resolve()).toBeNull();
-  } finally { bound.mockRestore(); }
+  using bound = spyOn(processStart, "processStartLowerBound");
+  const db = new Database(join(home, "state_5.sqlite"));
+  db.query("UPDATE threads SET created_at = 1000").run();
+  db.close();
+  for (const started of [1_000_000, 1_000_999]) {
+    bound.mockReturnValue(started);
+    expect(await resolve()).toBe(path);
+  }
+  bound.mockReturnValue(1_001_000);
+  expect(await resolve()).toBeNull();
 });
 
 
@@ -3213,16 +3184,14 @@ shortIt("does not keep a screen claim from a tmux peer with no attachment proof"
   const panes = [fixturePane(root), fixturePane("peer")];
   foregrounds.set("peer", [{ pid: 2147483647, argv: ["tmux", "attach"] }]);
   peerScreens.set("peer", peerScreenOf(peerAnswer));
-  const attachment = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue(null);
-  try {
-    expect(await transcriptPath(root, root, home, panes)).toBe(path);
-    peerScreens.set("peer", "");
-    // Only the direct pane now reports the newest thread. Its background lookup has no screen
-    // to match, so a leftover binding to the tmux pane would block reading the report.
-    reportedSession = { source: "fixture", agent: "codex", kind: "path", value: peerRollout };
-    screen = "";
-    expect(await codexOpenRollout(root, root, home)).toBe(peerRollout);
-  } finally { attachment.mockRestore(); }
+  using _attachment = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue(null);
+  expect(await transcriptPath(root, root, home, panes)).toBe(path);
+  peerScreens.set("peer", "");
+  // Only the direct pane now reports the newest thread. Its background lookup has no screen
+  // to match, so a leftover binding to the tmux pane would block reading the report.
+  reportedSession = { source: "fixture", agent: "codex", kind: "path", value: peerRollout };
+  screen = "";
+  expect(await codexOpenRollout(root, root, home)).toBe(peerRollout);
 });
 
 shortIt("leaves out the rollout herdr reports for another pane", async () => {
@@ -3251,41 +3220,39 @@ shortIt("still cannot tell when nothing ties the other thread to another pane", 
 
 it("tells the first-started pane's thread once the later pane shows its own first exchange", async () => {
   const starts = new Map([[900001, 1_000_000], [900002, 1_005_000]]);
-  const bound = spyOn(processStart, "processStartLowerBound").mockImplementation((pid) => starts.has(pid) ? starts.get(pid)! : null);
-  try {
-    const db = new Database(join(home, "state_5.sqlite"));
-    db.exec("ALTER TABLE threads ADD COLUMN first_user_message TEXT");
-    db.exec("ALTER TABLE threads ADD COLUMN created_at_ms INTEGER");
-    db.query("UPDATE threads SET created_at = 1001, created_at_ms = 1001300, first_user_message = ?").run(shortPrompt);
-    db.close();
-    shortRollout(path);
-    const theirs = join(home, "sessions", "rollout-bravo.jsonl");
-    writeFileSync(theirs, [
-      { type: "session_meta", payload: { id: "bravo", cwd: root } },
-      { type: "event_msg", payload: { type: "user_message", message: "Reply with exactly one word: bravo" } },
-      { type: "event_msg", payload: { type: "agent_message", message: "bravo" } },
-    ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
-    addShortThread("bravo", theirs, 1_006_700, "Reply with exactly one word: bravo");
-    foregrounds.set(root, [{ pid: 900001, argv: [join(root, "codex")] }]);
-    foregrounds.set("peer", [{ pid: 900002, argv: [join(root, "codex")] }]);
-    screen = shortScreen;
-    const bravo = "OpenAI Codex (v1.0)\n\n› Reply with exactly one word: bravo\n\n• bravo\n\n› ";
-    peerScreens.set("peer", bravo);
-    const panes = [fixturePane(root), fixturePane("peer")];
-    expect(await transcriptPath(root, root, home, panes)).toBe(path);
-    expect(await transcriptPath("peer", root, home, panes)).toBe(theirs);
+  using _bound = spyOn(processStart, "processStartLowerBound").mockImplementation((pid) => starts.has(pid) ? starts.get(pid)! : null);
+  const db = new Database(join(home, "state_5.sqlite"));
+  db.exec("ALTER TABLE threads ADD COLUMN first_user_message TEXT");
+  db.exec("ALTER TABLE threads ADD COLUMN created_at_ms INTEGER");
+  db.query("UPDATE threads SET created_at = 1001, created_at_ms = 1001300, first_user_message = ?").run(shortPrompt);
+  db.close();
+  shortRollout(path);
+  const theirs = join(home, "sessions", "rollout-bravo.jsonl");
+  writeFileSync(theirs, [
+    { type: "session_meta", payload: { id: "bravo", cwd: root } },
+    { type: "event_msg", payload: { type: "user_message", message: "Reply with exactly one word: bravo" } },
+    { type: "event_msg", payload: { type: "agent_message", message: "bravo" } },
+  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  addShortThread("bravo", theirs, 1_006_700, "Reply with exactly one word: bravo");
+  foregrounds.set(root, [{ pid: 900001, argv: [join(root, "codex")] }]);
+  foregrounds.set("peer", [{ pid: 900002, argv: [join(root, "codex")] }]);
+  screen = shortScreen;
+  const bravo = "OpenAI Codex (v1.0)\n\n› Reply with exactly one word: bravo\n\n• bravo\n\n› ";
+  peerScreens.set("peer", bravo);
+  const panes = [fixturePane(root), fixturePane("peer")];
+  expect(await transcriptPath(root, root, home, panes)).toBe(path);
+  expect(await transcriptPath("peer", root, home, panes)).toBe(theirs);
 
-    starts.delete(900002);
-    expect(await transcriptPath(root, root, home, panes)).toBeNull();
-    starts.set(900002, 1_005_000);
-    peerScreens.set("peer", "› Reply with exactly one word: bravo\n\n• bravo\n\n› ");
-    expect(await transcriptPath(root, root, home, panes)).toBeNull();
-    peerScreens.set("peer", bravo);
-    screen = bravo;
-    expect(await transcriptPath(root, root, home, panes)).toBeNull();
-    screen = `${shortScreen}Reply with exactly one word: bravo\n\n• bravo\n\n› `;
-    expect(await transcriptPath(root, root, home, panes)).toBe(path);
-  } finally { bound.mockRestore(); }
+  starts.delete(900002);
+  expect(await transcriptPath(root, root, home, panes)).toBeNull();
+  starts.set(900002, 1_005_000);
+  peerScreens.set("peer", "› Reply with exactly one word: bravo\n\n• bravo\n\n› ");
+  expect(await transcriptPath(root, root, home, panes)).toBeNull();
+  peerScreens.set("peer", bravo);
+  screen = bravo;
+  expect(await transcriptPath(root, root, home, panes)).toBeNull();
+  screen = `${shortScreen}Reply with exactly one word: bravo\n\n• bravo\n\n› `;
+  expect(await transcriptPath(root, root, home, panes)).toBe(path);
 });
 
 shortIt("claims nothing for a long answer another pane shows under some other prompt (pasted, quoted)", async () => {
@@ -3567,9 +3534,9 @@ describe("another session's conversation is never shown for a plain Codex pane",
   // a herdr report may be stale or the shared daemon's (#2420's review, H2)
   for (const kind of ["path", "id"] as const) {
     it(`binds nothing by a reported ${kind} alone that began before this pane's Codex, while another Codex pane here may run it`, async () => {
-      const started = spyOn(processStart, "processStartLowerBound").mockReturnValue(1_000_000);
-      const upper = spyOn(processStart, "processStartUpperBound").mockReturnValue(1_000_000);
-      try { await reportedAlone(kind); } finally { started.mockRestore(); upper.mockRestore(); }
+      using _started = spyOn(processStart, "processStartLowerBound").mockReturnValue(1_000_000);
+      using _upper = spyOn(processStart, "processStartUpperBound").mockReturnValue(1_000_000);
+      await reportedAlone(kind);
     });
   }
 
@@ -3588,45 +3555,43 @@ describe("another session's conversation is never shown for a plain Codex pane",
 
   it("takes the reported thread as the pane's fresh conversation only when nothing else could have begun it", async () => {
     const starts = new Map([[900001, 1_000_000], [900002, 990_000], [900003, 1_005_000]]);
-    const bound = spyOn(processStart, "processStartLowerBound").mockImplementation((pid) => starts.get(pid) ?? null);
-    const upper = spyOn(processStart, "processStartUpperBound").mockImplementation((pid) => starts.get(pid) ?? null);
+    using _bound = spyOn(processStart, "processStartLowerBound").mockImplementation((pid) => starts.get(pid) ?? null);
+    using upper = spyOn(processStart, "processStartUpperBound").mockImplementation((pid) => starts.get(pid) ?? null);
     const setCreated = (seconds: number) => {
       const db = new Database(join(home, "state_5.sqlite"));
       db.query("UPDATE threads SET created_at = ?").run(seconds);
       db.close();
     };
-    try {
-      foreground = [{ pid: 900001, argv: ["/usr/bin/codex"] }];
-      reportedSession = { source: "herdr:codex", agent: "codex", kind: "id", value: thread };
-      setCreated(1001);
-      expect(await resolve()).toBe(path);
-      expect(await codexOpenRollout(root, root, home)).toBe(path);
-      setCreated(999);
-      expect(await resolve()).toBeNull();
-      expect(await codexOpenRollout(root, root, home)).toBeNull();
-      setCreated(1001);
-      foregrounds.set("peer", [{ pid: 900002, argv: ["/usr/bin/codex"] }]);
-      peerScreens.set("peer", "");
-      expect(await resolveBesidePeer()).toBeNull();
-      starts.set(900005, 1_001_290);
-      foregrounds.set("peer", [{ pid: 900005, argv: ["/usr/bin/codex"] }]);
-      expect(await resolveBesidePeer()).toBeNull();
-      foregrounds.set("peer", [{ pid: 900003, argv: ["/usr/bin/codex"] }]);
-      expect(await resolveBesidePeer()).toBe(path);
-      // another Codex pane in another folder, running when it began: `codex -C` or a resume opens a thread of this one
-      foregrounds.set("peer", [{ pid: 900002, argv: ["/usr/bin/codex"] }]);
-      expect(await transcriptPath(root, root, home, [fixturePane(root), fixturePane("peer", join(root, "elsewhere"))])).toBeNull();
-      starts.set(900004, 1_000_500);
-      foreground = [{ pid: 900004, argv: ["/usr/bin/codex"] }];
-      upper.mockImplementation((pid) => pid === 900004 ? 1_001_500 : starts.get(pid) ?? null);
-      expect(await resolve()).toBeNull();
-      foreground = [{ pid: 900001, argv: ["/usr/bin/codex"] }];
-      upper.mockImplementation((pid) => starts.get(pid) ?? null);
-      const db = new Database(join(home, "state_5.sqlite"));
-      db.query("INSERT INTO threads VALUES (?, ?, ?, 0, NULL, 1002, 1002, 'cli')").run("01a0c7a1-56d9-7e20-9f08-f7a2d973bc02", join(home, "sessions", "missing.jsonl"), root);
-      db.close();
-      expect(await resolve()).toBeNull();
-    } finally { bound.mockRestore(); upper.mockRestore(); }
+    foreground = [{ pid: 900001, argv: ["/usr/bin/codex"] }];
+    reportedSession = { source: "herdr:codex", agent: "codex", kind: "id", value: thread };
+    setCreated(1001);
+    expect(await resolve()).toBe(path);
+    expect(await codexOpenRollout(root, root, home)).toBe(path);
+    setCreated(999);
+    expect(await resolve()).toBeNull();
+    expect(await codexOpenRollout(root, root, home)).toBeNull();
+    setCreated(1001);
+    foregrounds.set("peer", [{ pid: 900002, argv: ["/usr/bin/codex"] }]);
+    peerScreens.set("peer", "");
+    expect(await resolveBesidePeer()).toBeNull();
+    starts.set(900005, 1_001_290);
+    foregrounds.set("peer", [{ pid: 900005, argv: ["/usr/bin/codex"] }]);
+    expect(await resolveBesidePeer()).toBeNull();
+    foregrounds.set("peer", [{ pid: 900003, argv: ["/usr/bin/codex"] }]);
+    expect(await resolveBesidePeer()).toBe(path);
+    // another Codex pane in another folder, running when it began: `codex -C` or a resume opens a thread of this one
+    foregrounds.set("peer", [{ pid: 900002, argv: ["/usr/bin/codex"] }]);
+    expect(await transcriptPath(root, root, home, [fixturePane(root), fixturePane("peer", join(root, "elsewhere"))])).toBeNull();
+    starts.set(900004, 1_000_500);
+    foreground = [{ pid: 900004, argv: ["/usr/bin/codex"] }];
+    upper.mockImplementation((pid) => pid === 900004 ? 1_001_500 : starts.get(pid) ?? null);
+    expect(await resolve()).toBeNull();
+    foreground = [{ pid: 900001, argv: ["/usr/bin/codex"] }];
+    upper.mockImplementation((pid) => starts.get(pid) ?? null);
+    const db = new Database(join(home, "state_5.sqlite"));
+    db.query("INSERT INTO threads VALUES (?, ?, ?, 0, NULL, 1002, 1002, 'cli')").run("01a0c7a1-56d9-7e20-9f08-f7a2d973bc02", join(home, "sessions", "missing.jsonl"), root);
+    db.close();
+    expect(await resolve()).toBeNull();
   });
 
   it("reads nothing from a screen once the pane's last process lookup finds no Codex", async () => {
@@ -4493,16 +4458,14 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
       }
       const found = refused === "a short answer that ties the pane" ? path : null;
       foreground = fresh(2147483532 + ["a scrolled answer beside a turn under way", "a short answer two conversations ended on", "a short answer that ties the pane"].indexOf(refused));
-      const parse = spyOn(JSON, "parse");
-      try {
-        const parsed = async () => { const from = parse.mock.calls.length; const found = await resolve(); return [found, parse.mock.calls.length - from] as const; };
-        const [first] = await parsed();
-        const [second, unchanged] = await parsed();
-        appendFileSync(fileB, `${JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: `${Math.random()}` } })}\n`);
-        const [third, changed] = await parsed();
-        expect([first, second, third]).toEqual([found, found, found]);
-        expect(changed - unchanged).toBeGreaterThan(rows / 4);
-      } finally { parse.mockRestore(); }
+      using parse = spyOn(JSON, "parse");
+      const parsed = async () => { const from = parse.mock.calls.length; const found = await resolve(); return [found, parse.mock.calls.length - from] as const; };
+      const [first] = await parsed();
+      const [second, unchanged] = await parsed();
+      appendFileSync(fileB, `${JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: `${Math.random()}` } })}\n`);
+      const [third, changed] = await parsed();
+      expect([first, second, third]).toEqual([found, found, found]);
+      expect(changed - unchanged).toBeGreaterThan(rows / 4);
     });
   }
 
@@ -4522,16 +4485,14 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
     expect(statSync(fileB).size).toBeGreaterThan(1024 * 1024);
     screen = scrolled();
     foreground = fresh(2147483552);
-    const read = spyOn(fs, "readSync");
-    try {
-      const reads = async () => { const from = read.mock.calls.length; const found = await resolve(); return [found, read.mock.calls.length - from] as const; };
-      const [first, weighed] = await reads();
-      const [second, unchanged] = await reads();
-      appendFileSync(fileB, `${JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: "one more" } })}\n`);
-      const [third, changed] = await reads();
-      expect([first, second, third]).toEqual([path, path, path]);
-      expect([weighed > unchanged, changed > unchanged]).toEqual([true, true]);
-    } finally { read.mockRestore(); }
+    using read = spyOn(fs, "readSync");
+    const reads = async () => { const from = read.mock.calls.length; const found = await resolve(); return [found, read.mock.calls.length - from] as const; };
+    const [first, weighed] = await reads();
+    const [second, unchanged] = await reads();
+    appendFileSync(fileB, `${JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: "one more" } })}\n`);
+    const [third, changed] = await reads();
+    expect([first, second, third]).toEqual([path, path, path]);
+    expect([weighed > unchanged, changed > unchanged]).toEqual([true, true]);
   });
 
   it("scans again only the read that grew, for a pane tied by its short last turn", async () => {
@@ -4549,18 +4510,16 @@ describe("a Codex pane whose last answer the screen never shows whole binds only
     const grow = (file: string) => appendFileSync(file, `${JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: `${Math.random()}` } })}\n`);
     screen = [...header(), "› thanks", "", "", "• You're welcome!", "", footer, ...idle].join("\n");
     foreground = fresh(2147483550);
-    const parse = spyOn(JSON, "parse");
-    try {
-      const parsed = async () => { const from = parse.mock.calls.length; const found = await resolve(); return [found, parse.mock.calls.length - from] as const; };
-      const [first] = await parsed();
-      const [, unchanged] = await parsed();
-      grow(files[2]!);
-      const [second, oneGrew] = await parsed();
-      for (const file of files) grow(file);
-      const [third, allGrew] = await parsed();
-      expect([first, second, third]).toEqual([path, path, path]);
-      expect((oneGrew - unchanged) * 2).toBeLessThan(allGrew - unchanged);
-    } finally { parse.mockRestore(); }
+    using parse = spyOn(JSON, "parse");
+    const parsed = async () => { const from = parse.mock.calls.length; const found = await resolve(); return [found, parse.mock.calls.length - from] as const; };
+    const [first] = await parsed();
+    const [, unchanged] = await parsed();
+    grow(files[2]!);
+    const [second, oneGrew] = await parsed();
+    for (const file of files) grow(file);
+    const [third, allGrew] = await parsed();
+    expect([first, second, third]).toEqual([path, path, path]);
+    expect((oneGrew - unchanged) * 2).toBeLessThan(allGrew - unchanged);
   });
 
   it("binds no scrolled answer while another conversation of the folder has a turn under way, or the folder holds more than are read", async () => {
@@ -4692,32 +4651,28 @@ describe("a Codex pane whose last answer is shorter than 64 letters and digits b
   for (const [issue, launch] of [[3725, ["/usr/bin/codex", "resume", thread]], [3491, ["/usr/bin/codex"]]] as const) {
     it(`does not show the previous thread when a picker resume leaves no readable screen (#${issue})`, async () => {
       foreground = [{ pid: 2147483629, argv: [...launch] }];
-      const started = spyOn(processStart, "processStartedAt").mockReturnValue(1_000_000);
-      try {
-        writeRollout(path, thread, turn("t0", "Explain which conversation this pane shows", answer));
-        folderThread(otherThread, turn("b1", "Original B request", "ok"));
-        if (issue === 3491) {
-          screen = footed(["› Explain which conversation this pane shows"], [`• ${answer}`]);
-          expect(await resolve()).toBe(path);
-        }
-        title = issue === 3491 ? "Older named thread B" : null;
-        screen = "";
-        expect(await resolve()).toBeNull();
-        screen = ["• ok", "", "› Ask Codex to do anything"].join("\n");
-        expect(await resolve()).toBeNull();
-      } finally { started.mockRestore(); }
+      using _started = spyOn(processStart, "processStartedAt").mockReturnValue(1_000_000);
+      writeRollout(path, thread, turn("t0", "Explain which conversation this pane shows", answer));
+      folderThread(otherThread, turn("b1", "Original B request", "ok"));
+      if (issue === 3491) {
+        screen = footed(["› Explain which conversation this pane shows"], [`• ${answer}`]);
+        expect(await resolve()).toBe(path);
+      }
+      title = issue === 3491 ? "Older named thread B" : null;
+      screen = "";
+      expect(await resolve()).toBeNull();
+      screen = ["• ok", "", "› Ask Codex to do anything"].join("\n");
+      expect(await resolve()).toBeNull();
     });
   }
 
   it("keeps the resumed chat when only a model-change notice is visible", async () => {
     foreground = [{ pid: 2147483629, argv: ["/usr/bin/codex", "resume", thread] }];
-    const started = spyOn(processStart, "processStartedAt").mockReturnValue(1_000_000);
-    try {
-      writeRollout(path, thread, turn("t0", "Explain which conversation this pane shows", answer));
-      folderThread(otherThread, turn("b1", "An older conversation", "ok"));
-      screen = "OpenAI Codex (v0.164.0)\n• Model changed to gpt-5\n\n› Ask Codex to do anything";
-      expect(await resolve()).toBe(path);
-    } finally { started.mockRestore(); }
+    using _started = spyOn(processStart, "processStartedAt").mockReturnValue(1_000_000);
+    writeRollout(path, thread, turn("t0", "Explain which conversation this pane shows", answer));
+    folderThread(otherThread, turn("b1", "An older conversation", "ok"));
+    screen = "OpenAI Codex (v0.164.0)\n• Model changed to gpt-5\n\n› Ask Codex to do anything";
+    expect(await resolve()).toBe(path);
   });
 
   it("drops a long answer's binding once the pane's last turn is another conversation's: it is the one the pane left", async () => {
@@ -4881,21 +4836,19 @@ describe("a Codex pane whose last answer is shorter than 64 letters and digits b
     // asked something else, in as many bytes as the prompt shown
     const cut = folderThread(otherThread, exchange(asked.replace("nothing else", "nothing more"), "The build passed."), 100);
     screen = footed([`› ${asked}`], ["• ok"]);
-    const read = spyOn(fs, "readSync");
-    try {
-      // a read longer than the tail reads' 1 MiB is the look-back for the cut prompt
-      const reads = async () => {
-        const from = read.mock.calls.length;
-        const found = await resolve();
-        return [found, read.mock.calls.slice(from).filter(([, buffer]) => buffer.byteLength > 1024 * 1024).length] as const;
-      };
-      const first = await reads();
-      appendFileSync(cut, `${JSON.stringify(tokens)}\n`);
-      const appended = await reads();
-      // rewritten in place to the same size, asked the prompt shown: what was read stands no more
-      writeRollout(cut, otherThread, [...exchange(asked, "The build failed."), tokens]);
-      expect([first, appended, await reads()]).toEqual([[path, 1], [path, 0], [null, 1]]);
-    } finally { read.mockRestore(); }
+    using read = spyOn(fs, "readSync");
+    // a read longer than the tail reads' 1 MiB is the look-back for the cut prompt
+    const reads = async () => {
+      const from = read.mock.calls.length;
+      const found = await resolve();
+      return [found, read.mock.calls.slice(from).filter(([, buffer]) => buffer.byteLength > 1024 * 1024).length] as const;
+    };
+    const first = await reads();
+    appendFileSync(cut, `${JSON.stringify(tokens)}\n`);
+    const appended = await reads();
+    // rewritten in place to the same size, asked the prompt shown: what was read stands no more
+    writeRollout(cut, otherThread, [...exchange(asked, "The build failed."), tokens]);
+    expect([first, appended, await reads()]).toEqual([[path, 1], [path, 0], [null, 1]]);
   });
 
   describe("puts back only a prompt read whole, from its turn's start (#1478)", () => {
@@ -5195,17 +5148,15 @@ describe("a Codex pane whose last answer is shorter than 64 letters and digits b
 
       const list = fs.readdirSync;
       let scans = 0;
-      const scan = spyOn(fs, "readdirSync").mockImplementation(((directory: string, ...rest: unknown[]) => {
+      using _scan = spyOn(fs, "readdirSync").mockImplementation(((directory: string, ...rest: unknown[]) => {
         if (String(directory).endsWith("thread-writer-locks")) {
           const first = ++scans === 1;
           if (change === "unloaded" ? !first : first) return [];
         }
         return (list as (...args: unknown[]) => unknown)(directory, ...rest);
       }) as typeof fs.readdirSync);
-      try {
-        expect(await resolve()).toBe(change === "unloaded" ? path : null);
-        expect(scans).toBeGreaterThan(1);
-      } finally { scan.mockRestore(); }
+      expect(await resolve()).toBe(change === "unloaded" ? path : null);
+      expect(scans).toBeGreaterThan(1);
     }, 20_000);
   }
 
@@ -5402,16 +5353,14 @@ describe("a Codex pane keeps its conversation beside a second Codex that only st
     const file = elsewhereThread(other, turn("x1", "Something else", "Unrelated."));
     await loaded(other);
     screen = finished(longPrompt, renderedShown, "7:05 PM");
-    const read = spyOn(fs, "readSync");
-    try {
-      const reads = async () => { const from = read.mock.calls.length; const found = await resolve(); return [found, read.mock.calls.length - from] as const; };
-      const [first, weighed] = await reads();
-      const [second, unchanged] = await reads();
-      appendFileSync(file, lines([{ type: "event_msg", payload: { type: "token_count", info: "one more" } }]));
-      const [third, changed] = await reads();
-      expect([first, second, third]).toEqual([path, path, path]);
-      expect([weighed > unchanged, changed > unchanged]).toEqual([true, true]);
-    } finally { read.mockRestore(); }
+    using read = spyOn(fs, "readSync");
+    const reads = async () => { const from = read.mock.calls.length; const found = await resolve(); return [found, read.mock.calls.length - from] as const; };
+    const [first, weighed] = await reads();
+    const [second, unchanged] = await reads();
+    appendFileSync(file, lines([{ type: "event_msg", payload: { type: "token_count", info: "one more" } }]));
+    const [third, changed] = await reads();
+    expect([first, second, third]).toEqual([path, path, path]);
+    expect([weighed > unchanged, changed > unchanged]).toEqual([true, true]);
   });
 
   for (const moved of ["a conversation that was asked the prompt shown was loaded", "the pane was redrawn by /new"] as const) {
@@ -5462,23 +5411,19 @@ it("does not create native history from a tmux greeting alone", async () => {
   const store = join(root, "unwritten-store");
   mkdirSync(store);
   foreground = [{ pid: 2147483647, argv: ["tmux", "attach"] }];
-  const proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: process.pid, argv: ["codex"],
+  using _proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: process.pid, argv: ["codex"],
     argvRead: true, argvState: "local", identity: "stable" });
-  const started = spyOn(processStart, "processStartLowerBound").mockReturnValue(1000);
+  using _started = spyOn(processStart, "processStartLowerBound").mockReturnValue(1000);
   const greeting = "  >_ OpenAI Codex (v0.167.0)\n\n› Ask Codex to do anything\n\n  GPT-6.1-Sol low · /fixture\n  ? for shortcuts";
-  try {
-    expect(await codexModule.codexFreshSession(root, [root], store, greeting)).toBeNull();
-  } finally { proof.mockRestore(); started.mockRestore(); }
+  expect(await codexModule.codexFreshSession(root, [root], store, greeting)).toBeNull();
 });
 
 it.skipIf(process.platform !== "linux").each(["remote", "unavailable"] as const)("refuses a held rollout with %s tmux argv", async (state) => {
   const child = await codexHolding(path);
   foreground = [{ pid: 2147483647, argv: ["tmux", "attach"] }];
   const argv = state === "remote" ? ["codex", "--remote=ws://127.0.0.1:4500"] : ["codex"];
-  const proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv,
+  using _proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue({ pid: child.pid, argv,
     argvRead: state === "remote", argvState: state, identity: "stable" });
-  try {
-    expect(await resolve()).toBeNull();
-    expect(await codexOpenRollout(root, root, home)).toBeNull();
-  } finally { proof.mockRestore(); }
+  expect(await resolve()).toBeNull();
+  expect(await codexOpenRollout(root, root, home)).toBeNull();
 });

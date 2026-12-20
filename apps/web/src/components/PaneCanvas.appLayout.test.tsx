@@ -383,33 +383,29 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
     };
     page.window.localStorage.setItem(PINNED_TABS_STORAGE_KEY, JSON.stringify([tabPinKey("local", two.panes[0]!)]));
     const bodies: unknown[] = [];
-    const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+    using _fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith("/pane/close") && typeof init?.body === "string") bodies.push(JSON.parse(init.body));
       return Response.json({});
     }, { preconnect: globalThis.fetch.preconnect }));
-    try {
-      await draw(TUI, two);
-      const closeOf = (target: HerdrPane) => actionsRef.current!(target, { counted: false }).find((item) => item.id === "close")!;
-      await act(async () => { closeOf(two.panes[0] as HerdrPane).run(); });
-      expect(bodies).toEqual([]);
-      expect(asking()).toHaveLength(1);
-      const saidOfPinned = asking()[0]!.querySelector("p")?.textContent;
-      await page.render(null);
-      await draw(TUI, two);
-      await act(async () => { closeOf(two.panes[1] as HerdrPane).run(); });
-      expect(bodies).toEqual([{ pane_id: "p2" }]);
-      expect(asking()).toHaveLength(0);
-      // the question of a pane at work, in a tab that is not pinned, says another thing: it closes no pinned tab
-      await page.render(null);
-      const atWork: SessionSnapshot = { ...two, panes: [two.panes[0]!, { ...two.panes[1]!, agent_status: "working" }] };
-      await draw(TUI, atWork);
-      await act(async () => { closeOf(atWork.panes[1] as HerdrPane).run(); });
-      expect(asking()).toHaveLength(1);
-      expect(asking()[0]!.querySelector("p")?.textContent).not.toBe(saidOfPinned);
-    } finally {
-      fetch.mockRestore();
-    }
+    await draw(TUI, two);
+    const closeOf = (target: HerdrPane) => actionsRef.current!(target, { counted: false }).find((item) => item.id === "close")!;
+    await act(async () => { closeOf(two.panes[0] as HerdrPane).run(); });
+    expect(bodies).toEqual([]);
+    expect(asking()).toHaveLength(1);
+    const saidOfPinned = asking()[0]!.querySelector("p")?.textContent;
+    await page.render(null);
+    await draw(TUI, two);
+    await act(async () => { closeOf(two.panes[1] as HerdrPane).run(); });
+    expect(bodies).toEqual([{ pane_id: "p2" }]);
+    expect(asking()).toHaveLength(0);
+    // the question of a pane at work, in a tab that is not pinned, says another thing: it closes no pinned tab
+    await page.render(null);
+    const atWork: SessionSnapshot = { ...two, panes: [two.panes[0]!, { ...two.panes[1]!, agent_status: "working" }] };
+    await draw(TUI, atWork);
+    await act(async () => { closeOf(atWork.panes[1] as HerdrPane).run(); });
+    expect(asking()).toHaveLength(1);
+    expect(asking()[0]!.querySelector("p")?.textContent).not.toBe(saidOfPinned);
   });
 
   it("closes nothing on a double click's second press, which may land on the neighbour that took the corner", async () => {
@@ -420,26 +416,22 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
   it("closes no second pane of a workspace until the roster has dropped the first, then asks for its last one (#3286)", async () => {
     await draw(TUI);
     const bodies: unknown[] = [];
-    const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+    using _fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
       if (String(input).endsWith("/pane/close") && typeof init?.body === "string") bodies.push(JSON.parse(init.body));
       return Response.json({});
     }, { preconnect: globalThis.fetch.preconnect }));
     const closeOf = (id: string) => actions(snapshot.panes.find((item) => item.pane_id === id)!).find((item) => item.id === "close")!;
-    try {
-      await act(async () => { closeOf("p2").run(); });
-      await act(async () => { closeOf("p1").run(); });
-      await act(async () => { closeOf("p2").run(); });
-      expect(bodies).toEqual([{ pane_id: "p2" }]);
-      expect(asking()).toHaveLength(0);
-      const after: SessionSnapshot = { ...snapshot, panes: [snapshot.panes[0]!] };
-      await page.render(createElement(SettingsProvider, null, createElement(AppLayoutContext.Provider, { value: TUI },
-        createElement(PaneCanvas, { snapshot: after, pane: after.panes[0] as HerdrPane, selectedPaneId: "p1", onSelect: () => {}, onChanged: () => {}, renderPane: () => null, actionsRef }))));
-      await act(async () => { actions(after.panes[0]!).find((item) => item.id === "close")!.run(); });
-      expect(bodies).toEqual([{ pane_id: "p2" }]);
-      expect(asking()).toHaveLength(1);
-    } finally {
-      fetch.mockRestore();
-    }
+    await act(async () => { closeOf("p2").run(); });
+    await act(async () => { closeOf("p1").run(); });
+    await act(async () => { closeOf("p2").run(); });
+    expect(bodies).toEqual([{ pane_id: "p2" }]);
+    expect(asking()).toHaveLength(0);
+    const after: SessionSnapshot = { ...snapshot, panes: [snapshot.panes[0]!] };
+    await page.render(createElement(SettingsProvider, null, createElement(AppLayoutContext.Provider, { value: TUI },
+      createElement(PaneCanvas, { snapshot: after, pane: after.panes[0] as HerdrPane, selectedPaneId: "p1", onSelect: () => {}, onChanged: () => {}, renderPane: () => null, actionsRef }))));
+    await act(async () => { actions(after.panes[0]!).find((item) => item.id === "close")!.run(); });
+    expect(bodies).toEqual([{ pane_id: "p2" }]);
+    expect(asking()).toHaveLength(1);
   });
 
   it("shows a watching device the title's Close, which it cannot use", async () => {
@@ -502,18 +494,16 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
   it("counts its Close pane as the menu's only when the menu was pressed, and closes even when the count fails", async () => {
     await draw(OVIS_CORE);
     const told: string[] = [];
-    const counting = spyOn(usageCounters, "paneUse").mockImplementation((name) => { told.push(name); });
+    using counting = spyOn(usageCounters, "paneUse").mockImplementation((name) => { told.push(name); });
     const close = (options?: { counted?: boolean }) => actionsRef.current!(snapshot.panes[1] as HerdrPane, options).find((item) => item.id === "close")!;
-    try {
-      await act(async () => { close({ counted: false }).run(); });
-      expect(told).toEqual([]);
-      counting.mockImplementation(() => { throw new Error("storage full"); });
-      const logged = spyOn(console, "error").mockImplementation(() => {});
-      try { await act(async () => { expect(() => close().run()).not.toThrow(); }); } finally { logged.mockRestore(); }
-      counting.mockImplementation((name) => { told.push(name); });
-      await act(async () => { close().run(); });
-      expect(told).toEqual(["close_pane_by_menu"]);
-    } finally { counting.mockRestore(); }
+    await act(async () => { close({ counted: false }).run(); });
+    expect(told).toEqual([]);
+    counting.mockImplementation(() => { throw new Error("storage full"); });
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try { await act(async () => { expect(() => close().run()).not.toThrow(); }); } finally { logged.mockRestore(); }
+    counting.mockImplementation((name) => { told.push(name); });
+    await act(async () => { close().run(); });
+    expect(told).toEqual(["close_pane_by_menu"]);
   });
 
   const area = { x: 0, y: 0, width: 1000, height: 400 };

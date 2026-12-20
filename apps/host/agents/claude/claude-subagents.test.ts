@@ -1735,11 +1735,9 @@ describe("ClaudeSubagentStatus", () => {
         expect(status.loopHoldsNow("p1")).toBe(true);
         if (gone === "the pane left Claude") await status.refresh([pane("p1", "codex")]); else status.stop();
         rest(s, 4);
-        const opened = spyOn(detailIo, "openSync");
-        try {
-          expect(status.loopHoldsNow("p1")).toBe(true);
-          expect(opened).not.toHaveBeenCalled();
-        } finally { opened.mockRestore(); }
+        using opened = spyOn(detailIo, "openSync");
+        expect(status.loopHoldsNow("p1")).toBe(true);
+        expect(opened).not.toHaveBeenCalled();
       });
     });
 
@@ -3251,16 +3249,14 @@ describe("claudeSubagentState, a long-lived session's old history (#2510)", () =
     for (const file of files) age(file, NOW - 2 * DAY);
     s.agent("new1");
     expect(ids(s.path)).toEqual(["new1:running"]);
-    const stats = spyOn(fs, "lstatSync");
-    try {
-      s.work("old7", 50, 5);
-      writeFileSync(join(dirname(files[0]!), "agent-late.meta.json"), JSON.stringify({ agentType: "reviewer", description: "task late" }));
-      claudeSubagentState(s.path, true, NOW + 1000).tasks;
-      s.work("late", 51, 5);
-      expect(claudeSubagentState(s.path, true, NOW + 2000).tasks.map((task) => task.id)).toEqual(expect.arrayContaining(["late", "new1"]));
-      expect(stats.mock.calls.filter(([path]) => basename(String(path)).startsWith("agent-old"))).toEqual([]);
-      expect(claudeSubagentState(s.path, true, NOW + 60_000).tasks.map((task) => `${task.id}:${task.status}`)).toContain("old7:running");
-    } finally { stats.mockRestore(); }
+    using stats = spyOn(fs, "lstatSync");
+    s.work("old7", 50, 5);
+    writeFileSync(join(dirname(files[0]!), "agent-late.meta.json"), JSON.stringify({ agentType: "reviewer", description: "task late" }));
+    claudeSubagentState(s.path, true, NOW + 1000).tasks;
+    s.work("late", 51, 5);
+    expect(claudeSubagentState(s.path, true, NOW + 2000).tasks.map((task) => task.id)).toEqual(expect.arrayContaining(["late", "new1"]));
+    expect(stats.mock.calls.filter(([path]) => basename(String(path)).startsWith("agent-old"))).toEqual([]);
+    expect(claudeSubagentState(s.path, true, NOW + 60_000).tasks.map((task) => `${task.id}:${task.status}`)).toContain("old7:running");
   });
 
   it("lists a folder of any size reading at most MAX_NAMES of its names (#3348)", () => {
@@ -3269,19 +3265,17 @@ describe("claudeSubagentState, a long-lived session's old history (#2510)", () =
     for (let i = 0; i < 6000; i += 1) writeFileSync(join(dir, `junk-${i}`), "");
     const open = fs.opendirSync;
     let names = 0;
-    const listed = spyOn(fs, "readdirSync");
-    const opened = spyOn(fs, "opendirSync").mockImplementation((path, options) => {
+    using listed = spyOn(fs, "readdirSync");
+    using opened = spyOn(fs, "opendirSync").mockImplementation((path, options) => {
       const folder = open(path, options);
       const next = folder.readSync.bind(folder);
       folder.readSync = () => { const entry = next(); if (entry !== null) names += 1; return entry; };
       return folder;
     });
-    try {
-      claudeSubagentState(s.path, true, NOW);
-      expect(listed.mock.calls.filter(([path]) => String(path) === dir)).toEqual([]);
-      expect(opened).toHaveBeenCalledTimes(1);
-      expect(names).toBe(5000);
-    } finally { opened.mockRestore(); listed.mockRestore(); }
+    claudeSubagentState(s.path, true, NOW);
+    expect(listed.mock.calls.filter(([path]) => String(path) === dir)).toEqual([]);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(names).toBe(5000);
   });
 
   it("counts an old agent resumed while the session's transcript stays quiet, once its minute is up", async () => {
@@ -3669,12 +3663,10 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
       } finally { steadySpy.mockRestore(); }
 
       appendFileSync(f.file, row(f.start, 3));
-      const changedSpy = spyOn(fs, "lstatSync");
-      try {
-        expect(await f.tick()).toBe(1);
-        const agentSyncCalls = changedSpy.mock.calls.filter((call) => String(call[0]).includes("agent-"));
-        expect(agentSyncCalls).toHaveLength(0);
-      } finally { changedSpy.mockRestore(); }
+      using changedSpy = spyOn(fs, "lstatSync");
+      expect(await f.tick()).toBe(1);
+      const agentSyncCalls = changedSpy.mock.calls.filter((call) => String(call[0]).includes("agent-"));
+      expect(agentSyncCalls).toHaveLength(0);
     } finally { f.status.stop(); }
   });
 

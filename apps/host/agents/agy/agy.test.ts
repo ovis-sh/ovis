@@ -29,11 +29,9 @@ it("copies a live WAL catalog for a history read on a file thread, not the serve
     mkdirSync(dirname(transcript), { recursive: true });
     await abandonedWal(dbPath, "PRAGMA journal_mode=WAL; CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3); PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO steps(idx) VALUES (0);");
     fs.writeFileSync(transcript, `${JSON.stringify({ step_index: 0, type: "USER_INPUT", status: "DONE", content: "one" })}\n`);
-    const writes = spyOn(fs, "writeFileSync");
-    try {
-      expect(await withAgyHistory(transcript, (projection) => projection.indices)).toEqual([0]);
-      expect(writes).not.toHaveBeenCalled();
-    } finally { writes.mockRestore(); }
+    using writes = spyOn(fs, "writeFileSync");
+    expect(await withAgyHistory(transcript, (projection) => projection.indices)).toEqual([0]);
+    expect(writes).not.toHaveBeenCalled();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -94,14 +92,12 @@ it.each([
       writer.exec("PRAGMA journal_mode=WAL; CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3); INSERT INTO steps(idx) VALUES (0); PRAGMA wal_checkpoint(TRUNCATE);");
       truncateSync(dbPath, dbBytes);
       truncateSync(`${dbPath}-wal`, walBytes);
-      const reads = spyOn(fs, "readSync");
-      const writes = spyOn(fs, "writeFileSync").mockImplementation(() => { throw new Error("unexpected snapshot write"); });
-      try {
-        expect(() => agyCatalog(transcript)).toThrow(AgyUnavailable);
-        expect(reads).toHaveBeenCalledTimes(1);
-        expect(reads.mock.calls[0]?.[1].byteLength).toBe(20);
-        expect(writes).not.toHaveBeenCalled();
-      } finally { writes.mockRestore(); reads.mockRestore(); }
+      using reads = spyOn(fs, "readSync");
+      using writes = spyOn(fs, "writeFileSync").mockImplementation(() => { throw new Error("unexpected snapshot write"); });
+      expect(() => agyCatalog(transcript)).toThrow(AgyUnavailable);
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(reads.mock.calls[0]?.[1].byteLength).toBe(20);
+      expect(writes).not.toHaveBeenCalled();
     } finally { writer.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -172,40 +168,38 @@ it("reads a long session's live WAL catalog past 32 MiB and copies it again only
 
     const changed = () => Math.max(...[dbPath, `${dbPath}-wal`].flatMap((file) => [fs.statSync(file).mtimeMs, fs.statSync(file).ctimeMs]));
     let now = changed() + 100;
-    const clock = spyOn(Date, "now").mockImplementation(() => now);
-    const writes = spyOn(fs, "writeFileSync");
-    try {
-      expect(agyCatalog(transcript).size).toBe(34);
-      writes.mockClear();
-      expect(agyCatalog(transcript).size).toBe(34);
-      expect(writes).toHaveBeenCalled();
-      now += 2500;
-      expect(agyCatalog(transcript).size).toBe(34);
-      now += 60_000;
-      writes.mockClear();
-      expect(agyCatalog(transcript).size).toBe(34);
-      expect(writes).not.toHaveBeenCalled();
-      await abandonedWal(dbPath, "INSERT INTO steps(idx, payload) VALUES (34, NULL);");
-      now = changed() + 100;
-      expect(agyCatalog(transcript).has(34)).toBe(true);
-      expect(writes).toHaveBeenCalled();
-      await abandonedWal(dbPath, "INSERT INTO steps(idx, payload) VALUES (35, NULL);");
-      now = changed() + 2500;
-      expect(agyCatalog(transcript).has(35)).toBe(true);
-      writes.mockClear();
-      expect(() => agyCatalog(transcript, () => {
-        fs.renameSync(dbPath, `${dbPath}.old`);
-        fs.copyFileSync(`${dbPath}.old`, dbPath);
-      })).toThrow(AgyUnavailable);
-      expect(writes).not.toHaveBeenCalled();
-      fs.rmSync(dbPath);
-      fs.renameSync(`${dbPath}.old`, dbPath);
-      now = changed() + 2500;
-      expect(agyCatalog(transcript).size).toBe(36);
-      writes.mockClear();
-      expect(() => agyCatalog(transcript, () => fs.truncateSync(dbPath, 0))).toThrow(AgyUnavailable);
-      expect(writes).not.toHaveBeenCalled();
-    } finally { writes.mockRestore(); clock.mockRestore(); }
+    using _clock = spyOn(Date, "now").mockImplementation(() => now);
+    using writes = spyOn(fs, "writeFileSync");
+    expect(agyCatalog(transcript).size).toBe(34);
+    writes.mockClear();
+    expect(agyCatalog(transcript).size).toBe(34);
+    expect(writes).toHaveBeenCalled();
+    now += 2500;
+    expect(agyCatalog(transcript).size).toBe(34);
+    now += 60_000;
+    writes.mockClear();
+    expect(agyCatalog(transcript).size).toBe(34);
+    expect(writes).not.toHaveBeenCalled();
+    await abandonedWal(dbPath, "INSERT INTO steps(idx, payload) VALUES (34, NULL);");
+    now = changed() + 100;
+    expect(agyCatalog(transcript).has(34)).toBe(true);
+    expect(writes).toHaveBeenCalled();
+    await abandonedWal(dbPath, "INSERT INTO steps(idx, payload) VALUES (35, NULL);");
+    now = changed() + 2500;
+    expect(agyCatalog(transcript).has(35)).toBe(true);
+    writes.mockClear();
+    expect(() => agyCatalog(transcript, () => {
+      fs.renameSync(dbPath, `${dbPath}.old`);
+      fs.copyFileSync(`${dbPath}.old`, dbPath);
+    })).toThrow(AgyUnavailable);
+    expect(writes).not.toHaveBeenCalled();
+    fs.rmSync(dbPath);
+    fs.renameSync(`${dbPath}.old`, dbPath);
+    now = changed() + 2500;
+    expect(agyCatalog(transcript).size).toBe(36);
+    writes.mockClear();
+    expect(() => agyCatalog(transcript, () => fs.truncateSync(dbPath, 0))).toThrow(AgyUnavailable);
+    expect(writes).not.toHaveBeenCalled();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -757,15 +751,13 @@ it("keeps a history read Agy appends to during it, checking the prefix it had re
     fs.appendFileSync(transcript, step(1, "PLANNER_RESPONSE", "two"));
     const real = fs.fstatSync;
     let calls = 0;
-    const stats = spyOn(fs, "fstatSync").mockImplementation(((fd: number, options?: never) => {
+    using _stats = spyOn(fs, "fstatSync").mockImplementation(((fd: number, options?: never) => {
       if (++calls === 3) fs.appendFileSync(transcript, step(2, "PLANNER_RESPONSE", "three"));
       return real(fd, options);
     }) as typeof fs.fstatSync);
-    try {
-      // checked again from the file as it is now: both steps appended since the last read
-      expect(await withAgyHistory(transcript, (projection) => projection.indices)).toEqual([0, 1, 2]);
-      expect(calls).toBeGreaterThan(3);
-    } finally { stats.mockRestore(); }
+    // checked again from the file as it is now: both steps appended since the last read
+    expect(await withAgyHistory(transcript, (projection) => projection.indices)).toEqual([0, 1, 2]);
+    expect(calls).toBeGreaterThan(3);
   } finally { rmSync(dir, { recursive: true, force: true }); forgetAgyState(); }
 });
 
@@ -859,13 +851,11 @@ it("never pairs the prefix it hashed with a ledger Agy rewrote and grew during t
     expect(Buffer.byteLength(rewritten)).toBeGreaterThan(fs.statSync(transcript).size);
     const real = fs.fstatSync;
     let calls = 0;
-    const stats = spyOn(fs, "fstatSync").mockImplementation(((fd: number, options?: never) => {
+    using _stats = spyOn(fs, "fstatSync").mockImplementation(((fd: number, options?: never) => {
       if (++calls === 3) fs.writeFileSync(transcript, rewritten);
       return real(fd, options);
     }) as typeof fs.fstatSync);
-    try {
-      expect(await withAgyHistory(transcript, (projection) => projection.indices)).toEqual([1, 2]);
-    } finally { stats.mockRestore(); }
+    expect(await withAgyHistory(transcript, (projection) => projection.indices)).toEqual([1, 2]);
   } finally { rmSync(dir, { recursive: true, force: true }); forgetAgyState(); }
 });
 

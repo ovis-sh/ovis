@@ -212,146 +212,103 @@ describe("omo skill roots", () => {
   it("finds the bundled plugin from a Windows canonical launcher path", async () => {
     const canonical = win32.join("C:\\Users\\demo", "node_modules", "omo-ai", "dist", "cli.js");
     const directory = fs.statSync(import.meta.dir);
-    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
+    using _rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
       process_info: { foreground_processes: [{ pid: -1, argv: ["node", "/install/omo-ai/dist/cli.js"] }] },
     });
-    const realpath = spyOn(fs, "realpathSync").mockReturnValue(canonical);
-    const stat = spyOn(fs, "statSync").mockReturnValue(directory);
-    try {
-      const roots = await paneProcessRoots("omo-windows-fixture", "pi");
-      expect(roots.omo?.pluginDir).toBe(win32.join(win32.dirname(win32.dirname(canonical)), "plugin"));
-    } finally {
-      stat.mockRestore();
-      realpath.mockRestore();
-      rpc.mockRestore();
-    }
+    using _realpath = spyOn(fs, "realpathSync").mockReturnValue(canonical);
+    using _stat = spyOn(fs, "statSync").mockReturnValue(directory);
+    const roots = await paneProcessRoots("omo-windows-fixture", "pi");
+    expect(roots.omo?.pluginDir).toBe(win32.join(win32.dirname(win32.dirname(canonical)), "plugin"));
   });
 
   it("keeps the agent directory already resolved by process identity when cwd is missing", async () => {
     const agentDir = import.meta.dir;
-    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
+    using _rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
       process_info: { foreground_processes: [{ pid: -1, argv: ["omo"] }] },
     });
-    const identity = spyOn(omo, "omoProcessIdentity").mockReturnValue({ agentDir, heldIds: [], custom: false, held: false });
-    try {
-      expect((await paneProcessRoots("omo-cwd-fixture", "omo")).omo?.agentDir).toBe(agentDir);
-    } finally {
-      identity.mockRestore();
-      rpc.mockRestore();
-    }
+    using _identity = spyOn(omo, "omoProcessIdentity").mockReturnValue({ agentDir, heldIds: [], custom: false, held: false });
+    expect((await paneProcessRoots("omo-cwd-fixture", "omo")).omo?.agentDir).toBe(agentDir);
   });
 });
 
 describe("pane process roots", () => {
   it("binds an omo pane to the omo process holding a session, not an omo-looking one listed before it", async () => {
-    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
+    using _rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
       process_info: { foreground_processes: [
         { pid: 301, argv: ["/install/omo-ai/node_modules/claude-sdk/cli.js"], cwd: "/repo" },
         { pid: 302, argv: ["omo"], cwd: "/repo" },
       ] },
     });
-    const identity = spyOn(omo, "omoProcessIdentity").mockImplementation((process) =>
+    using identity = spyOn(omo, "omoProcessIdentity").mockImplementation((process) =>
       ({ agentDir: "/fixture-agent", heldIds: process.pid === 302 ? ["sess-1"] : [], custom: false, held: process.pid === 302 }));
-    const environ = spyOn(processEnv, "processEnviron").mockReturnValue(null);
-    try {
-      const roots = await paneProcessRoots("omo-held-fixture", "claude");
-      expect(roots.pid).toBe(302);
-      expect(roots.omo?.held).toBeTrue();
-      identity.mockImplementation(() => ({ agentDir: "/fixture-agent", heldIds: [], custom: false, held: false }));
-      expect(await paneProcessRoots("omo-held-fixture", "claude")).toMatchObject({ pid: 301, omo: { held: false } });
-    } finally {
-      environ.mockRestore();
-      identity.mockRestore();
-      rpc.mockRestore();
-    }
+    using _environ = spyOn(processEnv, "processEnviron").mockReturnValue(null);
+    const roots = await paneProcessRoots("omo-held-fixture", "claude");
+    expect(roots.pid).toBe(302);
+    expect(roots.omo?.held).toBeTrue();
+    identity.mockImplementation(() => ({ agentDir: "/fixture-agent", heldIds: [], custom: false, held: false }));
+    expect(await paneProcessRoots("omo-held-fixture", "claude")).toMatchObject({ pid: 301, omo: { held: false } });
   });
 
   for (const agent of ["claude", "codex", "omp", "gjc", "pi", "opencode", "devin", "grok", "hermes", "agy", "letta"]) {
     it(`reads ${agent}'s environment from its foreground executable`, async () => {
-      const rpc = spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+      using rpc = spyOn(herdr, "paneProcessInfo").mockResolvedValue({
         pane_id: "process-fixture",
         foreground_processes: [
           { pid: 101, name: "sh", argv: ["sh", "-c", agent], cwd: "/shell" },
           { pid: 102, name: agent, argv: [`C:\\tools\\${agent}.exe`], cwd: "/agent" },
         ],
       });
-      const identity = spyOn(omo, "omoProcessIdentity").mockReturnValue(null);
-      const environ = spyOn(processEnv, "processEnviron").mockReturnValue(["AGENT_HOME=/fixture"]);
-      try {
-        expect(await paneProcessRoots("process-fixture", agent)).toMatchObject({
-          omo: null, environ: ["AGENT_HOME=/fixture"], pid: 102, cwd: "/agent",
-        });
-        expect(rpc).toHaveBeenCalledTimes(1);
-        expect(rpc).toHaveBeenCalledWith("process-fixture");
-        expect(environ).toHaveBeenCalledWith(102);
-      } finally {
-        environ.mockRestore();
-        identity.mockRestore();
-        rpc.mockRestore();
-      }
+      using _identity = spyOn(omo, "omoProcessIdentity").mockReturnValue(null);
+      using environ = spyOn(processEnv, "processEnviron").mockReturnValue(["AGENT_HOME=/fixture"]);
+      expect(await paneProcessRoots("process-fixture", agent)).toMatchObject({
+        omo: null, environ: ["AGENT_HOME=/fixture"], pid: 102, cwd: "/agent",
+      });
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(rpc).toHaveBeenCalledWith("process-fixture");
+      expect(environ).toHaveBeenCalledWith(102);
     });
   }
 
   it("reads the environment of the bundled pi gentle-shell runs under node (#4198)", async () => {
     const recorded = JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/herdr-0.9.5-gentle-shell-pane.json"), "utf8"));
     const front = recorded["pane.process_info"].process_info.foreground_processes[0];
-    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue(recorded["pane.process_info"]);
-    const identity = spyOn(omo, "omoProcessIdentity").mockReturnValue(null);
-    const environ = spyOn(processEnv, "processEnviron").mockReturnValue(["PI_CODING_AGENT_DIR=/home/user/.gentle-shell/agent"]);
-    try {
-      expect(await paneProcessRoots("gentle-shell-fixture", "pi")).toMatchObject({
-        omo: null, environ: ["PI_CODING_AGENT_DIR=/home/user/.gentle-shell/agent"], pid: front.pid, cwd: front.cwd,
-      });
-    } finally {
-      environ.mockRestore();
-      identity.mockRestore();
-      rpc.mockRestore();
-    }
+    using _rpc = spyOn(herdr, "herdrRpc").mockResolvedValue(recorded["pane.process_info"]);
+    using _identity = spyOn(omo, "omoProcessIdentity").mockReturnValue(null);
+    using _environ = spyOn(processEnv, "processEnviron").mockReturnValue(["PI_CODING_AGENT_DIR=/home/user/.gentle-shell/agent"]);
+    expect(await paneProcessRoots("gentle-shell-fixture", "pi")).toMatchObject({
+      omo: null, environ: ["PI_CODING_AGENT_DIR=/home/user/.gentle-shell/agent"], pid: front.pid, cwd: front.cwd,
+    });
   });
 
   it("matches a runtime launcher but never an agent name in unrelated arguments", async () => {
-    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
+    using _rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
       process_info: { foreground_processes: [
         { pid: 101, argv: ["echo", "codex"] },
         { pid: 102, argv: ["node", "/tools/codex.js"], cwd: "/repo" },
       ] },
     });
-    const identity = spyOn(omo, "omoProcessIdentity").mockReturnValue(null);
-    const environ = spyOn(processEnv, "processEnviron").mockReturnValue(null);
-    try {
-      expect((await paneProcessRoots("runtime-fixture", "codex")).pid).toBe(102);
-      expect(await paneProcessRoots("runtime-fixture", "claude")).toMatchObject({ omo: null, environ: null, pid: null, cwd: null });
-    } finally {
-      environ.mockRestore();
-      identity.mockRestore();
-      rpc.mockRestore();
-    }
+    using _identity = spyOn(omo, "omoProcessIdentity").mockReturnValue(null);
+    using _environ = spyOn(processEnv, "processEnviron").mockReturnValue(null);
+    expect((await paneProcessRoots("runtime-fixture", "codex")).pid).toBe(102);
+    expect(await paneProcessRoots("runtime-fixture", "claude")).toMatchObject({ omo: null, environ: null, pid: null, cwd: null });
   });
 
   it("reads an npm Codex's roots from its native child, not the node launcher listed before it", async () => {
-    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
+    using _rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
       process_info: { foreground_processes: [
         { pid: 201, argv: ["node", "/tools/bin/codex"], cwd: "/launcher" },
         { pid: 202, argv: ["/tools/vendor/x86_64-unknown-linux-musl/bin/codex"], cwd: "/native" },
       ] },
     });
-    const identity = spyOn(omo, "omoProcessIdentity").mockReturnValue(null);
-    const environ = spyOn(processEnv, "processEnviron").mockReturnValue(["CODEX_HOME=/fixture"]);
-    try {
-      expect(await paneProcessRoots("launcher-fixture", "codex")).toMatchObject({ pid: 202, cwd: "/native", environ: ["CODEX_HOME=/fixture"] });
-      expect(environ).toHaveBeenCalledWith(202);
-    } finally {
-      environ.mockRestore();
-      identity.mockRestore();
-      rpc.mockRestore();
-    }
+    using _identity = spyOn(omo, "omoProcessIdentity").mockReturnValue(null);
+    using environ = spyOn(processEnv, "processEnviron").mockReturnValue(["CODEX_HOME=/fixture"]);
+    expect(await paneProcessRoots("launcher-fixture", "codex")).toMatchObject({ pid: 202, cwd: "/native", environ: ["CODEX_HOME=/fixture"] });
+    expect(environ).toHaveBeenCalledWith(202);
   });
 
   it("returns no process roots when the process probe fails", async () => {
-    const rpc = spyOn(herdr, "herdrRpc").mockRejectedValue(new Error("fixture unavailable"));
-    try {
-      expect(await paneProcessRoots("missing-fixture", "pi")).toEqual({ omo: null, environ: null, pid: null, cwd: null });
-    } finally { rpc.mockRestore(); }
+    using _rpc = spyOn(herdr, "herdrRpc").mockRejectedValue(new Error("fixture unavailable"));
+    expect(await paneProcessRoots("missing-fixture", "pi")).toEqual({ omo: null, environ: null, pid: null, cwd: null });
   });
 });
 
@@ -534,12 +491,10 @@ describe("Devin pane identity", () => {
       mockedProcesses = [{ argv: ["/usr/local/bin/devin", "--resume=one"] }];
       expect((await paneConversation(pane.pane_id, undefined, {}, dbPath)).turns).toEqual(answer.turns);
       let snapshots = 0;
-      const snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({
+      using _snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({
         panes: [snapshots++ === 0 ? pane : { ...pane, agent_session: { agent: "devin", kind: "id", value: "two" } }],
       } as SessionSnapshot));
-      try {
-        await expect(paneConversation(pane.pane_id, undefined, {}, dbPath)).rejects.toThrow(ConversationUnavailable);
-      } finally { snapshot.mockRestore(); }
+      await expect(paneConversation(pane.pane_id, undefined, {}, dbPath)).rejects.toThrow(ConversationUnavailable);
     } finally {
       mockedPanes = [];
       mockedProcesses = [];
@@ -3100,18 +3055,16 @@ describe("a cut tool output and the whole of it", () => {
       appendFileSync(path, "\n" + record("recent", "inside"));
       const original = fs.readSync;
       let bytes = 0;
-      const reads = spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => {
+      using _reads = spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => {
         const got = original(...args); bytes += got; return got;
       }) as typeof fs.readSync);
-      try {
-        expect(transcriptToolOutput("omo-transcript", path, "recent")).toBe("inside");
-        expect(bytes).toBeGreaterThan(0);
-        expect(bytes).toBeLessThanOrEqual(2 * TRANSCRIPT_WINDOW_BYTES + 1024);
-        bytes = 0;
-        expect(transcriptToolOutput("omo-transcript", path, "old")).toBeNull();
-        expect(bytes).toBeGreaterThan(0);
-        expect(bytes).toBeLessThanOrEqual(2 * TRANSCRIPT_WINDOW_BYTES + 1024);
-      } finally { reads.mockRestore(); }
+      expect(transcriptToolOutput("omo-transcript", path, "recent")).toBe("inside");
+      expect(bytes).toBeGreaterThan(0);
+      expect(bytes).toBeLessThanOrEqual(2 * TRANSCRIPT_WINDOW_BYTES + 1024);
+      bytes = 0;
+      expect(transcriptToolOutput("omo-transcript", path, "old")).toBeNull();
+      expect(bytes).toBeGreaterThan(0);
+      expect(bytes).toBeLessThanOrEqual(2 * TRANSCRIPT_WINDOW_BYTES + 1024);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
@@ -4178,11 +4131,9 @@ describe("Agy native ledger through shared paging", () => {
     add(0, "USER_INPUT", "one"); add(1, "GENERIC", "x".repeat(5000));
     const tool = (await page()).turns.flatMap((turn) => turn.parts).find((part) => part.kind === "tool");
     if (tool?.kind !== "tool") throw new Error("missing tool");
-    const spy = spyOn(filePool, "fileTask").mockRejectedValue(new filePool.FileBusyError("every file thread is busy"));
-    try {
-      expect(await page().catch((error: unknown) => error)).toBeInstanceOf(filePool.FileBusyError);
-      expect(await agyToolOutput(path, tool.output_ref!).catch((error: unknown) => error)).toBeInstanceOf(filePool.FileBusyError);
-    } finally { spy.mockRestore(); }
+    using _spy = spyOn(filePool, "fileTask").mockRejectedValue(new filePool.FileBusyError("every file thread is busy"));
+    expect(await page().catch((error: unknown) => error)).toBeInstanceOf(filePool.FileBusyError);
+    expect(await agyToolOutput(path, tool.output_ref!).catch((error: unknown) => error)).toBeInstanceOf(filePool.FileBusyError);
   });
   it("rejects a page whose ledger is cut while its catalog is read again", async () => {
     add(0, "USER_INPUT", "one");
@@ -4247,76 +4198,68 @@ describe("Agy native ledger through shared paging", () => {
   it("falls back when the transcript path cannot be inspected", async () => {
     const loop = join(root, "loop"); symlinkSync(loop, loop);
     const pane = { pane_id: "agy-pane", cwd: root, agent: "agy" } as HerdrPane;
-    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "test", path: loop, pid: 2, started: "test" });
-    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
-    try {
-      await expect(paneTranscript(pane.pane_id, undefined, { panes: [pane] } as SessionSnapshot)).rejects.toMatchObject({
-        name: "ConversationUnavailable", message: "transcript_missing",
-      });
-    } finally { store.mockRestore(); rpc.mockRestore(); }
+    using _store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "test", path: loop, pid: 2, started: "test" });
+    using _rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
+    await expect(paneTranscript(pane.pane_id, undefined, { panes: [pane] } as SessionSnapshot)).rejects.toMatchObject({
+      name: "ConversationUnavailable", message: "transcript_missing",
+    });
   });
   it("keeps the unwritten greeting while Agy works on its first turn before flushing the JSONL ledger", async () => {
     const session = "00000000-0000-4000-8000-000000000001";
     rmSync(path);
     const pane = { pane_id: "agy-first-turn", cwd: root, agent: "agy", agent_status: "working" } as HerdrPane;
-    const snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
-    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session, path, pid: 2, started: "test" });
-    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
-    try {
-      const greeting = await paneConversation(pane.pane_id);
-      expect(greeting).toMatchObject({ source: "agy-transcript", turns: [], history_id: `unwritten:${session}` });
-      db.query("INSERT INTO steps(idx) VALUES (0)").run();
-      expect(await paneConversation(pane.pane_id, undefined, { history_id: greeting.history_id })).toMatchObject({ source: "agy-transcript", turns: [], history_id: `unwritten:${session}` });
-      writeFileSync(path, row(0, "USER_INPUT", "first prompt"));
-      const written = await paneConversation(pane.pane_id);
-      expect(written.turns).toHaveLength(1);
-      rmSync(path);
-      expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
-      forgetTranscriptState();
-      db.query("INSERT INTO steps(idx) VALUES (1)").run();
-      expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
-      forgetTranscriptState();
-      db.exec("DELETE FROM steps");
-      db.query("INSERT INTO steps(idx) VALUES (500)").run();
-      expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
-    } finally { snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); }
+    using _snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
+    using _store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session, path, pid: 2, started: "test" });
+    using _rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
+    const greeting = await paneConversation(pane.pane_id);
+    expect(greeting).toMatchObject({ source: "agy-transcript", turns: [], history_id: `unwritten:${session}` });
+    db.query("INSERT INTO steps(idx) VALUES (0)").run();
+    expect(await paneConversation(pane.pane_id, undefined, { history_id: greeting.history_id })).toMatchObject({ source: "agy-transcript", turns: [], history_id: `unwritten:${session}` });
+    writeFileSync(path, row(0, "USER_INPUT", "first prompt"));
+    const written = await paneConversation(pane.pane_id);
+    expect(written.turns).toHaveLength(1);
+    rmSync(path);
+    expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
+    forgetTranscriptState();
+    db.query("INSERT INTO steps(idx) VALUES (1)").run();
+    expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
+    forgetTranscriptState();
+    db.exec("DELETE FROM steps");
+    db.query("INSERT INTO steps(idx) VALUES (500)").run();
+    expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
   });
   it("does not greet on a cold Agy read with only catalog step zero and no ledger", async () => {
     rmSync(path);
     db.query("INSERT INTO steps(idx) VALUES (0)").run();
     const pane = { pane_id: "agy-cold", cwd: root, agent: "agy", agent_status: "working" } as HerdrPane;
-    const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({
+    using _snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({
       panes: [pane], agents: [], layouts: [], tabs: [], workspaces: [], protocol: 1, version: "test",
     });
-    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "test", path, pid: 2, started: "test" });
-    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
-    try {
-      await expect(paneConversation(pane.pane_id)).rejects.toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
-    } finally { snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); }
+    using _store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "test", path, pid: 2, started: "test" });
+    using _rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
+    await expect(paneConversation(pane.pane_id)).rejects.toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
   });
 
   it("records nothing for a pane forgotten while its status row was read", async () => {
     const session = "00000000-0000-4000-8000-000000000001";
     add(0, "USER_INPUT", "one");
     const pane = { pane_id: "agy-forgotten", cwd: root, agent: "agy", agent_status: "idle" } as HerdrPane;
-    const snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
-    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session, path, pid: 2, started: "test" });
-    const rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
+    using _snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
+    using _store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session, path, pid: 2, started: "test" });
+    using _rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
       ? { pane: { ...pane, scroll: { offset_from_bottom: 0, max_offset_from_bottom: 10, viewport_rows: 40 } } }
       : { process_info: { foreground_processes: [] } }) as never);
     let forget = true;
-    const read = spyOn(herdr, "paneRead").mockImplementation(async () => {
+    using _read = spyOn(herdr, "paneRead").mockImplementation(async () => {
       if (forget) forgetPaneTranscriptState(pane.pane_id);
       return { text: " ? for shortcuts   Gemini 3.8 Flash \u00b7 high\n" } as never;
     });
-    try {
-      expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "no_session_id" });
-      // the refused read left no mark that this session was written: agy starting it afresh greets
-      forget = false;
-      db.exec("DELETE FROM steps");
-      rmSync(path);
-      expect(await paneConversation(pane.pane_id)).toMatchObject({ history_id: `unwritten:${session}`, turns: [] });
-    } finally { snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); read.mockRestore(); }
+    expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "no_session_id" });
+    // the refused read left no mark that this session was written: agy starting it afresh greets
+    forget = false;
+    db.exec("DELETE FROM steps");
+    rmSync(path);
+    expect(await paneConversation(pane.pane_id)).toMatchObject({ history_id: `unwritten:${session}`, turns: [] });
   });
   it("names no model on an unwritten conversation's greeting, whose screen may already show another conversation", async () => {
     const session = "00000000-0000-4000-8000-000000000001";
@@ -4346,23 +4289,21 @@ describe("Agy native ledger through shared paging", () => {
     const pane = { pane_id: "agy-model", cwd: root, agent: "agy", agent_status: "idle" } as HerdrPane;
     const footer = " ? for shortcuts   Gemini 3.8 Flash · high\n";
     let offset = 0;
-    const snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
-    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session, path, pid: 2, started: "test" });
-    const rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
+    using _snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
+    using _store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session, path, pid: 2, started: "test" });
+    using _rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
       ? { pane: { ...pane, scroll: { offset_from_bottom: offset, max_offset_from_bottom: 10, viewport_rows: 40 } } }
       : { process_info: { foreground_processes: [] } }) as never);
-    const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: footer }) as never);
-    try {
-      const shown = await paneConversation(pane.pane_id);
-      expect(shown.turns).toHaveLength(1);
-      expect(shown.metadata).toMatchObject({ model: "Gemini 3.8 Flash", reasoning_effort: "high" });
-      expect(shown.screen).toBe(true);
-      offset = 4;
-      const scrolled = await paneConversation(pane.pane_id);
-      expect(scrolled.screen).toBe(true);
-      expect(scrolled.metadata?.model ?? null).toBeNull();
-      expect(scrolled.metadata?.reasoning_effort ?? null).toBeNull();
-    } finally { snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); read.mockRestore(); }
+    using _read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: footer }) as never);
+    const shown = await paneConversation(pane.pane_id);
+    expect(shown.turns).toHaveLength(1);
+    expect(shown.metadata).toMatchObject({ model: "Gemini 3.8 Flash", reasoning_effort: "high" });
+    expect(shown.screen).toBe(true);
+    offset = 4;
+    const scrolled = await paneConversation(pane.pane_id);
+    expect(scrolled.screen).toBe(true);
+    expect(scrolled.metadata?.model ?? null).toBeNull();
+    expect(scrolled.metadata?.reasoning_effort ?? null).toBeNull();
   });
   it("falls back to the agy transcript model when scroll info is absent (herdr-core) and lets the live status row override it", async () => {
     const session = "00000000-0000-4000-8000-000000000002";
@@ -4370,19 +4311,17 @@ describe("Agy native ledger through shared paging", () => {
     add(1, "PLANNER_RESPONSE", "Hi", { model: "gemini-4-neon-medium" });
     const pane = { pane_id: "agy-model-fallback", cwd: root, agent: "agy", agent_status: "idle" } as HerdrPane;
     let hasScroll = false;
-    const snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
-    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session, path, pid: 2, started: "test" });
-    const rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
+    using _snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
+    using _store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session, path, pid: 2, started: "test" });
+    using _rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
       ? { pane: hasScroll ? { ...pane, scroll: { offset_from_bottom: 0, max_offset_from_bottom: 10, viewport_rows: 40 } } : pane }
       : { process_info: { foreground_processes: [] } }) as never);
-    const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: " ? for shortcuts   Gemini 3.8 Flash · high\n" }) as never);
-    try {
-      const noScroll = await paneConversation(pane.pane_id);
-      expect(noScroll.metadata).toMatchObject({ model: "Gemini 4 Neon", reasoning_effort: "medium" });
-      hasScroll = true;
-      const live = await paneConversation(pane.pane_id);
-      expect(live.metadata).toMatchObject({ model: "Gemini 3.8 Flash", reasoning_effort: "high" });
-    } finally { snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); read.mockRestore(); }
+    using _read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: " ? for shortcuts   Gemini 3.8 Flash · high\n" }) as never);
+    const noScroll = await paneConversation(pane.pane_id);
+    expect(noScroll.metadata).toMatchObject({ model: "Gemini 4 Neon", reasoning_effort: "medium" });
+    hasScroll = true;
+    const live = await paneConversation(pane.pane_id);
+    expect(live.metadata).toMatchObject({ model: "Gemini 3.8 Flash", reasoning_effort: "high" });
   });
   it("refuses a conversation whose pane was forgotten or rebound while its status row was read", async () => {
     const session = "00000000-0000-4000-8000-000000000001";
@@ -4540,38 +4479,36 @@ describe("Agy native ledger through shared paging", () => {
     let currentScreen = screen;
     let argv = ["agy"];
     let scrolledUp = 0;
-    const snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
-    const rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
+    using _snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
+    using _rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
       ? { pane: { ...pane, scroll: { offset_from_bottom: scrolledUp, max_offset_from_bottom: 10, viewport_rows: 40 } } }
       : { process_info: { pane_id: pane.pane_id, foreground_processes: [{ pid: process.pid, name: "agy", argv }] } }) as never);
     let afterFirstRead: string | null = null;
-    const read = spyOn(herdr, "paneRead").mockImplementation(async () => {
+    using _read = spyOn(herdr, "paneRead").mockImplementation(async () => {
       const text = currentScreen;
       if (afterFirstRead !== null) currentScreen = afterFirstRead;
       return { text } as never;
     });
-    try {
-      const greeting = await paneConversation(pane.pane_id);
-      expect(greeting).toMatchObject({
-        source: "agy-transcript", turns: [], cursor: null, screen: true,
-        metadata: { model: "Gemini 3.8 Flash", reasoning_effort: "high" },
-      });
-      expect(greeting.history_id).toStartWith(`unwritten:agy:${pane.pane_id}:${process.pid}:`);
-      // the model comes from the frame proven to be the unused start screen, not a later one that
-      // may already show another conversation
-      afterFirstRead = screen.replace(" >", " > hello\n\n \u2726 Hi there\n\n \u2500\u2500\u2500\u2500\n >").replace("Gemini 3.8 Flash \u00b7 high", "Gemini 4 Hydrogen \u00b7 medium");
-      expect((await paneConversation(pane.pane_id)).metadata).toMatchObject({ model: "Gemini 3.8 Flash", reasoning_effort: "high" });
-      afterFirstRead = null;
-      currentScreen = screen;
-      argv = ["agy", "--continue"];
-      await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationUnavailable);
-      argv = ["agy"];
-      scrolledUp = 2;
-      await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationUnavailable);
-      scrolledUp = 0;
-      currentScreen = screen.replace(" >", " > hello\n\n ✦ Hi there\n\n ────────────────────────────────────────\n >");
-      await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationUnavailable);
-    } finally { snapshot.mockRestore(); rpc.mockRestore(); read.mockRestore(); }
+    const greeting = await paneConversation(pane.pane_id);
+    expect(greeting).toMatchObject({
+      source: "agy-transcript", turns: [], cursor: null, screen: true,
+      metadata: { model: "Gemini 3.8 Flash", reasoning_effort: "high" },
+    });
+    expect(greeting.history_id).toStartWith(`unwritten:agy:${pane.pane_id}:${process.pid}:`);
+    // the model comes from the frame proven to be the unused start screen, not a later one that
+    // may already show another conversation
+    afterFirstRead = screen.replace(" >", " > hello\n\n \u2726 Hi there\n\n \u2500\u2500\u2500\u2500\n >").replace("Gemini 3.8 Flash \u00b7 high", "Gemini 4 Hydrogen \u00b7 medium");
+    expect((await paneConversation(pane.pane_id)).metadata).toMatchObject({ model: "Gemini 3.8 Flash", reasoning_effort: "high" });
+    afterFirstRead = null;
+    currentScreen = screen;
+    argv = ["agy", "--continue"];
+    await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationUnavailable);
+    argv = ["agy"];
+    scrolledUp = 2;
+    await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationUnavailable);
+    scrolledUp = 0;
+    currentScreen = screen.replace(" >", " > hello\n\n ✦ Hi there\n\n ────────────────────────────────────────\n >");
+    await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationUnavailable);
   });
   it.skipIf(process.platform === "win32")("greets an Agy on herdr-core, whose pane tells no scroll, by its live start screen", async () => {
     const screen = [
@@ -4589,25 +4526,23 @@ describe("Agy native ledger through shared paging", () => {
     const pane = { pane_id: "agy-greet-core", cwd: root, foreground_cwd: root, agent: "agy", agent_status: "idle" } as HerdrPane;
     let currentScreen = screen;
     let core = true;
-    const serving = spyOn(served, "capabilities").mockImplementation(() => (core ? HERDR_CORE : HERDR) as never);
-    const snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
+    using _serving = spyOn(served, "capabilities").mockImplementation(() => (core ? HERDR_CORE : HERDR) as never);
+    using _snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
     // herdr-core's pane carries no scroll: its terminal has no scrolled view of its own
-    const rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
+    using _rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
       ? { pane: { ...pane } }
       : { process_info: { pane_id: pane.pane_id, foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }] } }) as never);
-    const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: currentScreen }) as never);
-    try {
-      const greeting = await paneConversation(pane.pane_id);
-      // Agy 1.5.31 names its model only in the banner: its status row at rest tells none to read
-      expect(greeting).toMatchObject({ source: "agy-transcript", turns: [], cursor: null, screen: true });
-      expect(greeting.history_id).toStartWith(`unwritten:agy:${pane.pane_id}:${process.pid}:`);
-      // a herdr pane that tells no scroll proves nothing of its viewport, and a live screen that is no start screen none
-      core = false;
-      await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationUnavailable);
-      core = true;
-      currentScreen = screen.replace(" > Auto mode: edits & safe commands auto-approved (shift+tab to cycle)", " > hello\n\n ✦ Hi there\n\n ────────────────────────────────────────\n >");
-      await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationUnavailable);
-    } finally { serving.mockRestore(); snapshot.mockRestore(); rpc.mockRestore(); read.mockRestore(); }
+    using _read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: currentScreen }) as never);
+    const greeting = await paneConversation(pane.pane_id);
+    // Agy 1.5.31 names its model only in the banner: its status row at rest tells none to read
+    expect(greeting).toMatchObject({ source: "agy-transcript", turns: [], cursor: null, screen: true });
+    expect(greeting.history_id).toStartWith(`unwritten:agy:${pane.pane_id}:${process.pid}:`);
+    // a herdr pane that tells no scroll proves nothing of its viewport, and a live screen that is no start screen none
+    core = false;
+    await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationUnavailable);
+    core = true;
+    currentScreen = screen.replace(" > Auto mode: edits & safe commands auto-approved (shift+tab to cycle)", " > hello\n\n ✦ Hi there\n\n ────────────────────────────────────────\n >");
+    await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationUnavailable);
   });
 });
 
