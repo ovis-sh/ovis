@@ -289,8 +289,15 @@ export class RelayLink {
       lastPong = this.clock.now();
       const heartbeat = () => {
         if (this.stopped || this.control !== socket) return;
-        if (this.clock.now() - lastPong >= 30_000) { timeout(); return; }
-        if (proofAnswered) socket.send('{"type":"ping"}');
+        if (!this.cancelWakeProbe) {
+          if (this.clock.now() - lastPong >= 30_000) {
+            this.wakeDetector?.check();
+            if (this.stopped || this.control !== socket) return;
+            if (!this.cancelWakeProbe) { timeout(); return; }
+          } else if (proofAnswered) {
+            socket.send('{"type":"ping"}');
+          }
+        }
         this.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000);
       };
       this.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000);

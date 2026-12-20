@@ -585,10 +585,14 @@ it("probes a healthy control socket on OS wake, redials dead sockets after 3 s, 
     await bounded(online.promise);
     expect(controls).toBe(1);
 
-    // 1. Healthy online control socket: OS sleep jump probes with a ping and keeps the socket alive on pong.
+    // 1. Healthy online control socket: OS sleep jump probes with a ping and keeps the socket alive on pong,
+    //    even if the 30 s heartbeat deadline arrives while the wake probe is active.
+    dropPings = true;
+    clock.advance(25_000); // lastPong stays at 0; next heartbeat at 30 s hits the 30 s expiry threshold
+    dropPings = false;
     pong = deferred<void>();
     wall += 60_000;
-    clock.advance(5_000);
+    clock.advance(5_000); // 30 s: wake tick arms 3 s probe; overdue heartbeat must yield to the active wake probe
     await bounded(pong.promise);
     clock.advance(WAKE_PROBE_TIMEOUT_MS);
     expect(controls).toBe(1);
