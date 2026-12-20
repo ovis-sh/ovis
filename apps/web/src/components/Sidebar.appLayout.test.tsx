@@ -86,6 +86,16 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
     }
   });
 
+  it("keeps a folded child worktree's finish visible even while the parent pane is working", async () => {
+    const base = roster([workspace("root", worktree(false)), workspace("child", worktree(true))]);
+    await draw({ ...base, panes: [
+      { ...base.panes[0]!, agent: "hermes", agent_status: "working", focused: true },
+      { ...base.panes[1]!, agent: "claude", agent_status: "done" },
+    ] }, APP_CORE, true);
+    await act(async () => { page.one('[aria-label="Collapse worktrees of root"]').click(); });
+    expect(row("root").querySelector(".sidebar-status")?.getAttribute("data-status")).toBe("done");
+  });
+
   const menuButtons = () => [...document.querySelectorAll<HTMLButtonElement>(".row-menu button[data-item]")];
   const menuItem = (id: string) => {
     const item = menuButtons().find((button) => button.getAttribute("data-item") === id);
