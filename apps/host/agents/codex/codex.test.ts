@@ -1122,6 +1122,12 @@ describe("Codex rollout resolution", () => {
       expect(matchCodexTranscript(screen, [...candidates, { ...candidates[0]!, path: "copy" }])).toBeNull();
       expect(matchCodexTranscript("• Daily report (Daily notes/report.md)", candidates)).toBeNull();
     }
+    // The event-only variant can shorten both plain and bracketed paths with non-ASCII components (#2417).
+    const file = "한é-7 notes/report.md";
+    for (const target of [`/work/Z한 project/${file}`, `</work/Z한 project/${file}>`]) {
+      const text = jsonl(event({ type: "agent_message", message: `${answer} [Daily report](${target})` }));
+      expect(matchCodexTranscript(`• ${answer} Daily report (${file})`, [{ path: "own", text }])).toBe("own");
+    }
   });
 
   it("does not select a conversation from only an angle-wrapped file link containing parentheses", () => {

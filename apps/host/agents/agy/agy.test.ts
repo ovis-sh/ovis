@@ -379,6 +379,17 @@ it("pairs consecutive GENERIC results onto matching planner tool calls without e
     "All good.",
   ]);
 
+  // A page may begin mid-session. Consecutive calls of the same tool pair by position (#4468).
+  for (const count of [1, 3, 10]) {
+    const calls = Array.from({ length: count }, (_, i) => ({ name: "read_file", args: { Path: `/repo/file-${i}.ts` } }));
+    const batch = parseAgyTranscript([
+      step(50, "USER_INPUT", "Read the files"), step(51, "PLANNER_RESPONSE", "Reading.", { tool_calls: calls }),
+      ...calls.map((_, i) => step(52 + i, "GENERIC", `result ${i}`)), step(52 + count, "PLANNER_RESPONSE", "Done."),
+    ].join("\n"));
+    expect(batch.flatMap(t => t.parts).filter(part => part.kind === "tool").map(t => [t.name, t.summary, t.output]))
+      .toEqual(calls.map((c, i) => [c.name, c.args.Path, `result ${i}`]));
+  }
+
   const gapped = parseAgyTranscript([
     step(0, "USER_INPUT", "check gap"),
     step(1, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "ls" } }] }),

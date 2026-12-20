@@ -313,6 +313,13 @@ describe("composerPayload", () => {
     expect(composerPayload(pasted, true)).toBe("\u001b[200~run this\rtouch /tmp/x\rnext\u001b[201~");
     expect(composerPayload(pasted, false)).toBe("run this\rtouch /tmp/x\rnext");
     expect(composerMessage("a\u001b[20\u001b[201~0~b")).toBe("ab");
+    let nested = "";
+    for (const id of [1, 0, 0, 1, 0, 1]) {
+      nested = `\x1b[20${nested}${id}~`;
+      const text = composerMessage(`한\t${nested} 😀`);
+      expect(text).toBe("한\t 😀");
+      expect(composerMessage(text)).toBe(text);
+    }
     expect(composerMessage("ls\n\u001b[201~")).toBe("ls");
   });
 
@@ -348,7 +355,15 @@ describe("insertMentionAt (#3216)", () => {
 
   it("never goes inside a character", () => {
     expect(insertMentionAt("\u{1F603}b", mention, 1).text).toBe("@/tmp/1.png \u{1F603}b");
-    expect(insertMentionAt("ae\u0301y", mention, 2).text).toBe("a @/tmp/1.png e\u0301y");
+    for (const glyph of ["e\u0301", "😀", "👩‍💻"]) {
+      const before = "/ask 한";
+      const original = `${before}${glyph}界`;
+      for (let offset = 0; offset < glyph.length; offset++) {
+        const placed = insertMentionAt(original, mention, before.length + offset);
+        expect(placed.text).toBe(`${before} ${mention}${glyph}界`);
+        expect(removeMention(placed.text, placedMention(placed, mention)).text).toBe(original);
+      }
+    }
   });
 
   it("keeps a leading slash command whole and first", () => {

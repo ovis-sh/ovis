@@ -34,7 +34,7 @@ import * as served from "../runtime/capabilities.ts";
 import { HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { claudeProjectDir } from "../agents/claude/claude-store.ts";
 import { launchedAgents } from "./launched-agents.ts";
-import { agyStopScreen, ConversationReadPending, ConversationUnavailable, devinSessionForPane, HistoryChanged, isDevinProcess, isOmoProcess, paneConversation, parseClaudeTranscript, unwrapPastes, toolOutput, transcriptToolOutput, TRANSCRIPT_WINDOW_BYTES } from "./conversation.ts";
+import { agyStopScreen, ConversationReadPending, ConversationUnavailable, devinSessionForPane, HistoryChanged, isDevinProcess, paneConversation, parseClaudeTranscript, unwrapPastes, toolOutput, transcriptToolOutput, TRANSCRIPT_WINDOW_BYTES } from "./conversation.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "./transcript-state.ts";
 import { claudePanePid, claudePaneSession } from "../agents/claude/transcript-claude.ts";
 import { ompSessionStore, paneProcessRoots, paneRunsOmo, paneTranscript, stoppedAgentJob } from "./transcript-paths.ts";
@@ -1635,22 +1635,6 @@ describe("parseOmpTranscript", () => {
   });
 });
 
-describe("omo transcript resolution", () => {
-  it("recognizes omo from a pane's foreground processes, not from herdr's label", () => {
-    // argv exactly as herdr's pane.process_info reported them for an omo pane
-    expect(isOmoProcess(["node", "/home/u/.nvm/versions/node/v24.18.0/bin/omo"])).toBeTrue();
-    expect(isOmoProcess(["bun", "/home/u/lib/node_modules/omo-ai/bin/omo.js"])).toBeTrue();
-    expect(isOmoProcess(["bun", "/home/u/lib/node_modules/omo-ai/node_modules/@code-yeongyu/senpi/dist/bundle/cli.js", "--extension", "/home/u/lib/node_modules/omo-ai/plugin"])).toBeTrue();
-    expect(isOmoProcess(["/home/u/lib/node_modules/omo-ai/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude", "--output-format", "stream-json"])).toBeTrue();
-
-    expect(isOmoProcess(["/home/u/.local/bin/claude"])).toBeFalse();
-    expect(isOmoProcess(["omp"])).toBeFalse();
-    expect(isOmoProcess(["node", "/home/u/omo-tools/watch.js"])).toBeFalse();
-    expect(isOmoProcess(["printf", "%s\\n", "/home/u/.local/bin:/home/u/lib/node_modules/omo-ai/node_modules/.bin:/usr/bin"])).toBeFalse();
-    expect(isOmoProcess(["printf", "%s\\n", "/usr/bin:/home/u/.nvm/versions/node/v24.18.0/bin/omo"])).toBeFalse();
-  });
-});
-
 describe("omp session store", () => {
   it("accepts the path herdr reports only inside the user's own store", () => {
     const home = "/home/u", store = "/home/u/.omp/agent/sessions";
@@ -1849,18 +1833,24 @@ describe("gjc sessions", () => {
   it("ends a turn at an answer that stopped, so a hidden wake-up's work does not fold that answer away", () => {
     // omo 5.x: a monitor notification (display:false) wakes the agent after its final answer
     const assistant = (ts: string, stopReason: string, content: unknown[]) => JSON.stringify({ type: "message", timestamp: ts, message: { role: "assistant", content, stopReason } });
+    const wake = JSON.stringify({ type: "custom_message", customType: "senpi-monitor:notification", display: false, timestamp: "2026-10-05T22:14:54.500Z", content: "<system-reminder>READY</system-reminder>" });
     const text = [
       JSON.stringify({ type: "message", timestamp: "2026-10-05T22:09:00.000Z", message: { role: "user", content: [{ type: "text", text: "review #368" }] } }),
       assistant("2026-10-05T22:09:15.000Z", "toolUse", [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } }]),
       JSON.stringify({ type: "message", timestamp: "2026-10-05T22:09:16.000Z", message: { role: "toolResult", toolCallId: "c1", content: [{ type: "text", text: "ok" }] } }),
       assistant("2026-10-05T22:14:54.000Z", "stop", [{ type: "thinking", thinking: "done" }, { type: "text", text: "The full review." }]),
-      JSON.stringify({ type: "custom_message", customType: "senpi-monitor:notification", display: false, timestamp: "2026-10-05T22:14:54.500Z", content: "<system-reminder>READY</system-reminder>" }),
+      wake,
       assistant("2026-10-05T22:14:58.000Z", "stop", [{ type: "thinking", thinking: "nothing new" }, { type: "text", text: "Nothing new to do." }]),
     ].join("\n");
     const turns = parseOmpTranscript(text);
     expect(turns.map((turn) => turn.role)).toEqual(["user", "assistant", "assistant"]);
     expect(turns[1]!.parts.at(-1)).toEqual({ kind: "text", text: "The full review.", phase: "final_answer" });
     expect(turns[2]).toEqual({ role: "assistant", ts: "2026-10-05T22:14:58.000Z", end_ts: "2026-10-05T22:14:58.000Z", parts: [{ kind: "thinking", text: "nothing new" }, { kind: "text", text: "Nothing new to do.", phase: "final_answer" }] });
+    const more = Array.from({ length: 6 }, (_, n) => `follow-up ${n}`);
+    const sequence = more.flatMap((reply, i) => [wake, assistant(`2026-10-05T22:15:0${i}.000Z`, "stop", [{ type: "text", text: reply }])]);
+    const resumed = parseOmpTranscript([text, ...sequence, wake].join("\n"));
+    expect(resumed.slice(0, turns.length)).toEqual(turns);
+    expect(resumed.slice(turns.length).map(turn => turn.parts)).toEqual(more.map(text => [{ kind: "text", text, phase: "final_answer" }]));
   });
 
   it("says which kind of notice the runtime delivered, and nothing where the runtime named none", () => {

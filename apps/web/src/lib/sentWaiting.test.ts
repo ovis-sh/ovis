@@ -585,9 +585,11 @@ describe("waitingText", () => {
   const sameSecond = { ...assistant("ok"), ts: new Date(second).toISOString() };
   const later = { ...assistant("more"), ts: new Date(second + 1_000).toISOString() };
 
-  it("accepts a whole-second match at the end of the first read", () => {
-    rememberWaitingSend(key, "next", second + 500, waitingBaseline(key));
-    settleWaitingSends(key, [user("earlier", second - 60_000), user("next", second)], second + 800, true);
+  it.each([1, 500, 999])("accepts a final whole-second match on the first read (offset %i ms)", offset => {
+    const text = "check 한😀 now";
+    rememberWaitingSend(key, text, second + offset, waitingBaseline(key));
+    const turns = offset === 500 ? [user("earlier", second - 60_000), user(text, second)] : [user(text, second)];
+    settleWaitingSends(key, turns, second + offset + 1, true);
     expect(currentWaitingSends(key)).toEqual([]);
   });
 
