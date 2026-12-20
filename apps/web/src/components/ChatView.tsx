@@ -907,7 +907,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const showHermesWait = useHermesReplyWait({
     scope: JSON.stringify([waitKey, presentationKey]),
     enabled: agent === "hermes" && connected && !ended && !blocked && prompt === null && !backgroundWait && activity === "idle",
-    sends: sentWaiting, matches: settledSends, tail: state.turns.at(-1),
+    loaded, sends: sentWaiting, matches: settledSends, tail: state.turns.at(-1),
   });
   const waitWords = useAnnouncedText(!loaded && error === null ? t("Loading conversation…") : waiting ? t("Waiting for the PC…") : null);
   const retryRead = useCallback(() => {

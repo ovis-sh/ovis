@@ -12,11 +12,11 @@ const receipt = (): WaitingSend => ({ id: 1, pane: "pane", text: "Question", at:
 function fixture() {
   const page = openPage();
   const matches: { current: ReturnType<typeof settleWaitingSends> } = { current: undefined };
-  function View(props: { scope: string; enabled: boolean; sends: readonly WaitingSend[]; tail: ConversationTurn | undefined }) {
+  function View(props: { scope: string; enabled: boolean; loaded: boolean; sends: readonly WaitingSend[]; tail: ConversationTurn | undefined }) {
     return <p>{useHermesReplyWait({ ...props, matches }) ? "waiting" : "clear"}</p>;
   }
-  const draw = async (sends: readonly WaitingSend[], tail?: ConversationTurn, enabled = true, scope = "pane") => {
-    await page.render(<View scope={scope} enabled={enabled} sends={sends} tail={tail} />);
+  const draw = async (sends: readonly WaitingSend[], tail?: ConversationTurn, enabled = true, scope = "pane", loaded = true) => {
+    await page.render(<View scope={scope} enabled={enabled} loaded={loaded} sends={sends} tail={tail} />);
     return page.one("p").textContent;
   };
   return { page, draw, matches };
@@ -63,11 +63,12 @@ test("switching pane scope clears the old wait and never reopens it, even after 
   } finally { await remounted.page.close(); }
 });
 
-test("an unmatched send clears as soon as a new assistant reply arrives", async () => {
+test("an unmatched send survives initial load of an older assistant turn and clears once a new reply arrives", async () => {
   const { page, draw } = fixture();
   try {
     const send = receipt();
-    expect(await draw([send], earlierReply)).toBe("waiting");
-    expect(await draw([send], reply)).toBe("clear");
+    expect(await draw([send], undefined, true, "pane", false)).toBe("waiting");
+    expect(await draw([send], earlierReply, true, "pane", true)).toBe("waiting");
+    expect(await draw([send], reply, true, "pane", true)).toBe("clear");
   } finally { await page.close(); }
 });
