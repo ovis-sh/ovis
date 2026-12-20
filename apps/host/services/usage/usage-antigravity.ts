@@ -8,6 +8,7 @@ import { type UsageContext, type UsageProvider, UsageFailed, record, text, numbe
 // ---- Antigravity (Google's Gemini and third-party model quota): its own CLI's `/usage` ----
 // Antigravity's terms let other software run its unmodified CLI, not use its sign-in outside it
 // (https://antigravity.google/docs/faq): its token file and keyring item are never read, nor its quota service asked.
+// The account's email is what the same CLI prints for `agy login --status`.
 
 const ANTIGRAVITY_BUCKETS: Record<string, { kind: UsageWindow["kind"]; scope: string | null }> = {
   "gemini-5h": { kind: "session", scope: null },
@@ -48,6 +49,10 @@ export async function antigravityUsesApiKey(ctx: UsageContext): Promise<boolean>
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 const ANTIGRAVITY_VERSION_TIMEOUT_MS = 2_000;
 const ANTIGRAVITY_USAGE_TIMEOUT_MS = 23_000;
+const ANTIGRAVITY_STATUS_MIN_VERSION = "1.6.1";
+const ANTIGRAVITY_STATUS_TIMEOUT_MS = 2_000;
+const ANTIGRAVITY_SIGNED_IN = /^Signed in as ([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+) \(Google OAuth\)\.$/;
+const EMAIL_MAX_LENGTH = 254;
 
 async function runAntigravityUsage(ctx: UsageContext) {
   const reported = await ctx.run(["agy", "--version"], ANTIGRAVITY_VERSION_TIMEOUT_MS);
@@ -60,11 +65,11 @@ async function runAntigravityUsage(ctx: UsageContext) {
     : ["agy", "--print", "/usage", "--output-format", "json", "--print-timeout", "20s"];
   const parsed = parseJson(await ctx.run(argv, ANTIGRAVITY_USAGE_TIMEOUT_MS));
   // Only ask a CLI known to support non-interactive status, after a successful quota read.
-  if (record(parsed)["status"] !== "SUCCESS" || version === null || !meetsMinVersion(version, "1.6.1")
+  if (record(parsed)["status"] !== "SUCCESS" || version === null || !meetsMinVersion(version, ANTIGRAVITY_STATUS_MIN_VERSION)
     || await antigravityUsesApiKey(ctx)) return { parsed, email: null };
-  const status = await ctx.run(["agy", "login", "--status"], 2_000).catch(() => null);
-  const email = /^Signed in as ([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+) \(Google OAuth\)\.$/.exec(status?.trim() ?? "")?.[1];
-  return { parsed, email: email && email.length <= 254 ? email : null };
+  const status = await ctx.run(["agy", "login", "--status"], ANTIGRAVITY_STATUS_TIMEOUT_MS).catch(() => null);
+  const email = ANTIGRAVITY_SIGNED_IN.exec(status?.trim() ?? "")?.[1];
+  return { parsed, email: email && email.length <= EMAIL_MAX_LENGTH ? email : null };
 }
 
 /** The usage read in flight for a context, including the version check, is shared between reports. */

@@ -1207,6 +1207,19 @@ describe("providers", () => {
   });
 
   it.each([
+    ["an earlier CLI", "1.6.0", agyUsage([{ id: "gemini-weekly", remaining_fraction: 0.25 }])],
+    ["a signed-out CLI", "1.6.1", JSON.stringify({ status: "ERROR" })],
+  ] as const)("does not ask %s for its login status", async (_case, version, usage) => {
+    agyData();
+    commands.set(AGY_VERSION.join(" "), version);
+    commands.set(AGY_USAGE_SUBCOMMAND.join(" "), usage);
+    commands.set("agy login --status", "Signed in as name@example.com (Google OAuth).");
+    const [reading] = (await new UsageService(context(), only("antigravity")).report()).providers;
+    expect(reading?.account ?? null).toBeNull();
+    expect(commandCalls.map((argv) => argv.join(" "))).toEqual([AGY_VERSION.join(" "), AGY_USAGE_SUBCOMMAND.join(" ")]);
+  });
+
+  it.each([
     ["1.5.21", AGY_USAGE],
     ["agy 1.5.22", AGY_USAGE_SUBCOMMAND],
     ["1.6.0", AGY_USAGE_SUBCOMMAND],
