@@ -4,7 +4,7 @@ export async function readBoundedBytes(
   limit: number,
   onCancelError?: (error: unknown) => void,
 ): Promise<Uint8Array<ArrayBuffer> | null> {
-  if (!body) return new Uint8Array<ArrayBuffer>();
+  if (!body) return new Uint8Array();
   const reader = body.getReader();
   try {
     const chunks: Uint8Array[] = [];
@@ -23,7 +23,7 @@ export async function readBoundedBytes(
       }
       chunks.push(value);
     }
-    const bytes = new Uint8Array<ArrayBuffer>(size);
+    const bytes = new Uint8Array(size);
     let offset = 0;
     for (const chunk of chunks) {
       bytes.set(chunk, offset);
