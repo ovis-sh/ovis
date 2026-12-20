@@ -170,7 +170,7 @@ function historyChain(path: string, home: string): HistorySegment[] {
   const cached = historyChains.get(path);
   const same = cached?.live !== undefined && cached.live.dev === live?.dev && cached.live.ino === live.ino;
   if (cached && same && (cached.complete || Date.now() - cached.at < INCOMPLETE_CHAIN_MS)) return cached.chain;
-  const remember = (chain: HistorySegment[], complete: boolean): HistorySegment[] => {
+  const rememberChain = (chain: HistorySegment[], complete: boolean): HistorySegment[] => {
     remember(historyChains, path, { chain, complete, at: Date.now(), live }, 64);
     return chain;
   };
@@ -181,13 +181,13 @@ function historyChain(path: string, home: string): HistorySegment[] {
     // an earlier rollout's header is read from the file it was when it was weighed below
     const weighed = chain.at(-1);
     try { base = record((weighed?.identity ? readBound([[current, weighed.identity]], () => rolloutHeader(current)) : rolloutHeader(current))?.history_base); }
-    catch (error) { if (error instanceof ConversationReadPending) throw error; return remember(chain, false); }
+    catch (error) { if (error instanceof ConversationReadPending) throw error; return rememberChain(chain, false); }
     const threadId = string(base.thread_id);
     const ordinal = base.end_ordinal_exclusive;
     const end = base.end_byte_offset;
-    if (Object.keys(base).length === 0) return remember(chain, true);
+    if (Object.keys(base).length === 0) return rememberChain(chain, true);
     if (!UUID.test(threadId) || typeof ordinal !== "number" || !Number.isSafeInteger(ordinal)
-      || typeof end !== "number" || !Number.isSafeInteger(end) || end <= 0) return remember(chain, false);
+      || typeof end !== "number" || !Number.isSafeInteger(end) || end <= 0) return rememberChain(chain, false);
     // Each candidate is weighed as the file its path names now: an open finding another there (a folder
     // swapped in around it) leaves the chain unresolved and unremembered, pending (openBound).
     const holders = threadRollouts(home, threadId).flatMap((candidate) => {
@@ -199,11 +199,11 @@ function historyChain(path: string, home: string): HistorySegment[] {
           && holdsCut(resolved, ordinal, end) ? [{ path: resolved, identity }] : [];
       });
     });
-    if (holders.length !== 1) return remember(chain, false);
+    if (holders.length !== 1) return rememberChain(chain, false);
     chain.push({ path: holders[0]!.path, end, identity: { dev: holders[0]!.identity.dev, ino: holders[0]!.identity.ino } });
     current = holders[0]!.path;
   }
-  return remember(chain, false);
+  return rememberChain(chain, false);
 }
 
 function liveChain(path: string, home: string): HistorySegment[] {
