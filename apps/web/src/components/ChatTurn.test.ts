@@ -236,7 +236,7 @@ describe("the folds Settings → Chat starts a turn with", () => {
     const settled = render([...parts, text("All tests passed.")], { live: false }, "assistant", folds);
     for (const html of [running, settled]) {
       expect(expanded(html)).toEqual([false]);
-      expect(html).toContain("2 commands");
+      expect(html).toContain("2 commands · 2 progress updates");
       expect(html).not.toContain("Checking inputs.");
       expect(html).not.toContain("Running tests.");
     }

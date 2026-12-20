@@ -355,6 +355,8 @@ async function foldedGroups(browser: import("playwright-core").Browser, url: str
       await page.goto(chatSettings);
       const collapse = page.getByRole("group", { name: "Collapse work", exact: true });
       await collapse.getByRole("button", { name: "Commands only", pressed: true }).waitFor();
+      const rows = await collapse.getByRole("button").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().top));
+      assert.equal(new Set(rows).size, 1, `${width}px: all three folding choices fit on one row`);
       await collapse.getByRole("button", { name: "Commands & updates" }).click();
       await page.goto(chatSettings);
       await collapse.getByRole("button", { name: "Commands & updates", pressed: true }).waitFor();
