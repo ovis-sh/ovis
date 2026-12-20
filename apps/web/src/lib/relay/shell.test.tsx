@@ -1,11 +1,13 @@
 import { createShellTestPage } from "./shell.fixture.ts";
+import { SERVICE, deviceStore as pairedDevices, shellMount, shellProps, signedInStore, until } from "./shellMount.fixture.ts";
 import { sweepLocks } from "./pcSweepLocks.fixture.ts";
 import { CHECK_PCS, recentStarts } from "./pcSweepBudget.ts";
 import { createPcSweep } from "./pcSweep.ts";
 import { seedOpenCaches } from "./openCaches.fixture.ts";
 import { dropKeptPcFacts, forgetOpenFailure, keepFinding, keepOpenFailure, keptFinding, keptOpenFailure } from "./keptPcFacts.ts";
 import { issueLaunch, shellRoute, setShellRoute } from "./shellRoute.ts";
-import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
+import * as enrollment from "./enrollOwned.ts";
 import { act, type ReactElement } from "react";
 import { openPage } from "../page.fixture.ts";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -19,7 +21,7 @@ import { bounded, relayDevice, relayFixture } from "../../../../host/relay/test-
 import { unitHerdrOnly } from "../../../../../scripts/test-herdr.ts";
 import { encodeOffer, type RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
-import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
+import type { RelayShellProps } from "../../components/RelayShell.tsx";
 import { usePagePcWorking } from "../../components/PagePcs.tsx";
 import { shellAccountActions } from "../account/hostedSignIn.ts";
 import { beginSignIn } from "../../../../../packages/account/signin.ts";
@@ -38,7 +40,6 @@ import { RelayStub } from "./relayRace.fixture.ts";
 import { pcRow } from "./pcRow.ts";
 
 const AP = "wss://relay-ap.ovis.sh";
-const SERVICE = "https://account.ovis.sh";
 import { prepareHandoff } from "./pairingHandoff.ts";
 
 async function signInReturnUrl(store: AccountStore, result = "code=good-code"): Promise<string> {
@@ -49,13 +50,6 @@ async function signInReturnUrl(store: AccountStore, result = "code=good-code"): 
 
 const keyFor = () => { const pair = generateKeyPair(); return { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey) }; };
 
-async function until(holds: () => boolean, what: string): Promise<void> {
-  for (let turn = 0; turn < 10_000; turn++) { if (holds()) return; await Promise.resolve(); }
-  throw new Error(`gave up waiting for ${what}`);
-}
-async function settleSigned(): Promise<void> {
-  for (let turn = 0; turn < 2_000; turn++) await crypto.subtle.digest("SHA-256", new Uint8Array(1));
-}
 let waiting: (() => void)[] = [];
 /** Told by a test's device store (deviceStore) whenever it writes or removes a record. */
 const stored = (): void => { for (const wake of waiting.splice(0)) wake(); };
@@ -78,30 +72,14 @@ describe("the hosted shell's front page", () => {
   beforeEach(() => { browser = createShellTestPage(); rendered = []; });
   afterEach(() => { jest.useRealTimers(); setTransport(nativeTransport); browser.dispose(); waiting = []; });
 
-  const deviceStore = (devices: RelayDevice[]): ShellDeviceStore => ({
-    async get(serverId) { return devices.find((device) => device.server_id === serverId); },
-    async list() { return [...devices]; },
-    async remove(serverId) { const at = devices.findIndex((device) => device.server_id === serverId); if (at >= 0) devices.splice(at, 1); stored(); },
-    async removeRow(serverId, row) { const at = devices.findIndex((device) => device.server_id === serverId && device.device_id === row); if (at < 0) return false; devices.splice(at, 1); stored(); return true; },
-    async update(serverId, change) { const next = change(devices.find((device) => device.server_id === serverId)); const at = devices.findIndex((device) => device.server_id === serverId); if (at >= 0) devices[at] = next; else devices.push(next); stored(); return next; },
-  });
+  const deviceStore = (devices: RelayDevice[]) => pairedDevices(devices, stored);
   let lastStore: AccountStore;
   const pending = async () => (await lastStore.get("pairing_handoffs"))?.[shellRoute().handoff ?? ""];
-  const mountFor = (over: Partial<RelayShellMount>): RelayShellMount => ({
-    container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
-    renderApp: () => { throw new Error("the app is not expected here"); },
-    createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
-    open: () => Promise.reject(new Error("no connection is expected here")),
-    checkPc: async () => ({ kind: "offline", reason: "relay" }),
-    reload: async () => {},
-    accountStore: lastStore = over.accountStore ?? browser.accountStore, accountService: null,
-    ...over,
-  });
-  const shellProps = (element: ReactElement): RelayShellProps => {
-    let node = element;
-    while (node.type !== RelayShell) node = (node.props as { children: ReactElement }).children;
-    return node.props as RelayShellProps;
-  };
+  function mountFor(over: Partial<RelayShellMount>) {
+    lastStore = over.accountStore ?? browser.accountStore;
+    return shellMount(rendered, { accountStore: lastStore, ...over });
+  }
+
   const last = (): RelayShellProps => shellProps(rendered.at(-1)!);
   const pcs = async (...ids: string[]): Promise<RelayDevice[]> => {
     const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
@@ -324,8 +302,7 @@ describe("the hosted shell's front page", () => {
   it("asks again when the PC left the account's directory since the confirm said it was listed", async () => {
     browser.setVisibility("hidden");
     const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC" };
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+    const accountStore = await signedInStore();
     let pcs: unknown[] = [{ server_id: offer.server_id, label: "Desk PC", added_at: new Date().toISOString(), last_seen_at: null, public_key: null, relay: AP }];
     let attempts = 0;
     await mountRelayShell(mountFor({
@@ -471,8 +448,7 @@ describe("the hosted shell's front page", () => {
     it("pairs nothing when Not now is pressed while the press reads the sign-in again", async () => {
       browser.setVisibility("hidden");
       const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC", code: "123456" };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", sessionOf("a"));
+      const accountStore = await signedInStore(sessionOf("a"));
       const held = Promise.withResolvers<Response>();
       const paths: string[] = [];
       let reads = 0, attempts = 0;
@@ -496,8 +472,7 @@ describe("the hosted shell's front page", () => {
     it("asks again when another tab signed in as another account since the confirm was drawn, though neither lists the PC", async () => {
       browser.setVisibility("hidden");
       const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC", code: "123456" };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", sessionOf("a"));
+      const accountStore = await signedInStore(sessionOf("a"));
       const read: string[] = [];
       const prepared: RelayTransportOptions[] = [];
       await mountRelayShell(mountFor({
@@ -519,8 +494,7 @@ describe("the hosted shell's front page", () => {
     it("reads the directory of a sign-in that took the place of the one a press was reading, and asks again", async () => {
       browser.setVisibility("hidden");
       const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC", code: "123456" };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", sessionOf("a"));
+      const accountStore = await signedInStore(sessionOf("a"));
       const held = Promise.withResolvers<Response>();
       const read: string[] = [];
       let attempts = 0;
@@ -544,8 +518,7 @@ describe("the hosted shell's front page", () => {
     it("pairs nothing, and asks again, when the sign-in changes between the press's read and the pairing", async () => {
       browser.setVisibility("hidden");
       const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC", code: "123456" };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", sessionOf("a"));
+      const accountStore = await signedInStore(sessionOf("a"));
       let attempts = 0, switched = false;
       await mountRelayShell(mountFor({
         entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
@@ -566,8 +539,7 @@ describe("the hosted shell's front page", () => {
       browser.setVisibility("hidden");
       const { code: _code, ...pc } = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC", code: "123456" };
       const offer = { ...pc, code: "123456" };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", sessionOf("a"));
+      const accountStore = await signedInStore(sessionOf("a"));
       const key = await accountStore.key();
       const devices: RelayDevice[] = [];
       const prepared: RelayTransportOptions[] = [];
@@ -615,8 +587,7 @@ describe("the hosted shell's front page", () => {
       jest.useFakeTimers();
       browser.setVisibility("hidden");
       const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC", code: "123456" };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", sessionOf("a"));
+      const accountStore = await signedInStore(sessionOf("a"));
       const prepared: RelayTransportOptions[] = [];
       await mountRelayShell(mountFor({
         entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
@@ -656,8 +627,7 @@ describe("the hosted shell's front page", () => {
       browser.setVisibility("hidden");
       const { code: _code, ...pc } = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC", code: "123456" };
       const offer = { ...pc, code: "123456" };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", sessionOf("a"));
+      const accountStore = await signedInStore(sessionOf("a"));
       const key = await accountStore.key();
       const deviceId = "12".repeat(8);
       const devices: RelayDevice[] = [{ ...pc, device_id: null, private_key: key.private_key, public_spki: "own-key", label: "Test phone" }];
@@ -698,8 +668,7 @@ describe("the hosted shell's front page", () => {
       browser.setVisibility("hidden");
       const { code: _code, ...pc } = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC", code: "123456" };
       const offer = { ...pc, code: "123456" };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", sessionOf("a"));
+      const accountStore = await signedInStore(sessionOf("a"));
       const key = await accountStore.key();
       const devices: RelayDevice[] = [{ ...pc, device_id: null, private_key: key.private_key, public_spki: "own-key", label: "Test phone" }];
       const transports: RelayTransport[] = [];
@@ -736,8 +705,7 @@ describe("the hosted shell's front page", () => {
         browser.setVisibility("hidden");
         (window as unknown as { sessionStorage: Storage }).sessionStorage = sessionStorage;
         const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC" };
-        const accountStore = memoryAccountStore();
-        await accountStore.set("session", sessionOf("a"));
+        const accountStore = await signedInStore(sessionOf("a"));
         const devices: RelayDevice[] = [];
         const store = deviceStore(devices);
         const prepared: RelayTransportOptions[] = [];
@@ -775,9 +743,12 @@ describe("the hosted shell's front page", () => {
         expect(JSON.stringify((await store.get(offer.server_id))?.pending_consent)).toContain("sign-in-a");
         expect(JSON.stringify((await store.get(offer.server_id))?.pending_consent)).not.toMatch(/refresh-a|access_token|refresh_token/);
         const before = { written: written.length, asked };
+        using enroll = spyOn(enrollment, "enrollOwned");
         await page(`https://app.ovis.sh/s/${offer.server_id}/`);
         await until(() => apps === 1, "the app");
-        await settleSigned();
+        // The app opens in the same turn that starts any enrollment. Wait through the actual directory and PC requests.
+        await Promise.allSettled(enroll.mock.results.map(result => result.value));
+        expect((await store.get(offer.server_id))?.pending_consent).toBeUndefined();
         expect(prepared).toHaveLength(2);
         if (then === "the same") {
           expect(prepared[1]?.accountKey).toBeDefined();
@@ -874,8 +845,7 @@ describe("the hosted shell's front page", () => {
       browser.setVisibility("hidden");
       const { code: _code, ...pc } = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC", code: "123456" };
       const offer = { ...pc, code: "123456" };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", sessionOf("a"));
+      const accountStore = await signedInStore(sessionOf("a"));
       const key = await accountStore.key();
       const deviceId = "12".repeat(8);
       const devices: RelayDevice[] = [{ ...pc, device_id: null, private_key: key.private_key, public_spki: "own-key", label: "Test phone" }];
@@ -946,8 +916,7 @@ describe("the hosted shell's front page", () => {
     it("keeps the wording a press was made on while the press is checked", async () => {
       browser.setVisibility("hidden");
       const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC", code: "123456" };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", sessionOf("a"));
+      const accountStore = await signedInStore(sessionOf("a"));
       const held = Promise.withResolvers<Response>();
       let reads = 0;
       await mountRelayShell(mountFor({
@@ -990,8 +959,7 @@ describe("the hosted shell's front page", () => {
     await until(() => confirm().account === "listed", "the directory");
     const failing = Promise.withResolvers<Response>();
     rendered = [];
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+    const accountStore = await signedInStore();
     await mountRelayShell(mountFor({ entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), accountStore, accountService: SERVICE, accountProviders: ["github"], accountFetch: () => failing.promise }));
     await drain();
     expect(confirm().account).toBe("checking");
@@ -1110,8 +1078,7 @@ describe("the hosted shell's front page", () => {
       }],
       ["a join request", async () => {
         const row = accountRow();
-        const accountStore = memoryAccountStore();
-        await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+        const accountStore = await signedInStore();
         return { mount: { store: deviceStore([]), accountStore, accountService: SERVICE, accountProviders: ["github" as const], accountFetch: directoryOf([row]) }, first: `/s/${row.server_id}/#offer=` };
       }],
     ])("list navigation: a second plain root visit in the same tab launches no PC again, one it would open by %s", async (_way, make) => {
@@ -2147,8 +2114,7 @@ describe("the hosted shell's front page", () => {
       const went: string[] = [];
       const pair = generateKeyPair();
       const listed = { server_id: deriveServerId(pair.publicKey), label: "Desk", added_at: new Date(Date.now() - 864e5).toISOString(), last_seen_at: new Date(Date.now() - 60_000).toISOString(), public_key: Buffer.from(pair.publicKey).toString("hex"), relay: AP };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+      const accountStore = await signedInStore();
       await mountRelayShell(mountFor({
         store: deviceStore([]), navigate: (path) => { went.push(path); }, accountStore, accountService: SERVICE, accountProviders: ["github"],
         accountFetch: async (input) => {
@@ -2166,8 +2132,7 @@ describe("the hosted shell's front page", () => {
       const went: string[] = [];
       const pair = generateKeyPair();
       const listed = { server_id: deriveServerId(pair.publicKey), label: "Desk", added_at: new Date(Date.now() - 864e5).toISOString(), last_seen_at: new Date(Date.now() - 60_000).toISOString(), public_key: Buffer.from(pair.publicKey).toString("hex"), relay: AP };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+      const accountStore = await signedInStore();
       const checking = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
       let navigated = false;
       // the mount waits on the launch, and so on the check this test holds
@@ -2191,8 +2156,7 @@ describe("the hosted shell's front page", () => {
       const went: string[] = [];
       const pair = generateKeyPair();
       const listed = { server_id: deriveServerId(pair.publicKey), label: "Office", added_at: new Date(Date.now() - 864e5).toISOString(), last_seen_at: new Date(Date.now() - 60_000).toISOString(), public_key: Buffer.from(pair.publicKey).toString("hex"), relay: AP };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+      const accountStore = await signedInStore();
       await mountRelayShell(mountFor({
         store: deviceStore(await pcs("a".repeat(32))), navigate: (path) => { went.push(path); }, checkPc: answering(["a".repeat(32)]),
         accountStore, accountService: SERVICE, accountProviders: ["github"],
@@ -2226,8 +2190,7 @@ describe("the hosted shell's front page", () => {
       const went: string[] = [];
       const pair = generateKeyPair();
       const fresh = { server_id: deriveServerId(pair.publicKey), label: "Fresh", added_at: new Date(Date.now() - 60_000).toISOString(), last_seen_at: null, public_key: Buffer.from(pair.publicKey).toString("hex"), relay: AP };
-      const accountStore = memoryAccountStore();
-      await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+      const accountStore = await signedInStore();
       await mountRelayShell(mountFor({
         store: deviceStore([]), navigate: (path) => { went.push(path); }, accountStore, accountService: SERVICE, accountProviders: ["github"],
         accountFetch: async (input) => new URL(String(input)).pathname === "/v1/pcs" ? Response.json({ pcs: [fresh] }) : new Response(null, { status: 404 }),
@@ -2663,8 +2626,7 @@ describe("the hosted shell's front page", () => {
     const offer = { v: 1 as const, ...keyFor(), relay: AP };
     const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
     const store = deviceStore([{ ...offer, device_id: "paired", private_key: key.privateKey, public_spki: "fixture", label: "Phone" }]);
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+    const accountStore = await signedInStore();
     class Admitted extends RelayTransport {
       version = "0.0.1";
       override get server() { return { version: this.version, relayProtocol: RELAY_PROTOCOL }; }

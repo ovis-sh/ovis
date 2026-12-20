@@ -1,27 +1,23 @@
 import { createShellTestPage } from "./shell.fixture.ts";
+import { SERVICE, deviceStore, shellMount, shellProps, signedInStore, until } from "./shellMount.fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { act, createElement, type ReactElement } from "react";
 import { openPage, type Page } from "../page.fixture.ts";
 
 import { exportPublicKey, generateKeyPair } from "../../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
-import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
+import type { RelayShellProps } from "../../components/RelayShell.tsx";
 import { keepKnownPcs } from "../account/knownPcs.ts";
 import { indexedAccountStore, memoryAccountStore } from "../../../../../packages/account/store.ts";
 import { useHostedSignIn, type HostedSignIn } from "../account/hostedSignIn.ts";
-import type { RelayDevice, ShellDeviceStore } from "./device.ts";
+import type { RelayDevice } from "./device.ts";
 import { mountRelayShell, type RelayShellMount } from "./shell.tsx";
 import { shellAccountActions } from "../account/hostedSignIn.ts";
 
 const AP = "wss://relay-ap.ovis.sh";
-const SERVICE = "https://account.ovis.sh";
 
 const keyFor = () => { const pair = generateKeyPair(); return { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey) }; };
 
-async function until(holds: () => boolean, what: string): Promise<void> {
-  for (let turn = 0; turn < 10_000; turn++) { if (holds()) return; await Promise.resolve(); }
-  throw new Error(`gave up waiting for ${what}`);
-}
 const drain = async (): Promise<void> => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); };
 
 describe("the hosted shell's front page", () => {
@@ -39,40 +35,15 @@ describe("the hosted shell's front page", () => {
     browser.dispose();
   });
 
-  const deviceStore = (devices: RelayDevice[]): ShellDeviceStore => ({
-    async get(serverId) { return devices.find((device) => device.server_id === serverId); },
-    async list() { return [...devices]; },
-    async remove(serverId) { const at = devices.findIndex((device) => device.server_id === serverId); if (at >= 0) devices.splice(at, 1); },
-    async removeRow(serverId, row) { const at = devices.findIndex((device) => device.server_id === serverId && device.device_id === row); if (at < 0) return false; devices.splice(at, 1); return true; },
-    async update(serverId, change) { const next = change(devices.find((device) => device.server_id === serverId)); const at = devices.findIndex((device) => device.server_id === serverId); if (at >= 0) devices[at] = next; else devices.push(next); return next; },
-  });
-  const mountFor = (over: Partial<RelayShellMount>): RelayShellMount => {
-    // A late redraw belongs to the shell that mounted, not the next page's render history.
-    const renders = rendered;
-    return {
-      container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
-      renderApp: () => { throw new Error("the app is not expected here"); },
-      createRoot: () => ({ render(element: ReactElement) { renders.push(element); }, unmount() {} }),
-      open: () => Promise.reject(new Error("no connection is expected here")),
-      checkPc: async () => ({ kind: "offline", reason: "relay" }),
-      reload: async () => {},
-      accountService: null,
-      ...over,
-    };
-  };
-  const shellProps = (element: ReactElement): RelayShellProps => {
-    let node = element;
-    while (node.type !== RelayShell) node = (node.props as { children: ReactElement }).children;
-    return node.props as RelayShellProps;
-  };
+  const mountFor = (over: Partial<RelayShellMount>) => shellMount(rendered, over);
+
   const last = (): RelayShellProps => shellProps(rendered.at(-1)!);
   const account = () => { const { state } = last(); if ((state.kind !== "list" && state.kind !== "empty") || state.account?.kind !== "signed-in") throw new Error(`not the signed-in front page: ${state.kind}`); return state.account; };
   const rows = (): number => account().pcs?.length ?? 0;
   const visible = (next: "visible" | "hidden"): void => { browser.setVisibility(next); browser.page.dispatchEvent(new Event("visibilitychange")); };
 
   it("invalidates an in-flight directory read as soon as sign-out starts", async () => {
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+    const accountStore = await signedInStore();
     const directory = Promise.withResolvers<Response>();
     const signout = Promise.withResolvers<Response>();
     let reads = 0;
@@ -99,8 +70,7 @@ describe("the hosted shell's front page", () => {
   });
 
   it("reads the directory for a native sign-in made while a read from before the sign-out is still out", async () => {
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+    const accountStore = await signedInStore();
     const stale = Promise.withResolvers<Response>();
     const revoked = Promise.withResolvers<Response>();
     const tokened = Promise.withResolvers<void>();
@@ -210,8 +180,7 @@ describe("the hosted shell's front page", () => {
       reads += 1;
       return answer() as unknown as Response;
     };
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: now + 3_600_000 });
+    const accountStore = await signedInStore({ expires_at: now + 3_600_000 });
     const paired: RelayDevice = { server_id: desk.server_id, device_id: "0".repeat(16), private_key: {} as CryptoKey, public_spki: "spki", label: "Test phone", server_public_key: "k", relay: AP, name: "Desk PC" };
 
     browser.setVisibility("hidden");
@@ -324,8 +293,7 @@ describe("the hosted shell's front page", () => {
       if (reads === 1) await held;
       return { status: 200, ok: true, json: async () => ({ pcs: directory }) } as unknown as Response;
     };
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: now + 3_600_000 });
+    const accountStore = await signedInStore({ expires_at: now + 3_600_000 });
 
     const mounted = mountRelayShell(mountFor({ accountService: SERVICE, accountProviders: ["github"], accountStore, accountFetch, store: deviceStore([]) }));
     await until(() => reads === 1 && rendered.length > 0 && account().pcs === null, "the loading dashboard with its first read out");
@@ -352,8 +320,7 @@ describe("the hosted shell's front page", () => {
       if (read === 2) await early.promise;
       return { status: 200, ok: true, json: async () => ({ pcs: read >= 3 ? added : [] }) } as unknown as Response;
     };
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: now + 3_600_000 });
+    const accountStore = await signedInStore({ expires_at: now + 3_600_000 });
     await mountRelayShell(mountFor({ accountService: SERVICE, accountProviders: ["github"], accountStore, accountFetch, store: deviceStore([]) }));
     await until(() => reads === 1 && rendered.length > 0 && account().pcs?.length === 0, "the empty account drawn");
 
@@ -385,8 +352,7 @@ describe("the hosted shell's front page", () => {
       await held;
       return { status: 200, ok: true, json: async () => ({ pcs: [] }) } as unknown as Response;
     };
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+    const accountStore = await signedInStore();
 
     const mounted = mountRelayShell(mountFor({ accountService: SERVICE, accountProviders: ["github"], accountStore, accountFetch, store: deviceStore([]) }));
     await until(() => reads === 1 && rendered.length > 0 && account().pcs === null, "the loading dashboard with its first read out");
@@ -404,8 +370,7 @@ describe("the hosted shell's front page", () => {
     const now = Date.now();
     const directory = [{ server_id: desk.server_id, label: "Desk PC", added_at: new Date(now - 86_400_000).toISOString(), last_seen_at: new Date(now - 60_000).toISOString(), public_key: null, relay: AP }];
     const accountFetch = async (): Promise<Response> => ({ status: 200, ok: true, json: async () => ({ pcs: directory }) }) as unknown as Response;
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: now + 3_600_000 });
+    const accountStore = await signedInStore({ expires_at: now + 3_600_000 });
 
     await mountRelayShell(mountFor({ accountService: SERVICE, accountProviders: ["github"], accountStore, accountFetch, store: deviceStore([]) }));
     await until(() => rendered.length > 0 && account().pcs !== null, "the first read drawn");
@@ -515,8 +480,7 @@ describe("the hosted shell's front page", () => {
       if (reads > 1) await held;
       return { status: 200, ok: true, json: async () => ({ pcs: directory }) } as unknown as Response;
     };
-    const accountStore = memoryAccountStore();
-    await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: now + 3_600_000 });
+    const accountStore = await signedInStore({ expires_at: now + 3_600_000 });
 
     await mountRelayShell(mountFor({ accountService: SERVICE, accountProviders: ["github"], accountStore, accountFetch, store: deviceStore([]) }));
     await until(() => reads === 1 && rendered.length > 0 && account().pcs !== null, "the first read drawn");
