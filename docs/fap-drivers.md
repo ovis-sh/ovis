@@ -132,6 +132,67 @@ Antigravity's `agy` driver runs headless. Its `agy-acp` driver can send permissi
 through the link. Avoid opening the same conversation in both ACP and an interactive terminal
 at once. Both can save the full conversation and replace each other's work.
 
+## Use a local MCP profile for one task
+
+Set `OVIS_TASK_MCP_PROFILES` on the Ovis host to the absolute path of a private
+JSON file you own, outside the worker's checkout. Use mode `0600` and a private
+parent folder. Leave the variable unset to disable task profiles. Only a direct
+owner using the built-in local link can start these tasks. Files are read at
+launch. Command paths and arguments are host settings. The task accepts only the
+profile name, and the Ovis journal binds that name and the preview choice to the
+request key. Keep secrets out of command arguments, which FAP can record.
+
+Here is a browser profile for a Mac running Aside. Use the path to the installed
+CLI on that Mac, open a private browser window first, and choose the worker
+presets you actually allow. The permissions list controls when Ovis may attach
+the tool. The MCP server and operating system still govern what it may do.
+
+```json
+{
+  "aside_browser": {
+    "command": "/absolute/path/to/aside",
+    "args": ["mcp", "--host", "local", "--incognito"],
+    "permissions": ["auto"],
+    "preview": { "kind": "browser", "tool": "repl" }
+  }
+}
+```
+
+First check `ovis sdk call agents.harnesses`. Select a local surface whose
+`capabilities.mcp` includes `stdio`. For example, from a verified agent pane on
+that Mac, with the person's permission to show the returned image, use a fresh
+request key and their approved preset.
+
+```sh
+ovis sdk call tasks.background --input '{"from":"PANE_ID","key":"UUID","agent":"agy-acp","surface":"acp-v1","permission":"auto","mcpProfile":"aside_browser","mcpView":true,"prompt":"Use only aside_browser repl. Open https://example.com/ in a new test tab, return one JPEG viewport with display(await page.screenshot({type: \"jpeg\", quality: 40})), close your test tab and report the page title."}'
+ovis sdk call tasks.wait --input '{"id":"TASK_ID","waitMs":60000}'
+```
+
+The first call requires explicit opt-in to background execution. An existing
+terminal keeps its current settings. Profiles never add launch flags to it.
+An unavailable or disallowed profile gives `fap_mcp_unavailable`. A surface
+without stdio MCP gives `fap_mcp_unsupported`. No alternate worker starts.
+
+**Optional preview.** A Bun source installation with the private view broker
+enabled can show one tool's latest JPEG response in the calling pane and
+**Workspace activity**. The operator names the tool in `preview` and the task
+opts in with `mcpView: true`. Leaving it out runs the original server directly.
+Use `kind: "computer"` only for an approved desktop provider. For Aside Computer
+Use, use a separate local profile with `["mcp", "--computer-use", "--app", "APP_ID"]`
+and the app permissions selected by the owner. The view is read-only and visible
+only to direct owner connections. It updates on matching tool results, so a task
+that returns text alone has no preview. The integration never enumerates tabs or
+captures the desktop. Oversized images and other image formats are skipped.
+
+Only share images intended for both the agent and the owner. Tool results still
+travel to the model and may appear in its history. Ovis keeps the last preview
+in memory. It disappears on a confirmed task end, a changed terminal, revocation
+or 15 seconds without another frame. A stopped share stays stopped for that task.
+Stopping the view leaves the worker running. Use `tasks.interrupt` on its recorded
+turn to interrupt a worker. A provider that created a separate job needs its own
+stop operation and confirmation. See [Aside MCP](https://docs.aside.com/help/developers)
+and [Computer Use](https://docs.aside.com/help/computer-use).
+
 ## Verify interoperability without model calls
 
 Run on a disposable Linux test VM with the checkout's dependencies installed.

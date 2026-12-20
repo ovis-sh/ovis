@@ -421,6 +421,10 @@ const result = await pc.tasks.wait(task.id, { waitMs: 60000 })
 console.log(result.state, result.threadId, result.turnId, result.report?.summary)
 ```
 
+For a host-approved stdio tool, add `mcpProfile` to the background request. With
+consent, `mcpView: true` shows the nominated tool's returned JPEGs in the source
+agent's pane. See [local MCP profiles](fap-drivers.md#use-a-local-mcp-profile-for-one-task).
+
 The CLI and MCP use a separate tool for this opt-in. The full `createOvisClient` accepts
 `fapMode: "operate"` for writes. An explicit `fapMode: "read"` blocks background writes.
 

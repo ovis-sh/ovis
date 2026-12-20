@@ -623,6 +623,8 @@ export async function invokeSurface(
       if (toolName === "tasks.background") return target.tasks.start({
         ...task, agent, backend: "fap", surface: readString(args, "surface", toolName, true),
         permission: readString(args, "permission", toolName, true) as BackgroundTaskStart["permission"],
+        mcpProfile: readString(args, "mcpProfile", toolName),
+        mcpView: readBoolean(args, "mcpView", toolName),
         label: readString(args, "label", toolName), model: readString(args, "model", toolName),
       });
       if (toolName === "tasks.start") return target.tasks.start({ ...task, agent: agent as TaskAgent, label: readString(args, "label", toolName) });

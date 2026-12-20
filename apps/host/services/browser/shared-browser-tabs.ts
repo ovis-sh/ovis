@@ -12,6 +12,7 @@ interface Entry {
   publisher: string;
   seen: number;
   frame: string | null;
+  active?: (() => boolean) | undefined;
 }
 
 function sourcePane(ref: BrowserShare, roster: SessionSnapshot) {
@@ -35,7 +36,7 @@ export class SharedBrowserTabs {
 
   private expire() {
     const cutoff = this.now() - VIEW_LEASE_MS;
-    for (const [id, entry] of this.entries) if (entry.seen <= cutoff) this.close(id);
+    for (const [id, entry] of this.entries) if (entry.seen <= cutoff || entry.active?.() === false) this.close(id);
   }
 
   private remove(id: string) {
@@ -61,7 +62,7 @@ export class SharedBrowserTabs {
     return [...this.entries.values()].flatMap(e => e.frame ? [e.panel] : []);
   }
 
-  begin(ref: BrowserShare, roster: SessionSnapshot): BrowserPublisher | null {
+  begin(ref: BrowserShare, roster: SessionSnapshot, active?: () => boolean): BrowserPublisher | null {
     this.expire();
     const pane = sourcePane(ref, roster);
     if (!pane || this.entries.size >= VIEW_LIMIT) return null;
@@ -69,7 +70,7 @@ export class SharedBrowserTabs {
     const owner: BrowserPanelOwner = { tab_id: pane.tab_id, pane_id: pane.pane_id, terminal_id: pane.terminal_id, placement: "pane" };
     const panel: Entry["panel"] = { id, url: sharedTabAddress(ref.source, id), shared: ref, machine_id: LOCAL_MACHINE, owners: [owner],
       profile: "publisher", runs_in: "source", opened_at: this.now() };
-    this.entries.set(id, { panel, publisher, seen: this.now(), generation: generation(pane), frame: null });
+    this.entries.set(id, { panel, publisher, seen: this.now(), generation: generation(pane), frame: null, active });
     this.timer ??= setInterval(() => this.expire(), 1000);
     this.timer.unref?.();
     return { id, publisher };

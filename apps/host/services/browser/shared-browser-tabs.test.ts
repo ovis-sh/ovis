@@ -16,6 +16,20 @@ const snapshot = (...panes: HerdrPane[]) => ({
 const original = snapshot(agent, view);
 const jpeg = "data:image/jpeg;base64,/9j/AA==";
 
+it("drops an MCP preview on task end even if the provider survives, leaving the other shares alone", () => {
+  let active = true;
+  const shares = new SharedBrowserTabs(() => {});
+  try {
+    const task = shares.begin(ref, original, () => active)!;
+    const other = shares.begin(ref, original)!;
+    for (const { id, publisher } of [task, other]) expect(shares.send(id, publisher, "harness", original, jpeg)).toBe(true);
+    active = false;
+    expect(shares.preview(task.id, original)).toBeUndefined();
+    expect(shares.send(task.id, task.publisher, "harness", original, jpeg)).toBe(false);
+    expect(shares.list().map(p => p.id)).toEqual([other.id]);
+  } finally { shares.stop(); }
+});
+
 it("publishes one opaque page, without putting its grant or pixels in the normal panel list", () => {
   let changes = 0;
   const shares = new SharedBrowserTabs(() => { changes++; });

@@ -99,7 +99,10 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
         const { workspaceId, tabId, paneId, terminalId, lifetime } = data;
         if (typeof workspaceId !== "string" || typeof tabId !== "string" || typeof paneId !== "string" ||
           typeof terminalId !== "string" || typeof lifetime !== "string") return missing();
-        const created = shares.begin({ source, workspaceId, tabId, paneId, terminalId, lifetime, bootId }, roster);
+        const active = harness && typeof data.taskId === "string"
+          ? core.nativeTasks.claimPreview(data.taskId, paneId, workspaceId) : undefined;
+        if (data.taskId !== undefined && !active) return missing();
+        const created = shares.begin({ source, workspaceId, tabId, paneId, terminalId, lifetime, bootId }, roster, active);
         return created ? reply(created) : missing();
       }
       if (typeof data.id !== "string") return missing();

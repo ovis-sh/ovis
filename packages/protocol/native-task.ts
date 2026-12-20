@@ -52,6 +52,9 @@ export interface NativeTask {
   readonly parentId?: string;
   readonly surface?: string;
   readonly permission?: BackgroundTaskStart["permission"];
+  /** The local operator's profile name. No command, arguments or credentials. */
+  readonly mcpProfile?: string;
+  readonly mcpView?: true;
   readonly hostId?: string;
   readonly threadId?: string;
   readonly state: NativeTaskState;
@@ -76,6 +79,7 @@ export interface TaskStart {
 }
 
 export const BACKGROUND_PERMISSIONS = ["read-only", "accept-edits", "auto", "full-access"] as const;
+export const TASK_MCP_PROFILE = /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/;
 
 /** On an interactive terminal the ceiling acknowledges native permissions. The person answers in Terminal. */
 export function backgroundRequests(surface: string | undefined, permission: BackgroundTaskStart["permission"]): "wait" | "preset" {
@@ -88,6 +92,10 @@ export interface BackgroundTaskStart extends Omit<TaskStart, "agent" | "backend"
   readonly agent: string;
   readonly surface: string;
   readonly permission: (typeof BACKGROUND_PERMISSIONS)[number];
+  /** An optional MCP server registered on the machine that runs this task. */
+  readonly mcpProfile?: string | undefined;
+  /** Explicitly display JPEG results from the profile's nominated MCP tool. */
+  readonly mcpView?: boolean | undefined;
   readonly model?: string | undefined;
   /** A plan may pin a particular caller. These values can only narrow the current local selection. */
   readonly expected?: { readonly hostId: string; readonly workspaceId: string; readonly terminalId: string; readonly cwd: string } | undefined;
@@ -103,15 +111,17 @@ const field = (value: unknown, limit: number): value is string =>
 export function validBackgroundTask(value: unknown): value is BackgroundTaskStart {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const input = value as Record<string, unknown>;
-  const { from, key, agent, prompt, backend, surface, permission, model, label, parentId, expected } = input;
+  const { from, key, agent, prompt, backend, surface, permission, mcpProfile, model, label, parentId, expected } = input;
   if (expected !== undefined) {
     if (!expected || typeof expected !== "object" || Array.isArray(expected)) return false;
     const { hostId, workspaceId, terminalId, cwd } = expected as Record<string, unknown>;
     if (Object.keys(expected).length !== 4 || !field(hostId, 256) || !field(workspaceId, 256) ||
       !field(terminalId, 256) || !field(cwd, 4096)) return false;
   }
-  return Object.keys(input).every(name => ["from", "key", "agent", "prompt", "backend", "surface", "permission", "model", "label", "parentId", "expected"].includes(name))
+  return Object.keys(input).every(name => ["from", "key", "agent", "prompt", "backend", "surface", "permission", "mcpProfile", "mcpView", "model", "label", "parentId", "expected"].includes(name))
     && backend === "fap" && field(from, 256) && field(key, 128) && identifier(agent) && identifier(surface)
+    && (mcpProfile === undefined || (typeof mcpProfile === "string" && TASK_MCP_PROFILE.test(mcpProfile)))
+    && (input.mcpView === undefined || (typeof input.mcpView === "boolean" && mcpProfile !== undefined))
     && BACKGROUND_PERMISSIONS.some(preset => preset === permission)
     && (model === undefined || (field(model, 256) && MODEL_NAME.test(model)))
     && (label === undefined || field(label, 80)) && validTaskParent(parentId)

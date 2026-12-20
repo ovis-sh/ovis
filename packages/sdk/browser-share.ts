@@ -1,5 +1,5 @@
 import { MAX_SHARED_JPEG, type BrowserPublisher } from "../protocol/browser-panel.ts";
-import { FAP_VIEWS_PATH } from "../protocol/fap-views.ts";
+import { displayIdentity, FAP_VIEWS_PATH } from "../protocol/fap-views.ts";
 import type { SessionSnapshot } from "../protocol/protocol.ts";
 import { createHttpTransport } from "./transport.ts";
 
@@ -71,24 +71,33 @@ export async function publicationTarget(options: BrowserPageOptions, scope: View
   if (!bootId || !snapshot.herdr_lifetime || own.length !== 1 || !pane?.agent || pane.restore_error) {
     throw new Error("Could not verify the harness terminal");
   }
-  const identity = JSON.stringify([bootId, snapshot.herdr_lifetime, pane.workspace_id, pane.tab_id, pane.pane_id, terminalId, pane.agent,
-    pane.agent_session?.selection ?? pane.agent_session?.value]);
+  const identity = displayIdentity(bootId, snapshot.herdr_lifetime, pane);
   return { identity, request, bootId, lifetime: snapshot.herdr_lifetime, pane };
 }
 
-export async function publishViewport(page: BrowserPageSource, options: BrowserPageOptions, scope: ViewScope, bound?: string): Promise<SharedBrowserPage> {
+export async function openViewport(options: BrowserPageOptions, scope: ViewScope, matches?: (identity: string) => boolean, taskId?: string) {
   const { terminalId, signal } = options;
-  if (page.isClosed()) throw new Error("This page has closed");
   const { identity, request, bootId, lifetime, pane } = await publicationTarget(options, scope);
   signal?.throwIfAborted();
-  if (bound && bound !== identity) throw new Error("The original Ovis terminal changed");
+  if (matches && !matches(identity)) throw new Error("The original Ovis terminal changed");
   const header = { scope, bootId };
   const grant = await request<BrowserPublisher>(FAP_VIEWS_PATH, {
-    ...header, action: "publish", lifetime, workspaceId: pane.workspace_id,
+    ...header, action: "publish", lifetime, workspaceId: pane.workspace_id, ...(taskId && { taskId }),
     tabId: pane.tab_id, paneId: pane.pane_id, terminalId,
   });
   if (!grant?.id || !grant.publisher) throw new Error("This host cannot publish browser tabs");
   const body = { ...header, id: grant.id, publisher: grant.publisher };
+  return {
+    panelId: grant.id,
+    picture: (frame: string) => request(FAP_VIEWS_PATH, { ...body, action: "picture", frame }),
+    stop: () => request(FAP_VIEWS_PATH, { ...body, action: "stop" }, true),
+  };
+}
+
+export async function publishViewport(page: BrowserPageSource, options: BrowserPageOptions, scope: ViewScope, bound?: string): Promise<SharedBrowserPage> {
+  const { signal } = options;
+  if (page.isClosed()) throw new Error("This page has closed");
+  const grant = await openViewport(options, scope, identity => !bound || identity === bound);
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let finish!: () => void;
@@ -98,7 +107,7 @@ export async function publishViewport(page: BrowserPageSource, options: BrowserP
     stopped = true;
     clearTimeout(timer);
     signal?.removeEventListener("abort", cancel);
-    try { await request(FAP_VIEWS_PATH, { ...body, action: "stop" }, true); }
+    try { await grant.stop(); }
     catch { /* A dropped connection also expires at the host. */ }
     finally { finish(); }
   };
@@ -109,7 +118,7 @@ export async function publishViewport(page: BrowserPageSource, options: BrowserP
       const frame = await page.screenshot({ type: "jpeg", quality, scale: "css", timeout: 3000 });
       if (stopped || signal?.aborted || page.isClosed()) return stop();
       if (frame.length * 4 / 3 + 26 > MAX_SHARED_JPEG) continue;
-      await request(FAP_VIEWS_PATH, { ...body, action: "picture", frame: jpeg(frame) });
+      await grant.picture(jpeg(frame));
       if (!stopped) timer = setTimeout(() => { void send().catch(cancel); }, 650);
       return;
     }
@@ -119,7 +128,7 @@ export async function publishViewport(page: BrowserPageSource, options: BrowserP
   try {
     await send();
     if (stopped) throw new Error("The browser share ended before the first frame");
-    return { panelId: grant.id, stop, ended };
+    return { panelId: grant.panelId, stop, ended };
   } catch (error) {
     await stop();
     throw error;

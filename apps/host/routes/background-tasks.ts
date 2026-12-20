@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { displayIdentity } from "../../../packages/protocol/fap-views.ts";
 import { type BackgroundTaskStart, type NativeTask } from "../../../packages/protocol/native-task.ts";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { NativeTaskError } from "../core/index.ts";
@@ -16,7 +17,7 @@ function caller(snapshot: SessionSnapshot, paneId: string) {
   const pane = snapshot.panes.find(row => row.pane_id === paneId);
   const cwd = pane?.foreground_cwd || pane?.cwd;
   if (!snapshot.herdr_lifetime || !pane?.terminal_id || !pane.workspace_id || !cwd || !isAbsolute(cwd)) return null;
-  return { terminal: pane.terminal_id, workspace: pane.workspace_id, cwd, lifetime: snapshot.herdr_lifetime };
+  return { terminal: pane.terminal_id, workspace: pane.workspace_id, cwd, lifetime: snapshot.herdr_lifetime, pane };
 }
 
 function context(route: RouteRequest, signal: AbortSignal): FapTaskOptions {
@@ -52,15 +53,24 @@ export async function launchBackground(route: RouteRequest, input: BackgroundTas
       return;
     }
     if (!tasks.workspace(id, source.workspace, input.parentId)) return;
+    let view: FapTaskOptions["view"];
+    if (input.mcpView) {
+      const { port, services } = route.ctx;
+      if (!port || !services.workerViews || !services.browserPanels || !source.pane.agent || source.pane.restore_error) {
+        throw new FapTaskError("fap_mcp_view_unavailable");
+      }
+      view = { port, terminalId: source.terminal, taskId: id, identity: displayIdentity(services.bootId, source.lifetime, source.pane) };
+    }
     const ref = await startFapTask({
       id, cwd: source.cwd, agent: input.agent, surface: input.surface, permission: input.permission,
-      prompt: input.prompt, label: input.label, model: input.model, expected,
+      prompt: input.prompt, label: input.label, model: input.model, mcpProfile: input.mcpProfile, mcpView: input.mcpView, expected,
     }, {
-      ...context(route, signal), allowed,
+      ...context(route, signal), allowed, view,
       async beforeCreate() {
         const current = caller(await passiveSnapshot(), input.from);
         return allowed() && current?.terminal === source.terminal && current.workspace === source.workspace
-          && current.cwd === source.cwd && current.lifetime === source.lifetime;
+          && current.cwd === source.cwd && current.lifetime === source.lifetime
+          && (!view || view.identity === displayIdentity(route.ctx.services.bootId, current.lifetime, current.pane));
       },
       onDispatch() {
         if (dispatched) return;

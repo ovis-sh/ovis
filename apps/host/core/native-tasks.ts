@@ -64,6 +64,8 @@ export class NativeTasks {
   private readonly waiters = new Set<() => void>();
   private readers = 0;
   private readonly interrupting = new Set<string>();
+  /** A stopped preview cannot be reopened by the same worker or a later turn. */
+  private readonly previews = new WeakSet<RecordEntry>();
   private readonly file: string | undefined;
   private readonly backgroundFile: string | undefined;
   private readonly dirty = new Set<"native" | "fap">();
@@ -242,6 +244,7 @@ export class NativeTasks {
       const { hostId, workspaceId, terminalId, cwd } = input.expected;
       identity.push(hostId, workspaceId, terminalId, cwd);
     }
+    if (input.backend === "fap" && input.mcpProfile !== undefined) identity.push(input.mcpView ? "mcp-view" : "mcp", input.mcpProfile);
     const request = digest(input.parentId ? [...identity, input.parentId] : identity);
     const old = rows.find(row => row.key === key);
     if (old) {
@@ -260,6 +263,8 @@ export class NativeTasks {
     const task: NativeTask = { id: crypto.randomUUID(), agent: input.agent, from: input.from, ...("to" in input && { to: input.to }),
       ...("borrow" in input && input.borrow && { surface: "terminal-borrowed", permission: input.borrow }),
       ...(input.backend === "fap" && { backend: "fap", surface: input.surface, permission: input.permission }),
+      ...(input.backend === "fap" && input.mcpProfile && { mcpProfile: input.mcpProfile }),
+      ...(input.backend === "fap" && input.mcpView && { mcpView: true }),
       state: "opening", createdAt: time, updatedAt: time };
     rows.push({ task, key, request });
     try {
@@ -299,6 +304,16 @@ export class NativeTasks {
   }
 
   isOpening(id: string): boolean { return !this.stopped && this.get(id).state === "opening"; }
+
+  claimPreview(id: string, from: string, workspace: string): (() => boolean) | undefined {
+    const row = this.load().find(item => item.task.id === id);
+    if (!row || this.previews.has(row) || row.task.backend !== "fap" || !row.task.mcpView
+      || row.task.from !== from || row.task.workspaceId !== workspace) return;
+    const active = () => !this.stopped && !row.task.report && ["sent", "accepted", "working"].includes(row.task.state);
+    if (!active()) return;
+    this.previews.add(row);
+    return active;
+  }
 
   /** Parent links only point backwards to an existing task in this workspace. */
   workspace(id: string, workspaceId: string, parentId: string | undefined): boolean {
