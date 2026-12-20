@@ -1518,6 +1518,17 @@ describe("shared settings", () => {
       expect(loadSettings().terminalFontSize).toBeNull();
       expect(JSON.parse(records.get("ovis:settings") ?? "{}").terminalFontSize).toBe(12);
 
+      // Legacy bare 1.1 written by earlier builds migrates to unset (mobile takes 1.0×, desktop keeps 1.1×)
+      records.set(TERMINAL_LINE_HEIGHT_STORAGE_KEY, "1.1");
+      expect(loadSettings().terminalLineHeight).toBeNull();
+      expect(terminalLineHeightSetting(loadSettings(), true)).toBe(1.0);
+      expect(terminalLineHeightSetting(loadSettings(), false)).toBe(1.1);
+      // A newly saved explicit 1.1 is marked and preserved on mobile and desktop
+      saveSettings(sanitizeSettings({ terminalLineHeight: 1.1 }));
+      expect(JSON.parse(records.get(TERMINAL_LINE_HEIGHT_STORAGE_KEY) ?? "null")).toEqual({ value: 1.1 });
+      expect(loadSettings().terminalLineHeight).toBe(1.1);
+      expect(terminalLineHeightSetting(loadSettings(), true)).toBe(1.1);
+
       mobile = false;
       records.set(TERMINAL_LINE_HEIGHT_STORAGE_KEY, "1.2");
       expect(loadSettings().terminalLineHeight).toBe(1.2);

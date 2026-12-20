@@ -425,6 +425,15 @@ function readTerminalFontSize(record: number | null): number | null {
   return record === TERMINAL_FONT_DEFAULT_DESKTOP ? null : record;
 }
 
+function readTerminalLineHeight(): number | null {
+  const stored = readStorageJson(TERMINAL_LINE_HEIGHT_STORAGE_KEY);
+  if (typeof stored === "object" && stored !== null && "value" in stored) {
+    return sanitizeSettings({ terminalLineHeight: (stored as { value: unknown }).value }).terminalLineHeight;
+  }
+  const clean = sanitizeSettings({ terminalLineHeight: stored }).terminalLineHeight;
+  return clean === TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP ? null : clean;
+}
+
 const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["customThemes", CUSTOM_THEMES_STORAGE_KEY],
   ["markdownStyle", MARKDOWN_STYLE_STORAGE_KEY],
@@ -432,7 +441,6 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["phoneTabs", PHONE_TABS_STORAGE_KEY],
   ["workingStyle", WORKING_STYLE_STORAGE_KEY],
   ["uiFontFamily", UI_FONT_STORAGE_KEY],
-  ["terminalLineHeight", TERMINAL_LINE_HEIGHT_STORAGE_KEY],
   ["terminalMirrorWrap", MIRROR_WRAP_STORAGE_KEY],
   ["terminalDisplayMode", TERMINAL_DISPLAY_MODE_STORAGE_KEY],
   ["sidebarFilter", SIDEBAR_FILTER_STORAGE_KEY],
@@ -532,7 +540,7 @@ export function loadSettings(): Settings {
   const barInMain = typeof main === "object" && main !== null && (Array.isArray((main as Record<string, unknown>)["keyBarItems"]) || Array.isArray((main as Record<string, unknown>)["keyBarExtras"]));
   const merged = stored.themes === null ? settings : sanitizeSettings({ ...settings, ...stored.themes });
   const voiceLanguage = readStorageJson(VOICE_LANGUAGE_STORAGE_KEY);
-  const { agentGroups, agentGroupSort, agentSort, usageSort, usageSource, phoneTabs, workingStyle, keyBarCustomStyle, voiceEngine, sidebarLists, terminalScrollbackMb, predictiveEcho, terminalDisplayMode, terminalLineHeight } = sanitizeSettings({
+  const { agentGroups, agentGroupSort, agentSort, usageSort, usageSource, phoneTabs, workingStyle, keyBarCustomStyle, voiceEngine, sidebarLists, terminalScrollbackMb, predictiveEcho, terminalDisplayMode } = sanitizeSettings({
     agentGroups: readStorageJson(AGENT_GROUPS_STORAGE_KEY),
     agentSort: readStorageJson(AGENT_SORT_STORAGE_KEY),
     usageSort: readStorageJson(USAGE_SORT_STORAGE_KEY) ?? merged.usageSort,
@@ -546,7 +554,6 @@ export function loadSettings(): Settings {
     terminalScrollbackMb: readStorageJson(TERMINAL_SCROLLBACK_STORAGE_KEY),
     predictiveEcho: readStorageJson(PREDICTIVE_ECHO_STORAGE_KEY),
     terminalDisplayMode: readStorageJson(TERMINAL_DISPLAY_MODE_STORAGE_KEY),
-    terminalLineHeight: readStorageJson(TERMINAL_LINE_HEIGHT_STORAGE_KEY),
   });
   return {
     ...merged,
@@ -554,7 +561,7 @@ export function loadSettings(): Settings {
     enterSends: readEnterSends(merged.enterSends),
     terminalFontSize: readTerminalFontSize(merged.terminalFontSize),
     uiFontFamily: sanitizeFontFamily(readStorageJson(UI_FONT_STORAGE_KEY)),
-    terminalLineHeight,
+    terminalLineHeight: readTerminalLineHeight(),
     terminalMirrorWrap: readChosen(MIRROR_WRAP_STORAGE_KEY),
     terminalDisplayMode,
     sidebarFilter: readBool(SIDEBAR_FILTER_STORAGE_KEY, DEFAULT_SETTINGS.sidebarFilter),
@@ -640,6 +647,11 @@ function writeSettings(settings: Settings): { saved: boolean; keyBarRevision: nu
     };
     window.localStorage.setItem(VOICE_LANGUAGE_STORAGE_KEY, JSON.stringify(mirrored.voiceLanguage));
     window.localStorage.setItem(TERMINAL_FONT_SIZE_STORAGE_KEY, JSON.stringify({ value: mirrored.terminalFontSize, mirrored: mirroredTerminalFontSize }));
+    delete main["terminalLineHeight"];
+    window.localStorage.setItem(
+      TERMINAL_LINE_HEIGHT_STORAGE_KEY,
+      JSON.stringify(mirrored.terminalLineHeight === TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP ? { value: mirrored.terminalLineHeight } : mirrored.terminalLineHeight),
+    );
     for (const [field, key] of SEPARATE_STORAGE_KEYS) {
       window.localStorage.setItem(key, JSON.stringify(mirrored[field]));
       delete main[field];

@@ -96,4 +96,32 @@ describe("SettingsAppearancePage terminal line height", () => {
     expect(loadSettings().terminalFontSize).toBeNull();
     expect(loadSettings().terminalLineHeight).toBeNull();
   });
+
+  it("records a deliberate typed font size matching the resolved default while leaving untouched inputs automatic", async () => {
+    await page.render(createElement(SettingsProvider, null, createElement(AppearancePage)));
+    const sizeInput = () => page.one<HTMLInputElement>('input[aria-label="Terminal font size"]');
+
+    // Focus and blur without editing leaves the setting automatic (null)
+    await act(async () => {
+      sizeInput().focus();
+      sizeInput().blur();
+    });
+    expect(loadSettings().terminalFontSize).toBeNull();
+
+    // Explicitly typing the desktop default (14) and pressing Enter persists 14
+    await page.type(sizeInput(), "");
+    await page.type(sizeInput(), "14");
+    await act(async () => {
+      sizeInput().dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }) as unknown as Event);
+    });
+    expect(loadSettings().terminalFontSize).toBe(14);
+
+    // Reset back to automatic, type 14 again, and unmount without blur: unmount commit persists 14
+    await act(async () => page.one<HTMLButtonElement>('button[aria-label="Restore defaults: Terminal font"]').click());
+    expect(loadSettings().terminalFontSize).toBeNull();
+    await page.type(sizeInput(), "");
+    await page.type(sizeInput(), "14");
+    await page.render(createElement("div"));
+    expect(loadSettings().terminalFontSize).toBe(14);
+  });
 });
