@@ -10,6 +10,8 @@
 
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+/* The desktop tab treatment overrides TabStrip's layout and state utilities together. */
+@import "./components/SquareTabs.css" layer(utilities);
 @source ".";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));

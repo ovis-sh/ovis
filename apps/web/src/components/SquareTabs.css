@@ -1,0 +1,85 @@
+/* A folded phone's header lives in the safe-area rail, not above the pane. */
+@media (min-width: 769px) {
+  :root[data-corners="square"]:not([data-fold-rail]) {
+    .pane-frame.is-single {
+      --pane-gutter-top: 0px;
+      border-top: 0;
+    }
+
+    .app:not(.sidebar-collapsed) .app-header.is-zoned.has-tab-row {
+      .header-side { margin-right: 0; }
+      .header-tabs:not(.is-phone) { margin-left: calc(var(--pane-gutter) - var(--space-2)); }
+    }
+
+    .tab-strip-row.browser-tabs {
+      --tab-square-h: var(--tab-h);
+      align-items: stretch;
+      height: calc(var(--tab-square-h) + var(--space-2));
+      padding: 0 var(--space-2) 0 var(--pane-gutter);
+    }
+
+    /* Wide touch screens keep the same hit area as the buttons inside each tab. */
+    @media (pointer: coarse) {
+      .header-tabs:not(.is-phone),
+      .tab-strip-row.browser-tabs { --tab-square-h: var(--touch-target); }
+    }
+
+    .browser-tabs > .tab-strip {
+      height: auto;
+      min-height: 0;
+    }
+
+    /* Cover the row's border with the strip's own rule so the open tab can interrupt it. */
+    .header-tabs:not(.is-phone),
+    .browser-tabs > .tab-strip {
+      margin-bottom: calc(-1 * var(--hairline));
+    }
+
+    .pane-slot.is-active .browser-tabs { --tab-strip-line: var(--border-strong); }
+    .pane-slot.is-inactive .browser-tabs { --tab-accent: var(--border-strong); }
+
+    .app-header.is-chat .header-tabs:not(.is-phone),
+    .pane-slot.is-chat .browser-tabs {
+      --tab-open-bg: var(--surface-card);
+    }
+
+    :is(.header-tabs:not(.is-phone), .browser-tabs) {
+      --tab-open-bg: var(--term-bg);
+
+      .tab-strip {
+        align-items: flex-end;
+        gap: 0;
+        box-shadow: inset 0 calc(-1 * var(--hairline)) var(--tab-strip-line, var(--divider));
+      }
+
+      .tab-strip-item {
+        height: var(--tab-square-h, var(--control-h));
+        border-color: transparent;
+        border-right-color: var(--divider);
+        border-bottom: 0;
+        border-radius: 0;
+        box-shadow: none;
+      }
+
+      .tab-strip-item:has(+ .tab-strip-item.is-active) { border-right-color: transparent; }
+
+      .tab-strip-item.is-active {
+        border-color: var(--divider);
+        background: var(--tab-open-bg);
+        box-shadow: inset 0 calc(-1 * var(--space-half)) 0 0 var(--tab-accent, var(--accent));
+      }
+
+      .tab-strip-add,
+      .tab-strip-more {
+        align-self: flex-end;
+        height: calc(var(--tab-square-h, var(--control-h)) - var(--hairline));
+        margin-bottom: var(--hairline);
+      }
+
+      .tab-strip-add {
+        width: var(--control-h);
+        margin-left: 0;
+      }
+    }
+  }
+}
