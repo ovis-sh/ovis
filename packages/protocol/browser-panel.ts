@@ -1,20 +1,24 @@
 /**
  * A browser panel: a web page shown as a panel of a tab. The server the app talks to keeps which tabs hold which page
  * (apps/host/services/browser/browser-panels.ts), so the panel is the same after a reconnect, a reload or a restart of
- * that server. A page is one of two kinds:
- * - a page a PC serves on its own localhost (a dev server's `localhost:5173`), which the window that shows the panel
+ * that server. Managed pages are one of two kinds:
+ * - an unnamed page a PC serves on its own localhost (a dev server's `localhost:5173`), which the window that shows the panel
  *   frames itself;
- * - any other http(s) address, a site, which only the agent's browser on this PC draws (browser-control.ts): the panel
- *   shows that browser's frames while an agent drives the page, whether or not the site lets itself be framed.
+ * - any external site or explicit browser choice, drawn by the agent's browser on this PC (browser-control.ts): the panel
+ *   shows that browser's frames when a local agent opens or drives the page, whether or not the site permits framing.
+ *
+ * A shared page is ephemeral. The source keeps its own page, profile and controls. Only direct
+ * owner windows receive its descriptor. Its url field is an internal document key (`sharedTabAddress`).
  *
  * What a panel is, stated on every record:
  * - `machine_id`: the PC the page is opened on. A localhost page is that PC's own; a site is opened on this PC alone.
  * - `runs_in`: where the page is drawn. `viewer`: the window that looks at it, in the app's own frame
- *   (apps/web/src/components/WebPanel.tsx). `pc`: the agent's browser on that PC, while an agent drives it.
+ *   (apps/web/src/components/WebPanel.tsx). `pc`: the agent's browser on that PC, while the page is displayed.
  * - `profile`: whose cookies and sign-ins the page uses. `viewer`: that window's own browser profile. `agent`: the
  *   agent browser's own profile on that PC (browser-control.ts), never the person's browser profile.
  * - `owners`: the tabs that hold it open, each by the pane it stands beside. `placement: "pane"`: in that pane's own
- *   panel, as an agent placed it; without it, where the window's Open files setting puts a page. Closing it for a tab
+ *   panel. With `placement: "tab"` a dedicated tab gives the page the entire terminal area. Without a placement,
+ *   the window's Open files setting determines where the page goes. Closing it for a tab
  *   lets go of that tab alone; once no tab holds it, the panel is gone and so is what the server kept open for it (an
  *   SSH PC's port forward). Nothing else is ended: the server the page comes from and the tab's panes run on.
  */
@@ -44,12 +48,18 @@ const MAX_URL_LENGTH = 2048;
 
 export const BROWSER_PANEL_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
-export type BrowserPanelProfile = "viewer" | "agent";
+/** A local agent browser choice is a product name, never a program or path from the caller. */
+export const AGENT_BROWSERS = ["brave", "chrome", "chromium", "edge"] as const;
+export type AgentBrowserName = typeof AGENT_BROWSERS[number];
+export const isAgentBrowser = (value: unknown): value is AgentBrowserName => AGENT_BROWSERS.some(name => name === value);
+export const BROWSER_NAMES: Record<AgentBrowserName, string> = { brave: "Brave", chrome: "Chrome", chromium: "Chromium", edge: "Edge" };
+
+export type BrowserPanelProfile = "viewer" | "agent" | "publisher";
 export const VIEWER_PROFILE = "viewer" satisfies BrowserPanelProfile;
 export const AGENT_PROFILE = "agent" satisfies BrowserPanelProfile;
 
-/** Where a tab shows a page: `pane`, in the own panel of the pane it stands beside, as an agent placed it. */
-export type BrowserPanelPlacement = "pane";
+/** A document beside its pane or the full area of a newly created tab. */
+export type BrowserPanelPlacement = "pane" | "tab";
 
 /** A tab that holds a panel open, by the pane the page stands beside; `terminal_id` tells that pane from a later one of the same ID. */
 export interface BrowserPanelOwner {
@@ -62,10 +72,14 @@ export interface BrowserPanelOwner {
 export interface BrowserPanel {
   id: string;
   machine_id: string;
-  /** the page as its PC names it, such as `http://localhost:5173/`, or a site's address */
+  /** A web address for managed pages, an inert document key for a shared page. */
   url: string;
-  runs_in: "viewer" | "pc";
+  runs_in: "viewer" | "pc" | "source";
   profile: BrowserPanelProfile;
+  /** An explicit browser has its own profile and panel identity. Omission preserves the default. */
+  browser?: AgentBrowserName;
+  /** An explicitly published, view-only page. No URL, profile or driving credential is transferred. */
+  shared?: BrowserShare;
   owners: BrowserPanelOwner[];
   /** when it was first opened, on the server's clock (ms since the epoch) */
   opened_at: number;
@@ -73,16 +87,40 @@ export interface BrowserPanel {
 
 export interface BrowserPanelList { panels: BrowserPanel[] }
 
+export interface BrowserShare {
+  source: "harness" | "user" | "computer";
+  bootId: string;
+  lifetime: string;
+  workspaceId: string;
+  tabId: string;
+  paneId: string;
+  terminalId: string;
+}
+
+export const MAX_SHARED_JPEG = 192_000;
+/** An internal document key only. Never accepted by browserPanelUrl, opened as a link or framed. */
+export const sharedTabAddress = (source: BrowserShare["source"], id: string) => `ovis-share://${source}/${id}`;
+export const sharedTabSource = (key: string) => /^ovis-share:\/\/(user|harness|computer)\/bs_[a-zA-Z0-9_-]{8,58}$/.exec(key)?.[1];
+export const sharedTabId = (id: string) => id.startsWith("bs_") && BROWSER_PANEL_ID.test(id);
+
+/** Only the process that began the share receives this. */
+export interface BrowserPublisher { id: string; publisher: string }
+
 /**
  * POST /api/browser-panels: `url` opened for the tab of `pane_id`, a pane of the PC `machine_id` (this PC when left
- * out), standing beside that pane; `placement: "pane"` puts it in that pane's own panel whatever the window's settings.
+ * out). The placement can select a panel beside the pane or a dedicated browser tab.
+ * For an external site, a local SDK request can name the originating agent's pane in the `show_for` query
+ * to display it without issuing control credentials.
  */
 export interface OpenBrowserPanelRequest {
   machine_id?: string;
   pane_id: string;
   url: string;
   profile?: string;
+  browser?: AgentBrowserName;
   placement?: BrowserPanelPlacement;
+  /** Only add a view if this exact panel still holds the URL. */
+  existing_panel_id?: string | undefined;
 }
 export interface BrowserPanelOpened { panel: BrowserPanel }
 
@@ -108,6 +146,8 @@ export const BROWSER_REFUSALS = {
   browser_viewer_elsewhere: { status: 501, message: "A page on an SSH PC is forwarded to this PC's own localhost. Open Ovis on this PC to see it." },
   browser_forward_failed: { status: 502, message: "Ovis could not open an SSH port forward to this page." },
   browser_control_unavailable: { status: 501, message: "An agent can drive a page of this PC only, in a Chrome, Chromium, Edge or Brave installed on it." },
+  browser_unavailable: { status: 501, message: "The requested browser is not installed or its configured path is missing. No other browser was opened." },
+  browser_start_failed: { status: 502, message: "The requested browser could not start. No other browser was opened." },
   browser_control_not_yours: { status: 403, message: "The key is not this control's." },
   browser_control_elsewhere: { status: 403, message: "An agent drives a page from this PC itself: on its own loopback, not forwarded and not through the relay." },
   browser_control_person_only: { status: 403, message: "Only the person, in the panel of an Ovis window, can use the page or hand it back." },
@@ -175,7 +215,9 @@ export function ownersLeft(owners: readonly BrowserPanelOwner[], lifetime: strin
     const own = known ? roster.panes.find((pane) => pane.terminal_id === owner.terminal_id) : roster.panes.find((pane) => pane.pane_id === owner.pane_id && pane.tab_id === owner.tab_id);
     const heir = own ?? (known && !sameHerdr ? undefined : roster.panes.find((pane) => pane.tab_id === owner.tab_id));
     if (heir === undefined || left.some((kept) => kept.tab_id === heir.tab_id)) continue;
-    left.push({ tab_id: heir.tab_id, pane_id: heir.pane_id, ...(heir.terminal_id === "" ? {} : { terminal_id: heir.terminal_id }), ...(owner.placement === undefined ? {} : { placement: owner.placement }) });
+    // A page may follow its original terminal. Never cover a replacement shell in the same tab.
+    const placement = owner.placement === "tab" && (!known || !own || heir.tab_id !== owner.tab_id) ? "pane" : owner.placement;
+    left.push({ tab_id: heir.tab_id, pane_id: heir.pane_id, ...(heir.terminal_id === "" ? {} : { terminal_id: heir.terminal_id }), ...(placement === undefined ? {} : { placement }) });
   }
   return left;
 }

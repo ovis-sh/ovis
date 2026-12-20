@@ -247,13 +247,39 @@ arguments. On a new tab, check `agent_started` and `error`. Resume leaves the or
 
 `browser.open` shows any http(s) address as a browser panel, beside the agent's pane by default. `place` puts it
 beside a new pane split off that pane (`"split"`), in a new tab of its workspace (`"tab"`), or beside a pane or the
-focused pane of a tab it names (`{ "paneId" }`, `{ "tabId" }`). The answer names the panel and the tab and pane it
-stands beside, in that pane's own panel. A page on a PC's `localhost` is framed by each window that shows it; any
-other site opens on this PC and is drawn by the agent browser while an agent drives it.
+focused pane of a tab it names (`{ "paneId" }`, `{ "tabId" }`). The answer names the panel and its tab and pane.
+On this PC a new browser tab shows the whole page. Closing the view reveals its terminal. Splitting that tab
+or starting an agent there also makes the terminal visible. Each window frames a page on a PC's `localhost`. A local SDK call
+displays an external site in this PC's agent browser. To show someone a site, leave the panel open after
+`browser.open`. Reopening a live panel preserves its page and the person's input.
 
-`browser.control` starts driving the page for an agent in a pane of this PC, from this PC itself; the panel shows
-what the agent does, and the person's input there pauses it. The agent browser keeps one profile in Ovis's state
-folder, so sign-ins last from one control to the next; `fresh` gives a control an empty profile of its own.
+An unclaimed Ovis browser can reflow when its visible panel settles after a resize.
+The first driver restores the same page to 1280×800 before it receives its key. Read
+the page again after taking control, since responsive sites can move buttons. If a
+person is using the resized page, wait for hand-back or idle release before retrying
+`browser_control_paused`. During driving, the entire frame fits inside the panel.
+Activity previews and shared screens never change the source viewport.
+
+To use a specific local browser in the lab, pass `browser` to `browser.open`. The panel and control
+both report that choice. One address can have separate panels in Brave, Chrome, Chromium and Edge.
+Omitting the field uses the original default behavior. An explicit browser also draws localhost pages
+on the host. An unavailable product fails without substituting a different one.
+
+```sh
+ovis sdk call browser.open --input '{"paneId":"PANE_ID","url":"https://example.com/","browser":"brave"}'
+```
+
+In the lab, a task that already owns a page can call `shareBrowserPage(page, { url, terminalId })`
+from `@ovis/sdk` in its own process. For new pages of a dedicated task, register `watchBrowserContext` once with approved origins.
+A computer-use provider may publish its own authorized JPEG viewport with `shareComputerView`.
+The person can choose a personal tab from **Workspace activity → Share a tab or window**.
+Remote viewers have no input channel to these shares, which stay outside `browser.list` and `browser.control`.
+See [browser sources](fap-live-views.md#browser-sources-in-the-lab) for the lifecycle and access rules.
+
+When the task calls for interaction with an Ovis-managed page, use `browser.control` on this PC with the original agent's pane ID.
+The first control can use the displayed page in place. Input in the panel pauses the agent. The agent
+browser keeps its own sign-ins in Ovis's state folder. A control requested with `fresh` starts a separate
+page with an empty profile.
 
 ```sh
 ovis sdk call browser.open --input '{"paneId":"w1:p1","url":"https://example.com/","place":"split"}'
@@ -394,6 +420,10 @@ const task = await pc.tasks.start({
 const result = await pc.tasks.wait(task.id, { waitMs: 60000 })
 console.log(result.state, result.threadId, result.turnId, result.report?.summary)
 ```
+
+For a host-approved stdio tool, add `mcpProfile` to the background request. With
+consent, `mcpView: true` shows the nominated tool's returned JPEGs in the source
+agent's pane. See [local MCP profiles](fap-drivers.md#use-a-local-mcp-profile-for-one-task).
 
 The CLI and MCP use a separate tool for this opt-in. The full `createOvisClient` accepts
 `fapMode: "operate"` for writes. An explicit `fapMode: "read"` blocks background writes.

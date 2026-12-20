@@ -38,7 +38,7 @@ import { LOCAL_MACHINE, pairedPc, type Machine } from "../../../../packages/prot
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { browserPanels, panelFailure, type BrowserPanelStore, type PanelFailure, type ShownPanel } from "./browserPanels.ts";
 import { docPanels, type DocPanels } from "./docPanels.ts";
-import { pageAddress, panelUrl, pcPageOf, siteOf, webPage as pageFor } from "./webPanel.ts";
+import { managedBrowser, pageAddress, panelUrl, pcPageOf, siteOf, webPage as pageFor } from "./webPanel.ts";
 
 export interface BrowserPanelOptions {
   /** what the web panel shows (lib/useWebPanel.ts) */
@@ -97,7 +97,7 @@ export interface BrowserPanelState {
 }
 
 /** Whether `tabId` holds the panel beside a pane of its own, as an agent placed it (packages/protocol/browser-panel.ts). */
-const besidePane = (panel: BrowserPanel, tabId: string): boolean => panel.owners.some((owner) => owner.tab_id === tabId && owner.placement === "pane");
+const besidePane = (panel: BrowserPanel, tabId: string): boolean => panel.owners.some((owner) => owner.tab_id === tabId && owner.placement !== undefined);
 
 /** What the server said of where another PC's page is framed, for the page and the try it was asked for. */
 type Answer = { page: string; tries: number } & ({ frame: string } | { failure: PanelFailure });
@@ -130,7 +130,7 @@ export function useBrowserPanel({ page, hidden, drawn, docked, watching, live, m
   const held = placed ? placedAs : panels.shownAs(page);
   const heldPanel = held?.panelId ?? null;
   // opened in this window, and not yet heard to be kept: only such a placed page is asked of the server
-  const asked = placed && address !== null && frontPane !== null && layout.asked(servedBy, frontPane, address);
+  const asked = placed && page !== null && !managedBrowser(page) && address !== null && frontPane !== null && layout.asked(servedBy, frontPane, address);
   // the paired PCs, whose own Ovis keeps their panels, as the roster names them, and those connected now: each one's
   // list is read when it connects, as the server's is on every connect of this window
   const pairedIds = machines.flatMap(({ id, kind }) => kind !== undefined && pairedPc({ kind }) ? [id] : []).sort();

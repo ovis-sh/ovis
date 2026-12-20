@@ -8,10 +8,11 @@ import { agentPickerOwnsScreen, parseFallbackPrompt } from "../dialogs/fallback.
 import { handlePromptRequest } from "./prompt.ts";
 import * as recordCards from "./record-cards.ts";
 import * as agy from "./agy-selection.ts";
+import * as agyStore from "../agents/agy/agy-store.ts";
 
 // `front`: the pane's foreground process when it is the terminal's first program (pid 4100, its own group's leader)
 // `automatic`: per key or text write, whether it was asked as automatic input (no person's draft for herdr-core)
-interface Pane { agent: string; screen: string; sent: string[]; automatic: boolean[]; front?: string[]; onRead?: () => void }
+interface Pane { agent: string; screen: string; sent: string[]; automatic: boolean[]; front?: string[]; onRead?: () => void; trustFolder?: string }
 
 async function withPane(agent: string, status: string, screen: string, run: (pane: Pane) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "herdr-fallback-answer-"));
@@ -28,7 +29,8 @@ async function withPane(agent: string, status: string, screen: string, run: (pan
       if (!input.includes("\n")) return;
       const request = JSON.parse(input.split("\n")[0]!) as { id: string; method: string; params: { keys?: string[]; text?: string; automatic?: boolean } };
       const answer = (result: unknown) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
-      if (request.method === "session.snapshot") return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: pane.agent, agent_status: status }], layouts: [] } });
+      if (request.method === "session.snapshot") return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: pane.agent, agent_status: status,
+        ...(pane.trustFolder && { terminal_id: "term", workspace_id: "w", tab_id: "t", agent_kind: "permission", agent_message: "Trust this folder?", cwd: pane.trustFolder }) }], layouts: [] } });
       if (request.method === "pane.read") { pane.onRead?.(); return answer({ read: { text: pane.screen } }); }
       if (request.method === "pane.process_info") return answer({ process_info: { shell_pid: 4100, foreground_process_group_id: pane.front ? 4100 : 4545, foreground_processes: pane.front ? [{ pid: 4100, name: pane.front[0]!.replace(/^-/, ""), argv: pane.front }] : [] } });
       if (request.method === "pane.get") return answer({ pane: { pane_id: "p_1" } });
@@ -42,7 +44,7 @@ async function withPane(agent: string, status: string, screen: string, run: (pan
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, resolve); });
   const previous = process.env["HERDR_SOCKET"];
   process.env["HERDR_SOCKET"] = path;
-  const owner = agent === "agy" ? spyOn(agy, "agySelection").mockResolvedValue("first") : undefined;
+  const owner = agent === "agy" ? spyOn(agy, "agySelection").mockImplementation(async () => pane.trustFolder ? null : "first") : undefined;
   try { await run(pane); } finally {
     owner?.mockRestore();
     if (previous === undefined) delete process.env["HERDR_SOCKET"];
@@ -72,6 +74,48 @@ const labels = (prompt: InteractivePrompt) => prompt.options.map((option) => opt
 // (Copilot's logo and timer, Grok's status line) changed the id every second. Recorded on Copilot 1.0.109, Grok
 // 1.0.77 and Antigravity 1.5.6.
 const recorded = (name: string): string => readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), "utf8");
+
+test("binds trust before agy's first conversation to one process and one folder, and only the person's answer writes", async () => {
+  const shown = spyOn(agyStore, "agyShown").mockResolvedValue({ pid: 5467, started: "one", session: null });
+  try {
+    await withPane("agy", "blocked", recorded("agy-1.5.20-trust"), async pane => {
+      pane.trustFolder = "/home/user/projects/wrong";
+      expect(await card()).toBeNull();
+      pane.trustFolder = "/home/user/projects/new-app";
+      const trust = (await card())!;
+      expect(trust.own_text?.question?.key).toBe("Trust this folder?");
+      expect((await card())?.id).toBe(trust.id);
+      expect(await agy.agySelection("p_1")).toBeNull();
+      expect(pane.sent).toEqual([]);
+      expect((await answer(trust.id, { option_index: 0 })).status).toBe(200);
+      expect(await card()).toBeNull();
+      expect((await answer(trust.id, { option_index: 0 })).status).toBe(409);
+      expect(pane.sent).toEqual(["enter"]);
+      pane.screen = "";
+      await card();
+    });
+  } finally { shown.mockRestore(); }
+});
+
+test("agy trust from an earlier launch cannot approve a replacement process, new conversation, or unrelated dialog", async () => {
+  const shown = spyOn(agyStore, "agyShown").mockResolvedValue({ pid: 5467, started: "one", session: null });
+  try {
+    await withPane("agy", "blocked", recorded("agy-1.5.20-trust"), async pane => {
+      pane.trustFolder = "/home/user/projects/new-app";
+      const trust = (await card())!;
+      shown.mockResolvedValue({ pid: 5467, started: "two", session: null });
+      expect((await answer(trust.id, { option_index: 0 })).status).toBe(409);
+      const next = (await card())!;
+      expect(next.id).not.toBe(trust.id);
+      shown.mockResolvedValue({ pid: 5467, started: "two", session: "new" });
+      expect((await answer(next.id, { option_index: 0 })).status).toBe(409);
+      shown.mockResolvedValue({ pid: 5467, started: "two", session: null });
+      pane.screen = recorded("agy-1.5.6-ask");
+      expect((await answer(next.id, { option_index: 0 })).status).toBe(409);
+      expect(pane.sent).toEqual([]);
+    });
+  } finally { shown.mockRestore(); }
+});
 
 test.each([false, true])("answers a Copilot option only while the same ask_user call is live (replaced: %p)", async replaced => {
   const screen = recorded("copilot-1.0.109-ask-32s");

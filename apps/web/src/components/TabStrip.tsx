@@ -1,6 +1,9 @@
 /** The + opens a shell tab at once, as herdr's own new tab does. */
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, ArrowRight, ArrowRightToLine, Bot, ChevronDown, CopyX, Ellipsis, Folder, FolderInput, Pencil, Pin, PinOff, Plus, Terminal, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowRightToLine, Bot, ChevronDown, CopyX, Ellipsis, Folder, FolderInput, Globe, Pencil, Pin, PinOff, Plus, Terminal, X } from "lucide-react";
+import { browserPanels } from "../lib/browserPanels.ts";
+import { displayedBrowserTab } from "../lib/browserTabs.ts";
+import { browserLabel, sharedPageLabel } from "../lib/webPanel.ts";
 
 import { flushSync } from "react-dom";
 import "./TabStrip.css";
@@ -125,6 +128,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const machineId = useMachineId();
   const roster = useRosterStore();
   const sidebarStatus = useSidebarStatus();
+  useSyncExternalStore(browserPanels.subscribe, browserPanels.snapshot, browserPanels.snapshot);
   // a tab holding a locked pinned agent (lib/paneLocks.ts) is closed from no button, key or click here
   const paneLocked = usePaneLocked(machineId);
   const pressPane = useContext(PanePressContext);
@@ -312,6 +316,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   const givenName = (tab: HerdrTab): string => sent?.tabId === tab.tab_id ? sent.label : tabLabel(tab, t, placeOf(tab));
   // a tab herdr still names by its number shows a few words of its first message (#2019); never herdr's own label
   const nameOf = (tab: HerdrTab, own: readonly HerdrPane[] = panesOf(tab)): string => {
+    const page = displayedBrowserTab(own, machineId);
+    if (page && !customTabLabel(tab, placeOf(tab))) return sharedPageLabel(page.url, t) ?? browserLabel(new URL(page.url).host, page.browser);
     if (!settings.autoTabNames || sent?.tabId === tab.tab_id) return givenName(tab);
     return autoTabLabel(tab, own, machineId, firstLines, placeOf(tab)) ?? givenName(tab);
   };
@@ -1011,7 +1017,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
                   onAuxClick={(event) => { if (event.button === 1 && closable) { event.preventDefault(); requestClose(tab); } }}
                 >
                   {busyStatus(status) && statusMark(status, false, compact)}
-                  {agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentMark agent={agent} size={14} /></span>
+                  {displayedBrowserTab(own, machineId) ? <span className="tab-strip-agent" aria-hidden="true"><Globe size={14} /></span>
+                    : agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentMark agent={agent} size={14} /></span>
                     : (browserTabs || phoneRow || compact) && <span className="tab-strip-agent is-shell [&_svg]:w-[var(--icon-size-sm)] [&_svg]:h-[var(--icon-size-sm)] [&_svg]:text-text-dim" aria-hidden="true"><Terminal /></span>}
                   <span className={compact ? "tab-strip-label visually-hidden" : "tab-strip-label"}>{shownName}</span>
                   {(phoneRow || soloPanes) && active && own.length > 1 && (() => {

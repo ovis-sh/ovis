@@ -254,7 +254,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Fetch {url}": "{url} を取得",
   "Access a folder outside the project": "プロジェクト外のフォルダーにアクセス",
   "Folder access": "フォルダーへのアクセス",
-  "Trust this folder?": "このフォルダーを信頼しますか?",
   "Trust this folder": "このフォルダーを信頼",
   "Cancel (exit)": "キャンセル(終了)",
   "Use the tool {tool}": "ツール {tool} を使用",

@@ -22,8 +22,6 @@ export const SIDEBAR_JA: Record<string, string> = {
   "Fold helpers under their agent": "ヘルパーをエージェントの下にたたむ",
   "Background tasks running: {count}": "実行中のバックグラウンドタスク: {count}",
   "Agent waiting on background work": "エージェントがバックグラウンドの作業を待っています",
-  "Has a question": "質問があります",
-  "Needs sign-in": "サインインが必要",
   "Progress {percent}%": "進捗 {percent}%",
   "Agents in {name}": "{name} のエージェント",
   "Panes in {name}": "{name} のペイン",

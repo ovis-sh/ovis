@@ -1,20 +1,7 @@
 /**
- * The row over a page an agent drives (BrowserControlView: who holds the page, what was last done to it, and the
- * button that hands it back) in a real browser, in the three places the app draws it: the window's own panel at 320
- * and 560 px, a tab of a pane's document panel from 160 to 720 px, and a phone's popup at 320, 360 and 390 px (touch),
- * in every language (scripts/browser-control-status-layout-fixture.tsx).
- *
- * - no part of the row leaves it, the row does not leave its panel, and no two parts are drawn over each other;
- * - the sentence that says who holds the page is never cut, and breaks only once it has the row's whole width;
- * - what was last done stays on one line;
- * - the button is whole and takes a click wherever its row is wide enough for it, and every other control of the
- *   panel is inside the panel and takes a click.
- *
- * Read in the page from boxes and hit tests, on the app's own sheets and faces. Nothing here needs a server.
- *
- *   bun scripts/browser-control-status-layout-regression.ts
- *
- * UI_EVIDENCE_DIR=<dir> keeps a screenshot of each page.
+ * The agent indicator and the take-over button share a single header with the page's title.
+ * Exercise the actual document panel, the window's own panel, and a touch popup in each language.
+ * Check geometry and hit targets even in a 160 px split. UI_EVIDENCE_DIR keeps the screenshots.
  */
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
@@ -24,20 +11,17 @@ import { withViteFixtureBrowser } from "./fixture-browser-harness.ts";
 interface Box { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number }
 interface Part {
   readonly box: Box;
-  /** its width on one line, with nothing beside it */
-  readonly natural: number;
   readonly cut: boolean;
-  readonly lines: number;
 }
 interface Case {
   readonly name: string;
   /** what clips the panel's rows: the panel's own frame */
   readonly frame: Box;
-  /** the row inside its padding */
+  /** the one header above the page */
   readonly row: Box;
   readonly holder: Part;
-  readonly action: Part | null;
-  readonly button: Part | null;
+  readonly button: Part;
+  readonly single: boolean;
   /** every control the panel shows, with whether a click at its middle reaches it */
   readonly controls: readonly { readonly name: string; readonly box: Box; readonly hit: boolean }[];
 }
@@ -50,30 +34,27 @@ const width = (box: Box): number => box.right - box.left;
 const read = (page: Page): Promise<Case[]> => page.evaluate((): Case[] => {
   const box = (rect: DOMRect): Box => ({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
   const part = (element: HTMLElement): Part => {
-    const copy = element.cloneNode(true) as HTMLElement;
-    copy.style.cssText = "position:absolute;left:0;top:0;visibility:hidden;flex:none;width:max-content;min-width:0;max-width:none;white-space:nowrap";
-    element.parentElement!.append(copy);
-    const natural = copy.getBoundingClientRect().width;
-    copy.remove();
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    const lines = new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size;
     const cut = [element, ...element.querySelectorAll<HTMLElement>("*")].some((one) => one.scrollWidth > one.clientWidth + 1);
-    return { box: box(element.getBoundingClientRect()), natural, cut, lines };
+    return { box: box(element.getBoundingClientRect()), cut };
   };
   return [...document.querySelectorAll<HTMLElement>("[data-case]")].map((shown) => {
     const frame = shown.querySelector<HTMLElement>(".web-panel-popup") ?? shown.querySelector<HTMLElement>(".file-panel") ?? shown;
     const status = shown.querySelector<HTMLElement>(".browser-control-status")!;
     status.scrollIntoView({ block: "center" });
-    const style = getComputedStyle(status);
-    const outer = status.getBoundingClientRect();
+    const head = status.closest<HTMLElement>(".doc-panel-head, .file-viewer-header")!;
+    const style = getComputedStyle(head);
+    const outer = head.getBoundingClientRect();
     const row: Box = {
       left: outer.left + parseFloat(style.paddingLeft), right: outer.right - parseFloat(style.paddingRight),
       top: outer.top + parseFloat(style.paddingTop), bottom: outer.bottom - parseFloat(style.paddingBottom),
     };
-    const action = status.querySelector<HTMLElement>(".browser-control-action");
-    const button = status.querySelector<HTMLElement>("button");
-    const parts = { holder: part(status.querySelector<HTMLElement>("span")!), action: action && part(action), button: button && part(button) };
+    const holder = status.querySelector<HTMLElement>(".browser-control-holder")!;
+    const toggle = status.querySelector<HTMLElement>(".browser-control-toggle")!;
+    const image = shown.querySelector<HTMLElement>(".browser-control-page")!;
+    const single = status.querySelectorAll("button").length === 2 && holder.querySelector(".agent-mark.codex") !== null
+      && toggle.hasAttribute("aria-label") && toggle.querySelector("svg") !== null
+      && !shown.querySelector(".file-viewer-toolbar") && Math.abs(image.getBoundingClientRect().top - outer.bottom) < 3;
+    const parts = { holder: part(holder), button: part(toggle), single };
     const frameBox = box(frame.getBoundingClientRect());
     const controls = [...shown.querySelectorAll<HTMLElement>("button, a[href]")].filter((control) => control.getClientRects().length > 0 && getComputedStyle(control).visibility === "visible").map((control) => {
       const before = control.getBoundingClientRect();
@@ -94,8 +75,9 @@ const failures: string[] = [];
 
 function check(where: string, shown: Case): void {
   const fail = (what: string): void => { failures.push(`${where}, ${shown.name}: ${what}`); };
-  const { frame, row, holder, action, button } = shown;
-  const parts = Object.entries({ "sentence": holder, "last action": action, "button": button }).flatMap(([name, part]) => part === null ? [] : [[name, part] as const]);
+  const { frame, row, holder, button } = shown;
+  if (!shown.single) fail("expected one header with an agent mark and a single control toggle directly above the frame");
+  const parts = [["agent", holder], ["toggle", button]] as const;
   if (row.left < frame.left - 0.5 || row.right > frame.right + 0.5) fail(`the row leaves its panel (${px(row.left)} to ${px(row.right)}, the panel ${px(frame.left)} to ${px(frame.right)})`);
   for (const [index, [name, part]] of parts.entries()) {
     if (part.box.left < row.left - 0.5 || part.box.right > row.right + 0.5) fail(`the ${name} leaves its row (${px(part.box.left)} to ${px(part.box.right)}, the row ${px(row.left)} to ${px(row.right)})`);
@@ -104,14 +86,31 @@ function check(where: string, shown: Case): void {
       if (over(part.box, otherPart.box) > 0.5) fail(`the ${name} and the ${other} are drawn over each other by ${px(over(part.box, otherPart.box))}`);
     }
   }
-  if (holder.cut) fail("the sentence is cut");
-  const room = Math.min(holder.natural, width(row));
-  if (width(holder.box) < room - 1) fail(`the sentence is ${px(width(holder.box))} wide on ${holder.lines} lines, where it has ${px(room)} to itself`);
-  if (action !== null && action.lines > 1) fail(`what was last done is drawn on ${action.lines} lines`);
-  if (button !== null && button.cut && button.natural <= width(row) + 0.5) fail(`the button is cut (${px(width(button.box))} of ${px(button.natural)}) in a row of ${px(width(row))}`);
+  if (holder.cut || button.cut) fail("agent mark or control button clipped");
+  if (Math.abs(holder.box.top - button.box.top) > 1) fail("the controls are on separate rows");
+  if (width(button.box) < 22 || width(holder.box) < 22) fail("the control or agent badge has shrunk");
   for (const control of shown.controls) {
     if (control.box.left < frame.left - 0.5 || control.box.right > frame.right + 0.5) fail(`"${control.name}" leaves the panel (${px(control.box.left)} to ${px(control.box.right)}, the panel ${px(frame.left)} to ${px(frame.right)})`);
     if (!control.hit) fail(`"${control.name}" takes no click at its middle`);
+  }
+}
+
+/** A driver keeps 1280x800 even if a split is much shorter or narrower. Neither
+ * the panel nor its wheel should need to scroll to expose part of that frame. */
+async function checkFit(page: Page): Promise<void> {
+  const panel = page.locator('[data-case="tab-720-agent"]');
+  for (const [w, h] of [[720, 240], [320, 720], [960, 300], [1160, 210], [160, 600], [720, 482]] as const) {
+    const fit = await panel.evaluate((el, size) => {
+      Object.assign(el.style, { width: size.w + "px", height: size.h + "px", flex: "none" });
+      const body = el.querySelector<HTMLElement>(".web-panel-body")!;
+      const area = body.getBoundingClientRect();
+      const rect = el.querySelector(".browser-control-page img")!.getBoundingClientRect();
+      const width = Math.min(area.width, area.height * 1.6);
+      return Math.abs(rect.width - width) < 1 && Math.abs(rect.height - width / 1.6) < 1
+        && Math.abs(rect.left + rect.right - area.left - area.right) < 1 && Math.abs(rect.top + rect.bottom - area.top - area.bottom) < 1
+        && body.scrollHeight <= body.clientHeight + 1 && body.scrollWidth <= body.clientWidth + 1;
+    }, { w, h });
+    assert.ok(fit, `the whole page fits a ${w} x ${h} document panel`);
   }
 }
 
@@ -136,6 +135,7 @@ await withViteFixtureBrowser({ tempPrefix: "ovis-browser-control-status-", fixtu
         const shown = await read(page);
         assert.equal(shown.length, 21, `${where}: the page holds each panel`);
         for (const one of shown) check(where, one);
+        if (language === "en") await checkFit(page);
       });
       // one phone's popup, shown at each width and in each state in turn: the state is the address's, after `#`
       await fixture.openPage({ width: 320, height: 844, phone: true, language, theme, url: `${fixture.origin}/?popup#agent`, timeoutMs: 15_000, checkErrors: `${where}, a phone` }, async ({ page }) => {
@@ -161,4 +161,4 @@ await withViteFixtureBrowser({ tempPrefix: "ovis-browser-control-status-", fixtu
 });
 
 assert.deepEqual(failures, [], "the row over an agent's page keeps its parts whole, apart and inside the panel");
-console.log("PASS browser-control-status-layout: in a panel from 160 to 720 px wide and a phone's popup from 320 to 390 px, in every language, the row over an agent's page keeps its sentence whole, what was last done on one line and its button whole, apart from each other and inside the panel");
+console.log("PASS browser-control-status-layout: one visible agent mark and toggle in the header at 160–720 px and in phone popups, across all languages");

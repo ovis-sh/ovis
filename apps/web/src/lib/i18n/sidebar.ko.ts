@@ -22,8 +22,6 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Fold helpers under their agent": "도우미를 에이전트 아래에 접기",
   "Background tasks running: {count}": "실행 중인 백그라운드 작업: {count}",
   "Agent waiting on background work": "에이전트가 백그라운드 작업을 기다리는 중",
-  "Has a question": "질문 있음",
-  "Needs sign-in": "로그인 필요",
   "Progress {percent}%": "진행률 {percent}%",
   "Agents in {name}": "{name}의 에이전트",
   "Panes in {name}": "{name}의 패널",

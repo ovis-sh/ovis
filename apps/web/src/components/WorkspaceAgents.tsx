@@ -7,6 +7,7 @@ import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts"
 import { createWebOvisClient, type LiveSession, type OvisClient } from "../lib/fap/link.ts";
 import { useT } from "../lib/i18n.ts";
 import { useRosterSnapshot } from "../lib/rosterStore.ts";
+import { agyFolderTrust } from "../lib/sidebarAgents.ts";
 import type { Transport } from "../lib/transport.ts";
 import { cn } from "./ui/cn.ts";
 
@@ -100,6 +101,7 @@ export function WorkspaceAgents({ snapshot, workspace, from, owner, transport, o
         const id = pane.pane_id;
         const terminal = pane.terminal_id;
         const name = agentDisplayName(kind ?? "");
+        const trust = pane.agent_status === "blocked" && agyFolderTrust(pane);
         const child = rows.some(row => row.pane.pane_id === pane.parent_pane_id);
         return <div className={cn("flex flex-wrap items-center gap-2 rounded-md border border-border bg-panel px-3 py-2", child && "ml-4")} key={id}>
           {child && <CornerDownRight size={14} className="text-text-dim" aria-hidden="true" />}
@@ -108,10 +110,13 @@ export function WorkspaceAgents({ snapshot, workspace, from, owner, transport, o
             <span className="truncate">{agentLabel && agentLabel !== name ? name + " · " + agentLabel : name}</span>
             <ArrowUpRight size={14} className="shrink-0 text-text-dim" aria-hidden="true" />
           </button>
-          <span className="text-text-dim text-xs">{id === from ? t("Current tab") : pane.agent_status}</span>
-          {owner && supported(kind) && from !== id && terminal && <button className={action} type="button" disabled={busy || !ready(pane.agent_status)}
+          {trust ? <>
+            <span className="text-status-blocked text-xs">{t("Folder trust")}</span>
+            <button type="button" className={action} disabled={busy} onClick={() => onOpen(id)}>{t("Open pane")}</button>
+          </> : <span className="text-text-dim text-xs">{id === from ? t("Current tab") : pane.agent_status}</span>}
+          {!trust && owner && supported(kind) && from !== id && terminal && <button className={action} type="button" disabled={busy || !ready(pane.agent_status)}
             onClick={() => void select(id, terminal)}>{t("Assign task")}</button>}
-          {choosing === id && <div className="flex flex-col gap-2 basis-full min-w-0">
+          {!trust && choosing === id && <div className="flex flex-col gap-2 basis-full min-w-0">
             {selected && <>
               <textarea rows={2} aria-label={t("Task instructions")} placeholder={t("Task instructions")} maxLength={19000}
                 className="w-full rounded-sm border border-border-strong bg-input p-2 text-sm resize-y"

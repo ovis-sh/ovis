@@ -41,6 +41,15 @@ ovis sdk call tasks.wait --input '{"id":"TASK_ID","waitMs":60000}'
 ovis sdk call tasks.read --input '{"id":"TASK_ID"}'
 ```
 
+For a task that needs a host-approved local MCP tool, pass its name as `mcpProfile`
+on `tasks.background`. The selected surface must list `stdio` in `capabilities.mcp`.
+Use the PC where the tool runs. Do not send a command, secrets or a remote host as
+the profile. Keep the requested permission. If the profile or transport is unavailable,
+stop and report that. Only if the person wants to share the tool's returned JPEGs
+with their direct owner windows, add `mcpView: true` from your own verified agent
+pane. Do not share logins or private tabs. Stopping the preview does not interrupt
+a worker, and a provider's independent job may need to be stopped separately.
+
 Keep the Ovis task ID, host, thread and turn IDs together. A wait can return with work still
 running. Direct a pending request to the person in the thread view and check the same task after
 they respond. The final response supplies the report for that turn. Do not send `tasks.report`

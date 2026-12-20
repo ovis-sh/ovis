@@ -59,7 +59,7 @@ export const USAGE_JA: Record<string, string> = {
   "Sign-in expired.": "サインインの有効期限が切れました。",
   "Sign in again to {name}": "{name} にもう一度サインイン",
   "{name} asked to slow down. These are the last numbers.": "{name} からリクエストの制限を受けました。最後に取得した値です。",
-  "{name} could not be reached.": "{name} に接続できませんでした。",
+  "Could not read {name}'s usage.": "{name} の使用量を読み取れませんでした。",
   "{name} is busy or down. Try again later.": "{name} が混雑しているか停止しています。しばらくしてからもう一度お試しください。",
   "{name} took too long to answer.": "{name} からの応答がタイムアウトしました。",
   "{name} sent an answer Ovis cannot read.": "{name} から Ovis が読み取れない応答が返りました。",
@@ -113,6 +113,5 @@ export const USAGE_JA: Record<string, string> = {
   "Update Ovis on {pc} to read its usage. Showing this PC.": "使用量を読み取るには {pc} の Ovis を更新してください。この PC の使用量を表示しています。",
   "Could not read usage from {pc}. Showing this PC.": "{pc} から使用量を読み取れなかったため、この PC の使用量を表示しています。",
   "Model limits": "モデル別上限",
-  "Elapsed time: {percent}": "経過時間 {percent}",
   "Offline or unavailable: {pcs}": "オフラインまたは利用不可: {pcs}",
 };

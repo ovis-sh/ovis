@@ -143,10 +143,12 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
 
   // the panel in the app: the window hears of it from the server, with no reload
   await page.locator(".browser-control-page img").waitFor({ timeout: 30_000 });
-  const statusText = await page.locator(".browser-control-status").innerText();
+  await page.locator(".browser-control-status .browser-control-holder").click();
+  const statusText = await page.locator(".browser-panel-facts").innerText();
+  await page.keyboard.press("Escape");
   console.error("[b2] check: the app's panel shows the agent's page and what it did");
   await check("the app's panel shows the agent's page and what it did", async () => {
-    assert.match(statusText, /An agent is using this page/);
+    assert.match(statusText, /is using this page/);
     assert.match(statusText, /Opened|Typed 5 characters|Clicked|Read the page|screenshot/i);
     return statusText.replace(/\s+/g, " ");
   });
@@ -180,7 +182,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
       paused = refused && person > 0 && heard.slice(0, person).some((event) => event.type === "wheel");
     }
     assert.ok(paused, "a scroll that had begun was refused part way");
-    await page.getByText("You have this page. The agent waits.").waitFor();
+    await page.locator('.browser-control-status[data-holder="person"]').waitFor();
     assert.equal(await code(driver.click("#go")), "browser_control_paused");
     assert.equal(await code(driver.type("more", { selector: "#name" })), "browser_control_paused");
     assert.equal((await sdk.browser.controlState(panel.id)).control?.holder, "person");
@@ -195,7 +197,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
   console.error("[b2] check: handed back from the panel, the agent drives again");
   await check("handed back from the panel, the agent drives again", async () => {
     await page.getByRole("button", { name: "Let the agent continue" }).click();
-    await page.getByText("An agent is using this page").waitFor();
+    await page.locator('.browser-control-status[data-holder="agent"]').waitFor();
     const clicks = async (): Promise<number> => Number(/clicks: (\d+)/.exec((await driver.read({ selector: "#top" })).text)?.[1] ?? NaN);
     const before = await clicks();
     await driver.click("#go");
@@ -218,7 +220,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     assert.equal(first, "input");
     assert.equal(await loading, "browser_control_paused");
     await fetch(`${stack.origin}/api/browser-panels/${panel.id}/control/hand-back`, { method: "POST", headers: { "x-herdr-machine": "1", origin: stack.origin } });
-    await page.getByText("An agent is using this page").waitFor();
+    await page.locator('.browser-control-status[data-holder="agent"]').waitFor();
     await driver.navigate(pageUrl);
     return "the input answered while the server still held /slow; the agent's load answered paused";
   });

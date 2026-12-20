@@ -39,7 +39,7 @@
  * page a command that acts on it is answered with an error naming `browser_control_paused`. It closes when the control
  * ends.
  */
-import { browserPanelUrl } from "./browser-panel.ts";
+import { browserPanelUrl, type AgentBrowserName } from "./browser-panel.ts";
 
 /**
  * `<panel>/control`: GET reads (`?after=<seq>` waits for a change; `?frame=0` leaves the image out), POST starts,
@@ -52,6 +52,8 @@ export const ACT_SEGMENT = "act";
 export const INPUT_SEGMENT = "input";
 /** `<panel>/control/hand-back`: the person gives the page back to the agent. */
 export const HAND_BACK_SEGMENT = "hand-back";
+/** A window may size an unclaimed display. This never takes control or sends site input. */
+export const VIEWPORT_SEGMENT = "viewport";
 export const KEY_HEADER = "x-ovis-browser-key";
 
 /** How long the page stays the person's after their last input, unless they hand it back sooner. */
@@ -60,6 +62,10 @@ export const PERSON_HOLD_MS = 10_000;
 export const CONTROL_WAIT_MS = 25_000;
 /** The page's own size, in CSS pixels, in the headless browser. */
 export const CONTROL_VIEWPORT = { width: 1280, height: 800 } as const;
+export const MIN_DISPLAY_VIEWPORT = { width: 320, height: 180 } as const;
+
+/** The id changes with the page and each new layout, even when returning to a previous size. */
+export interface DisplayViewport { viewport_id: string; width: number; height: number }
 
 export const MAX_READ_TEXT = 20_000;
 export const MAX_READ_ELEMENTS = 200;
@@ -90,6 +96,7 @@ export interface BrowserControl {
   machine_id: string;
   runs_in: "pc";
   profile: "agent" | "fresh";
+  browser?: AgentBrowserName;
   agent: ControlAgent;
   /** the one page (a CDP target) the control drives */
   target_id: string;
@@ -107,6 +114,8 @@ export interface ControlFrame {
   data: string;
   width: number;
   height: number;
+  /** Present only while the page can reflow. A driver always uses CONTROL_VIEWPORT. */
+  viewport_id?: string;
 }
 
 /** GET `<panel>/control`: `seq` grows with every change of the control, its frame included. */
@@ -167,9 +176,11 @@ export type ActionResult =
   | { kind: "screenshot"; mime: "image/png"; data: string }
   | { kind: "done"; url: string; title: string };
 
-/** The person's input in the panel, in the page's own CSS pixels. */
+/** The person's input in the panel, in the page's own CSS pixels. Take-over claims
+ * the displayed page without dispatching a DOM event to the site. */
 export type PersonInput =
-  | { kind: "click"; x: number; y: number }
+  | { kind: "take-over"; target_id: string; started_at: number }
+  | { kind: "click"; x: number; y: number; viewport_id?: string }
   | { kind: "scroll"; dx: number; dy: number }
   | { kind: "press"; key: string }
   | { kind: "text"; text: string };
@@ -217,11 +228,30 @@ export function agentAction(value: unknown): AgentAction | null {
   }
 }
 
+export function displayViewport(value: unknown): DisplayViewport | null {
+  const given = record(value);
+  if (!given || !only(given, ["viewport_id", "width", "height"])) return null;
+  const { viewport_id, width, height } = given;
+  if (!isText(viewport_id, 64) || typeof width !== "number" || !Number.isInteger(width) || typeof height !== "number" || !Number.isInteger(height)
+    || width < MIN_DISPLAY_VIEWPORT.width || width > CONTROL_VIEWPORT.width || height < MIN_DISPLAY_VIEWPORT.height || height > CONTROL_VIEWPORT.height) return null;
+  return { viewport_id, width, height };
+}
+
 /** The person's input as the wire carries it, or null for anything else. */
 export function personInput(value: unknown): PersonInput | null {
   const input = record(value);
   switch (input?.["kind"]) {
-    case "click": return only(input, ["kind", "x", "y"]) && isPoint(input["x"], input["y"]) ? { kind: "click", x: input["x"] as number, y: input["y"] as number } : null;
+    case "take-over": {
+      const { target_id, started_at } = input;
+      return only(input, ["kind", "target_id", "started_at"]) && isText(target_id, 256)
+        && typeof started_at === "number" && Number.isSafeInteger(started_at) && started_at >= 0
+        ? { kind: "take-over", target_id, started_at } : null;
+    }
+    case "click": {
+      const { x, y, viewport_id } = input;
+      if (!only(input, ["kind", "x", "y", "viewport_id"]) || !isPoint(x, y) || (viewport_id !== undefined && !isText(viewport_id, 64))) return null;
+      return { kind: "click", x: x as number, y: y as number, ...(viewport_id !== undefined && { viewport_id }) };
+    }
     case "scroll": return only(input, ["kind", "dx", "dy"]) && isDelta(input["dx"]) && isDelta(input["dy"]) ? { kind: "scroll", dx: input["dx"], dy: input["dy"] } : null;
     case "press": return only(input, ["kind", "key"]) && isKey(input["key"]) ? { kind: "press", key: input["key"] } : null;
     case "text": return only(input, ["kind", "text"]) && isText(input["text"], MAX_TYPED_TEXT) ? { kind: "text", text: input["text"] } : null;

@@ -41,6 +41,86 @@ async function refused(run: Promise<unknown> | (() => unknown), code: PanelRefus
 const here = () => [pc("local", "local", roster([pane("w1:p1", "w1:t1", "term-a"), pane("w1:p2", "w1:t2", "term-b")]))];
 const withDesk = () => [...here(), pc("desk", "ssh", roster([pane("w1:p1", "w1:t1", "desk-a"), pane("w1:p2", "w1:t2", "desk-b")], "desk-life"))];
 
+it("keeps a dedicated page on its exact terminal, returns the pane to an agent and rejects a stale new view", () =>
+  withTempDir("ovis-tab-", async dir => {
+    const machines = here();
+    const { panels } = registry(dir, machines);
+    const request = { machineId: "local", paneId: "w1:p1", url: "https://example.com/" };
+    const page = await panels.open({ ...request, placement: "tab" });
+    expect(registry(dir, machines).panels.get(page.id).owners[0]?.placement).toBe("tab");
+    await refused(panels.open({ ...request, paneId: "w1:p2", existing: "previous-panel", placement: "tab" }), "browser_panel_closed");
+    expect(panels.get(page.id).owners).toHaveLength(1);
+    panels.observe([pc("local", "local", roster([{ ...pane("w1:p1", "w1:t1", "term-a"), agent: "agy" }]))]);
+    expect(panels.get(page.id).owners[0]?.placement).toBe("pane");
+  }));
+
+it("restores only a verified site's original terminal and never a changed session, unsafe address or ended view", () =>
+  withTempDir("ovis-display-", async dir => {
+    const source = { ...pane("w1:p1", "w1:t1", "term-a"), agent: "claude" };
+    const original = roster([source]);
+    const machines = [pc("local", "local", original)];
+    const { panels } = registry(dir, machines);
+    const open = async (url: string) => {
+      const panel = await panels.open({ machineId: "local", paneId: source.pane_id, url });
+      panels.rememberDisplay(panel.id, source, original);
+      return panel;
+    };
+    const site = await open("https://example.com/");
+    await open("http://localhost:5173/");
+    await open("https://example.com/?code=abc");
+    await open("https://example.com/some-action");
+    await open("http://example.com/");
+    const restore = registry(dir, machines).panels;
+    expect(restore.takeDisplays(original).map(pin => pin.id)).toEqual([site.id]);
+    expect(restore.takeDisplays(original)).toEqual([]);
+    for (const snapshot of [roster([source], "replacement"), roster([{ ...source, terminal_id: "new" }]),
+      roster([{ ...source, tab_id: "new" }]), roster([{ ...source, agent: "codex" }]), roster([{ ...source, workspace_id: "new" }])]) {
+      panels.rememberDisplay(site.id, source, original);
+      expect(registry(dir, machines).panels.takeDisplays(snapshot)).toEqual([]);
+    }
+    panels.forgetDisplay(site.id);
+    expect(registry(dir, machines).panels.takeDisplays(original)).toEqual([]);
+  }));
+
+it("keys a panel and its recovery by product as well as address, with legacy state intact", () =>
+  withTempDir("ovis-products-", async dir => {
+    const source = { ...pane("w1:p1", "w1:t1", "term-a"), agent: "claude" };
+    const s = roster([source]);
+    const machines = [pc("local", "local", s)];
+    const { panels } = registry(dir, machines);
+    const request = { machineId: "local", url: "https://example.com/", paneId: source.pane_id };
+    const legacy = await panels.open(request);
+    const brave = await panels.open({ ...request, browser: "brave" });
+    const chrome = await panels.open({ ...request, browser: "chrome" });
+    expect(new Set([legacy.id, brave.id, chrome.id]).size).toBe(3);
+    expect(await panels.open({ ...request, browser: "brave" })).toEqual(brave);
+    expect(await panels.open(request)).toEqual(legacy);
+    await refused(panels.open({ ...request, browser: "chrome", existing: brave.id }), "browser_panel_closed");
+    panels.rememberDisplay(brave.id, source, s);
+    const file = join(dir, BROWSER_PANELS_FILE);
+    expect(JSON.parse(readFileSync(file, "utf8")).v).toBe(3);
+    const reloaded = registry(dir, machines).panels;
+    expect(reloaded.takeDisplays(s).map(pin => reloaded.get(pin.id).browser)).toEqual(["brave"]);
+    expect(reloaded.get(chrome.id).browser).toBe("chrome");
+    expect(reloaded.get(legacy.id).browser).toBeUndefined();
+    await reloaded.close(brave.id);
+    await reloaded.close(chrome.id);
+    expect(JSON.parse(readFileSync(file, "utf8")).v).toBe(2);
+    expect(reloaded.list()).toEqual([legacy]);
+  }));
+
+it("uses a named agent browser on localhost only on this PC", () => withTempDir("ovis-product-local-", async dir => {
+  const { panels } = registry(dir, withDesk());
+  const base = { machineId: "local", paneId: "w1:p1", url: "http://localhost:5173/" };
+  const ordinary = await panels.open(base);
+  const named = await panels.open({ ...base, browser: "brave" });
+  expect(ordinary.runs_in).toBe("viewer");
+  expect(named).toMatchObject({ runs_in: "pc", browser: "brave", profile: "agent" });
+  expect(named.id).not.toBe(ordinary.id);
+  await refused(panels.open({ ...base, machineId: "desk", browser: "brave" }), "browser_wrong_pc");
+  await refused(panels.open({ ...base, profile: "viewer", browser: "brave" }), "browser_profile_not_shared");
+}));
+
 let silenced: { mockRestore(): void } | undefined;
 afterEach(() => { silenced?.mockRestore(); silenced = undefined; });
 
@@ -423,7 +503,7 @@ describe("browser-panels.json", () => {
   it("never writes over a file a newer Ovis wrote", () => withTempDir("ovis-panels-", async (dir) => {
     silenced = spyOn(console, "error").mockImplementation(() => {});
     const path = join(dir, BROWSER_PANELS_FILE);
-    const newer = JSON.stringify({ v: 3, panels: [{ id: "panel-9999", runs_in: "pc" }] });
+    const newer = JSON.stringify({ v: 4, panels: [{ id: "panel-9999", runs_in: "pc" }] });
     writeFileSync(path, newer);
     const { panels } = registry(dir, here());
     expect(panels.list()).toEqual([]);

@@ -61,6 +61,7 @@ export function childEnv(env: Env = process.env, endpoint = heldCoreEndpoint()):
     delete clean["OVIS_HC_ENV"];
   }
   delete clean["OVIS_TOKEN"];
+  delete clean["OVIS_TASK_MCP_PROFILES"];
   delete clean[WINDOW_SECRET_ENV];
   return clean;
 }

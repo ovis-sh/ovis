@@ -72,13 +72,13 @@ describe("client.browser", () => {
     expect(await browser.open("w1:p1", SITE, { place: { paneId: "w1:p4" } })).toMatchObject({ tabId: "w1:t2", paneId: "w1:p4" });
     expect(calls.map((call) => `${call.method} ${call.path} ${JSON.stringify(call.body ?? null)}`)).toEqual([
       'POST /api/pane/split {"pane_id":"w1:p1","direction":"right"}',
-      `POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p2","url":"${SITE}","placement":"pane"}`,
+      `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p2","url":"${SITE}","placement":"pane"}`,
       "GET /api/session/passive null",
       'POST /api/tab/create {"workspace_id":"w1"}',
-      `POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p3","url":"${SITE}","placement":"pane"}`,
+      `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p3","url":"${SITE}","placement":"tab"}`,
       "GET /api/session/passive null",
-      `POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p5","url":"${SITE}","placement":"pane"}`,
-      `POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p4","url":"${SITE}","placement":"pane"}`,
+      `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p5","url":"${SITE}","placement":"pane"}`,
+      `POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p4","url":"${SITE}","placement":"pane"}`,
     ]);
   });
 
@@ -96,7 +96,7 @@ describe("client.browser", () => {
     await expect(browser.open("w1:p1", "https://example.com/", { place: "split" })).rejects.toMatchObject({ code: "browser_panels_full" });
     expect(calls.map((call) => `${call.method} ${call.path} ${JSON.stringify(call.body ?? null)}`)).toEqual([
       'POST /api/pane/split {"pane_id":"w1:p1","direction":"right"}',
-      'POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p2","url":"https://example.com/","placement":"pane"}',
+      'POST /api/browser-panels?show_for=w1%3Ap1 {"machine_id":"local","pane_id":"w1:p2","url":"https://example.com/","placement":"pane"}',
       'POST /api/pane/close {"pane_id":"w1:p2"}',
     ]);
   });
@@ -112,6 +112,21 @@ describe("client.browser", () => {
       expect(safe.code).toBe(code);
       expect(`${error!.message}\n${safe.message}`).not.toContain("private");
     }
+  });
+
+  it("keeps a named browser explicit and rejects unconfirmed, unsupported and nonlocal choices", async () => {
+    const panel = { ...PANEL, machine_id: "local", browser: "brave", profile: "agent", runs_in: "pc" };
+    const { sdk, calls } = fixture(Response.json({ panel }), Response.json({ panel: PANEL }));
+    const browser = sdk();
+    await expect(browser.open("w1:p1", PANEL.url, { browser: "brave" })).resolves.toMatchObject({ panel });
+    expect(calls[0]).toMatchObject({ path: "/api/browser-panels?show_for=w1%3Ap1", body: { browser: "brave", pane_id: "w1:p1", url: PANEL.url } });
+    await expect(browser.open("w1:p1", PANEL.url, { browser: "brave" })).rejects.toMatchObject({ code: "unexpected_response" });
+    await expect(sdk("desk").open("p", PANEL.url, { browser: "brave", place: "split" })).rejects.toMatchObject({ code: "browser_wrong_pc" });
+    await expect(browser.open("p", PANEL.url, { browser: "brave", profile: "viewer" })).rejects.toMatchObject({ code: "browser_profile_not_shared" });
+    for (const invalid of ["arbitrary", "", "/bin/chrome", {}, null]) {
+      await expect(browser.open("p", PANEL.url, { browser: invalid as never, place: "tab" })).rejects.toMatchObject({ code: "invalid_arguments" });
+    }
+    expect(calls).toHaveLength(2);
   });
 
   it("sends nothing for a call it can tell is wrong", async () => {

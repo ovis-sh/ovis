@@ -13,7 +13,7 @@ import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { readHerdrProfiles } from "./services/machines/herdr-profiles.ts";
-import { accessSync, chmodSync, constants, existsSync, lstatSync, rmSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
 import { recordDesktopListener } from "./services/desktop-listener.ts";
 import { serverUrl } from "./herdr-core/core-lock.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
@@ -258,6 +258,15 @@ function siblingStatus(dir: string): { use: boolean; refused: string | null } {
   }
 }
 
+// Legacy cleanup and a sibling merge can both remove a row or its origin. Check each folder's
+// own numbers first, while they can still show that its counter is missing or behind (P21, S29).
+function checkedAccount(dir: string): PcAccountState {
+  const registry = readDeviceRegistry(join(dir, "devices.json"), false);
+  const account = PcAccountState.open(dir);
+  if (registry.kind === "ok") account.checkRows(registry.devices);
+  return account;
+}
+
 export function createServer(
   provided: ServerOptions = {},
 ): ServerInstance {
@@ -324,19 +333,14 @@ export function createServer(
   const ovisRelay = (typeof options.relay === "function" ? options.relay() : options.relay)
     ?? new RelayService({ stateDir, accountService: passAccountService(options.accountService?.url), ...(options.accountService?.fetch ? { accountFetch: options.accountService.fetch } : {}) });
   const serverIdNow = () => ovisRelay.currentIdentity()?.server_id ?? null;
-  const activeMigration = migrateAccountState(stateDir);
-  const siblingMigration = sibling ? migrateAccountState(sibling) : null;
-  const sharedRevokes = sibling && !activeMigration ? mergeLocalRevokes(stateDir, sibling) : null;
-  const migrationError = activeMigration ?? sharedRevokes ?? siblingMigration;
-  const pcAccount = PcAccountState.open(stateDir);
-  // A locally numbered account member proves this is not a first installation. A missing PC binding must not be replaced by a sibling's.
-  if (!existsSync(join(stateDir, "account-pc.json"))) {
-    const registry = readDeviceRegistry(join(stateDir, "devices.json"), false);
-    if (registry.kind === "ok" && registry.devices.some(row => row.account && !row.imported && (row.origin?.admit_no ?? 0) > 0)) {
-      pcAccount.unwritten(new Error("The PC's account binding is missing beside its account members"));
-    }
-  }
-  if (sibling && migrationError === null && pcAccount.strict === null) pcAccount.takeSibling(sibling);
+  const pcAccount = checkedAccount(stateDir);
+  const damage = pcAccount.strict ?? (sibling ? checkedAccount(sibling).strict : null);
+  const activeMigration = damage ? null : migrateAccountState(stateDir);
+  const siblingMigration = sibling && !damage ? migrateAccountState(sibling) : null;
+  // Local Revokes apply even while the numbered rows must stay untouched.
+  const sharedRevokes = sibling && !activeMigration ? mergeLocalRevokes(stateDir, sibling, { migrationDeferred: damage !== null }) : null;
+  const migrationError = damage ?? activeMigration ?? sharedRevokes ?? siblingMigration;
+  if (sibling && migrationError === null) pcAccount.takeSibling(sibling);
   const blocked = migrationError ?? pcAccount.strict;
   const untouched = blocked !== null;
   if (blocked) console.error(blocked);
@@ -346,7 +350,7 @@ export function createServer(
   const ownIdentity = opensAll && sibling && siblingIdentity?.kind === "same" ? siblingIdentity.ownId : undefined;
   const otherIdentity = opensAll && sibling && siblingIdentity?.kind === "same" ? siblingIdentity.otherId : undefined;
   const ownBinding = pcAccount?.binding()?.bind_id;
-  const otherBinding = opensAll && sibling ? PcAccountState.open(sibling).binding()?.bind_id : undefined;
+  const otherBinding = opensAll && sibling && !untouched ? PcAccountState.open(sibling).binding()?.bind_id : undefined;
   const pcIdentity = ownIdentity === undefined || otherIdentity === undefined || ownIdentity === otherIdentity ? ownIdentity ?? otherIdentity : undefined;
   const sharedLegacyIdentity = pcIdentity !== undefined && (ownBinding === undefined || otherBinding === undefined || ownBinding === otherBinding)
     ? pcIdentity : undefined;
@@ -360,8 +364,8 @@ export function createServer(
     ...(moved.length ? { moved: (row: StoredDevice) => moved.reduce(markBeforeMove, row) } : {}) } : {}) : null;
   const siblingLegacyCredential = merge ? merge.legacyCredential : !untouched ? recordedLegacyCredential(stateDir) : undefined;
   const accountBlocked = siblingBlocked ?? migrationError ?? accountMerge;
-  // the tailnet nodes the owner removed stay removed in both folders, as their tombstones do (tailnet-nodes.ts)
-  let tailnetMerge: string | null = null;
+  // A skipped merge leaves this folder without the sibling's saved or pending node denials.
+  let tailnetMerge = sibling ? blocked : null;
   if (sibling && !untouched) {
     try { tailnetMerge = mergeTailnetNodes(stateDir, sibling); }
     catch (error) { tailnetMerge = `cannot merge the tailnet nodes of ${sibling}: ${error instanceof Error ? error.message : String(error)}`; }
@@ -370,7 +374,7 @@ export function createServer(
   const opened: { rows: ReturnType<typeof deviceStoreRows> | null } = { rows: null };
   const rowsForDevices = (devices: DeviceStore) => opened.rows = deviceStoreRows({ stateDir, serverId: serverIdNow, pc: pcAccount }, devices,
     key => accountMailbox.listHeld(key));
-  const devices: DeviceStore = new DeviceStore(stateDir, merge?.devicesBlocked ?? pcAccount.strict, accountBlocked, {
+  const devices: DeviceStore = new DeviceStore(stateDir, merge?.devicesBlocked ?? damage ?? pcAccount.strict, accountBlocked, {
     pc: pcAccount, joinedRows: rowsForDevices, siblingLegacyCredential,
     foreignSibling: siblingIdentity !== null && siblingIdentity.kind !== "same",
   });
@@ -774,7 +778,9 @@ export function createServer(
   // of the agent's browser, on the agent profile kept in this server's state folder, which the agent may also reach by
   // the DevTools Protocol on a loopback port of its own (agent-cdp-server.ts)
   const browserControls = browserPanels && machines
-    ? new BrowserControls({ panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot, openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR)).openPage, cdp: true }) : null;
+    ? new BrowserControls({ panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot,
+      openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR)).openPage, cdp: true,
+      recoverDisplays: !!process.env["OVIS_FAP_LAB_HOME"] && options.profile !== "machine" && options.localFiles !== false }) : null;
   if (browserPanels) machines?.subscribe((event) => {
     if (event.type !== "machines") return;
     browserPanels.observe(event.machines);
@@ -788,6 +794,22 @@ export function createServer(
   stoppedSessions.start();
   const workerViews = options.fapDisabled || options.localFiles === false || options.profile === "machine" ? undefined : startViewBroker({
     browser: id => browserControls?.forTerminal(id) ?? null,
+    endpoint: heldCoreEndpoint,
+    displays: terminalId => {
+      const local = machines?.list().find(pc => pc.id === LOCAL_MACHINE);
+      if (!local?.snapshot?.herdr_lifetime || local.state !== "connected") return [];
+      const owners = local.snapshot.panes.filter(p => p.terminal_id === terminalId && !p.restore_error);
+      const owner = owners[0];
+      if (owners.length !== 1 || !owner?.agent) return [];
+      const active = browserControls?.displayedBy(terminalId).map(panelId => ({ kind: "browser" as const, panelId })) ?? [];
+      const shared = (browserPanels?.shared.list() ?? []).flatMap(p => {
+        const ref = p.shared;
+        if (!ref || ref.source === "user" || ref.terminalId !== terminalId || ref.lifetime !== local.snapshot?.herdr_lifetime
+          || ref.workspaceId !== owner.workspace_id || ref.paneId !== owner.pane_id || ref.tabId !== owner.tab_id) return [];
+        return [{ kind: ref.source === "computer" ? "computer" as const : "browser" as const, panelId: p.id }];
+      });
+      return [...active, ...shared];
+    },
     tasks: () => core.nativeTasks.list(),
   });
   const services: RequestServices = {

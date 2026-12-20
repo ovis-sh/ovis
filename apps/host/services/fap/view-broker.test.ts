@@ -91,6 +91,37 @@ it("only relays preview frames with an explicit choice and forgets them on stop,
   expect(signal("preview", next)).toBeNull();
 });
 
+it.skipIf(process.platform === "win32")("returns only live display IDs for a verified core, never frames or grants", () =>
+  withTempDir("view-terminal-", async dir => {
+    const broker = new ViewBroker({
+      browser: () => page,
+      tasks: () => [task],
+      endpoint: () => "/current/core",
+      displays: which => which === "t1" ? [
+        { kind: "browser", panelId: "bp_012345678", secret: "private" },
+        { kind: "computer", panelId: "bs_012345678", frame: "private" },
+      ] : [],
+    });
+    const unix = join(realpathSync(dir), "refs.sock");
+    chmodSync(dir, 0o700);
+    broker.listen(unix);
+    const request = async (patch: object) => {
+      const response = await fetch("http://localhost/refs", {
+        unix, method: "POST", body: JSON.stringify({ thread, hostId: host, core: "/current/core", terminal: { ...terminal, ownership: "borrowed" }, ...patch }),
+      });
+      return response.json();
+    };
+    try {
+      expect(await request({})).toEqual({ view_refs: [
+        { provider: "ovis", instance_id: terminal.instance_id, panel_id: "bp_012345678", kind: "browser" },
+        { provider: "ovis", instance_id: terminal.instance_id, panel_id: "bs_012345678", kind: "computer" },
+      ] });
+      for (const patch of [{ core: "/other" }, { terminal }, { thread: "short" }, { terminal: { ...terminal, ownership: "owned", terminal_id: "t2" } }]) {
+        expect(await request(patch)).toEqual({});
+      }
+    } finally { broker.stop(); }
+  }));
+
 it.skipIf(process.platform === "win32")("only listens in a private directory and only gives the driver identifiers", () =>
   withTempDir("view-ipc-", async dir => {
     const { broker } = setup();

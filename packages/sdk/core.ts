@@ -1,6 +1,8 @@
 import { EXEC_PATH, validMachineExec, type MachineExecRequest, type MachineExecResult } from "../protocol/machine-exec.ts";
 import { machinePath } from "../protocol/machines.ts";
 import { createBrowserApi } from "./browser.ts";
+export { watchBrowserContext, type BrowserContextSource, type BrowserContextWatch, type BrowserWatchOptions } from "./browser-context.ts";
+export { shareComputerView, shareBrowserPage, type BrowserPageSource, type BrowserPageOptions, type SharedBrowserPage } from "./browser-share.ts";
 import { assertKnownKeys, OvisError } from "./errors.ts";
 import { openOvisEvents, type OvisEventsOptions, type TrackEventStream } from "./events.ts";
 import { createFilesApi } from "./files.ts";
@@ -65,7 +67,7 @@ export type { SessionHistoryOptions } from "./session-requests.ts";
 export type { SessionResumeOptions } from "./session-history.ts";
 export type { SessionSendOptions, TerminalHandle, TerminalSendResult } from "./terminals.ts";
 export type { BrowserApi, BrowserDriver, BrowserPanelOptions, CloseBrowserPanelOptions, OpenBrowserPanelOptions } from "./browser.ts";
-export type { BrowserPanel, BrowserPanelDisplay, BrowserPanelOwner } from "../protocol/browser-panel.ts";
+export type { AgentBrowserName, BrowserPanel, BrowserPanelDisplay, BrowserPanelOwner } from "../protocol/browser-panel.ts";
 export type { ConversationResponse } from "../protocol/conversation.ts";
 export type { PaneModelChanged, PaneModelState } from "../protocol/pane-model.ts";
 export type { SessionHistoryAgent, SessionHistoryResponse, SessionResumeResponse } from "../protocol/session-history.ts";

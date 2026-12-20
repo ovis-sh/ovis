@@ -13,6 +13,7 @@ import { withTestServer } from "../server-test-helpers.ts";
 import { BrowserControls } from "../services/browser/browser-control.ts";
 import type { ControlledPage } from "../services/browser/headless-page.ts";
 import { fakeWire } from "../services/browser/page-wire.test-helpers.ts";
+import { withRecordingBrowser } from "../services/browser/recording-browser.test-helpers.ts";
 import { sshPc } from "../services/browser/ssh-pc.test-helpers.ts";
 import { handleRequest, type ServerContext } from "./dispatch.ts";
 
@@ -134,10 +135,71 @@ it("keeps the panel of a tab made a moment ago through the roster reads that cat
     expect(await sdk.browser.list()).toEqual([panel]);
   }));
 
-it("opens a site beside the agent's pane, in a split and in a new tab, each in that pane's own panel", () =>
-  served(async ({ sdk }) => {
+it("carries the browser choice from an SDK call through the host, including localhost, fresh control and popout", () =>
+  served(({ sdk, context, app, ask }) => withRecordingBrowser(context, async ({ visits }) => {
+    const viewer = await sdk.browser.open("t1", PAGE);
+    const brave = await sdk.browser.open("t1", PAGE, { browser: "brave" });
+    const chrome = await sdk.browser.open("t1", PAGE, { browser: "chrome" });
+    expect(brave.panel).toMatchObject({ url: PAGE, profile: "agent", browser: "brave", runs_in: "pc" });
+    expect(new Set([viewer.panel.id, brave.panel.id, chrome.panel.id]).size).toBe(3);
+    expect((await sdk.browser.open("t1", PAGE, { browser: "brave" })).panel.id).toBe(brave.panel.id);
+    expect(visits).toEqual([PAGE, PAGE]);
+    expect((await sdk.browser.controlState(brave.panel.id)).control?.browser).toBe("brave");
+    expect((await sdk.browser.controlState(chrome.panel.id)).control?.browser).toBe("chrome");
+    const made = await sdk.workspaces.createTab("w");
+    const attached = await app.browser.open({ url: PAGE, pane_id: made.pane_id, existing_panel_id: brave.panel.id, browser: "brave", placement: "tab" });
+    expect(attached.id).toBe(brave.panel.id);
+    expect(attached.owners).toHaveLength(2);
+    expect(visits).toHaveLength(2);
+    const controlled = await sdk.browser.control(brave.panel.id, "t1", { fresh: true });
+    expect(controlled.control).toMatchObject({ browser: "brave", profile: "fresh" });
+    expect(visits).toHaveLength(3);
+    await controlled.driver.end();
+    expect((await sdk.browser.controlState(chrome.panel.id)).control?.browser).toBe("chrome");
+    for (const browser of ["safari", "/opt/browser", "", null, [], 2]) {
+      expect((await ask(BROWSER_PANELS_PATH, post({ url: PAGE, pane_id: "t1", browser }))).status).toBe(400);
+    }
+  })));
+
+it("only a driving window can fit the current display, without taking input or touching another page", () =>
+  served(({ sdk, context, origin, ask }) => withRecordingBrowser(context, async ({ controls, inputs, visits }) => {
+    const { panel } = await sdk.browser.open("t1", "https://example.com/");
+    const second = await sdk.browser.open("t1", "https://example.com/other");
+    const path = `${BROWSER_PANELS_PATH}/${panel.id}/control/viewport`;
+    const viewport_id = (await controls.state(panel.id)).frame!.viewport_id!;
+    const size = { viewport_id, width: 345, height: 650 };
+    const windowAsk = (value: unknown, extra = {}) => ask(path, {
+      ...post(value), headers: { "x-herdr-machine": "1", "content-type": "application/json", origin, ...extra },
+    });
+    expect((await ask(path, post(size))).status).toBe(403);
+    expect((await windowAsk(size, { [KEY_HEADER]: "unused" })).status).toBe(403);
+    for (const invalid of [{ width: 319 }, { width: 1.5 }, { height: 0 }, { height: 801 }, { width: 1281 }, { width: "400" },
+      { viewport_id: "" }, { viewport_id: "x".repeat(65) }, { deviceScaleFactor: 2 }]) {
+      expect((await windowAsk({ ...size, ...invalid })).status).toBe(400);
+    }
+    expect((await controls.state(panel.id)).frame?.width).toBe(1280);
+    expect((await windowAsk(size)).status).toBe(200);
+    const frame = (await controls.state(panel.id)).frame!;
+    expect(frame).toMatchObject({ width: 345, height: 650 });
+    expect(frame.viewport_id).not.toBe(viewport_id);
+    expect((await controls.state(second.panel.id)).frame?.width).toBe(1280);
+    expect((await controls.state(panel.id)).control?.holder).toBe("agent");
+    expect(inputs).toEqual([]);
+    expect(visits).toHaveLength(2);
+  })));
+
+it("shows a site beside the agent, in a split and in a new tab, all opened by the original agent", () =>
+  served(({ sdk, context }) => withRecordingBrowser(context, async ({ controls, visits }) => {
     const site = "https://example.com/";
     const beside = await sdk.browser.open("t1", site);
+    expect(Object.keys(beside).sort()).toEqual(["paneId", "panel", "tabId"]);
+    expect((await sdk.browser.controlState(beside.panel.id)).control?.target_id).toBe("preview");
+    expect((await controls.state(beside.panel.id)).frame?.data).toBe("data:image/jpeg;base64,AA==");
+    await sdk.browser.open("t1", site);
+    const started = await sdk.browser.control(beside.panel.id, "t1");
+    await sdk.browser.open("t1", site);
+    expect(visits).toEqual([site]);
+    expect((await started.driver.state()).control?.target_id).toBe("preview");
     expect(beside).toMatchObject({ tabId: "original", paneId: "t1", panel: { url: site, runs_in: "pc", profile: "agent" } });
     const split = await sdk.browser.open("t1", "https://example.com/split", { place: "split" });
     expect(split.tabId).toBe("original");
@@ -148,10 +210,15 @@ it("opens a site beside the agent's pane, in a split and in a new tab, each in t
     expect([there.tabId, there.paneId]).toEqual([tab.tabId, tab.paneId]);
     const onPane = await sdk.browser.open("t1", "https://example.com/pane", { place: { paneId: split.paneId } });
     expect([onPane.tabId, onPane.paneId]).toEqual(["original", split.paneId]);
-    for (const opened of [beside, split, tab, there, onPane]) expect(opened.panel.owners).toEqual([expect.objectContaining({ tab_id: opened.tabId, pane_id: opened.paneId, placement: "pane" })]);
+    for (const opened of [beside, split, tab, there, onPane]) {
+      expect(opened.panel.owners).toEqual([expect.objectContaining({ tab_id: opened.tabId, pane_id: opened.paneId, placement: opened === tab ? "tab" : "pane" })]);
+      expect((await sdk.browser.controlState(opened.panel.id)).control?.agent.pane_id).toBe("t1");
+    }
+    expect(visits).toHaveLength(5);
+    await started.driver.end();
     await expect(sdk.browser.open("t1", site, { place: "elsewhere" as never })).rejects.toMatchObject({ kind: "usage", code: "invalid_arguments" });
     await expect(sdk.browser.open("t1", site, { place: { tabId: "no-such-tab" } })).rejects.toMatchObject({ code: "tab_not_found" });
-  }));
+  })));
 
 /** Who asks where an SSH PC's page is framed. What a case leaves out is the owner's own app, in a window on this PC. */
 interface Asker {
@@ -261,6 +328,16 @@ it("drives a panel's page for the agent of its tab with the key alone, gives it 
     ]);
     expect(sent).toEqual([]);
 
+    const take = { kind: "take-over", target_id: "target-1", started_at: (started.body["control"] as { started_at: number }).started_at };
+    for (const input of [{ kind: "take-over" }, { ...take, x: 0 }, { ...take, target_id: "" }, { ...take, started_at: -1 }]) {
+      expect(code(await call(`${at}/input`, { method: "POST", body: { input } }))).toBe("400 invalid_body");
+    }
+    expect(code(await call(`${at}/input`, { method: "POST", body: { input: take }, as: `Device ${watcher.token}` }))).toBe("403 read_only");
+    expect((await call(`${at}/input`, { method: "POST", body: { input: take } })).body["control"]).toMatchObject({ holder: "person" });
+    expect(code(await call(`${at}/act`, { method: "POST", body: click, key }))).toBe("409 browser_control_paused");
+    expect((await call(`${at}/hand-back`, { method: "POST" })).body["control"]).toMatchObject({ holder: "agent" });
+    expect(sent).toEqual([]);
+
     expect(code(await call(`${at}/act`, { method: "POST", body: click, key }))).toBe("200 ok");
     expect(code(await call(`${at}/input`, { method: "POST", body: { input: { kind: "click", x: 1, y: 2 } }, as: `Device ${watcher.token}` }))).toBe("403 read_only");
     expect((await call(`${at}/input`, { method: "POST", body: { input: { kind: "click", x: 1, y: 2 } } })).body["control"]).toMatchObject({ holder: "person" });
@@ -306,11 +383,12 @@ it("keeps an agent's control to this PC and its loopback, the page's frames to d
     const watcher = devices.pair(devices.startPairing().code, "Viewer", "watch");
     if (watcher === null) throw new Error("the watching device did not pair");
     const relayed: ServerContext["peer"] = { kind: "relay", device: { id: "aaaaaaaaaaaaaaaa", label: "Phone", role: "drive" }, sessionId: "s", serverId: "0123456789abcdef0123456789abcdef", key: "" };
-    interface Who { readonly address?: string | null; readonly peer?: ServerContext["peer"]; readonly auth?: string | null; readonly window?: boolean; readonly forwardedFor?: string }
+    interface Who { readonly address?: string | null; readonly peer?: ServerContext["peer"]; readonly auth?: string | null; readonly window?: boolean; readonly forwardedFor?: string; readonly sdk?: boolean }
     const relay: Who = { address: null, peer: relayed, auth: null };
     const call = async (path: string, who: Who, init: { method?: string; body?: unknown; key?: string } = {}) => {
       const headers = new Headers({ host: new URL(origin).host, "x-herdr-machine": "1" });
       if (who.window === true) headers.set("origin", origin);
+      if (who.sdk === true) headers.set("x-ovis-client", "sdk");
       if (who.auth !== null) headers.set("authorization", who.auth ?? `Bearer ${token}`);
       if (who.forwardedFor !== undefined) headers.set("x-forwarded-for", who.forwardedFor);
       if (init.key !== undefined) headers.set(KEY_HEADER, init.key);
@@ -327,6 +405,12 @@ it("keeps an agent's control to this PC and its loopback, the page's frames to d
     const { panel } = await sdk.browser.open("t1", PAGE);
     const at = `${BROWSER_PANELS_PATH}/${panel.id}/control`;
     const start = { method: "POST", body: { pane_id: "t1" } };
+
+    const place = { method: "POST", body: { pane_id: "t1", url: "https://example.com/only", placement: "pane" } };
+    for (const who of [{ window: true }, { ...relay, sdk: true }, { address: "100.64.0.7", sdk: true }, { forwardedFor: "100.64.0.7", sdk: true }]) {
+      await call(BROWSER_PANELS_PATH + "?show_for=t1", who, place);
+    }
+    expect(navigated).toEqual([]);
 
     // H2: the agent's side answers only a caller on this PC
     expect(await Promise.all([call(at, relay, start), call(at, { address: "100.64.0.7" }, start), call(at, { forwardedFor: "100.64.0.7" }, start)]).then((all) => all.map(code)))

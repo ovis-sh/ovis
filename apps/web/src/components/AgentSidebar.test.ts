@@ -325,6 +325,17 @@ describe("AgentSidebar one-line row titles", () => {
 describe("AgentSidebar, what herdr-core reports", () => {
   useEnglishWindow();
 
+  test("distinguishes agy's exact folder trust question from a tool permission", () => {
+    const html = render([machine([
+      pane("t1", { agent: "agy", agent_status: "blocked", agent_kind: "permission", agent_message: "Trust this folder?" }),
+      pane("t2", { agent: "agy", agent_status: "blocked", agent_kind: "permission", agent_message: "Allow tool in this folder?" }),
+      pane("t3", { agent: "codex", agent_status: "blocked", agent_kind: "permission", agent_message: "Trust this folder?" }),
+    ])]);
+    const labels = [...html.matchAll(/<span class="agent-blocked(?:\s[^"]*)?"[^>]*>(.*?)<\/span>/g)].map(match => match[1]);
+    expect(labels).toEqual(["Folder trust", "Needs permission", "Needs permission"]);
+    expect(tooltips(html)[0]).toContain("Trust this folder?");
+  });
+
   test("a helper reads on one line under the agent that started it, a blocked agent says why in a few words, and progress is a percent", () => {
     const html = render([machine([
       pane("t1", { agent_status: "working", agent_progress: 40 }),

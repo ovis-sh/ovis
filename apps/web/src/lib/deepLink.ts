@@ -129,6 +129,8 @@ export function linksSomewhere(search: string): boolean {
 export function linkSearch(link: AppLink, current = ""): string {
   const query = new URLSearchParams(current);
   for (const name of OWN) query.delete(name);
+  // Old bookmarks still select their native pane. Drop the retired panel's fields on rewrite.
+  for (const name of ["fap", "fap_thread", "fap_harness", "fap_cwd"]) query.delete(name);
   if (link.machine !== LOCAL) query.set("machine", link.machine);
   if (link.workspace) query.set("ws", link.workspaceSlug ? `${link.workspace}-${link.workspaceSlug}` : link.workspace);
   if (link.pane) query.set("pane", link.pane);

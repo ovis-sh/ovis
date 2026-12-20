@@ -16,16 +16,17 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  CONTROL_WAIT_MS, KEY_HEADER, MAX_READ_ELEMENTS, MAX_READ_TEXT, PERSON_HOLD_MS, controlUrl,
+  CONTROL_VIEWPORT, CONTROL_WAIT_MS, KEY_HEADER, MAX_READ_ELEMENTS, MAX_READ_TEXT, PERSON_HOLD_MS, controlUrl,
   type ActionResult, type AgentAction, type BrowserControl, type ControlAction, type ControlAgent, type ControlFrame,
-  type ControlStarted, type ControlState, type PageRead, type PersonInput,
+  type ControlStarted, type ControlState, type DisplayViewport, type PageRead, type PersonInput,
 } from "../../../../packages/protocol/browser-control.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { AgentCdp, type CdpSocket } from "./agent-cdp.ts";
 import { AgentCdpServer, type CdpConnection } from "./agent-cdp-server.ts";
 import { BrowserPanelRefused, type BrowserPanels } from "./browser-panels.ts";
-import type { ControlledPage, OpenPage } from "./headless-page.ts";
+import type { AgentBrowserName } from "../../../../packages/protocol/browser-panel.ts";
+import { BrowserMissing, type ControlledPage, type OpenPage } from "./headless-page.ts";
 import { findElementScript, readPageScript } from "./page-scripts.ts";
 
 /** Characters typed at once, and pixels scrolled at once: the person's input is honoured between two of them. */
@@ -43,15 +44,22 @@ export interface BrowserControlsOptions {
   newKey?: (() => string) | undefined;
   /** agents' own DevTools Protocol connections to their pages, on a loopback listener that runs while a control is left */
   cdp?: boolean | undefined;
+  /** Only the local experiment opts into resuming untouched display-only landing pages. */
+  recoverDisplays?: boolean | undefined;
 }
 
 interface Control {
+  readonly browser?: AgentBrowserName;
   readonly id: string;
   readonly panelId: string;
   readonly agent: ControlAgent;
   /** an empty profile of its own instead of the agent profile */
   readonly fresh: boolean;
-  readonly keyHash: Buffer;
+  /** A displayed site has no agent credentials until an explicit browser.control. */
+  keyHash: Buffer | null;
+  /** Layout expected from a resizable display. Its first driver restores and locks the SDK size. */
+  viewport: DisplayViewport | null;
+  ready: Promise<void>;
   readonly startedAt: number;
   page: ControlledPage | null;
   holder: BrowserControl["holder"];
@@ -72,6 +80,7 @@ interface Control {
 interface Watched { seq: number; frame: ControlFrame | null; waiters: Set<() => void> }
 
 const hash = (key: string): Buffer => createHash("sha256").update(key).digest();
+const fixed = (view: DisplayViewport) => view.width === CONTROL_VIEWPORT.width && view.height === CONTROL_VIEWPORT.height;
 const sameAgent = (a: ControlAgent, b: ControlAgent): boolean =>
   a.terminal_id !== undefined || b.terminal_id !== undefined ? a.terminal_id === b.terminal_id : a.pane_id === b.pane_id && a.tab_id === b.tab_id;
 
@@ -85,6 +94,7 @@ export class BrowserControls {
   private changes = 0;
   /** the server is stopping: a start that resumes after it opens no browser */
   private stopped = false;
+  private checkedDisplays = false;
   private readonly now: () => number;
   private readonly newKey: () => string;
   private readonly cdp: AgentCdpServer | null;
@@ -139,44 +149,123 @@ export class BrowserControls {
     return !panes.some((candidate) => sameAgent(control.agent, { tab_id: candidate.tab_id, pane_id: candidate.pane_id, ...(candidate.terminal_id ? { terminal_id: candidate.terminal_id } : {}) }));
   }
 
-  /**
-   * Starts the agent's control of the panel, for the agent in `paneId`, any pane of this PC; `fresh` gives the page an
-   * empty profile of its own instead of the agent profile. Another agent's live control is not taken over; the same
-   * agent starting again gets a new key and the old one ends.
-   */
+  /** Display an external site in the local agent browser. Reopening a panel only observes
+   * the page already there, including a page the person is using or an agent is driving. */
+  async showSite(panelId: string, paneId: string): Promise<void> {
+    const agent = await this.pane(paneId);
+    const panel = this.options.panels.get(panelId);
+    if (this.stopped || panel.machine_id !== LOCAL_MACHINE || panel.runs_in !== "pc") throw new BrowserPanelRefused("browser_control_unavailable");
+    const control = this.controls.get(panelId) ?? this.begin(panelId, agent, false, null);
+    await control.ready;
+    if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
+    this.remember(control);
+  }
+
+  private remember(control: Control) {
+    if (!this.options.recoverDisplays || control.ended || control.keyHash !== null || control.fresh || control.turn !== 0) return;
+    const snapshot = this.local()?.snapshot;
+    if (snapshot) this.options.panels.rememberDisplay(control.panelId, control.agent, snapshot);
+  }
+
+  /** The first connected roster supplies the authoritative runtime. No window or
+   * viewer request can bring a page back, and no previous driver can act on it. */
+  private resumeDisplays() {
+    if (!this.options.recoverDisplays || this.checkedDisplays || this.stopped) return;
+    const machine = this.local();
+    if (machine?.state !== "connected" || !machine.snapshot?.herdr_lifetime || !machine.snapshot.panes.length) return;
+    this.checkedDisplays = true;
+    for (const pin of this.options.panels.takeDisplays(machine.snapshot)) {
+      const live = this.controls.get(pin.id);
+      if (live) { this.remember(live); continue; }
+      const control = this.begin(pin.id, { pane_id: pin.pane, tab_id: pin.tab, terminal_id: pin.terminal }, false, null);
+      void control.ready.then(() => this.remember(control)).catch(() => {
+        // A browser missing at startup must leave HC and the host usable.
+      });
+    }
+  }
+
+  /** A first control can use the displayed page without navigating again. A second explicit
+   * start still retires the old driver and its key. A fresh profile gets its own page. */
   async start(panelId: string, paneId: string, fresh = false): Promise<ControlStarted> {
     if (this.options.panels.get(panelId).machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
     const agent = await this.pane(paneId);
     if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
-    // read again after the wait for the roster: the panel may be gone by now
-    const panel = this.options.panels.get(panelId);
     const held = this.controls.get(panelId);
     if (held !== undefined) {
       if (!sameAgent(held.agent, agent) && !this.agentLeft(held)) throw new BrowserPanelRefused("browser_control_held");
+      if (held.keyHash === null && !fresh && sameAgent(held.agent, agent)) {
+        await held.ready;
+        // A resize and the first claim share the page's input queue. No driver sees a
+        // responsive layout, even when the viewer is dragging a divider as it starts.
+        return this.turn(held, async () => {
+          const current = () => {
+            if (held.ended || this.controls.get(panelId) !== held || this.agentLeft(held)) throw new BrowserPanelRefused("browser_control_ended");
+            if (held.keyHash !== null) throw new BrowserPanelRefused("browser_control_held");
+          };
+          current();
+          if (held.viewport && !fixed(held.viewport)) {
+            this.lapse(held);
+            if (held.holder === "person") throw new BrowserPanelRefused("browser_control_paused");
+            await this.setViewport(held, CONTROL_VIEWPORT.width, CONTROL_VIEWPORT.height);
+            current();
+          }
+          const key = this.newKey();
+          held.keyHash = hash(key);
+          this.options.panels.forgetDisplay(panelId);
+          this.changed(panelId);
+          return this.started(held, key);
+        });
+      }
+      this.lapse(held);
+      if (held.holder === "person") throw new BrowserPanelRefused("browser_control_paused");
       this.end(held);
     }
     const key = this.newKey();
+    const control = this.begin(panelId, agent, fresh, hash(key));
+    await control.ready;
+    if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
+    return this.started(control, key);
+  }
+
+  private started(control: Control, key: string): ControlStarted {
+    const cdp = this.cdp?.url(control.panelId) ?? null;
+    return { control: this.shown(control), key, ...(cdp === null ? {} : { cdp: { url: cdp, header: KEY_HEADER } }) };
+  }
+
+  private begin(panelId: string, agent: ControlAgent, fresh: boolean, keyHash: Buffer | null): Control {
+    // Check again after the roster read, before opening the page.
+    const panel = this.options.panels.get(panelId);
     const control: Control = {
-      id: crypto.randomUUID(), panelId, agent, fresh, keyHash: hash(key), startedAt: this.now(), page: null, holder: "agent", personUntil: 0, lastAction: null,
-      lane: Promise.resolve(), turn: 0, inflight: null, ended: false, release: undefined, cdp: new Set(),
+      ...(panel.browser && { browser: panel.browser }),
+      id: crypto.randomUUID(), panelId, agent, fresh, keyHash, ready: Promise.resolve(), startedAt: this.now(), page: null, holder: "agent", personUntil: 0, lastAction: null,
+      lane: Promise.resolve(), turn: 0, inflight: null, ended: false, release: undefined, cdp: new Set(), viewport: null,
     };
     // kept before the first await: a second agent asking meanwhile finds it held
     this.controls.set(panelId, control);
     this.changed(panelId);
+    control.ready = this.open(control, panel.url);
+    return control;
+  }
+
+  private async open(control: Control, url: string): Promise<void> {
+    const { panelId, fresh } = control;
     let page: ControlledPage;
     try {
       page = await this.options.openPage({
         onFrame: (frame) => {
           if (this.controls.get(panelId) !== control) return;
+          const view = control.viewport;
+          if (view && (frame.width !== view.width || frame.height !== view.height)) return;
           this.watch(panelId).frame = frame;
           this.changed(panelId);
         },
         // the page or its browser crashed or was killed: there is no page left to drive
         onExit: () => this.end(control),
-      }, { fresh });
+      }, { fresh, ...(control.browser && { browser: control.browser }) });
     } catch (error) {
       if (this.controls.get(panelId) === control) this.end(control);
       console.warn(`Could not start a browser for an agent's control: ${error instanceof Error ? error.message : String(error)}`);
+      if (control.browser) throw new BrowserPanelRefused(error instanceof BrowserMissing ? "browser_unavailable" : "browser_start_failed");
       throw new BrowserPanelRefused("browser_control_unavailable");
     }
     if (control.ended) {
@@ -184,31 +273,37 @@ export class BrowserControls {
       throw new BrowserPanelRefused("browser_control_ended");
     }
     control.page = page;
+    if (control.keyHash === null && page.resize) control.viewport = { ...CONTROL_VIEWPORT, viewport_id: crypto.randomUUID() };
     await this.turn(control, async () => {
       const stop = new AbortController();
       control.inflight = stop;
-      try { await page.navigate(panel.url, stop.signal); } catch { /* the page says why itself (a dev server not up yet): the control stands */ }
+      try { await page.navigate(url, stop.signal); } catch { /* the page says why itself (a dev server not up yet): the control stands */ }
       finally { if (control.inflight === stop) control.inflight = null; }
-      control.lastAction = { by: "agent", kind: "navigate", target: panel.url, at: this.now() };
+      control.lastAction = { by: "agent", kind: "navigate", target: url, at: this.now() };
     });
     // its pane, its panel or its browser went while the page loaded: no key for a control that is gone
     if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
     this.changed(panelId);
-    const cdp = this.cdp?.url(panelId) ?? null;
-    return { control: this.shown(control), key, ...(cdp === null ? {} : { cdp: { url: cdp, header: KEY_HEADER } }) };
+  }
+
+  /** Listing a display conveys no control. Multiple independent products may use the same terminal. */
+  displayedBy(terminalId: string): string[] {
+    return [...this.controls.values()].flatMap(c => !c.ended && c.page && c.agent.terminal_id === terminalId
+      && !this.agentLeft(c) && this.watch(c.panelId).frame ? [c.panelId] : []);
   }
 
   /** A live panel of this exact terminal. A second page is ambiguous. Never return the control key. */
   forTerminal(terminalId: string) {
     const matches = [...this.controls.values()].filter(c => !c.ended && c.page && c.agent.terminal_id === terminalId);
     const only = matches[0];
-    if (matches.length !== 1 || !only || this.agentLeft(only)) return null;
+    if (matches.length !== 1 || !only || only.keyHash === null || this.agentLeft(only)) return null;
     return { panelId: only.panelId, controlId: only.id, paneId: only.agent.pane_id };
   }
 
   private shown(control: Control): BrowserControl {
     this.lapse(control);
     return {
+      ...(control.browser && { browser: control.browser }),
       panel_id: control.panelId, machine_id: LOCAL_MACHINE, runs_in: "pc", profile: control.fresh ? "fresh" : "agent", agent: control.agent,
       target_id: control.page?.targetId ?? "", holder: control.holder,
       ...(control.holder === "person" ? { person_until: control.personUntil } : {}),
@@ -230,7 +325,7 @@ export class BrowserControls {
     const control = this.controls.get(panelId);
     if (control === undefined) throw new BrowserPanelRefused("browser_control_ended");
     const given = hash(key);
-    if (!timingSafeEqual(given, control.keyHash)) throw new BrowserPanelRefused("browser_control_not_yours");
+    if (control.keyHash === null || !timingSafeEqual(given, control.keyHash)) throw new BrowserPanelRefused("browser_control_not_yours");
     return control;
   }
 
@@ -249,6 +344,34 @@ export class BrowserControls {
     const result = control.lane.then(run);
     control.lane = result.catch(() => undefined);
     return result;
+  }
+
+  private async setViewport(control: Control, width: number, height: number): Promise<void> {
+    const old = control.viewport;
+    if (!old || !control.page?.resize) throw new BrowserPanelRefused("browser_control_unavailable");
+    control.viewport = { width, height, viewport_id: crypto.randomUUID() };
+    try {
+      await control.page.resize(width, height);
+    } catch {
+      control.viewport = old;
+      throw new ActionFailed("The page could not be resized.");
+    }
+    this.changed(control.panelId);
+  }
+
+  /** Only the current unclaimed page may reflow. A delayed request from a different
+   * window, an old page, or a person racing a driver leaves the active layout alone. */
+  async resizeDisplay(panelId: string, view: DisplayViewport, allowed: () => boolean): Promise<boolean> {
+    const control = this.controls.get(panelId);
+    if (!control || control.keyHash !== null || control.viewport?.viewport_id !== view.viewport_id) return false;
+    return this.turn(control, async () => {
+      this.lapse(control);
+      const current = control.viewport;
+      if (control.ended || control.keyHash !== null || current?.viewport_id !== view.viewport_id
+        || control.holder === "person" || this.agentLeft(control) || !allowed()) return false;
+      if (view.width !== current.width || view.height !== current.height) await this.setViewport(control, view.width, view.height);
+      return !control.ended;
+    });
   }
 
   async act(panelId: string, key: string, action: AgentAction): Promise<ActionResult> {
@@ -363,10 +486,20 @@ export class BrowserControls {
     if (control === undefined || control.page === null) throw new BrowserPanelRefused("browser_control_ended");
     const check = () => {
       if (control.ended || (allowed && !allowed())) throw new BrowserPanelRefused("browser_control_ended");
+      if (input.kind === "click") {
+        const view = control.viewport;
+        // Old viewers send no layout id. Their coordinates only represent 1280x800.
+        const stale = input.viewport_id === undefined ? view && !fixed(view) : control.keyHash !== null || input.viewport_id !== view?.viewport_id;
+        if (stale || (view && (input.x >= view.width || input.y >= view.height))) throw new BrowserPanelRefused("browser_control_ended");
+      }
     };
     check();
     const page = control.page;
+    if (input.kind === "take-over" && (input.target_id !== page.targetId || input.started_at !== control.startedAt)) {
+      throw new BrowserPanelRefused("browser_control_ended");
+    }
     const took = control.holder !== "person" || this.now() >= control.personUntil;
+    if (control.turn === 0) this.options.panels.forgetDisplay(panelId);
     control.holder = "person";
     control.personUntil = this.now() + PERSON_HOLD_MS;
     control.turn += 1;
@@ -377,6 +510,7 @@ export class BrowserControls {
     control.release = setTimeout(() => { control.release = undefined; this.lapse(control); }, PERSON_HOLD_MS + 50);
     control.release.unref?.();
     this.changed(panelId);
+    if (input.kind === "take-over") return this.shown(control);
     try {
       await this.turn(control, async () => {
         check();
@@ -449,6 +583,7 @@ export class BrowserControls {
 
   private end(control: Control): void {
     if (control.ended) return;
+    if (!this.stopped) this.options.panels.forgetDisplay(control.panelId);
     control.ended = true;
     clearTimeout(control.release);
     if (this.controls.get(control.panelId) === control) this.controls.delete(control.panelId);
@@ -480,12 +615,19 @@ export class BrowserControls {
     if (control === undefined && watched.waiters.size === 0 && watched.frame === null) this.watched.delete(panelId);
     // shown first: a hold it finds lapsed is a change of its own, counted in the seq answered
     const shown = control === undefined ? null : this.shown(control);
-    return { seq: watched.seq, control: shown, frame: control === undefined ? null : watched.frame };
+    const view = control?.viewport;
+    let frame = control === undefined ? null : watched.frame;
+    if (view && frame) {
+      if (frame.width !== view.width || frame.height !== view.height) frame = null;
+      else if (control?.keyHash === null) frame = { ...frame, viewport_id: view.viewport_id };
+    }
+    return { seq: watched.seq, control: shown, frame };
   }
 
   /** Ends each control whose panel or agent pane is gone. */
   observe(): void {
     for (const control of [...this.controls.values()]) if (this.agentLeft(control)) this.end(control);
+    this.resumeDisplays();
   }
 
   stop(): void {

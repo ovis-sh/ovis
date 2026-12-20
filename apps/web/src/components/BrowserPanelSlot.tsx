@@ -8,15 +8,17 @@
  */
 import { useState, type ReactNode } from "react";
 
-import { isLocalhostPage } from "../../../../packages/protocol/browser-panel.ts";
+import { SharedBrowserView } from "./SharedBrowserView.tsx";
+import { isLocalhostPage, sharedTabSource } from "../../../../packages/protocol/browser-panel.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { browserPanels } from "../lib/browserPanels.ts";
-import { pageLabel, siteOf } from "../lib/webPanel.ts";
+import { host } from "../lib/host.ts";
+import { browserLabel, managedBrowser, pageLabel, siteOf } from "../lib/webPanel.ts";
 import { useT } from "../lib/i18n.ts";
 import { tabLabel } from "../lib/tabName.ts";
 import { useBrowserControl } from "../lib/useBrowserControl.ts";
 import { useBrowserPanel, type BrowserPanelOptions } from "../lib/useBrowserPanel.ts";
-import { BrowserControlView } from "./BrowserControlView.tsx";
+import { BrowserControlBar, BrowserControlView } from "./BrowserControlView.tsx";
 import { BrowserPanelDetails, BrowserPanelNotice, BrowserSiteNotice, type PanelFacts } from "./BrowserPanelFacts.tsx";
 import { WebPanel } from "./WebPanel.tsx";
 
@@ -31,7 +33,12 @@ export interface BrowserPanelSlotProps extends Omit<BrowserPanelOptions, "machin
   inView?: boolean;
 }
 
-export function BrowserPanelSlot({ covered, panelStart, inView = true, ...options }: BrowserPanelSlotProps) {
+export function BrowserPanelSlot(props: BrowserPanelSlotProps) {
+  if (props.page && sharedTabSource(props.page)) return <SharedBrowserView {...props} />;
+  return <ManagedPage {...props} />;
+}
+
+function ManagedPage({ covered, panelStart, inView = true, ...options }: BrowserPanelSlotProps) {
   const t = useT();
   const { page, hidden, docked, machines, close } = options;
   // the page whose frame has loaded, forgotten with the frame: the same page opened again loads again
@@ -53,8 +60,9 @@ export function BrowserPanelSlot({ covered, panelStart, inView = true, ...option
   const site = siteOf(page) !== null || (pcPage && !isLocalhostPage(panel.address));
   const machine = machines.find((candidate) => candidate.id === servedBy);
   const tab = held === null ? undefined : machine?.snapshot?.tabs.find((candidate) => candidate.tab_id === held.tabId);
+  const browser = managedBrowser(page);
   const facts: PanelFacts = {
-    address: pageLabel(remote === null && !site && !pcPage ? page : panel.address), pc: machine?.name ?? servedBy, forwarded: remote !== null, site,
+    address: browserLabel(pageLabel(remote === null && !site && !pcPage ? page : panel.address), browser), pc: machine?.name ?? servedBy, forwarded: remote !== null, site,
     tab: held === null ? null : {
       name: tab === undefined ? held.tabId : tabLabel(tab, t),
       workspace: tab === undefined ? null : machine?.snapshot?.workspaces.find((workspace) => workspace.workspace_id === tab.workspace_id)?.label ?? null,
@@ -62,11 +70,17 @@ export function BrowserPanelSlot({ covered, panelStart, inView = true, ...option
     ...(pcPage ? { agent: true } : {}),
   };
   const details = (className: string, modal: boolean): ReactNode => <BrowserPanelDetails facts={facts} className={className} modal={modal} />;
-  const named = pcPage ? { source: facts.pc } : {};
+  const named = pcPage ? { source: facts.pc } : browser ? { browser } : {};
   if (remote === null && driven.state?.control) {
-    const agentDetails = (className: string, modal: boolean): ReactNode => <BrowserPanelDetails facts={{ ...facts, agent: true }} className={className} modal={modal} />;
-    return <WebPanel key={page} url={site || pcPage ? panel.address : page} {...named} details={agentDetails} docked={docked} covered={covered} onClose={() => close()} panelStart={panelStart} frame={null}
-      notice={<BrowserControlView state={driven.state} onInput={driven.input} onHandBack={driven.handBack} />} />;
+    const ref = driven.state.control.agent;
+    const agent = machine?.snapshot?.panes.find(p => p.pane_id === ref.pane_id && p.tab_id === ref.tab_id && p.terminal_id === ref.terminal_id)?.agent;
+    const disabled = options.watching || !options.live || !inView;
+    return <WebPanel key={page} url={site || pcPage ? panel.address : page} {...named} docked={docked} covered={covered} onClose={() => close()} panelStart={panelStart} frame={null}
+      controls={<BrowserControlBar state={driven.state} onInput={driven.input} onHandBack={driven.handBack} disabled={disabled}
+        agent={agent} facts={{ ...facts, agent: true }} modal={!docked} canOpenTab={!!held && servedBy === "local" &&
+          !browserPanels.forTab(servedBy, held.tabId).some(p => p.id === held.panelId && p.owners.some(o => o.tab_id === held.tabId && o.placement === "tab"))} />}
+      notice={<BrowserControlView state={driven.state} onInput={driven.input} disabled={disabled}
+        resizeDisplay={covered ? undefined : (keeper === null ? host.browser : pcAsks)?.resizeDisplay} />} />;
   }
   if (site) {
     return <WebPanel key={page} url={panel.address} {...named} details={details} docked={docked} covered={covered} onClose={() => close()} panelStart={panelStart} frame={null}

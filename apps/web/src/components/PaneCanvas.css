@@ -137,12 +137,33 @@
   font-size: var(--fs-meta);
 }
 
+/* A live page is streamed by the host. The document reload button only reloads an iframe. */
+.doc-panel-browser-tools:not(:empty) + .doc-panel-reload { display: none; }
+.doc-panel-browser-tools { line-height: 0; }
+.browser-tab-host { --file-panel-shown-w: 100%; }
+/* The whole panel is the size reference. Only the visible page inside it takes
+   pointer input. The preferred ratio also gives an auto-height popup its size. */
+.web-panel-body > .browser-control {
+  flex: 1 1 auto;
+  aspect-ratio: 8 / 5;
+  container-type: size;
+  align-items: center;
+  justify-content: safe center;
+}
+.web-panel-body > .browser-control > .browser-control-page {
+  max-width: calc(100cqh * var(--browser-ratio));
+}
+/* Keep the image directly under a phone popup's controls, including while the
+   keyboard changes the space below it. */
+.web-panel-popup > .web-panel-body > .browser-control { justify-content: flex-start; }
 .doc-panel-item { display: flex; align-items: center; min-width: 0; height: calc(var(--pane-bar-h) - var(--space-1)); border-radius: var(--radius-sm); }
 .doc-panel-item.is-active { color: var(--text-strong); }
 .doc-panel-item.is-tabbed { flex: 0 1 auto; min-width: calc(var(--pointer-target) * 3); max-width: var(--tab-max-w); padding-inline-end: var(--space-half); }
 /* the tab in front keeps its name, up to the row's own width, while the others give way down to their least width and the row then scrolls */
 .doc-panel-item.is-tabbed.is-active { flex-shrink: 0; max-width: min(var(--tab-max-w), 100%); background: var(--tab-open-bg); box-shadow: inset 0 0 0 var(--hairline) var(--tab-open-border); }
 
+/* Two panels can show the same URL in different browsers. Keep both product names legible. */
+.doc-panel-item.is-tabbed[data-browser] { flex-shrink: 1; min-width: min(100%, calc(var(--pointer-target) + 12ch)); }
 .doc-panel-glyph { flex: none; width: var(--icon-size-sm); height: var(--icon-size-sm); }
 /* the end padding is room for the lean of an italic name's last letter, which the clip would cut */
 .doc-panel-name { min-width: 0; padding-inline-end: var(--space-half); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

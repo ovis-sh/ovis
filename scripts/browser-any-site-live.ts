@@ -111,7 +111,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     const box = await frames.first().boundingBox();
     assert.ok(box !== null);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await page.getByText("You have this page. The agent waits.").waitFor();
+    await page.locator('.browser-control-status[data-holder="person"]').waitFor();
     assert.equal(await code(first.driver.click("a")), "browser_control_paused");
     assert.equal((await sdk.browser.controlState(beside.panel.id)).control?.holder, "person");
     await page.keyboard.press("Tab");
@@ -120,7 +120,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     assert.notEqual(new URL(url).href, home, "the person's Tab and Enter followed the link");
     // the page goes back to the agent with the button, or on its own once the person left it alone long enough
     if ((await sdk.browser.controlState(beside.panel.id)).control?.holder === "person") await page.getByRole("button", { name: "Let the agent continue" }).click();
-    await page.getByText("An agent is using this page").first().waitFor();
+    await page.locator('.browser-control-status[data-holder="agent"]').first().waitFor();
     assert.equal((await sdk.browser.controlState(beside.panel.id)).control?.holder, "agent");
     await first.driver.navigate(SITE);
     return `the person's keys opened ${url}`;
@@ -142,7 +142,10 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     assert.ok(tab.tabId !== scene.tabA && tab.tabId !== scene.tabB);
     assert.equal(new URL((await third.driver.read()).url).host, new URL(SITE).host);
     await page.locator(`[role="tab"][data-tab-id="${tab.tabId}"]`).click();
-    await page.locator(".doc-panel .browser-control-page img").first().waitFor({ timeout: 30_000 });
+    await page.locator(".browser-tab-host .browser-control-page img").waitFor({ timeout: 30_000 });
+    assert.equal(await page.locator(".pane-frame:visible").count(), 0);
+    assert.ok(await page.locator(".browser-tab-host").evaluate(host =>
+      host.querySelector(".web-panel")!.getBoundingClientRect().width >= host.getBoundingClientRect().width - 1));
     await shot("b3-tab-desktop.png");
   });
 

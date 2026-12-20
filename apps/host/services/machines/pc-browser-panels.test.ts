@@ -20,7 +20,9 @@ const panel = (id: string, machine_id: string): BrowserPanel => ({
 
 describe("a paired PC's own panels, as this server passes them on", () => {
   it("passes on the list, one panel, its control and the person's side, and nothing else of them", () => {
-    const passed = ["browser-panels", `browser-panels/${ID}`, `browser-panels/${ID}/control`, `browser-panels/${ID}/control/input`, `browser-panels/${ID}/control/hand-back`];
+    const passed = ["browser-panels", `browser-panels/${ID}`, `browser-panels/${ID}/control`, `browser-panels/${ID}/control/input`, `browser-panels/${ID}/control/hand-back`, `browser-panels/${ID}/control/viewport`];
+    expect(pcPanelRequest(`browser-panels/${ID}/control/viewport`, "POST")).toEqual({ route: "browser-panels/:id/control/viewport", person: true, control: false });
+    expect(pcPanelRequest(`browser-panels/${ID}/control/viewport`, "GET")).toBe("refused");
     for (const path of passed) expect([path, MACHINE_PROXY_PATH.test(path)]).toEqual([path, true]);
     for (const path of [`browser-panels/${ID}/display`, `browser-panels/${ID}/control/act`, "browser-panels/short", `browser-panels/${ID}/control/input/extra`, "browser-panels/../auth"]) {
       expect([path, MACHINE_PROXY_PATH.test(path)]).toEqual([path, false]);
@@ -158,7 +160,7 @@ describe("a paired PC's own panels, between two real servers", () => {
           const { devices } = hubServer.context.services;
           const script = devices.pair(devices.startPairing().code, "Script", "drive");
           if (script === null) throw new Error("the script's device did not pair");
-          await expectPcPanelsThroughHub({ hub, pc, token, machineId: machine.id, hubPanels: hubServer.context.services.browserPanels!, hubDevice: script.token });
+          await expectPcPanelsThroughHub(pcServer.context, { hub, pc, token, machineId: machine.id, hubPanels: hubServer.context.services.browserPanels!, hubDevice: script.token });
         }));
     }), 60_000);
 });

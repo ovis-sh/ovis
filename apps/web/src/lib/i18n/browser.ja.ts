@@ -42,6 +42,8 @@ export const BROWSER_JA: Record<string, string> = {
   "You handed the page back": "ページをエージェントに戻しました",
   "You have this page. The agent waits.": "このページは今あなたが使っています。エージェントは待機中です。",
   "An agent is using this page": "エージェントがこのページを使っています",
+  "{agent} is using this page": "{agent} が操作中",
+  "Take control": "自分で操作する",
   "Let the agent continue": "エージェントに戻す",
   "The agent's page. Click, scroll or type here to take it over.": "エージェントのページです。ここでクリック、スクロール、入力すると引き継ぎます。",
   "The agent's browser on {pc}, with a profile of its own: not this browser's cookies or sign-ins": "{pc} のエージェント用ブラウザ。専用のプロファイルを使い、このブラウザの Cookie やログイン情報は使いません",

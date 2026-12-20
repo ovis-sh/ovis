@@ -1,5 +1,103 @@
 # Live worker views · local experiment
 
+## Browser sources in the lab
+
+**Workspace activity** shows one list for the current PC and workspace. Each pane has one
+heading. Its live browser and computer views appear together below it. A pane with no live
+page shows a short terminal preview. Select a heading to return to the terminal, a preview
+to open its page, or the tab icon for a separate HC view of a local page. Closing a separate
+view reveals its original terminal. The final view closing ends the publication.
+
+| Source | How it appears | Who controls the page |
+| --- | --- | --- |
+| Ovis browser | `browser.open` on the host | Agent or person taking over |
+| Harness page | `shareBrowserPage(page, options)` | Original harness |
+| New pages in an enrolled task | `watchBrowserContext(context, options)` | Original harness |
+| Computer-use provider | `shareComputerView(view, options)` | Authorized provider |
+| Personal tab | Person chooses **Share a tab or window → Share a browser tab** | Original browser |
+
+The Ovis browser accepts `browser` values `brave`, `chrome`, `chromium` and `edge` on the local PC.
+The chosen product appears on the page tab and activity tile. Each choice has its own persistent
+agent profile, alongside the unchanged default profile. A `fresh` control uses an empty temporary
+context in the chosen product. The host can configure executable paths via `OVIS_BRAVE_PATH`,
+`OVIS_GOOGLE_CHROME_PATH`, `OVIS_CHROMIUM_PATH` or `OVIS_EDGE_PATH`. `OVIS_CHROME_PATH` remains
+the legacy automatic launch override. Only product names are accepted from the SDK.
+
+The [browser guide](../skills/ovis-workspace/references/browser.md) shows the harness integration.
+A compatible page supplies `isClosed()` and a JPEG viewport through `screenshot()`. The helper
+requires the loopback host of the HC terminal. It never discovers a page on another process,
+enumerates tabs or starts a second browser. A tool that exposes no page handle needs an adapter
+or a person sharing the tab. The SDK source identifier is cooperative, like other local SDK calls.
+The server checks the terminal, active agent and session generation before displaying the page.
+
+## Connecting task-owned views
+
+Register once in the harness process, before the approved task opens any pages. The context
+can be an isolated Playwright context supplied by the task. Use exact HTTP(S) origins.
+
+```ts
+const watcher = await watchBrowserContext(context, {
+  url, terminalId, origins: [new URL(testSite).origin], signal,
+})
+try {
+  await runTask(context)
+} finally {
+  await watcher.stop()
+}
+```
+
+Only pages created after registration are eligible. No existing tabs are enumerated. The
+first navigation outside the list ends that page's share, even if it navigates back. Closing
+the context or aborting the task detaches the listeners. A changed host, terminal, session or
+workspace requires a new registration. Individual shared pages and all controls stay separate.
+
+A computer-use tool that already has its own approved viewport may use
+`await shareComputerView(view, { url, terminalId, signal })`. The supplied view implements
+`isClosed()` and `screenshot({type, quality, scale, timeout})` and returns JPEG bytes. Call
+`await live.stop()` on the returned handle when the task ends. Ovis never finds OS windows
+or requests input permissions on the tool's behalf. Products that keep their page handles
+or screenshots internal require their own adapter or explicit screen sharing.
+
+## Sharing from a browser
+
+Open **Workspace activity → Share a tab or window** on the device running the source.
+Choose a single tab or explicitly select a window with the system picker. Use loopback or
+a direct, authenticated owner HTTPS connection. A private HTTP address is for viewing.
+Secure-context support varies by browser. If tab selection is unavailable, use window
+sharing separately. The optional SSH command is displayed only for a named tailnet host.
+It runs only if the person invokes it on their own computer.
+
+On supporting browsers the sender can choose **Scroll the original tab** on the selected
+tab's preview. The browser asks separately for this permission. It forwards local wheel
+events directly. Neither the server nor another device can send input to the shared tab.
+A viewer can expand a preview or stop the publication for all owner devices. The original
+page stays open. Switching workspaces or closing the sending Ovis window also ends capture.
+
+Shared tabs and provider views send bounded JPEG previews to this host. Anything visible
+in that viewport can appear on the owner's other devices. No browser URL, cookies, DOM,
+audio or input channel accompanies the image. Only the latest frame per share is retained
+in memory. There are up to four active views and stalled publishers expire after 15 seconds.
+The host never recovers shared media after a restart.
+
+For a manually selected window, a viewer chooses **Watch shared screen**. WebRTC sends video
+directly. The person sharing can choose the host preview option first for networks without a
+direct path. Closing the activity monitor ends a manual window share.
+
+## Pairing and FAP
+
+On a paired address or relay PC, the list uses that PC's verified pane and browser APIs
+and the selected PC's own IDs. A missing peer never falls back to a local pane with the
+same number. The monitor can follow an Ovis-managed browser on the paired PC. Private
+tab, computer-use and window shares remain restricted to direct owner connections.
+
+The optional Ovis driver extension resolves `view_refs` on live thread reads and lists
+through a private socket. It verifies the HC terminal before and after the lookup.
+Each reference carries only a provider, kind, panel ID and instance ID. Personal tabs
+are excluded. A reference does not grant access. A missing broker leaves thread operations
+available. This experimental extension requires no FAP protocol change.
+
+## Earlier thread experiment
+
 Enable **Live views** in **Agents** with the private socket described below. Open one or more local
 threads, then select **Live views**. The current thread and up to three other open
 threads appear together. Select a title to resume reading a thread. The Terminal

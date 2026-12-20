@@ -5,6 +5,7 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SETTINGS_JA: Record<string, string> = {
+  "Browser": "ブラウザー",
   "Usage": "使用量",
   "Sample reply": "回答の例",
   "A reply with **bold**, *italic* and `inline code`.": "**太字**、*斜体*、`インラインコード` を含む回答です。",
@@ -373,5 +374,4 @@ export const SETTINGS_JA: Record<string, string> = {
   "Text to type": "入力するテキスト",
   "Keep the last screen": "最後の画面を残す",
   "When a crash stops the terminals, each comes back as a shell under what it showed. The Herdr app's setting too.": "ターミナルが突然止まったとき、新しいシェルの上に直前の画面を残します。Herdr アプリにも適用されます。",
-  "Browser": "ブラウザー",
 };

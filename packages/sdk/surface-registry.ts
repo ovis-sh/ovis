@@ -1,3 +1,4 @@
+import { AGENT_BROWSERS } from "../protocol/browser-panel.ts";
 import { JOB_WAIT_MS } from "../protocol/machine-jobs.ts";
 import { EXEC_MAX_SECONDS } from "../protocol/machine-exec.ts";
 import { BACKGROUND_PERMISSIONS, TASK_AGENTS, TASK_ARTIFACT_MAX, TASK_REPORT_MAX, TASK_WAIT_MS } from "../protocol/native-task.ts";
@@ -153,6 +154,8 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
       agent: { type: "string", minLength: 1, maxLength: 128, description: "Harness ID from agents.harnesses." },
       surface: { type: "string", minLength: 1, maxLength: 128, description: "Exact surface ID offered by this harness." },
       permission: { type: "string", enum: BACKGROUND_PERMISSIONS },
+      mcpProfile: { type: "string", minLength: 1, maxLength: 48, description: "Optional name of a local MCP server the host operator has approved for this task preset." },
+      mcpView: { type: "boolean", description: "Only with consent, show the configured tool's JPEG results in the caller's pane for direct owner devices." },
       model: { type: "string", minLength: 1, maxLength: 256 },
     } },
   },
@@ -1218,13 +1221,14 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
     name: "browser.open",
     category: "browser",
     access: "write",
-    description: "Open any web page (http or https) as a browser panel standing beside a pane: beside paneId (place beside, the default), beside a new pane split off it (split), in a new tab of its workspace (tab), or beside { paneId } or the focused pane of { tabId }. Returns the panel, its tabId and paneId.",
+    description: "Show an http or https page beside paneId (the default), in a split, in a new tab, or beside { paneId } or the focused pane of { tabId }. When the user names Brave, Chrome, Chromium or Edge, pass that browser explicitly. A local call displays the site. Use browser.control only to interact with it. Returns the panel, its tabId and paneId.",
     inputSchema: {
       type: "object",
       properties: {
         ...MACHINE_ID_PROP,
         paneId: { type: "string", minLength: 1 },
         url: { type: "string", minLength: 1 },
+        browser: { type: "string", enum: AGENT_BROWSERS, description: "Use exactly this local browser with its own Ovis profile, including for localhost. For Brave pass brave. Omit for automatic selection." },
         place: {
           anyOf: [
             { type: "string", enum: ["beside", "split", "tab"] },

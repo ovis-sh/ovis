@@ -1,5 +1,11 @@
 import type { ControlState } from "./browser-control.ts";
 import type { FapTerminalTarget } from "./fap-terminal.ts";
+import type { HerdrPane } from "./protocol.ts";
+
+/** A display belongs to one running host, terminal and conversation. */
+export const displayIdentity = (boot: string, lifetime: string, pane: HerdrPane) =>
+  JSON.stringify([boot, lifetime, pane.workspace_id, pane.tab_id, pane.pane_id, pane.terminal_id, pane.agent,
+    pane.agent_session?.selection ?? pane.agent_session?.value]);
 
 export const FAP_VIEWS_PATH = "/api/fap/views";
 export const VIEW_LIMIT = 4;
@@ -34,3 +40,24 @@ export interface DisplayMessage {
   peer: string;
   sdp: string;
 }
+
+/** A screen belongs to an explicit, local terminal selection without requiring a FAP thread. */
+export interface ScreenScope {
+  scope: "workspace-screen";
+  bootId: string;
+  workspaceId: string;
+  lifetime: string;
+}
+
+export interface ScreenIdentity extends ScreenScope {
+  paneId: string;
+  tabId: string;
+  terminalId: string;
+}
+
+export interface SharedScreen extends ScreenIdentity {
+  shareId: string;
+  preview: boolean;
+}
+
+export interface ScreenList { local: boolean; mayShare?: boolean; screens: SharedScreen[] }

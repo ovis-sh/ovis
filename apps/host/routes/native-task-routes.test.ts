@@ -100,6 +100,55 @@ describe("background task lifecycle", () => {
   const ref = { hostId: "server", threadId: "018d1c44-2025-7000-8888-101010101010", turnId: "t0001" };
   const finished = { state: "done", waiting: false, report: { outcome: "completed", summary: "results", artifacts: [] } } as const;
 
+  it("binds the host MCP profile to the task key and never accepts a command in its place", async () => {
+    const { client } = host();
+    const start = spyOn(background, "startFapTask").mockResolvedValue(ref);
+    const job = { ...request, agent: "agy-acp", surface: "acp-v1", mcpProfile: "test_browser" };
+    for (const invalid of [{ mcpProfile: "" }, { mcpProfile: "../unsafe" }, { mcpProfile: "name with space" },
+      { mcpProfile: { command: "/usr/bin/ignored" } }, { mcp_servers: [] }]) {
+      await expect(client.tasks.start({ ...job, ...invalid } as never)).rejects.toMatchObject({ code: "invalid_task" });
+    }
+    expect(start).not.toHaveBeenCalled();
+    const { backend: _backend, ...args } = job;
+    const task = await invokeSurface(client, "tasks.background", args) as NativeTask;
+    expect(task.mcpProfile).toBe(job.mcpProfile);
+    expect((await client.tasks.start(job)).id).toBe(task.id);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start.mock.calls[0]?.[0].mcpProfile).toBe(job.mcpProfile);
+    await expect(client.tasks.start({ ...job, mcpProfile: "other" })).rejects.toMatchObject({ code: "task_key_reused" });
+    await expect(client.tasks.start({ ...job, mcpProfile: undefined })).rejects.toMatchObject({ code: "task_key_reused" });
+    await expect(client.tasks.start({ ...job, mcpView: true })).rejects.toMatchObject({ code: "task_key_reused" });
+    await expect(client.tasks.start({ ...request, mcpView: true })).rejects.toMatchObject({ code: "invalid_task" });
+    const noPreview = await client.tasks.start({ ...job, mcpView: true, key: "unavailable" });
+    expect(await client.tasks.wait(noPreview.id, { waitMs: 500 })).toMatchObject({ state: "failed", reason: "fap_mcp_view_unavailable" });
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an image grant with its requester for one live task only", () => {
+    const tasks = new NativeTasks();
+    const never = new Promise<void>(() => {});
+    const job = { ...request, mcpProfile: "test_browser", mcpView: true };
+    try {
+      const { id } = tasks.start("local", job, () => never);
+      expect(tasks.workspace(id, "w", undefined)).toBe(true);
+      expect(tasks.claimPreview(id, "A", "w")).toBeUndefined();
+      tasks.opening(id, { state: "sent" });
+      tasks.backgroundStarted(id, ref);
+      expect(tasks.claimPreview(id, "B", "w")).toBeUndefined();
+      expect(tasks.claimPreview(id, "A", "other")).toBeUndefined();
+      const active = tasks.claimPreview(id, "A", "w");
+      expect(active?.()).toBe(true);
+      expect(tasks.claimPreview(id, "A", "w")).toBeUndefined();
+      tasks.backgroundUpdate(tasks.get(id), { state: "cancelled", waiting: false });
+      expect(active?.()).toBe(false);
+      expect(tasks.claimPreview(id, "A", "w")).toBeUndefined();
+      const plain = tasks.start("local", { ...job, mcpView: false, key: "plain" }, () => never);
+      tasks.workspace(plain.id, "w", undefined);
+      tasks.opening(plain.id, { state: "sent" });
+      expect(tasks.claimPreview(plain.id, "A", "w")).toBeUndefined();
+    } finally { tasks.stop(); }
+  });
+
   it("pins the caller directory, journals a single turn and recovers its result without creating a tab", () =>
     withTempDir("background-task-", async dir => {
       const { client, nativeTasks, state, orders } = host(dir);

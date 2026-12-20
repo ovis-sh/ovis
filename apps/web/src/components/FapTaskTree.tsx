@@ -43,7 +43,10 @@ function branches(tasks: readonly NativeTask[]): Branch[] {
   return roots;
 }
 
+const folderTrust = (task: NativeTask) => task.state === "needs_terminal" && task.reason === "task_folder_trust";
+
 function taskStatus(task: NativeTask, t: Translate) {
+  if (folderTrust(task)) return t("Not sent");
   if (task.waiting) return t("Waiting for your answer");
   if (task.report?.outcome === "blocked") return t("Reported blocked");
   if (task.report?.outcome === "failed") return t("Reported failure");
@@ -57,7 +60,7 @@ function taskStatus(task: NativeTask, t: Translate) {
     case "failed": return t("Failed");
     case "cancelled": return t("Cancelled");
     case "released": return t("Released · no longer waiting");
-    case "needs_terminal": return task.reason === "task_folder_trust" ? t("Needs permission") : t("Open Terminal to confirm");
+    case "needs_terminal": return t("Open Terminal to confirm");
     case "unknown": return task.backend === "fap" ? t("No result seen") : t("Not confirmed. Check the terminal before sending again.");
   }
 }
@@ -130,6 +133,12 @@ function TaskBranch({ node, actions }: { node: Branch; actions: Actions }) {
             )}
           </div>
         </div>
+        {folderTrust(task) && <p className="m-0 text-xs text-text-dim">
+          {t("Antigravity asked whether to trust this folder. Check the path in its tab. If you trust it, assign the task again to the same tab.")}
+        </p>}
+        {task.state === "failed" && task.reason === "session_target_unsupported" && <p className="m-0 text-xs text-text-dim">
+          {t("The task could not be sent to the selected conversation. Check the tab and try a plain text request.")}
+        </p>}
         <div className="text-text-dim font-mono text-xs truncate" title={task.id}>
           {task.from} {target && <>→ {target}</>} · {task.id}
         </div>

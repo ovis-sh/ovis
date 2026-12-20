@@ -1,8 +1,21 @@
 import { describe, expect, it } from "bun:test";
-import { keptPage, localPageAddress, ownAddress, pageAddress, pageLabel, panelUrl, pcPage, pcPageOf, shouldOpenWebPage, shownAddress, siteOf, sitePage, wantsPanel, webPage } from "./webPanel.ts";
+import { browserLabel, keptPage, localPageAddress, managedBrowser, ownAddress, pageAddress, pageLabel, panelUrl, pcPage, pcPageOf, shouldOpenWebPage, shownAddress, siteOf, sitePage, wantsPanel, webPage } from "./webPanel.ts";
 
 const lan = { protocol: "http:", hostname: "100.123.228.51", origin: "http://100.123.228.51:7317" };
 const local = { protocol: "http:", hostname: "localhost", origin: "http://localhost:7317" };
+
+it("keeps a named localhost page on the PC, outside the viewer's iframe and profile", () => {
+  const url = "http://localhost:5173/";
+  const page = keptPage(url, "local", lan, "brave")!;
+  expect(managedBrowser(page)).toBe("brave");
+  expect(siteOf(page)).toBe(url);
+  expect(pageAddress(page)).toBe(url);
+  expect(panelUrl(page, lan)).toBeNull();
+  expect(webPage(page, "local", lan, false)).toBeNull();
+  expect(keptPage(url, "local", lan)).toBe("http://100.123.228.51:5173/");
+  expect(keptPage(url, "local", lan, "chrome")).not.toBe(page);
+  expect(browserLabel("example.org", "brave")).toBe("Brave · example.org");
+});
 
 describe("panelUrl", () => {
   it("names a loopback dev server under the host the browser used for the app", () => {

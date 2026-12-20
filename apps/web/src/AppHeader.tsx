@@ -1,5 +1,8 @@
-import type { ReactNode, RefObject } from "react";
-import { ChevronDown, Ellipsis, Eye, FolderOpen, GitPullRequest, Menu, MessageCircle, MessagesSquare, PanelLeft, Plus, Search, SquareTerminal, Target, X } from "lucide-react";
+import { useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { browserPanels } from "./lib/browserPanels.ts";
+import { stopTabCapture, useTabCapture } from "./lib/tabCapture.ts";
+import { displayedBrowserTab } from "./lib/browserTabs.ts";
+import { ChevronDown, Ellipsis, Eye, FolderOpen, GitPullRequest, Menu, MessageCircle, PanelLeft, PanelRight, Plus, Search, Square, SquareTerminal, Target, X } from "lucide-react";
 import { cn } from "./components/ui/cn.ts";
 import { AgentMark } from "./components/AgentMark.tsx";
 import { agentName } from "./lib/runtimeMove.ts";
@@ -229,9 +232,8 @@ export interface AppHeaderProps {
   moreCrumbGoal: string | null;
   filesBeside: boolean;
   toggleFiles: () => void;
-  fapAvailable?: boolean;
-  fapOpen?: boolean;
-  onToggleFap?: () => void;
+  activityOpen?: boolean;
+  onToggleActivity?: (() => void) | undefined;
   onOpenPullRequests?: (() => void) | undefined;
 }
 
@@ -243,10 +245,12 @@ export function AppHeader({
   selectedWorkspace, targetHerdr, shownHerdr, selectedAgent, terminalAttach, view, pressPane, setView, alertsOffDot, headerConnection, chipConnected,
   connWord, session, sessionLines, sessionShort, position, actions, herdrPrefixWaiting, pcSwitch, shortcutTitle, isSheetWidth, tabsInHeader, tabSheet,
   toggleTabSheet, closeTabSheet, more, toggleMore, closeMore, moreGroup, closeMoreGroup, groupItems, moreItems, chatShown, preloadFiles, phoneTabRow,
-  workspaceTabCount, stripInHeader, statusBarShown, showWaiting, moreBase, moreCrumbGoal, filesBeside, toggleFiles,
-  fapAvailable = false, fapOpen = false, onToggleFap, onOpenPullRequests
+  workspaceTabCount, stripInHeader, statusBarShown, showWaiting, moreBase, moreCrumbGoal, filesBeside, toggleFiles, activityOpen, onToggleActivity, onOpenPullRequests,
 }: AppHeaderProps) {
   const t = useT();
+  useSyncExternalStore(browserPanels.subscribe, browserPanels.snapshot, browserPanels.snapshot);
+  const sending = useTabCapture();
+  const pageTab = selectedPane && snapshot && displayedBrowserTab(snapshot.panes.filter(p => p.tab_id === selectedPane.tab_id), selectedMachineId);
   const moreButton = <SessionSummaryContext.Consumer>{({ waiting }) => {
     const waitingDot = showWaiting && waiting > 0;
     const moreLabel = waitingDot ? `${moreBase} · ${t("{count} waiting for you", { count: waiting })}` : moreBase;
@@ -383,11 +387,11 @@ export function AppHeader({
           <><Brand /><span className="machine-context-name">{machineTitle(selectedMachine, selectedMachineId)}</span></>
         )}
         <div className="header-trailing">
-        {selectedPane && isSheetWidth && (
+        {selectedPane && !pageTab && isSheetWidth && (
           <LensToggle view={view} peek={terminalPeek !== null} terminalAttach={terminalAttach}
             title={(label) => shortcutTitle(label, "toggle-view")} onToggle={() => actions.toggleView("header")} />
         )}
-        {selectedPane && !isSheetWidth && (
+        {selectedPane && !pageTab && !isSheetWidth && (
           <div className="view-switch group/vs relative inline-grid grid-cols-2 gap-x-[var(--space-half)] flex-none h-[var(--bar-control-h)] p-[var(--space-half)] bg-[var(--switch-track-bg)] rounded-md shadow-[var(--shadow-inset),inset_0_0_0_var(--hairline)_var(--divider)] [@media(max-width:768px)]:h-[var(--control-h)] [@media(max-width:768px)]:shadow-[inset_0_0_0_var(--hairline)_var(--divider)] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:grid-cols-[auto] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:grid-rows-2 [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:gap-y-[var(--space-half)] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:h-auto [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:w-[calc(var(--touch-target-header)+2*var(--space-half))]" data-view={view} role="group" aria-label={`${t("Chat")} / ${t("Terminal")}`}>
             <button type="button" className={`${LENS_OPTION_CLS} is-chat`} aria-pressed={view === "chat"} aria-label={t("Chat")} title={shortcutTitle(t("Chat transcript"), "toggle-view")}
               onPointerEnter={loadChatView} onFocus={loadChatView}
@@ -405,19 +409,6 @@ export function AppHeader({
             <span className={cn("lens-thumb absolute top-[var(--space-half)] bottom-[var(--space-half)] left-[var(--space-half)] w-[calc(50%-var(--space-px-3))] bg-[var(--tab-open-bg)] rounded-sm shadow-thumb [transition:transform_var(--dur-base)_var(--ease-spring)] motion-reduce:transition-none [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:right-[var(--space-half)] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:w-auto [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:h-[calc(50%-var(--space-px-3))] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:bottom-auto", view === "terminal" && "[transform:translateX(calc(100%+var(--space-half)))] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:[transform:translateY(calc(100%+var(--space-half)))]")} aria-hidden="true" />
           </div>
         )}
-        {fapAvailable && onToggleFap && (
-          <button
-            type="button"
-            className={`${HEADER_TEXT_BTN_CLS} is-icon w-[var(--bar-control-h)] p-0 justify-center aria-pressed:bg-accent-tint aria-pressed:text-accent`}
-            title={t("Agents")}
-            aria-label={t("Agents")}
-            data-testid="fap-toggle-btn"
-            aria-pressed={fapOpen}
-            onClick={onToggleFap}
-          >
-            <MessagesSquare aria-hidden="true" />
-          </button>
-        )}
         {onOpenPullRequests && wideScreen && (
           <button type="button" className={`${HEADER_TEXT_BTN_CLS} is-icon w-[var(--bar-control-h)] p-0 justify-center`} aria-label={t("Pull requests")} title={t("Pull requests")} onClick={onOpenPullRequests}>
             <GitPullRequest aria-hidden="true" />
@@ -426,6 +417,15 @@ export function AppHeader({
         {selectedPane && wideScreen && (
           <button type="button" className={`${HEADER_TEXT_BTN_CLS} header-files-button is-icon w-[var(--bar-control-h)] p-0 justify-center`} aria-label={t("Browse files")} title={t("Files")} aria-pressed={filesDocked ? filesBeside : undefined} onPointerEnter={preloadFiles} onFocus={preloadFiles} onClick={toggleFiles}>
             <FolderOpen aria-hidden="true" />
+          </button>
+        )}
+        {sending && <button type="button" className={`${HEADER_TEXT_BTN_CLS} is-icon text-status-failed w-[var(--bar-control-h)] p-0 justify-center`}
+          aria-label={t("Stop sharing tab")} title={t("Stop sharing tab")} onClick={stopTabCapture}><Square fill="currentColor" aria-hidden="true" /></button>}
+        {wideScreen && onToggleActivity && (
+          <button type="button" className={`${HEADER_TEXT_BTN_CLS} is-icon w-[var(--bar-control-h)] p-0 justify-center aria-pressed:bg-accent-tint aria-pressed:text-accent`}
+            aria-label={t("Workspace activity")} title={t("Workspace activity")} data-testid="activity-toggle"
+            aria-pressed={activityOpen} aria-controls={activityOpen ? "activity-panel" : undefined} onClick={onToggleActivity}>
+            <PanelRight aria-hidden="true" />
           </button>
         )}
         <div className="header-meta inline-flex items-center gap-[var(--space-2)] flex-none ml-auto text-xs [:root[data-fold-rail]_&]:ml-0 [:root[data-fold-rail=left]_&]:flex-col [:root[data-fold-rail=right]_&]:flex-col">

@@ -1,5 +1,6 @@
-import { FAP_VIEWS_PATH, VIEW_LEASE_MS, type DisplayMessage, type ViewIdentity } from "../../../../../packages/protocol/fap-views.ts";
+import { FAP_VIEWS_PATH, VIEW_LEASE_MS, type DisplayMessage, type ScreenIdentity, type ViewIdentity } from "../../../../../packages/protocol/fap-views.ts";
 import type { OvisTransport } from "./link.ts";
+import { videoPreview } from "../videoPreview.ts";
 
 export type ViewCall = <T>(body: object, signal?: AbortSignal) => Promise<T>;
 
@@ -35,7 +36,7 @@ async function gather(connection: RTCPeerConnection, local: RTCSessionDescriptio
 export type Display = { close(): void };
 
 /** A one-way, video-only share. A viewer can never send a key or a mouse event to the desktop. */
-export function displayPeer(call: ViewCall, identity: ViewIdentity, video: HTMLVideoElement,
+export function displayPeer(call: ViewCall, identity: ViewIdentity | ScreenIdentity, video: HTMLVideoElement,
   source: MediaStream | string, onEnd: (failed: boolean) => void, preview?: (frame: string | null) => void): Display {
   const stop = new AbortController();
   const { signal } = stop;
@@ -86,21 +87,10 @@ export function displayPeer(call: ViewCall, identity: ViewIdentity, video: HTMLV
       if (signal.aborted) { release(); return; }
       if (preview) {
         const canvas = document.createElement("canvas");
-        const context = canvas.getContext("2d", { alpha: false });
-        if (!context) throw new Error("Canvas unavailable");
         const picture = async () => {
           if (signal.aborted) return;
           if (video.videoWidth && video.videoHeight && video.readyState >= 2) {
-            const scale = Math.min(1, 1152 / video.videoWidth, 800 / video.videoHeight);
-            let frame = "";
-            for (const step of [1, 0.75, 0.5, 0.25]) {
-              canvas.width = Math.max(1, Math.round(video.videoWidth * scale * step));
-              canvas.height = Math.max(1, Math.round(video.videoHeight * scale * step));
-              context.drawImage(video, 0, 0, canvas.width, canvas.height);
-              frame = canvas.toDataURL("image/jpeg", 0.68);
-              if (frame.length <= 192_000) break;
-            }
-            await request("picture", { frame });
+            await request("picture", { frame: videoPreview(video, canvas) });
           }
           next(picture, 750);
         };

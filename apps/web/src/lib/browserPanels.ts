@@ -43,7 +43,8 @@ export interface ShownPanel { page: string; machineId: string; panelId: string; 
 
 type Requests = Pick<typeof host.browser, "list" | "open" | "display" | "close">;
 /** what this window asks of a paired PC's own panels: its list, a close, and the control a placed page shows (lib/useBrowserControl.ts) */
-export type PcRequests = Pick<typeof host.browser, "list" | "close" | "controlState" | "input" | "handBack">;
+export type PcRequests = Pick<typeof host.browser, "list" | "close" | "controlState" | "input" | "handBack">
+  & Partial<Pick<typeof host.browser, "resizeDisplay">>;
 
 /** `panels` with `tabId` holding that panel no longer; a panel no tab holds is gone. */
 const lessTab = (panels: readonly BrowserPanel[], panelId: string, tabId: string): BrowserPanel[] => panels.flatMap((panel) => {

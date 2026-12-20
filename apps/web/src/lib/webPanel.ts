@@ -1,6 +1,7 @@
 import { createContext } from "react";
+import type { Translate } from "./i18n.ts";
 
-import { browserPanelUrl, isLocalhostPage, isLoopbackHost } from "../../../../packages/protocol/browser-panel.ts";
+import { BROWSER_NAMES, browserPanelUrl, isAgentBrowser, isLocalhostPage, isLoopbackHost, sharedTabSource, type AgentBrowserName } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 
 export const WEB_LINK_TARGETS = ["tab", "panel"] as const;
@@ -58,6 +59,17 @@ export function ownAddress(framed: string): string {
 }
 
 const SITE_PAGE = "site:";
+const MANAGED_PAGE = /^managed:([a-z]+):(https?:\/\/.+)$/i;
+
+/** Even a localhost page must stay in the requested browser. Never briefly frame it in the viewer. */
+export function managedBrowser(page: string): AgentBrowserName | undefined {
+  const name = MANAGED_PAGE.exec(page)?.[1];
+  return isAgentBrowser(name) ? name : undefined;
+}
+
+export function browserLabel(label: string, browser?: AgentBrowserName) {
+  return browser ? BROWSER_NAMES[browser] + (label ? " · " + label : "") : label;
+}
 
 /**
  * A site a panel the server keeps shows (packages/protocol/browser-panel.ts), as the web panel keeps it: any web
@@ -71,6 +83,8 @@ export function sitePage(uri: string): string | null {
 
 /** The site a page of the web panel is (`sitePage`), by its address, or null for any other page. */
 export function siteOf(page: string): string | null {
+  const matched = MANAGED_PAGE.exec(page);
+  if (matched && isAgentBrowser(matched[1])) return browserPanelUrl(matched[2]!);
   if (!page.startsWith(SITE_PAGE)) return null;
   const address = browserPanelUrl(page.slice(SITE_PAGE.length));
   return address === null || isLocalhostPage(address) ? null : address;
@@ -81,6 +95,12 @@ export function pageLabel(address: string): string {
   const { host, pathname, search } = new URL(address);
   return `${host}${pathname === "/" ? "" : pathname}${search}`;
 }
+
+export const sharedPageLabel = (address: string, t: Translate): string | null => {
+  const kind = sharedTabSource(address);
+  if (kind === "computer") return t("Computer view");
+  return kind === "user" ? t("Shared tab") : kind === "harness" ? t("Agent browser") : null;
+};
 
 const PC_PAGE = /^pc:([^:]+):(https?:\/\/.+)$/i;
 
@@ -112,7 +132,12 @@ export function pcPageOf(page: string): { machineId: string; address: string } |
  * this PC; for another PC, any address its panel names, as only a paired PC's own Ovis keeps a site for it. Never asked
  * for a link a pane shows: such a site of another PC is no panel's (`webPage`).
  */
-export function keptPage(url: string, machineId: string, app: AppLocation): string | null {
+export function keptPage(url: string, machineId: string, app: AppLocation, browser?: AgentBrowserName): string | null {
+  if (machineId === LOCAL_MACHINE && browser) {
+    const address = browserPanelUrl(url);
+    return address && isAgentBrowser(browser) ? `managed:${browser}:${address}` : null;
+  }
+  if (machineId === LOCAL_MACHINE && sharedTabSource(url)) return url;
   if (machineId === LOCAL_MACHINE) return webPage(url, machineId, app, true);
   const address = browserPanelUrl(url);
   return address === null ? null : pcPage(machineId, address);

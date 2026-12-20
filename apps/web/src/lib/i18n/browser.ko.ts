@@ -42,6 +42,8 @@ export const BROWSER_KO: Record<string, string> = {
   "You handed the page back": "페이지를 에이전트에게 돌려줬습니다",
   "You have this page. The agent waits.": "지금은 내가 이 페이지를 쓰는 중입니다. 에이전트는 기다립니다.",
   "An agent is using this page": "에이전트가 이 페이지를 쓰는 중입니다",
+  "{agent} is using this page": "{agent} 사용 중",
+  "Take control": "직접 조작",
   "Let the agent continue": "에이전트에게 돌려주기",
   "The agent's page. Click, scroll or type here to take it over.": "에이전트의 페이지입니다. 여기서 클릭, 스크롤, 입력하면 넘겨받습니다.",
   "The agent's browser on {pc}, with a profile of its own: not this browser's cookies or sign-ins": "{pc}의 에이전트 브라우저. 자체 프로필을 쓰며 이 브라우저의 쿠키와 로그인 정보는 쓰지 않습니다",

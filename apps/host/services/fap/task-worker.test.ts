@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Hello, Json, JsonObject, Link, Result } from "../../../../packages/fap-link/link.ts";
-import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
+import { withEnv, withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { TASK_REPORT_MAX } from "../../../../packages/protocol/native-task.ts";
 import { AuditLog } from "../access/audit-log.ts";
 import { cancelFapTask, readFapTask, startFapTask, type FapTaskStart } from "./task-worker.ts";
@@ -44,6 +44,54 @@ function rig(...replies: Result[]) {
 }
 
 describe("a task on this PC's agent link", () => {
+  it("uses only an explicitly named local MCP server with the selected preset and stdio capability", () =>
+    withTempDir("task-mcp-", async dir => {
+      const path = resolve(dir, "tools.json");
+      const ask = { ...input, mcpProfile: "fixture" };
+      const spec = { command: process.execPath, args: ["one", "two words"], permissions: ["read-only"] };
+      const supported = { ...directory, harnesses: [{ ...harness, surfaces: [{ ...surface, capabilities: { ...capabilities, mcp: ["stdio"] } }] }] };
+      const save = (server: unknown) => writeFileSync(path, JSON.stringify({ fixture: server }), { mode: 0o600 });
+      await withEnv({ OVIS_TASK_MCP_PROFILES: path, OVIS_FAP_LINK_COMMAND: undefined }, async () => {
+        const denied = async () => {
+          const guard = rig(supported);
+          await expect(startFapTask(ask, guard)).rejects.toMatchObject({ code: "fap_mcp_unavailable" });
+          expect(guard.calls.map(row => row.op)).toEqual(["harnesses"]);
+        };
+        await denied();
+        for (const invalid of [null, {}, { ...spec, permissions: ["full-access"] }, { ...spec, command: "relative" },
+          { ...spec, command: resolve(dir, "absent") }, { ...spec, env: {} }, { ...spec, args: ["unexpected\nargument"] }]) {
+          save(invalid);
+          await denied();
+        }
+        save(spec);
+        if (process.platform !== "win32") {
+          chmodSync(path, 0o644);
+          await denied();
+          chmodSync(path, 0o600);
+        }
+        await withEnv({ OVIS_FAP_LINK_COMMAND: '["custom"]' }, denied);
+        const unsupported = rig(directory);
+        await expect(startFapTask(ask, unsupported)).rejects.toMatchObject({ code: "fap_mcp_unsupported" });
+        expect(unsupported.calls).toHaveLength(1);
+        const good = rig(supported, created);
+        expect(await startFapTask(ask, good)).toEqual(ref);
+        expect(good.calls[1]?.params).toMatchObject({ permission_preset: input.permission, mcp_servers: [
+          { type: "stdio", name: "fixture", command: process.execPath, args: spec.args },
+        ] });
+        const preview = { ...ask, mcpView: true };
+        await expect(startFapTask(preview, rig(supported))).rejects.toMatchObject({ code: "fap_mcp_view_unavailable" });
+        const view = { port: 7123, terminalId: "t3", taskId: input.id, identity: "private-conversation" };
+        await expect(startFapTask(preview, { ...rig(supported), view })).rejects.toMatchObject({ code: "fap_mcp_unavailable" });
+        save({ ...spec, preview: { kind: "browser", tool: "repl" } });
+        const shared = rig(supported, created);
+        expect(await startFapTask(preview, { ...shared, view })).toEqual(ref);
+        const data = JSON.stringify(shared.calls[1]?.params);
+        expect(data).toContain("mcp-preview.ts");
+        expect(data).not.toContain(view.identity);
+        expect(data).toContain("repl");
+      });
+    }));
+
   it("creates only the requested local surface under a stable key and audits the action without its prompt", () =>
     withTempDir("task-link-", async dir => {
       const { link, calls } = rig(directory, created);

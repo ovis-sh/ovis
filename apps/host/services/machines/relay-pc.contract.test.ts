@@ -1023,10 +1023,10 @@ it("dials no direct address that refused for a changed offer when LAN discovery 
 
 it("shows the hub a panel an agent opened on a relay PC, tells it each change, and passes on its frames, takeover and close", () =>
   withFakeRoster("relay-pc-panels-", async () => {
-    const { bBase, link, startA } = await twoPcs();
+    const { b, bBase, link, startA } = await twoPcs();
     const a = startA();
     const { machine } = await (await addRelayPc(a.base, link)).json() as { machine: Machine };
     await machineWhen(a.base, (pc) => pc.id === machine.id && pc.state === "connected" && pc.snapshot !== null);
-    await expectPcPanelsThroughHub({ hub: a.base, pc: bBase, machineId: machine.id, hubPanels: a.app.context.services.browserPanels! });
+    await expectPcPanelsThroughHub(b.context, { hub: a.base, pc: bBase, machineId: machine.id, hubPanels: a.app.context.services.browserPanels! });
     await a.stop();
   }), 60_000);

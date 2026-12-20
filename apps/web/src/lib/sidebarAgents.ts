@@ -1,8 +1,13 @@
 import { nonblank, type SidebarAgent } from "../../../../packages/protocol/agent-roster.ts";
-import type { TabInfo } from "../../../../packages/protocol/protocol.ts";
+import type { HerdrPane, TabInfo } from "../../../../packages/protocol/protocol.ts";
 import { customTabLabel, tabLabel } from "./tabName.ts";
 
 export { sidebarAgents, type SidebarAgent } from "../../../../packages/protocol/agent-roster.ts";
+
+/** Display only. This is the exact HC notice from agy, never authority to answer it. */
+export function agyFolderTrust(pane: Pick<HerdrPane, "agent" | "agent_kind" | "agent_message">): boolean {
+  return pane.agent === "agy" && pane.agent_kind === "permission" && pane.agent_message?.trim() === "Trust this folder?";
+}
 
 export function paneMark(entry: SidebarAgent | undefined): string | null {
   if (!entry) return null;

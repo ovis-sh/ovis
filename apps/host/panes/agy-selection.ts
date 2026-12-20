@@ -1,12 +1,27 @@
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { paneRead } from "../herdr/client.ts";
 import { writtenSessions } from "./transcript-state.ts";
 import { FileBusyError } from "../platform/file-pool.ts";
 import { agyCatalogOffThread, agyDatabasePath, AgyUnavailable } from "../agents/agy/agy.ts";
-import { agyFreshSession, agyOpeningVisit, agyVisit, resolveAgyStore, sameAgyStore, type AgyStore } from "../agents/agy/agy-store.ts";
+import { agyFreshSession, agyOpeningVisit, agyShown, agyVisit, resolveAgyStore, sameAgyStore, type AgyStore } from "../agents/agy/agy-store.ts";
 import { agyFirstRequest } from "../agents/agy/agy-delivery.ts";
+
+/** Agy may ask about the folder before it creates any conversation. Only its
+ * native, parsed trust card can use this process identity. Never use it to send
+ * a message, answer a tool prompt or select a worker. */
+export async function agyTrustTarget(pane: HerdrPane): Promise<string | null> {
+  const cwd = pane.foreground_cwd || pane.cwd;
+  if (pane.agent !== "agy" || pane.agent_status !== "blocked" || pane.agent_kind !== "permission"
+    || pane.agent_message?.trim() !== "Trust this folder?" || !pane.terminal_id || !cwd
+    || !isAbsolute(cwd) || /[\r\n]/.test(cwd) || process.env["OVIS_HC_MACHINE"]) return null;
+  const live = await agyShown(pane);
+  if (!live || live.session !== null) return null;
+  const identity = [pane.workspace_id, pane.tab_id, pane.pane_id, pane.terminal_id, live.pid, live.started, cwd];
+  return "trust:agy:" + createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+}
 
 /** An opaque send guard. A stale transcript or a runtime's last session report is insufficient. */
 export function agyBinding(pane: Pick<HerdrPane, "pane_id" | "agent" | "terminal_id">, selection: string | undefined | null, lifetime?: string): string | null {

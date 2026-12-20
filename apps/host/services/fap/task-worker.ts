@@ -4,6 +4,7 @@ import { FAP_WHOLE_THREAD } from "../../../../packages/protocol/fap-terminal.ts"
 import { BACKGROUND_PERMISSIONS, backgroundRequests, TASK_REPORT_MAX, TASK_WAIT_MS, type BackgroundTaskStart, type TaskReport } from "../../../../packages/protocol/native-task.ts";
 import { auditedLink, type AuditActor, type AuditLog } from "../access/audit-log.ts";
 import { hostBridge, type Bridge } from "./bridge.ts";
+import { taskMcpServer, type McpViewTarget } from "./task-mcp.ts";
 
 export interface FapTaskStart extends Omit<BackgroundTaskStart, "from" | "key" | "backend" | "parentId"> {
   readonly id: string;
@@ -24,6 +25,7 @@ export interface FapTaskUpdate {
 }
 
 export interface FapTaskOptions {
+  readonly view?: McpViewTarget | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly allowed?: (() => boolean) | undefined;
   readonly beforeCreate?: (() => Promise<boolean>) | undefined;
@@ -124,6 +126,7 @@ export async function startFapTask(input: FapTaskStart, options: FapTaskOptions 
   const { id, agent, surface, permission, cwd, prompt, model, label } = input;
   if (!id || !isAbsolute(cwd) || !agent || !surface || !BACKGROUND_PERMISSIONS.includes(permission) || !prompt.trim()) throw new FapTaskError("invalid_task");
   const interactive = surface === "terminal-interactive";
+  if (input.mcpView && (!input.mcpProfile || !options.view)) throw new FapTaskError("fap_mcp_view_unavailable");
   if (surface === "terminal" || (interactive && (permission !== "full-access" || model !== undefined))) throw new FapTaskError("fap_unsupported");
   const link = options.link ?? hostBridge();
   const hello = await greeting(link, options);
@@ -140,10 +143,23 @@ export async function startFapTask(input: FapTaskStart, options: FapTaskOptions 
     || !Array.isArray(capabilities["presets"]) || !capabilities["presets"].includes(permission)) throw new FapTaskError("fap_unsupported");
   checkAccess(options);
   if (options.beforeCreate && !await options.beforeCreate()) throw new FapTaskError("fap_access");
+  // A profile is an explicit requirement. A different host, an incompatible
+  // surface, or a disabled profile must never start a worker without its tool.
+  let servers: JsonObject[] | undefined;
+  if (input.mcpProfile !== undefined) {
+    if (interactive || !Array.isArray(capabilities["mcp"]) || !capabilities["mcp"].includes("stdio")) {
+      throw new FapTaskError("fap_mcp_unsupported");
+    }
+    if (process.env["OVIS_FAP_LINK_COMMAND"] !== undefined) throw new FapTaskError("fap_mcp_unavailable");
+    const server = taskMcpServer(input.mcpProfile, permission, input.mcpView ? options.view : undefined);
+    if (!server) throw new FapTaskError("fap_mcp_unavailable");
+    servers = [server];
+  }
   const requests = backgroundRequests(surface, permission);
   const created = await invoke(link, hostId, "thread_create", {
     harness: agent, surface, cwd, prompt, permission_preset: permission, requests,
     handover: "none", parent: "none", idempotency_key: id,
+    ...(servers && { mcp_servers: servers }),
     ...(model && { model }), ...(label && { name: label + "-" + id.slice(-12) }),
   }, options);
   const view = created["thread"];

@@ -123,7 +123,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     const box = await frame.boundingBox();
     assert.ok(box !== null);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await page.getByText("You have this page. The agent waits.").waitFor();
+    await page.locator('.browser-control-status[data-holder="person"]').waitFor();
     assert.equal((await sdk.browser.controlState(panelId)).control?.holder, "person");
     await shot("b4-person-holds.png");
     const asked = performance.now();
@@ -148,7 +148,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     assert.equal(new URL(site.url()).href, SITE, "nothing moved the page");
     // the page goes back to the agent with the button, or on its own once the person has left it alone long enough
     if ((await sdk.browser.controlState(panelId)).control?.holder === "person") await page.getByRole("button", { name: "Let the agent continue" }).click();
-    await page.getByText("An agent is using this page").first().waitFor();
+    await page.locator('.browser-control-status[data-holder="agent"]').first().waitFor();
     await site.goto(SITE, { waitUntil: "load" });
     assert.equal(await site.evaluate(() => document.title !== ""), true);
     await session.detach();

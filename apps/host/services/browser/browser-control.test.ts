@@ -51,6 +51,10 @@ function pages() {
       type: async (text: string) => step("type", `${n} type ${text}`),
       press: async (key: string) => step("press", `${n} press ${key}`),
       scroll: async (dx: number, dy: number) => step("scroll", `${n} scroll ${dx},${dy}`),
+      resize: async (width: number, height: number) => {
+        await step("resize", `${n} resize ${width},${height}`);
+        onFrame({ data: "data:image/jpeg;base64,AQ==", width, height });
+      },
       screenshot: async () => "iVBORw0KGgo=",
       close() { page.closed = true; },
       frame: onFrame,
@@ -293,6 +297,26 @@ describe("the person takes over", () => {
     expect(fake.sent).toEqual(["1 scroll 0,120", "1 press Escape"]);
   }));
 
+  it("the header takes the exact displayed page without sending input, and honours hand-back and idle release", () => withTempDir("ovis-control-", async dir => {
+    const fake = pages();
+    const { controls, panelId, tick } = await setup(dir, fake.open);
+    const { key, control } = await controls.start(panelId, "w1:p1");
+    const take = { kind: "take-over" as const, target_id: control.target_id, started_at: control.started_at };
+    await refused(controls.input(panelId, { ...take, target_id: "different-page" }), "browser_control_ended");
+    await refused(controls.input(panelId, { ...take, started_at: control.started_at + 1 }), "browser_control_ended");
+    expect((await controls.state(panelId)).control?.holder).toBe("agent");
+    expect(await controls.input(panelId, take)).toMatchObject({ holder: "person", last_action: { kind: "take-over" } });
+    await refused(controls.act(panelId, key, { kind: "press", key: "Tab" }), "browser_control_paused");
+    expect(controls.handBack(panelId).holder).toBe("agent");
+    await controls.input(panelId, take);
+    tick(PERSON_HOLD_MS);
+    expect((await controls.state(panelId)).control?.holder).toBe("agent");
+    expect(fake.sent).toEqual([]);
+    await controls.act(panelId, key, { kind: "press", key: "Enter" });
+    expect(fake.sent).toEqual(["1 press Enter"]);
+    controls.stop();
+  }));
+
   it("the agent may still look, and drives again once handed back or once the person has left the page alone", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panelId, tick } = await setup(dir, fake.open);
@@ -526,6 +550,151 @@ describe("review round 2", () => {
     expect(control).toMatchObject({ url: "https://example.com/", runs_in: "pc" });
     await controls.act(site.id, key, { kind: "click", selector: "a" });
     expect(fake.sent).toEqual(["1 click 40,60"]);
+  }));
+});
+
+describe("display before control", () => {
+  it("maps clicks to one live layout, freezes a person's page and restores the original viewport before the first driver", () =>
+    withTempDir("ovis-fit-", async dir => {
+      const fake = pages();
+      const { controls, panels } = await setup(dir, fake.open);
+      const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
+      await controls.showSite(id, "w1:p1");
+      const page = fake.opened[0]!;
+      page.frame({ data: "data:image/jpeg;base64,AA==", width: 1280, height: 800 });
+      const first = (await controls.state(id)).frame!;
+      const size = { viewport_id: first.viewport_id!, width: 360, height: 720 };
+      expect(await controls.resizeDisplay(id, size, () => false)).toBe(false);
+      expect(await controls.resizeDisplay(id, size, () => true)).toBe(true);
+      expect(await controls.resizeDisplay(id, { ...size, width: 500 }, () => true)).toBe(false);
+      // An old frame arriving after the new layout must not replace it.
+      page.frame(first);
+      const fitted = (await controls.state(id)).frame!;
+      expect(fitted).toMatchObject({ width: 360, height: 720 });
+      expect(fitted.viewport_id).not.toBe(first.viewport_id);
+      const click = { kind: "click", x: 359, y: 719, viewport_id: fitted.viewport_id! } as const;
+      await refused(controls.input(id, { ...click, viewport_id: first.viewport_id! }), "browser_control_ended");
+      await refused(controls.input(id, { ...click, x: 360 }), "browser_control_ended");
+      await refused(controls.input(id, { kind: "click", x: 5, y: 5 }), "browser_control_ended");
+      expect((await controls.state(id)).control?.holder).toBe("agent");
+      await controls.input(id, click);
+      const wider = { ...size, viewport_id: fitted.viewport_id!, width: 720 };
+      expect(await controls.resizeDisplay(id, wider, () => true)).toBe(false);
+      await refused(controls.start(id, "w1:p1"), "browser_control_paused");
+      controls.handBack(id);
+      const drive = await controls.start(id, "w1:p1");
+      expect(drive.control.target_id).toBe(page.targetId);
+      expect((await controls.state(id)).frame).toEqual({ data: "data:image/jpeg;base64,AQ==", width: 1280, height: 800 });
+      expect(await controls.resizeDisplay(id, wider, () => true)).toBe(false);
+      await refused(controls.input(id, click), "browser_control_ended");
+      await controls.act(id, drive.key, { kind: "click", x: 1279, y: 799 });
+      expect(fake.sent).toEqual(["1 resize 360,720", "1 click 359,719", "1 resize 1280,800", "1 click 1279,799"]);
+      controls.stop();
+    }));
+
+  it("serializes the first driver with a pending reflow and refuses stale or retired layouts", () =>
+    withTempDir("ovis-fit-", async dir => {
+      const fake = pages();
+      const { controls, panels } = await setup(dir, fake.open);
+      const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
+      await controls.showSite(id, "w1:p1");
+      fake.opened[0]!.frame({ data: "data:image/jpeg;base64,AA==", width: 1280, height: 800 });
+      const viewport_id = (await controls.state(id)).frame!.viewport_id!;
+      const gate = fake.hold("resize");
+      const resizing = controls.resizeDisplay(id, { viewport_id, width: 820, height: 190 }, () => true);
+      await gate.began;
+      const driver = controls.start(id, "w1:p1");
+      await refused(controls.input(id, { kind: "click", x: 1, y: 1, viewport_id }), "browser_control_ended");
+      expect((await controls.state(id)).frame).toBeNull();
+      expect(fake.sent).toEqual(["1 resize 820,190"]);
+      gate.release();
+      expect(await resizing).toBe(true);
+      expect((await driver).control.target_id).toBe("target-1");
+      expect(fake.sent).toEqual(["1 resize 820,190", "1 resize 1280,800"]);
+      controls.stop();
+      expect(await controls.resizeDisplay(id, { viewport_id, width: 450, height: 600 }, () => true)).toBe(false);
+    }));
+
+  it("shows a site without a key, keeps the person's hold and hands the exact page to the first driver", () => withTempDir("ovis-show-", async dir => {
+    const fake = pages();
+    const { controls, panels } = await setup(dir, fake.open);
+    const { id } = await panels.open({ machineId: "local", paneId: "w1:p2", url: "https://example.com/" });
+    await controls.showSite(id, "w1:p1");
+    fake.opened[0]!.frame({ data: "data:image/jpeg;base64,AA==", width: 1280, height: 800 });
+    const displayed = await controls.state(id);
+    expect(displayed.control).toMatchObject({ target_id: "target-1", agent: { pane_id: "w1:p1" }, profile: "agent" });
+    expect(displayed.frame?.width).toBe(1280);
+    expect(controls.forTerminal("term-a")).toBeNull();
+    await refused(controls.act(id, "", { kind: "read" }), "browser_control_not_yours");
+    await refused(() => controls.endByAgent(id, "key-1-secret"), "browser_control_not_yours");
+    await controls.input(id, { kind: "click", x: 42, y: 7 });
+    await controls.showSite(id, "w1:p2");
+    expect((await controls.state(id)).control?.holder).toBe("person");
+    await refused(controls.start(id, "w1:p2"), "browser_control_held");
+    await refused(controls.start(id, "w1:p1", true), "browser_control_paused");
+    const started = await controls.start(id, "w1:p1");
+    expect(started.key).toBe("key-1-secret");
+    expect(started.control).toMatchObject({ target_id: "target-1", holder: "person" });
+    await refused(controls.act(id, started.key, { kind: "press", key: "Enter" }), "browser_control_paused");
+    controls.handBack(id);
+    await controls.showSite(id, "w1:p1");
+    await controls.act(id, started.key, { kind: "press", key: "Enter" });
+    expect(fake.sent).toEqual(["1 click 42,7", "1 press Enter"]);
+    expect(fake.opened).toHaveLength(1);
+    controls.stop();
+    expect(fake.opened[0]!.closed).toBe(true);
+  }));
+
+  it("coalesces simultaneous opens and a claim during navigation, and leaves a closed site closed", () => withTempDir("ovis-show-", async dir => {
+    const fake = pages();
+    const { controls, panels } = await setup(dir, fake.open);
+    const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
+    const navigation = fake.hold("navigate");
+    const first = controls.showSite(id, "w1:p1");
+    await navigation.began;
+    const second = controls.showSite(id, "w1:p1");
+    const claim = controls.start(id, "w1:p1");
+    navigation.release();
+    const [, , { control, key }] = await Promise.all([first, second, claim]);
+    expect(control.target_id).toBe("target-1");
+    expect(fake.opened).toHaveLength(1);
+    controls.endByAgent(id, key);
+    expect((await controls.state(id)).control).toBeNull();
+    const pending = fake.hold("navigate");
+    const opening = controls.showSite(id, "w1:p1");
+    await pending.began;
+    await panels.close(id);
+    pending.release();
+    await refused(opening, "browser_control_ended");
+    expect(fake.opened.every(page => page.closed)).toBe(true);
+  }));
+
+  it("keeps localhost in the viewer and honours a fresh profile request", () => withTempDir("ovis-show-", async dir => {
+    const fake = pages();
+    const { controls, panels, panelId } = await setup(dir, fake.open);
+    await refused(controls.showSite(panelId, "w1:p1"), "browser_control_unavailable");
+    const site = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" });
+    await controls.showSite(site.id, "w1:p1");
+    const fresh = await controls.start(site.id, "w1:p1", true);
+    expect(fresh.control).toMatchObject({ profile: "fresh", target_id: "target-2" });
+    expect(fake.opened.map(p => [p.closed, p.fresh])).toEqual([[true, false], [false, true]]);
+    controls.stop();
+  }));
+
+  it("undoes only the new placement on a failed start and can retry the site", () => withTempDir("ovis-show-", async dir => {
+    const fake = pages();
+    const { controls, panels } = await setup(dir, fake.open);
+    const request = { machineId: "local", paneId: "w1:p1", url: "https://example.com/" };
+    const failed = () => panels.open({ ...request, showSite: id => controls.showSite(id, "missing") });
+    await refused(failed(), "pane_not_found");
+    expect(panels.list("local").filter(p => p.url === request.url)).toHaveLength(0);
+    const existing = await panels.open({ ...request, paneId: "w1:p2" });
+    await refused(failed(), "pane_not_found");
+    expect(panels.get(existing.id)).toEqual(existing);
+    const again = await panels.open({ ...request, showSite: id => controls.showSite(id, "w1:p1") });
+    expect(again.owners).toHaveLength(2);
+    expect((await controls.state(again.id)).control?.url).toBe(request.url);
+    controls.stop();
   }));
 });
 
