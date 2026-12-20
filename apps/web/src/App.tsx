@@ -117,6 +117,7 @@ import { useCommandPalette } from "./lib/useCommandPalette.ts";
 import { useRenameRequest } from "./lib/useRenameRequest.ts";
 import { useSearchRequest } from "./lib/useSearchRequest.ts";
 import { fileViewerKey, useFilePanels } from "./lib/useFilePanels.ts";
+import { stopTabCapture } from "./lib/tabCapture.ts";
 import { useActivitySelection } from "./lib/useActivitySelection.ts";
 import { BrowserTabContext, useOpenBrowserTab } from "./lib/browserTabs.ts";
 import { usePaneCoverage } from "./lib/usePaneCoverage.ts";
@@ -442,6 +443,7 @@ export function App() {
     && localSnapshot?.herdr_lifetime && !guideShown && auth?.authenticated && auth.role === "drive"
     && auth.via !== undefined && auth.via !== "open" && auth.via !== "portal"
     ? JSON.stringify([noticeScope, health.web_ui.boot_id, selectedWorkspace.workspace_id, localSnapshot.herdr_lifetime]) : null;
+  useEffect(() => () => stopTabCapture(), [monitorScope]);
   const monitorOpen = monitorScope !== null && monitor === monitorScope;
   const monitorDock = roomForMonitor && !webPage && !(filesOpen && filesDocked) && !(viewing && fileDocked);
   const closeMonitor = useCallback(() => setMonitor(null), []);

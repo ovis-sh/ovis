@@ -4,7 +4,7 @@
  * this app's own page. A server that manages no PCs has no panels and none of these routes.
  */
 import {
-  BROWSER_PANEL_ID, BROWSER_PANELS_PATH,
+  BROWSER_PANEL_ID, BROWSER_PANELS_PATH, sharedTabId,
   type BrowserPanelClosed, type BrowserPanelDisplay, type BrowserPanelList, type BrowserPanelOpened,
 } from "../../../packages/protocol/browser-panel.ts";
 import {
@@ -26,6 +26,11 @@ const NO_STORE = { "cache-control": "no-store" };
 const fail = (code: string, message: string, status: number): Response => jsonResponse({ error: { code, message } }, status, NO_STORE);
 const OPEN_FIELDS = new Set(["machine_id", "pane_id", "url", "profile", "placement", "existing_panel_id"]);
 const agentHere = ({ loopback, forwarded, ctx }: RouteRequest) => loopback && !forwarded && ctx.peer.kind !== "relay";
+
+/** A direct owner window is the only reader of published tab metadata and frames. */
+export const sharedTabViewer = (route: RouteRequest) => route.permissions.owner && !route.readOnly && !route.bridgeAuthorized
+  && route.ctx.peer.kind === "socket" && !route.pairedDevice && !route.funnel && !fromSdkCaller(route.request.headers)
+  && !route.request.headers.has(KEY_HEADER) && stillDrives(route);
 
 /**
  * Whether a request may be the person's side of a control (input, hand-back), never one that carries the agent's key:
@@ -107,7 +112,12 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
   const { method } = request;
   if (rest.length === 0) {
     setRequestRoute(BROWSER_PANELS_PATH);
-    if (method === "GET") return jsonResponse({ panels: panels.list(url.searchParams.get("machine_id") ?? undefined) } satisfies BrowserPanelList, 200, NO_STORE);
+    if (method === "GET") {
+      const machine = url.searchParams.get("machine_id") ?? undefined;
+      const listed = panels.list(machine);
+      if ((machine === undefined || machine === LOCAL_MACHINE) && sharedTabViewer(route)) listed.push(...panels.shared.list());
+      return jsonResponse({ panels: listed } satisfies BrowserPanelList, 200, NO_STORE);
+    }
     if (method !== "POST") return fail("method_not_allowed", "Use GET or POST", 405);
     const body: unknown = await request.json().catch(() => null);
     if (!isJsonObject(body) || Object.keys(body).some((key) => !OPEN_FIELDS.has(key)) || typeof body["pane_id"] !== "string" || body["pane_id"] === ""
@@ -138,6 +148,16 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
   }
   const id = rest[0]!;
   if (!BROWSER_PANEL_ID.test(id)) return fail("not_found", "not found", 404);
+  if (sharedTabId(id)) {
+    setRequestRoute(`${BROWSER_PANELS_PATH}/:id`);
+    if (rest.length !== 1 || !sharedTabViewer(route)) throw new BrowserPanelRefused("browser_panel_closed");
+    const panel = panels.shared.list().find(p => p.id === id);
+    if (!panel) throw new BrowserPanelRefused("browser_panel_closed");
+    if (method === "GET") return jsonResponse({ panel }, 200, NO_STORE);
+    if (method !== "DELETE") return fail("method_not_allowed", "Use GET or DELETE", 405);
+    if (!personCaller(route, { device: false })) throw new BrowserPanelRefused("browser_control_person_only");
+    return jsonResponse({ panel: panels.shared.close(id, url.searchParams.get("tab_id") ?? undefined) }, 200, NO_STORE);
+  }
   if (rest[1] === CONTROL_SEGMENT && controls !== null) return control(route, controls, id, rest.slice(2));
   if (rest.length > 2 || (rest.length === 2 && rest[1] !== "display")) return fail("not_found", "not found", 404);
   if (rest.length === 2) {

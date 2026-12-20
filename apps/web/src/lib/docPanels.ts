@@ -9,7 +9,7 @@
  * written as version 2, which an Ovis from before a page was a document reads as a newer one's: it knows no such tab,
  * and its next write would take the page out for every window of this browser.
  */
-import { browserPanelUrl } from "../../../../packages/protocol/browser-panel.ts";
+import { browserPanelUrl, sharedTabAddress, sharedTabId, sharedTabSource } from "../../../../packages/protocol/browser-panel.ts";
 import { paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, RepoBranchComparison, RepoDiffScope } from "../../../../packages/protocol/protocol.ts";
 import { fileLineTarget } from "./filePaths.ts";
@@ -104,6 +104,9 @@ function documentOf(record: Record<string, unknown>): PanelDocument | null {
   if (record["kind"] === "web") {
     const url = typeof record["url"] === "string" ? browserPanelUrl(record["url"]) : null;
     const panelId = record["panel_id"];
+    const kind = typeof record["url"] === "string" && sharedTabSource(record["url"]);
+    if ((kind === "user" || kind === "harness") && typeof panelId === "string" && sharedTabId(panelId)
+      && record["url"] === sharedTabAddress(kind, panelId)) return { kind: "web", url: record["url"], panelId };
     return url === null ? null : { kind: "web", url, ...(typeof panelId === "string" && panelId !== "" ? { panelId } : {}) };
   }
   if (record["kind"] !== "diff") return null;

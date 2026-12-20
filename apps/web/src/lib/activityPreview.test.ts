@@ -2,7 +2,7 @@ import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import type { BrowserPanel } from "../../../../packages/protocol/browser-panel.ts";
 import type { ControlState } from "../../../../packages/protocol/browser-control.ts";
 import type { PaneReadResult, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
-import { activityPage, activityPanes, currentActivityPane, pageOwner, visibleExcerpt } from "./activityPreview.ts";
+import { activityPage, activityPanes, currentActivityPane, pageOwner, sharedActivityPage, visibleExcerpt } from "./activityPreview.ts";
 import { previewQueue, readActivityPage, readVisiblePane, watchPreview } from "./activityReads.ts";
 import { host } from "./host.ts";
 import { browserTab } from "./browserTabs.ts";
@@ -70,6 +70,21 @@ it("uses the dedicated tab while preserving the controller and never covers an a
   for (const change of [{ agent: "agy" }, { terminal_id: "replacement" }, { tab_id: "moved" }]) {
     expect(browserTab([dedicated], [{ ...row.pane, ...change }], "local")).toBeUndefined();
   }
+});
+
+it("keeps the publisher separate from the selected tab and refuses a changed or moved source", () => {
+  const shared = { source: "harness" as const, bootId: "b", lifetime: "runtime-a", workspaceId: "lab", paneId: "p1", tabId: "a", terminalId: "t1" };
+  const dedicated = { ...panel, shared, owners: [{ ...owner, placement: "tab" as const }] };
+  const live = sharedActivityPage(rows, dedicated);
+  expect(live?.source.key).toBe(first.key);
+  expect(live?.dedicated).toBe(true);
+  expect(live?.owner.pane.pane_id).toBe("p2");
+  expect(live?.site).toBe("");
+  for (const patch of [{ terminalId: "new" }, { workspaceId: "away" }, { paneId: "p2" }, { tabId: "b" }]) {
+    expect(sharedActivityPage(rows, { ...dedicated, shared: { ...shared, ...patch } })).toBeNull();
+  }
+  expect(sharedActivityPage(rows, { ...dedicated, owners: [] })).toBeNull();
+  expect(sharedActivityPage(rows, { ...dedicated, machine_id: "away" })).toBeNull();
 });
 
 it("shows a browser only for its verified controller and owner, even in separate tabs", async () => {

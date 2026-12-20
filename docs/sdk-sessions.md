@@ -253,7 +253,12 @@ or starting an agent there also makes the terminal visible. Each window frames a
 displays an external site in this PC's agent browser. To show someone a site, leave the panel open after
 `browser.open`. Reopening a live panel preserves its page and the person's input.
 
-When the task calls for interaction, use `browser.control` on this PC with the original agent's pane ID.
+In the lab, a task that already owns a page can call `shareBrowserPage(page, { url, terminalId })`
+from `@ovis/sdk` in its own process. The person can also choose a personal tab from **Workspace activity →
+Browser**. These shared pages are view-only and stay outside `browser.list` and `browser.control`.
+See [browser sources](fap-live-views.md#browser-sources-in-the-lab) for the lifecycle and access rules.
+
+When the task calls for interaction with an Ovis-managed page, use `browser.control` on this PC with the original agent's pane ID.
 The first control can use the displayed page in place. Input in the panel pauses the agent. The agent
 browser keeps its own sign-ins in Ovis's state folder. A control requested with `fresh` starts a separate
 page with an empty profile.

@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { createPortal } from "react-dom";
 import { ExternalLink as ExternalLinkIcon, Globe, RotateCw, X } from "lucide-react";
 import { useT } from "../lib/i18n.ts";
-import { pageLabel } from "../lib/webPanel.ts";
+import { pageLabel, sharedPageLabel } from "../lib/webPanel.ts";
 import { nativeModalOver, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
@@ -102,15 +102,16 @@ export function WebPanel({ url, onClose, docked = true, panelStart, covered = fa
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [docked, covered, onClose, surface]);
-  const label = pageLabel(url);
+  const shared = sharedPageLabel(url, t);
+  const label = shared ?? pageLabel(url);
   const actionClass = docked ? DOCKED_ACTION_CLASS : MODAL_ACTION_CLASS;
-  const frame = framed === null ? notice : <iframe key={`${framed}#${loads + reloads}`} className="file-viewer-page web-panel-page flex-auto w-full min-h-0 h-auto border-0 rounded-none bg-[var(--pdf-page)]" src={framed} title={label} onLoad={onLoad}
+  const frame = shared || framed === null ? notice : <iframe key={`${framed}#${loads + reloads}`} className="file-viewer-page web-panel-page flex-auto w-full min-h-0 h-auto border-0 rounded-none bg-[var(--pdf-page)]" src={framed} title={label} onLoad={onLoad}
     sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads" />;
   const actions = controls ?? <div className={tabbed ? "file-viewer-actions flex items-center flex-none gap-[var(--space-1)]" : docked
     ? "file-viewer-actions flex items-center flex-none gap-[var(--space-1)] [@container_file-panel_(max-width:300px)]:[&>:not(:first-child)]:hidden"
     : "file-viewer-actions flex items-center flex-none gap-[var(--space-4)] [@media(max-width:600px)]:[grid-area:actions] [@media(max-width:600px)]:gap-0"}>
-    {framed !== null && !tabbed && <button type="button" className={actionClass} aria-label={t("Reload page")} title={t("Reload page")} onClick={() => { setLoads((count) => count + 1); onReload?.(); }}><RotateCw aria-hidden="true" /></button>}
-    {framed !== null && <ExternalLink kind="link" className={actionClass} href={framed} aria-label={t("Open in a new tab")} title={t("Open in a new tab")}><ExternalLinkIcon aria-hidden="true" /></ExternalLink>}
+    {!shared && framed !== null && !tabbed && <button type="button" className={actionClass} aria-label={t("Reload page")} title={t("Reload page")} onClick={() => { setLoads((count) => count + 1); onReload?.(); }}><RotateCw aria-hidden="true" /></button>}
+    {!shared && framed !== null && <ExternalLink kind="link" className={actionClass} href={framed} aria-label={t("Open in a new tab")} title={t("Open in a new tab")}><ExternalLinkIcon aria-hidden="true" /></ExternalLink>}
     {details?.(actionClass, !docked)}
   </div>;
   const close = <button type="button" className={cn(actionClass, "file-viewer-close", !docked && "[@media(max-width:600px)]:[grid-area:close]")} aria-label={t("Close page")} title={t("Close page")} onClick={onClose}><X aria-hidden="true" /></button>;
@@ -118,8 +119,8 @@ export function WebPanel({ url, onClose, docked = true, panelStart, covered = fa
   if (tabbed) return (
     <section ref={surface} className="web-panel web-panel-tab file-viewer file-viewer-docked flex-auto w-full max-w-none min-w-0 min-h-0 max-h-none flex flex-col" aria-label={label} tabIndex={-1}>
       {controls != null && tab.tools !== undefined ? (tab.tools && createPortal(controls, tab.tools)) : <div className={TAB_TOOLBAR_CLASS}>
-        <p className={TAB_ADDRESS_CLASS} title={url}>
-          <span className="web-panel-address min-w-0 overflow-hidden text-ellipsis">{url}</span>
+        <p className={TAB_ADDRESS_CLASS} title={shared ?? url}>
+          <span className="web-panel-address min-w-0 overflow-hidden text-ellipsis">{shared ?? url}</span>
           {source !== undefined && <span className="web-panel-source flex-none max-w-[50%] truncate">{`· ${source}`}</span>}
         </p>
         {actions}
@@ -134,7 +135,7 @@ export function WebPanel({ url, onClose, docked = true, panelStart, covered = fa
         <header className={compact ? DOCKED_HEADER_CLASS : MODAL_HEADER_CLASS}>
           {docked && <Globe aria-hidden="true" className="file-viewer-glyph flex-none w-[calc(var(--icon-size)-2px)] h-[calc(var(--icon-size)-2px)] text-text-dim [@container_file-panel_(max-width:300px)]:hidden" />}
           <div className={compact ? "file-viewer-name flex-auto flex min-w-0 m-0 whitespace-nowrap text-text-strong text-sm font-medium leading-[var(--lh-tight)]" : "file-viewer-title flex-auto min-w-0 [@media(max-width:600px)]:[grid-area:title]"}>
-            <h2 className={compact ? "flex min-w-0 m-0 text-sm font-medium leading-[var(--lh-tight)]" : cn("modal-title m-0 flex-1 flex min-w-0 whitespace-nowrap text-lg font-semibold text-text-strong", source !== undefined && "flex-col")} id="web-panel-title" title={url}>
+            <h2 className={compact ? "flex min-w-0 m-0 text-sm font-medium leading-[var(--lh-tight)]" : cn("modal-title m-0 flex-1 flex min-w-0 whitespace-nowrap text-lg font-semibold text-text-strong", source !== undefined && "flex-col")} id="web-panel-title" title={shared ?? url}>
               <span className="file-viewer-stem min-w-0 overflow-hidden text-ellipsis">{label}</span>
               {/* the PC keeps its name whole where the address is cut: beside it in the panel's one row, under it in a popup */}
               {source !== undefined && <span className={compact ? SOURCE_DOCKED_CLASS : SOURCE_MODAL_CLASS}>{compact ? `· ${source}` : source}</span>}

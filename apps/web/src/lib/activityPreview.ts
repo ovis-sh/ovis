@@ -1,6 +1,6 @@
 import { sidebarAgents } from "../../../../packages/protocol/agent-roster.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
-import type { BrowserPanel, BrowserPanelOwner } from "../../../../packages/protocol/browser-panel.ts";
+import type { BrowserPanel, BrowserPanelOwner, BrowserShare } from "../../../../packages/protocol/browser-panel.ts";
 import type { BrowserControl, ControlAgent, ControlState } from "../../../../packages/protocol/browser-control.ts";
 import type { HerdrPane, PaneReadResult, SessionSnapshot, TabInfo } from "../../../../packages/protocol/protocol.ts";
 
@@ -61,6 +61,7 @@ export function pageOwner(panes: ActivityPane[], panel: BrowserPanel): ActivityP
 export interface ActivityPage {
   id: string;
   dedicated?: boolean;
+  shared?: BrowserShare;
   source: ActivityPane;
   owner: ActivityPane;
   holder: BrowserControl["holder"];
@@ -68,6 +69,21 @@ export interface ActivityPage {
   started: number;
   site: string;
   frame?: string | undefined;
+}
+
+/** Only a current, explicitly shared page may stand beside its source pane. */
+export function sharedActivityPage(panes: ActivityPane[], panel: BrowserPanel): ActivityPage | null {
+  const ref = panel.shared;
+  if (!ref || panel.machine_id !== LOCAL_MACHINE) return null;
+  const source = panes.find(row => row.pane.pane_id === ref.paneId && row.pane.terminal_id === ref.terminalId
+    && row.pane.workspace_id === ref.workspaceId && row.pane.tab_id === ref.tabId);
+  if (!source) return null;
+  const dedicated = panel.owners.find(o => o.placement === "tab");
+  const tab = dedicated && matches(panes, dedicated);
+  const owner = tab && !tab.part && !tab.pane.agent ? tab : panel.owners.some(o => matches(panes, o) === source) ? source : undefined;
+  if (!owner) return null;
+  return { id: panel.id, source, owner, shared: ref, dedicated: !!tab && owner === tab, holder: "agent",
+    site: "", target: panel.id, started: panel.opened_at };
 }
 
 /** A browser can stand beside a different pane. Its controller and its destination must both belong here. */

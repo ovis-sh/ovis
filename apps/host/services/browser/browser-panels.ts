@@ -22,6 +22,7 @@ import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts"
 import { isJsonObject } from "../../platform/http.ts";
 import { damagedCopy, readStateDocument, writeStateDocument } from "../../platform/state-document.ts";
 import { MachineForwardError } from "../machines/port-forward.ts";
+import { SharedBrowserTabs } from "./shared-browser-tabs.ts";
 
 export const BROWSER_PANELS_FILE = "browser-panels.json";
 /**
@@ -144,6 +145,7 @@ const sameOwner = (a: KeptOwner, b: KeptOwner): boolean =>
   a.tab_id === b.tab_id && a.pane_id === b.pane_id && a.terminal_id === b.terminal_id && a.herdr_lifetime === b.herdr_lifetime && a.placement === b.placement;
 
 export class BrowserPanels {
+  readonly shared: SharedBrowserTabs;
   private readonly panels = new Map<string, KeptPanel>();
   private readonly displays = new Map<string, DisplayPin>();
   /** the owners read ahead of this PC's kept roster, by panel and tab, each with when it was read (ROSTER_LAG_MS) */
@@ -168,6 +170,9 @@ export class BrowserPanels {
   constructor(private readonly options: BrowserPanelsOptions) {
     this.path = join(options.stateDir, BROWSER_PANELS_FILE);
     this.now = options.now ?? Date.now;
+    this.shared = new SharedBrowserTabs(() => {
+      for (const listener of [...this.listeners]) listener();
+    }, this.now);
     this.newId = options.newId ?? (() => `bp_${randomBytes(12).toString("hex")}`);
     this.load();
   }
@@ -306,6 +311,7 @@ export class BrowserPanels {
 
   /** Ends what this keeps waiting, with the server. */
   stop(): void {
+    this.shared.stop();
     clearTimeout(this.recheck);
     this.recheck = undefined;
   }
@@ -456,6 +462,8 @@ export class BrowserPanels {
    * or was never listed since this server started proves nothing and moves none.
    */
   observe(machines: readonly Machine[]): void {
+    const local = machines.find(machine => machine.id === LOCAL_MACHINE);
+    this.shared.observe(local?.state === "connected" ? local.snapshot : null);
     for (const machine of machines) this.listed.add(machine.id);
     if (this.panels.size === 0) return;
     const rosters = new Map(machines.map((machine) => [machine.id, machine]));

@@ -1,11 +1,14 @@
 /**
  * A browser panel: a web page shown as a panel of a tab. The server the app talks to keeps which tabs hold which page
  * (apps/host/services/browser/browser-panels.ts), so the panel is the same after a reconnect, a reload or a restart of
- * that server. A page is one of two kinds:
+ * that server. Managed pages are one of two kinds:
  * - a page a PC serves on its own localhost (a dev server's `localhost:5173`), which the window that shows the panel
  *   frames itself;
  * - any other http(s) address, a site, which only the agent's browser on this PC draws (browser-control.ts): the panel
  *   shows that browser's frames when a local agent opens or drives the page, whether or not the site permits framing.
+ *
+ * A shared page is ephemeral. The source keeps its own page, profile and controls. Only direct
+ * owner windows receive its descriptor. Its url field is an internal document key (`sharedTabAddress`).
  *
  * What a panel is, stated on every record:
  * - `machine_id`: the PC the page is opened on. A localhost page is that PC's own; a site is opened on this PC alone.
@@ -45,7 +48,7 @@ const MAX_URL_LENGTH = 2048;
 
 export const BROWSER_PANEL_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
-export type BrowserPanelProfile = "viewer" | "agent";
+export type BrowserPanelProfile = "viewer" | "agent" | "publisher";
 export const VIEWER_PROFILE = "viewer" satisfies BrowserPanelProfile;
 export const AGENT_PROFILE = "agent" satisfies BrowserPanelProfile;
 
@@ -63,16 +66,37 @@ export interface BrowserPanelOwner {
 export interface BrowserPanel {
   id: string;
   machine_id: string;
-  /** the page as its PC names it, such as `http://localhost:5173/`, or a site's address */
+  /** A web address for managed pages, an inert document key for a shared page. */
   url: string;
-  runs_in: "viewer" | "pc";
+  runs_in: "viewer" | "pc" | "source";
   profile: BrowserPanelProfile;
+  /** An explicitly published, view-only page. No URL, profile or driving credential is transferred. */
+  shared?: BrowserShare;
   owners: BrowserPanelOwner[];
   /** when it was first opened, on the server's clock (ms since the epoch) */
   opened_at: number;
 }
 
 export interface BrowserPanelList { panels: BrowserPanel[] }
+
+export interface BrowserShare {
+  source: "harness" | "user";
+  bootId: string;
+  lifetime: string;
+  workspaceId: string;
+  tabId: string;
+  paneId: string;
+  terminalId: string;
+}
+
+export const MAX_SHARED_JPEG = 192_000;
+/** An internal document key only. Never accepted by browserPanelUrl, opened as a link or framed. */
+export const sharedTabAddress = (source: BrowserShare["source"], id: string) => `ovis-share://${source}/${id}`;
+export const sharedTabSource = (key: string) => /^ovis-share:\/\/(user|harness)\/bs_[a-zA-Z0-9_-]{8,58}$/.exec(key)?.[1];
+export const sharedTabId = (id: string) => id.startsWith("bs_") && BROWSER_PANEL_ID.test(id);
+
+/** Only the process that began the share receives this. */
+export interface BrowserPublisher { id: string; publisher: string }
 
 /**
  * POST /api/browser-panels: `url` opened for the tab of `pane_id`, a pane of the PC `machine_id` (this PC when left

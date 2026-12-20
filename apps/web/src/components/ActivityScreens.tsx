@@ -13,16 +13,16 @@ import { AgentMark } from "./AgentMark.tsx";
 
 export function useScreenAccess(bootId: string | undefined) {
   const call = useMemo(() => viewClient(createWebOvisTransport()), []);
-  const [allowed, setAllowed] = useState<string>();
+  const [allowed, setAllowed] = useState<{ bootId: string; browserTabs: boolean; localPort?: number | undefined }>();
   useEffect(() => {
     if (!bootId) return;
     const stop = new AbortController();
-    void call<{ enabled: boolean }>({ bootId, action: "available" }, stop.signal).then(result => {
-      if (result.enabled && !stop.signal.aborted) setAllowed(bootId);
+    void call<{ enabled: boolean; browserTabs?: boolean; localPort?: number }>({ bootId, action: "available" }, stop.signal).then(result => {
+      if (result.enabled && !stop.signal.aborted) setAllowed({ bootId, browserTabs: result.browserTabs === true, localPort: result.localPort });
     }, () => {});
     return () => stop.abort();
   }, [bootId, call]);
-  return bootId && bootId === allowed ? call : null;
+  return bootId && bootId === allowed?.bootId ? { ...allowed, call } : null;
 }
 
 type Source = { call: ViewCall; scope: ScreenScope; row: ActivityPane; shared: SharedScreen | undefined };

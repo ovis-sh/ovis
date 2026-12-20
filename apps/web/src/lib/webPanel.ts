@@ -1,6 +1,7 @@
 import { createContext } from "react";
+import type { Translate } from "./i18n.ts";
 
-import { browserPanelUrl, isLocalhostPage, isLoopbackHost } from "../../../../packages/protocol/browser-panel.ts";
+import { browserPanelUrl, isLocalhostPage, isLoopbackHost, sharedTabSource } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 
 export const WEB_LINK_TARGETS = ["tab", "panel"] as const;
@@ -82,6 +83,11 @@ export function pageLabel(address: string): string {
   return `${host}${pathname === "/" ? "" : pathname}${search}`;
 }
 
+export const sharedPageLabel = (address: string, t: Translate): string | null => {
+  const kind = sharedTabSource(address);
+  return kind === "user" ? t("Shared tab") : kind === "harness" ? t("Agent browser") : null;
+};
+
 const PC_PAGE = /^pc:([^:]+):(https?:\/\/.+)$/i;
 
 /** A page another PC serves on its own localhost, as that PC names it; a site is never another PC's (sitePage). */
@@ -113,6 +119,7 @@ export function pcPageOf(page: string): { machineId: string; address: string } |
  * for a link a pane shows: such a site of another PC is no panel's (`webPage`).
  */
 export function keptPage(url: string, machineId: string, app: AppLocation): string | null {
+  if (machineId === LOCAL_MACHINE && sharedTabSource(url)) return url;
   if (machineId === LOCAL_MACHINE) return webPage(url, machineId, app, true);
   const address = browserPanelUrl(url);
   return address === null ? null : pcPage(machineId, address);

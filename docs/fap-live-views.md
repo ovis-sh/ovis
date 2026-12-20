@@ -1,5 +1,40 @@
 # Live worker views · local experiment
 
+## Browser sources in the lab
+
+**Workspace activity → Browser** groups live pages by their original terminal. Click a preview to
+return to it or choose **View in separate tab**. A dedicated HC tab shows the same page. Closing
+that view returns to its terminal. Closing the last view of a shared page ends the publication.
+
+| Source | How it appears | Who controls the page |
+| --- | --- | --- |
+| Ovis browser | `browser.open` on the host, with its own profile | The agent or a person who takes over |
+| Harness browser | A task calls `shareBrowserPage(page, { url, terminalId })` on its existing page | The original harness |
+| Personal browser | The person chooses **Share a browser tab** and picks a single tab | The person in their own browser |
+
+The [browser guide](../skills/ovis-workspace/references/browser.md) shows the harness integration.
+A compatible page supplies `isClosed()` and a JPEG viewport through `screenshot()`. The helper
+requires the loopback host of the HC terminal. It never discovers a page on another process,
+enumerates tabs or starts a second browser. A tool that exposes no page handle needs an adapter
+or a person sharing the tab. The SDK source identifier is cooperative, like other local SDK calls.
+The server checks the terminal, active agent and session generation before displaying the page.
+
+Sharing a personal tab requires a secure context such as localhost or HTTPS and a picker that
+identifies browser tabs. A window, full monitor or unidentifiable selection is rejected. A person
+who wants to share a window can use **Shared screens** separately. On the lab's HTTP tailnet
+address, direct owner devices can view shares. The sharing computer can use a loopback connection
+through an existing SSH account. The app shows an optional command for a named tailnet host and
+never launches it. The tunnel makes the local Ovis address accessible on that computer until closed.
+Use a trusted machine. Select the tab from the browser containing it. Stop from its capture
+indicator or the Ovis header. Changing workspaces or closing the sending Ovis window ends capture.
+
+Shared tabs publish the selected viewport as bounded JPEG previews to the lab host. Anything
+visible on the page, including after navigation, may be visible on other direct owner devices.
+The host keeps only the newest picture in memory. No page address, cookies, DOM, control endpoint,
+audio or input channel accompany the image. At most four tabs can be shared at once. A silent
+publisher expires after 15 seconds. These temporary pages never enter the agent browser's recovery
+list. The view protocol uses the current terminal and workspace independently of FAP thread membership.
+
 ## Workspace activity in the experiment
 
 The lab exposes screen sharing from **Workspace activity → Shared screens**. On the source PC, open the

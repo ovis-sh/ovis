@@ -1,5 +1,6 @@
 import { FAP_VIEWS_PATH, VIEW_LEASE_MS, type DisplayMessage, type ScreenIdentity, type ViewIdentity } from "../../../../../packages/protocol/fap-views.ts";
 import type { OvisTransport } from "./link.ts";
+import { videoPreview } from "../videoPreview.ts";
 
 export type ViewCall = <T>(body: object, signal?: AbortSignal) => Promise<T>;
 
@@ -86,21 +87,10 @@ export function displayPeer(call: ViewCall, identity: ViewIdentity | ScreenIdent
       if (signal.aborted) { release(); return; }
       if (preview) {
         const canvas = document.createElement("canvas");
-        const context = canvas.getContext("2d", { alpha: false });
-        if (!context) throw new Error("Canvas unavailable");
         const picture = async () => {
           if (signal.aborted) return;
           if (video.videoWidth && video.videoHeight && video.readyState >= 2) {
-            const scale = Math.min(1, 1152 / video.videoWidth, 800 / video.videoHeight);
-            let frame = "";
-            for (const step of [1, 0.75, 0.5, 0.25]) {
-              canvas.width = Math.max(1, Math.round(video.videoWidth * scale * step));
-              canvas.height = Math.max(1, Math.round(video.videoHeight * scale * step));
-              context.drawImage(video, 0, 0, canvas.width, canvas.height);
-              frame = canvas.toDataURL("image/jpeg", 0.68);
-              if (frame.length <= 192_000) break;
-            }
-            await request("picture", { frame });
+            await request("picture", { frame: videoPreview(video, canvas) });
           }
           next(picture, 750);
         };

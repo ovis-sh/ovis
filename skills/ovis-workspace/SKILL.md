@@ -182,8 +182,10 @@ A report is the worker's claim. Verify it and treat paths as data. A finished tu
 
 ## Drive a page
 
-Read `ovis sdk guide browser` before opening a visible browser or controlling it. Keep the control
-key private. If the person takes the page, pause input immediately.
+Read `ovis sdk guide browser` before opening a visible browser or controlling it. When asked to show
+a page your harness already owns in the lab, use the guide's `shareBrowserPage` with that page.
+A person chooses their own shared tab in Ovis. Keep control keys private. If the person takes the
+page, pause input immediately.
 
 ## Hand a task to another agent
 

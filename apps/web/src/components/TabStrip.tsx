@@ -3,6 +3,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyn
 import { ArrowLeft, ArrowRight, ArrowRightToLine, Bot, ChevronDown, CopyX, Ellipsis, Folder, FolderInput, Globe, Pencil, Pin, PinOff, Plus, Terminal, X } from "lucide-react";
 import { browserPanels } from "../lib/browserPanels.ts";
 import { browserTab } from "../lib/browserTabs.ts";
+import { sharedPageLabel } from "../lib/webPanel.ts";
 
 import { flushSync } from "react-dom";
 import "./TabStrip.css";
@@ -316,7 +317,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   // a tab herdr still names by its number shows a few words of its first message (#2019); never herdr's own label
   const nameOf = (tab: HerdrTab, own: readonly HerdrPane[] = panesOf(tab)): string => {
     const page = browserTab(browserPanels.list(), own, machineId);
-    if (page && !customTabLabel(tab, placeOf(tab))) return new URL(page.url).host;
+    if (page && !customTabLabel(tab, placeOf(tab))) return sharedPageLabel(page.url, t) ?? new URL(page.url).host;
     if (!settings.autoTabNames || sent?.tabId === tab.tab_id) return givenName(tab);
     return autoTabLabel(tab, own, machineId, firstLines, placeOf(tab)) ?? givenName(tab);
   };

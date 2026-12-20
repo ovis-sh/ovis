@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUpRight, Globe, LayoutGrid, MonitorPlay, PanelRight, PanelsTopLeft, SquareTerminal, X } from "lucide-react";
 import type { OpenBrowserTab } from "../lib/browserTabs.ts";
+import { ShareBrowserTab } from "./ShareBrowserTab.tsx";
 import { ActivityScreens, useScreenAccess } from "./ActivityScreens.tsx";
 import { agentDisplayName } from "../../../../packages/protocol/agent-names.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
@@ -76,11 +77,13 @@ function Tile({ row, page, queue, current, open, peek }: TileProps) {
     signal => readVisiblePane(row, signal));
   const live = useActivityRead(queue, JSON.stringify([page?.id, page?.target, page?.started, page?.source.key, page?.owner.key]),
     seen && !!page, 1000, signal => page ? readActivityPage(page, signal) : Promise.resolve(null));
-  const title = kind ? agentDisplayName(kind) : row.name ?? t("Terminal");
+  const published = page?.shared?.source;
+  const chosen = published === "user";
+  const title = chosen ? t("Shared tab") : kind ? agentDisplayName(kind) : row.name ?? t("Terminal");
   const tab = tabLabel(row.tab, t, row.index);
   const location = [title === tab ? "" : tab, row.part && t("Pane {number}", { number: row.part })].filter(Boolean).join(" · ");
-  const state = page ? (live?.holder ?? page.holder) === "person" ? t("You have control") : t("Browsing") : stateName(row, t);
-  const address = live?.site ?? page?.site;
+  const state = published ? t("View only") : page ? (live?.holder ?? page.holder) === "person" ? t("You have control") : t("Browsing") : stateName(row, t);
+  const address = chosen ? "" : published ? t("Agent browser") : live?.site ?? page?.site;
   const description = [title, location, state, address].filter(Boolean).join(", ");
   const waiting = text === undefined && live === undefined;
   const active = pane.pane_id === current || page?.owner.pane.pane_id === current;
@@ -90,9 +93,9 @@ function Tile({ row, page, queue, current, open, peek }: TileProps) {
   const card = (
     <button ref={ref} type="button" className={cn("activity-tile", active && "is-current")}
       aria-label={t("Go to {name}", { name: description })} aria-current={active ? "true" : undefined}
-      data-state={page ? "working" : status} data-pane-preview={pane.pane_id} onClick={() => open(row, page)}>
+      data-browser-source={published} data-state={published ? "idle" : page ? "working" : status} data-pane-preview={pane.pane_id} onClick={() => open(row, page)}>
       <span className="activity-title">
-        {kind ? <AgentMark agent={kind} size={16} /> : <SquareTerminal size={16} aria-hidden="true" />}
+        {chosen ? <Globe size={16} aria-hidden="true" /> : kind ? <AgentMark agent={kind} size={16} /> : <SquareTerminal size={16} aria-hidden="true" />}
         <strong>{title}</strong>
         {location && <span className="activity-location" title={location}>{location}</span>}
         <span className="activity-state"><span />{state}</span>
@@ -128,18 +131,21 @@ function Contents({ snapshot, workspace, current, onSelect, onClose, wide, grid,
   const store = useRosterStore();
   const live = useRosterSnapshot(LOCAL_MACHINE, snapshot, visible);
   const [queue] = useState(() => previewQueue());
-  const screenCall = useScreenAccess(bootId);
+  const access = useScreenAccess(bootId);
+  const screenCall = access?.call;
   const screens = filter === "screens";
   const [stale, setStale] = useState(false);
   const checking = useRef<AbortController | null>(null);
   useEffect(() => () => { checking.current?.abort(); }, [filter, visible]);
   const panes = (visible || screens) && live.herdr_lifetime === snapshot.herdr_lifetime ? activityPanes(live, workspace) : [];
   useSyncExternalStore(browserPanels.subscribe, browserPanels.snapshot, browserPanels.snapshot);
-  const panels = screens ? [] : browserPanels.list().filter(panel => pageOwner(panes, panel));
+  const panels = screens ? [] : browserPanels.list().filter(panel => pageOwner(panes, panel) && (!panel.shared
+    || (panel.shared.bootId === bootId && panel.shared.lifetime === live.herdr_lifetime)));
   const pages = useActivityPages(queue, panes, panels);
+  const selected = panes.find(row => row.pane.pane_id === current)?.pane;
   const tiles: { row: ActivityPane; page?: ActivityPage }[] = [];
   for (const row of panes) {
-    const served = pages.filter(page => page.source.key === row.key);
+    const served = pages.filter(page => page.source.key === row.key && (filter !== "agents" || page.shared?.source !== "user"));
     if (served.length) {
       for (const page of served) tiles.push({ row, page });
     } else if ((filter === "all" && !pages.some(page => page.dedicated && page.owner.key === row.key)) || (filter === "agents" && (row.kind || row.name))) {
@@ -196,6 +202,9 @@ function Contents({ snapshot, workspace, current, onSelect, onClose, wide, grid,
           aria-label={t("Shared screens")} title={t("Shared screens")} aria-pressed={filter === "screens"}
           onClick={() => { setStale(false); setFilter("screens"); }}><MonitorPlay size={15} aria-hidden="true" /></button>}
       </div>
+      {filter === "browser" && access?.browserTabs && bootId && live.herdr_lifetime && selected?.terminal_id &&
+        <ShareBrowserTab call={access.call} localPort={access.localPort} target={{ bootId, lifetime: live.herdr_lifetime, workspaceId: workspace,
+          paneId: selected.pane_id, tabId: selected.tab_id, terminalId: selected.terminal_id }} />}
       {stale && <p className="activity-warning" role="alert">{t("This pane moved or closed. Check the workspace.")}</p>}
       {screens && screenCall && bootId && live.herdr_lifetime ? <ActivityScreens call={screenCall} bootId={bootId}
         lifetime={live.herdr_lifetime} workspace={workspace} panes={panes} current={current} queue={queue} /> :

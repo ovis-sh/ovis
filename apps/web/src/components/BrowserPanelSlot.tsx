@@ -8,7 +8,8 @@
  */
 import { useState, type ReactNode } from "react";
 
-import { isLocalhostPage } from "../../../../packages/protocol/browser-panel.ts";
+import { SharedBrowserView } from "./SharedBrowserView.tsx";
+import { isLocalhostPage, sharedTabSource } from "../../../../packages/protocol/browser-panel.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { browserPanels } from "../lib/browserPanels.ts";
 import { pageLabel, siteOf } from "../lib/webPanel.ts";
@@ -31,7 +32,12 @@ export interface BrowserPanelSlotProps extends Omit<BrowserPanelOptions, "machin
   inView?: boolean;
 }
 
-export function BrowserPanelSlot({ covered, panelStart, inView = true, ...options }: BrowserPanelSlotProps) {
+export function BrowserPanelSlot(props: BrowserPanelSlotProps) {
+  if (props.page && sharedTabSource(props.page)) return <SharedBrowserView {...props} />;
+  return <ManagedPage {...props} />;
+}
+
+function ManagedPage({ covered, panelStart, inView = true, ...options }: BrowserPanelSlotProps) {
   const t = useT();
   const { page, hidden, docked, machines, close } = options;
   // the page whose frame has loaded, forgotten with the frame: the same page opened again loads again

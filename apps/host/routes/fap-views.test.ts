@@ -3,6 +3,7 @@ import { FAP_VIEWS_PATH } from "../../../packages/protocol/fap-views.ts";
 import * as fap from "../services/fap/bridge.ts";
 import * as runtime from "../herdr-core/runtime.ts";
 import * as caps from "../runtime/capabilities.ts";
+import { SharedBrowserTabs } from "../services/browser/shared-browser-tabs.ts";
 import { ViewBroker } from "../services/fap/view-broker.ts";
 import { workerViewRoute } from "./fap-views.ts";
 
@@ -15,9 +16,10 @@ function fixture() {
   const anchor = { bootId: "boot", hostId, thread };
   const state = { owner: true, readOnly: false, bridge: false, kind: "socket", here: true, drive: true, local: true,
     socket: "/own", live: true, instance: instanceId as string, controlId: "control-id", panelId: "bp_1234567",
-    origin: true, reads: 0, acts: 0, off: false, lost: false, wrongThread: false, status: "running",
+    origin: true, sdk: false, paired: false, reads: 0, acts: 0, off: false, lost: false, wrongThread: false, status: "running",
     hints: {} as Record<string, unknown>, hello: async () => ({ host_id: hostId }) };
   const view = () => ({ paneId: "p", panelId: state.panelId, controlId: state.controlId });
+  const shared = new SharedBrowserTabs(() => {});
   const broker = new ViewBroker({ browser: view, tasks: () => [] });
   const ref = { provider: "herdr-core", terminal_id: "t1", instance_id: instanceId, ownership: "owned" };
   spyOn(fap, "hostBridge").mockReturnValue({
@@ -41,17 +43,17 @@ function fixture() {
   };
   const query = async (patch: object, signal?: AbortSignal) => {
     const request = new Request("http://localhost" + FAP_VIEWS_PATH, {
-      method: "POST", ...(signal && { signal }), headers: state.origin ? { origin: "http://localhost" } : {}, body: JSON.stringify({ ...anchor, ...patch }),
+      method: "POST", ...(signal && { signal }), headers: { ...(state.origin && { origin: "http://localhost" }), ...(state.sdk && { "x-ovis-client": "sdk" }) }, body: JSON.stringify({ ...anchor, ...patch }),
     });
     const res = await workerViewRoute({
-      request, pathname: FAP_VIEWS_PATH, loopback: state.here, ownWindow: state.here, bridgeAuthorized: state.bridge,
+      request, pathname: FAP_VIEWS_PATH, loopback: state.here, ownWindow: state.here, pairedDevice: state.paired ? {} : null, bridgeAuthorized: state.bridge,
       readOnly: state.readOnly, permissions: { owner: state.owner, terminalGrant: () => ({ deviceId: "own", readOnly: state.readOnly }) },
       ctx: { peer: { kind: state.kind }, services: {
-        workerViews: state.off ? undefined : broker, browserControls, bootId: "boot", options: { localFiles: state.local },
+        workerViews: state.off ? undefined : broker, browserPanels: { shared }, browserControls, bootId: "boot", options: { localFiles: state.local },
         devices: { canDrive: () => state.drive },
         core: { sessions: { captureLifetime: () => () => true }, passiveSnapshot: () => ({
           workspaces: [{ workspace_id: "w" }, { workspace_id: "other" }],
-          panes: [{ terminal_id: "t1", pane_id: "p", workspace_id: "w", tab_id: "a" }], herdr_lifetime: "lifetime",
+          panes: [{ terminal_id: "t1", pane_id: "p", workspace_id: "w", tab_id: "a", agent: "codex" }], herdr_lifetime: "lifetime",
         }) },
       } },
     } as never);
@@ -59,8 +61,59 @@ function fixture() {
     return { status: res.status, body: await res.json() };
   };
   const proof = { instanceId, lifetime: "lifetime", panelId: state.panelId, controlId: state.controlId };
-  return { state, query, proof };
+  return { state, query, proof, shared };
 }
+
+it("accepts one locally published harness page and reserves viewing for direct owner windows", async () => {
+  const { state, query, shared } = fixture();
+  const scope = "browser-tab";
+  const start = { scope, action: "publish", workspaceId: "w", paneId: "p", terminalId: "t1", tabId: "a", lifetime: "lifetime" };
+  const frame = "data:image/jpeg;base64,/9j/AA==";
+  try {
+    state.sdk = true;
+    state.here = false;
+    expect((await query(start)).status).toBe(403);
+    state.here = true;
+    for (const patch of [{ bootId: "prior" }, { terminalId: "wrong" }, { workspaceId: "other" }, { tabId: "b" }]) {
+      expect((await query({ ...start, ...patch })).status).toBe(409);
+    }
+    const grant = (await query({ ...start, source: "user" })).body as { id: string; publisher: string };
+    expect(shared.list()[0]?.shared?.source).toBe("harness");
+    const view = { scope, action: "preview", id: grant.id };
+    expect((await query(view)).status).toBe(403);
+    const picture = { scope, action: "picture", ...grant, frame };
+    expect((await query(picture)).status).toBe(200);
+    state.sdk = false;
+    expect((await query(picture)).status).toBe(409);
+    state.here = false;
+    expect((await query(view)).body).toEqual({ frame });
+    for (const key of ["paired", "readOnly", "bridge"] as const) {
+      state[key] = true;
+      expect((await query(view)).status).toBe(403);
+      state[key] = false;
+    }
+    state.kind = "relay";
+    expect((await query(view)).status).toBe(403);
+    state.kind = "socket";
+    state.origin = false;
+    expect((await query(view)).status).toBe(403);
+    state.origin = true;
+    for (const action of ["input", "read", "navigate", "handBack"]) expect((await query({ ...view, action })).status).toBe(400);
+    expect(state.acts).toBe(0);
+    expect(state.reads).toBe(0);
+    state.sdk = true;
+    state.here = true;
+    expect((await query({ ...picture, action: "stop" })).status).toBe(200);
+    state.sdk = false;
+    expect((await query(view)).status).toBe(409);
+    const window = (await query({ ...start, source: "harness" })).body as { id: string; publisher: string };
+    expect(shared.list()[0]?.shared?.source).toBe("user");
+    expect((await query({ ...picture, ...window })).status).toBe(200);
+    expect((await query({ ...view, id: window.id })).body).toEqual({ frame });
+    state.sdk = true;
+    expect((await query({ ...picture, ...window })).status).toBe(409);
+  } finally { shared.stop(); }
+});
 
 it("scopes selected screen shares to one workspace, boot, runtime and terminal with no page input or thread dependency", async () => {
   const { state, query } = fixture();

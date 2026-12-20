@@ -1,6 +1,7 @@
 import { EXEC_PATH, validMachineExec, type MachineExecRequest, type MachineExecResult } from "../protocol/machine-exec.ts";
 import { machinePath } from "../protocol/machines.ts";
 import { createBrowserApi } from "./browser.ts";
+export { shareBrowserPage, type BrowserPageSource, type BrowserPageOptions, type SharedBrowserPage } from "./browser-share.ts";
 import { assertKnownKeys, OvisError } from "./errors.ts";
 import { openOvisEvents, type OvisEventsOptions, type TrackEventStream } from "./events.ts";
 import { createFilesApi } from "./files.ts";

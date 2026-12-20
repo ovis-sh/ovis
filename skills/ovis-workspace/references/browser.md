@@ -3,6 +3,39 @@
 Only when the person asks you to open, use, test or look at a web page: a dev server on `localhost` or any site.
 Identify your own pane with the workspace skill first.
 
+### Show a browser the harness already owns (Ovis FAP Lab)
+
+If the person wants to watch an existing harness page, share the page handle already held by the
+browser task. Keep using its own tools for actions. It shows beside your terminal and in Workspace
+activity → Browser. This optional helper accepts a Playwright Page or an equivalent viewport source.
+It sends only images of that page to direct owner devices. Do not look up other browser processes,
+tabs or profiles. Never share a sign-in, sensitive form, or another person's tab on your own.
+
+In the **same script** that owns `page`, using Bun or a Node runtime that loads TypeScript, run the following.
+
+```ts
+const { shareBrowserPage } = await import(
+  process.env.HOME + "/.local/state/ovis-fap-lab/current/app/packages/sdk/browser-share.ts"
+);
+const url = process.env.OVIS_URL;
+const terminalId = process.env.HC_TERMINAL_ID;
+if (!url || !terminalId) throw new Error("Use the terminal running the harness in the lab");
+const live = await shareBrowserPage(page, { url, terminalId });
+try {
+  // Run the requested browser work on this same page.
+} finally {
+  await live.stop();
+}
+```
+
+The helper requires the lab's loopback URL and the actual harness terminal. It stops when the page
+or final viewer panel closes, the verified source changes, or the host disconnects. An unavailable
+preview must never redirect the task to a different page. A harness tool that hides its page handle
+needs its own integration. For an existing personal tab, the person can select **Workspace activity →
+Browser → Share a browser tab**. Both kinds of shared page are view-only in Ovis.
+
+### Open a page in the Ovis browser
+
 1. **Open the page in a panel**, even when `ovis sdk call browser.list` shows it already: a panel another tab holds is
    not shown in yours, and `browser.open` reuses it and puts it beside your pane. Use the `panel.id` it answers:
 

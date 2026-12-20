@@ -42,16 +42,17 @@ function said(t: Translate, action: ControlAction): string {
 
 const KEYS: ReadonlySet<string> = new Set(NAMED_KEYS);
 
-function OpenAsTab({ panelId }: { panelId: string }) {
+export function OpenAsTab({ panelId, compact = false }: { panelId: string; compact?: boolean }) {
   const t = useT();
   const open = useContext(BrowserTabContext);
   const [state, setState] = useState<"ready" | "opening" | "failed">("ready");
   if (!open) return null;
   return <>
-    <button type="button" className="btn self-start gap-[var(--space-2)]" disabled={state === "opening"} onClick={() => {
+    <button type="button" className={compact ? "icon-button" : "btn self-start gap-[var(--space-2)]"} disabled={state === "opening"}
+      title={compact ? t("View in separate tab") : undefined} aria-label={t("View in separate tab")} onClick={() => {
       setState("opening");
       void open(panelId).then(() => setState("ready"), () => setState("failed"));
-    }}><PanelsTopLeft aria-hidden="true" size={14} />{t("View in separate tab")}</button>
+    }}><PanelsTopLeft aria-hidden="true" size={compact ? 15 : 14} />{!compact && t("View in separate tab")}</button>
     {state === "failed" && <span role="alert">{t("The page could not be opened.")}</span>}
   </>;
 }

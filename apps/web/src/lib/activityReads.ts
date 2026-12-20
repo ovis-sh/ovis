@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { PaneReadResult } from "../../../../packages/protocol/protocol.ts";
 import type { BrowserPanel } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, machinePath } from "../../../../packages/protocol/machines.ts";
-import { activityPage, sameBrowser, visibleExcerpt, type ActivityPage, type ActivityPane } from "./activityPreview.ts";
+import { activityPage, sameBrowser, sharedActivityPage, visibleExcerpt, type ActivityPage, type ActivityPane } from "./activityPreview.ts";
 import { host } from "./host.ts";
+import { readSharedPage } from "./sharedBrowser.ts";
 
 /** Keep slots available to the actual terminal even when many previews are visible. */
 export function previewQueue(limit = 3) {
@@ -65,6 +66,10 @@ export async function readVisiblePane(row: ActivityPane, signal: AbortSignal): P
 
 /** Panel IDs and terminal identities travel together. Never infer an agent from a shared URL. */
 export async function readActivityPage(page: ActivityPage, signal: AbortSignal, frame = true): Promise<ActivityPage | null> {
+  if (page.shared) {
+    const image = await readSharedPage(page.shared.bootId, page.id, signal);
+    return { ...page, frame: frame ? image ?? undefined : undefined };
+  }
   const data = await host.browser.controlState(page.id, undefined, signal, frame);
   if (!data.control || !sameBrowser(page, data)) return null;
   return { ...page, holder: data.control.holder,
@@ -94,7 +99,7 @@ export function useActivityPages(queue: PreviewQueue, panes: ActivityPane[], pan
   targets.current = { panes, panels };
   useEffect(() => {
     setById(new Map());
-    const stops = targets.current.panels.map(panel => watchPreview(queue, 3000, async signal => {
+    const stops = targets.current.panels.filter(panel => !panel.shared).map(panel => watchPreview(queue, 3000, async signal => {
       const data = await host.browser.controlState(panel.id, undefined, signal, false);
       return activityPage(targets.current.panes, panel, data);
     }, page => {
@@ -112,6 +117,10 @@ export function useActivityPages(queue: PreviewQueue, panes: ActivityPane[], pan
     return () => { for (const stop of stops) stop(); };
   }, [queue, signature]);
   return panels.flatMap(panel => {
+    if (panel.shared) {
+      const shared = sharedActivityPage(panes, panel);
+      return shared ? [shared] : [];
+    }
     const entry = byId.get(panel.id);
     if (!entry) return [];
     const source = panes.find(row => row.key === entry.source.key);

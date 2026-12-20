@@ -7,7 +7,7 @@ import { untilAborted } from "../panes/prompt-answer-keys.ts";
 import { hostBridge } from "../services/fap/bridge.ts";
 import { isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { verifiedTerminal } from "./fap-terminal.ts";
-import { personCaller } from "./browser-routes.ts";
+import { personCaller, sharedTabViewer } from "./browser-routes.ts";
 import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 const reply = (body: object, code = 200) => jsonResponse(body, code, { "cache-control": "no-store" });
@@ -65,12 +65,42 @@ export async function workerViewRoute(route: RouteRequest): Promise<RouteAnswer>
   if (!isJsonObject(data) || data.bootId !== bootId || !stillDrives(route)) return missing();
   const { action, hostId, thread } = data;
   const local = route.ownWindow && route.loopback && !route.forwarded && !route.funnel;
-  if (action === "available") return reply({ enabled: true, local });
+  if (action === "available") {
+    const browserTabs = !!ctx.services.browserPanels?.shared && sharedTabViewer(route) && personCaller(route, { device: false });
+    return reply({ enabled: true, local, browserTabs, ...(browserTabs && route.forwarded && ctx.port && { localPort: ctx.port }) });
+  }
   const current = core.sessions.captureLifetime();
   const endpoint = heldCoreEndpoint();
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]);
   const allowed = () => !signal.aborted && current() && heldCoreEndpoint() === endpoint && stillDrives(route);
   try {
+    if (data.scope === "browser-tab") {
+      const shares = ctx.services.browserPanels?.shared;
+      const sdk = fromSdkCaller(request.headers);
+      const viewer = sharedTabViewer(route) && personCaller(route, { device: false });
+      // A harness may send only from its own host. Neither the SDK nor a paired device can watch a person's tab.
+      const harness = sdk && route.loopback && !route.forwarded && !route.funnel && !route.pairedDevice;
+      if (!shares || !allowed() || !(viewer || harness)) return denied();
+      if (action !== "publish" && action !== "picture" && action !== "stop" && action !== "preview" && action !== "place") return reply({}, 400);
+      if ((action === "preview" || action === "place") && !viewer) return denied();
+      const roster = await untilAborted(Promise.resolve(core.passiveSnapshot()), signal);
+      if (!allowed() || !roster?.herdr_lifetime) return missing();
+      const source = harness ? "harness" : "user";
+      if (action === "publish") {
+        const { workspaceId, tabId, paneId, terminalId, lifetime } = data;
+        if (typeof workspaceId !== "string" || typeof tabId !== "string" || typeof paneId !== "string" ||
+          typeof terminalId !== "string" || typeof lifetime !== "string") return missing();
+        const created = shares.begin({ source, workspaceId, tabId, paneId, terminalId, lifetime, bootId }, roster);
+        return created ? reply(created) : missing();
+      }
+      if (typeof data.id !== "string") return missing();
+      if (action === "preview" || action === "place") {
+        const result = action === "preview" ? shares.preview(data.id, roster) : shares.place(data.id, roster, data.paneId);
+        return result ? reply(result) : missing();
+      }
+      if (action === "picture" && typeof data.frame !== "string") return reply({}, 400);
+      return shares.send(data.id, data.publisher, source, roster, action === "stop" ? null : data.frame) ? reply({}) : missing();
+    }
     if (data.scope === "workspace-screen") {
       if (!personCaller(route, { device: false }) || !allowed() || fromSdkCaller(request.headers)) return denied();
       if (action !== "screens" && (typeof action !== "string" || !screenActions.has(action))) return reply({}, 400);
