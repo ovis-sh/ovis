@@ -121,9 +121,9 @@ describe("AddThisPc", () => {
     } as unknown as AccountService;
   };
   const hold = (what: "listPcs" | "putPc" | "session" | "relay" | "start" | "press" | "health"): (() => void) => {
-    let release!: () => void;
-    held[what] = new Promise<void>((done) => { release = done; });
-    return () => { held[what] = null; release(); };
+    const gate = Promise.withResolvers<void>();
+    held[what] = gate.promise;
+    return () => { held[what] = null; gate.resolve(); };
   };
 
   function useFakeClock(): void {
@@ -235,7 +235,6 @@ describe("AddThisPc", () => {
     page.container.after(surface);
     surfaces.set(surface, node);
     await renderSurfaces();
-    await settle();
     return surface;
   }
   async function remove(surface: HTMLDivElement): Promise<void> {
@@ -256,7 +255,6 @@ describe("AddThisPc", () => {
     const [button] = matches;
     if (!button || matches.length !== 1) throw new Error(`Expected one button named ${label}, found ${matches.length}`);
     await act(async () => { button.click(); });
-    await settle();
   };
   const buttons = (surface: HTMLDivElement): string[] => [...surface.querySelectorAll("button")].map(named);
   const relayReads = (): number => asked.filter((request) => request.path === "/api/relay").length;
@@ -317,8 +315,7 @@ describe("AddThisPc", () => {
     await press(renderer, "Add this PC to my account");
     expect(tab.getItem(MARKER)).not.toBeNull();
     onePress.pcStatus = 200;
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(tab.getItem(MARKER)).not.toBeNull();
     expect(words(renderer)).toContain("On another device of your account, choose Add on desk.");
   });
@@ -405,8 +402,7 @@ describe("AddThisPc", () => {
       expect(buttons(other)).toEqual(["Stop waiting"]);
       await press(renderer, "Sign in again");
       await press(other, "Stop waiting");
-      act(() => { release(); });
-      await settle();
+      await act(async () => { release(); });
       expect(installs).toBe(0);
       pressedOnce(renderer);
     });
@@ -429,8 +425,7 @@ describe("AddThisPc", () => {
       const renderer = await waitingWithOffer();
       await press(renderer, "Sign in again");
       await remove(renderer);
-      act(() => { release(); });
-      await settle();
+      await act(async () => { release(); });
       expect(installs).toBe(0);
       // the screen is gone: what reached the service and the PC says it all (only the first, refused press)
       expect(admitted).toEqual([ACCOUNT]);
@@ -452,8 +447,7 @@ describe("AddThisPc", () => {
       const renderer = await waitingWithOffer();
       await press(renderer, "Sign in again");
       pc.offer = offerOf(otherKey, "other");
-      act(() => { release(); });
-      await settle();
+      await act(async () => { release(); });
       expect(puts).toEqual([`${ACCOUNT}/${SERVER}`]);
       pressedOnce(renderer);
       expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
@@ -665,8 +659,7 @@ describe("AddThisPc", () => {
     expect(relayReads()).toBe(2);
 
     pc.account = ACCOUNT;
-    release();
-    await settle();
+    await act(async () => { release(); });
 
     expect(directory).toEqual(["putPc"]);
     expect(words(renderer)).toContain("Added");
@@ -681,8 +674,7 @@ describe("AddThisPc", () => {
     expect(relayReads()).toBe(1);
 
     pc.account = ACCOUNT;
-    release();
-    await settle();
+    await act(async () => { release(); });
 
     expect(words(renderer)).toContain("Added");
     expect(directory).toEqual([]);
@@ -1104,8 +1096,7 @@ describe("AddThisPc", () => {
     const welcome = await mount(ACCOUNT);
     expect(welcome.childNodes).toHaveLength(0);
     tab.setItem(MARKER, kept(0));
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(buttons(welcome)).toEqual(["Stop waiting"]);
     expect(relayReads()).toBe(0);
     expect(directory).toEqual([]);
@@ -1271,8 +1262,7 @@ describe("AddThisPc", () => {
     expect(words(renderer)).toBe("Signed in. Adding this PC to your account…");
     expect(buttons(renderer)).toEqual([]);
     signedIn = "acct_someone_else";
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(puts).toEqual([]);
     expect(directory).toEqual([]);
     expect(tab.getItem(MARKER)).toBeNull();
@@ -1298,8 +1288,7 @@ describe("AddThisPc", () => {
     const release = hold("start");
     await press(renderer, "Add this PC to my account (relay off)");
     signedIn = "acct_someone_else";
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(asked.filter((request) => request.path === "/api/relay/start").length).toBe(1);
     expect(puts).toEqual([]);
     expect(tab.getItem(MARKER)).toBeNull();
@@ -1314,8 +1303,7 @@ describe("AddThisPc", () => {
     await advance(ADDING_MS);
     expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
     expect(words(renderer)).toContain("This PC could not be listed in your account. Try again.");
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(puts).toEqual([]);
     expect(tab.getItem(MARKER)).toBeNull();
     expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
@@ -1365,8 +1353,7 @@ describe("AddThisPc", () => {
     expect(buttons(renderer)).toEqual(["Add this PC to my account (relay off)"]);
     expect(words(renderer)).toContain("The relay could not be turned on. Try again.");
     const opened = relayReads();
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(relayReads()).toBe(opened);
     expect(directory).toEqual([]);
     expect(buttons(renderer)).toEqual(["Add this PC to my account (relay off)"]);
@@ -1639,8 +1626,7 @@ describe("AddThisPc", () => {
     const release = hold("listPcs");
     await advance(RELIST_MS);
     signedIn = "acct_someone_else";
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(puts).toEqual([`${ACCOUNT}/${SERVER}`]);
     // the next reopen finds the other sign-in and ends the wait
     await advance(REOPEN_MS);
@@ -1666,8 +1652,7 @@ describe("AddThisPc", () => {
     const settings = await mount();
     await press(welcome, "Stop waiting");
     const opened = relayReads();
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(buttons(settings)).toEqual(["Add this PC to my account"]);
     await advance(2 * REOPEN_MS);
     expect(relayReads()).toBe(opened);
@@ -1679,8 +1664,7 @@ describe("AddThisPc", () => {
     const release = hold("listPcs");
     await advance(RELIST_MS);
     await press(renderer, "Stop waiting");
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(directory).toEqual(["putPc"]);
     expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
     expect(tab.getItem(MARKER)).toBeNull();
@@ -1695,8 +1679,7 @@ describe("AddThisPc", () => {
     const release = hold("listPcs");
     await advance(60_000);
     await press(settings, "Stop waiting");
-    release();
-    await settle();
+    await act(async () => { release(); });
     await advance(ADDED_POLL_MS);
     expect(directory).toEqual([]);
     expect(buttons(welcome)).toEqual(["Add this PC to my account"]);
@@ -1812,8 +1795,7 @@ describe("AddThisPc", () => {
     expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
     expect(words(renderer)).toContain("This PC may not have been listed in your account. Try again.");
     expect(words(renderer)).not.toContain("could not be listed");
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(passes()).toBe(0);
     expect(tab.getItem(MARKER)).toBeNull();
     expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
@@ -1825,8 +1807,7 @@ describe("AddThisPc", () => {
     await advance(ADDING_MS);
     expect(buttons(renderer)).toEqual(["Add this PC to my account"]);
     expect(words(renderer)).toContain("This PC could not be listed in your account. Try again.");
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(directory).toEqual([]);
   });
 
@@ -1835,8 +1816,7 @@ describe("AddThisPc", () => {
     const renderer = await mount(ACCOUNT);
     await advance(ADDING_MS);
     await press(renderer, "Add this PC to my account");
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(buttons(renderer)).toEqual(["Stop waiting"]);
     expect(puts).toEqual([`${ACCOUNT}/${SERVER}`]);
   });
@@ -1846,8 +1826,7 @@ describe("AddThisPc", () => {
     const renderer = await mount(ACCOUNT);
     expect(words(renderer)).toBe("Signed in. Adding this PC to your account…");
     await remove(renderer);
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(puts).toEqual([]);
     expect(directory).toEqual([]);
     expect(tab.getItem(MARKER)).toBeNull();
@@ -1862,8 +1841,7 @@ describe("AddThisPc", () => {
     await press(renderer, "Add this PC to my account (relay off)");
     await remove(renderer);
     const opened = relayReads();
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(relayReads()).toBe(opened);
     expect(puts).toEqual([]);
     expect(tab.getItem(MARKER)).toBeNull();
@@ -1874,8 +1852,7 @@ describe("AddThisPc", () => {
     const renderer = await mount();
     await press(renderer, "Add this PC to my account");
     await remove(renderer);
-    release();
-    await settle();
+    await act(async () => { release(); });
     expect(puts).toEqual([`${ACCOUNT}/${SERVER}`]);
     expect(tab.getItem(MARKER)).not.toBeNull();
   });
