@@ -145,12 +145,10 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     const schema = getSurfaceSchema("agents.set_reasoning");
     expect(schema.parse(validInput)).toEqual(validInput);
 
-    // @ts-expect-error Zod enum output remains narrowed to supported reasoning levels.
-    const invalidLevel: ReasoningInput = { threadId: "th-1", level: "urgent" };
-    // @ts-expect-error strict Zod object output does not accept unregistered properties.
-    const invalidKey: ReasoningInput = { threadId: "th-1", level: "high", typo: true };
-    expect(schema.safeParse(invalidLevel).success).toBe(false);
-    expect(schema.safeParse(invalidKey).success).toBe(false);
+    const invalidLevel: Exclude<"urgent", ReasoningInput["level"]> = "urgent";
+    const invalidKey: Exclude<"typo", keyof ReasoningInput> = "typo";
+    expect(schema.safeParse({ ...validInput, level: invalidLevel }).success).toBe(false);
+    expect(schema.safeParse({ ...validInput, [invalidKey]: true }).success).toBe(false);
   });
 
   it("keeps discovery and invocation on the same policy and never sends a refused call", async () => {
