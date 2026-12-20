@@ -79,7 +79,12 @@ async function fixture(options: { bootId?: string; now?: () => number; serverId?
   const root = mkdtempSync(join(tmpdir(), "herdr-machine-refresh-"));
   const local = responses();
   const terminalsLost: string[] = [];
-  const push = { seed() {}, async onStatus() {}, async onEnded() {}, async onTerminalsLost(machineId: string) { terminalsLost.push(machineId); } } as unknown as PushService;
+  const failures: string[][] = [];
+  const push = {
+    seed() {}, async onStatus() {}, async onEnded() {},
+    async onTerminalsLost(machineId: string) { terminalsLost.push(machineId); },
+    async onFailed(paneId: string, machineId: string) { failures.push([machineId, paneId]); },
+  } as unknown as PushService;
   const completions = new CompletionTracker(null);
   // A process-wide socket override would also send a neighboring test server's pending reads here.
   const manager = new MachineManager(join(root, "state"), push, completions, () => completions.readSnapshot(local.read), options);
@@ -105,7 +110,7 @@ async function fixture(options: { bootId?: string; now?: () => number; serverId?
       if (status) rosters.push(`${machine.id}:${status}`);
     }
   });
-  return { manager, drive, local, rosters, stopRecording, terminalsLost };
+  return { manager, drive, local, rosters, stopRecording, terminalsLost, failures };
 }
 
 it("dates accepted status changes before anyone asks for the roster", async () => {
@@ -116,6 +121,30 @@ it("dates accepted status changes before anyone asks for the roster", async () =
   local.set(snapshot("working"));
   await manager.refreshLocal();
   expect(manager.list()[0]?.snapshot?.panes[0]?.changed_at).toBeGreaterThan(0);
+});
+
+it("dates a failed rest and background wait even when herdr stays idle", async () => {
+  const { manager, local } = await fixture();
+  const dates: (number | undefined)[] = [];
+  const stop = manager.subscribe(event => {
+    if (event.type === "machine-message" && event.message.type === "pane-status") dates.push(event.message.changed_at);
+  });
+  const frame = { type: "pane-status", pane_id: "fixture:p1", agent_status: "idle" } as const;
+  try {
+    local.set(snapshot("idle"));
+    await manager.refreshLocal();
+    manager.localMessage({ ...frame, turn_failed: true });
+    manager.localMessage({ ...frame, turn_failed: true, context: { used: 12, window: null } });
+    manager.localMessage({ ...frame, turn_failed: true, background_wait: true });
+    const waiting = snapshot("idle");
+    waiting.panes[0]!.background_wait = true;
+    local.set(waiting);
+    await manager.refreshLocal();
+    manager.localMessage({ ...frame, background_wait: true });
+    manager.localMessage(frame);
+    expect(dates).toEqual([expect.any(Number), undefined, expect.any(Number), undefined, expect.any(Number)]);
+    expect(manager.list()[0]?.snapshot?.panes[0]?.changed_at).toBe(dates.at(-1));
+  } finally { stop(); }
 });
 
 it("keeps internal machine listeners without counting them as roster viewers", async () => {
@@ -213,6 +242,35 @@ async function remoteFixture(options: { bootId?: string; now?: () => number; ser
     terminalCloses: () => terminalCloses,
   };
 }
+
+it("alerts once for a new remote failed rest, after a wait and never from history or stale frames", async () => {
+  const { manager, drive, runtime, remote, send, failures } = await remoteFixture();
+  const initial = snapshot("idle");
+  initial.finish_epoch = "bridge";
+  Object.assign(initial.panes[0]!, { turn_failed: true, finish_id: 3 });
+  remote.set(initial);
+  await drive.refresh(runtime);
+  remote.hold();
+  let delivered = 0;
+  const stop = manager.subscribe(event => {
+    if (event.type === "machine-message" && event.message.type === "pane-status") delivered++;
+  });
+  const frame = { type: "pane-status", pane_id: "fixture:p1", agent_status: "idle", finish_epoch: "bridge", finish_id: 3 } as const;
+  try {
+    send({ ...frame, turn_failed: true });
+    send({ ...frame, agent_status: "working" });
+    send({ ...frame, turn_failed: true, finish_id: 2 });
+    send({ ...frame, turn_failed: true, background_wait: true });
+    await until(() => delivered === 3);
+    expect(failures).toEqual([]);
+    send({ ...frame, turn_failed: true });
+    send({ ...frame, turn_failed: true, context: { used: 42, window: null } });
+    send({ ...frame, agent_status: "working" });
+    send({ ...frame, turn_failed: true, finish_epoch: "replacement" });
+    await until(() => delivered === 7);
+    expect(failures).toEqual([["remote", "fixture:p1"]]);
+  } finally { stop(); remote.finish(); }
+});
 
 it("records a remote bridge failure and a later recovery without its address or token", async () => {
   const f = await remoteFixture();
@@ -1365,4 +1423,34 @@ it("shows a connected PC's move to herdr-core on its roster, one read at a time,
   expect(f.runtime.machine.runtime_move).toEqual({ serving: "herdr-core", offered: false, reason: "not_herdr", status: { state: "idle" } });
   f.drive.disconnect(f.runtime);
   expect(f.runtime.machine.runtime_move).toBeUndefined();
+});
+
+it("keeps the machine's cached agent row in step with its pane before any full refresh", async () => {
+  const { manager, local } = await fixture();
+  const initial = snapshot();
+  initial.agents = [{ ...initial.panes[0]!, state_change_seq: 12 }];
+  local.set(initial);
+  await manager.refreshLocal();
+  manager.localMessage({ type: "pane-status", pane_id: "fixture:p1", agent_status: "blocked" });
+  const current = manager.list()[0]!.snapshot!;
+  expect(current.panes[0]?.agent_status).toBe("blocked");
+  expect(current.agents[0]).toMatchObject({ agent_status: "blocked", state_change_seq: 12 });
+});
+
+it("does not broadcast a late status from before a known finish in the same epoch", async () => {
+  const { manager } = await fixture();
+  const states: string[] = [];
+  const off = manager.subscribe(event => {
+    if (event.type === "machine-message" && event.message.type === "pane-status") states.push(event.message.agent_status);
+  });
+  try {
+    const frame = (agent_status: string, finish_id: number, finish_epoch = "one") =>
+      manager.localMessage({ type: "pane-status", pane_id: "fixture:p1", agent_status, finish_id, finish_epoch });
+    frame("done", 3);
+    frame("blocked", 2);
+    expect(manager.list()[0]?.snapshot?.panes[0]?.agent_status).toBe("done");
+    frame("working", 3);
+    frame("blocked", 0, "two");
+    expect(states).toEqual(["done", "working", "blocked"]);
+  } finally { off(); }
 });
