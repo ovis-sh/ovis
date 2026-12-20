@@ -1,12 +1,10 @@
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 import { linkHold } from "./openLink.ts";
-import { applyMacTitleBar, isMacTitleBarState, type MacTitleBarState } from "./titleBar.ts";
+import { applyMacTitleBar, isMacTitleBarState, macTitleBarFromArgv, type MacTitleBarState } from "./titleBar.ts";
 
+// the starting state comes with the window's arguments; main pushes each change, and the live state again once a page loads
 if (process.platform === "darwin") {
-  let latestTitleBar: MacTitleBarState | null = (() => {
-    const initial: unknown = ipcRenderer.sendSync("ovis:titlebar");
-    return isMacTitleBarState(initial) ? initial : null;
-  })();
+  let latestTitleBar: MacTitleBarState | null = macTitleBarFromArgv(process.argv);
   const syncTitleBar = (): void => {
     if (document.documentElement) applyMacTitleBar(document.documentElement, latestTitleBar, webFrame.getZoomFactor());
   };

@@ -11,7 +11,7 @@ import { choosePort, coreEnv, endLeftover, layout, openLog, portFree, processCom
 import { classifyStart, failureWords, portHolder, quitPrompt, refusalWords, requestedAction, runStartAction, withHolder, type StartAction, type StartActionHost, type StartCause, type StartFailure, type StartStage } from "./startFailure.ts";
 import { accountServiceOf, startLoopbackSignIn, type LoopbackSignIn } from "./accountSignIn.ts";
 import { awakeLabel, badgeText, DESKTOP_ACTIVITY_FILE, holdAwake, readAwakeSettings, readDesktopActivity, waitingLabel, writeAwakeSettings, type AwakeSettings } from "./awake.ts";
-import { macTitleBarState, macTitleBarWindowOptions } from "./titleBar.ts";
+import { macTitleBarArgument, macTitleBarState, macTitleBarWindowOptions } from "./titleBar.ts";
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readWindowBounds, resolveWindowBounds, WINDOW_BOUNDS_FILE, writeWindowBounds, type WindowBounds } from "./windowBounds.ts";
 import { readUpdateChannel, type UpdateChannel } from "../../../packages/protocol/update.ts";
 import { appUpdateState, channelSwitch, checkFeeds, keepBetaChannel, checkForUpdates, debInstallCommand, downloadsUpdate, nextOffer, NO_OFFER, readUpdateNotices, stillHeld, UPDATE_CHECK_INTERVAL_MS, updateChannel, updateNotice, updatePlan, writeUpdateChannel, writeUpdateNotices, type AppCheck, type AppUpdateState, type CheckOutcome, type FeedSource, type HeldUpdate, type UpdateNotices, type UpdateOffer, type UpdaterEvent } from "./updates.ts";
@@ -579,11 +579,10 @@ function createWindow(): void {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      ...(accountService !== null ? {
-        additionalArguments: [
-          `--ovis-account-service=${JSON.stringify({ service: accountService, providers: accountProviders })}`,
-        ],
-      } : {}),
+      additionalArguments: [
+        ...macTitleBarArgument(macTitleBarState(process.platform, false)),
+        ...(accountService !== null ? [`--ovis-account-service=${JSON.stringify({ service: accountService, providers: accountProviders })}`] : []),
+      ],
     },
   });
   keepMenuBarHidden(window);
@@ -599,6 +598,8 @@ function createWindow(): void {
   currentWindow.on("enter-full-screen", () => syncTitleBar(currentWindow));
   currentWindow.on("leave-full-screen", () => syncTitleBar(currentWindow));
   currentWindow.webContents.on("zoom-changed", () => syncTitleBar(currentWindow));
+  // a page loaded while the window is full screen started from the arguments' windowed state
+  currentWindow.webContents.on("dom-ready", () => syncTitleBar(currentWindow));
   currentWindow.on("focus", updateAwake);
   window.on("close", (event) => {
     flushWindowBounds();
@@ -1154,10 +1155,6 @@ if (!app.requestSingleInstanceLock()) {
   });
   // the downloaded update's line: for the connection screen and the server's own pages, nothing else
   const ownPage = (url: string | undefined) => url !== undefined && (url.startsWith("file:") || ours(url));
-  ipcMain.on("ovis:titlebar", (event) => {
-    const isMainWindow = event.senderFrame === event.sender.mainFrame && BrowserWindow.fromWebContents(event.sender) === window;
-    event.returnValue = isMainWindow && ownPage(event.senderFrame?.url) ? macTitleBarState(process.platform, window?.isFullScreen() ?? false) : null;
-  });
   ipcMain.handle("ovis:update", (event) => ownPage(event.senderFrame?.url) ? updateLine() : null);
   ipcMain.handle("ovis:update-install", (event) => {
     if (!ownPage(event.senderFrame?.url)) return undefined;

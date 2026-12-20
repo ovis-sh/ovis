@@ -50,6 +50,21 @@ export function isMacTitleBarState(value: unknown): value is MacTitleBarState {
     && typeof record["showControls"] === "boolean";
 }
 
+const ARGUMENT_PREFIX = "--ovis-titlebar=";
+
+/** the window's starting state for its preload (webPreferences.additionalArguments), so loading a page never waits on a synchronous IPC */
+export function macTitleBarArgument(state: MacTitleBarState | null): string[] {
+  return state === null ? [] : [`${ARGUMENT_PREFIX}${JSON.stringify(state)}`];
+}
+
+export function macTitleBarFromArgv(argv: readonly string[]): MacTitleBarState | null {
+  const raw = argv.find((arg) => arg.startsWith(ARGUMENT_PREFIX));
+  if (raw === undefined) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw.slice(ARGUMENT_PREFIX.length)); } catch { return null; }
+  return isMacTitleBarState(parsed) ? parsed : null;
+}
+
 export function scaledInset(inset: number, zoomFactor = 1): number {
   const safeZoom = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
   return Math.ceil(inset / safeZoom);

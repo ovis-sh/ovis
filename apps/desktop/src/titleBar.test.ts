@@ -5,6 +5,8 @@ import {
   MAC_TITLE_BAR_HEIGHT,
   MAC_TITLE_BAR_INSET,
   MAC_TRAFFIC_LIGHT_POSITION,
+  macTitleBarArgument,
+  macTitleBarFromArgv,
   macTitleBarState,
   macTitleBarWindowOptions,
   type MacTitleBarRoot,
@@ -78,6 +80,17 @@ describe("applyMacTitleBar", () => {
     applyMacTitleBar(root, null);
     expect(attrs.size).toBe(0);
     expect(styles.size).toBe(0);
+  });
+});
+
+describe("macTitleBarFromArgv", () => {
+  it("reads back the state main passes in the window's arguments", () => {
+    const state = macTitleBarState("darwin", false);
+    expect(macTitleBarFromArgv(["electron", "--type=renderer", ...macTitleBarArgument(state)])).toEqual(state);
+    expect(macTitleBarArgument(null)).toEqual([]);
+    expect(macTitleBarFromArgv(["electron", "--type=renderer"])).toBeNull();
+    expect(macTitleBarFromArgv(["--ovis-titlebar={not json"])).toBeNull();
+    expect(macTitleBarFromArgv([`--ovis-titlebar=${JSON.stringify({ height: 0, inset: 66, showControls: true })}`])).toBeNull();
   });
 });
 
