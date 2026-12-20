@@ -115,7 +115,7 @@ const follow = (faces: FakeFace[]) => {
 
 const settled = (faces: FakeFace[]) => Promise.allSettled(faces.map((each) => each.loaded));
 
-it("refits an active IME syllable when its font arrives without another composition event", async () => {
+it("refits active IME text when its font arrives and when a Latin suffix changes the scale limit", async () => {
   const hangul = face("Ovis Hangul Mono", HANGUL_RANGE);
   const frames: (() => void)[] = [];
   let changed!: () => void;
@@ -141,6 +141,14 @@ it("refits an active IME syllable when its font arrives without another composit
     frames[0]!();
     expect(Number.parseFloat(view.style.fontSize)).toBeCloseTo(14 * 1.16);
     expect(Number.parseFloat(view.style.letterSpacing)).toBeCloseTo(16.8 - 12 * 1.16);
+
+    view.textContent = "한a";
+    changed();
+    expect(Number.parseFloat(view.style.fontSize)).toBeCloseTo(14 * 1.08);
+    expect(Number.parseFloat(view.style.letterSpacing)).toBeCloseTo(16.8 - 12 * 1.08);
+    view.textContent = "한ㄱ";
+    changed();
+    expect(Number.parseFloat(view.style.fontSize)).toBeCloseTo(14 * 1.16);
   } finally {
     stop?.();
     restore();

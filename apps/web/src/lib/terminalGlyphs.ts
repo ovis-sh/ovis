@@ -40,7 +40,7 @@ const FILL = 0.86;
 const MAX_SCALE = 1.08;
 // Pretendard advances 0.864em inside two 0.6em JetBrains Mono cells. At 116% the
 // syllable fills about 84% of the pair. Match the bundled face's syllables and jamo.
-const HANGUL = /^[\u3131-\u318e\uac00-\ud7a3]/u;
+const HANGUL_ONLY = /^[\u3131-\u318e\uac00-\ud7a3]+$/u;
 const MAX_HANGUL_SCALE = 1.16;
 /**
  * Uniform scaling only (1.0): horizontal scaleX stretching flattens round Hangul bowls (`ㅇ`)
@@ -55,10 +55,10 @@ export interface GlyphFit {
   spacing: number;
 }
 
-export function glyphFit(glyph: string, glyphWidth: number, cellWidth: number, cells: 1 | 2): GlyphFit | null {
+export function glyphFit(text: string, glyphWidth: number, cellWidth: number, cells: 1 | 2): GlyphFit | null {
   const slot = cells * cellWidth;
   if (!(slot - glyphWidth > MIN_SPACING_PX) || !(glyphWidth > 0) || glyphWidth >= FILL * slot) return null;
-  const maxScale = HANGUL.test(glyph) ? MAX_HANGUL_SCALE : MAX_SCALE;
+  const maxScale = HANGUL_ONLY.test(text) ? MAX_HANGUL_SCALE : MAX_SCALE;
   const widen = cells === 2 ? Math.min(maxScale, (FILL * slot) / glyphWidth) : 1;
   const stretch = Math.min(widen, MAX_STRETCH);
   return { scale: widen / stretch, stretch, spacing: slot - glyphWidth * widen };
@@ -290,16 +290,19 @@ export function fitCompositionView(view: HTMLElement, cellWidth: () => number, f
     let spacing = "";
     let padding = "";
     let stretch = "";
-    const first = String.fromCodePoint((view.textContent ?? "").codePointAt(0) ?? 0x20);
     if (view.classList.contains("active") && cell > 0) {
-      const key = `${first}\u0000${weight}\u0000${fontSize}\u0000${family}\u0000${cell}\u0000${globalThis.devicePixelRatio ?? 1}`;
+      const text = view.textContent ?? "";
+      const first = String.fromCodePoint(text.codePointAt(0) ?? 0x20);
+      // One font size covers the entire preedit. A Latin suffix changes the scale
+      // limit even when the first syllable and its measured width stay the same.
+      const key = `${first}\u0000${HANGUL_ONLY.test(text)}\u0000${weight}\u0000${fontSize}\u0000${family}\u0000${cell}\u0000${globalThis.devicePixelRatio ?? 1}`;
       let found = fits.get(key);
       if (found === undefined) {
         faces.ask(family, first);
         measure.font = `${weight} ${fontSize}px ${family}`;
         const glyphWidth = measure.measureText(first).width;
         const cells = glyphWidth > cell + MIN_SPACING_PX ? 2 : 1;
-        found = glyphFit(first, glyphWidth, cell, cells);
+        found = glyphFit(text, glyphWidth, cell, cells);
         if (fits.size >= VIEW_FIT_CACHE_MAX) fits.clear();
         fits.set(key, found);
       }
