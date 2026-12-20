@@ -1,3 +1,4 @@
+import { browserLabel } from "./webPanel.ts";
 import { sidebarAgents } from "../../../../packages/protocol/agent-roster.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import type { BrowserPanel, BrowserPanelOwner, BrowserShare } from "../../../../packages/protocol/browser-panel.ts";
@@ -89,7 +90,7 @@ export function sharedActivityPage(panes: ActivityPane[], panel: BrowserPanel): 
 /** A browser can stand beside a different pane. Its controller and its destination must both belong here. */
 export function activityPage(panes: ActivityPane[], panel: BrowserPanel, state: ControlState): ActivityPage | null {
   const { control, frame } = state;
-  if (!control || control.machine_id !== LOCAL_MACHINE || control.panel_id !== panel.id || !control.target_id) return null;
+  if (!control || control.machine_id !== LOCAL_MACHINE || control.panel_id !== panel.id || panel.browser !== control.browser || !control.target_id) return null;
   const source = matches(panes, control.agent);
   if (!source) return null;
   const dedicated = panel.owners.flatMap(item => {
@@ -103,7 +104,7 @@ export function activityPage(panes: ActivityPane[], panel: BrowserPanel, state: 
     const url = new URL(control.url);
     if (url.protocol === "https:" || url.protocol === "http:") site = url.host;
   } catch { /* An about:blank or malformed address is never shown. */ }
-  return { id: panel.id, source, owner, dedicated: !!dedicated, holder: control.holder, site, target: control.target_id, started: control.started_at,
+  return { id: panel.id, source, owner, dedicated: !!dedicated, holder: control.holder, site: browserLabel(site, panel.browser), target: control.target_id, started: control.started_at,
     frame: frame?.data?.startsWith("data:image/jpeg;base64,") ? frame.data : undefined };
 }
 

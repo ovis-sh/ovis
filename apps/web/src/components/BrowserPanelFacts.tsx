@@ -84,6 +84,8 @@ function refusal(t: Translate, failure: PanelFailure, pc: string): string {
     case "browser_wrong_pc":
     case "browser_profile_not_shared":
     case "browser_control_unavailable":
+    case "browser_unavailable":
+    case "browser_start_failed":
     case "browser_control_not_yours":
     case "browser_control_held":
     case "browser_control_elsewhere":

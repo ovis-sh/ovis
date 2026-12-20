@@ -39,7 +39,7 @@
  * page a command that acts on it is answered with an error naming `browser_control_paused`. It closes when the control
  * ends.
  */
-import { browserPanelUrl } from "./browser-panel.ts";
+import { browserPanelUrl, type AgentBrowserName } from "./browser-panel.ts";
 
 /**
  * `<panel>/control`: GET reads (`?after=<seq>` waits for a change; `?frame=0` leaves the image out), POST starts,
@@ -90,6 +90,7 @@ export interface BrowserControl {
   machine_id: string;
   runs_in: "pc";
   profile: "agent" | "fresh";
+  browser?: AgentBrowserName;
   agent: ControlAgent;
   /** the one page (a CDP target) the control drives */
   target_id: string;

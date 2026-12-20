@@ -1,3 +1,4 @@
+import type { AgentBrowserName } from "../protocol/browser-panel.ts";
 import type { BrowserApi, BrowserPlace } from "./browser.ts";
 import type { Json, JsonObject } from "../fap-link/link.ts";
 import type { PaneDirection, SplitPaneDirection } from "../protocol/pane-layout.ts";
@@ -1033,7 +1034,9 @@ export async function invokeSurface(
     case "browser.list":
       return target.browser.list({ signal });
     case "browser.open":
-      return target.browser.open(readString(args, "paneId", toolName, true), readString(args, "url", toolName, true), { place: ownValue(args, "place") as BrowserPlace | undefined, signal });
+      return target.browser.open(readString(args, "paneId", toolName, true), readString(args, "url", toolName, true), {
+        place: ownValue(args, "place") as BrowserPlace | undefined, browser: ownValue(args, "browser") as AgentBrowserName | undefined, signal,
+      });
     case "browser.close":
       return { panel: await target.browser.close(readString(args, "panelId", toolName, true), { tabId: readString(args, "tabId", toolName), signal }) };
     case "browser.control": {

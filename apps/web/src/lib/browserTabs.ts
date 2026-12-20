@@ -45,7 +45,8 @@ export function useOpenBrowserTab(scope: string | null, workspace: string | unde
         if (!valid() || made.workspace_id !== workspace || !made.pane_id || made.agent_started) throw new Error("Tab changed");
         paneId = made.pane_id;
         const placed = original.shared ? await placeSharedPage(original.shared.bootId, id, paneId)
-          : await host.browser.open({ machine_id: LOCAL_MACHINE, pane_id: paneId, url: original.url, placement: "tab", existing_panel_id: id });
+          : await host.browser.open({ machine_id: LOCAL_MACHINE, pane_id: paneId, url: original.url, placement: "tab", existing_panel_id: id,
+            ...(original.browser && { browser: original.browser }) });
         if (placed.id !== id || !placed.owners.some(owner => owner.pane_id === paneId && owner.placement === "tab")) throw new Error("Page changed");
       }
       await Promise.all([browserPanels.readAgain(), refresh()]);

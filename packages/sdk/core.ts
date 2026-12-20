@@ -66,7 +66,7 @@ export type { SessionHistoryOptions } from "./session-requests.ts";
 export type { SessionResumeOptions } from "./session-history.ts";
 export type { SessionSendOptions, TerminalHandle, TerminalSendResult } from "./terminals.ts";
 export type { BrowserApi, BrowserDriver, BrowserPanelOptions, CloseBrowserPanelOptions, OpenBrowserPanelOptions } from "./browser.ts";
-export type { BrowserPanel, BrowserPanelDisplay, BrowserPanelOwner } from "../protocol/browser-panel.ts";
+export type { AgentBrowserName, BrowserPanel, BrowserPanelDisplay, BrowserPanelOwner } from "../protocol/browser-panel.ts";
 export type { ConversationResponse } from "../protocol/conversation.ts";
 export type { PaneModelChanged, PaneModelState } from "../protocol/pane-model.ts";
 export type { SessionHistoryAgent, SessionHistoryResponse, SessionResumeResponse } from "../protocol/session-history.ts";

@@ -12,6 +12,13 @@ that view returns to its terminal. Closing the last view of a shared page ends t
 | Harness browser | A task calls `shareBrowserPage(page, { url, terminalId })` on its existing page | The original harness |
 | Personal browser | The person chooses **Share a browser tab** and picks a single tab | The person in their own browser |
 
+The Ovis browser accepts `browser` values `brave`, `chrome`, `chromium` and `edge` on the local PC.
+The chosen product appears on the page tab and activity tile. Each choice has its own persistent
+agent profile, alongside the unchanged default profile. A `fresh` control uses an empty temporary
+context in the chosen product. The host can configure executable paths via `OVIS_BRAVE_PATH`,
+`OVIS_GOOGLE_CHROME_PATH`, `OVIS_CHROMIUM_PATH` or `OVIS_EDGE_PATH`. `OVIS_CHROME_PATH` remains
+the legacy automatic launch override. Only product names are accepted from the SDK.
+
 The [browser guide](../skills/ovis-workspace/references/browser.md) shows the harness integration.
 A compatible page supplies `isClosed()` and a JPEG viewport through `screenshot()`. The helper
 requires the loopback host of the HC terminal. It never discovers a page on another process,

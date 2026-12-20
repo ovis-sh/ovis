@@ -397,7 +397,7 @@ export type {
   UsageLine,
 } from "../fap-link/link.ts";
 export type { FapSocketPath, SocketHello } from "../fap-link/socket.ts";
-export type { BrowserPanel, BrowserPanelDisplay, BrowserPanelOwner, BrowserRefusal } from "../protocol/browser-panel.ts";
+export type { AgentBrowserName, BrowserPanel, BrowserPanelDisplay, BrowserPanelOwner, BrowserRefusal } from "../protocol/browser-panel.ts";
 export type { ActionResult, AgentAction, BrowserControl, ControlAction, ControlCdp, ControlFrame, ControlStarted, ControlState, PageElement, PageRead, PersonInput } from "../protocol/browser-control.ts";
 export type { ConversationSearchResponse } from "../protocol/conversation-search.ts";
 export type { EditableText, FileInfo } from "../protocol/files.ts";

@@ -4,7 +4,7 @@
  * this app's own page. A server that manages no PCs has no panels and none of these routes.
  */
 import {
-  BROWSER_PANEL_ID, BROWSER_PANELS_PATH, sharedTabId,
+  BROWSER_PANEL_ID, BROWSER_PANELS_PATH, isAgentBrowser, sharedTabId,
   type BrowserPanelClosed, type BrowserPanelDisplay, type BrowserPanelList, type BrowserPanelOpened,
 } from "../../../packages/protocol/browser-panel.ts";
 import {
@@ -24,7 +24,7 @@ import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./ro
 
 const NO_STORE = { "cache-control": "no-store" };
 const fail = (code: string, message: string, status: number): Response => jsonResponse({ error: { code, message } }, status, NO_STORE);
-const OPEN_FIELDS = new Set(["machine_id", "pane_id", "url", "profile", "placement", "existing_panel_id"]);
+const OPEN_FIELDS = new Set(["machine_id", "pane_id", "url", "profile", "browser", "placement", "existing_panel_id"]);
 const agentHere = ({ loopback, forwarded, ctx }: RouteRequest) => loopback && !forwarded && ctx.peer.kind !== "relay";
 
 /** A direct owner window is the only reader of published tab metadata and frames. */
@@ -123,8 +123,9 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
     if (!isJsonObject(body) || Object.keys(body).some((key) => !OPEN_FIELDS.has(key)) || typeof body["pane_id"] !== "string" || body["pane_id"] === ""
       || typeof body["url"] !== "string" || (body["machine_id"] !== undefined && (typeof body["machine_id"] !== "string" || body["machine_id"] === ""))
       || (body["existing_panel_id"] !== undefined && (typeof body["existing_panel_id"] !== "string" || !BROWSER_PANEL_ID.test(body["existing_panel_id"])))
+      || (body["browser"] !== undefined && !isAgentBrowser(body["browser"]))
       || (body["profile"] !== undefined && typeof body["profile"] !== "string") || (body["placement"] !== undefined && body["placement"] !== "pane" && body["placement"] !== "tab")) {
-      return fail("invalid_body", "Expected { pane_id, url } and, optionally, machine_id, profile and placement", 400);
+      return fail("invalid_body", "Expected { pane_id, url } and optionally machine_id, profile, browser (brave, chrome, chromium or edge) and placement", 400);
     }
     // Only the SDK on this PC can start a browser. Opening a link in the web UI, a
     // forwarded request, or reading a saved panel never loads an external site here.
@@ -136,8 +137,10 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
     const showFor = requested ?? (legacy ? body["pane_id"] : null);
     const display = showFor && body["placement"] && fromSdkCaller(request.headers)
       && agentHere(route) && !route.bridgeAuthorized && !route.pairedDevice && !route.readOnly;
+    // Only the local SDK may launch a named browser. The UI may attach a second view to an exact existing panel.
+    if (body["browser"] && !display && !body["existing_panel_id"]) throw new BrowserPanelRefused("browser_control_elsewhere");
     const panel = await panels.open({
-      existing: body["existing_panel_id"],
+      existing: body["existing_panel_id"], browser: body["browser"],
       machineId: body["machine_id"] ?? LOCAL_MACHINE, paneId: body["pane_id"], url: body["url"], profile: body["profile"], placement: body["placement"],
       showSite: display ? async id => {
         if (!controls || !stillDrives(route)) throw new BrowserPanelRefused("browser_control_unavailable");

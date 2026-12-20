@@ -253,6 +253,15 @@ or starting an agent there also makes the terminal visible. Each window frames a
 displays an external site in this PC's agent browser. To show someone a site, leave the panel open after
 `browser.open`. Reopening a live panel preserves its page and the person's input.
 
+To use a specific local browser in the lab, pass `browser` to `browser.open`. The panel and control
+both report that choice. One address can have separate panels in Brave, Chrome, Chromium and Edge.
+Omitting the field uses the original default behavior. An explicit browser also draws localhost pages
+on the host. An unavailable product fails without substituting a different one.
+
+```sh
+ovis sdk call browser.open --input '{"paneId":"PANE_ID","url":"https://example.com/","browser":"brave"}'
+```
+
 In the lab, a task that already owns a page can call `shareBrowserPage(page, { url, terminalId })`
 from `@ovis/sdk` in its own process. The person can also choose a personal tab from **Workspace activity →
 Browser**. These shared pages are view-only and stay outside `browser.list` and `browser.control`.

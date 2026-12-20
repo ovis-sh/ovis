@@ -2,9 +2,9 @@
  * A browser panel: a web page shown as a panel of a tab. The server the app talks to keeps which tabs hold which page
  * (apps/host/services/browser/browser-panels.ts), so the panel is the same after a reconnect, a reload or a restart of
  * that server. Managed pages are one of two kinds:
- * - a page a PC serves on its own localhost (a dev server's `localhost:5173`), which the window that shows the panel
+ * - an unnamed page a PC serves on its own localhost (a dev server's `localhost:5173`), which the window that shows the panel
  *   frames itself;
- * - any other http(s) address, a site, which only the agent's browser on this PC draws (browser-control.ts): the panel
+ * - any external site or explicit browser choice, drawn by the agent's browser on this PC (browser-control.ts): the panel
  *   shows that browser's frames when a local agent opens or drives the page, whether or not the site permits framing.
  *
  * A shared page is ephemeral. The source keeps its own page, profile and controls. Only direct
@@ -48,6 +48,12 @@ const MAX_URL_LENGTH = 2048;
 
 export const BROWSER_PANEL_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
+/** A local agent browser choice is a product name, never a program or path from the caller. */
+export const AGENT_BROWSERS = ["brave", "chrome", "chromium", "edge"] as const;
+export type AgentBrowserName = typeof AGENT_BROWSERS[number];
+export const isAgentBrowser = (value: unknown): value is AgentBrowserName => AGENT_BROWSERS.some(name => name === value);
+export const BROWSER_NAMES: Record<AgentBrowserName, string> = { brave: "Brave", chrome: "Chrome", chromium: "Chromium", edge: "Edge" };
+
 export type BrowserPanelProfile = "viewer" | "agent" | "publisher";
 export const VIEWER_PROFILE = "viewer" satisfies BrowserPanelProfile;
 export const AGENT_PROFILE = "agent" satisfies BrowserPanelProfile;
@@ -70,6 +76,8 @@ export interface BrowserPanel {
   url: string;
   runs_in: "viewer" | "pc" | "source";
   profile: BrowserPanelProfile;
+  /** An explicit browser has its own profile and panel identity. Omission preserves the default. */
+  browser?: AgentBrowserName;
   /** An explicitly published, view-only page. No URL, profile or driving credential is transferred. */
   shared?: BrowserShare;
   owners: BrowserPanelOwner[];
@@ -109,6 +117,7 @@ export interface OpenBrowserPanelRequest {
   pane_id: string;
   url: string;
   profile?: string;
+  browser?: AgentBrowserName;
   placement?: BrowserPanelPlacement;
   /** Only add a view if this exact panel still holds the URL. */
   existing_panel_id?: string | undefined;
@@ -137,6 +146,8 @@ export const BROWSER_REFUSALS = {
   browser_viewer_elsewhere: { status: 501, message: "A page on an SSH PC is forwarded to this PC's own localhost. Open Ovis on this PC to see it." },
   browser_forward_failed: { status: 502, message: "Ovis could not open an SSH port forward to this page." },
   browser_control_unavailable: { status: 501, message: "An agent can drive a page of this PC only, in a Chrome, Chromium, Edge or Brave installed on it." },
+  browser_unavailable: { status: 501, message: "The requested browser is not installed or its configured path is missing. No other browser was opened." },
+  browser_start_failed: { status: 502, message: "The requested browser could not start. No other browser was opened." },
   browser_control_not_yours: { status: 403, message: "The key is not this control's." },
   browser_control_elsewhere: { status: 403, message: "An agent drives a page from this PC itself: on its own loopback, not forwarded and not through the relay." },
   browser_control_person_only: { status: 403, message: "Only the person, in the panel of an Ovis window, can use the page or hand it back." },

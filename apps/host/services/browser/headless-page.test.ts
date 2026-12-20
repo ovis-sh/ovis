@@ -5,7 +5,37 @@ import { join } from "node:path";
 import type { ControlFrame } from "../../../../packages/protocol/browser-control.ts";
 import { withEnv, withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { AgentCdp } from "./agent-cdp.ts";
-import { AgentBrowser } from "./headless-page.ts";
+import { AgentBrowser, BrowserMissing, findChrome } from "./headless-page.ts";
+
+it("honors exact products without reusing the legacy Chrome override or falling through", () =>
+  withTempDir("ovis-browser-choices-", async dir => {
+    const env = { PATH: dir, OVIS_CHROME_PATH: join(dir, "default-bin"), OVIS_BRAVE_PATH: join(dir, "brave-bin"),
+      OVIS_GOOGLE_CHROME_PATH: join(dir, "chrome-bin"), OVIS_EDGE_PATH: join(dir, "absent") };
+    for (const file of [env.OVIS_CHROME_PATH, env.OVIS_BRAVE_PATH, env.OVIS_GOOGLE_CHROME_PATH]) writeFileSync(file, "");
+    expect(findChrome(env)).toBe(env.OVIS_CHROME_PATH);
+    expect(findChrome(env, "chrome")).toBe(env.OVIS_GOOGLE_CHROME_PATH);
+    expect(findChrome(env, "brave")).toBe(env.OVIS_BRAVE_PATH);
+    expect(findChrome(env, "edge")).toBeNull();
+    await withEnv(env, async () => {
+      const manager = new AgentBrowser(join(dir, "agent-browser"));
+      const events = { onFrame: () => {}, onExit: () => {} };
+      await expect(manager.openPage(events, { browser: "edge" })).rejects.toBeInstanceOf(BrowserMissing);
+      expect(existsSync(join(dir, "agent-browser"))).toBe(false);
+      expect(existsSync(join(dir, "agent-browser-edge"))).toBe(false);
+    });
+  }));
+
+it.skipIf(process.platform === "win32")("selects brave-browser on PATH even when google-chrome-stable is installed", () =>
+  withTempDir("ovis-browser-path-", async dir => {
+    for (const name of ["brave-browser", "google-chrome-stable", "chromium", "microsoft-edge"]) {
+      writeFileSync(join(dir, name), "#!/bin/sh\n", { mode: 0o700 });
+    }
+    const env = { PATH: dir };
+    expect(findChrome(env)).toBe(join(dir, "google-chrome-stable"));
+    expect(findChrome(env, "brave")).toBe(join(dir, "brave-browser"));
+    expect(findChrome(env, "chromium")).toBe(join(dir, "chromium"));
+    expect(findChrome(env, "edge")).toBe(join(dir, "microsoft-edge"));
+  }));
 
 it("refuses at once a browser that cannot be started, rather than waiting on it, and tries again for the next page", () => withTempDir("ovis-headless-", async (dir) => {
   const chrome = join(dir, "chrome");

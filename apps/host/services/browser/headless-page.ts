@@ -4,7 +4,7 @@
  * file descriptors 3 and 4 (`--remote-debugging-pipe`), so no port is opened that another program on this PC could
  * reach. The page may be any web page, and goes wherever its links, redirects and windows take it.
  *
- * The browser keeps one profile, the agent profile, in a folder of Ovis's state (AGENT_BROWSER_DIR), never the PC
+ * Each product keeps its own agent profile in Ovis's state. The default keeps AGENT_BROWSER_DIR, never the PC
  * user's own browser profile: what an agent signs in to there stays signed in for the next control. A control may ask
  * for a fresh profile instead: its page then opens in a browser context of its own (`Target.createBrowserContext`),
  * empty, kept in memory and gone with the control. The browser runs while a control has a page in it, and is asked to
@@ -21,6 +21,7 @@ import { chmodSync, existsSync, mkdirSync, readlinkSync, rmdirSync, rmSync } fro
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { isAgentBrowser, type AgentBrowserName } from "../../../../packages/protocol/browser-panel.ts";
 import { CONTROL_VIEWPORT, type ControlFrame } from "../../../../packages/protocol/browser-control.ts";
 
 /** A message of the DevTools Protocol that answers nothing: an event of the browser, or with `sessionId` of a session. */
@@ -76,6 +77,7 @@ export interface PageEvents {
 }
 
 export interface PageOptions {
+  readonly browser?: AgentBrowserName | undefined;
   /** an empty profile of the page's own, gone with it, instead of the agent profile */
   readonly fresh?: boolean | undefined;
 }
@@ -108,23 +110,51 @@ const PROFILE_COOKIE = "SingletonCookie";
  */
 const PROFILE_IN_USE = 21;
 
-/** Where Chrome, Chromium, Edge or Brave is on this PC: OVIS_CHROME_PATH when set, else the usual places. */
-export function findChrome(env: NodeJS.ProcessEnv = process.env): string | null {
-  const named = env["OVIS_CHROME_PATH"];
+/** The legacy override can point to any Chromium build. A named choice never uses another
+ * product's override or falls through to another executable. Paths come only from this host. */
+const products = {
+  chrome: { env: "OVIS_GOOGLE_CHROME_PATH", mac: "Google Chrome", windows: "Google/Chrome/Application/chrome.exe" },
+  chromium: { env: "OVIS_CHROMIUM_PATH", mac: "Chromium", windows: "Chromium/Application/chrome.exe" },
+  brave: { env: "OVIS_BRAVE_PATH", mac: "Brave Browser", windows: "BraveSoftware/Brave-Browser/Application/brave.exe" },
+  edge: { env: "OVIS_EDGE_PATH", mac: "Microsoft Edge", windows: "Microsoft/Edge/Application/msedge.exe" },
+} as const satisfies Record<AgentBrowserName, { env: string; mac: string; windows: string }>;
+const executables: readonly [AgentBrowserName, string][] = [
+  ["chrome", "google-chrome-stable"], ["chrome", "google-chrome"], ["chromium", "chromium-browser"], ["chromium", "chromium"],
+  ["brave", "brave-browser"], ["edge", "microsoft-edge"], ["chrome", "chrome"],
+  ["brave", "brave-browser-stable"], ["brave", "brave"], ["edge", "microsoft-edge-stable"], ["edge", "msedge"],
+];
+
+export function findChrome(env: NodeJS.ProcessEnv = process.env, browser?: AgentBrowserName): string | null {
+  const named = env[browser ? products[browser].env : "OVIS_CHROME_PATH"];
   if (named) return existsSync(named) ? named : null;
-  for (const name of ["google-chrome-stable", "google-chrome", "chromium-browser", "chromium", "brave-browser", "microsoft-edge", "chrome"]) {
-    const found = Bun.which(name);
+  for (const [product, name] of executables) {
+    if (browser && product !== browser) continue;
+    const found = Bun.which(name, { PATH: env["PATH"] ?? "" });
     if (found) return found;
   }
-  const programs = [env["ProgramFiles"], env["ProgramFiles(x86)"], env["LOCALAPPDATA"]].filter((dir): dir is string => dir !== undefined);
-  const places = process.platform === "darwin"
-    ? ["Google Chrome.app/Contents/MacOS/Google Chrome", "Chromium.app/Contents/MacOS/Chromium", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "Brave Browser.app/Contents/MacOS/Brave Browser"]
-      .flatMap((app) => [join("/Applications", app), join(env["HOME"] ?? "", "Applications", app)])
-    : process.platform === "win32"
-      ? programs.flatMap((dir) => [join(dir, "Google", "Chrome", "Application", "chrome.exe"), join(dir, "Microsoft", "Edge", "Application", "msedge.exe")])
-      : [];
-  return places.find((place) => existsSync(place)) ?? null;
+  const order: AgentBrowserName[] = browser ? [browser] : ["chrome", "chromium", "edge", "brave"];
+  if (process.platform === "darwin") {
+    for (const product of order) {
+      const app = products[product].mac;
+      for (const root of ["/Applications", ...(env["HOME"] ? [join(env["HOME"], "Applications")] : [])]) {
+        const file = join(root, app + ".app", "Contents", "MacOS", app);
+        if (existsSync(file)) return file;
+      }
+    }
+  }
+  if (process.platform === "win32") {
+    for (const dir of [env["ProgramFiles"], env["ProgramFiles(x86)"], env["LOCALAPPDATA"]]) {
+      if (!dir) continue;
+      for (const product of order) {
+        const file = join(dir, products[product].windows);
+        if (existsSync(file)) return file;
+      }
+    }
+  }
+  return null;
 }
+
+export class BrowserMissing extends Error {}
 
 const KEYS: Record<string, { code: string; keyCode: number; text?: string }> = {
   Enter: { code: "Enter", keyCode: 13, text: "\r" }, Tab: { code: "Tab", keyCode: 9 }, Space: { code: "Space", keyCode: 32, text: " " },
@@ -304,8 +334,9 @@ function clearLock(profile: string, pid: number): void {
   try { rmdirSync(folder); } catch { /* it stays */ }
 }
 
-async function startBrowser(profile: string): Promise<Running> {
-  const chrome = findChrome();
+async function startBrowser(profile: string, browser?: AgentBrowserName): Promise<Running> {
+  const chrome = findChrome(process.env, browser);
+  if (chrome === null && browser) throw new BrowserMissing(`Cannot find the requested browser: ${browser}`);
   if (chrome === null) throw new Error("no Chrome, Chromium, Edge or Brave found (set OVIS_CHROME_PATH)");
   // the profile holds the agent's sign-ins: this user's alone, a folder made by an earlier release or by hand included
   mkdirSync(profile, { recursive: true, mode: 0o700 });
@@ -531,17 +562,17 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
  * once no page is left in it. A browser being closed is waited for before the next one starts, as both would take
  * the same profile.
  */
-export class AgentBrowser {
+class ProfileBrowser {
   private current: Promise<Running> | null = null;
   private previous: Promise<void> = Promise.resolve();
   /** the pages open or being opened, in whichever browser */
   private pages = 0;
 
-  constructor(private readonly profile: string) {}
+  constructor(private readonly profile: string, private readonly browser?: AgentBrowserName) {}
 
   private running(): Promise<Running> {
     if (this.current === null) {
-      const starting = this.previous.then(() => startBrowser(this.profile));
+      const starting = this.previous.then(() => startBrowser(this.profile, this.browser));
       this.current = starting;
       // a browser that ended on its own, or never started, is not asked again
       void starting.then((running) => running.gone, () => undefined).then(() => { if (this.current === starting) this.current = null; });
@@ -565,5 +596,23 @@ export class AgentBrowser {
       this.release();
       throw error;
     }
+  };
+}
+
+/** A server has one process per active browser choice. The unnamed browser retains
+ * the original profile. Never share a lock, sign-in or shutdown between choices. */
+export class AgentBrowser {
+  private readonly browsers = new Map<AgentBrowserName | undefined, ProfileBrowser>();
+  constructor(private readonly profile: string) {}
+
+  readonly openPage: OpenPage = async (events, options) => {
+    const name = options?.browser;
+    if (name !== undefined && !isAgentBrowser(name)) throw new BrowserMissing("Unknown browser");
+    let current = this.browsers.get(name);
+    if (!current) {
+      current = new ProfileBrowser(name ? this.profile + "-" + name : this.profile, name);
+      this.browsers.set(name, current);
+    }
+    return current.openPage(events, options);
   };
 }

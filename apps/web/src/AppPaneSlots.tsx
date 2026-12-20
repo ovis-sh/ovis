@@ -166,7 +166,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
         const workspace = other ? other.workspace : selectedWorkspace;
         const slotSnapshot = other ? other.machine?.snapshot ?? null : snapshot;
         const dedicated = pane && slotSnapshot ? browserTab(browserPanels.list(), slotSnapshot.panes.filter(p => p.tab_id === pane.tab_id), machineId) : undefined;
-        const tabPage = dedicated && keptPage(dedicated.url, machineId, window.location);
+        const tabPage = dedicated && keptPage(dedicated.url, machineId, window.location, dedicated.browser);
         const attach = other ? other.attach : terminalAttach;
         const rect = rects?.get(slot);
         const side = paneSplit ? slotSide(split!, slot) : null;
@@ -256,7 +256,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                   renderPage={(doc, close, inView) => {
                     // the page as this window frames it; an address it cannot frame has no page to show, and its tab says so.
                     // Its connection is its own PC's, as the roster says: the header's chip speaks for the terminal in front alone
-                    const page = doc.panelId === undefined ? pageFor(doc.url, machineId, window.location, true) : keptPage(doc.url, machineId, window.location);
+                    const page = doc.panelId === undefined ? pageFor(doc.url, machineId, window.location, true) : keptPage(doc.url, machineId, window.location, doc.browser);
                     return page === null ? null : <BrowserPanelSlot placed panelId={doc.panelId} page={page} hidden={false} docked covered={false} watching={auth?.role === "watch"} live={machine?.state === "connected"}
                       machines={machines} machineId={machineId} pane={owner} open={opensNothing} close={close} inView={inView} />;
                   }} /> : undefined}

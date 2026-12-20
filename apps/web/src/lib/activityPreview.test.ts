@@ -87,6 +87,13 @@ it("keeps the publisher separate from the selected tab and refuses a changed or 
   expect(sharedActivityPage(rows, { ...dedicated, machine_id: "away" })).toBeNull();
 });
 
+it("names a verified product on its preview and never substitutes another browser", () => {
+  const named = { ...panel, browser: "brave" as const };
+  expect(activityPage(rows, named, { ...state, control: { ...state.control!, browser: "brave" } })?.site).toBe("Brave · example.org");
+  expect(activityPage(rows, named, { ...state, control: { ...state.control!, browser: "chrome" } })).toBeNull();
+  expect(activityPage(rows, named, state)).toBeNull();
+});
+
 it("shows a browser only for its verified controller and owner, even in separate tabs", async () => {
   const page = activityPage(rows, panel, state)!;
   expect(page.source.key).toBe(first.key);

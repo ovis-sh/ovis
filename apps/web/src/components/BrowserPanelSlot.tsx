@@ -12,7 +12,7 @@ import { SharedBrowserView } from "./SharedBrowserView.tsx";
 import { isLocalhostPage, sharedTabSource } from "../../../../packages/protocol/browser-panel.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { browserPanels } from "../lib/browserPanels.ts";
-import { pageLabel, siteOf } from "../lib/webPanel.ts";
+import { browserLabel, managedBrowser, pageLabel, siteOf } from "../lib/webPanel.ts";
 import { useT } from "../lib/i18n.ts";
 import { tabLabel } from "../lib/tabName.ts";
 import { useBrowserControl } from "../lib/useBrowserControl.ts";
@@ -59,8 +59,9 @@ function ManagedPage({ covered, panelStart, inView = true, ...options }: Browser
   const site = siteOf(page) !== null || (pcPage && !isLocalhostPage(panel.address));
   const machine = machines.find((candidate) => candidate.id === servedBy);
   const tab = held === null ? undefined : machine?.snapshot?.tabs.find((candidate) => candidate.tab_id === held.tabId);
+  const browser = managedBrowser(page);
   const facts: PanelFacts = {
-    address: pageLabel(remote === null && !site && !pcPage ? page : panel.address), pc: machine?.name ?? servedBy, forwarded: remote !== null, site,
+    address: browserLabel(pageLabel(remote === null && !site && !pcPage ? page : panel.address), browser), pc: machine?.name ?? servedBy, forwarded: remote !== null, site,
     tab: held === null ? null : {
       name: tab === undefined ? held.tabId : tabLabel(tab, t),
       workspace: tab === undefined ? null : machine?.snapshot?.workspaces.find((workspace) => workspace.workspace_id === tab.workspace_id)?.label ?? null,
@@ -68,7 +69,7 @@ function ManagedPage({ covered, panelStart, inView = true, ...options }: Browser
     ...(pcPage ? { agent: true } : {}),
   };
   const details = (className: string, modal: boolean): ReactNode => <BrowserPanelDetails facts={facts} className={className} modal={modal} />;
-  const named = pcPage ? { source: facts.pc } : {};
+  const named = pcPage ? { source: facts.pc } : browser ? { browser } : {};
   if (remote === null && driven.state?.control) {
     const ref = driven.state.control.agent;
     const agent = machine?.snapshot?.panes.find(p => p.pane_id === ref.pane_id && p.tab_id === ref.tab_id && p.terminal_id === ref.terminal_id)?.agent;

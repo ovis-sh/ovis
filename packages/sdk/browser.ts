@@ -1,4 +1,4 @@
-import { BROWSER_REFUSALS, browserPanelUrl, isLocalhostPage, type BrowserPanel, type BrowserPanelDisplay, type BrowserRefusal } from "../protocol/browser-panel.ts";
+import { BROWSER_REFUSALS, browserPanelUrl, isAgentBrowser, isLocalhostPage, type AgentBrowserName, type BrowserPanel, type BrowserPanelDisplay, type BrowserRefusal } from "../protocol/browser-panel.ts";
 import { machinePath } from "../protocol/machines.ts";
 import { KEY_HEADER, type ActionResult, type AgentAction, type BrowserControl, type ControlState, type PageRead } from "../protocol/browser-control.ts";
 import { browserRequests } from "./browser-requests.ts";
@@ -18,9 +18,11 @@ export interface BrowserPanelOptions {
 export type BrowserPlace = "beside" | "split" | "tab" | { readonly paneId: string } | { readonly tabId: string };
 
 export interface OpenBrowserPanelOptions extends BrowserPanelOptions {
-  /** The page's own profile, as the panel says it (`viewer` for a localhost page, `agent` for a site); another is refused. */
+  /** The viewer draws an unnamed localhost page. Sites and explicit browser choices use the agent profile. */
   readonly profile?: string | undefined;
   readonly place?: BrowserPlace | undefined;
+  /** Always use this product on the local PC, including for localhost. No other browser is substituted. */
+  readonly browser?: AgentBrowserName | undefined;
 }
 
 /** The panel opened, and the tab and the pane it stands beside, in that pane's own panel. */
@@ -114,7 +116,7 @@ export interface BrowserApi {
 }
 
 const SIGNAL_KEYS = ["signal"] as const;
-const OPEN_KEYS = ["profile", "place", "signal"] as const;
+const OPEN_KEYS = ["profile", "place", "browser", "signal"] as const;
 const CONTROL_KEYS = ["fresh", "signal"] as const;
 const CLOSE_KEYS = ["tabId", "signal"] as const;
 const READ_KEYS = ["selector", "signal"] as const;
@@ -165,10 +167,10 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
     return { pane: front.pane_id, made: false };
   };
   /** What the server would refuse of the page whatever pane it stands beside, said before a pane is made for it. */
-  const refusal = (url: string, profile: string | undefined): BrowserRefusal | null => {
+  const refusal = (url: string, profile: string | undefined, browser: AgentBrowserName | undefined): BrowserRefusal | null => {
     const address = browserPanelUrl(url);
     if (address === null) return "browser_not_web";
-    const local = isLocalhostPage(address);
+    const local = !browser && isLocalhostPage(address);
     if (profile !== undefined && profile !== (local ? "viewer" : "agent")) return "browser_profile_not_shared";
     return !local && pc !== "local" ? "browser_wrong_pc" : null;
   };
@@ -211,20 +213,27 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
     async open(paneId, url, options) {
       requireText(paneId, "paneId", "browser.open");
       requireText(url, "url", "browser.open");
-      const { profile, place, signal } = checked(options, OPEN_KEYS, "browser.open") ?? {};
+      const { profile, place, browser, signal } = checked(options, OPEN_KEYS, "browser.open") ?? {};
+      if (browser !== undefined && !isAgentBrowser(browser)) {
+        throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.open takes browser as brave, chrome, chromium or edge." });
+      }
       const where = place === undefined ? "beside" : placeOf(place);
-      const refused = refusal(url, profile);
+      const refused = refusal(url, profile, browser);
       if (refused !== null) throw new OvisError({ kind: BROWSER_REFUSALS[refused].status === 403 ? "forbidden" : "usage", code: refused, message: BROWSER_REFUSALS[refused].message });
       const { pane: beside, made } = await paneFor(paneId, where, signal);
       let panel: BrowserPanel;
       try {
-        const showFor = pc === "local" && !isLocalhostPage(url) ? paneId : undefined;
+        const showFor = pc === "local" && (browser !== undefined || !isLocalhostPage(url)) ? paneId : undefined;
         const placement = where === "tab" && pc === "local" ? "tab" : "pane";
-        panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement, ...(profile !== undefined ? { profile } : {}) }, signal, showFor);
+        panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement,
+          ...(browser && { browser }), ...(profile !== undefined ? { profile } : {}) }, signal, showFor);
       } catch (error) {
         // the split or tab made for a page the server refused is no one's: it goes, and the refusal is told
         if (made) await sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: beside }).catch(() => undefined);
         throw error;
+      }
+      if (browser && panel.browser !== browser) {
+        throw new OvisError({ kind: "protocol", code: "unexpected_response", message: "The host did not confirm the requested browser." });
       }
       const owner = panel.owners.find((held) => held.pane_id === beside);
       if (owner === undefined) throw new OvisError({ kind: "protocol", code: "unexpected_response", message: "browser.open got no tab back for the pane." });

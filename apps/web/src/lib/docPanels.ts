@@ -9,7 +9,7 @@
  * written as version 2, which an Ovis from before a page was a document reads as a newer one's: it knows no such tab,
  * and its next write would take the page out for every window of this browser.
  */
-import { browserPanelUrl, sharedTabAddress, sharedTabId, sharedTabSource } from "../../../../packages/protocol/browser-panel.ts";
+import { browserPanelUrl, isAgentBrowser, sharedTabAddress, sharedTabId, sharedTabSource, type AgentBrowserName } from "../../../../packages/protocol/browser-panel.ts";
 import { paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, RepoBranchComparison, RepoDiffScope } from "../../../../packages/protocol/protocol.ts";
 import { fileLineTarget } from "./filePaths.ts";
@@ -48,7 +48,7 @@ export interface DiffDocument {
  * here for as long as the server keeps that panel, and a window with no record of it places it from what the server
  * keeps (lib/useBrowserPanel.ts).
  */
-export interface WebDocument { kind: "web"; url: string; panelId?: string }
+export interface WebDocument { kind: "web"; url: string; panelId?: string; browser?: AgentBrowserName }
 export type PanelDocument = FileDocument | DiffDocument | WebDocument;
 
 /** `reused`: the tab the next file opened from the pane takes over, as an editor's preview tab is. */
@@ -104,6 +104,10 @@ function documentOf(record: Record<string, unknown>): PanelDocument | null {
   if (record["kind"] === "web") {
     const url = typeof record["url"] === "string" ? browserPanelUrl(record["url"]) : null;
     const panelId = record["panel_id"];
+    if (record["browser"] !== undefined) {
+      const browser = record["browser"];
+      return url && typeof panelId === "string" && panelId && isAgentBrowser(browser) ? { kind: "web", url, browser, panelId } : null;
+    }
     const kind = typeof record["url"] === "string" && sharedTabSource(record["url"]);
     if ((kind === "user" || kind === "harness") && typeof panelId === "string" && sharedTabId(panelId)
       && record["url"] === sharedTabAddress(kind, panelId)) return { kind: "web", url: record["url"], panelId };
@@ -148,7 +152,7 @@ function tabRecord(tab: DocTab): Record<string, unknown> {
   const { doc } = tab;
   const own = doc.kind === "file"
     ? { kind: doc.kind, path: doc.path, ...(doc.from === undefined ? {} : { from: doc.from }) }
-    : doc.kind === "web" ? { kind: doc.kind, url: doc.url, ...(doc.panelId === undefined ? {} : { panel_id: doc.panelId }) }
+    : doc.kind === "web" ? { kind: doc.kind, url: doc.url, ...(doc.browser && { browser: doc.browser }), ...(doc.panelId === undefined ? {} : { panel_id: doc.panelId }) }
     : { kind: doc.kind, directory: doc.directory, scope: doc.scope, base: doc.base, head: doc.head, comparison: doc.comparison, path: doc.path, old_path: doc.oldPath, ...(doc.terminal === undefined ? {} : { terminal: doc.terminal }) };
   return { id: tab.id, ...own, ...(tab.reused ? { reused: true } : {}) };
 }
@@ -164,7 +168,7 @@ const lineOf = (path: string): string => path.slice(stem(path).length);
 /** Whether two tabs would show the same document: one file whatever line it is asked at, one comparison of one path, one page whichever panel the server keeps it as. */
 export function sameDocument(open: PanelDocument, asked: PanelDocument): boolean {
   if (open.kind === "file") return asked.kind === "file" && (stem(open.path) === stem(asked.path) || (open.from !== undefined && stem(open.from) === stem(asked.path)));
-  if (open.kind === "web") return asked.kind === "web" && open.url === asked.url;
+  if (open.kind === "web") return asked.kind === "web" && open.url === asked.url && open.browser === asked.browser;
   return asked.kind === "diff" && open.scope === asked.scope && open.base === asked.base && open.head === asked.head && open.directory === asked.directory && open.path === asked.path;
 }
 
@@ -419,7 +423,7 @@ export class DocPanels {
   /** Whether the page beside the pane was asked for in this window (`open`) and the server was not heard to keep it since (`kept`). */
   asked(machineId: string, paneId: string, url: string): boolean {
     const parsed = this.load(machineId, paneId);
-    return parsed.state === "ok" && parsed.panel.tabs.some((tab) => tab.doc.kind === "web" && tab.doc.url === url && this.wanted.has(tab.id));
+    return parsed.state === "ok" && parsed.panel.tabs.some((tab) => tab.doc.kind === "web" && !tab.doc.browser && tab.doc.url === url && this.wanted.has(tab.id));
   }
 
   /**
@@ -432,7 +436,7 @@ export class DocPanels {
       const parsed = this.load(machineId, beside);
       if (parsed.state !== "ok" || (beside !== paneId && parsed.panel.tabId !== tabId)) continue;
       const tabs = parsed.panel.tabs.map((tab): DocTab => {
-        if (tab.doc.kind !== "web" || tab.doc.url !== url) return tab;
+        if (tab.doc.kind !== "web" || tab.doc.browser || tab.doc.url !== url) return tab;
         this.wanted.delete(tab.id);
         return tab.doc.panelId === panelId ? tab : { ...tab, doc: { ...tab.doc, panelId } };
       });

@@ -135,6 +135,32 @@ it("keeps the panel of a tab made a moment ago through the roster reads that cat
     expect(await sdk.browser.list()).toEqual([panel]);
   }));
 
+it("carries the browser choice from an SDK call through the host, including localhost, fresh control and popout", () =>
+  served(({ sdk, context, app, ask }) => withRecordingBrowser(context, async ({ visits }) => {
+    const viewer = await sdk.browser.open("t1", PAGE);
+    const brave = await sdk.browser.open("t1", PAGE, { browser: "brave" });
+    const chrome = await sdk.browser.open("t1", PAGE, { browser: "chrome" });
+    expect(brave.panel).toMatchObject({ url: PAGE, profile: "agent", browser: "brave", runs_in: "pc" });
+    expect(new Set([viewer.panel.id, brave.panel.id, chrome.panel.id]).size).toBe(3);
+    expect((await sdk.browser.open("t1", PAGE, { browser: "brave" })).panel.id).toBe(brave.panel.id);
+    expect(visits).toEqual([PAGE, PAGE]);
+    expect((await sdk.browser.controlState(brave.panel.id)).control?.browser).toBe("brave");
+    expect((await sdk.browser.controlState(chrome.panel.id)).control?.browser).toBe("chrome");
+    const made = await sdk.workspaces.createTab("w");
+    const attached = await app.browser.open({ url: PAGE, pane_id: made.pane_id, existing_panel_id: brave.panel.id, browser: "brave", placement: "tab" });
+    expect(attached.id).toBe(brave.panel.id);
+    expect(attached.owners).toHaveLength(2);
+    expect(visits).toHaveLength(2);
+    const controlled = await sdk.browser.control(brave.panel.id, "t1", { fresh: true });
+    expect(controlled.control).toMatchObject({ browser: "brave", profile: "fresh" });
+    expect(visits).toHaveLength(3);
+    await controlled.driver.end();
+    expect((await sdk.browser.controlState(chrome.panel.id)).control?.browser).toBe("chrome");
+    for (const browser of ["safari", "/opt/browser", "", null, [], 2]) {
+      expect((await ask(BROWSER_PANELS_PATH, post({ url: PAGE, pane_id: "t1", browser }))).status).toBe(400);
+    }
+  })));
+
 it("shows a site beside the agent, in a split and in a new tab, all opened by the original agent", () =>
   served(({ sdk, context }) => withRecordingBrowser(context, async ({ controls, visits }) => {
     const site = "https://example.com/";

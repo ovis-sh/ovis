@@ -23,7 +23,7 @@ import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { paneInput } from "../lib/paneCanvas.ts";
 import { usePaneObserving } from "../lib/paneObserving.ts";
 import type { RepoDiffTarget } from "../lib/repoDiff.ts";
-import { pageLabel, sharedPageLabel, shownAddress } from "../lib/webPanel.ts";
+import { browserLabel, pageLabel, sharedPageLabel, shownAddress } from "../lib/webPanel.ts";
 import { wheelSideways } from "../lib/wheelSideways.ts";
 import { BrowserPanelNotice } from "./BrowserPanelFacts.tsx";
 import { FileGlyph } from "./FileGlyph.tsx";
@@ -64,7 +64,8 @@ const HEAD_BUTTON = "icon-button doc-panel-action flex-none w-[var(--pointer-tar
 const TAB_CLASS = "doc-panel-tab [&.doc-panel-tab]:flex [&.doc-panel-tab]:flex-auto [&.doc-panel-tab]:justify-start [&.doc-panel-tab]:gap-[var(--space-1)] [&.doc-panel-tab]:min-w-0 [&.doc-panel-tab]:h-full [&.doc-panel-tab]:px-[var(--space-1)] [&.doc-panel-tab]:rounded-sm [&.doc-panel-tab]:text-[length:inherit] [&.doc-panel-tab]:text-inherit [&.doc-panel-tab]:font-[var(--fw-regular)] [&.doc-panel-tab]:hover:bg-transparent [&.doc-panel-tab]:hover:text-inherit [&.doc-panel-tab]:aria-selected:bg-transparent [&.doc-panel-tab]:aria-selected:text-inherit [&.doc-panel-tab]:aria-selected:font-[var(--fw-selected)] [&.doc-panel-tab]:focus-visible:outline-offset-[var(--ring-inset-offset)]";
 
 const nameOf = ({ doc }: DocTab, machineId: string, t: Translate): string => {
-  if (doc.kind === "web") return sharedPageLabel(doc.url, t) ?? pageLabel(shownAddress(doc.url, machineId, window.location));
+  if (doc.kind === "web") return sharedPageLabel(doc.url, t)
+    ?? browserLabel(pageLabel(doc.browser ? doc.url : shownAddress(doc.url, machineId, window.location)), doc.browser);
   const { stem, extension } = pathParts(fileLineTarget(doc.path).path);
   return `${stem}${extension}`;
 };
@@ -188,8 +189,9 @@ export function DocPanel({ pane, panel, shown, editable, watching, reachable, ma
           {panel.tabs.map((tab) => {
             const name = nameOf(tab, machineId, t);
             const selected = tab.id === panel.active;
-            return <div key={tab.id} className={cn("doc-panel-item", several && "is-tabbed", selected && "is-active")}>
-              <UiTabsTab value={tab.id} className={TAB_CLASS} title={tab.doc.kind === "diff" ? t("Changes to {name}", { name: tab.doc.path }) : tab.doc.kind === "web" ? sharedPageLabel(tab.doc.url, t) ?? shownAddress(tab.doc.url, machineId, window.location) : tab.doc.path}>
+            return <div key={tab.id} data-browser={tab.doc.kind === "web" ? tab.doc.browser : undefined}
+              className={cn("doc-panel-item", several && "is-tabbed", selected && "is-active")}>
+              <UiTabsTab value={tab.id} className={TAB_CLASS} title={tab.doc.kind === "diff" ? t("Changes to {name}", { name: tab.doc.path }) : tab.doc.kind === "web" ? tab.doc.browser ? name : sharedPageLabel(tab.doc.url, t) ?? shownAddress(tab.doc.url, machineId, window.location) : tab.doc.path}>
                 {tab.doc.kind === "diff" ? <FileDiff aria-hidden="true" className="doc-panel-glyph" /> : tab.doc.kind === "web" ? <Globe aria-hidden="true" className="doc-panel-glyph" /> : <FileGlyph name={name} className="doc-panel-glyph" />}
                 <span className={cn("doc-panel-name", several && tab.reused && "italic")}>{name}</span>
               </UiTabsTab>

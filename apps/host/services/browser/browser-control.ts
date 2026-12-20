@@ -25,7 +25,8 @@ import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts"
 import { AgentCdp, type CdpSocket } from "./agent-cdp.ts";
 import { AgentCdpServer, type CdpConnection } from "./agent-cdp-server.ts";
 import { BrowserPanelRefused, type BrowserPanels } from "./browser-panels.ts";
-import type { ControlledPage, OpenPage } from "./headless-page.ts";
+import type { AgentBrowserName } from "../../../../packages/protocol/browser-panel.ts";
+import { BrowserMissing, type ControlledPage, type OpenPage } from "./headless-page.ts";
 import { findElementScript, readPageScript } from "./page-scripts.ts";
 
 /** Characters typed at once, and pixels scrolled at once: the person's input is honoured between two of them. */
@@ -48,6 +49,7 @@ export interface BrowserControlsOptions {
 }
 
 interface Control {
+  readonly browser?: AgentBrowserName;
   readonly id: string;
   readonly panelId: string;
   readonly agent: ControlAgent;
@@ -217,6 +219,7 @@ export class BrowserControls {
     // Check again after the roster read, before opening the page.
     const panel = this.options.panels.get(panelId);
     const control: Control = {
+      ...(panel.browser && { browser: panel.browser }),
       id: crypto.randomUUID(), panelId, agent, fresh, keyHash, ready: Promise.resolve(), startedAt: this.now(), page: null, holder: "agent", personUntil: 0, lastAction: null,
       lane: Promise.resolve(), turn: 0, inflight: null, ended: false, release: undefined, cdp: new Set(),
     };
@@ -239,10 +242,11 @@ export class BrowserControls {
         },
         // the page or its browser crashed or was killed: there is no page left to drive
         onExit: () => this.end(control),
-      }, { fresh });
+      }, { fresh, ...(control.browser && { browser: control.browser }) });
     } catch (error) {
       if (this.controls.get(panelId) === control) this.end(control);
       console.warn(`Could not start a browser for an agent's control: ${error instanceof Error ? error.message : String(error)}`);
+      if (control.browser) throw new BrowserPanelRefused(error instanceof BrowserMissing ? "browser_unavailable" : "browser_start_failed");
       throw new BrowserPanelRefused("browser_control_unavailable");
     }
     if (control.ended) {
@@ -273,6 +277,7 @@ export class BrowserControls {
   private shown(control: Control): BrowserControl {
     this.lapse(control);
     return {
+      ...(control.browser && { browser: control.browser }),
       panel_id: control.panelId, machine_id: LOCAL_MACHINE, runs_in: "pc", profile: control.fresh ? "fresh" : "agent", agent: control.agent,
       target_id: control.page?.targetId ?? "", holder: control.holder,
       ...(control.holder === "person" ? { person_until: control.personUntil } : {}),

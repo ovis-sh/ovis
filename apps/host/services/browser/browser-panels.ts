@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
   AGENT_PROFILE, BROWSER_PANEL_ID, BROWSER_REFUSALS, MAX_PANELS_PER_PC, VIEWER_PROFILE, browserPanelPort, browserPanelUrl, forwardedPanelUrl,
-  isLocalhostPage, ownersLeft, type BrowserPanel, type BrowserPanelDisplay, type BrowserPanelOwner, type BrowserPanelPlacement, type BrowserRefusal,
+  isAgentBrowser, isLocalhostPage, ownersLeft, type AgentBrowserName, type BrowserPanel, type BrowserPanelDisplay, type BrowserPanelOwner, type BrowserPanelPlacement, type BrowserRefusal,
 } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
@@ -26,10 +26,11 @@ import { SharedBrowserTabs } from "./shared-browser-tabs.ts";
 
 export const BROWSER_PANELS_FILE = "browser-panels.json";
 /**
- * The file's version: 2 once it holds a site (`runs_in: pc`) or an owner's `placement`, which a reader of version 1
- * would drop; 1 otherwise, which every release reads. A file of a newer version is kept as it is and never written.
+ * A named browser requires v3 so an older host cannot reopen its page in another profile.
+ * Use v2 for a site or an owner with a placement and v1 otherwise. A newer file is never overwritten.
  */
-const FILE_VERSION = 2;
+const FILE_VERSION = 3;
+const PLACED_VERSION = 2;
 const PLAIN_VERSION = 1;
 const FORWARD_BIND = "127.0.0.1";
 /**
@@ -74,6 +75,7 @@ export interface OpenPanel {
   paneId: string;
   url: string;
   profile?: string | undefined;
+  browser?: AgentBrowserName | undefined;
   placement?: BrowserPanelPlacement | undefined;
   /** Only the local SDK route supplies this. A site cannot display itself in an iframe. */
   showSite?: ((id: string) => Promise<void>) | undefined;
@@ -124,16 +126,18 @@ function ownerOf(value: unknown): KeptOwner | null {
   };
 }
 
-/** Where a page is drawn and in whose profile: a localhost page by the window that shows it, a site by the agent's browser. */
-const drawnBy = (url: string): Pick<BrowserPanel, "runs_in" | "profile"> =>
-  isLocalhostPage(url) ? { runs_in: "viewer", profile: VIEWER_PROFILE } : { runs_in: "pc", profile: AGENT_PROFILE };
+/** A named browser draws its own pages, including localhost. An unnamed local page stays in the viewer. */
+const drawnBy = (url: string, browser?: AgentBrowserName): Pick<BrowserPanel, "runs_in" | "profile" | "browser"> =>
+  browser ? { runs_in: "pc", profile: AGENT_PROFILE, browser } : isLocalhostPage(url) ? { runs_in: "viewer", profile: VIEWER_PROFILE } : { runs_in: "pc", profile: AGENT_PROFILE };
 
 function keptPanel(value: unknown): KeptPanel | null {
   if (!isJsonObject(value) || typeof value["id"] !== "string" || !BROWSER_PANEL_ID.test(value["id"]) || !text(value["machine_id"])) return null;
   if (typeof value["opened_at"] !== "number" || !Number.isFinite(value["opened_at"])) return null;
   const url = typeof value["url"] === "string" ? browserPanelUrl(value["url"]) : null;
   if (url === null) return null;
-  const drawn = drawnBy(url);
+  const browser = value["browser"];
+  if (browser !== undefined && (!isAgentBrowser(browser) || value["machine_id"] !== LOCAL_MACHINE)) return null;
+  const drawn = drawnBy(url, browser);
   if (value["runs_in"] !== drawn.runs_in || value["profile"] !== drawn.profile) return null;
   const owners = Array.isArray(value["owners"]) ? value["owners"].map(ownerOf) : [];
   if (owners.length === 0 || owners.includes(null)) return null;
@@ -192,7 +196,7 @@ export class BrowserPanels {
       console.error(`${this.path} was written by a newer Ovis; browser panels start empty here and that file is left as it is`);
       return;
     }
-    const rows = (version === FILE_VERSION || version === PLAIN_VERSION) && Array.isArray(document?.["panels"]) ? document["panels"] as unknown[] : null;
+    const rows = (version === FILE_VERSION || version === PLACED_VERSION || version === PLAIN_VERSION) && Array.isArray(document?.["panels"]) ? document["panels"] as unknown[] : null;
     this.damaged = rows === null;
     for (const row of rows ?? []) {
       const panel = keptPanel(row);
@@ -219,7 +223,8 @@ export class BrowserPanels {
       const panels = [...this.panels.values()];
       const newer = panels.some((panel) => panel.runs_in === "pc" || panel.owners.some((owner) => owner.placement !== undefined));
       const displays = [...this.displays.values()];
-      writeStateDocument(this.path, JSON.stringify({ v: newer ? FILE_VERSION : PLAIN_VERSION, panels, ...(displays.length && { displays }) }), this.damaged);
+      const v = panels.some(panel => panel.browser) ? FILE_VERSION : newer ? PLACED_VERSION : PLAIN_VERSION;
+      writeStateDocument(this.path, JSON.stringify({ v, panels, ...(displays.length && { displays }) }), this.damaged);
       this.damaged = false;
       this.unsaved = false;
     } catch (error) {
@@ -321,10 +326,11 @@ export class BrowserPanels {
    * a new one. A localhost page is the pane's own PC's; a site opens on this PC alone, whose agent browser draws it.
    * Every refusal leaves what is kept as it was.
    */
-  async open({ machineId, paneId, url: given, profile, placement, showSite, existing }: OpenPanel): Promise<BrowserPanel> {
+  async open({ machineId, paneId, url: given, profile, browser, placement, showSite, existing }: OpenPanel): Promise<BrowserPanel> {
     const url = browserPanelUrl(given);
     if (url === null) throw new BrowserPanelRefused("browser_not_web");
-    const drawn = drawnBy(url);
+    if (browser !== undefined && !isAgentBrowser(browser)) throw new BrowserPanelRefused("browser_unavailable");
+    const drawn = drawnBy(url, browser);
     if (profile !== undefined && profile !== drawn.profile) throw new BrowserPanelRefused("browser_profile_not_shared");
     const machine = this.options.machines().find((candidate) => candidate.id === machineId);
     if (machine === undefined) throw new BrowserPanelRefused("machine_not_found");
@@ -334,7 +340,7 @@ export class BrowserPanels {
     const found = await this.owner(machine, paneId);
     const { ahead } = found;
     const owner: KeptOwner = { ...found.owner, ...(placement === undefined ? {} : { placement }) };
-    let panel = [...this.panels.values()].find((kept) => kept.machine_id === machineId && kept.url === url);
+    let panel = [...this.panels.values()].find((kept) => kept.machine_id === machineId && kept.url === url && kept.browser === browser);
     if (existing !== undefined && panel?.id !== existing) throw new BrowserPanelRefused("browser_panel_closed");
     if (panel === undefined) {
       if (this.list(machineId).length >= MAX_PANELS_PER_PC) throw new BrowserPanelRefused("browser_panels_full");

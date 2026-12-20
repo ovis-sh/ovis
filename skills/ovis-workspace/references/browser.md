@@ -3,6 +3,23 @@
 Only when the person asks you to open, use, test or look at a web page: a dev server on `localhost` or any site.
 Identify your own pane with the workspace skill first.
 
+### When the person names a browser
+
+For a new page, **always pass the requested browser** to `browser.open`, even if another browser
+already shows the same address. Use `"browser":"brave"` for Brave (브레이브), `"chrome"` for Google
+Chrome, `"chromium"` for Chromium, and `"edge"` for Microsoft Edge. These are separate, local Ovis
+profiles. The browser on the person's device keeps its own tabs and sign-ins.
+
+```sh
+ovis sdk call browser.open --input '{"paneId":"PANE_ID","url":"https://example.com/","browser":"brave"}'
+```
+
+Confirm `panel.browser` matches the request before reporting success. The panel ID is specific to
+that browser. Use that ID for every later action. On a missing or failed browser, report the problem
+and stop. Never drop the browser argument or silently substitute a different product. A request to
+open a page ends after showing it. Do not sign in or drive it without a separate request.
+For a page the person or the harness already has open, follow the sharing instructions below.
+
 ### Show a browser the harness already owns (Ovis FAP Lab)
 
 If the person wants to watch an existing harness page, share the page handle already held by the
@@ -39,7 +56,7 @@ Browser → Share a browser tab**. Both kinds of shared page are view-only in Ov
 ### Open a page in the Ovis browser
 
 1. **Open the page in a panel**, even when `ovis sdk call browser.list` shows it already: a panel another tab holds is
-   not shown in yours, and `browser.open` reuses it and puts it beside your pane. Use the `panel.id` it answers:
+   not shown in yours, and `browser.open` reuses it for the same address and browser. Use the `panel.id` it answers:
 
    ```sh
    ovis sdk call browser.open --input '{"paneId":"PANE_ID","url":"https://example.com/"}'
@@ -54,9 +71,9 @@ Browser → Share a browser tab**. Both kinds of shared page are view-only in Ov
    For a separate browser tab, pass `"place":"tab"`. On this PC it uses the full new tab, including in a narrow
    window. The browser still belongs to the originating agent. Closing this view reveals its underlying terminal.
 
-   For an external site, a local `browser.open` shows the page in the agent browser. If the person only asked
+   For an external site or an explicit browser, a local `browser.open` shows the page in the agent browser. If the person only asked
    to see the site, leave the panel open and stop here. Do not sign in or interact with the page.
-   Reopening a live panel keeps its current page and whoever is using it. A localhost page uses the viewer.
+   Reopening a live panel keeps its current page and whoever is using it. An unnamed localhost page uses the viewer.
 2. **Start driving it when the person requested an action.** Use your original pane ID, including when you
    placed the page in another tab or split. The first control of the displayed page keeps its position.
 
@@ -97,6 +114,8 @@ one unless the person gave it to you for that page. A key you hold drives only t
 | `browser_control_held` | Another agent drives this page. Tell the person; never take it over. |
 | `browser_control_not_yours` | The key is not this page's. Use the key `browser.control` returned for this panel. |
 | `browser_control_ended` | The control ended. Start a new one only if the person still wants the page driven. |
+| `browser_unavailable` | The requested browser is missing on this PC. Report which one was requested. |
+| `browser_start_failed` | This PC could not start the requested browser. Leave other browsers alone. |
 | `browser_control_unavailable` | This PC has no Chrome, Chromium, Edge or Brave, or the panel is another PC's. Tell the person. |
 | `browser_action_failed` | The page did not finish it: part of it may have happened (typed text half in, a click that landed). Read again and check what changed before you repeat a write; when you cannot tell, stop and tell the person. |
 | `browser_not_web` | The address is no `http` or `https` page, or carries a user name or password. Ask the person for the page's address. |

@@ -114,6 +114,21 @@ describe("client.browser", () => {
     }
   });
 
+  it("keeps a named browser explicit and rejects unconfirmed, unsupported and nonlocal choices", async () => {
+    const panel = { ...PANEL, machine_id: "local", browser: "brave", profile: "agent", runs_in: "pc" };
+    const { sdk, calls } = fixture(Response.json({ panel }), Response.json({ panel: PANEL }));
+    const browser = sdk();
+    await expect(browser.open("w1:p1", PANEL.url, { browser: "brave" })).resolves.toMatchObject({ panel });
+    expect(calls[0]).toMatchObject({ path: "/api/browser-panels?show_for=w1%3Ap1", body: { browser: "brave", pane_id: "w1:p1", url: PANEL.url } });
+    await expect(browser.open("w1:p1", PANEL.url, { browser: "brave" })).rejects.toMatchObject({ code: "unexpected_response" });
+    await expect(sdk("desk").open("p", PANEL.url, { browser: "brave", place: "split" })).rejects.toMatchObject({ code: "browser_wrong_pc" });
+    await expect(browser.open("p", PANEL.url, { browser: "brave", profile: "viewer" })).rejects.toMatchObject({ code: "browser_profile_not_shared" });
+    for (const invalid of ["arbitrary", "", "/bin/chrome", {}, null]) {
+      await expect(browser.open("p", PANEL.url, { browser: invalid as never, place: "tab" })).rejects.toMatchObject({ code: "invalid_arguments" });
+    }
+    expect(calls).toHaveLength(2);
+  });
+
   it("sends nothing for a call it can tell is wrong", async () => {
     const { calls, sdk } = fixture();
     const browser = sdk();

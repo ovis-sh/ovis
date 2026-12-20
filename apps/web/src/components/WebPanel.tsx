@@ -2,7 +2,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { createPortal } from "react-dom";
 import { ExternalLink as ExternalLinkIcon, Globe, RotateCw, X } from "lucide-react";
 import { useT } from "../lib/i18n.ts";
-import { pageLabel, sharedPageLabel } from "../lib/webPanel.ts";
+import type { AgentBrowserName } from "../../../../packages/protocol/browser-panel.ts";
+import { browserLabel, pageLabel, sharedPageLabel } from "../lib/webPanel.ts";
 import { nativeModalOver, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
@@ -10,6 +11,7 @@ import { cn } from "./ui/cn.ts";
 
 export interface WebPanelProps {
   url: string;
+  browser?: AgentBrowserName;
   onClose: () => void;
   docked?: boolean;
   panelStart?: ReactNode;
@@ -69,7 +71,7 @@ export const WebPanelTabContext = createContext<{ reloads: number; tools?: HTMLE
  * Keeps a single in-place DOM tree across `docked` transitions instead of portaling through
  * `UiDialog` so resizing across the dock threshold does not reparent and reload the `<iframe>`.
  */
-export function WebPanel({ url, onClose, docked = true, panelStart, covered = false, frame: framed = url, source, notice, controls, details, onReload, onLoad }: WebPanelProps) {
+export function WebPanel({ url, browser, onClose, docked = true, panelStart, covered = false, frame: framed = url, source, notice, controls, details, onReload, onLoad }: WebPanelProps) {
   const t = useT();
   const tab = useContext(WebPanelTabContext);
   const tabbed = docked && tab !== null;
@@ -103,7 +105,7 @@ export function WebPanel({ url, onClose, docked = true, panelStart, covered = fa
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [docked, covered, onClose, surface]);
   const shared = sharedPageLabel(url, t);
-  const label = shared ?? pageLabel(url);
+  const label = shared ?? browserLabel(pageLabel(url), browser);
   const actionClass = docked ? DOCKED_ACTION_CLASS : MODAL_ACTION_CLASS;
   const frame = shared || framed === null ? notice : <iframe key={`${framed}#${loads + reloads}`} className="file-viewer-page web-panel-page flex-auto w-full min-h-0 h-auto border-0 rounded-none bg-[var(--pdf-page)]" src={framed} title={label} onLoad={onLoad}
     sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads" />;

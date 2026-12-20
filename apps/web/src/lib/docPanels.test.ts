@@ -44,6 +44,21 @@ const front = (panels: DocPanels, of: HerdrPane = pane("p1")): string | undefine
   return tab && shownAs(tab.doc);
 };
 
+it("keeps distinct documents for a single address across browser choices and reloads", () => {
+  const { panels } = store();
+  const source = pane("p1");
+  const url = "http://localhost:5173/";
+  const regular = { kind: "web" as const, url, panelId: "regular" };
+  const brave = { ...regular, browser: "brave" as const, panelId: "brave-id" };
+  const chrome = { ...regular, browser: "chrome" as const, panelId: "chrome-id" };
+  for (const doc of [regular, brave, chrome, brave]) panels.add("local", source, doc);
+  const held = panels.of("local", source)!;
+  expect(held.tabs.map(tab => tab.doc)).toEqual([regular, brave, chrome]);
+  expect(parseDocPanel(serializeDocPanel(held))).toMatchObject({ state: "ok", panel: held });
+  panels.kept("local", source.pane_id, source.tab_id, url, "default-id");
+  expect(panels.of("local", source)?.tabs.map(tab => tab.doc)).toEqual([{ ...regular, panelId: "default-id" }, brave, chrome]);
+});
+
 describe("a stored document panel", () => {
   it.each([
     ["no record", null],
