@@ -65,7 +65,7 @@ async function modSessionId(paneId: string, { processes, told }: CmdTranscriptOp
   const pid = await cmdPid(paneId, processes);
   if (pid === null) return null;
   const file = join(defaultCmdHome(), CMD_SESSION_DIRECTORY, `${pid}.json`);
-  const text = readCatalog(file);
+  const text = readModelCatalogText(file, MAX_CATALOG_BYTES);
   if (!text) return null;
   const started = processStartedAt(pid);
   if (started !== null && (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) < started) return null;
