@@ -201,6 +201,30 @@ const UNKNOWN_HOST = /No \S+ host key is known for /;
 const CONFIG_FORWARD = /^(localforward|remoteforward|dynamicforward) /m;
 /** bytes askSocket reads of an answer before refusing it: a recovery socket's answers are a few hundred */
 const SOCKET_ANSWER_MAX = 65_536;
+/**
+ * The longest `-EncodedCommand` sent on a command line. Past about 8 KB a command line fails twice over: cmd.exe, the
+ * default shell of Windows' OpenSSH, refuses one of 8191 characters or more ("The command line is too long."), and a
+ * multiplexed client on macOS, whose local sockets buffer 8 KB, can fail to hand its master the session's descriptors
+ * ("mm_send_fd: sendmsg(2): Message too long"), at random near that size. A longer script runs from a file
+ * (runPowerShellFile).
+ */
+export const INLINE_POWERSHELL_MAX = 4096;
+/** what a PowerShell started from a file takes: Windows caps a whole command line at 32767 characters */
+const FILE_POWERSHELL_MAX = 32_000;
+const encodePowerShell = (script: string): string => Buffer.from(script, "utf16le").toString("base64");
+/**
+ * The command that runs an encoded script from the file `name` in the account's home folder: Start-Process hands the
+ * new PowerShell this one's own standard streams, so what it prints and its exit code are the inline command's.
+ */
+export function powerShellFromFile(name: string): string {
+  return [
+    "$ProgressPreference = 'SilentlyContinue'",
+    `$path = Join-Path $HOME '${name}'`,
+    "$encoded = [IO.File]::ReadAllText($path)",
+    "Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue",
+    "exit (Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded -NoNewWindow -Wait -PassThru).ExitCode",
+  ].join("\n");
+}
 export const SOCKET_SSH_TOO_OLD = "Adding a PC to your account over SSH from Windows needs OpenSSH 9.4 or newer on this PC. Update Git for Windows (or OpenSSH), then try again.";
 
 /**
@@ -587,14 +611,33 @@ export class SshConnection {
   async runPowerShell(script: string, input?: Uint8Array | StreamInput, timeout = 90_000): Promise<string> {
     if (this.closed) throw new Error("SSH connection closed");
     // no progress bars: over a pipe PowerShell 5 serializes them to stderr as CLIXML
-    const encoded = Buffer.from(`[Console]::OutputEncoding = [Text.Encoding]::UTF8\n$ProgressPreference = 'SilentlyContinue'\n${script}`, "utf16le").toString("base64");
+    const encoded = encodePowerShell(`[Console]::OutputEncoding = [Text.Encoding]::UTF8\n$ProgressPreference = 'SilentlyContinue'\n${script}`);
     try {
-      const out = await this.exec([...(this.multiplexed ? [...this.base(), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"] : this.direct()), "-T", this.target.destination, `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}`], input, timeout);
+      const out = encoded.length <= INLINE_POWERSHELL_MAX
+        ? await this.execPowerShell(encoded, input, timeout)
+        : await this.runPowerShellFile(encoded, input, timeout);
       return out.replace(/\r\n/g, "\n");
     } catch (error) {
       if (error instanceof Error && error.message.includes("#< CLIXML")) throw new Error(decodeClixml(error.message), { cause: error });
       throw error;
     }
+  }
+  private execPowerShell(encoded: string, input: Uint8Array | StreamInput | undefined, timeout: number): Promise<string> {
+    return this.exec([...(this.multiplexed ? [...this.base(), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"] : this.direct()), "-T", this.target.destination, `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}`], input, timeout);
+  }
+  /**
+   * A script too long for one command line: its encoded form goes by sftp to a file in the account's home folder
+   * (where Windows sftp-server starts), and a short command reads it, deletes it and runs it exactly as the inline
+   * command would, in a PowerShell of its own, so its output, error stream and exit code are the same.
+   */
+  private async runPowerShellFile(encoded: string, input: Uint8Array | StreamInput | undefined, timeout: number): Promise<string> {
+    if (encoded.length > FILE_POWERSHELL_MAX) throw new Error("A PowerShell script for this PC is too long to run");
+    const name = `.ovis-ps-${randomBytes(8).toString("hex")}.txt`;
+    const local = join(this.makeDir(), name);
+    writeFileSync(local, encoded, { mode: 0o600 });
+    try { await this.sftpPut(local, name, timeout); }
+    finally { rmSync(local, { force: true }); }
+    return this.execPowerShell(encodePowerShell(powerShellFromFile(name)), input, timeout);
   }
   /**
    * A file to a Windows host, by sftp over the same connection. Its stdin cannot carry it:
@@ -605,8 +648,11 @@ export class SshConnection {
    */
   async upload(localPath: string, remotePath: string, timeout = 30 * 60_000): Promise<void> {
     if (this.closed) throw new Error("SSH connection closed");
-    if (/[\r\n"]/.test(localPath + remotePath)) throw new Error("Invalid characters for a remote path");
-    const remote = "/" + remotePath.replaceAll("\\", "/");
+    await this.sftpPut(localPath, "/" + remotePath.replaceAll("\\", "/"), timeout);
+  }
+  /** `remote` as sftp reads it: `/C:/…` for a drive-absolute path, or a bare name in the folder sftp-server starts in */
+  private async sftpPut(localPath: string, remote: string, timeout: number): Promise<void> {
+    if (/[\r\n"]/.test(localPath + remote)) throw new Error("Invalid characters for a remote path");
     const put = new TextEncoder().encode(`put "${sshPath(localPath)}" "${remote}"\n`);
     // sftp's -b adds BatchMode=yes after the options before it, and ssh keeps the first value
     const options = this.multiplexed

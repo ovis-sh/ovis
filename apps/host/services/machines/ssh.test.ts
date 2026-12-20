@@ -11,7 +11,7 @@ import { BRIDGE_PORT_TAKEN } from "./machine-setup.ts";
 import type { CompletionTracker } from "../../panes/completion.ts";
 import { MachineManager } from "./machines.ts";
 import type { PushService } from "../notify/push-payload.ts";
-import { forwardSaysReady, forwardUsesStderrFile, isLocalForwardBindFailure, MAX_FORWARD_PORT_RETRIES, posixRunCommand, refusalHint, SshConnection, sshClient, sshVerboseLine, stdioSocketForward, sweepSshDirs } from "./ssh.ts";
+import { forwardSaysReady, forwardUsesStderrFile, INLINE_POWERSHELL_MAX, isLocalForwardBindFailure, MAX_FORWARD_PORT_RETRIES, posixRunCommand, powerShellFromFile, refusalHint, SshConnection, sshClient, sshVerboseLine, stdioSocketForward, sweepSshDirs } from "./ssh.ts";
 import { posixHost, type HostInspection } from "./remote-host.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 
@@ -170,7 +170,16 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
     chmodSync(join(bin, "ssh"), 0o755);
     writeFileSync(join(bin, "ssh-keygen"), FAKE_SSH_KEYGEN);
     chmodSync(join(bin, "ssh-keygen"), 0o755);
-    writeFileSync(join(bin, "sftp"), `#!/bin/sh\nprintf 'sftp %s\\n' "$*" >> "$FAKE_DIR/calls"\ncat > /dev/null\n`);
+    // records its put and keeps a copy of the file it would send
+    writeFileSync(join(bin, "sftp"), String.raw`#!/bin/sh
+printf 'sftp %s\n' "$*" >> "$FAKE_DIR/calls"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$FAKE_DIR/sftp-in"
+  src=$(printf '%s' "$line" | sed -n 's/^put "\([^"]*\)".*/\1/p')
+  [ -n "$src" ] && [ -f "$src" ] && cp "$src" "$FAKE_DIR/sftp-put"
+done
+exit 0
+`);
     chmodSync(join(bin, "sftp"), 0o755);
     const saved = Object.fromEntries(["PATH", "OVIS_SSH", ...FAKE_KEYS].map((key) => [key, process.env[key]]));
     if (onPath) process.env["PATH"] = `${bin}:${saved["PATH"]}`;
@@ -223,6 +232,29 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
     // the sftp beside it, told to start that ssh rather than its own build's
     await ssh.upload(join(root, "calls"), String.raw`C:\Users\pc\bundle`);
     expect(calls().some((line) => line.startsWith(`sftp -S ${join(root, "bin", "ssh")} `))).toBe(true);
+  });
+
+  // cmd.exe refuses a command line of 8191 characters or more, and a multiplexed client on macOS can fail to hand its
+  // master one near 8 KB: a longer script goes by sftp, and a short command runs it from that file
+  it("keeps a short PowerShell script inline and sends a long one by sftp", async () => {
+    const { root, ssh, calls, ask } = fixture();
+    await ssh.start(ask("unused"));
+    expect(await ssh.runPowerShell("Write-Output 'short'")).toBe("ran\n");
+    const long = `Write-Output '${"x".repeat(INLINE_POWERSHELL_MAX)}'`;
+    expect(await ssh.runPowerShell(long)).toBe("ran\n");
+    const runs = calls().filter((line) => line.includes(" -EncodedCommand "));
+    expect(runs).toHaveLength(2);
+    const decode = (base64: string) => Buffer.from(base64, "base64").toString("utf16le");
+    expect(decode(runs[0]!.split(" -EncodedCommand ")[1]!)).toEndWith("Write-Output 'short'");
+    expect(runs[1]!.split(" -EncodedCommand ")[1]!.length).toBeLessThanOrEqual(INLINE_POWERSHELL_MAX);
+    // one put, to a bare name in the home folder sftp-server starts in, of the long script's encoded form
+    const puts = readFileSync(join(root, "sftp-in"), "utf8").trim().split("\n");
+    expect(puts).toHaveLength(1);
+    const [, local, remote] = puts[0]!.match(/^put "([^"]+)" "([^"]+)"$/)!;
+    expect(remote).toMatch(/^\.ovis-ps-[0-9a-f]{16}\.txt$/);
+    expect(existsSync(local!)).toBe(false);
+    expect(decode(readFileSync(join(root, "sftp-put"), "utf8"))).toEndWith(long);
+    expect(decode(runs[1]!.split(" -EncodedCommand ")[1]!)).toBe(powerShellFromFile(remote!));
   });
 
   it("adds nothing to a refusal when OVIS_SSH names the ssh, which may be Windows' own", async () => {
