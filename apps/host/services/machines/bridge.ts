@@ -97,18 +97,20 @@ function rootOnlyFolder(path: string, root: string, lstat: Lstat): string | null
   } catch { return null; }
 }
 
+const NIX_SYSTEM_TOOLS = "/run/current-system/sw/bin";
+
 /**
  * The PATH the POSIX check of the bridges folder finds the commands it runs in (id, stat, awk, ls, mkdir), whatever this
  * server's PATH says: /usr/bin and /bin, then NixOS's system profile, /run/current-system/sw/bin, which has them where
- * those two hold only env and sh (#7044). That one is named by the folder it leads to, and only when rootOnlyFolder holds
- * for it; exactly /usr/bin:/bin otherwise. It comes last, so a PC with a command in /usr/bin or /bin keeps that one
- * (nix-darwin makes this folder on a Mac too, GNU tools in it). No folder an account may write is ever named: not this
- * server's PATH, ~/.nix-profile/bin or /usr/local/bin (Homebrew gives it to the account on an Intel Mac). `root` and
- * `lstat` stand in for the PC's own in tests.
+ * those two hold only env and sh (#7044), only when rootOnlyFolder holds for it; exactly /usr/bin:/bin otherwise. It is
+ * named by its link path, not the store folder that path leads to, as root alone decides where the link path leads when
+ * the shell runs a command, while a store folder root later removes could be made again by an account in nixbld. It
+ * comes last, so a PC with a command in /usr/bin or /bin keeps that one (nix-darwin makes this folder on a Mac too, GNU
+ * tools in it). No folder an account may write is ever named: not this server's PATH, ~/.nix-profile/bin or
+ * /usr/local/bin (Homebrew gives it to the account on an Intel Mac). `root` and `lstat` stand in for the PC's own in tests.
  */
 export function systemTools(root = "/", lstat: Lstat = lstatSync): string {
-  const nix = rootOnlyFolder("/run/current-system/sw/bin", root, lstat);
-  return nix === null || nix.includes(":") ? "/usr/bin:/bin" : `/usr/bin:/bin:${nix}`;
+  return rootOnlyFolder(NIX_SYSTEM_TOOLS, root, lstat) === null ? "/usr/bin:/bin" : `/usr/bin:/bin:${NIX_SYSTEM_TOOLS}`;
 }
 
 /** The folders a bridges folder was checked through, home folder first, each with the device and inode it was checked as. */
