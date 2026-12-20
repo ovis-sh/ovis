@@ -11,6 +11,7 @@ const MAX_LINES = 2048;
 const TAIL_BYTES = 64 * 1024;
 const READ_MS = 250;
 const MAX_WAITING = 64;
+const MAX_UNREADABLE = 16;
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -24,13 +25,22 @@ export interface AgyDeliveryAnchor {
   observedSize: number;
   observedPrefix: string;
   rejected: boolean;
+  /** Wall-clock time of the capture, before Enter: an input agy stamped earlier is not this send's. */
+  at: number;
+  /** Reads that could not be made, which prove nothing either way. */
+  unreadable: number;
   /** The ledger's size at the Enter's write guard, where agy's own steps had grown it: nothing before it is this send's. */
   enter?: number;
   /** The step of the input that proved this send. */
   matched?: number;
 }
 
-const inTime = (deadline: number): void => { if (Date.now() >= deadline) throw new Error("Agy receipt read expired"); };
+/** A read that could not be made, unlike a ledger that proves another input, process or file. */
+class AgyReceiptUnreadable extends Error {}
+const TRANSIENT_CODES = new Set(["EAGAIN", "EWOULDBLOCK", "EINTR", "EIO", "EBUSY", "EMFILE", "ENFILE", "ENOMEM", "ETIMEDOUT"]);
+const unreadable = (error: unknown): boolean => error instanceof AgyReceiptUnreadable
+  || (error instanceof Error && TRANSIENT_CODES.has(String((error as NodeJS.ErrnoException).code)));
+const inTime = (deadline: number): void => { if (Date.now() >= deadline) throw new AgyReceiptUnreadable("Agy receipt read expired"); };
 const sameFile = (a: BigIntStats, b: BigIntStats): boolean => a.isFile() && b.isFile() && a.dev === b.dev && a.ino === b.ino;
 const unchanged = (a: BigIntStats, b: BigIntStats): boolean => sameFile(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 
@@ -39,7 +49,7 @@ async function bytesAt(file: FileHandle, start: number, length: number, deadline
   for (let offset = 0; offset < length;) {
     inTime(deadline);
     const { bytesRead } = await file.read(bytes, offset, length - offset, start + offset);
-    if (bytesRead === 0) throw new Error("Short Agy receipt read");
+    if (bytesRead === 0) throw new AgyReceiptUnreadable("Short Agy receipt read");
     offset += bytesRead;
   }
   inTime(deadline);
@@ -89,7 +99,8 @@ export async function agyFirstRequest(store: AgyStore): Promise<string | null> {
 
 /** Returning to the same process and log starts a new visit. Only the pre-Enter visit can acknowledge this send. */
 export async function captureAgyDelivery(pane: HerdrPane): Promise<AgyDeliveryAnchor | null> {
-  const deadline = Date.now() + READ_MS;
+  const at = Date.now();
+  const deadline = at + READ_MS;
   let file: FileHandle | undefined;
   try {
     const store = await resolveAgyStore(pane);
@@ -115,7 +126,7 @@ export async function captureAgyDelivery(pane: HerdrPane): Promise<AgyDeliveryAn
     inTime(deadline);
     if (agyVisit(pane.pane_id) !== visit) return null;
     return { store: { ...store }, visit, file: before, size, prefix, step,
-      observedSize: size, observedPrefix: prefix, rejected: false };
+      observedSize: size, observedPrefix: prefix, rejected: false, at, unreadable: 0 };
   } catch { return null; }
   finally { await file?.close().catch(() => {}); }
 }
@@ -201,13 +212,22 @@ export async function agyDeliveryAccepted(pane: Pick<HerdrPane, "agent" | "pane_
       if (value.type !== "USER_INPUT" || claimed?.has(step)) continue;
       if (++users > 1 && claimed) continue;
       // An input written before the Enter is another client's, even after the write guard let agy's own steps pass.
-      if (users > 1 || start < (anchor.enter ?? anchor.size) || value.source !== "USER_EXPLICIT" || value.status !== "DONE"
+      // So is one agy stamped before the capture, to the second (as Codex's and Pi's receipts compare their stamps).
+      const stamped = typeof value.created_at === "string" ? Date.parse(value.created_at) : Number.NaN;
+      if (users > 1 || start < (anchor.enter ?? anchor.size) || stamped < Math.floor(anchor.at / 1000) * 1000
+        || value.source !== "USER_EXPLICIT" || value.status !== "DONE"
         || typeof value.content !== "string" || agyUserText(value.content) !== text) throw new Error("Ambiguous Agy user input");
       matched = step;
     }
     if (matched !== undefined) anchor.matched = matched;
     return matched !== undefined;
-  } catch { anchor.rejected = true; return false; }
+  } catch (error) {
+    // A read that could not be made proves nothing: the receipt waits for the next one, a bounded number of times.
+    // A store that could not be resolved is not one of them: agy-store has then ended the visit (resolveAgyStore).
+    if (unreadable(error) && ++anchor.unreadable <= MAX_UNREADABLE) return false;
+    anchor.rejected = true;
+    return false;
+  }
   finally { await file?.close().catch(() => {}); }
 }
 
@@ -236,19 +256,30 @@ export class AgyDeliveries<T> {
 
   has(pane: string): boolean { return this.panes.has(pane); }
 
-  /** The sends whose record the ledger shows now. One that can no longer be proven is dropped: its row stays for review. */
-  async reconcile(pane: string): Promise<T[]> {
+  /** The pane ended, moved, or its terminal changed: what waited there is confirmed by nothing (as CodexDeliveries). */
+  invalidate(pane: string): void { this.panes.delete(pane); }
+
+  /**
+   * The sends whose record the ledger shows now, of rows still `held` for them. One that can no longer be proven, or
+   * whose row is gone, is dropped without claiming a record: its row (if any) stays for review.
+   */
+  async reconcile(pane: string, held: (value: T) => boolean): Promise<T[]> {
     const entry = this.panes.get(pane);
     if (!entry) return [];
     const confirmed: T[] = [];
     for (const receipt of [...entry.waiting]) {
-      if (await agyDeliveryAccepted({ pane_id: pane, agent: "agy" }, receipt.anchor, receipt.text, entry.claimed) === true) {
+      const accepted = held(receipt.value) && await agyDeliveryAccepted({ pane_id: pane, agent: "agy" }, receipt.anchor, receipt.text, entry.claimed);
+      // The pane may end during the read: nothing is confirmed after that. Agy records inputs in order, so a send
+      // whose record is not read yet (or could not be read) keeps the later ones waiting behind it.
+      if (this.panes.get(pane) !== entry) return [];
+      const live = held(receipt.value);
+      if (live && accepted === true) {
         entry.claimed.add(receipt.anchor.matched!);
         confirmed.push(receipt.value);
-      } else if (!receipt.anchor.rejected) continue;
+      } else if (live && !receipt.anchor.rejected) break;
       entry.waiting.splice(entry.waiting.indexOf(receipt), 1);
     }
-    if (entry.waiting.length === 0 && this.panes.get(pane) === entry) this.panes.delete(pane);
+    if (entry.waiting.length === 0) this.panes.delete(pane);
     return confirmed;
   }
 }

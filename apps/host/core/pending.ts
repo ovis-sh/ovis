@@ -293,8 +293,10 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   /** Agy's ledger shows the input of a Send now its steering window left unconfirmed (#6898): that row alone is settled. */
   async function reconcileAgyDeliveries(paneId: string): Promise<void> {
     if (!agyTyped.has(paneId)) return;
+    // only a row still held for its receipt, uncertain, in this pane: a discarded or settled one's receipt claims nothing
+    const held = (item: PendingItem): boolean => pending.get(item.owner, paneId, item.message.id) === item && item.message.state === "uncertain";
     await serialize(paneId, async () => {
-      for (const item of await agyTyped.reconcile(paneId)) if (item.paneId === paneId) pending.confirmRecorded(item, () => true);
+      for (const item of await agyTyped.reconcile(paneId, held)) pending.confirmRecorded(item, () => true);
     }).catch(() => { /* A failed read confirms nothing; the next ledger change reads again. */ });
   }
 
@@ -566,6 +568,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     // transcript confirmation and makes the saved receipt dismissible.
     failPi(paneId, piTyped.get(paneId) ?? []);
     codexTyped.invalidate(paneId);
+    agyTyped.invalidate(paneId);
     if (fault.code === "pane_not_found") {
       for (const message of pending.list(FIRST_MESSAGE_OWNER, paneId)) {
         const item = pending.get(FIRST_MESSAGE_OWNER, paneId, message.id);

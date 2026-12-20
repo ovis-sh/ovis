@@ -566,6 +566,97 @@ describe("Send now on a working agy (#4325)", () => {
     expect(d.typed).toEqual(["paste:X", "Enter"]);
   });
 
+  // A receipt follows its row (#6898): it claims no record once that row is no longer held for it.
+  const queuedSendNow = async (d: ReturnType<typeof pane>): Promise<string> => {
+    await d.queue("X");
+    const row = (d.delivery.pending.list(d.page as never, "p") as Row[]).find((candidate) => candidate.state === "queued")!;
+    await d.delivery.pendingFrames["pending-action"](d.page as never, { type: "pending-action", id: 900 + d.results.length, pane_id: "p", pending_id: row.id, action: "steer" } as never);
+    await d.settled();
+    expect(d.results.at(-1)).toEqual({ ok: false, code: "agy_send_now_queued" });
+    return row.id;
+  };
+  const rowsOf = (d: ReturnType<typeof pane>, paneId: string): string[] =>
+    (d.delivery.pending.list(d.page as never, paneId) as Row[]).map((row) => `${row.id} ${row.state}`);
+
+  it("drops a waiting receipt when herdr moves its pane, so it claims no record under the old id (#6898)", async () => {
+    const { d, store, path } = receipt();
+    d.resolve.mockResolvedValue(store);
+    d.event("working");
+    const moved = await queuedSendNow(d);
+    d.delivery.movePendingPane("p", "q");
+    d.event("working");
+    // the old id's next Send now of the same text, which the record that comes is the first input after
+    const next = await queuedSendNow(d);
+    appendFileSync(path, input("X", 0));
+    await d.transcriptChanged();
+    await d.delivery.reconcileAgyDeliveries("q");
+    await d.settled();
+    expect(rowsOf(d, "p")).toEqual([]);
+    expect(d.delivery.pending.outcome(d.page as never, "p", next)).toBe("consumed");
+    // the moved row's visit was the old id's: it waits for review under the new id
+    expect(rowsOf(d, "q")).toEqual([`${moved} uncertain`]);
+    expect(d.typed).toEqual(["paste:X", "Enter", "paste:X", "Enter"]);
+  });
+
+  it("drops a waiting receipt when its pane ends: the row stays for review (#6898)", async () => {
+    const { d, store, path } = receipt();
+    d.resolve.mockResolvedValue(store);
+    d.event("working");
+    const id = await queuedSendNow(d);
+    d.delivery.holdPendingPane("p", { code: "pane_not_found", message: "The pane ended; its pending messages were not sent" });
+    appendFileSync(path, input("X", 0));
+    await d.transcriptChanged();
+    expect(rowsOf(d, "p")).toEqual([`${id} uncertain`]);
+    expect(d.typed).toEqual(["paste:X", "Enter"]);
+  });
+
+  it("drops a waiting receipt when the terminal server is replaced, so it claims no later record (#6898)", async () => {
+    const { d, store, path } = receipt();
+    d.resolve.mockResolvedValue(store);
+    d.event("working");
+    await queuedSendNow(d);
+    // status.ts: lifetime.register(pending, input => input.replaced(holdPendingPane))
+    d.delivery.pending.replaced((paneId, fault) => d.delivery.holdPendingPane(paneId, fault));
+    d.event("working");
+    const next = await queuedSendNow(d);
+    appendFileSync(path, input("X", 0));
+    await d.transcriptChanged();
+    expect(rowsOf(d, "p")).toEqual([]);
+    expect(d.delivery.pending.outcome(d.page as never, "p", next)).toBe("consumed");
+  });
+
+  it("drops the receipt of a row discarded before its record came, so it claims nothing (#6898)", async () => {
+    const { d, store, path } = receipt();
+    d.resolve.mockResolvedValue(store);
+    d.event("working");
+    const discarded = await queuedSendNow(d);
+    await d.delivery.pendingFrames["pending-action"](d.page as never, { type: "pending-action", id: 990, pane_id: "p", pending_id: discarded, action: "discard" } as never);
+    expect(d.results.at(-1)).toEqual({ ok: true });
+    const next = await queuedSendNow(d);
+    appendFileSync(path, input("X", 0));
+    await d.transcriptChanged();
+    expect(rowsOf(d, "p")).toEqual([]);
+    expect(d.delivery.pending.outcome(d.page as never, "p", next)).toBe("consumed");
+    expect(d.typed).toEqual(["paste:X", "Enter", "paste:X", "Enter"]);
+  });
+
+  it("keeps the receipt through a ledger read that could not be made, and settles the row on the next (#6898)", async () => {
+    const { d, store, path } = receipt();
+    d.resolve.mockResolvedValue(store);
+    d.event("working");
+    const id = await queuedSendNow(d);
+    appendFileSync(path, input("X", 0));
+    // the process lookup outlasts the read's 250 ms budget once: the clock moves past it during the lookup
+    let late: { mockRestore: () => void } | undefined;
+    d.resolve.mockImplementationOnce(async () => { late = spyOn(Date, "now").mockReturnValue(Date.now() + 1000); return store; });
+    await d.transcriptChanged();
+    late?.mockRestore();
+    expect(rowsOf(d, "p")).toEqual([`${id} uncertain`]);
+    await d.transcriptChanged();
+    expect(rowsOf(d, "p")).toEqual([]);
+    expect(d.delivery.pending.outcome(d.page as never, "p", id)).toBe("consumed");
+  });
+
   // agy holds what Enter queues while its turn waits on a subagent or a background task (its changelog: "Waiting on ...",
   // "Send Now still sends right away"), and draws its subagents' rows above its prompt box: a queued row Ovis does not
   // find where it reads it gets no alt+m, and the message waits in agy's own queue. The row says so, never a silent sent

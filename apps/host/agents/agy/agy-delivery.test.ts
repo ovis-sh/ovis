@@ -313,12 +313,12 @@ describe("Agy sends waiting for their own record", () => {
     const deliveries = new AgyDeliveries<string>();
     deliveries.track("p", await log.capture(), text, "first");
     deliveries.track("p", await log.capture(), text, "second");
-    expect(await deliveries.reconcile("p")).toEqual([]);
+    expect(await deliveries.reconcile("p", () => true)).toEqual([]);
     await appendFile(log.path, record(1));
-    expect(await deliveries.reconcile("p")).toEqual(["first"]);
-    expect(await deliveries.reconcile("p")).toEqual([]);
+    expect(await deliveries.reconcile("p", () => true)).toEqual(["first"]);
+    expect(await deliveries.reconcile("p", () => true)).toEqual([]);
     await appendFile(log.path, record(2) + record(3, { type: "PLANNER_RESPONSE", content: "Checking." }));
-    expect(await deliveries.reconcile("p")).toEqual(["second"]);
+    expect(await deliveries.reconcile("p", () => true)).toEqual(["second"]);
     expect(deliveries.has("p")).toBe(false);
   });
 
@@ -328,7 +328,7 @@ describe("Agy sends waiting for their own record", () => {
     deliveries.track("p", await log.capture(), text, "first");
     deliveries.track("p", await log.capture(), "next", "second");
     await appendFile(log.path, record(1) + record(2, { content: "next" }));
-    expect(await deliveries.reconcile("p")).toEqual(["first", "second"]);
+    expect(await deliveries.reconcile("p", () => true)).toEqual(["first", "second"]);
   });
 
   it("takes the inputs after a send's own as later ones'", async () => {
@@ -336,7 +336,7 @@ describe("Agy sends waiting for their own record", () => {
     const deliveries = new AgyDeliveries<string>();
     deliveries.track("p", await log.capture(), text, "sent");
     await appendFile(log.path, record(1) + record(2, { content: "typed in the terminal afterwards" }));
-    expect(await deliveries.reconcile("p")).toEqual(["sent"]);
+    expect(await deliveries.reconcile("p", () => true)).toEqual(["sent"]);
   });
 
   it("leaves an earlier send waiting when the record was taken by a later send's steering window", async () => {
@@ -347,9 +347,9 @@ describe("Agy sends waiting for their own record", () => {
     await appendFile(log.path, record(1));
     expect(await agyDeliveryAccepted(pane, later, text)).toBe(true);
     deliveries.track("p", later, text, "later");
-    expect(await deliveries.reconcile("p")).toEqual([]);
+    expect(await deliveries.reconcile("p", () => true)).toEqual([]);
     await appendFile(log.path, record(2));
-    expect(await deliveries.reconcile("p")).toEqual(["waiting"]);
+    expect(await deliveries.reconcile("p", () => true)).toEqual(["waiting"]);
   });
 
   it("drops a send whose first input after its Enter is another one, even when its own follows", async () => {
@@ -357,7 +357,7 @@ describe("Agy sends waiting for their own record", () => {
     const deliveries = new AgyDeliveries<string>();
     deliveries.track("p", await log.capture(), text, "sent");
     await appendFile(log.path, record(1, { content: "typed in the terminal" }) + record(2));
-    expect(await deliveries.reconcile("p")).toEqual([]);
+    expect(await deliveries.reconcile("p", () => true)).toEqual([]);
     expect(deliveries.has("p")).toBe(false);
   });
 
@@ -373,7 +373,7 @@ describe("Agy sends waiting for their own record", () => {
       log.visit.mockReturnValue("second");
       await appendFile(log.path, record(1));
     }
-    expect(await deliveries.reconcile("p")).toEqual([]);
+    expect(await deliveries.reconcile("p", () => true)).toEqual([]);
     expect(deliveries.has("p")).toBe(false);
   });
 
@@ -385,5 +385,72 @@ describe("Agy sends waiting for their own record", () => {
     checkAgyDeliveryStart(anchor);
     deliveries.track("p", anchor, text, "sent");
     expect(deliveries.has("p")).toBe(false);
+  });
+
+  it("takes no input agy stamped before the capture, compared to the second", async () => {
+    const log = await ledger();
+    const earlier = await log.capture();
+    await appendFile(log.path, record(1, { created_at: new Date(Math.floor(earlier.at / 1000) * 1000 - 1).toISOString() }));
+    expect(await agyDeliveryAccepted(pane, earlier, text)).toBe(false);
+    expect(earlier.rejected).toBe(true);
+    const anchor = await log.capture();
+    await appendFile(log.path, record(2, { created_at: new Date(Math.floor(anchor.at / 1000) * 1000).toISOString() }));
+    expect(await agyDeliveryAccepted(pane, anchor, text)).toBe(true);
+  });
+
+  it("drops a receipt whose row is no longer held without claiming its record", async () => {
+    const log = await ledger();
+    const deliveries = new AgyDeliveries<string>();
+    deliveries.track("p", await log.capture(), text, "discarded");
+    deliveries.track("p", await log.capture(), text, "held");
+    await appendFile(log.path, record(1));
+    expect(await deliveries.reconcile("p", (value) => value === "held")).toEqual(["held"]);
+    expect(deliveries.has("p")).toBe(false);
+  });
+
+  it("confirms nothing once the pane ends during the read", async () => {
+    const log = await ledger();
+    const deliveries = new AgyDeliveries<string>();
+    deliveries.track("p", await log.capture(), text, "sent");
+    await appendFile(log.path, record(1));
+    log.resolve.mockImplementationOnce(async () => { deliveries.invalidate("p"); return log.store; });
+    expect(await deliveries.reconcile("p", () => true)).toEqual([]);
+    expect(deliveries.has("p")).toBe(false);
+  });
+
+  it("keeps a receipt through reads that could not be made, at most sixteen of them", async () => {
+    const log = await ledger();
+    const deliveries = new AgyDeliveries<string>();
+    deliveries.track("p", await log.capture(), text, "sent");
+    await appendFile(log.path, record(1));
+    let clock = Date.now();
+    // every read outlasts its 250 ms budget
+    const time = spyOn(Date, "now").mockImplementation(() => (clock += 300));
+    expect(await deliveries.reconcile("p", () => true)).toEqual([]);
+    expect(deliveries.has("p")).toBe(true);
+    time.mockRestore();
+    expect(await deliveries.reconcile("p", () => true)).toEqual(["sent"]);
+    const never = new AgyDeliveries<string>();
+    never.track("p", await log.capture(), text, "late");
+    await appendFile(log.path, record(2));
+    spyOn(Date, "now").mockImplementation(() => (clock += 300));
+    for (let read = 1; read <= 16; read++) await never.reconcile("p", () => true);
+    expect(never.has("p")).toBe(true);
+    await never.reconcile("p", () => true);
+    expect(never.has("p")).toBe(false);
+  });
+
+  it("keeps a later send waiting behind one whose read could not be made", async () => {
+    const log = await ledger();
+    const deliveries = new AgyDeliveries<string>();
+    deliveries.track("p", await log.capture(), text, "first");
+    deliveries.track("p", await log.capture(), text, "second");
+    await appendFile(log.path, record(1));
+    // the first read's lookup outlasts its 250 ms budget: the clock moves past it, and stays there for the next read
+    let late: { mockRestore: () => void } | undefined;
+    log.resolve.mockImplementationOnce(async () => { late = spyOn(Date, "now").mockReturnValue(Date.now() + 1000); return log.store; });
+    expect(await deliveries.reconcile("p", () => true)).toEqual([]);
+    late?.mockRestore();
+    expect(await deliveries.reconcile("p", () => true)).toEqual(["first"]);
   });
 });
