@@ -6,13 +6,25 @@ import { SETTLE_FALLBACK_MS } from "./ghostty/settledCursor.ts";
 import { viewRows } from "./terminalScreen.ts";
 import { dispatchTouch, PANE, terminalMountHarness, type LayoutBox } from "./useTerminalMount.fixture.ts";
 import { predictionStatus } from "./predictionStatus.ts";
+import { PTY_ACK_QUIET_MS } from "./ws.ts";
 import { beginLayoutResize } from "./resizeHold.ts";
 
 describe("useTerminalMount pane geometry", () => {
-  const { mountTerminal } = terminalMountHarness();
+  const { mountTerminal, holdTimers } = terminalMountHarness();
+
+  // Coalesce all writes in the burst, even when parsing them takes several turns of a busy event loop.
+  function quietAck() {
+    const clock = holdTimers(ms => ms === PTY_ACK_QUIET_MS);
+    return (frames: readonly { type: string }[]) => {
+      clock.advance(PTY_ACK_QUIET_MS - 1);
+      expect(frames.some(frame => frame.type === "pty-ack")).toBe(false);
+      clock.advance(1);
+    };
+  }
 
   it("delivers compressed bytes through the mount and acknowledges the parsed frame before plain echo", async () => {
     const { term, ws, receivePty } = await mountTerminal({ cols: 80, rows: 24 });
+    const flushAck = quietAck();
     const write = spyOn(term, "write");
     const data = new TextEncoder().encode("progress\r".repeat(80) + "\x1b[2K한글 ");
     const flow = { stream_id: "stream", offset: data.length };
@@ -20,6 +32,7 @@ describe("useTerminalMount pane geometry", () => {
       ws.receive({ type: "pty-data", pane_id: PANE, data: "", zstd: Buffer.from(Bun.zstdCompressSync(data)).toString("base64"), flow });
       expect(ws.sent.some((message) => message.type === "pty-ack")).toBe(false);
       await new Promise<void>((resolve) => term.write("", resolve));
+      flushAck(ws.sent);
       expect(ws.sent.filter((message) => message.type === "pty-ack")).toEqual([{ type: "pty-ack", pane_id: PANE, ...flow }]);
       await receivePty("$");
       expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("한글 $");
@@ -51,6 +64,7 @@ describe("useTerminalMount pane geometry", () => {
 
   it.each([80, 100])("settles only fresh output after a queued observer resize and a return or promotion to %d columns", async (cols) => {
     const { term, ws, deps } = await mountTerminal({ cols: 80, rows: 24, deps: { observeRef: { current: true } } });
+    const flushAck = quietAck();
     const settled: [number, boolean][] = [];
     deps.onInputRowFrameRef.current = () => settled.push([viewRows(term).cursorX, deps.frameGateRef.current.reflowing]);
     const geometry = (cols: number) => ws.receive({ type: "pane-geometry", pane_id: PANE, cols, rows: 24 });
@@ -78,7 +92,8 @@ describe("useTerminalMount pane geometry", () => {
       geometry(cols);
       paint(5);
     });
-    expect(ws.sent.filter(frame => frame.type === "pty-ack").map(frame => frame.offset)).toEqual([1, 2, 3, 4, 5]);
+    flushAck(ws.sent);
+    expect(ws.sent.filter(frame => frame.type === "pty-ack").map(frame => frame.offset)).toEqual([5]);
     expect(settled).toEqual([[3, true], [4, false]]);
   });
 
@@ -717,14 +732,19 @@ describe("desktop wheel travel in a mouse-reporting terminal", () => {
 
   const up = "\x1b[<64;5;3M";
   const down = "\x1b[<65;5;3M";
-  for (const agent of [...SUPPORTED_AGENT_KINDS, "gentle-shell"]) for (const terminalHistory of [false, true]) {
-    const reports = terminalHistory && ["codex", "claude", "pi", "gentle-shell"].includes(agent) ? 3 : 1;
-    it(`scrolls ${agent} on ${terminalHistory ? "herdr-core" : "herdr"} at the selected speed without scaling touch steps`, async () => {
-      const { wheel, deps } = await fullscreen(agent, terminalHistory);
-      expect(wheel(-120)).toBe(up.repeat(reports));
-      deps.wheelStateRef.current.speed = 2;
-      expect(wheel(120)).toBe(down.repeat(reports * 2));
-      expect(wheel(-1, { deltaMode: 1 }, false)).toBe(up);
+  for (const terminalHistory of [false, true]) {
+    it(`scrolls each agent on ${terminalHistory ? "herdr-core" : "herdr"} at the selected speed without scaling touch steps`, async () => {
+      const { wheel, deps } = await fullscreen("claude", terminalHistory);
+      // A pane can change agents without remounting its terminal.
+      for (const agent of [...SUPPORTED_AGENT_KINDS, "gentle-shell"]) {
+        deps.agentRef.current = agent;
+        const reports = terminalHistory && ["codex", "claude", "pi", "gentle-shell"].includes(agent) ? 3 : 1;
+        expect(wheel(-120), agent).toBe(up.repeat(reports));
+        deps.wheelStateRef.current.speed = 2;
+        expect(wheel(120), agent).toBe(down.repeat(reports * 2));
+        expect(wheel(-1, { deltaMode: 1 }, false), agent).toBe(up);
+        deps.wheelStateRef.current.speed = 1;
+      }
     });
   }
 
@@ -963,5 +983,17 @@ describe("useTerminalMount deferred layout resize refit", () => {
     expect(host.hasAttribute("data-folded")).toBe(true);
     expect(host.scrollLeft).toBe(0);
     expect(ws.sent.some((frame) => frame.type === "resize")).toBe(false);
+  });
+
+  it("mounts GhosttyTerminal with default lineHeight scale, cursorBlink enabled, and scrollback 0", async () => {
+    const { term } = await mountTerminal({ cols: 80, rows: 24 });
+    expect(term.options.scrollback).toBe(0);
+    expect(term.options.cursorBlink).toBe(true);
+    expect(term.options.lineHeight).toBe(1.1);
+
+    const custom = await mountTerminal({ cols: 80, rows: 24, deps: { terminalLineHeight: 1.35 } });
+    expect(custom.term.options.lineHeight).toBe(1.35);
+    custom.deps.fitRef.current?.fit();
+    expect(custom.term.options.lineHeight).toBe(1.35);
   });
 });

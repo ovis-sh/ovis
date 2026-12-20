@@ -2,6 +2,8 @@ import { SYNC_HOLD_MS } from "./redrawHold.ts";
 
 /** how long one task parses output before it lets the page draw and take input (xterm's write buffer budget) */
 const WRITE_BUDGET_MS = 12;
+/** if the hold timer fired this much past its deadline (behind a main-thread stall), yield 1 task for incoming close bytes */
+const LATE_TIMER_MS = 50;
 
 interface Pending { readonly data: string | Uint8Array; readonly callback: (() => void) | undefined }
 
@@ -18,8 +20,8 @@ export interface WriteQueueHost {
 /**
  * Output is parsed in a task of its own, after the event that wrote it, as xterm's write buffer parses it: a listener
  * the same message reaches after the mount's (a browser script's) sees it before its frame is parsed and told, and a
- * long run of frames yields to the page every WRITE_BUDGET_MS. A synchronized update left open past a second is ended,
- * as xterm ends one, so the screen does not stay frozen.
+ * long run of frames yields to the page every WRITE_BUDGET_MS. A synchronized update (DEC 2026) gets one
+ * deadline from its opening marker. If the close is missing, even a busy program must show its output.
  */
 export class WriteQueue {
   private readonly entries: (Pending | undefined)[] = [];
@@ -75,28 +77,37 @@ export class WriteQueue {
     if (this.holdTimer !== null) clearTimeout(this.holdTimer);
     this.holdTimer = null;
     if (!held) return;
+    const deadline = performance.now() + SYNC_HOLD_MS;
     this.holdTimer = setTimeout(() => {
-      this.holdTimer = null;
-      // what reached the terminal before the timeout may close the block: those writes, and no later ones, are parsed
-      // first while the block is open, so a frame that arrived whole is drawn whole (bytes a picture's conversion still
-      // holds back are not waited for)
-      const queued = this.entries.length - this.head;
-      try {
-        if (queued > 0 && this.host.parsing() && !this.inDrain) {
-          if (this.draining !== null) clearTimeout(this.draining);
-          this.drainWrites({ budget: Number.POSITIVE_INFINITY, entries: queued, whileHeld: true });
-        }
-      } finally {
-        // unless closed by what was queued, or a new block opened in it has a timeout of its own
-        if (this.holdTimer === null && this.host.syncOutput()) this.host.releaseHold();
-      }
+      // After a main-thread stall give an incoming close one task to reach the queue.
+      if (performance.now() - deadline > LATE_TIMER_MS) this.holdTimer = setTimeout(() => this.onHoldTimeout(), 0);
+      else this.onHoldTimeout();
     }, SYNC_HOLD_MS);
+  }
+
+  private onHoldTimeout(): void {
+    this.holdTimer = null;
+    // what reached the terminal before the timeout may close the block: those writes, and no later ones, are parsed
+    // first while the block is open, so a frame that arrived whole is drawn whole (bytes a picture's conversion still
+    // holds back are not waited for)
+    const queued = this.entries.length - this.head;
+    try {
+      if (queued > 0 && this.host.parsing() && !this.inDrain) {
+        if (this.draining !== null) clearTimeout(this.draining);
+        this.drainWrites({ budget: Number.POSITIVE_INFINITY, entries: queued, whileHeld: true });
+      }
+    } finally {
+      // unless closed by what was queued, or a new block opened in it has a timeout of its own
+      if (this.holdTimer === null && this.host.syncOutput()) this.host.releaseHold();
+    }
   }
 
   dispose(): void {
     if (this.holdTimer !== null) clearTimeout(this.holdTimer);
+    this.holdTimer = null;
     this.entries.length = 0;
     this.head = 0;
     if (this.draining !== null) clearTimeout(this.draining);
+    this.draining = null;
   }
 }

@@ -145,6 +145,9 @@ describe("buildSnapshot", () => {
       spaces: [{ id: "s1", name: "", ...(folder === undefined ? {} : { folder }), tabs: [{ id: "s1t1", name: "", root: block("t1") }] }],
     }, "0.1.17").workspaces[0]!.label;
     expect(adopted("D:\\work\\web")).toBe("web");
+    for (const path of ["D:\\a_Z7\\한-é", "D:/a_Z7/한-é", "D:\\a_Z7\\한-é\\", "D:/a_Z7/한-é/"]) {
+      expect(adopted(path), path).toBe("한-é");
+    }
     expect(adopted()).toBe("api");
   });
 
@@ -271,6 +274,11 @@ describe("buildSnapshot", () => {
       { spaces: [{ id: "s1", name: "a", tabs: [{ id: "s1t1", name: "", root: { type, id: "r", children } }] }] }, "0.1.17",
     ).layouts[0]!.panes.map((pane) => type === "column" ? pane.rect.height : pane.rect.width);
     const sized = (address: string, size: unknown) => ({ ...block(address), size });
+    for (const type of ["row", "column"]) {
+      for (const [px, weight] of [[110, 1], [333, 11], [890, 40]] as const) {
+        expect(heights([sized("t1", { px }), sized("t2", { weight })], type), type).toEqual([px, 1000 - px]);
+      }
+    }
     expect(heights([block("t1"), sized("t2", { px: 200 })])).toEqual([800, 200]);
     expect(heights([sized("t1", { weight: 0.5 }), sized("t2", { px: 200 })])).toEqual([800, 200]);
     expect(heights([sized("t1", { weight: 1 }), sized("t2", { px: 300 }), sized("t3", { weight: 3 })], "row")).toEqual([175, 300, 525]);
@@ -596,4 +604,13 @@ describe("keyBytes", () => {
       .toEqual(["x", "A", "한", " ", "\r", "\t", "\x7f", "+", "+", "\x1b|", "\x1b+"]);
     for (const key of ["\x7f", "\x1b", "esc", "Up", "ctrl+enter", "shift+tab", "ctrl+c", "C-d", "alt+x", "ctrl+|", "constructor", "ctrl+alt+shift+left"]) expect(keyBytes(key)).toBeNull();
   });
+});
+
+it("agrees with the sidebar about an unread finish next to a working agent", () => {
+  const layout = { spaces: [{ id: "s", tabs: [{ id: "t", root: { type: "row", id: "r", children: [block("t1"), block("t2")] } }] }] };
+  const snapshot = buildSnapshot([
+    terminal("t1", { status: { app: "claude", state: "working" } }),
+    terminal("t2", { status: { app: "codex", state: "done" } }),
+  ], layout, "0.1.23");
+  expect([snapshot.tabs[0]?.agent_status, snapshot.workspaces[0]?.agent_status]).toEqual(["done", "done"]);
 });

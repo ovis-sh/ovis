@@ -14,7 +14,7 @@ import type { PredictiveEcho } from "./terminalInput/predict.ts";
 import type { RendererChoice } from "./ghostty/rendererPick.ts";
 import type { WebLinkTarget } from "./webPanel.ts";
 import type { FileOpenTarget } from "./filePresentation.ts";
-import type { CLAUDE_EFFORTS, CODEX_EFFORTS, AgentModels, AgentPermissions, ClaudeLaunchMode, CodexLaunchMode } from "./agentLaunchMode.ts";
+import type { CLAUDE_EFFORTS, CODEX_EFFORTS, LaunchDefaultsByAgent, AgentPermissions, ClaudeLaunchMode, CodexLaunchMode } from "./agentLaunchMode.ts";
 
 export type Density = "compact" | "comfortable";
 export type PhoneTabs = "row" | "header";
@@ -123,6 +123,8 @@ export interface Settings {
   customThemes: CustomThemes;
   markdownStyle: MarkdownStyle;
   terminalFontSize: number;
+  /** vertical line-height multiplier for terminal rows on this device (1.0–1.6, default 1.1); kept in its own key (TERMINAL_LINE_HEIGHT_STORAGE_KEY) */
+  terminalLineHeight: number;
   /** mouse reports sent to herdr per wheel event in the terminal: 1 is what xterm sends by itself */
   terminalWheelSpeed: number;
   /** the history a herdr-core terminal pane keeps on this device, in MB (one of TERMINAL_SCROLLBACK_MB_CHOICES); a
@@ -259,7 +261,7 @@ export interface Settings {
   /** Settings -> Permissions: the permission flag each other agent starts with from Ovis (lib/agentLaunchMode.ts AGENT_PERMISSIONS); an agent absent adds none */
   agentPermissions: AgentPermissions;
   /** Settings -> Models: the model and effort each agent other than Claude Code and Codex starts with (lib/agentLaunchMode.ts) */
-  agentModels: AgentModels;
+  agentModels: LaunchDefaultsByAgent;
 }
 
 export const DIFF_STYLES = ["unified", "split"] as const;
@@ -311,7 +313,8 @@ export const DEFAULT_SETTINGS: Settings = {
   lightTheme: DEFAULT_THEME,
   customThemes: NO_CUSTOM_THEMES,
   markdownStyle: DEFAULT_MARKDOWN_STYLE,
-  terminalFontSize: 13,
+  terminalFontSize: 14,
+  terminalLineHeight: 1.1,
   terminalWheelSpeed: 1,
   terminalFontFamily: "",
   paneClipboard: true,
