@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { CI_JOBS, matrixJobs } from "./release-ci-reuse.ts";
 import { DEPLOY_ACTIONS, type Job, parseWorkflow, root, runScript, scriptProblems, type Step, stepList } from "./shell-workflow-rules.ts";
 
-type CallJob = Job & { name?: string; with?: Record<string, unknown>; "continue-on-error"?: boolean; strategy?: unknown };
+type CallJob = Job & { name?: string; with?: Record<string, unknown>; secrets?: string | Record<string, string>; "continue-on-error"?: boolean; strategy?: unknown };
 interface Input { description?: string; required?: boolean; default?: unknown; type?: string }
 const wrapper = parseWorkflow(join(root, ".github/workflows/release-validate.yml"));
 const release = parseWorkflow(join(root, ".github/workflows/release.yml"));
