@@ -55,8 +55,19 @@ function freePort(): number {
   return port;
 }
 
-const within = (child: Bun.Subprocess, ms: number): Promise<boolean> =>
-  Promise.race([child.exited.then(() => true), Bun.sleep(ms).then(() => false)]);
+/** Whether `child` ended within `ms`, and before `stop`. */
+async function within(child: Bun.Subprocess, ms: number, stop?: AbortSignal): Promise<boolean> {
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const giveUp = () => resolve(false);
+  const timer = setTimeout(giveUp, ms);
+  stop?.addEventListener("abort", giveUp, { once: true });
+  if (stop?.aborted) giveUp();
+  try { return await Promise.race([child.exited.then(() => true), promise]); }
+  finally {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", giveUp);
+  }
+}
 
 /** Asks our own child to end, and kills that child when it does not. Answers whether it ended by itself. */
 async function endChild(child: Bun.Subprocess, ms = STOP_MS): Promise<boolean> {
@@ -94,7 +105,8 @@ function logged(root: string, name: string, argv: string[], env: Record<string, 
 }
 
 /** Starts the runtime. The answer stops it, and says whether it ended cleanly. */
-async function startRuntime(runtime: Runtime, bin: string, root: string, env: Record<string, string>): Promise<() => Promise<boolean>> {
+export async function startRuntime(runtime: Runtime, bin: string, root: string, env: Record<string, string>, abort: AbortSignal,
+  startMs = START_MS): Promise<() => Promise<boolean>> {
   if (runtime === "herdr") {
     mkdirSync(join(root, "config", "herdr"), { mode: 0o700 });
     writeFileSync(join(root, "config", "herdr", "config.toml"), "[update]\nversion_check = false\nmanifest_check = false\n");
@@ -116,11 +128,17 @@ async function startRuntime(runtime: Runtime, bin: string, root: string, env: Re
     const left = await stopTestCores(bin, [core]);
     return !left.killed.length && !left.unproven.length && !left.socketsLeft.length;
   };
+  const starting = logged(root, "runtime.log", [bin, "server", "start"], env);
   try {
-    const exit = await logged(root, "runtime.log", [bin, "server", "start"], env).exited;
-    if (exit !== 0) throw new Error(`herdr-core did not start (exit ${exit})`);
+    if (!await within(starting, startMs, abort)) throw new Error(abort.aborted ? "the start was interrupted" : `herdr-core did not start in ${startMs / 1000} s`);
+    if (starting.exitCode !== 0) throw new Error(`herdr-core did not start (exit ${starting.exitCode})`);
     core.pids = await corePids(bin, env);
-  } catch (error) { await stop(); throw error; }
+  } catch (error) {
+    // first the command itself: while it runs it could still start a core
+    await endChild(starting);
+    await stop();
+    throw error;
+  }
   return stop;
 }
 
@@ -156,7 +174,7 @@ function scratchRoot(): string {
   return root;
 }
 
-export async function ownHost(runtime: Runtime, folder?: string): Promise<MatrixHost> {
+export async function ownHost(runtime: Runtime, folder: string | undefined, abort: AbortSignal): Promise<MatrixHost> {
   const bin = runtimeBin(runtime);
   if (!bin) throw new Error(`no ${runtime} program`);
   const root = scratchRoot();
@@ -181,7 +199,7 @@ export async function ownHost(runtime: Runtime, folder?: string): Promise<Matrix
     chmodSync(command, 0o700);
     const port = freePort();
     const env = hostEnv(runtime, root, port);
-    stopRuntime = await startRuntime(runtime, bin, root, env);
+    stopRuntime = await startRuntime(runtime, bin, root, env, abort);
     const api = client(env["OVIS_URL"]!);
     const start = async () => {
       const child = host = logged(root, "host.log", [process.execPath, join(repo, "apps/host/index.ts")], {
@@ -273,7 +291,7 @@ export const livePorts: TaskMatrixPorts = {
   neverAsks: agent => neverAsks(agent, workersFolder()),
   folderProblem: () => folderProblem(workersFolder()),
   runtimeInstalled: runtime => !!runtimeBin(runtime),
-  open: runtime => ownHost(runtime, workersFolder()),
+  open: (runtime, abort) => ownHost(runtime, workersFolder(), abort),
   emit: item => console.log(JSON.stringify(item)),
   pause: poll,
 };

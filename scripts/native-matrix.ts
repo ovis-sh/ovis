@@ -49,7 +49,8 @@ export interface TaskMatrixPorts {
   /** Why the workers' folder is refused, or null. */
   folderProblem(): string | null;
   runtimeInstalled(runtime: Runtime): boolean;
-  open(runtime: Runtime): Promise<MatrixHost>;
+  /** `abort` ends a start that is still waiting. */
+  open(runtime: Runtime, abort: AbortSignal): Promise<MatrixHost>;
   emit(row: object): void;
   /** Between two reads of the same thing. */
   pause(ms: number): Promise<void>;
@@ -333,7 +334,9 @@ class CellRun {
   async cancel(): Promise<void> {
     const early = await this.cancelled((await this.begin(this.input("Reply with the word early."))).id);
     this.facts["before"] = early.state;
-    if (early.state !== "cancelled" || early.delegationId) end("wrong_state_before_delivery");
+    // the host hands the task over in the background, so the prompt can go before this cancel arrives: `released` is then right
+    const tooLate = early.state === "released" && !!early.delegationId;
+    if (!tooLate && (early.state !== "cancelled" || early.delegationId)) end("wrong_state_before_delivery");
     const sent = await this.delivered((await this.begin(this.input(LONG_ANSWER))).id);
     const worker = this.checkWorker(sent);
     const late = await this.cancelled(sent.id);
@@ -341,8 +344,9 @@ class CellRun {
     if (late.state !== "released") end("wrong_state_after_delivery");
     if (!(await this.panes()).includes(worker)) end("cancel_closed_tab");
     const still = await this.read(early.id);
-    if (still.state !== "cancelled" || still.delegationId) end("cancelled_task_was_sent");
+    if (still.state !== early.state || still.delegationId !== early.delegationId) end("cancelled_task_was_sent");
     this.see(late);
+    if (tooLate) end("cancel_before_delivery_not_reached", "unproven");
   }
 
   /** How often the worker's conversation holds the prompt, or null when it cannot be read. */
@@ -426,9 +430,9 @@ async function runCell(cell: Cell, host: MatrixHost, attended: boolean, stop: Ab
 }
 
 /** Opens one runtime's host and checks it is the empty, expected one before any cell uses it. */
-async function openHost(runtime: Runtime, ports: TaskMatrixPorts): Promise<{ host?: MatrixHost; reason?: string }> {
+async function openHost(runtime: Runtime, ports: TaskMatrixPorts, stop: AbortSignal): Promise<{ host?: MatrixHost; reason?: string }> {
   let host: MatrixHost;
-  try { host = await ports.open(runtime); }
+  try { host = await ports.open(runtime, stop); }
   catch { return { reason: "host_unavailable" }; }
   try {
     const signal = AbortSignal.timeout(REQUEST_MS);
@@ -474,7 +478,7 @@ export async function runTaskMatrix(args: readonly string[], ports: TaskMatrixPo
       else runnable.push(cell);
     }
     if (!runnable.length) continue;
-    const { host, reason: refused } = await openHost(runtime, ports);
+    const { host, reason: refused } = await openHost(runtime, ports, stop);
     try {
       for (const cell of runnable) {
         if (stop.aborted) break;

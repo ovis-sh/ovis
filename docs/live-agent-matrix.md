@@ -82,7 +82,7 @@ Each cell prints one JSON line with `agent`, `scenario`, `runtime`, `result`, `o
 | `pass` | `true` | The cell saw everything it checks |
 | `fail` | `false` | Something it checks was wrong, or its workspace could not be closed (`workspace_left`) |
 | `unsupported` | `null` | This agent cannot do this on this PC |
-| `unproven` | `null` | The cell could not see what it had to: no readable card (`card_unreadable`), or neither proof after a restart (`replay_unproven`) |
+| `unproven` | `null` | The cell could not see what it had to: no readable card (`card_unreadable`), neither proof after a restart (`replay_unproven`), or a prompt that went before the first cancel arrived (`cancel_before_delivery_not_reached`) |
 
 The last line holds the counts and the whole table.
 

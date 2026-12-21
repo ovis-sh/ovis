@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, it, mock } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempFolders } from "../packages/protocol/fs-test-helpers.ts";
 import { OvisError, type LiveSession, type NativeTask, type TaskAgent } from "../packages/sdk/core.ts";
-import { folderProblem, hostEnv, neverAsks, signInGap } from "./native-matrix-host.ts";
+import { folderProblem, hostEnv, neverAsks, signInGap, startRuntime } from "./native-matrix-host.ts";
 import { planCells, runTaskMatrix, SCENARIOS, type MatrixClient, type MatrixHost, type Runtime, type TaskMatrixPorts } from "./native-matrix.ts";
 
 const folder = tempFolders("matrix-");
@@ -147,6 +147,9 @@ function fakeHost(events: string[], fault: string): MatrixHost {
       async cancel(id, { by }) {
         const task = update(id, {});
         expect(by).toBe(task.from);
+        if (task.state === "opening" && fault.startsWith("early")) {
+          return update(id, { state: fault === "early_failed" ? "failed" : "released", ...(fault !== "early_no_record" && { delegationId: "d-" + id }) });
+        }
         return update(id, { state: task.state === "opening" ? "cancelled" : fault === "cancel_lies" ? "cancelled" : "released" });
       },
       artifact: async (id, path) => ({ path, base64: fault === "wrong_artifact" ? "b2sK" : uploads.get(id)! }),
@@ -247,6 +250,14 @@ describe("a live run", () => {
     expect((await matrix(one("approval"), "spaced")).cells[0]).toMatchObject({ result: "pass", state: "waiting" });
   });
 
+  it("takes a prompt that went before the first cancel as unproven, and any other early state as a defect", async () => {
+    const early = async (fault: string) => (await matrix(one("cancel"), fault)).cells[0];
+    expect(await Promise.all(["early_sent", "early_no_record", "early_failed"].map(early))).toEqual([
+      expect.objectContaining({ result: "unproven", ok: null, reason: "cancel_before_delivery_not_reached", before: "released", after: "released" }),
+      expect.objectContaining({ result: "fail", reason: "wrong_state_before_delivery", before: "released" }),
+      expect.objectContaining({ result: "fail", reason: "wrong_state_before_delivery", before: "failed" })]);
+  });
+
   it("calls approval unsupported for an agent that never asks, by its settings or by what it did", async () => {
     const known = await matrix(one("approval,start"), "", { neverAsks: () => true });
     expect(known.cells.map(cell => [cell.scenario, cell.result, cell.reason])).toEqual([["approval", "unsupported", "approvals_never_asked"], ["start", "pass", undefined]]);
@@ -312,6 +323,41 @@ describe("a live run", () => {
     const { code, cells, events, summary } = await matrix(["--live"], "silent", { stop, pause: async () => stop.abort() });
     expect([code, cells.length, cells[0]!.reason, summary["skipped"]]).toEqual([1, 1, "interrupted", 47]);
     expect(events.slice(-2)).toEqual([expect.stringMatching(/^close w/), "close host"]);
+  });
+});
+
+it("ends a host start that is still waiting when the run is interrupted", async () => {
+  const stop = new AbortController();
+  const { code, cells, summary } = await matrix(one("start"), "", { stop, open: (_runtime, abort) => new Promise((_, reject) => {
+    abort.addEventListener("abort", () => reject(new Error(SECRET)));
+    stop.abort();
+  }) });
+  expect([code, cells.length, summary["skipped"]]).toEqual([1, 0, 1]);
+});
+
+describe.skipIf(process.platform === "win32")("a herdr-core start command that never ends", () => {
+  const stalled = () => {
+    const root = folder();
+    const pid = join(root, "pid"), bin = join(root, "hc");
+    writeFileSync(bin, `#!/bin/sh\necho $$ > '${pid}.new'\nmv '${pid}.new' '${pid}'\nexec sleep 300\n`, { mode: 0o700 });
+    const gone = () => { try { process.kill(Number(readFileSync(pid, "utf8")), 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; } };
+    return { root, bin, pid, gone, env: hostEnv("herdr-core", root, 4000) };
+  };
+
+  it("is given up at the deadline and gone before the start answers", async () => {
+    const { root, bin, env, gone } = stalled();
+    await expect(startRuntime("herdr-core", bin, root, env, new AbortController().signal, 2_000)).rejects.toThrow("did not start in 2 s");
+    expect(gone()).toBe(true);
+  });
+
+  it("is given up at an interrupt and gone before the start answers", async () => {
+    const { root, bin, env, pid, gone } = stalled();
+    const stop = new AbortController();
+    const started = expect(startRuntime("herdr-core", bin, root, env, stop.signal)).rejects.toThrow("interrupted");
+    while (!existsSync(pid)) await poll();
+    stop.abort();
+    await started;
+    expect(gone()).toBe(true);
   });
 });
 
