@@ -42,7 +42,7 @@ holders, rollback and interrupted recovery. The capability and prompt suites run
 Run the phone checks with `bun scripts/terminal-tap-click-demo-regression.ts` and
 `bun scripts/core-history-scroll-demo-regression.ts`. Use
 `bun run check run --build bun scripts/pane-find-regression.ts` for the shared viewport
-and [compare typing](benchmark.md#compare-typing-on-both-runtimes) in isolated sessions.
+and use the [typing benchmark](benchmark.md) in isolated sessions.
 
 ## Implementation sources
 
