@@ -337,21 +337,47 @@ it("takes a pane's work for a task only while the pane holds the conversation th
   expect(rows()[0]!.textContent).toContain("Ended · check its reply");
   // the same conversation in another terminal, one the roster cannot name, and a runtime that gave the pane's ID out again
   await now({ payments: { ...working.payments, terminal_id: "term-new" }, relay: { ...working.relay, agent_session: null } });
-  expect(states()).toEqual(["unknown", "unknown"]);
+  expect(states()).toEqual(["unconfirmed", "unknown"]);
   await now(working, "herdr-2");
   expect(states()).toEqual(["unknown", "unknown"]);
   await now(working);
   expect(states()).toEqual(["waiting", "working"]);
 });
 
-it("compares a task it met after its send with nothing", async () => {
+it("keeps a task it met after its send, whose worker may still need the person, through the coordinator's later turns", async () => {
+  // loaded anew after the sends: no page before told this one which conversation each task went to
   const { registry, tell } = fakeSessions();
   page = openPage();
-  await page.render(shown(registry, [], "w1:p1", { roster: rosterOf({ payments: { agent_status: "working" }, relay: { agent_status: "working" } }) }));
-  const tasks = [handed("payments"), handed("relay", { state: "accepted" })];
-  await tell(tasks);
-  await tell(tasks.map((task) => ({ ...task, state: "unknown" })));
-  expect(line().textContent).toContain("2 finished");
+  const roster = rosterOf({ payments: { agent_status: "blocked" }, relay: { agent_status: "working" }, billing: { agent_status: "idle", changed_at: 2000 }, docs: { agent_status: "idle", background_wait: true } });
+  const at = (endedTurn: number | null) => page!.render(shown(registry, [], "w1:p1", { roster, endedTurn }));
+  const states = () => rows().map((row) => [nameOf(row), row.dataset["state"]]);
+  await at(null);
+  await tell((["payments", "relay", "billing", "docs"] as const).map((worker) => handed(worker, { state: "unknown", updated_at: 1000 })));
+  await at(9000);
+  // whether its pane is busy with this task is not known: neither finished, nor working, nor waiting for the person
+  expect(line().textContent).toContain("3 not confirmed · 1 finished");
+  expect(line().textContent).not.toContain("Needs you");
+  expect(line().textContent).not.toContain("working");
+  await press(line());
+  const all = [["payments-api", "unconfirmed"], ["relay-fix", "unconfirmed"], ["docs sweep", "unconfirmed"], ["billing", "unknown"]];
+  expect(states()).toEqual(all);
+  expect(rows()[0]!.textContent).toContain("Not confirmed · check its pane");
+  // a pane at rest runs no task: that one ended, and stays, for nothing tells when
+  expect(rows()[3]!.textContent).toContain("Ended · check its reply");
+  // only the PC drops them
+  await tell([]);
+  expect(page.container.querySelectorAll(".chat-delegation")).toHaveLength(0);
+});
+
+it("keeps the only task it met after its send, on its one line", async () => {
+  const { registry, tell } = fakeSessions();
+  page = openPage();
+  await page.render(shown(registry, [], "w1:p1", { roster: rosterOf({ payments: { agent_status: "blocked" } }), endedTurn: 9000 }));
+  await tell([handed("payments", { state: "unknown", updated_at: 1000 })]);
+  expect(page.one(".chat-delegation").textContent).toContain("Not confirmed · check its pane");
+  // no roster to ask yet
+  await page.render(shown(registry, [], "w1:p1", { roster: new RosterStore(), endedTurn: 9000 }));
+  expect(page.one(".chat-delegation").textContent).toContain("Not confirmed · check its pane");
 });
 
 it("opens the worker by its row, and keeps Cancel and the report in the row's menu", async () => {

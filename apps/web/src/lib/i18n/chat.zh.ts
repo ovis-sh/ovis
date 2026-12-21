@@ -321,6 +321,8 @@ export const CHAT_ZH: Record<string, string> = {
   "Reported failure": "已报告失败",
   "Delegated tasks": "委托的任务",
   "Opens the other pane": "打开另一个窗格",
+  "Not confirmed · check its pane": "未确认 · 请查看窗格",
+  "{n} not confirmed": "{n} 个未确认",
   "Received tasks": "收到的任务",
   "{n} working": "{n} 个工作中",
   "{n} finished": "{n} 个完成",

@@ -1,7 +1,6 @@
-import { useCallback, useContext, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowUpRight, ChevronDown, Ellipsis, FileText, Forward, X } from "lucide-react";
 
-import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
 import { DELEGATION_ENDED, type Delegation } from "../../../../packages/protocol/delegation.ts";
 import { sessionBinding } from "../../../../packages/protocol/live-session.ts";
 import { LOCAL_MACHINE, machinePath } from "../../../../packages/protocol/machines.ts";
@@ -106,32 +105,50 @@ export function lastEndedTurn(turns: readonly ConversationTurn[], resting: boole
   return null;
 }
 
+/** `unconfirmed`: its pane is busy, and nothing here tells whether with this task. */
+interface Standing {
+  readonly state: Delegation["state"] | "unconfirmed";
+  readonly waiting?: true;
+}
+
 /** A task as it stands now. */
 interface Shown {
   readonly task: Delegation;
   /** its state for the person: the task's own, or its worker's (`standing`) */
-  readonly now: Pick<Delegation, "state" | "waiting">;
+  readonly now: Standing;
   readonly rank: Rank;
   /** what the person calls the other pane */
   readonly name: string;
 }
 
-/** The order of the rows: what needs the person, what works, what failed, what finished. */
-type Rank = 0 | 1 | 2 | 3;
-const [NEEDS, WORKS, FAILED, FINISHED] = [0, 1, 2, 3] as const;
+/** The order of the rows: what needs the person, what works, what nothing confirms, what failed, what finished. */
+type Rank = 0 | 1 | 2 | 3 | 4;
+const [NEEDS, WORKS, UNCONFIRMED, FAILED, FINISHED] = [0, 1, 2, 3, 4] as const;
 
-function rankOf({ state, waiting }: Shown["now"]): Rank {
+function rankOf({ state, waiting }: Standing): Rank {
   if (waiting) return NEEDS;
+  if (state === "unconfirmed") return UNCONFIRMED;
   if (state === "failed") return FAILED;
   return DELEGATION_ENDED.has(state) ? FINISHED : WORKS;
 }
 
+/** Whether `pane` still holds the conversation a task was sent to; null when this page cannot tell. */
+function holdsStill(roster: SessionSnapshot | undefined, pane: HerdrPane | undefined, conversation: string | undefined): boolean | null {
+  if (!roster || !conversation) return null;
+  if (!pane) return false;
+  const now = conversationIn(roster, pane);
+  return now === null ? null : now === conversation;
+}
+
 /**
  * The PC ends a task `unknown` when it could not follow it, and never takes that back. What the worker's own pane does
- * is known all the same: `pane`, or none when it no longer speaks for this task.
+ * is known all the same, when the pane speaks for this task (`speaks`, null when that is not known). A pane that rests,
+ * or is gone, runs no task, whoever holds it.
  */
-function standing(task: Delegation, pane: HerdrPane | undefined): Shown["now"] {
-  const status = task.state === "unknown" && pane ? paneStatus(pane) : undefined;
+function standing(task: Delegation, roster: SessionSnapshot | undefined, pane: HerdrPane | undefined, speaks: boolean | null): Standing {
+  if (task.state !== "unknown" || speaks === false) return task;
+  const status = pane && paneStatus(pane);
+  if (speaks === null) return roster && (!pane || status === "idle" || status === "done" || status === "failed") ? task : { state: "unconfirmed" };
   if (status === "blocked") return { state: "working", waiting: true };
   return status === "working" || status === "waiting" ? { state: "working" } : task;
 }
@@ -148,7 +165,7 @@ function paneName(roster: SessionSnapshot | undefined, paneId: string, from: str
   return withWindowName(workspace, roster.tabs.filter((row) => row.workspace_id === pane.workspace_id).length > 1 ? tab : null);
 }
 
-function stateLabel(task: Shown["now"], t: Translate): string {
+function stateLabel(task: Standing, t: Translate): string {
   if (task.waiting) return t("Waiting for approval");
   switch (task.state) {
     case "sent": return t("Sending");
@@ -159,10 +176,11 @@ function stateLabel(task: Shown["now"], t: Translate): string {
     case "cancelled": return t("Cancelled");
     case "released": return t("Released · no longer waiting");
     case "unknown": return t("Ended · check its reply");
+    case "unconfirmed": return t("Not confirmed · check its pane");
   }
 }
 
-function stateTone(task: Shown["now"]): BadgeTone {
+function stateTone(task: Standing): BadgeTone {
   if (task.waiting) return "warning";
   switch (task.state) {
     case "sent":
@@ -176,6 +194,7 @@ function stateTone(task: Shown["now"]): BadgeTone {
     case "cancelled":
     case "released":
     case "unknown":
+    case "unconfirmed":
       return "neutral";
   }
 }
@@ -310,9 +329,10 @@ function TaskList({ tasks, outgoing, reading, children }: { tasks: readonly Show
   const names = [...needing.slice(0, 2).map(({ name }) => name), ...(needing.length > 2 ? ["…"] : [])].join(", ");
   const counts = [
     count(WORKS) > 0 && t("{n} working", { n: count(WORKS) }),
+    count(UNCONFIRMED) > 0 && t("{n} not confirmed", { n: count(UNCONFIRMED) }),
     count(FAILED) > 0 && t("{n} failed", { n: count(FAILED) }),
     count(FINISHED) > 0 && t("{n} finished", { n: count(FINISHED) }),
-  ].filter(Boolean).join(" · ");
+  ].filter((text) => text !== false);
   return <>
     <button type="button" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen(!open)}
       className={`chat-delegations-line flex w-full min-w-0 items-center gap-[var(--space-2)] min-h-[var(--control-h)] [@media(pointer:coarse)]:min-h-[var(--touch-target)] px-[var(--space-3)] py-[var(--space-1)] border-0 bg-transparent text-left text-sm text-text-dim cursor-pointer hover-fine:hover:bg-hover ${ROW_FOCUS_CLS}`}>
@@ -323,7 +343,9 @@ function TaskList({ tasks, outgoing, reading, children }: { tasks: readonly Show
           {/* a task this pane was given waits here, on this pane's own card */}
           <span className="truncate leading-[var(--lh-tight)]">{!outgoing ? t("Needs you") : needing.length === 1 ? t("Needs you: {names}", { names }) : t("{n} need you: {names}", { n: needing.length, names })}</span>
         </UiBadge>}
-        {counts && <span className="whitespace-nowrap">{counts}</span>}
+        {counts.length > 0 && <span className="min-w-0">
+          {counts.map((text, index) => <Fragment key={text}>{index > 0 && " · "}<span className="whitespace-nowrap">{text}</span></Fragment>)}
+        </span>}
       </span>
       <ChevronDown aria-hidden="true" className={`flex-none size-4 ${open ? "rotate-180" : ""}`} />
     </button>
@@ -360,12 +382,13 @@ export function DelegationCards({ paneId, interactive, endedTurn = null }: { pan
     // the pane speaks for the last task it was given alone (a refused one never got there), and only while it holds the
     // conversation that task was sent to
     const last = !all.some((later) => later.to === task.to && later.created_at > task.created_at && !later.refused);
-    const conversation = sentTo.get(store)?.get(machineId)?.get(task.id);
-    const worker = last && conversation ? roster?.panes.find((pane) => pane.pane_id === task.to && conversationIn(roster, pane) === conversation) : undefined;
-    const now = standing(task, worker);
+    const pane = roster?.panes.find((row) => row.pane_id === task.to);
+    const speaks = holdsStill(roster, pane, sentTo.get(store)?.get(machineId)?.get(task.id)) && last;
+    const now = standing(task, roster, pane, speaks);
     const rank = rankOf(now);
-    // a worker the PC lost sight of ended when its pane came to rest; where nothing says when that was, its row stays
-    const ended = task.state === "unknown" && worker && isAgentAtRest(worker.agent_status) ? Math.max(task.updated_at, worker.changed_at ?? Infinity) : task.updated_at;
+    // a worker the PC lost sight of ended when its pane came to rest; where nothing tells that, its row stays until the
+    // PC forgets the task
+    const ended = task.state !== "unknown" || speaks === false ? task.updated_at : speaks && pane?.changed_at !== undefined ? Math.max(task.updated_at, pane.changed_at) : Infinity;
     if (rank >= FAILED && endedTurn !== null && ended < endedTurn) return [];
     const name = paneName(roster, other, paneId, t) ?? agentDisplayLabel(task.from === paneId ? task.to_agent : task.from_agent);
     return [{ task, now, rank, name }];
