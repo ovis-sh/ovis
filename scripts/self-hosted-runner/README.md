@@ -263,7 +263,7 @@ VMs kept for CI jobs alone (no `dori heavy` run goes there) carry `ovis-vm-ci` i
 
 The Linux runners' common label `ovis-linux` is on the CI-only VMs and on every non-VM pool runner (the PC's `run.sh` and `run-pr.sh` slots, hosthatch, old-desktop: add it to their `--labels`; a CI-only VM registers with it, `ovis-vm-ci,ovis-linux`, or gets it with `gh api -X POST repos/ovis-sh/ovis/actions/runners/ID/labels -f 'labels[]=ovis-linux'`), not on the shared VMs, whose lanes' reserve the route keeps. Set `CI_LINUX_COMMON_LABELS` to `["self-hosted","ovis-linux"]` to use this pool for same-repository pull requests and merge queue runs that opt in. The browser jobs and herdr-core live contract take the preferred VMs when they fit. Otherwise they share the pool with Fast checks and Integration tests.
 
-When at least eight jobs have waited two minutes for `ovis-linux`, `ci-runner-route.sh` sends Fast checks and browser shards 1 through 4 of 9 to GitHub's standard `ubuntu-24.04` runners. The other five shards, UI suites and integration tests stay on the pool. This split applies only when the browser jobs would use the common pool. The route keeps them there if it cannot read the queue or an `ubuntu-24.04` job has also waited two minutes. The weekly CI report groups browser runs by the number of shards that used GitHub-hosted runners.
+When at least eight jobs wait for `ovis-linux`, `ci-runner-route.sh` sends Fast checks and browser shards 1 through 4 of 9 to GitHub's standard `ubuntu-24.04` runners. The other five shards, UI suites and integration tests stay on the pool. This split applies only when the browser jobs would use the common pool. An earlier run that is still in Detect changes counts as the 17 jobs it is about to queue, so runs that start together do not all pile onto the pool. The route keeps them there if it cannot read the queue or an `ubuntu-24.04` job has waited two minutes. The weekly CI report groups browser runs by the number of shards that used GitHub-hosted runners.
 
 Forks, Docker, macOS and Windows jobs keep their own routes. `gh variable delete CI_LINUX_COMMON_LABELS` restores the default routing rules.
 
@@ -315,7 +315,7 @@ Anyone who holds a runner registration token can register a runner under any lab
 
 - It holds the winvm lease (`ci-winvm-runner`) while it runs. A lane that wants the VM stops the unit, which frees it.
 - Each round fences the VM (`winvm-fence.ps1` stops every other runner service), resets it to the snapshot and registers an ephemeral runner; the token goes over ssh's stdin, never on a command line.
-- While its runner listens it refreshes `CI_WINVM_READY`; the route sends the job there only while that mark is fresh and no winvm job waits, and to `windows-latest` otherwise.
+- While its runner listens it refreshes `CI_WINVM_READY`; the route sends the job there only while that mark is fresh, no winvm job waits and no earlier run is still choosing its runners, and to `windows-latest` otherwise.
 - A stop waits for a job in progress, then resets the VM and releases the lease. When it cannot, it keeps what it holds and exits nonzero (`winvm status` shows `ci-winvm-runner`): run `winvm reset && winvm start && winvm release` once no job runs there.
 
 `winvm-job-started.ps1` is the runner's `ACTIONS_RUNNER_HOOK_JOB_STARTED`, with `job-started.sh`'s verdict: a fork's code is refused, and so is any error before the verdict.

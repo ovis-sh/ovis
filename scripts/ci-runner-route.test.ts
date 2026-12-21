@@ -49,11 +49,13 @@ const running = (count: number, labels = ovis, startedAgo = 120): Job[] =>
 const waiting = (count: number, seconds: number, labels = ovis): Job[] =>
   Array.from({ length: count }, () => ({ status: "queued", labels, created_at: ago(seconds), started_at: ago(seconds) }));
 
-function actions(state: { in_progress?: Record<number, Job[]>; queued?: Record<number, Job[]> }, updatedAgo = 30): string {
+/** What GitHub's lists say of a run beside its id and when it was updated. */
+type RunInfo = { event?: string; path?: string; run_started_at?: string; head_repository?: { full_name: string } };
+function actions(state: { in_progress?: Record<number, Job[]>; queued?: Record<number, Job[]> }, updatedAgo = 30, info: Record<number, RunInfo> = {}): string {
   const dir = tempDir();
   for (const status of ["in_progress", "queued"] as const) {
     const runs = state[status] ?? {};
-    writeFileSync(join(dir, `${status}.json`), JSON.stringify({ workflow_runs: Object.keys(runs).map((id) => ({ id: Number(id), updated_at: ago(updatedAgo) })) }));
+    writeFileSync(join(dir, `${status}.json`), JSON.stringify({ workflow_runs: Object.keys(runs).map((id) => ({ id: Number(id), updated_at: ago(updatedAgo), ...info[Number(id)] })) }));
     for (const [id, jobs] of Object.entries(runs)) writeFileSync(join(dir, `jobs-${id}.json`), JSON.stringify({ jobs }));
   }
   return dir;
@@ -96,6 +98,18 @@ function rust(env: Record<string, string>): unknown {
 function routed(env: Record<string, string>): unknown {
   return allOutputs(env).linux;
 }
+
+/** ci.yml's runs that started `startedAgo` seconds ago and are still in Detect changes: none of their other jobs exists yet. */
+const detecting = (runs: Record<number, { event: string; startedAgo: number; head?: string; path?: string; jobs?: Job[] }>): string => {
+  const detect: Job[] = [{ status: "in_progress", name: "Detect changes", labels: ["ubuntu-24.04"], created_at: ago(5), started_at: ago(5) }];
+  return actions(
+    { in_progress: Object.fromEntries(Object.entries(runs).map(([id, run]) => [id, run.jobs ?? detect])) },
+    5,
+    Object.fromEntries(Object.entries(runs).map(([id, run]) => [id, {
+      event: run.event, path: run.path ?? ".github/workflows/ci.yml", run_started_at: ago(run.startedAgo), head_repository: { full_name: run.head ?? repo },
+    }])),
+  );
+};
 
 describe.skipIf(process.platform === "win32")("CI runner route", () => {
   it("routes a push to the maintainer PC's runners without the variable", () => {
@@ -1102,6 +1116,33 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(windows({ ...mq, WINVM_READY: ready, FAKE_GH: actions({ in_progress: { 1: free } }) })).toEqual(winvm);
     });
 
+    it("goes to one of the runs that start together, the earliest: the others see it still in Detect changes", () => {
+      // 2026-12-21: three queue runs created within three seconds all read winvm as free, and the last one's job waited 1,211 s
+      const together = detecting({ 11: { event: "merge_group", startedAgo: 12 }, 12: { event: "merge_group", startedAgo: 11 }, 13: { event: "merge_group", startedAgo: 11 } });
+      const each = (id: number, state = together) => windows({ ...mq, WINVM_READY: readyAgo(5), FAKE_GH: state, GITHUB_RUN_ID: String(id) });
+      expect([each(11), each(12), each(13)]).toEqual([winvm, "windows-latest", "windows-latest"]);
+      windows({ ...mq, WINVM_READY: readyAgo(5), FAKE_GH: together, GITHUB_RUN_ID: "12" }, "Windows: windows-latest (1 earlier run(s) in Detect changes may take winvm)");
+      // a run that does not find itself in the lists yields to any other
+      expect(each(99)).toBe("windows-latest");
+      // run again later, an older run comes after the one that started before its new attempt
+      expect(each(11, detecting({ 11: { event: "merge_group", startedAgo: 2 }, 12: { event: "merge_group", startedAgo: 9 } }))).toBe("windows-latest");
+    });
+
+    it("is not kept off winvm by an earlier run that cannot take it", () => {
+      const other = (run: Parameters<typeof detecting>[0][number]) =>
+        windows({ ...mq, WINVM_READY: readyAgo(5), GITHUB_RUN_ID: "12", FAKE_GH: detecting({ 11: run, 12: { event: "merge_group", startedAgo: 11 } }) });
+      expect(other({ event: "push", startedAgo: 20 })).toBe("windows-latest");
+      expect(other({ event: "pull_request", startedAgo: 20 })).toEqual(winvm);
+      expect(other({ event: "merge_group", startedAgo: 20, path: ".github/workflows/render-bench.yml" })).toEqual(winvm);
+      // stuck for longer than Detect changes can take
+      expect(other({ event: "merge_group", startedAgo: 700 })).toEqual(winvm);
+      // past Detect changes, its Windows job on windows-latest
+      const past: Job[] = [{ status: "completed", name: "Detect changes", labels: ["ubuntu-24.04"] }, { status: "in_progress", name: "Native Windows install", labels: ["windows-latest"], created_at: ago(20), started_at: ago(18) }];
+      expect(other({ event: "merge_group", startedAgo: 40, jobs: past })).toEqual(winvm);
+      // Detect changes ended and the run's other jobs do not exist yet: it still may
+      expect(other({ event: "merge_group", startedAgo: 40, jobs: past.slice(0, 1) })).toBe("windows-latest");
+    });
+
     it("keeps every pull request, a queue run without the opt-in, another event and hosted_only on windows-latest whatever the mark says", () => {
       const ready = readyAgo(5);
       for (const env of [
@@ -1342,24 +1383,49 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       };
     };
 
-    it("moves Fast checks and four of nine browser parts when eight shared jobs have waited two minutes", () => {
-      const busy = actions({ in_progress: { 1: waiting(4, 180, common) }, queued: { 2: waiting(4, 180, ["OVIS-LINUX", "SELF-HOSTED"]) } });
-      for (const event of [sameRepo, { ...sameRepo, EVENT_NAME: "merge_group", QUEUE_SELF_HOSTED: "true" }]) {
-        expect(split({ ...event, FAKE_GH: busy })).toEqual({
-          fast: ubuntu, integration: common, main: common, browser: [...Array(4).fill(ubuntu), ...Array(5).fill(common)],
-        });
+    const moved = { fast: ubuntu, integration: common, main: common, browser: [...Array<unknown>(4).fill(ubuntu), ...Array<unknown>(5).fill(common)] };
+    const kept = { fast: common, integration: common, main: common, browser: Array(9).fill(common) };
+    const queueRun = { ...sameRepo, EVENT_NAME: "merge_group", QUEUE_SELF_HOSTED: "true" };
+
+    it("moves Fast checks and four of nine browser parts when eight jobs wait for the shared label, however briefly", () => {
+      for (const seconds of [180, 5]) {
+        const busy = actions({ in_progress: { 1: waiting(4, seconds, common) }, queued: { 2: waiting(4, seconds, ["OVIS-LINUX", "SELF-HOSTED"]) } });
+        for (const event of [sameRepo, queueRun]) expect(split({ ...event, FAKE_GH: busy })).toEqual(moved);
       }
+    });
+
+    it("moves them for the later of two runs that start together, before either has a job waiting", () => {
+      const pair = (event: string, more = {}) => detecting({ 21: { event, startedAgo: 20, ...more }, 22: { event: "merge_group", startedAgo: 11 } });
+      for (const event of ["merge_group", "pull_request"]) {
+        expect(split({ ...queueRun, FAKE_GH: pair(event), GITHUB_RUN_ID: "22" })).toEqual(moved);
+      }
+      expect(split({ ...queueRun, FAKE_GH: pair("merge_group"), GITHUB_RUN_ID: "21" })).toEqual(kept);
+      // a fork's run is GitHub-hosted, a push to main mostly runs nothing again, and another workflow's is no run of ci.yml
+      expect(split({ ...queueRun, FAKE_GH: pair("pull_request", { head: "someone/fork" }), GITHUB_RUN_ID: "22" })).toEqual(kept);
+      expect(split({ ...queueRun, FAKE_GH: pair("push"), GITHUB_RUN_ID: "22" })).toEqual(kept);
+      expect(split({ ...queueRun, FAKE_GH: pair("merge_group", { path: ".github/workflows/render-bench.yml" }), GITHUB_RUN_ID: "22" })).toEqual(kept);
+      // a queue run is GitHub-hosted without CI_QUEUE_SELF_HOSTED
+      expect(split({ ...sameRepo, FAKE_GH: pair("merge_group"), GITHUB_RUN_ID: "22" })).toEqual(kept);
+    });
+
+    it("counts as many jobs for such a run as ci.yml gives the shared label", () => {
+      const job = (name: string) => ci.jobs[name]!.strategy?.matrix?.shard?.length ?? 1;
+      const nine = (JSON.parse(branches.find(({ label }) => label === "ovis-linux")!.parts) as number[]).length;
+      const jobs = job("fast") + job("integration") + job("browser-main") + nine + job("herdr-core-live");
+      expect(readFileSync(script, "utf8")).toContain(`\nrun_jobs=${jobs}\n`);
+      expect((ci.jobs["changes"] as { name?: string }).name).toBe("Detect changes");
     });
 
     it("leaves short queues, stale jobs, other labels, hosted congestion and unreadable queues on the common route", () => {
       const refused = actions({ queued: { 1: waiting(8, 180, common), 2: [] } });
       writeFileSync(join(refused, "refuse-jobs-2"), "");
       for (const state of [
-        actions({ queued: { 1: [...waiting(7, 180, common), ...waiting(20, 30, common), ...waiting(1, 90000, common), ...waiting(1, 180)] } }),
+        actions({ queued: { 1: [...waiting(7, 180, common), ...waiting(1, 90000, common), ...waiting(1, 180)] } }),
+        actions({ in_progress: { 1: running(20, common) } }),
         actions({ queued: { 1: waiting(12, 180, common), 2: waiting(1, 180, [ubuntu]) } }),
         refused,
       ]) {
-        expect(split({ ...sameRepo, FAKE_GH: state })).toEqual({ fast: common, integration: common, main: common, browser: Array(9).fill(common) });
+        expect(split({ ...sameRepo, FAKE_GH: state })).toEqual(kept);
       }
     });
 
