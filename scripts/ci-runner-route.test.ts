@@ -1302,9 +1302,9 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       ...Object.fromEntries([21, 22, 23, 24].map((id, index) => [id, { event: "merge_group", startedAgo: 14 - index }])),
     });
 
-    // the first run sees an empty pool, the second its 17 jobs
-    for (const [queue, queued, each] of [["an empty pool", 0, [kept, moved, kept, kept]], ["eight jobs waiting", 8, [moved, moved, kept, kept]]] as const) {
-      it(`moves the jobs of at most two of four runs that start together, which would pass GitHub's 20 hosted jobs: ${queue}`, () => {
+    // the first run sees an empty pool, the second its 17 jobs; the fourth's nine and the seven of each before it are 30
+    for (const [queue, queued, each] of [["an empty pool", 0, [kept, moved, moved, kept]], ["eight jobs waiting", 8, [moved, moved, moved, kept]]] as const) {
+      it(`moves the jobs of the first three of four runs that start together at most, for GitHub's 20 hosted jobs: ${queue}`, () => {
         const state = four(queued);
         expect(["21", "22", "23", "24"].map((id) => split({ ...queueRun, FAKE_GH: state, GITHUB_RUN_ID: id }))).toEqual([...each]);
       });
@@ -1313,35 +1313,42 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     /** Eight jobs waiting for the shared label beside `others`. */
     const beside = (others: Job[], env: Record<string, string> = queueRun) => split({ ...env, FAKE_GH: actions({ in_progress: { 1: waiting(8, 5, common), 2: others } }) });
 
-    it("moves nothing while the hosted jobs that run or wait and this run's own nine would pass 16", () => {
+    it("moves nothing while the hosted jobs that run or wait and this run's own nine would pass 24", () => {
       // three Fast checks, four browser parts, Native Windows install and Hook kill tests are this run's
-      const seven = [...running(3, [ubuntu]), ...waiting(1, 5, ["ubuntu-24.04-arm"]), ...running(2, ["windows-latest"]), ...waiting(1, 5, ["Windows-2025"])];
-      expect(beside(seven)).toEqual(moved);
-      for (const one of [running(1, [ubuntu]), waiting(1, 1, [ubuntu]), running(1, ["windows-latest"])]) expect(beside([...seven, ...one])).toEqual(kept);
+      const fifteen = [...running(9, [ubuntu]), ...waiting(2, 5, ["ubuntu-24.04-arm"]), ...running(3, ["windows-latest"]), ...waiting(1, 5, ["Windows-2025"])];
+      expect(beside(fifteen)).toEqual(moved);
+      for (const one of [running(1, [ubuntu]), waiting(1, 1, [ubuntu]), running(1, ["windows-latest"])]) expect(beside([...fifteen, ...one])).toEqual(kept);
       expect(beside(running(20, [ubuntu]))).toEqual(kept);
-      expect(beside([...seven, ...running(1, [ubuntu])], sameRepo)).toEqual(kept);
+      expect(beside([...fifteen, ...running(1, [ubuntu])], sameRepo)).toEqual(kept);
       // not the ones that ended or that GitHub lost, a Mac's, our own runners', or a Detect changes, which ends before the jobs it routes start
       const others: Job[] = [
         { ...running(1, [ubuntu])[0]!, status: "completed" }, ...running(1, [ubuntu], 2 * 3600), ...waiting(1, 90_000, [ubuntu]), ...running(3, ["macos-15"]),
         ...running(9, common), ...running(1, ["self-hosted", "ubuntu-24.04"]), { ...running(1, [ubuntu])[0]!, name: "Detect changes" },
       ];
-      expect(beside([...seven, ...others])).toEqual(moved);
+      expect(beside([...fifteen, ...others])).toEqual(moved);
+    });
+
+    it("adds the seven jobs an earlier run in Detect changes may move to the hosted jobs it sees", () => {
+      const after = (hosted: number) => split({ ...queueRun, GITHUB_RUN_ID: "22", FAKE_GH: detecting({
+        5: { event: "push", startedAgo: 900, jobs: running(hosted, [ubuntu]) }, 21: { event: "merge_group", startedAgo: 20 }, 22: { event: "merge_group", startedAgo: 11 },
+      }) });
+      expect([after(8), after(9)]).toEqual([moved, kept]);
     });
 
     it("moves them again as the hosted jobs end", () => {
-      const at = (left: number) => beside([...running(left, [ubuntu]), ...Array.from({ length: 12 - left }, (): Job => ({ ...running(1, [ubuntu])[0]!, status: "completed" }))]);
-      expect([12, 8, 7, 0].map(at)).toEqual([kept, kept, moved, moved]);
+      const at = (left: number) => beside([...running(left, [ubuntu]), ...Array.from({ length: 20 - left }, (): Job => ({ ...running(1, [ubuntu])[0]!, status: "completed" }))]);
+      expect([20, 16, 15, 0].map(at)).toEqual([kept, kept, moved, moved]);
     });
 
     it("counts Hook kill tests as this run's hosted job only when no CI-only VM takes it", () => {
       const now = Math.floor(Date.now() / 1000);
       const ci = '["self-hosted","ovis-vm-ci"]';
       const vm = { ...queueRun, VM_LABELS: '["self-hosted","ovis-vm"]', VM_CI_LABELS: ci, HOOK_LABELS: ci, VM_SEEN: String(now) };
-      const eight = running(8, [ubuntu]);
+      const sixteen = running(16, [ubuntu]);
       // jobs of the shared label may take the CI-only runners: eight wait for them, so nine free leave one
-      expect(beside(eight, { ...vm, VM_RUNNERS: `${now} 9 9 9` })).toEqual(moved);
-      expect(beside(eight, { ...vm, VM_RUNNERS: `${now} 0 0 0` })).toEqual(kept);
-      expect(beside([...eight, ...running(1, [ubuntu])], { ...vm, VM_RUNNERS: `${now} 9 9 9` })).toEqual(kept);
+      expect(beside(sixteen, { ...vm, VM_RUNNERS: `${now} 9 9 9` })).toEqual(moved);
+      expect(beside(sixteen, { ...vm, VM_RUNNERS: `${now} 0 0 0` })).toEqual(kept);
+      expect(beside([...sixteen, ...running(1, [ubuntu])], { ...vm, VM_RUNNERS: `${now} 9 9 9` })).toEqual(kept);
     });
 
     it("predicts no shared-label jobs for a pull request that CI_LINUX_SELF_HOSTED_LABELS sends elsewhere, and still those of a queue run", () => {

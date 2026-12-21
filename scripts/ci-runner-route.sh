@@ -103,12 +103,13 @@ fi
 # empty queue. detect_limit is how long after its start a run may still be there (its job's five minutes, and a wait for a runner).
 # GitHub's plan runs 20 hosted jobs at once, the required Native Windows install and Hook kill tests among them, so
 # nothing moves when the hosted Linux and Windows jobs that run or wait, the move_jobs each earlier run may move and
-# this run's own (move_jobs and those two) would pass hosted_limit.
+# this run's own (move_jobs and those two) would pass hosted_limit. It is above 20 on purpose: a few jobs waiting at
+# GitHub cost a burst less than the same jobs waiting for the full pool (simulated, ovis-sh/ovis#7336).
 overflow_age=120
 overflow_jobs=8
 run_jobs=17
 move_jobs=7
-hosted_limit=16
+hosted_limit=24
 detect_limit=600
 # CI_LINUX_SELF_HOSTED_LABELS sends every pull request's Linux jobs elsewhere, GitHub's image included, and leaves a merge
 # queue run's: then an earlier pull request queues nothing for the common label
