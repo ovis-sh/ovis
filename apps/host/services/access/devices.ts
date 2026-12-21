@@ -278,17 +278,7 @@ export class DeviceStore {
 
   waitingFor(id: string): string | null { return this.core.linking.waitingFor(id); }
 
-  /**
-   * The code made for a PC in no account that is alive now (pairingForNoAccount, startAccountPairing): the code pending
-   * and the PC still in no account, within its ten minutes or, past them, while a device that paired with it in time
-   * still waits to link (expirePending; it pairs no new device then). Null for none. What it returns names that code
-   * and no later one, so a link holds it from its arrival to its write (LinkArrival).
-   */
-  pinnedCode(now = Date.now()): object | null {
-    if (this.state.pending?.noAccountOnly === true && this.core.pairing.codeOver(this.state.pending, now)) this.core.pairing.expirePending();
-    const pending = this.state.pending;
-    return pending?.noAccountOnly === true && this.account() === null && (!this.core.pairing.codeOver(pending, now) || (pending.waiting?.rows.size ?? 0) > 0) ? pending : null;
-  }
+  pinnedCode(now = Date.now()): object | null { return this.core.pairing.pinnedCode(now); }
 
   /** The account a code from pinnedCode was made for (startAccountPairing); null for the relay tab's code, or a code no longer pending. */
   pinnedFor(pinned: object): string | null {
@@ -351,7 +341,7 @@ export class DeviceStore {
   attachAccountRows(source: AccountRowSource | null): void { this.core.joinedRows = source; }
 
   /** A durable safety change can end a stream without a new request from its owner. */
-  recheckListedSessions(): void { this.core.recheckListedSessions(); }
+  recheckListedSessions(): void { this.core.accountRows.recheckListedSessions(); }
 
   matchAccountRelay(deviceId: string, nonce: Uint8Array, signature: string, serverId: string): Promise<{ match: DeviceMatch } | { refused: Exclude<AccessAnswer, { ok: true }>; holdUntil: string | null } | null> {
     return this.core.matching.matchAccountRelay(deviceId, nonce, signature, serverId);
@@ -489,14 +479,8 @@ export class DeviceStore {
     return row === undefined || row.imported || row.untrusted_created_at === row.created_at ? undefined : row.created_at;
   }
 
-  /** Whether the device may answer a pane's prompt: paired to drive, not to watch. */
-  canDrive(id: string): boolean {
-    if (!this.opensAll()) return this.state.devices.some(row => row.id === id && row.role === "drive" && !Object.hasOwn(row, "held"));
-    return this.sessionRow(id)?.role === "drive";
-  }
-
-  /** Holding a pairing code requires an ordinary paired member, not just a drive session. */
-  canHoldCode(id: string): boolean { return (!this.opensAll() || this.accountError === null) && this.state.devices.some(device => device.id === id) && this.canDrive(id); }
+  canDrive(id: string): boolean { return this.core.admission.canDrive(id); }
+  canHoldCode(id: string): boolean { return this.core.admission.canHoldCode(id); }
 
   /** The drive member of `account` whose key is `key`, the only signer whose `add` or `remove` applies. */
   /** The member of `account` holding `key`: a drive one, unless `anyRole` (a device signing its own leave). */

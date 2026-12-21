@@ -7,20 +7,20 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { saveLocalRevokes } from "../../account/legacy-state.ts";
-import type { AccessAnswer, AccountRow, AccountRowSource } from "../../account/account-devices.ts";
+import type { AccountRow, AccountRowSource } from "../../account/account-devices.ts";
 import type { PcAccountState } from "../../account/pc-binding.ts";
 import type { PairedDevice } from "../../../../packages/protocol/protocol.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
 import type { TailnetNodes } from "./tailnet-nodes.ts";
 import { DeviceAccountAdds } from "./device-account-adds.ts";
-import { DeviceAccountRows, type AccountRowsPorts } from "./device-account-rows.ts";
-import { DeviceAdmission, type AdmissionPorts } from "./device-admission.ts";
-import { DeviceEnrollment, type EnrollmentPorts } from "./device-enrollment.ts";
-import { DeviceLinking, type LinkingPorts } from "./device-linking.ts";
+import { DeviceAccountRows } from "./device-account-rows.ts";
+import { DeviceAdmission } from "./device-admission.ts";
+import { DeviceEnrollment } from "./device-enrollment.ts";
+import { DeviceLinking } from "./device-linking.ts";
 import { DeviceListeners } from "./device-listeners.ts";
-import { DeviceMatching, type MatchingPorts } from "./device-matching.ts";
-import { DevicePairing, type PairingPorts } from "./device-pairing.ts";
-import { type AccountTombstone, addedByMember, keepsPairingOnUnlist, pairedHere, type StoredDevice, storedDevice } from "./device-registry.ts";
+import { DeviceMatching } from "./device-matching.ts";
+import { DevicePairing } from "./device-pairing.ts";
+import { type AccountTombstone, addedByMember, pairedHere, type StoredDevice, storedDevice } from "./device-registry.ts";
 import { DeviceRegistryLoad } from "./device-registry-load.ts";
 import { describe, DeviceRemovals, type RemovalPorts } from "./device-removals.ts";
 import { DeviceRevocations, type RevocationPorts } from "./device-revocations.ts";
@@ -77,14 +77,14 @@ export class DeviceStoreCore {
     this.pendingTombstonePath = join(options.stateDir, "account-tombstones.pending.json");
     this.foreignSibling = options.foreignSibling;
     this.legacyCredential = options.siblingLegacyCredential;
-    this.pairing = new DevicePairing(state, this.pairingPorts());
+    this.pairing = new DevicePairing(state, this);
     this.revocations = new DeviceRevocations(state, this.revocationPorts());
-    this.accountRows = new DeviceAccountRows(state, this.accountRowPorts());
+    this.accountRows = new DeviceAccountRows(state, this);
     this.removals = new DeviceRemovals(state, this.removalPorts());
-    this.matching = new DeviceMatching(state, this.matchingPorts());
-    this.enrollment = new DeviceEnrollment(state, this.enrollmentPorts());
-    this.admission = new DeviceAdmission(state, this.admissionPorts());
-    this.linking = new DeviceLinking(state, this.linkingPorts());
+    this.matching = new DeviceMatching(state, this);
+    this.enrollment = new DeviceEnrollment(state, this);
+    this.admission = new DeviceAdmission(state, this);
+    this.linking = new DeviceLinking(state, this);
     this.loading = new DeviceRegistryLoad(state, this);
     this.accountAdds = new DeviceAccountAdds(state, this);
     this.listeners = new DeviceListeners(state, this);
@@ -174,19 +174,6 @@ export class DeviceStoreCore {
     return { id: row.id, label: row.label, role: "drive", token_hash: "", relay_public_key: row.key, created_at: row.confirmed_at, last_seen_at: null, account: this.account() ?? undefined, origin: row.origin };
   }
 
-  /** One standing verdict for a proved list sign-in and its HTTP and WebSocket sessions. */
-  listedAccess(row: AccountRow): AccessAnswer | null {
-    return this.accountRows.accountRowStale(row) ? null : this.joinedRows?.access(row.id) ?? null;
-  }
-
-  /** A durable safety change can end a stream without a new request from its owner. */
-  recheckListedSessions(): void {
-    for (const row of this.joinedRows?.rows() ?? []) {
-      if (this.accountRows.accountRowStale(row)) this.accountRows.closeAccountSessions(row.id);
-    }
-    this.listeners.listedChanged();
-  }
-
   /** A row of either store by id, an account row as the order checks see it. */
   anyRow(id: string): StoredDevice | undefined {
     const row = this.joinedRows?.row(id) ?? null;
@@ -232,13 +219,6 @@ export class DeviceStoreCore {
   }
 
   isTombstoned(key: string): boolean { return this.tombstones.some((t) => t.key === key); }
-
-  /** A pairing of a key on this PC names the account removals it knew (`paired_over`), and stands over them (P13, T23). */
-  knowingRemovals(device: StoredDevice): StoredDevice {
-    if (device.relay_public_key === undefined || !pairedHere(device)) return device;
-    const marker = this.joinedRows?.observedRemoval?.(device.relay_public_key);
-    return marker && keepsPairingOnUnlist(device) ? { ...device, paired_over: [marker] } : device;
-  }
 
   /** A pairing made on this PC (a code, or a comparison approved here) lets a removed key back in. */
   clearTombstone(key: string): void {
@@ -298,23 +278,7 @@ export class DeviceStoreCore {
       endPairing: (match, why) => this.pairing.endPairing(match, why), voidPending: why => this.pairing.voidPending(why),
       save: (devices, gateClosedAt) => this.save(devices, gateClosedAt), announceRemoval: (device, by) => this.removals.announceRemoval(device, by),
       clearAccountBinding: (reason, by, expectedBinding) => this.accountRows.clearAccountBinding(reason, by, expectedBinding), endAccountRows: reason => this.accountRows.endAccountRows(reason),
-      tellGateClosed: () => this.listeners.tellGateClosed(), recheckListedSessions: () => this.recheckListedSessions(), joinedAsStored: row => this.joinedAsStored(row),
-    };
-  }
-
-  private pairingPorts(): PairingPorts {
-    return {
-      assertWritable: () => this.assertWritable(), has: id => this.has(id), canHoldCode: id => this.store.canHoldCode(id), approverAccount: id => this.admission.approverAccount(id),
-      account: () => this.account(), opensAll: () => this.opensAll(), dropIfLinkTimeOver: id => { this.linking.provisional(id); },
-      dropProvisional: (waiting, row, why) => this.removals.dropProvisional(waiting, row, why),
-    };
-  }
-
-  private accountRowPorts(): AccountRowsPorts {
-    return {
-      pc: () => this.pc, stateDir: () => this.stateDir, joinedRows: () => this.joinedRows, account: () => this.account(), accountError: () => this.accountError,
-      opensAll: () => this.opensAll(), assertWritable: () => this.assertWritable(), isTombstoned: key => this.isTombstoned(key),
-      resumeRevokeAll: () => this.revocations.resumeRevokeAll(), drop: (gone, by) => this.removals.drop(gone, by), save: devices => this.save(devices),
+      tellGateClosed: () => this.listeners.tellGateClosed(), recheckListedSessions: () => this.accountRows.recheckListedSessions(), joinedAsStored: row => this.joinedAsStored(row),
     };
   }
 
@@ -329,57 +293,6 @@ export class DeviceStoreCore {
       readPendingTombstones: () => this.readPendingTombstones(),
       writePendingTombstones: tombstones => this.writePendingTombstones(tombstones),
       removePendingTombstones: () => this.removePendingTombstones(),
-    };
-  }
-
-  private matchingPorts(): MatchingPorts {
-    return {
-      error: () => this.error, failsClosed: () => this.failsClosed, accountError: () => this.accountError, refreshPc: () => { this.pc?.refresh(); },
-      joinedRows: () => this.joinedRows, stale: device => this.stale(device), memberAdmitted: (device, now) => this.admission.memberAdmitted(device, now),
-      accountRowStale: row => this.accountRows.accountRowStale(row), listedAccess: row => this.listedAccess(row), provisional: id => this.linking.provisional(id),
-      pruneUnconfirmedFirstPairs: now => this.pairing.pruneUnconfirmedFirstPairs(now), admitsFirstPair: () => this.admission.admits(undefined),
-      admitted: (device, now) => this.admission.admitted(device, now), save: (devices, gateClosedAt) => this.save(devices, gateClosedAt),
-      endPairing: () => this.pairing.endPairing(), announce: (device, enrolledAt, origin) => this.listeners.announce(device, enrolledAt, origin),
-    };
-  }
-
-  private enrollmentPorts(): EnrollmentPorts {
-    return {
-      pc: () => this.pc, joinedRows: () => this.joinedRows, admits: (key, options) => this.admission.admits(key, options),
-      assertWritable: () => this.assertWritable(), assertAccountWritable: () => this.assertAccountWritable(), gated: () => this.gated, failsClosed: () => this.failsClosed,
-      accountError: () => this.accountError, account: () => this.account(), opensAll: () => this.opensAll(), accountPolicyActive: () => this.accountPolicyActive(),
-      isAccountApprover: id => this.admission.isAccountApprover(id), approverAccount: id => this.admission.approverAccount(id),
-      canHoldCode: id => this.store.canHoldCode(id), isTombstoned: key => this.isTombstoned(key), removedByAccount: key => this.removals.removedByAccount(key),
-      clearTombstone: key => this.clearTombstone(key), snapshotOnlyMember: row => this.admission.snapshotOnlyMember(row),
-      has: id => this.has(id), hasKey: key => this.hasKey(key), canAddAt: (id, key) => this.canAddAt(id, key),
-      knowingRemovals: device => this.knowingRemovals(device), admitted: (device, now, path) => this.admission.admitted(device, now, path),
-      announce: (device, enrolledAt, origin) => this.listeners.announce(device, enrolledAt, origin), save: (devices, gateClosedAt) => this.save(devices, gateClosedAt),
-      closeAccountSessions: id => this.accountRows.closeAccountSessions(id), pruneUnconfirmedFirstPairs: now => this.pairing.pruneUnconfirmedFirstPairs(now),
-      checkPairingCode: (code, now, lan) => this.pairing.checkPairingCode(code, now, lan),
-      voidPending: () => this.pairing.voidPending(), endNoAccountCode: () => this.pairing.endNoAccountCode(),
-      assertRelayPairing: (path, now) => this.pairing.assertRelayPairing(path, now), noteRelayFailure: (path, now) => this.pairing.noteRelayFailure(path, now),
-      dropProvisional: (waiting, row, why) => this.removals.dropProvisional(waiting, row, why),
-    };
-  }
-
-  private admissionPorts(): AdmissionPorts {
-    return {
-      pc: () => this.pc, joinedRows: () => this.joinedRows, accountError: () => this.accountError, failsClosed: () => this.failsClosed, opensAll: () => this.opensAll(),
-      account: () => this.account(), serviceBinding: () => this.accountRows.serviceBinding(), serviceListing: () => this.accountRows.serviceListing(), listedAccess: row => this.listedAccess(row),
-      isTombstoned: key => this.isTombstoned(key), siblingLegacyCredential: row => this.siblingLegacyCredential(row), stale: device => this.stale(device),
-      relayKeyOf: id => this.relayKeyOf(id), anyRow: id => this.anyRow(id), rowsOfKey: key => this.rowsOfKey(key), dropListedRemoved: list => this.removals.dropListedRemoved(list),
-      dropBeforeWrite: (gone, by, joined) => this.revocations.dropBeforeWrite(gone, by, joined),
-    };
-  }
-
-  private linkingPorts(): LinkingPorts {
-    return {
-      pc: () => this.pc, account: () => this.account(), admits: (key, options) => this.admission.admits(key, options),
-      assertAccountWritable: () => this.assertAccountWritable(), removedByAccount: key => this.removals.removedByAccount(key), tombstones: () => this.tombstones,
-      clearTombstone: key => this.clearTombstone(key), stale: device => this.stale(device), pinnedCode: () => this.store.pinnedCode(),
-      listed: id => this.list(null).find((d) => d.id === id) ?? null, save: devices => this.save(devices),
-      enroll: (device, now, origin, codeSpent, path) => this.enrollment.enroll(device, now, origin, codeSpent, path), endNoAccountCode: () => this.pairing.endNoAccountCode(),
-      closeAccountSessions: id => this.accountRows.closeAccountSessions(id), dropProvisional: (waiting, row, why, account) => this.removals.dropProvisional(waiting, row, why, account),
     };
   }
 }
