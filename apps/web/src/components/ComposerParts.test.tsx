@@ -81,11 +81,18 @@ it("moves the choice with the arrow keys and inserts the chosen command", async 
   expect(all(".composer-menu")).toHaveLength(0);
 });
 
-it("names each row's source in a filtered list, and a click picks that row", async () => {
+it("names a filtered row's source after its description, a built-in one's for a screen reader only, and a click picks that row", async () => {
   await page.render(<Composer {...props()} />);
   await page.type(box(), "/hel");
   expect(texts(".composer-menu .menu-heading")).toEqual([]);
-  expect(texts(".composer-menu .menu-item-hint")).toEqual(["Project · a project command"]);
+  expect(texts(".composer-menu .menu-item-hint")).toEqual(["a project command"]);
+  expect(texts(".composer-menu .composer-menu-source")).toEqual(["Project"]);
+  await page.type(box(), "/new");
+  expect(texts(".composer-menu .menu-item-main")).toEqual(["/new"]);
+  expect(texts(".composer-menu .menu-item-hint")).toEqual(["Start over"]);
+  expect(texts(".composer-menu .composer-menu-source")).toEqual([]);
+  expect(texts(".composer-menu .menu-item .visually-hidden")).toEqual(["Built in"]);
+  await page.type(box(), "/hel");
   await click(all(".composer-menu .menu-item")[0]!);
   expect(box().value).toBe("/hello ");
 });
