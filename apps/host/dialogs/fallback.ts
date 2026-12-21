@@ -1,8 +1,7 @@
 import type { DialogReader } from "./registry.ts";
-import { commandCut } from "./record.ts";
 import { type InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 import { createHash } from "node:crypto";
-import { type AnswerStep, type CardWords, KEY, type MenuRow, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, SELECTED_RE, cleanLine, englishOf, findLastIndex, finishPrompt, isDivider, keySteps, navigationKeys, normalizeText, own, parseNumberedRows, publicPrompt, sequentialRows, parsedByPublicPrompt } from "./shared.ts";
+import { type AnswerStep, type CardWords, KEY, type MenuRow, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, SELECTED_RE, cleanLine, englishOf, findLastIndex, finishPrompt, isDivider, keySteps, navigationKeys, normalizeText, own, parseNumberedRows, plainLines, publicPrompt, sequentialRows, parsedByPublicPrompt } from "./shared.ts";
 
 const ASKED_RE = /\?\s*(?:[([][^)\]]*[)\]])?\s*$/;
 
@@ -22,11 +21,28 @@ const ESCAPE_REFUSAL_ROW_RE: Readonly<Record<string, RegExp>> = {
 
 /**
  * Letta's approval ends a longer command's preview "… output clipped" or "… +3 more lines" (0.34.23): a card would ask
- * to run a command no one sees whole, so the terminal answers it.
+ * to run a command no one sees whole, so the terminal answers it. Its options are no evidence: their number changes,
+ * and a typed reason stands in place of the refusal's words. An answered approval can stay in the transcript, so only
+ * the rows from the last prompt on count: a full-width rule with the input row, or a heading and numbered options,
+ * under it. Letta draws no such rule under an open approval and indents the approval's own text; a screen with
+ * neither counts whole.
  */
-const LETTA_APPROVAL = { dialog: /^Run this command\?$/u, cut: /^… (?:output clipped|\+\d+ more lines?)$/u };
-const LETTA_REFUSAL_ROW_RE = /^\s*(?:❯\s*)?3\. No, and tell Letta Code\b/mu;
-export const lettaCommandCut = (screen: string): boolean => LETTA_REFUSAL_ROW_RE.test(screen) && commandCut(screen, LETTA_APPROVAL);
+const LETTA_APPROVAL_RE = /^Run this command\?$/u;
+const LETTA_CUT_RE = /^… (?:output clipped|\+\d+ more lines?)$/u;
+const LETTA_RULE_RE = /^─{10,}\s*$/u;
+const LETTA_INPUT_ROW_RE = /^[›>!](?:\s|$)/u;
+const LETTA_OPTION_ROW_RE = /^[❯ ] \d+\. /u;
+
+export function lettaCommandCut(screen: string): boolean {
+  const lines = plainLines(screen);
+  if (!lines.some((line) => LETTA_APPROVAL_RE.test(cleanLine(line)))) return false;
+  const last = findLastIndex(lines, (line, index) => {
+    const under = lines[index + 1] ?? "";
+    return LETTA_RULE_RE.test(line) && under.trim() !== ""
+      && (LETTA_INPUT_ROW_RE.test(under) || lines.slice(index + 2).some((row) => LETTA_OPTION_ROW_RE.test(row)));
+  });
+  return lines.slice(last + 1).some((line) => LETTA_CUT_RE.test(cleanLine(line)));
+}
 
 /**
  * Grok's permission panel row that refuses, its number the key that picks it (Grok 1.0.92): "┃  4 (○) No, reject (type

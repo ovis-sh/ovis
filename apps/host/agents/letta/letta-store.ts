@@ -15,7 +15,7 @@
  *   conversation, or another letta, even one gone since) leaves it unbound until letta starts again.
  * - The pane's one letta process: its own environment for where Letta keeps its files
  *   (`LETTA_CONFIG_DIR`, `LETTA_TRANSCRIPT_ROOT`, `HOME`), read from the process on Linux and macOS
- *   (Windows has no such read, and uses Terminal), and the folder it started in (lettaInStartFolder),
+ *   (Windows has no such read, so no pane is bound there), and the folder it started in (lettaInStartFolder),
  *   whose record is the only one read, while the process is still there.
  * The transcript must then be a regular file at exactly the path Letta derives from the two ids.
  *

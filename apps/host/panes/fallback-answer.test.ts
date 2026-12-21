@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 import { agentPickerOwnsScreen, parseFallbackPrompt } from "../dialogs/fallback.ts";
+import { registry } from "../dialogs/registry.ts";
 import { handlePromptRequest } from "./prompt.ts";
 import * as recordCards from "./record-cards.ts";
 import * as agy from "./agy-selection.ts";
@@ -527,6 +528,59 @@ test.each([
 // Letta 0.34.23 cuts a longer command's preview and says so: no card asks to run a command no one sees whole
 test.each(["long-a1", "multi-a1", "phone-a1"])("leaves Letta's recorded approval of a command it cut (%s) to the terminal", async (name) => {
   await withPane("letta", "blocked", recordedTurn("letta", name), async () => { expect(await card()).toBeNull(); });
+});
+
+const lettaApproval = (name: string): string => { const screen = recordedTurn("letta", name); return screen.slice(screen.lastIndexOf("\n─", screen.lastIndexOf("Run this command?")) + 1); };
+const LETTA_REFUSAL = "No, and tell Letta Code what to do differently";
+const lettaRule = "─".repeat(120);
+// Letta draws no input box while an approval is open (apps/web/src/lib/fixtures-input-rows/letta)
+const lettaInputBox = `\n${lettaRule}\n› leftover draft \n${lettaRule}\n${" ".repeat(87)}Letta Code · deepseek-v4.1-flash\n`;
+// what a short pane keeps in the transcript of an answered approval: its preview, without its options
+const lettaPreview = lettaApproval("long-a1").split("\n\n❯ 1. Yes")[0]!;
+
+// the numbers and words of an approval's options change: no "don't ask again" row for some commands, and a reason
+// typed on the last row stands in place of its words
+test.each([
+  ["two options", (screen: string) => screen.replace(/\n {2}2\. Yes, and don't ask again[^\n]*/u, "").replace(`  3. ${LETTA_REFUSAL}`, `  2. ${LETTA_REFUSAL}`)],
+  ["a typed reason", (screen: string) => screen.replace("❯ 1. Yes", "  1. Yes").replace(`  3. ${LETTA_REFUSAL}`, "❯ 3. list one folder only█").replace("Enter to select · Esc to cancel", "Enter to submit · Esc to clear")],
+  ["colours", (screen: string) => screen.replace("Run this command?", "\u001b[0m\u001b[1m\u001b[38;2;140;140;249mRun this command?\u001b[0m").replace("… output clipped", "\u001b[0m\u001b[2m… output clipped\u001b[0m")
+    .replace(`  3. ${LETTA_REFUSAL}`, `\u001b[0m  3.\u001b[0m \u001b[2m${LETTA_REFUSAL}\u001b[0m`)],
+  ["its preview kept in the transcript", (screen: string) => screen.replace("\n\n❯ 1. Yes", "\n\n\n❯ 1. Yes")],
+  ["the heading repeated in the agent's own description", (screen: string) => screen.replace("  HLD approval letta-long-a1", "  Run this command?")],
+])("leaves an open Letta approval of a command it cut to the terminal, drawn with %s", async (_drawn, redraw) => {
+  const recorded = recordedTurn("letta", "long-a1");
+  const screen = redraw(recorded);
+  expect(screen).not.toBe(recorded);
+  expect(registry.waits("letta", screen)).toBe(true);
+  await withPane("letta", "blocked", screen, async () => { expect(await card()).toBeNull(); });
+});
+
+test.each([
+  ["the approval as it was drawn", lettaApproval("long-a1")],
+  ["the preview a short pane keeps", lettaPreview],
+])("asks nothing about a cut Letta approval above a later prompt (%s)", async (_kept, old) => {
+  expect(old).toContain("… output clipped");
+  expect(registry.waits("letta", `${old}\n\n• Done.\n${lettaInputBox}`)).toBe(false);
+  expect(registry.waits("letta", `${old}\n\n• Done.\n${lettaInputBox.replace("› leftover draft", "! ls")}`)).toBe(false);
+
+  const question = `${old}\n\n${lettaRule}\nFolder\n\nWhich folder?\n\n❯ 1. src\n  2. docs\n\nEnter to select · Arrow to navigate · Esc to cancel\n`;
+  expect(registry.waits("letta", question)).toBe(false);
+
+  const later = `${old}\n\n${lettaApproval("short-d")}`;
+  expect(registry.waits("letta", later)).toBe(false);
+  await withPane("letta", "blocked", later, async (pane) => {
+    const prompt = (await card())!;
+    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf(LETTA_REFUSAL) })).toEqual({ status: 200, code: undefined });
+    expect(pane.sent).toEqual(["esc"]);
+  });
+});
+
+// text of the open approval's own command or description is indented, so it never passes for a later prompt
+test("keeps a cut Letta approval at the terminal when its own description draws an input box", () => {
+  const description = `  ${lettaRule.slice(2)}\n  › done\n  ${lettaRule.slice(2)}`;
+  const screen = recordedTurn("letta", "long-a1").replace("  HLD approval letta-long-a1", description);
+  expect(screen).toContain("› done");
+  expect(registry.waits("letta", screen)).toBe(true);
 });
 
 // Grok's refusal is read off the permission panel that ends the screen only: a Grok question drawn like one (its own
