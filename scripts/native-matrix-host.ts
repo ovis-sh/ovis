@@ -222,24 +222,31 @@ function parsed(path: string, parse: (text: string) => unknown = JSON.parse): Re
 /** `agy login --status` exists from this version; an older one could take it for a sign-in. */
 const AGY_STATUS_MIN = "1.6.1";
 
-/** Whether the agent says it is signed out. No clear answer is not one: the cell then shows what happens. */
-export async function signedOut(agent: TaskAgent, home: string, run: Ask = ask): Promise<boolean> {
+/**
+ * Why the agent cannot work for its own sign-in: it says it is signed out, or it is too old to be asked. No clear answer
+ * is neither: the cell then shows what happens.
+ */
+export async function signInGap(agent: TaskAgent, home: string, run: Ask = ask): Promise<"not_signed_in" | "agent_too_old" | null> {
+  const says = async (argv: string[], out: RegExp) => out.test((await run(argv)).out) ? "not_signed_in" as const : null;
   try {
-    if (agent === "codex") return /not logged in/i.test((await run(["codex", "login", "status"])).out);
-    if (agent === "claude") return /"loggedIn":\s*false/.test((await run(["claude", "auth", "status"])).out);
+    if (agent === "codex") return await says(["codex", "login", "status"], /not logged in/i);
+    if (agent === "claude") return await says(["claude", "auth", "status"], /"loggedIn":\s*false/);
     if (agent === "agy") {
       const version = /\d+\.\d+\.\d+/.exec((await run(["agy", "--version"])).out)?.[0];
-      return !!version && meetsMinVersion(version, AGY_STATUS_MIN) && /not signed in|signed out/i.test((await run(["agy", "login", "--status"])).out);
+      if (!version) return null;
+      if (!meetsMinVersion(version, AGY_STATUS_MIN)) return "agent_too_old";
+      return await says(["agy", "login", "--status"], /not signed in|signed out/i);
     }
-  } catch { return false; }
+  } catch { return null; }
   // Pi has a sign-in for each provider, or its own list of models with their keys
-  return !Object.keys(parsed(join(home, "auth.json"))).length && !existsSync(join(home, "models.json"));
+  return !Object.keys(parsed(join(home, "auth.json"))).length && !existsSync(join(home, "models.json")) ? "not_signed_in" : null;
 }
 
 /** Pi names its conversation only through Ovis's extension, which the person installs. */
 async function agentGap(agent: TaskAgent): Promise<string | null> {
   if (!Bun.which(agent)) return "missing_command";
-  if (await signedOut(agent, piAgentDir())) return "not_signed_in";
+  const signIn = await signInGap(agent, piAgentDir());
+  if (signIn) return signIn;
   return agent === "pi" && !existsSync(join(piAgentDir(), "extensions", "herdr-web-ui.js")) ? "pi_extension_missing" : null;
 }
 

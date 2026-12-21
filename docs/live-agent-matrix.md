@@ -35,6 +35,7 @@ own status command whether it is signed in. It contacts no host and starts no ag
 
 - Sign in to each agent in the account that runs the matrix. An API key that is only in the shell
   does not reach a worker. An agent that is missing or signed out has `unsupported` cells.
+  So has an Antigravity older than 1.6.1 (`agent_too_old`), which cannot say whether it is signed in.
 - The workers use that account's real home, because the sign-ins are there. **Each worker's
   conversation is written to the account's normal agent history**, and stays there after the run.
   A worker can also change what its own permissions allow it to change.

@@ -63,6 +63,7 @@ const ATTENDED_MS = 900_000;
 const READY_MS = 60_000;
 const POLL_MS = 500;
 const REQUEST_MS = 20_000;
+const CARD_MS = 5_000;
 
 export function verified(row: LiveSession): boolean {
   return !row.targetRefusal && !!row.terminalId && row.target?.machineId === "local" && row.target.paneId === row.paneId && !!row.target.binding;
@@ -109,7 +110,8 @@ const NEVER_ASKS = "approvals_never_asked";
 /** The card's own words with the terminal's wrapping and borders taken out, so a path cut over two rows still matches. */
 function cardHolds(card: InteractivePrompt, text: string): boolean {
   const all = [card.title, card.question, card.body ?? "", ...card.options.flatMap(option => [option.label, option.description ?? ""])].join("");
-  return all.replace(/[\s\u2500-\u257f]/gu, "").includes(text);
+  const joined = (words: string) => words.replace(/[\s\u2500-\u257f]/gu, "");
+  return joined(all).includes(joined(text));
 }
 
 function errorReason(error: unknown, step: string): string {
@@ -288,7 +290,9 @@ class CellRun {
   /** Whether the pane's card asks about `marker`; null when no card there can be read. */
   private async asksAbout(pane: string, marker: string): Promise<boolean | null> {
     this.step = "prompt";
-    const { prompt } = await this.pc.sessions.get(pane).prompt({ signal: this.signal });
+    // a read that fails or hangs is a card nobody could read, not a broken promise of the task
+    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(CARD_MS)]);
+    const prompt = await this.pc.sessions.get(pane).prompt({ signal }).then(answer => answer.prompt, () => null);
     if (!prompt) return null;
     return cardHolds(prompt, marker) || (prompt.fallback ? null : false);
   }

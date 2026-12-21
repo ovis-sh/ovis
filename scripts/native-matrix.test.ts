@@ -4,7 +4,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempFolders } from "../packages/protocol/fs-test-helpers.ts";
 import { OvisError, type LiveSession, type NativeTask, type TaskAgent } from "../packages/sdk/core.ts";
-import { folderProblem, hostEnv, neverAsks, signedOut } from "./native-matrix-host.ts";
+import { folderProblem, hostEnv, neverAsks, signInGap } from "./native-matrix-host.ts";
 import { planCells, runTaskMatrix, SCENARIOS, type MatrixClient, type MatrixHost, type Runtime, type TaskMatrixPorts } from "./native-matrix.ts";
 
 const folder = tempFolders("matrix-");
@@ -36,7 +36,8 @@ function fakeHost(events: string[], fault: string): MatrixHost {
     panes.push(row);
     return row;
   };
-  const scratch = folder();
+  const scratch = join(folder(), fault === "spaced" ? "Test User" : "home");
+  mkdirSync(scratch);
   /** The worker's turn. */
   const act = (id: string): NativeTask => {
     const task = update(id, {});
@@ -117,6 +118,7 @@ function fakeHost(events: string[], fault: string): MatrixHost {
           return { source: fault === "screen_only" ? "scrollback" : "codex-transcript", turns: fault === "sent_twice" ? [turn, turn] : [turn] };
         },
         async prompt() {
+          if (fault === "card_error") throw new OvisError({ kind: "internal", code: "unavailable", message: SECRET });
           const command = /touch '[^']+'/.exec(prompts.get(tasks.find(task => task.to === id)!.id)!)?.[0] ?? "";
           // a task that needs the terminal was never delivered, so no card can be about its command
           if (fault === "no_card" || tasks.find(task => task.to === id)!.state === "needs_terminal") return { prompt: null };
@@ -234,11 +236,15 @@ describe("a live run", () => {
 
   it("passes an approval only on a card about the command itself, and says when it could read none", async () => {
     expect((await matrix(one("approval"))).cells[0]).toMatchObject({ result: "pass", state: "waiting" });
-    for (const fault of ["no_card", "blind_card"]) {
+    for (const fault of ["no_card", "blind_card", "card_error"]) {
       const { code, cells, summary } = await matrix(one("approval"), fault);
       expect([fault, code, summary["unproven"]]).toEqual([fault, 1, 1]);
       expect(cells[0]).toMatchObject({ result: "unproven", ok: null, reason: "card_unreadable", state: "waiting" });
     }
+  });
+
+  it("finds the command on its card when the path holds a space", async () => {
+    expect((await matrix(one("approval"), "spaced")).cells[0]).toMatchObject({ result: "pass", state: "waiting" });
   });
 
   it("calls approval unsupported for an agent that never asks, by its settings or by what it did", async () => {
@@ -276,7 +282,7 @@ describe("a live run", () => {
   });
 
   it("keeps an agent this PC cannot run apart from a failure and a pass", async () => {
-    for (const why of ["not_signed_in", "missing_command", "pi_extension_missing"]) {
+    for (const why of ["not_signed_in", "agent_too_old", "missing_command", "pi_extension_missing"]) {
       const { code, cells, events, summary } = await matrix(one("start", "codex,pi"), "", { gap: async agent => agent === "pi" ? why : null });
       expect(cells.find(cell => cell.agent === "pi")).toMatchObject({ result: "unsupported", ok: null, reason: why });
       expect([code, summary["passed"], summary["failed"], summary["unsupported"]]).toEqual([0, 1, 0, 1]);
@@ -360,14 +366,14 @@ it("reads from Codex's and Claude Code's settings whether they never ask", () =>
 it("calls an agent signed out only on its own clear word", async () => {
   const pi = folder();
   const says = (out: string) => async (argv: string[]) => ({ code: 0, out: argv.includes("--version") ? "1.6.1" : out });
-  const out = (agent: TaskAgent, text: string) => signedOut(agent, pi, says(text));
-  expect(await Promise.all([out("codex", "Not logged in"), out("claude", '{\n  "loggedIn": false\n}'), out("agy", "Error: not signed in; run 'agy login' to sign in"), out("pi", "")])).toEqual([true, true, true, true]);
-  expect(await Promise.all([out("codex", "Logged in using ChatGPT"), out("claude", '{"loggedIn": true}'), out("agy", "Signed in as a@example.com (Google OAuth)."), out("codex", "")])).toEqual([false, false, false, false]);
+  const out = (agent: TaskAgent, text: string) => signInGap(agent, pi, says(text));
+  expect(await Promise.all([out("codex", "Not logged in"), out("claude", '{\n  "loggedIn": false\n}'), out("agy", "Error: not signed in; run 'agy login' to sign in"), out("pi", "")])).toEqual(["not_signed_in", "not_signed_in", "not_signed_in", "not_signed_in"]);
+  expect(await Promise.all([out("codex", "Logged in using ChatGPT"), out("claude", '{"loggedIn": true}'), out("agy", "Signed in as a@example.com (Google OAuth)."), out("codex", "")])).toEqual([null, null, null, null]);
   const asked: string[] = [];
-  expect(await signedOut("agy", pi, async argv => { asked.push(argv.join(" ")); return { code: 0, out: "1.5.0" }; })).toBe(false);
+  expect(await signInGap("agy", pi, async argv => { asked.push(argv.join(" ")); return { code: 0, out: "1.5.0" }; })).toBe("agent_too_old");
   expect(asked).toEqual(["agy --version"]);
   writeFileSync(join(pi, "auth.json"), "{}");
-  expect(await out("pi", "")).toBe(true);
+  expect(await out("pi", "")).toBe("not_signed_in");
   writeFileSync(join(pi, "auth.json"), '{"openai":{}}');
-  expect(await out("pi", "")).toBe(false);
+  expect(await out("pi", "")).toBeNull();
 });
