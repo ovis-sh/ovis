@@ -152,11 +152,14 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   longer read, says so in its tab, with Try again. On a phone or a narrow window, and for pictures,
   PDFs and folders, a file still opens in a popup.
   ([#6920](https://github.com/ovis-sh/ovis/pull/6920))
-- Track native and background work in the same workspace task list. The SDK accepts an explicit FAP backend, and the CLI and MCP expose `tasks.background` and `tasks.interrupt`. Verified terminals can be opened from a thread when the provider offers a live reference.
+- The SDK accepts an explicit FAP backend for background tasks, and the CLI and MCP expose
+  `tasks.background` and `tasks.interrupt`.
   ([#7100](https://github.com/ovis-sh/ovis/pull/7100))
 - Check or install the optional public FAP host from a checkout. The workspace skill includes parallel review examples for Claude Code, Codex and Antigravity.
   ([#7100](https://github.com/ovis-sh/ovis/pull/7100))
-- A local experiment for following up to four FAP workers, viewing shared windows and taking over an agent's Ovis browser. It is off unless the host is given a private view socket.
+- Added an opt-in local host view-broker route for live worker browser and shared-window previews
+  (off unless the host is given a private view socket; the FAP web panel surface was removed in
+  [#7310](https://github.com/ovis-sh/ovis/pull/7310)).
   ([#7127](https://github.com/ovis-sh/ovis/pull/7127))
 - Settings → Terminal → Ghostty config imports the Ghostty config on the PC, with its `config-file`
   includes and its theme: the terminal font and size, scrollback, and the colors as an imported
@@ -764,7 +767,8 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   of white on a black box.
   ([#7037](https://github.com/ovis-sh/ovis/pull/7037))
 - Terminal progress updates stay smooth on high refresh rate displays. If a program leaves a
-  synchronized update open, the terminal shows its output after a second even while more arrives.
+  synchronized update open, the terminal shows its output after a second (or up to the 20-second
+  cap on slow links while redraw chunks continue arriving).
   ([#7200](https://github.com/ovis-sh/ovis/pull/7200))
 - Korean text appears faster when opening a terminal. In WebGL2, the text available to screen
   readers in other splits keeps updating during continuous output.
@@ -804,14 +808,10 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#7206](https://github.com/ovis-sh/ovis/pull/7206))
 
 ### Maintenance
-- The compiled server and the desktop app run on Bun 1.4.5, a security release with fixes to TLS,
-  HTTP and DNS. A Windows install from source gets Bun 1.4.5 only where Bun is missing or older
-  than 1.4; a Bun 1.4 it finds stays as it is until `bun upgrade`.
-  ([#7071](https://github.com/ovis-sh/ovis/pull/7071))
-- The compiled server and the desktop app run on Bun 1.5.0, reducing idle server CPU usage and
-  speeding up asset and response compression. A Windows install from source gets Bun 1.5.0 only
-  where Bun is missing or older than 1.4; a Bun 1.4 it finds stays as it is until `bun upgrade`.
-  ([#7104](https://github.com/ovis-sh/ovis/pull/7104))
+- The compiled server and the desktop app run on Bun 1.5.0 (including the 1.4.5 TLS, HTTP and DNS
+  security fixes, lower idle server CPU usage, and faster asset and response compression). A Windows
+  install from source installs or upgrades Bun to 1.5.0 when Bun is missing or older than 1.5.0.
+  ([#7071](https://github.com/ovis-sh/ovis/pull/7071), [#7104](https://github.com/ovis-sh/ovis/pull/7104))
 - Upgraded the toolchain to Bun 1.5.0 (`bun lint`, `bun check`, `Bun.Archive`) and TypeScript 7.1.2,
   and added formal TLA-ts verification (`formal/*.tla.ts`, `bun run verify:tla --fast`) to Fast
   checks.
