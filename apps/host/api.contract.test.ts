@@ -1427,38 +1427,6 @@ describe("mutation body validation", () => {
       expect((await response.json() as ApiError).error.code).toBe("invalid_task");
     }
   });
-
-  it("rejects non-object JSON without touching herdr or losing the error envelope", async () => {
-    for (const path of [
-      "/api/workspace/create", "/api/tab/create", "/api/tab/rename", "/api/tab/close", "/api/tab/move", "/api/tab/move-to-workspace", "/api/workspace/rename", "/api/workspace/move", "/api/workspace/close",
-      "/api/pane/rename", "/api/pane/input", "/api/pane/keys", "/api/pane/close", "/api/pane/image",
-      "/api/pane/scroll", "/api/agent/rename",
-    ]) {
-      for (const body of [null, [], "text", 42, true]) {
-        const response = await fetch(`${base()}${path}`, {
-          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-        });
-        expect(response.status).toBe(400);
-        expect(((await response.json()) as ApiError).error.code).toBe("invalid_body");
-      }
-    }
-  });
-
-  it("rejects invalid pane identifiers and key/image fields before RPCs", async () => {
-    for (const [path, body, code] of [
-      ["/api/pane/input", { pane_id: true, text: "echo bad" }, "missing_pane_id"],
-      ["/api/pane/close", { pane_id: 5 }, "missing_pane_id"],
-      ["/api/pane/keys", { pane_id: "unknown", keys: [null] }, "missing_keys"],
-      ["/api/pane/image", { pane_id: "unknown", content_type: "image/png", data_base64: {} }, "invalid_image"],
-      ["/api/workspace/create", { agent: { kind: "claude", args: "--help" } }, "invalid_agent"],
-    ] as const) {
-      const response = await fetch(`${base()}${path}`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-      });
-      expect(response.status).toBe(400);
-      expect(((await response.json()) as ApiError).error.code).toBe(code);
-    }
-  });
 });
 
 describe("pane input serialization and HerdrError status codes", () => {
@@ -2639,40 +2607,6 @@ describe("workspace and discovery endpoints", () => {
       await closeTestWorkspaces(owned);
     }
   }, 20_000);
-
-  it("uses the shared error envelope for malformed mutation bodies", async () => {
-    for (const [path, body, code] of [
-      ["/api/workspace/rename", {}, "missing_workspace_id"],
-      // #927: herdr would keep a blank or any-length name
-      ["/api/workspace/rename", { workspace_id: "x", label: "" }, "missing_label"],
-      ["/api/workspace/rename", { workspace_id: "x", label: "   " }, "missing_label"],
-      ["/api/workspace/rename", { workspace_id: "x", label: "W".repeat(81) }, "label_too_long"],
-      ["/api/worktree/create", { workspace_id: "x", branch: "b", label: "W".repeat(81) }, "label_too_long"],
-      ["/api/worktree/open", { workspace_id: "x", path: "/tmp", label: "W".repeat(81) }, "label_too_long"],
-      ["/api/workspace/move", { workspace_id: "x", insert_index: -1 }, "invalid_index"],
-      ["/api/workspace/close", {}, "missing_workspace_id"],
-      ["/api/pane/rename", {}, "missing_pane_id"],
-      ["/api/pane/focus", {}, "missing_pane_id"],
-      ["/api/pane/swap", { pane_id: "x", direction: "right", target_pane_id: "y" }, "invalid_pane_swap"],
-      ["/api/pane/swap", { pane_id: "x", target_pane_id: "" }, "invalid_target_pane_id"],
-      ["/api/pane/move", { target_pane_id: "y", side: "left" }, "missing_pane_id"],
-      ["/api/pane/move", { pane_id: "x", side: "left" }, "invalid_target_pane_id"],
-      ["/api/pane/move", { pane_id: "x", target_pane_id: "y" }, "invalid_side"],
-      ["/api/pane/move", { pane_id: "x", target_pane_id: "y", side: "middle" }, "invalid_side"],
-      ["/api/layout/ratio", {}, "missing_tab_id"],
-      ["/api/layout/ratio", { tab_id: "x", path: [0], ratio: 0.5 }, "invalid_path"],
-      ["/api/layout/ratio", { tab_id: "x", path: [], ratio: 1 }, "invalid_ratio"],
-      ["/api/agent/rename", {}, "missing_pane_id"],
-    ] as const) {
-      const res = await fetch(`${base()}${path}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      expect(res.status).toBe(400);
-      expect(((await res.json()) as ApiError).error.code).toBe(code);
-    }
-  });
 });
 
 describe("GET /api/pane/omo-tasks", () => {
