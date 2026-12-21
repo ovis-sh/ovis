@@ -5,9 +5,9 @@ import type { DrawnRun, RendererFallback, RendererStyle } from "../renderer.ts";
 import { sameRuns, type Grid, type RowSelection, type TextLayer } from "../textLayer.ts";
 import { STYLE_BOLD, STYLE_ITALIC, type GhosttyColors, type GhosttyRun } from "../vt.ts";
 import { MAX_WHEEL_ROWS, type WheelFrame } from "../wheelMotion.ts";
-import type { GlyphAtlas } from "./atlas.ts";
+import { isProceduralBoxGlyph, type GlyphAtlas } from "./atlas.ts";
 import { backgroundPieces, coveredFrom, glyphSelection, overhangGlyph, selectionSpans, shownCells, wideGlyph } from "./cells.ts";
-import { cellLines } from "./lines.ts";
+import { cellLines, lineGeometry } from "./lines.ts";
 import { orderMoves, RowSlots } from "./slots.ts";
 import { PASSES, PER_CELL, type BackdropPane, type GlHost, type Pass, type PaneBuffers } from "./host.ts";
 import { PanePlace } from "./place.ts";
@@ -21,7 +21,6 @@ interface RowContent { readonly runs: readonly GhosttyRun[] | null; readonly fro
 const sameContent = (a: RowContent, b: RowContent): boolean => a.from === b.from && a.to === b.to && sameRuns(a.runs, b.runs);
 /** the predicted-typing underline of PaneTerminal.css: 45% of the ink, 2 CSS pixels under the baseline */
 const PREDICTED_ALPHA = 0.45;
-const PREDICTED_OFFSET = 2;
 const TRANSPARENT: Rgba = [0, 0, 0, 0];
 /** A colour glyph keeps its own pixels, including alpha (GLYPH_FRAGMENT). */
 const COLOUR_GLYPH_BACKGROUND: Rgba = [-1, -1, -1, 0];
@@ -30,7 +29,7 @@ const MIXED_BACKGROUND: Rgba = [-2, -2, -2, 0];
 
 /** How long output must stay quiet before mirror DOM text catches up with GPU-painted rows. */
 const TEXT_SYNC_IDLE_MS = 400;
-/** Max staleness for a focused pane under continuous output so a11y/find stays current. */
+/** Bound staleness under continuous output, including splits without keyboard focus. */
 const TEXT_SYNC_MAX_MS = 5000;
 /** Page-wide per-rAF time budget for draining deferred mirror DOM syncs across panes. */
 const TEXT_SYNC_FRAME_BUDGET_MS = 8;
@@ -180,8 +179,8 @@ class RowScratch {
  * a changed row whose content a slot already holds is drawn from that slot where the row is now (the slot's place,
  * shaders.ts), and only new content is encoded. Hidden/covered panes skip `prepare()` and stay marked dirty until they
  * become visible again (`host.compose()` / `PanePlace` observers / `visibilitychange`). Mirror DOM mutations are
- * deferred until output goes quiet (TEXT_SYNC_IDLE_MS) or a pointer/focus interacts with the pane, and drained across
- * panes under a page-wide 8 ms/rAF budget.
+ * deferred until output goes quiet or TEXT_SYNC_MAX_MS elapses, and drained across panes under a page-wide
+ * 8 ms/rAF budget. Pointer and focus interactions flush the pane immediately.
  */
 export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () => RendererStyle, palette: () => GhosttyColors, fallback: (reason: RendererFallback) => void): TextLayer {
   /** asks for this pane alone to draw with DOM, after the call that found it returns (this layer is then disposed) */
@@ -246,7 +245,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
   const mirrorDirty = new Set<number>();
   let mirrorAllDirty = false;
   let mirrorTimer: ReturnType<typeof setTimeout> | null = null;
-  let mirrorStaleSince: number | null = null;
+  let mirrorDeadline = 0;
+  let mirrorDue = 0;
   const scratch: Record<Pass, RowScratch> = { under: new RowScratch(), glyphs: new RowScratch(), over: new RowScratch() };
   /** the piece painting each column's background (cells.ts backgroundPieces), for a row with italic text in it */
   let cover = new Int32Array(0);
@@ -275,11 +275,6 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     leavingWritten = undefined;
   };
 
-  const isFocused = (): boolean => {
-    const active = text.ownerDocument?.activeElement;
-    return !!active && (paneRoot.contains(active) || (frame !== null && frame.contains(active)));
-  };
-
   /** the mirror shows the rows `changed` (in row order): rows whose content a mirror row holds take that element; only
    * the rest have their text made and written */
   const mirror = (changed: readonly number[]): void => {
@@ -302,7 +297,6 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       mirrorTimer = null;
     }
     mirrorSyncQueue.delete(flushMirror);
-    mirrorStaleSince = null;
     if (gone || (!mirrorAllDirty && mirrorDirty.size === 0)) return;
     let changed: number[];
     if (mirrorAllDirty) {
@@ -316,23 +310,26 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     mirror(changed);
   };
 
-  const scheduleMirrorSync = (): void => {
-    if (gone || (!mirrorAllDirty && mirrorDirty.size === 0)) return;
-    const now = performance.now();
-    mirrorStaleSince ??= now;
-    const due = isFocused() ? mirrorStaleSince + TEXT_SYNC_MAX_MS : Number.POSITIVE_INFINITY;
-    if (mirrorTimer !== null) {
-      if (now >= due) return;
-      clearTimeout(mirrorTimer);
+  const checkMirror = (): void => {
+    const remaining = mirrorDue - performance.now();
+    if (remaining > 0) {
+      mirrorTimer = setTimeout(checkMirror, Math.ceil(remaining));
+      return;
     }
-    const delay = Math.max(0, Math.min(TEXT_SYNC_IDLE_MS, due - now));
-    mirrorTimer = setTimeout(() => {
-      mirrorTimer = null;
-      mirrorStaleSince = null;
-      if (gone) return;
-      mirrorSyncQueue.add(flushMirror);
-      scheduleMirrorDrain();
-    }, delay);
+    mirrorTimer = null;
+    mirrorSyncQueue.add(flushMirror);
+    scheduleMirrorDrain();
+  };
+
+  const scheduleMirrorSync = (): void => {
+    if (gone || mirrorSyncQueue.has(flushMirror)) return;
+    const now = performance.now();
+    // Keep one timer through a burst. Later writes can postpone the idle flush only up to the first write's deadline.
+    if (mirrorTimer === null) {
+      mirrorDeadline = now + TEXT_SYNC_MAX_MS;
+      mirrorTimer = setTimeout(checkMirror, TEXT_SYNC_IDLE_MS);
+    }
+    mirrorDue = Math.min(now + TEXT_SYNC_IDLE_MS, mirrorDeadline);
   };
 
   const markMirrorDirty = (rows: readonly number[]): void => {
@@ -349,12 +346,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
   for (const event of INTERACT_FLUSH_EVENTS) paneRoot.addEventListener(event, flushOnInteract, { capture: true, passive: true });
 
   const rebuildMirror = (): void => {
-    if (mirrorTimer !== null) {
-      clearTimeout(mirrorTimer);
-      mirrorTimer = null;
-    }
-    mirrorSyncQueue.delete(flushMirror);
-    mirrorStaleSince = null;
+    // A refit replaces the row nodes. Keep the outstanding deadline, since flushMirror reads the new grid.
     mirrorDirty.clear();
     text.textContent = "";
     textSlots = new RowSlots(grid.rows, sameMirrored);
@@ -397,7 +389,6 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     const selection = rect ? rgba(style.theme?.selectionBackground ?? colors.foreground) : paper;
     const left = (x: number): number => Math.round(x * grid.cellW * dpr);
     const selectedPixels = rect && [left(rect[0]), left(Math.min(rect[1], cols))] as const;
-    const line = Math.max(1, Math.round(dpr));
     // the selection under the row's text, one rectangle over its columns in the selection's colour, as the DOM selection
     // layer draws it (layers.ts paintSelection); a selected cell leaves its own background out (cellPaint)
     if (selectedPixels) {
@@ -442,7 +433,16 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
         }
         if (isKittyPlaceholder(cell.text)) continue;
         const [r, g, b, a] = original && keepsGlyphColor(cell.text) ? original : foreground;
-        if (cell.text.trim() !== "") {
+        if (!cell.wide && isProceduralBoxGlyph(cell.text)) {
+          const box = atlas.boxGlyph(cell.text, x1 - x0, height, dpr);
+          if (box) {
+            // Negative height keeps the source mask size while filling the rounded row on screen.
+            glyphs.push4(x0, 0, box.w, -box.h);
+            glyphs.push2(box.x, box.y);
+            glyphs.push4(r, g, b, a);
+            glyphs.pushRgb(MIXED_BACKGROUND);
+          }
+        } else if (cell.text.trim() !== "") {
           // a glyph is fitted to its cells as the DOM rows fit it (glyphBox): a Powerline separator is narrowed to its
           // cell, an icon drawn smaller on the baseline, and a wide glyph centred in its two cells, grown and widened
           // where its font draws it narrower than them; anything else, or a wide glyph wider than its cells, is clipped.
@@ -486,8 +486,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
           }
         }
         for (const kind of lines) {
-          const y = kind === "strike" ? Math.round(height / 2) : Math.min(height - line, baseline + (kind === "predicted" ? PREDICTED_OFFSET : 1) * line);
-          over.push4(x0, y, x1 - x0, line);
+          const { y, thickness } = lineGeometry(kind, height, baseline, dpr);
+          over.push4(x0, y, x1 - x0, thickness);
           over.push4(r, g, b, kind === "predicted" ? a * PREDICTED_ALPHA : a);
         }
       }
@@ -520,7 +520,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     const dpr = dprNow();
     const style = currentStyle();
     const [r, g, b] = rgba(palette().foreground);
-    atlas.use({ family: style.fontFamily, size: style.fontSize * dpr, darkInk: 0.299 * r + 0.587 * g + 0.114 * b < 0.5 });
+    atlas.use({ family: style.fontFamily, size: style.fontSize * dpr, weight: style.fontWeight, weightBold: style.fontWeightBold, darkInk: 0.299 * r + 0.587 * g + 0.114 * b < 0.5 });
     if (motion) extra = MAX_WHEEL_ROWS;
     if (!host.current(pane, grid.rows + extra, grid.cols)) {
       pane = host.paneBuffers(grid.rows + extra, grid.cols, pane);

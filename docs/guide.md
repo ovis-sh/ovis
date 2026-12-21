@@ -228,8 +228,8 @@ If Ovis can't confirm the active session or identify the reply on screen, Chat w
 GJC chat and GJC done alerts need the web UI's GJC extension, and pi needs the web UI's pi
 extension to answer the `ask_user` form of [`@eko24ive/pi-ask`](https://www.npmjs.com/package/@eko24ive/pi-ask)
 from the chat, to suggest the slash commands pi's extensions register, to switch pi's model and
-thinking level from the composer's model pill, and to open pi's native Chat view on `herdr-core`
-(including Windows). Nothing installs them for you: on each PC that runs
+thinking level from the composer's model pill, to open pi's native Chat view on `herdr-core`
+(including Windows), and to send messages from Chat. Nothing installs them for you: on each PC that runs
 the agent, from a checkout, run
 
 ```sh
@@ -254,6 +254,12 @@ session-only `--mod` that lets a connected device answer a permission request or
 minutes, returns a prompt to the terminal. For a `cmd` you start yourself, copy
 `apps/host/integrations/cmd-session.ts` to `~/.commandcode/mods/ovis-session.ts` and restart Command Code, so
 Chat follows that session.
+
+**Settings → Chat → Collapse work** controls how work appears on this device. **Off** shows
+commands as they run. **Commands only** folds commands, file reads and edits while keeping
+progress updates visible. **Commands & updates** folds those updates into the same row.
+Expand the row to read them in order. Chat only folds messages the agent identifies as progress.
+Ordinary replies stay visible, even between commands.
 
 Choose a model and reasoning level for each agent in **Settings → Models**. You can override
 them when creating a workspace, tab or worktree. Pick a model to see its available reasoning
@@ -359,7 +365,7 @@ The strip beside the **Settings** gear shows the plan limits of the AI tools sig
 | Cursor | The Cursor app's `state.vscdb` and the `cursor-agent` CLI's macOS keychain item, once when both are one account. Its monthly share, and within it Cursor's own models and the rest |
 | Copilot | `~/.config/github-copilot/apps.json` or `hosts.json`, then every account the GitHub CLI holds (`gh auth status`): per GitHub login, the first token that finds a plan |
 | Grok | Every account in `~/.grok/auth.json` |
-| Antigravity | None: its own CLI gives its Gemini and other-model quota (`agy usage --json` on 1.5.22 or later, `agy --print /usage` on earlier versions). Its sign-in is never read, as [Antigravity's terms](https://antigravity.google/docs/faq) let only its own CLI use it, so the account is not named |
+| Antigravity | None: its own CLI gives its Gemini and other-model quota (`agy usage --json` on 1.5.22 or later, `agy --print /usage` on earlier versions). Its sign-in is never read, as [Antigravity's terms](https://antigravity.google/docs/faq) let only its own CLI use it. The email the CLI prints for `agy login --status` (1.6.1 or later); an earlier CLI's account is not named |
 | OpenCode | OpenCode Go: the `opencode-go` key, else the `opencode` key, and the active console sign-in (`opencode auth login`'s device or browser flow), from `opencode.db` (`~/.local/share/opencode/opencode.db`, or where `XDG_DATA_HOME` and `OPENCODE_DB` put it). An active key takes precedence over the console sign-in; an imported key does not hide it. With no OpenCode 2 store, keys come from `~/.local/share/opencode/auth.json` (`opencode/auth.json` under `XDG_DATA_HOME` when set). If there is no stored key or usable console sign-in, `OPENCODE_API_KEY` can supply the rolling, weekly and monthly limits. A key without Go is left out; a console sign-in without Go is listed without limits |
 | Kimi | Kimi Code: `credentials/kimi-code.json` in `~/.kimi-code` (or the directory `KIMI_CODE_HOME` names), or the global region's `kimi-code-env-*.json` beside it. A sign-in the CLI scoped to another API base (`KIMI_CODE_BASE_URL`) is not read. The nickname or email from the account's profile |
 
@@ -494,6 +500,10 @@ Signing in links your devices once instead of pairing each phone with each PC. I
 **The account's other PCs.** **Manage account** lists every device and PC of the account. **Disconnect** on a device (a lost phone or browser) disconnects it from every PC of the account. A PC the account has not heard from for 15 minutes (reinstalled, given away, turned off) has **Remove**, which only takes it off the account's list: it revokes nothing, and a PC that is used again is listed again when a device of your account opens it. On a PC in the account, with the relay on, the **Ovis relay** tab of **Add a connection** is the signed-in line and the phone's QR code only: the account's PCs are in the sidebar ([Adding a PC](account.md#adding-a-pc)). To put another PC in the account, sign in on it with the same account.
 
 In a browser, in a phone app, or in the desktop app, expand another PC of your account in the sidebar to open its workspaces directly over the relay with your signed-in device's key. Signing out closes those connections.
+
+In **Settings → PCs & devices → Connection map**, follow the line from your viewing device to the PC you opened. A dashed line means relay and a solid green line means direct. The time beside the PC is the latest round trip measured on that connection. The host's incoming connection count can be zero while you work on another PC from this device.
+
+When you switch apps or browser tabs, Ovis keeps healthy relay connections to those sidebar PCs for 15 seconds. If your phone suspends Ovis, it checks how long you were away when you return. It reopens the PCs you still have expanded or in use. Your terminals keep running on their PCs.
 
 Who gets into a PC is still decided by that PC alone, in **Settings → PCs & devices**, where **Revoke** always works. The account service at `account.ovis.sh` lists your PCs and carries signed messages between your devices; it can't read your sessions or add a device by itself ([how it works](account.md)). It keeps no email address, name or username: for a GitHub or Google sign-in only a keyed fingerprint of the verified address, so it can add a new sign-in method to the account that already has that email (above). [The privacy policy](https://ovis.sh/privacy/) says what it stores and for how long.
 

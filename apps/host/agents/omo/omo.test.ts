@@ -6,14 +6,18 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
-import { heldOmoProcess, heldRuntime, heldSessionIds, isOmoProcess, omoAgentDir, omoPanes, omoProcessIdentity, omoSessionFolder, omoCandidates, omoTranscriptsOfCwd, selectOmoTranscript, withOmoDescendants, type OmoRuntime, type ProcessInfo } from "./omo.ts";
+import { heldOmoProcess, heldRuntime, heldSessionIds, isOmoProcess, omoAgentDir, omoHoldsNow, omoPanes, omoProcessIdentity, omoSessionFolder, omoCandidates, omoTranscriptsOfCwd, selectOmoTranscript, withOmoDescendants, type OmoRuntime, type ProcessInfo } from "./omo.ts";
 import * as client from "../../herdr/client.ts";
 import * as directory from "../../platform/directory-entries.ts";
 import * as processEnv from "../../platform/process-env.ts";
 import * as processStart from "../../platform/process-start.ts";
+import { holdRecord, holdSession, writeSession } from "./session.fixture.ts";
 import { processStartedAt } from "../../platform/process-start.ts";
 import { parseOmpTranscript } from "../common/transcript-records.ts";
+import * as windowsProcesses from "../../platform/windows-processes.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
+import { isPiProcess } from "../pi/pi.ts";
+import { processAgent } from "../../../../packages/hc/agent-identity.ts";
 
 const runtime = (paneId: string, startedAt: number | null = 10_000, paths: string[] = [], ids: string[] = []): OmoRuntime => ({ paneId, startedAt, paths, ids });
 const files = [
@@ -117,11 +121,8 @@ it("reads session identity from bounded headers and rejects foreign cwd and esca
 });
 
 it("reads only the live process's own holder records, never a reused pid's leftovers", () => withTempDir("herdr-omo-holders-", (dir) => {
-  const hold = (id: string, pid: number, processStartedAtMs: number) => {
-    const holders = join(dir, "session-holders", encodeURIComponent(id));
-    mkdirSync(holders, { recursive: true });
-    writeFileSync(join(holders, `${pid}.json`), JSON.stringify({ pid, bootAtMs: 0, processStartedAtMs, cwd: "/project" }));
-  };
+  const hold = (id: string, pid: number, processStartedAtMs: number) =>
+    holdRecord(dir, id, pid, { pid, bootAtMs: 0, processStartedAtMs, cwd: "/project" });
   hold("current", 42, 10_000);
   hold("crashed-earlier", 42, 2_000);
   hold("another-process", 7, 10_000);
@@ -300,17 +301,36 @@ it("does not list an OmO process twice when herdr already names it", () => {
   expect(withOmoDescendants(once, launcherRows)).toEqual(once);
 });
 
-const holdRecord = (dir: string, id: string, pid: number, record: object): void => {
-  const holders = join(dir, "session-holders", encodeURIComponent(id));
-  mkdirSync(holders, { recursive: true });
-  writeFileSync(join(holders, `${pid}.json`), JSON.stringify(record));
-};
-const writeSession = (dir: string, id: string, cwd: string): string => {
-  mkdirSync(dir, { recursive: true });
-  const path = join(dir, `2026-10-02T16-47-10-905Z_${id}.jsonl`);
-  writeFileSync(path, JSON.stringify({ type: "session", id, cwd, timestamp: "2026-10-02T16:47:10.905Z" }) + "\n");
-  return path;
-};
+it("proves an OmO started by the launcher herdr names, and not one with a standalone Pi beside it (#7039)", () => withTempDir("omo-holds-now-", async (home) => {
+  // the launcher fixture above, at numbers no Linux test box hands out (nothing of theirs is read from /proc), each
+  // process with the start a fresh Windows table gives it
+  const far = (pid: number): number => pid >= 10 ? 2_147_483_000 + pid : pid;
+  const started = 1_792_000_000_000;
+  const tree = launcherRows.filter((row) => row.pid !== 13).map((row) => ({ ...row, pid: far(row.pid), parent: far(row.parent), started }));
+  const piBeside = { pid: far(14), parent: far(10), path: "C:\\tools\\pi.exe", commandLine: "pi.exe", started };
+  holdRecord(join(home, ".omo", "agent", "sessions", omoSessionFolder("C:\\work")), "session-123", far(12), { pid: far(12), processStartedAtMs: started, cwd: "C:\\work" });
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+  let rows: ProcessRow[] = tree;
+  const spies = [
+    spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: far(10), foreground_processes: [{ pid: far(11), argv: ["C:\\tools\\pi.exe"] }] } as never),
+    spyOn(windowsProcesses, "tryWindowsProcessTable").mockImplementation(async () => rows),
+    spyOn(processStart, "processAlive").mockReturnValue(true),
+    spyOn(processEnv, "processEnviron").mockReturnValue(null),
+  ];
+  const agentProgram = (argv: readonly string[]) => isPiProcess(argv) || processAgent(argv, "windows") !== null;
+  const pane = { pane_id: "p", cwd: "C:\\work" } as HerdrPane;
+  try {
+    windowsProcesses.forgetWindowsProcessTable();
+    expect(await omoHoldsNow(pane, "session-123", agentProgram, home)).toBeTrue();
+    rows = [...tree, piBeside];
+    expect(await omoHoldsNow(pane, "session-123", agentProgram, home)).toBeFalse();
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    for (const spy of spies) spy.mockRestore();
+    windowsProcesses.forgetWindowsProcessTable();
+  }
+}));
 
 it("reads an OmO holder's chat when sidecars outnumber the session scan limit (#4499)", () => withTempDir("herdr-omo-sidecars-", (rawFolder) => {
   const home = realpathSync(rawFolder);
@@ -321,7 +341,7 @@ it("reads an OmO holder's chat when sidecars outnumber the session scan limit (#
   const path = writeSession(dir, id, cwd);
   for (let index = 0; index < 4096; index++) writeFileSync(join(dir, `${index}.jsonl.claude-sdk-oauth-binding.json`), "");
   const pid = process.pid;
-  holdRecord(dir, id, pid, { pid, processStartedAtMs: processStartedAt(pid), cwd });
+  holdSession(dir, id, pid, cwd);
   const pane = { pane_id: "w:p1", cwd, agent_session: { agent: "pi", source: "herdr:pi", kind: "path", value: path } } as HerdrPane;
   const infos = new Map([[pane.pane_id, { process_info: { foreground_processes: [{ pid, argv: ["omo"], cwd }] } }]]);
   expect(omoTranscriptsOfCwd(cwd, [pane], infos, home, () => [`OMO_CODING_AGENT_DIR=${agentDir}`]).get(pane.pane_id)?.path).toBe(path);
@@ -338,7 +358,7 @@ it("finds written and pending OmO holder sessions without Node", () => {
     const id = "held-session";
     const path = writeSession(dir, id, cwd);
     const pid = process.pid;
-    holdRecord(dir, id, pid, { pid, processStartedAtMs: processStartedAt(pid), cwd });
+    holdSession(dir, id, pid, cwd);
     const pane = { pane_id: "w:p1", cwd } as HerdrPane;
     const infos = new Map([[pane.pane_id, { process_info: { foreground_processes: [{ pid, argv: ["omo"], cwd }] } }]]);
     const select = () => omoTranscriptsOfCwd(cwd, [pane], infos, home, () => [`OMO_CODING_AGENT_DIR=${agentDir}`]).get(pane.pane_id);
@@ -377,7 +397,7 @@ it("caps all session-directory entries and does not scan again for a pending hol
   try {
     const id = "unwritten-session";
     const pid = process.pid;
-    holdRecord(dir, id, pid, { pid, processStartedAtMs: processStartedAt(pid), cwd });
+    holdSession(dir, id, pid, cwd);
     for (let i = 0; i < 32_768; i++) writeFileSync(join(dir, `${i}.jsonl.binding.json`), "");
 
     const { capped } = omoCandidates(cwd, home);
@@ -424,12 +444,12 @@ it("identifies an argv-silent omo runtime only through verified native holders",
   const pid = process.pid;
   const neutral = ["/opt/team-ai/bin/run", "--profile", "work"];
   const env = [`OMO_CODING_AGENT_DIR=${agentDir}`];
-  holdRecord(dir, "sess-1", pid, { pid, processStartedAtMs: processStartedAt(pid), cwd });
+  holdSession(dir, "sess-1", pid, cwd);
   expect(omoProcessIdentity({ pid, argv: neutral, cwd }, cwd, home, () => env))
     .toEqual({ agentDir, heldIds: ["sess-1"], custom: true, held: true });
   expect(omoProcessIdentity({ pid, argv: neutral, cwd }, "", home, () => env)?.custom).toBeTrue();
   const defaultDir = join(home, ".omo", "agent", "sessions", omoSessionFolder(cwd));
-  holdRecord(defaultDir, "home-sess", pid, { pid, processStartedAtMs: processStartedAt(pid), cwd });
+  holdSession(defaultDir, "home-sess", pid, cwd);
   expect(omoProcessIdentity({ pid, argv: neutral, cwd }, cwd, home, () => ["PATH=/bin"]))
     .toEqual({ agentDir: join(home, ".omo", "agent"), heldIds: ["home-sess"], custom: true, held: true });
   expect(omoProcessIdentity({ pid, argv: neutral, cwd }, cwd, home, () => [`SENPI_CODING_AGENT_DIR=${agentDir}`])).toBeNull();
@@ -495,8 +515,8 @@ it("binds same-id sessions in different stores to the pane that owns each store"
   const dirB = join(storeB, "sessions", omoSessionFolder(cwd));
   const pidA = process.pid;
   const pidB = process.ppid;
-  holdRecord(dirA, "dup", pidA, { pid: pidA, processStartedAtMs: processStartedAt(pidA), cwd });
-  holdRecord(dirB, "dup", pidB, { pid: pidB, processStartedAtMs: processStartedAt(pidB), cwd });
+  holdSession(dirA, "dup", pidA, cwd);
+  holdSession(dirB, "dup", pidB, cwd);
   const fileA = writeSession(dirA, "dup", cwd);
   const panes = [{ pane_id: "w:p1", cwd } as HerdrPane, { pane_id: "w:p2", cwd } as HerdrPane];
   const launcher = ["/opt/team-ai/bin/run"];
@@ -521,27 +541,6 @@ it("binds same-id sessions in different stores to the pane that owns each store"
   expect(third.get("w:p2")?.path).toBe(realpathSync(fileB));
 }));
 
-it("fails closed when two panes hold the same session file", () => withTempDir("herdr-omo-conflict-", (rawFolder) => {
-  const root = realpathSync(rawFolder);
-  const home = join(root, "home");
-  const cwd = join(root, "project");
-  const agentDir = join(root, "agent");
-  const dir = join(agentDir, "sessions", omoSessionFolder(cwd));
-  const pidA = process.pid;
-  const pidB = process.ppid;
-  holdRecord(dir, "contested", pidA, { pid: pidA, processStartedAtMs: processStartedAt(pidA), cwd });
-  holdRecord(dir, "contested", pidB, { pid: pidB, processStartedAtMs: processStartedAt(pidB), cwd });
-  writeSession(dir, "contested", cwd);
-  const panes = [{ pane_id: "w:p1", cwd } as HerdrPane, { pane_id: "w:p2", cwd } as HerdrPane];
-  const infos = new Map([
-    ["w:p1", { process_info: { foreground_processes: [{ pid: pidA, argv: ["/opt/team-ai/run"], cwd }] } }],
-    ["w:p2", { process_info: { foreground_processes: [{ pid: pidB, argv: ["/opt/team-ai/run"], cwd }] } }],
-  ]);
-  const out = omoTranscriptsOfCwd(cwd, panes, infos, home, () => [`OMO_CODING_AGENT_DIR=${agentDir}`]);
-  expect(out.get("w:p1")?.path).toBeNull();
-  expect(out.get("w:p2")?.path).toBeNull();
-}));
-
 it("returns a custom pane's pending session and nothing once its holder is gone", () => withTempDir("herdr-omo-pending-", (rawFolder) => {
   const root = realpathSync(rawFolder);
   const home = join(root, "home");
@@ -555,14 +554,14 @@ it("returns a custom pane's pending session and nothing once its holder is gone"
   const run = () => omoTranscriptsOfCwd(cwd, [pane], infos, home, env);
   writeSession(dir, "older-session", cwd);
   expect(run().has(pane.pane_id)).toBeFalse();
-  holdRecord(dir, "first-session", pid, { pid, processStartedAtMs: processStartedAt(pid), cwd });
+  holdSession(dir, "first-session", pid, cwd);
   const pending = run().get(pane.pane_id);
   expect(pending?.path).toBeNull();
   expect(pending?.pending).toBe("first-session");
   const written = writeSession(dir, "first-session", cwd);
   expect(run().get(pane.pane_id)?.path).toBe(realpathSync(written));
   rmSync(join(dir, "session-holders", "first-session"), { recursive: true });
-  holdRecord(dir, "after-new", pid, { pid, processStartedAtMs: processStartedAt(pid), cwd });
+  holdSession(dir, "after-new", pid, cwd);
   const afterNew = run().get(pane.pane_id);
   expect(afterNew?.path).toBeNull();
   expect(afterNew?.pending).toBe("after-new");

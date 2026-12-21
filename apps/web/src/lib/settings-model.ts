@@ -122,7 +122,10 @@ export interface Settings {
   lightTheme: ThemeId;
   customThemes: CustomThemes;
   markdownStyle: MarkdownStyle;
-  terminalFontSize: number;
+  /** terminal text size in px on this device; null until chosen (11px on narrow/phone screens, 14px on desktop via terminalFontSize) */
+  terminalFontSize: number | null;
+  /** vertical line-height multiplier for terminal rows on this device (1.0–1.6); null until chosen (1.0× on narrow/phone screens, 1.1× on desktop via terminalLineHeightSetting) and kept in its own key (TERMINAL_LINE_HEIGHT_STORAGE_KEY) */
+  terminalLineHeight: number | null;
   /** mouse reports sent to herdr per wheel event in the terminal: 1 is what xterm sends by itself */
   terminalWheelSpeed: number;
   /** the history a herdr-core terminal pane keeps on this device, in MB (one of TERMINAL_SCROLLBACK_MB_CHOICES); a
@@ -206,6 +209,7 @@ export interface Settings {
   showThinking: boolean;
   expandThinking: boolean;
   foldWork: boolean;
+  foldUpdates: boolean;
   keepScreenOn: boolean;
   language: LanguageSetting;
   alertsOn: boolean;
@@ -264,6 +268,11 @@ export interface Settings {
 export const DIFF_STYLES = ["unified", "split"] as const;
 export type DiffStyle = (typeof DIFF_STYLES)[number];
 
+export const TERMINAL_FONT_DEFAULT_DESKTOP = 14;
+export const TERMINAL_FONT_DEFAULT_MOBILE = 11;
+export const TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP = 1.1;
+export const TERMINAL_LINE_HEIGHT_DEFAULT_MOBILE = 1.0;
+
 export const DEFAULT_SETTINGS: Settings = {
   terminalInputMode: "auto",
   keyBarExtras: ["alt"],
@@ -310,7 +319,8 @@ export const DEFAULT_SETTINGS: Settings = {
   lightTheme: DEFAULT_THEME,
   customThemes: NO_CUSTOM_THEMES,
   markdownStyle: DEFAULT_MARKDOWN_STYLE,
-  terminalFontSize: 13,
+  terminalFontSize: null,
+  terminalLineHeight: null,
   terminalWheelSpeed: 1,
   terminalFontFamily: "",
   paneClipboard: true,
@@ -351,6 +361,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showThinking: false,
   expandThinking: false,
   foldWork: true,
+  foldUpdates: false,
   keepScreenOn: false,
   language: "system",
   alertsOn: true,

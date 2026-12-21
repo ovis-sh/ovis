@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createOvisLink } from "./fap.ts";
-import { getSurfaceSchema } from "./surface-registry.ts";
+import { getSurfaceSchema, type SurfaceInputFor } from "./surface-registry.ts";
 import {
   DEFAULT_MAX_FILE_READ_BYTES,
   OVIS_SDK_SURFACE,
@@ -12,6 +12,7 @@ import {
   invokeSurface,
   listSurfaceEntries,
 } from "./index.ts";
+import { EXPECTED_PASSIVE_READ_ONLY_TOOLS } from "./client.fixture.ts";
 import { FakeSocket, operateOps } from "./socket.fixture.ts";
 
 function surfaceSocket(
@@ -123,23 +124,6 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     expect(listSurfaceEntries({ access: "read" }).every((e) => e.access === "read")).toBe(true);
     expect(listSurfaceEntries({ category: "usage" }).map((e) => e.name)).toEqual(["usage.quotas", "usage.accounts"]);
 
-    // Independent passive read-only tool allowlist (NOT derived from the registry).
-    const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
-      "agents.harnesses",
-      "agents.list",
-      "agents.read",
-      "browser.list",
-      "browser.state",
-      "files.search_conversation",
-      "machines.list",
-      "sessions.list",
-      "sessions.read",
-      "sessions.self",
-      "terminals.list",
-      "terminals.read",
-      "workspaces.list",
-      "workspaces.worktrees_list",
-    ];
     expect(listSurfaceEntries({ readOnly: true }).map((e) => e.name).sort()).toEqual(EXPECTED_PASSIVE_READ_ONLY_TOOLS);
     // Handoff tools belong to Part B and must not be registered in Part C.
     expect(getSurfaceEntry("agents.open_in_terminal")).toBeUndefined();
@@ -153,6 +137,18 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       expect(entry?.readOnly).toBe(false);
     }
     expect(getSurfaceEntry("files.diff")).toBeUndefined();
+  });
+
+  it("preserves each tool's Zod output type, including strict keys and enum fields", () => {
+    type ReasoningInput = SurfaceInputFor<"agents.set_reasoning">;
+    const validInput: ReasoningInput = { threadId: "th-1", level: "high" };
+    const schema = getSurfaceSchema("agents.set_reasoning");
+    expect(schema.parse(validInput)).toEqual(validInput);
+
+    const invalidLevel: Exclude<"urgent", ReasoningInput["level"]> = "urgent";
+    const invalidKey: Exclude<"typo", keyof ReasoningInput> = "typo";
+    expect(schema.safeParse({ ...validInput, level: invalidLevel }).success).toBe(false);
+    expect(schema.safeParse({ ...validInput, [invalidKey]: true }).success).toBe(false);
   });
 
   it("keeps discovery and invocation on the same policy and never sends a refused call", async () => {
