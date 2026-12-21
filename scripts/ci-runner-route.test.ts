@@ -34,12 +34,16 @@ case "$p" in
   *) exit 1 ;;
 esac
 if [ -f "$FAKE_GH/refuse-$f" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+if [ -f "$FAKE_GH/down-$f" ]; then echo "gh: Service Unavailable (HTTP 503)" >&2; exit 1; fi
 if [ -f "$FAKE_GH/fail-$f" ]; then rm "$FAKE_GH/fail-$f"; cat "$FAKE_GH/$f.json"; echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
 # no newest-runs page written: GitHub's lists hold every live run
 if [ "$f" = recent ] && [ ! -f "$FAKE_GH/recent.json" ]; then echo '{"workflow_runs":[]}'; exit 0; fi
 cat "$FAKE_GH/$f.json"
 `);
 chmodSync(join(bin, "gh"), 0o755);
+// the pauses between tries are noted, not waited for
+writeFileSync(join(bin, "sleep"), '#!/bin/sh\necho "$1" >> "$FAKE_GH/slept"\n');
+chmodSync(join(bin, "sleep"), 0o755);
 
 type Job = { status: string; labels: string[]; name?: string; created_at?: string; started_at?: string };
 const ovis = ["self-hosted", "self-hosted-ovis"];
@@ -1344,7 +1348,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(allOutputs({ ...pull, FAKE_GH: actions({ in_progress: { 498: detecting(common), 499: detecting(common), 500: detecting() } }) }, "2 earlier runs")).toEqual(ours);
       // a later run counts this one, not the other way round
       expect(allOutputs({ ...pull, FAKE_GH: actions({ in_progress: { 500: detecting(), 501: detecting(), 502: detecting(), 503: detecting() } }) })).toEqual(github);
-      const done = detecting().map((job) => ({ ...job, status: "completed" }));
+      const done = [...detecting().map((job) => ({ ...job, status: "completed" })), ...running(1, common)];
       expect(allOutputs({ ...pull, FAKE_GH: actions({ in_progress: { 497: done, 498: done, 499: done } }) })).toEqual(github);
     });
 
@@ -1354,11 +1358,79 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(allOutputs({ ...pull, FAKE_GH: full(7) })).toEqual(ours);
     });
 
-    it("is off without a limit, and when the jobs cannot be read", () => {
+    it("reserves a whole run for one whose jobs are not made yet, so three runs in their first seconds do not all fit", () => {
+      const together = () => actions({ in_progress: { 498: [], 499: [] }, queued: { 500: [] } });
+      expect(allOutputs({ ...pull, GITHUB_RUN_ID: "498", FAKE_GH: together() }, "21 with this run's, limit 45")).toEqual(github);
+      expect(allOutputs({ ...pull, GITHUB_RUN_ID: "499", FAKE_GH: together() }, "42 with this run's, limit 45")).toEqual(github);
+      expect(allOutputs({ ...pull, GITHUB_RUN_ID: "500", FAKE_GH: together() }, "63 hosted jobs with this run's", "over the limit 45")).toEqual(ours);
+    });
+
+    it("reserves a whole run for one whose Detect changes just ended, or whose answer is cut, older or not", () => {
+      const ended = detecting().map((job) => ({ ...job, status: "completed" }));
+      expect(allOutputs({ ...pull, FAKE_GH: actions({ in_progress: { 499: ended } }) }, "42 with this run's")).toEqual(github);
+      expect(allOutputs({ ...pull, FAKE_GH: actions({ in_progress: { 499: ended, 501: ended } }) }, "63 hosted jobs with this run's")).toEqual(ours);
+      const cut = (listed: Job[], total_count: number) => {
+        const state = actions({ in_progress: { 1: running(4, [ubuntu]), 501: [] } });
+        writeFileSync(join(state, "jobs-501.json"), JSON.stringify({ total_count, jobs: listed }));
+        return state;
+      };
+      expect(allOutputs({ ...pull, FAKE_GH: cut(running(3, [ubuntu]), 3) }, "28 with this run's")).toEqual(github);
+      expect(allOutputs({ ...pull, FAKE_GH: cut(running(3, [ubuntu]), 21) }, "46 hosted jobs with this run's")).toEqual(ours);
+      expect(allOutputs({ ...pull, FAKE_GH: cut([], 21) }, "46 hosted jobs with this run's")).toEqual(ours);
+    });
+
+    it("is off without a limit", () => {
       for (const HOSTED_LIMIT of ["", "0", "forty", "-1"]) expect(allOutputs({ ...pull, HOSTED_LIMIT, FAKE_GH: actions({}) })).toEqual(ours);
-      const refused = actions({ in_progress: { 1: [] } });
-      writeFileSync(join(refused, "refuse-jobs-1"), "");
-      expect(allOutputs({ ...pull, FAKE_GH: refused }).linux).toEqual(common);
+      // and reads no more jobs than the old rules need
+      const state = actions({ queued: { 1: waiting(1, 300), 2: waiting(1, 30) } });
+      expect(allOutputs({ ...pull, HOSTED_LIMIT: "0", LINUX_COMMON_LABELS: "", RUST_SELF_HOSTED: "", INTEGRATION_LABELS: "", FAST_LABELS: "", FAKE_GH: state })).toEqual(github);
+      expect(readFileSync(join(state, "calls"), "utf8")).not.toContain("/runs/2/jobs");
+    });
+
+    describe("when the jobs cannot be counted", () => {
+      const now = Math.floor(Date.now() / 1000);
+      const bare = { LINUX_COMMON_LABELS: "", RUNNER_ENVIRONMENT: "github-hosted", RUST_SEEN: "" };
+      const pool = { ...github, linux: ovis, fast: ovis, integration: ovis, hc: ovis };
+      const unread = (how: "refuse" | "down", what = "jobs-1") => {
+        const state = actions({ in_progress: { 1: running(2, [ubuntu]) } });
+        writeFileSync(join(state, `${how}-${what}`), "");
+        return state;
+      };
+
+      it("takes our runners, with or without CI_LINUX_COMMON_LABELS, and never reads it as room on GitHub's machines", () => {
+        for (const event of [pull, queue]) {
+          for (const FAKE_GH of [unread("refuse"), unread("down"), unread("down", "in_progress"), unread("down", "recent")]) {
+            expect(allOutputs({ ...event, FAKE_GH }, "::warning::")).toEqual({ ...ours, rust: ubuntu });
+            // this step runs on one of them, or their heartbeat is fresh
+            expect(allOutputs({ ...event, ...bare, RUNNER_ENVIRONMENT: "self-hosted", FAKE_GH }, "::warning::", "unknown")).toEqual(pool);
+            expect(allOutputs({ ...event, ...bare, RUST_SEEN: String(now - 60), FAKE_GH }, "::warning::", "unknown")).toEqual(pool);
+          }
+        }
+      }, 30_000);
+
+      it("takes GitHub's only when none of ours is known to be up: a job without a runner would wait for a day", () => {
+        for (const seen of ["", "soon", String(now - 400), String(now + 400)]) {
+          expect(allOutputs({ ...pull, ...bare, RUST_SEEN: seen, FAKE_GH: unread("refuse") }, "none of ours is known to be up")).toEqual(github);
+        }
+        // a step on a runner with other labels says nothing of the pool's
+        const light = { ...bare, RUNNER_ENVIRONMENT: "self-hosted", FAKE_GH: unread("refuse") };
+        expect(allOutputs({ ...pull, ...light, LIGHT_LABELS: '["self-hosted","ovis-vm-ci"]' })).toEqual(github);
+        expect(allOutputs({ ...pull, ...light, LIGHT_LABELS: JSON.stringify(ovis) })).toEqual(pool);
+        // a fork's never comes here, and without a limit the old rule stays
+        expect(allOutputs({ ...pull, ...light, HEAD_REPO: "someone/fork" })).toEqual(github);
+        expect(allOutputs({ ...pull, ...light, HOSTED_LIMIT: "" })).toEqual(github);
+      });
+
+      it("asks three times with a pause between, then stops", () => {
+        const down = unread("down");
+        allOutputs({ ...pull, FAKE_GH: down });
+        expect(readFileSync(join(down, "calls"), "utf8").match(/runs\/1\/jobs/g)).toHaveLength(3);
+        expect(readFileSync(join(down, "slept"), "utf8")).toBe("2\n4\n");
+        const once = unread("down", "none");
+        writeFileSync(join(once, "fail-jobs-1"), "");
+        expect(allOutputs({ ...pull, FAKE_GH: once }, "23 with this run's")).toEqual(github);
+        expect(readFileSync(join(once, "slept"), "utf8")).toBe("2\n");
+      });
     });
 
     it("never sends a fork's pull request to our runners, and leaves main's pushes and a queue that is not opted in alone", () => {
@@ -1374,6 +1446,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     it("gets the limit from ci.yml: 45, or CI_HOSTED_LIMIT, in ci.yml's own runs only", () => {
       const ci = Bun.YAML.parse(readFileSync(fileURLToPath(new URL("../.github/workflows/ci.yml", import.meta.url)), "utf8")) as { jobs: Record<string, { steps: { id?: string; env?: Record<string, string> }[] }> };
       const expression = ci.jobs["changes"]!.steps.find(({ id }) => id === "route")!.env!["HOSTED_LIMIT"]!;
+      expect(ci.jobs["changes"]!.steps.find(({ id }) => id === "route")!.env!["LIGHT_LABELS"]).toBe("${{ vars.CI_LIGHT_LABELS }}");
       const limit = (workflow: string, vars: Record<string, string>) => evaluateValue(expression, { github: { workflow }, vars });
       expect(limit("CI", {})).toBe("45");
       expect(limit("CI", { CI_HOSTED_LIMIT: "0" })).toBe("0");

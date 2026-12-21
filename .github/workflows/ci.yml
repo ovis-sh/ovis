@@ -127,6 +127,9 @@ jobs:
           # GitHub's machines first, up to this many hosted jobs at once, then our runners (scripts/ci-runner-route.sh);
           # the repository variable CI_HOSTED_LIMIT changes it, 0 turns the rule off; ci.yml's own runs only
           HOSTED_LIMIT: ${{ github.workflow == 'CI' && (vars.CI_HOSTED_LIMIT || '45') || '' }}
+          # the labels this job itself asked for, unset for the pool's own: with a self-hosted RUNNER_ENVIRONMENT, one of the
+          # pool's runners is up, which the script must know when it cannot count the jobs
+          LIGHT_LABELS: ${{ vars.CI_LIGHT_LABELS }}
           # the CI-only VMs' labels for Hook kill tests while one is free (scripts/ci-runner-route.sh); unset keeps it
           # GitHub-hosted; ci.yml's own runs only
           HOOK_LABELS: ${{ github.workflow == 'CI' && vars.CI_HOOK_VM_LABELS || '' }}

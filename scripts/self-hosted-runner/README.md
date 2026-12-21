@@ -118,7 +118,7 @@ The job's side comes with the checked-out commit and the launcher's is the insta
 
 ## Routing jobs to it
 
-A same-repository pull request's or merge queue run's jobs go to GitHub's machines first, while at most 45 hosted jobs would run or wait there with this run's own 21 (GitHub's Team plan runs 60 at once, the other workflows' jobs among them). A run over that takes these runners by the rules below, unless eight jobs already wait for `ovis-linux`: then it goes to GitHub anyway. A fork's pull request never comes here.
+A same-repository pull request's or merge queue run's jobs go to GitHub's machines first, while at most 45 hosted jobs would run or wait there with this run's own 21 (GitHub's Team plan runs 60 at once, the other workflows' jobs among them). A run over that takes these runners by the rules below, unless eight jobs already wait for `ovis-linux`: then it goes to GitHub anyway. A run whose jobs GitHub has not made or not all listed yet counts as 21. When the jobs cannot be read at all, the count is unknown, not zero: the run takes these runners (`ovis-linux`, or `self-hosted-ovis` without `CI_LINUX_COMMON_LABELS`), and GitHub's only when none of these is known to be up. A fork's pull request never comes here.
 
 ```sh
 gh variable set CI_HOSTED_LIMIT --body 55   # another limit
