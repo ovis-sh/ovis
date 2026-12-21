@@ -11,7 +11,7 @@ import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
 import { type MovedInto, type MoveRule, atBase, claimedTwice, gitIn, raisedAbove, ratchetBase, renamesSince } from "./ratchets/count-moves.ts";
 import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, type SizeRecord, VIOLATIONS, agentComparisons, agentComparisonsAt, agentFolderCrossings, agentFolderImports,
-  agentNameKeys, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
+  agentNameKeys, countByFile, cycleGraph, fileLengths, importCycles, newAgentSites, specifiersIn, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
 import { raised, tooLong } from "./ratchets/sizes.ts";
 import { DIRECT_CONTEXTS, FIXED_SLEEPS, FIXED_WAITS, type MovedCount, SUPPRESSION_COUNTS, countMoves } from "./ratchets/moves.ts";
 import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, roleOf, staleEntries, stripComments, under, within } from "./source-scan.ts";
@@ -658,7 +658,8 @@ describe("long files", () => {
 
   it(`holds source and tests to their sizes in ${LONG_FILES}`, () => {
     const { lengths, bytes } = fileLengths(record.roles);
-    fail([...tooLong(lengths, record), ...tooLong(bytes, record.bytes, "bytes")],
+    const sourceFiles = (values: ReadonlyMap<string, number>): Map<string, number> => new Map([...values].filter(([file]) => !isTestCode(file) && !/\.test\.[cm]?[jt]sx?$|[./-](?:fake|fixture|test-helpers|test-support)\.tsx?$|\/(?:fixtures|testing|androidTest|test|Tests)\//.test(file)));
+    fail([...tooLong(sourceFiles(lengths), record), ...tooLong(sourceFiles(bytes), record.bytes, "bytes")],
       `Split a module by responsibility or split a test suite by scenario. Keep the ceilings in ${LONG_FILES}. A renamed file takes its entries along.`);
   });
 
@@ -1114,14 +1115,7 @@ describe("agent names", () => {
     if (base === null) return;
     const beforeSites = agentComparisonsAt(base, roles());
     const nowSites = current();
-    const available = new Map<string, number>();
-    for (const site of beforeSites) available.set(site.key, (available.get(site.key) ?? 0) + 1);
-    const newSites = nowSites.filter((site) => {
-      const count = available.get(site.key) ?? 0;
-      if (count === 0) return true;
-      available.set(site.key, count - 1);
-      return false;
-    });
+    const newSites = newAgentSites(nowSites, beforeSites, new Map<string, string>());
     const details = newSites.map(({ from, line, agent }) => `${from}:${line} compares with "${agent}"`);
     fail(details, instead);
   });

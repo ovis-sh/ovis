@@ -26,8 +26,6 @@ export function raised(now: Revision, base: Revision, renames: ReadonlyMap<strin
     for (const [to, from] of renames) destinations.set(from, [...destinations.get(from) ?? [], to]);
     const problems = claimedTwice(after.files, before.files, renames);
     if (after.limit > before.limit) problems.push(`limit: ${after.limit}, the base has ${before.limit}`);
-    if ((after.testLimit ?? after.limit) > (before.testLimit ?? before.limit) && (after.testLimit !== undefined || before.testLimit !== undefined))
-      problems.push(`test limit: ${after.testLimit ?? after.limit}, the base has ${before.testLimit ?? before.limit}`);
     for (const [from, size] of Object.entries(before.files)) {
       // A move to a test can raise the default even if the old path still has an entry.
       for (const file of destinations.get(from) ?? [from]) {

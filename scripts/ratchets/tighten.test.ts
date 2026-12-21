@@ -58,7 +58,7 @@ describe("tightening cycles", () => {
   });
 });
 
-const defaults = { bytes: { limit: 65536, testLimit: 131072, files: {} } };
+const defaults = { bytes: { limit: 65536, files: {} } };
 const emptySizes = { bytes: new Map<string, number>() };
 
 describe("the tighten report", () => {
@@ -148,7 +148,7 @@ describe("holding entries that open pull requests or an older main still need", 
       bytes: new Map([["a.ts", 70001], ["b.test.ts", 140000]]) };
     const result = tighten(entries, found);
     expect(result.records.longFiles.files).toEqual({ "a.ts": 1762, "conversation.ts": 3934 });
-    expect(result.records.longFiles.bytes.files).toEqual({ "a.ts": 77002, "b.test.ts": 154000 });
+    expect(result.records.longFiles.bytes.files).toEqual({ "a.ts": 77002, "b.test.ts": 140000 });
     expect(result.measured.counts[`${LONG_FILES} bytes a.ts`]).toBe(70001);
     expect(tighten(result.records, found).records).toEqual(result.records);
     found.lengths.set("a.ts", 1500);

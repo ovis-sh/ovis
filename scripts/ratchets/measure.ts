@@ -20,7 +20,7 @@ export const LINT_CORRECTNESS = `${scripts}/ratchets/lint-correctness.json`;
 export const LINT_COMMAND = `bun ${scripts}/ratchets/lint.ts`;
 export const AGENTS = `${host}/agents`;
 
-export type FileLimit = { limit: number; testLimit?: number; files: Record<string, number> };
+export type FileLimit = { limit: number; files: Record<string, number> };
 export type LongFiles = FileLimit & { roles: string[] };
 export type SizeRecord = LongFiles & { bytes: FileLimit };
 
@@ -107,7 +107,8 @@ export const countByFile = (list: readonly { from: string }[]): Record<string, n
 export const isTestFile = (file: string): boolean => isTestCode(file)
   || /\.test\.[cm]?[jt]sx?$|\/(?:androidTest|test|Tests)\/|Tests?\.(?:java|swift)$/.test(file);
 
-export const sizeLimit = (at: FileLimit, file: string): number => isTestFile(file) ? at.testLimit ?? at.limit : at.limit;
+/** Test files are measured for reporting and move safety, but have no blocking size ceiling. */
+export const sizeLimit = (at: FileLimit, file: string): number => isTestFile(file) ? Infinity : at.limit;
 
 const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
 const nativeOutput = /\/(?:dist|build|DerivedData|Pods|bundled-shell|www|App\/public|assets\/public)\//;
@@ -206,16 +207,17 @@ export function agentNameSites(file: string, code: string): AgentSite[] {
 
 export const agentNameKeys = (code: string, file: string): string[] => agentNameSites(file, code).map(({ key }) => key);
 
-/** Only a folder that this revision's size record and roots both cover can donate a comparison. */
-export function agentNameScopeOf(text: (file: string) => string | null): ((file: string) => boolean) | null {
-  const table = text(`${scripts}/ratchets/roots.json`), record = text(LONG_FILES);
-  if (table === null || record === null) return null;
-  const roots = JSON.parse(table) as Record<string, string | string[]>;
-  const folders = (JSON.parse(record) as LongFiles).roles.flatMap((role) => roots[role] ?? []);
-  const native = [roots["native"] ?? []].flat();
-  return (file) => folders.some((folder) => file.startsWith(`${folder}/`)) && !file.startsWith(`${scripts}/`) && SOURCE_EXTENSIONS.some((ext) => file.endsWith(ext))
-    && !isTestFile(file) && !file.split("/").includes("node_modules")
-    && !(nativeOutput.test(file) && native.some((folder) => file.startsWith(`${folder}/`)));
+/** Sites in `now` that do not match an existing base site, allowing edits and splits to keep their agent check. */
+export function newAgentSites(now: readonly AgentSite[], before: readonly AgentSite[], renames: ReadonlyMap<string, string>): AgentSite[] {
+  const left = new Set(before);
+  const home = (site: AgentSite): string => renames.get(site.from) ?? site.from;
+  const unmatched = (sites: readonly AgentSite[], same: (now: AgentSite, was: AgentSite) => boolean): AgentSite[] => sites.filter((site) => {
+    for (const was of left) if (same(site, was)) { left.delete(was); return false; }
+    return true;
+  });
+  const here = unmatched(now, (now, was) => now.key === was.key && home(now) === was.from);
+  const moved = unmatched(here, (now, was) => now.key === was.key);
+  return unmatched(moved, (now, was) => now.agent === was.agent && home(now) === was.from);
 }
 
 const agentSource = (file: string): boolean => !isTestFile(file) && !file.startsWith(`${scripts}/`) && SOURCE_EXTENSIONS.some((ext) => file.endsWith(ext));

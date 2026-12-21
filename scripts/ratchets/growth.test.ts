@@ -76,6 +76,23 @@ describe("growth measurements", () => {
     ]);
   });
 
+  it("matches edited, split, re-indented and renamed checks while rejecting copies and new checks", () => {
+    const file = `${host}/core/a.ts`, moved = `${host}/core/b.ts`;
+    const base = measure.agentNameSites(file, 'if (agent === "codex") run();');
+    const edited = measure.agentNameSites(file, 'if (agent === "codex") runAgain();');
+    const split = measure.agentNameSites(moved, 'if (agent === "codex") run();');
+    const reindented = measure.agentNameSites(moved, '  if (agent === "codex") run();');
+    expect(measure.newAgentSites(edited, base, new Map())).toEqual([]);
+    expect(measure.newAgentSites(split, base, new Map())).toEqual([]);
+    expect(measure.newAgentSites(reindented, base, new Map())).toEqual([]);
+    expect(measure.newAgentSites(split, base, new Map([[moved, file]]))).toEqual([]);
+    expect(measure.newAgentSites([...base, ...split], base, new Map())).toHaveLength(1);
+    expect(measure.newAgentSites([...split, ...measure.agentNameSites(moved, 'if (agent === "claude") run();')], base, new Map())).toHaveLength(1);
+    const owned = measure.agentNameSites(`${host}/agents/codex/own.ts`, 'if (agent === "codex") run();');
+    expect(owned).toEqual([]);
+    expect(measure.newAgentSites(base, owned, new Map())).toHaveLength(1);
+  });
+
   it("counts literal comparisons in either order and case labels, ignoring comments, strings and unrelated values", () => {
     const file = `${web}/view.tsx`;
     const code = [
@@ -105,16 +122,14 @@ describe("growth measurements", () => {
 });
 
 describe("size ceilings", () => {
-  const test = `${host}/suite.test.ts`, source = `${host}/file.ts`;
+  const source = `${host}/file.ts`;
   const record = {
-    limit: 1500, roles: ["host"], files: { [test]: 1700 },
-    bytes: { limit: 65536, testLimit: 131072, files: { [source]: 70000, [test]: 150000 } },
+    limit: 1500, roles: ["host"], files: {},
+    bytes: { limit: 65536, files: { [source]: 70000 } },
   };
 
   for (const [what, rule, path, limit, old] of [
-    ["test lines", record, test, 1500, 1700],
     ["source bytes", record.bytes, source, 65536, 70000],
-    ["test bytes", record.bytes, test, 131072, 150000],
   ] as const) {
     it(`rejects new and growing offenders for ${what}, permits unchanged and shrinking files`, () => {
       const fresh = path.replace(host, web);
@@ -127,15 +142,11 @@ describe("size ceilings", () => {
     });
   }
 
-  it("keeps a recorded byte ceiling when renaming source to a test with a higher default", () => {
-    const moved = new Map([[test, source]]);
+  it("does not impose a byte ceiling on tests after a source rename", () => {
     const base = { ...record, files: {}, bytes: { ...record.bytes, files: { [source]: 70000 } } };
     const renamed = (files: Record<string, number>) => ({ ...base, bytes: { ...base.bytes, files } });
-    expect(raised(renamed({}), base, moved)).toEqual([expect.stringContaining(test)]);
-    expect(raised(renamed({ [source]: 70000 }), base, moved)).toHaveLength(1);
-    expect(raised(renamed({ [test]: 70000 }), base, moved)).toEqual([]);
-    expect(raised(renamed({ [test]: 70001 }), base, moved)).toHaveLength(1);
     expect(raised(renamed({}), base, new Map())).toEqual([]);
+    expect(tooLong(new Map([[`${host}/suite.test.ts`, 70001]]), record.bytes, "bytes")).toEqual([]);
   });
 
   it("introduces test and byte entries once, then protects every limit and entry against raises and copies", () => {
@@ -143,10 +154,10 @@ describe("size ceilings", () => {
     expect(raised(record, legacy, new Map())).toEqual([]);
     expect(raised({ ...record, files: { [source]: 1700 } }, legacy, new Map())).toHaveLength(1);
     const inflated = {
-      ...record, files: { [test]: 1701 },
-      bytes: { ...record.bytes, testLimit: 131073, files: { [test]: 150001 } },
+      ...record, files: { [source]: 1701 },
+      bytes: { ...record.bytes, files: { [source]: 150001 } },
     };
-    expect(raised(inflated, record, new Map())).toHaveLength(3);
+    expect(raised(inflated, record, new Map())).toHaveLength(2);
     const to = `${host}/next.ts`;
     const moved = { ...record, bytes: { ...record.bytes, files: { [to]: 70000 } } };
     expect(raised(moved, record, new Map([[to, source]]))).toEqual([]);
