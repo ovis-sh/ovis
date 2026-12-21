@@ -111,27 +111,33 @@ export const isTestFile = (file: string): boolean => isTestCode(file)
 export const sizeLimit = (at: FileLimit, file: string): number => isTestFile(file) ? at.testLimit ?? at.limit : at.limit;
 
 const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
+const nativeOutput = /\/(?:dist|build|DerivedData|Pods|bundled-shell|www|App\/public|assets\/public)\//;
 const sourcesIn = (roles: readonly string[], pattern: string, root: string) =>
   under(roles.map((role) => HOME[role as keyof typeof HOME]), pattern, undefined, root)
     // Leave out build outputs and the native shells' copies of the web app and dependencies.
-    .filter((file) => !/\/(?:dist|build|DerivedData|Pods|bundled-shell|www|App\/public|assets\/public)\//.test(file) || roleOf(file) !== HOME.native);
+    .filter((file) => !nativeOutput.test(file) || roleOf(file) !== HOME.native);
 
 /** One read per file for the line and UTF-8 byte limits and the longest physical source line. */
 export function fileLengths(roles: readonly string[], root: string = repo) {
   const lengths = new Map<string, number>(), bytes = new Map<string, number>(), longestLine = new Map<string, number>();
+  const longestLineAt = new Map<string, number>();
   for (const file of sourcesIn(roles, `**/*.{${extensions},swift,java}`, root)) {
     const text = readFileSync(join(root, file), "utf8");
     const lines = text.split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();
     lengths.set(file, lines.length);
     bytes.set(file, Buffer.byteLength(text));
-    if (!isTestFile(file)) {
-      let longest = 0;
-      for (const line of lines) if (line.length > longest) longest = Math.max(longest, Array.from(line).length);
-      longestLine.set(file, longest);
+    if (isTestFile(file) || /\.generated\.[^.]+$/.test(file)) continue;
+    let longest = 0, at = 0;
+    for (const [index, line] of lines.entries()) {
+      if (line.length <= longest) continue;
+      const width = Array.from(line).length;
+      if (width > longest) { longest = width; at = index + 1; }
     }
+    longestLine.set(file, longest);
+    longestLineAt.set(file, at);
   }
-  return { lengths, bytes, longestLine };
+  return { lengths, bytes, longestLine, longestLineAt };
 }
 
 const names = new Set([...CATALOG_ENTRIES.map(({ id }) => id), "dsh", "prime"]);
@@ -139,31 +145,87 @@ const aliases = new Map([["dsh-tui", "dsh"], ["prime-agent", "prime"]]);
 const equality = new Set([ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken]);
 const registry = new Set([`${AGENTS}/agent-driver.ts`, `${shared}/agent-catalog.ts`, `${shared}/agent-catalog-entries.ts`]);
-type AgentSite = { from: string; line: number; agent: string };
+type AgentSite = { from: string; line: number; agent: string; key: string };
 
-/** Literal equality checks and case labels outside the named agent's folder. Parse only files that can contain one. */
+function unwrapped(value: ts.Expression): ts.Expression {
+  while (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = value.expression;
+  return value;
+}
+
+/** Follow a local const array to its declaration, stopping at a nearer binding of the same name. */
+function localInitializer(id: ts.Identifier): ts.Expression | undefined {
+  const binds = (name: ts.BindingName): boolean => ts.isIdentifier(name) ? name.text === id.text
+    : name.elements.some((element) => !ts.isOmittedExpression(element) && element.name !== undefined && binds(element.name));
+  for (let scope: ts.Node | undefined = id.parent; scope; scope = scope.parent) {
+    if (ts.isFunctionLikeDeclaration(scope) && scope.parameters.some((param) => binds(param.name))) return;
+    if (ts.isCatchClause(scope) && scope.variableDeclaration && binds(scope.variableDeclaration.name)) return;
+    if ((ts.isForStatement(scope) || ts.isForOfStatement(scope) || ts.isForInStatement(scope)) && scope.initializer
+      && ts.isVariableDeclarationList(scope.initializer) && scope.initializer.declarations.some((decl) => binds(decl.name))) return;
+    if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) continue;
+    for (const statement of scope.statements) {
+      if (!ts.isVariableStatement(statement)) continue;
+      const list = statement.declarationList;
+      const binding = list.declarations.find((decl) => binds(decl.name));
+      if (binding) return ts.isIdentifier(binding.name) && (list.flags & ts.NodeFlags.Const) !== 0 ? binding.initializer : undefined;
+    }
+  }
+}
+
+/** Each literal agent ID in a comparison, case label, array.includes or Set initializer outside that agent's own folder. */
 export function agentNameSites(file: string, code: string): AgentSite[] {
-  if (isTestFile(file) || registry.has(file) || !/(?:[!=]=|\bcase\b)/.test(code)) return [];
+  if (isTestFile(file) || registry.has(file) || !/(?:[!=]=|\b(?:case|includes|Set)\b)/.test(code)) return [];
   if (![...code.matchAll(/["'`]([\w-]+)["'`]/g)].some((match) => names.has(match[1]!))) return [];
   const source = parseSourceFile(file, code);
   const found: AgentSite[] = [];
-  const take = (value: ts.Expression): void => {
-    while (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = value.expression;
+  const take = (expression: ts.Expression, comparison: ts.Node): void => {
+    const value = unwrapped(expression);
     if (!ts.isStringLiteralLikeNode(value) || !names.has(value.text)) return;
     const agent = value.text;
     if (file.startsWith(`${AGENTS}/${aliases.get(agent) ?? agent}/`)) return;
-    found.push({ from: file, line: source.getLineAndCharacterOfPosition(value.getStart(source)).line + 1, agent });
+    // Like suppressions, a move takes the entire physical span, including a multiline comparison's other operand.
+    // Include the ID because moving between two agents' folders can change which literal on the same line is exempt.
+    const start = code.lastIndexOf("\n", comparison.getStart(source) - 1) + 1;
+    const end = code.indexOf("\n", comparison.getEnd());
+    const key = agent + "\n" + code.slice(start, end < 0 ? code.length : end);
+    found.push({ from: file, line: source.getLineAndCharacterOfPosition(value.getStart(source)).line + 1, agent, key });
+  };
+  const seen = new Set<ts.Node>();
+  const members = (expression: ts.Expression, comparison: ts.Node): void => {
+    const receiver = unwrapped(expression);
+    const initializer = ts.isIdentifier(receiver) ? localInitializer(receiver) : undefined;
+    const array = initializer ? unwrapped(initializer) : receiver;
+    if (!ts.isArrayLiteralExpression(array) || seen.has(array)) return;
+    seen.add(array);
+    for (const item of array.elements) take(item, initializer ?? comparison);
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isCaseClause(node)) take(node.expression);
+    if (ts.isCaseClause(node)) take(node.expression, node.expression);
     if (ts.isBinaryExpression(node) && equality.has(node.operatorToken.kind)) {
-      take(node.left);
-      take(node.right);
+      take(node.left, node);
+      take(node.right, node);
     }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "includes")
+      members(node.expression.expression, node);
+    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Set" && node.arguments?.[0])
+      members(node.arguments[0], node);
     node.forEachChild(visit);
   };
   visit(source);
   return found;
+}
+
+export const agentNameKeys = (code: string, file: string): string[] => agentNameSites(file, code).map(({ key }) => key);
+
+/** Only a folder that this revision's size record and roots both cover can donate a comparison. */
+export function agentNameScopeOf(text: (file: string) => string | null): ((file: string) => boolean) | null {
+  const table = text(`${scripts}/ratchets/roots.json`), record = text(LONG_FILES);
+  if (table === null || record === null) return null;
+  const roots = JSON.parse(table) as Record<string, string | string[]>;
+  const folders = (JSON.parse(record) as LongFiles).roles.flatMap((role) => roots[role] ?? []);
+  const native = [roots["native"] ?? []].flat();
+  return (file) => folders.some((folder) => file.startsWith(`${folder}/`)) && SOURCE_EXTENSIONS.some((ext) => file.endsWith(ext))
+    && !isTestFile(file) && !file.split("/").includes("node_modules")
+    && !(nativeOutput.test(file) && native.some((folder) => file.startsWith(`${folder}/`)));
 }
 
 export const agentComparisons = (roles: readonly string[], root: string = repo): AgentSite[] =>

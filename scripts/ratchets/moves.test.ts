@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { HOME, read } from "../source-scan.ts";
 import { claimedTwice, gitIn, raisedAbove, renamesSince } from "./count-moves.ts";
-import { DIRECT_CONTEXTS, FIXED_SLEEPS, FIXED_WAITS, type MovedCount, SUPPRESSION_COUNTS, countMoves, writeMoves } from "./moves.ts";
+import { AGENT_NAMES, LONG_FILES } from "./measure.ts";
+import { MOVED_COUNTS, DIRECT_CONTEXTS, FIXED_SLEEPS, FIXED_WAITS, type MovedCount, SUPPRESSION_COUNTS, countMoves, writeMoves } from "./moves.ts";
 
 const { host, scripts } = HOME;
 const ROOTS = `${scripts}/ratchets/roots.json`;
@@ -102,6 +103,27 @@ function changed(root: string, count: MovedCount, scope: Tree, { start, before, 
     },
   };
 }
+
+it("moves the agent comparisons in a split without allowing a new one", () => {
+  const count = MOVED_COUNTS.find(({ json }) => json === AGENT_NAMES);
+  expect(count).toBeDefined();
+  const a = `${host}/core/pending.ts`, b = `${host}/core/pending-program.ts`;
+  const scope = { [ROOTS]: [read(ROOTS)], [LONG_FILES]: [read(LONG_FILES)] };
+  const stay = 'const own = id === "codex";';
+  const moved = ['if (id === "hermes") return true;', 'return ["claude", "pi"].includes(id);'];
+  inChanged(count!, scope, {
+    start: { [a]: [stay, ...moved] }, before: { [a]: 4 }, change: { [a]: [stay], [b]: moved },
+  }, (repo) => {
+    expect(repo.check().over).toEqual([b]);
+    expect(repo.write()).toEqual([AGENT_NAMES]);
+    expect(repo.record()).toEqual({ [a]: 1, [b]: 3 });
+    expect(repo.check()).toEqual({ over: [], raised: [], copied: [] });
+    expect(repo.write()).toEqual([]);
+    repo.next({ [b]: [...moved, stay] });
+    repo.write();
+    expect(repo.check().over).toEqual([b]);
+  });
+});
 
 describe.each(KINDS)("writing the moves of $name", ({ count, files: [a, b, c, d], scope, item }) => {
   const items = (...at: number[]): string[] => at.flatMap((one) => item(one));

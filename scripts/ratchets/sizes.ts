@@ -8,9 +8,12 @@ type Roots = Readonly<Record<string, string | readonly string[]>>;
 const roots: Roots = Object.fromEntries(Object.entries(HOME).map(([role, home]) => [role, folders(home)]));
 const ceiling = (at: FileLimit, file: string): number => at.files[file] ?? sizeLimit(at, file);
 
-export function tooLong(lengths: ReadonlyMap<string, number>, at: FileLimit, unit = "lines"): string[] {
+export function tooLong(lengths: ReadonlyMap<string, number>, at: FileLimit, unit = "lines", lineNumbers?: ReadonlyMap<string, number>): string[] {
   return [...lengths].filter(([file, size]) => size > ceiling(at, file))
-    .map(([file, size]) => `${file}: ${size} ${unit}, ${file in at.files ? "its entry" : "the limit"} ${ceiling(at, file)}`);
+    .map(([file, size]) => {
+      const line = lineNumbers?.get(file);
+      return `${file}${line ? `:${line}` : ""}: ${size} ${unit}, ${file in at.files ? "its entry" : "the limit"} ${ceiling(at, file)}`;
+    });
 }
 
 // Older revisions held only non-test .ts and .tsx files to a line limit.

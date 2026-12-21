@@ -10,7 +10,10 @@ import { directContextCounts, directContextKeys, directContextScopeOf } from "..
 import { fixedSleepCounts, fixedSleepKeys, markedWaitCounts, markedWaitKeys, sleepScopeOf } from "../fixed-sleeps.ts";
 import { HOME, repo } from "../source-scan.ts";
 import { type CountChanges, type MoveRule, type MovesInto, atBase, carried, changedSince, countChanges, movesInto, ratchetBase, renamesSince } from "./count-moves.ts";
-import { SUPPRESSIONS, suppressionCounts, suppressionKeys, suppressionScope, suppressionScopeOf } from "./measure.ts";
+import {
+  AGENT_NAMES, LONG_FILES, type LongFiles, SUPPRESSIONS, agentComparisons, agentNameKeys, agentNameScopeOf, countByFile,
+  suppressionCounts, suppressionKeys, suppressionScope, suppressionScopeOf,
+} from "./measure.ts";
 
 const { scripts } = HOME;
 
@@ -33,7 +36,14 @@ export const SUPPRESSION_COUNTS: MovedCount = {
   moved: { keys: suppressionKeys, scopeOf: (text) => suppressionScopeOf(text)?.reads ?? null, checkout: (cwd) => suppressionScope(cwd).reads },
 };
 
-export const MOVED_COUNTS: readonly MovedCount[] = [FIXED_SLEEPS, FIXED_WAITS, DIRECT_CONTEXTS, SUPPRESSION_COUNTS];
+/** Agent comparisons follow unchanged code in a split, one key per literal ID. */
+export const AGENT_NAME_COUNTS: MovedCount = {
+  json: AGENT_NAMES, oneTaker: true,
+  counts: (root) => countByFile(agentComparisons((JSON.parse(readFileSync(join(root, LONG_FILES), "utf8")) as LongFiles).roles, root)),
+  moved: { keys: agentNameKeys, scopeOf: agentNameScopeOf },
+};
+
+export const MOVED_COUNTS: readonly MovedCount[] = [FIXED_SLEEPS, FIXED_WAITS, DIRECT_CONTEXTS, SUPPRESSION_COUNTS, AGENT_NAME_COUNTS];
 
 /**
  * What moved since `base` into the files asked about, in the checkout at `root`, as `rule` tells it (movesInto) against

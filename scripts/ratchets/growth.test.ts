@@ -35,6 +35,56 @@ describe("growth measurements", () => {
     expect(sizes.longestLine.size).toBe(1);
   }));
 
+  it("counts each catalog ID in membership arrays and sets, including stored sets, only outside its own folder", () => {
+    const code = [
+      '(["codex", "claude", "unknown"] as const).includes(agent);',
+      'new Set(["pi"]).has(agent);',
+      'const selected = new Set<string>(["omo", "omp"]);',
+      'if (selected.has(agent)) act();',
+      'const unrelated = ["gemini"]; log("pi");',
+      '// ["codex"].includes(agent)',
+      'const example = \'new Set(["codex"])\';',
+    ].join("\n");
+    expect(measure.agentNameSites(`${web}/view.ts`, code).map(({ agent, line }) => [agent, line])).toEqual([
+      ["codex", 1], ["claude", 1], ["pi", 2], ["omo", 3], ["omp", 3],
+    ]);
+    expect(measure.agentNameSites(`${host}/agents/codex/own.ts`, code).map(({ agent }) => agent)).toEqual(["claude", "pi", "omo", "omp"]);
+    expect(measure.agentNameSites(`${host}/feature.test.ts`, code)).toEqual([]);
+  });
+
+  it("counts a local membership array once, even when several includes calls or a Set use it", () => {
+    const code = [
+      'const selected = ["pi", "omo"] as const;',
+      'const extra = ["claude"];',
+      'const labels = ["codex"];',
+      'function accepts(agent: string) { return selected.includes(agent) || new Set(extra).has(agent); }',
+      'function other(labels: string[]) { return labels.includes("other"); }',
+      'if ((selected as readonly string[]).includes(agent)) open();',
+    ].join("\n");
+    expect(measure.agentNameSites(`${web}/view.ts`, code).map(({ agent, line }) => [agent, line])).toEqual([
+      ["pi", 1], ["omo", 1], ["claude", 2],
+    ]);
+  });
+
+  it("points to the longest source line with its one-based line number", () => withTempDir("line-", (root) => {
+    const file = `${scripts}/feature.ts`;
+    mkdirSync(join(root, scripts));
+    writeFileSync(join(root, file), "start\r\n" + "a".repeat(402) + "\r\n" + "b".repeat(410));
+    const sizes = measure.fileLengths(["scripts"], root);
+    expect(tooLong(sizes.longestLine, { limit: 400, files: {} }, "characters", sizes.longestLineAt))
+      .toEqual([`${file}:3: 410 characters, the limit 400`]);
+  }));
+
+  it("exempts generated output from line width while retaining its lines and bytes", () => withTempDir("generated-", (root) => {
+    const file = `${scripts}/themes.generated.ts`;
+    mkdirSync(join(root, scripts));
+    writeFileSync(join(root, file), "x".repeat(500));
+    const sizes = measure.fileLengths(["scripts"], root);
+    expect(sizes.longestLine.has(file)).toBe(false);
+    expect(sizes.lengths.get(file)).toBe(1);
+    expect(sizes.bytes.get(file)).toBe(500);
+  }));
+
   it("counts literal comparisons in either order and case labels, ignoring comments, strings and unrelated values", () => {
     const file = `${web}/view.tsx`;
     const code = [

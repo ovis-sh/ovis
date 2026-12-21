@@ -1,7 +1,7 @@
-// Lowers the ratchet records to what the code measures now, and never raises one: an entry above its measure comes down
-// to it, an entry the code no longer makes goes, and nothing new is added. The conventions test holds each measure at or
-// below its record and fails on a raise or a new entry, so a pull request that cuts something leaves the records alone;
-// this script tightens them in a pull request of its own, and prints that pull request's body.
+// Lowers existing ratchet records from current measurements. Recorded line counts and byte sizes keep up to 10%
+// headroom. Other entries tighten to their measurements. Nothing new is added and no entry rises.
+// A pull request that cuts something can leave the records alone. This script tightens them in a separate pull
+// request and prints its body.
 //
 //   bun scripts/ratchets/tighten.ts [--measured <out.json>] [--since <previous.json>] [--keep <files.txt>] [--floor <earlier.json>]
 //     --measured  writes what each recorded entry measures now, for the next run's --since
@@ -25,21 +25,24 @@ type CountRecords = {
   suppressions: Record<string, number>; lintCorrectness: Record<string, number>;
 };
 export type Records = CountRecords & { longFiles: SizeRecord; cycles: string[][] };
-export type Measures = CountRecords & ReturnType<typeof fileLengths> & { cycles: readonly (readonly string[])[] };
+export type Measures = CountRecords & Omit<ReturnType<typeof fileLengths>, "longestLineAt"> & { cycles: readonly (readonly string[])[] };
 /** What each recorded entry measures: a file's sizes and a file's count by record and entry, and the cycles each recorded cycle holds. */
 export type Measured = { counts: Record<string, number>; cycles: Record<string, string[][]> };
 
+/** Give a recorded line count or byte size 10% room for ordinary edits, rounded up to a whole line or byte. */
+export const withHeadroom = (size: number): number => size + Math.ceil(size / 10);
+
 /**
- * The long-file entries at their files' lengths. An entry above the limit goes once its file is at or under the limit
- * (or gone), since the limit then holds it lower; an entry at or under the limit stays, as the limit would loosen it.
+ * Drop an exception as soon as the default holds its file. Keep an explicitly stricter entry strict.
+ * Apply headroom to the raw measurement, never to an earlier ceiling, and never raise that ceiling.
  */
-export function tightenLongFiles(record: FileLimit, lengths: ReadonlyMap<string, number>): FileLimit {
+export function tightenLongFiles(record: FileLimit, lengths: ReadonlyMap<string, number>, ceiling = withHeadroom): FileLimit {
   const files: Record<string, number> = {};
   for (const [file, entry] of Object.entries(record.files)) {
     const size = lengths.get(file);
     const limit = sizeLimit(record, file);
     if (entry <= limit) files[file] = Math.min(entry, size ?? entry);
-    else if (size !== undefined && size > limit) files[file] = Math.min(entry, size);
+    else if (size !== undefined && size > limit) files[file] = Math.min(entry, ceiling(size));
   }
   return { ...record, files };
 }
@@ -158,7 +161,7 @@ export function tighten(records: Records, now: Measures, previous?: Measured, ho
       ...records.longFiles,
       files: tightenLongFiles(records.longFiles, lowest.lengths).files,
       bytes: tightenLongFiles(records.longFiles.bytes, lowest.bytes),
-      longestLine: tightenLongFiles(records.longFiles.longestLine, lowest.longestLine),
+      longestLine: tightenLongFiles(records.longFiles.longestLine, lowest.longestLine, (width) => width),
     },
     agentNames: tightenCounts(records.agentNames, lowest.agentNames),
     violations: tightenCounts(records.violations, lowest.violations),
@@ -185,11 +188,11 @@ export function tighten(records: Records, now: Measures, previous?: Measured, ho
   const measured = measuredEntries(records, now);
   const slack = previous === undefined ? undefined : regained(previous, measured);
   const body = [
-    "Lowers the ratchet records to what the code measures now (`bun scripts/ratchets/tighten.ts`); it never raises one.",
+    "Lowers the ratchet records from current measurements (`bun scripts/ratchets/tighten.ts`). Recorded line counts and byte sizes keep up to 10% headroom. No entry rises.",
     "",
     "## Lowered",
     "",
-    ...changes.length ? changes.map((line) => `- ${line}`) : ["Nothing: every record is at its measure."],
+    ...changes.length ? changes.map((line) => `- ${line}`) : ["No entries need lowering."],
     ...heldFiles.length ? ["", "## Held this round (an open pull request changes the file)", "", ...heldFiles.map((file) => `- ${file}`)] : [],
     ...slack === undefined ? [] : ["", "## Regained slack since the previous tighten", "", ...slack.length ? slack.map((line) => `- ${line}`) : ["None."]],
   ].join("\n");

@@ -10,10 +10,10 @@ import { fixedSleeps, isTurnWaitFile, markedWaits, turnWaitCounts, turnWaitFiles
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
 import { type MovedInto, type MoveRule, atBase, claimedTwice, gitIn, raisedAbove, ratchetBase, renamesSince } from "./ratchets/count-moves.ts";
-import { AGENT_FOLDERS, AGENT_NAMES, AGENTS, CYCLES, LONG_FILES, type LongFiles, type SizeRecord, VIOLATIONS, agentComparisons, agentFolderCrossings, agentFolderImports,
+import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, type SizeRecord, VIOLATIONS, agentFolderCrossings, agentFolderImports,
   agentNameSites, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
 import { raised, tooLong } from "./ratchets/sizes.ts";
-import { DIRECT_CONTEXTS, FIXED_SLEEPS, FIXED_WAITS, type MovedCount, SUPPRESSION_COUNTS, countMoves } from "./ratchets/moves.ts";
+import { AGENT_NAME_COUNTS, DIRECT_CONTEXTS, FIXED_SLEEPS, FIXED_WAITS, type MovedCount, SUPPRESSION_COUNTS, countMoves } from "./ratchets/moves.ts";
 import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, roleOf, staleEntries, stripComments, under, within } from "./source-scan.ts";
 import { getTsApi, parseSourceFile } from "./ts-api.ts";
 
@@ -657,8 +657,8 @@ describe("long files", () => {
   });
 
   it(`holds source and tests to their sizes in ${LONG_FILES}`, () => {
-    const { lengths, bytes, longestLine } = fileLengths(record.roles);
-    fail([...tooLong(lengths, record), ...tooLong(bytes, record.bytes, "bytes"), ...tooLong(longestLine, record.longestLine, "characters on one line")],
+    const { lengths, bytes, longestLine, longestLineAt } = fileLengths(record.roles);
+    fail([...tooLong(lengths, record), ...tooLong(bytes, record.bytes, "bytes"), ...tooLong(longestLine, record.longestLine, "characters on one line", longestLineAt)],
       `Split a module by responsibility, split a test suite by scenario, or wrap long lines and extract expressions. Keep the ceilings in ${LONG_FILES}. A renamed file takes its entries along.`);
   });
 
@@ -1100,12 +1100,15 @@ describe("suppression comments", () => {
 });
 
 describe("agent names", () => {
-  let found: ReturnType<typeof agentComparisons> | undefined;
-  const sites = () => (found ??= agentComparisons((JSON.parse(read(LONG_FILES)) as LongFiles).roles));
+  const instead = `Move agent-specific behavior under ${AGENTS}/ or check a driver capability. For web code, expose a capability in the agent catalog (${shared}/agent-catalog-entries.ts). For a split, move the comparison lines unchanged. ${WRITE_MOVES}`;
+  it("points web authors to a capability in the agent catalog", () => {
+    expect(instead).toContain(`${shared}/agent-catalog-entries.ts`);
+    expect(instead).toContain("capability");
+  });
   countRatchet({
-    json: AGENT_NAMES, what: "literal agent comparison", counts: () => countByFile(sites()), oneTaker: true,
-    list: (file) => sites().filter((site) => site.from === file).map(({ line, agent }) => `${file}:${line} compares with "${agent}"`),
-    instead: `Move agent-specific behavior into its folder under ${AGENTS}/ or expose a capability on the driver and check that instead of the name.`,
+    ...AGENT_NAME_COUNTS, what: "literal agent comparison",
+    list: (file) => agentNameSites(file, read(file)).map(({ line, agent }) => `${file}:${line} compares with "${agent}"`),
+    instead,
   });
 
   it("rejects a new or growing comparison count and allows unchanged and shrinking counts", () => {
