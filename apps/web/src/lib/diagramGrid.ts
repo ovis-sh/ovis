@@ -18,6 +18,15 @@ export function isDiagram(code: string): boolean {
   return true;
 }
 
+/** A tall picture of boxes up to this many lines is shown whole: cut at the fold, its arrows lead nowhere. */
+const WHOLE_MAX_LINES = 60;
+/** A box's top edge: a line joined to it from above (┴, ▼) or a title may stand in it, another box may not. */
+const BOX_TOP = /[┌╭╔][─━═][^┌┐└┘╭╮╰╯╔╗╚╝]*[┐╮╗]/u;
+
+export function showsWhole(code: string): boolean {
+  return isDiagram(code) && BOX_TOP.test(code) && code.split("\n").length <= WHOLE_MAX_LINES;
+}
+
 const WIDE: readonly (readonly [number, number])[] = [
   [0x1100, 0x115f], [0x231a, 0x231b], [0x2329, 0x232a], [0x23e9, 0x23ec], [0x23f0, 0x23f0], [0x23f3, 0x23f3],
   [0x25fd, 0x25fe], [0x2614, 0x2615], [0x2648, 0x2653], [0x267f, 0x267f], [0x2693, 0x2693], [0x26a1, 0x26a1],
@@ -143,4 +152,73 @@ export function gridLine(line: string, bars: boolean): GridPiece[] {
   }
   flush();
   return pieces;
+}
+
+/** Spaces before a box's edge, from `at` in the line, and the cells they take so that the edge stands in its column. */
+export interface EdgeGap { at: number; spaces: number; cols: number }
+
+const EDGE = /[│║┃]/gu;
+const TOP = /^( *)([┌╭╔][─━═][^┌┐└┘╭╮╰╯╔╗╚╝]*[┐╮╗]) *$/u;
+const BOTTOM = /^( *)([└╰╚][─━═][^┌┐└┘╭╮╰╯╔╗╚╝]*[┘╯╝]) *$/u;
+/** A rule across the box: the columns under it are its own. */
+const RULE = /^( *)([├╠┣][─━═┬┴┼╦╩╬]+[┤╣┫]) *$/u;
+const ROW = /^ *[│║┃].*[│║┃] *$/u;
+
+const lineCells = (line: string): number => gridLine(line, false).reduce((sum, piece) => sum + (piece.kind === "text" ? piece.text.length : piece.cols), 0);
+
+/** The columns of an edge that a row under it has an edge in: both its ends, and each ┬ or ┼ between. */
+function columnsUnder(indent: string, edge: string): number[] {
+  const columns = [indent.length];
+  let column = indent.length;
+  for (const char of Array.from(edge)) {
+    if (/[┬┼╦╬]/u.test(char)) columns.push(column);
+    column += lineCells(char);
+  }
+  return [...columns, column - 1];
+}
+
+/**
+ * An agent often pads a box's Hangul row as if a syllable took less than two cells, so the row's │ stands past the
+ * box's corner, in a terminal too. The box itself says where it belongs: under its top's corner, and under each ┬ when
+ * the row has an edge for every one. Only spaces before an edge change width, at least one stays, and a row with no
+ * room, or a box whose top and bottom differ, is left as drawn. By line index.
+ */
+export function edgeGaps(lines: readonly string[]): ReadonlyMap<number, readonly EdgeGap[]> {
+  const found = new Map<number, readonly EdgeGap[]>();
+  for (let top = 0; top < lines.length; top++) {
+    const [, indent, edge] = TOP.exec(lines[top]!) ?? [];
+    if (indent === undefined || edge === undefined) continue;
+    let bottom = top + 1;
+    while (bottom < lines.length && !BOTTOM.test(lines[bottom]!) && !TOP.test(lines[bottom]!)) bottom++;
+    const width = lineCells(edge);
+    const spans = (match: RegExpExecArray | null): match is RegExpExecArray => match !== null && match[1] === indent && lineCells(match[2]!) === width;
+    if (!spans(BOTTOM.exec(lines[bottom] ?? ""))) continue;
+    let columns = columnsUnder(indent, edge);
+    for (let row = top + 1; row < bottom; row++) {
+      const rule = RULE.exec(lines[row]!);
+      if (spans(rule)) columns = columnsUnder(indent, rule[2]!);
+      const gaps = ROW.test(lines[row]!) ? rowGaps(lines[row]!, columns) : [];
+      if (gaps.length > 0) found.set(row, gaps);
+    }
+    top = bottom;
+  }
+  return found;
+}
+
+function rowGaps(line: string, columns: readonly number[]): EdgeGap[] {
+  const edges = [...line.matchAll(EDGE)].map((match) => match.index);
+  if (edges[0] !== columns[0]) return [];
+  // with another number of edges than columns (a box in the box), only the last one's column is known
+  const known = edges.length === columns.length ? edges.map((at, index) => [at, columns[index]!] as const) : [[edges.at(-1)!, columns.at(-1)!] as const];
+  const gaps: EdgeGap[] = [];
+  let moved = 0;
+  for (const [at, column] of known) {
+    const off = lineCells(line.slice(0, at)) + moved - column;
+    if (off === 0) continue;
+    const spaces = / *$/.exec(line.slice(0, at))![0].length;
+    if (spaces === 0 || spaces - off < 1) return [];
+    gaps.push({ at: at - spaces, spaces, cols: spaces - off });
+    moved -= off;
+  }
+  return gaps;
 }
