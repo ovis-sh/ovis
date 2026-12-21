@@ -100,6 +100,12 @@ else
 fi
 overflow_age=120
 overflow_jobs=8
+# GitHub's machines first (HOSTED_LIMIT, ci.yml): a same-repository pull request's or an opted-in merge queue run's jobs
+# all go there while the hosted jobs that run or wait now, the run_jobs that each earlier run still in Detect changes is
+# about to queue, and this run's own run_jobs stay within the limit; the rest take our runners by the rules below.
+# GitHub's plan runs 60 at once and the other workflows take some of them. Once overflow_jobs wait for our runners too, a
+# run goes to GitHub whatever the limit says: its queue moves three times as many jobs.
+run_jobs=21
 if jq -se 'length == 1 and (.[0] | type == "array" and length == 2 and all(.[]; type == "string")
       and ([.[] | ascii_downcase] | sort) == ["ovis-linux","self-hosted"])' <<<"${LINUX_COMMON_LABELS:-}" >/dev/null 2>&1; then
   linux_labels='["self-hosted","ovis-linux"]'
@@ -184,9 +190,11 @@ api() {
 # many of this run's own run on it now (Detect changes, which ends before the batches it routes start); then
 # "<longest wait> <live>" of the jobs asking for the shared VM label alone and of those asking for the CI-only one; then,
 # how many jobs asking for the common label are queued and started since that count (counted with CI_LINUX_COMMON_LABELS
-# deleted too: jobs it routed there before still hold CI-only runners).
+# deleted too: jobs it routed there before still hold CI-only runners); last, how many jobs run or wait on GitHub's machines
+# (not this run's own Detect changes, which ends before its jobs start), and how many runs older than this one are still
+# in Detect changes.
 pool_jobs() {
-  local ids id jobs counts wait live rust win fw fl iw il vw vl vq iq ow ol vs cq cs own sw sl cw cl lq ls common_slow hosted_slow longest=0 running=0 rust_longest=0 winvm_taken=0 fast_wait=0 fast_live=0 integration_wait=0 integration_live=0 vm_wait=0 vm_live=0 vm_queued=0 integration_queued=0 overflow_wait=0 overflow_live=0 vm_started=0 vm_ci_queued=0 vm_ci_started=0 vm_own_ci=0 vm_shared_wait=0 vm_shared_live=0 vm_ci_wait=0 vm_ci_live=0 common_queued=0 common_started=0 common_backlog=0 hosted_backlog=0
+  local ids id jobs counts wait live rust win fw fl iw il vw vl vq iq ow ol vs cq cs own sw sl cw cl lq ls common_slow hosted_slow hosted_now detecting longest=0 running=0 rust_longest=0 winvm_taken=0 fast_wait=0 fast_live=0 integration_wait=0 integration_live=0 vm_wait=0 vm_live=0 vm_queued=0 integration_queued=0 overflow_wait=0 overflow_live=0 vm_started=0 vm_ci_queued=0 vm_ci_started=0 vm_own_ci=0 vm_shared_wait=0 vm_shared_live=0 vm_ci_wait=0 vm_ci_live=0 common_queued=0 common_started=0 common_backlog=0 hosted_backlog=0 hosted_jobs=0 ahead=0
   # The lists filtered by status can leave out a run that started a minute or two before (seen live: a merge queue run
   # whose six VM jobs had run for 70 s was missing; github.com/orgs/community/discussions/53266), so the newest runs,
   # unfiltered, are read too.
@@ -217,6 +225,9 @@ pool_jobs() {
           | [.labels[] | ascii_downcase] | sort] as $slow
       | ([$slow[] | select(. == ["ovis-linux","self-hosted"])] | length) as $common_backlog
       | ([$slow[] | select(. == ["ubuntu-24.04"])] | length) as $hosted_backlog
+      | (if $self then 0 else [$all[] | select((.labels | length) > 0 and ([.labels[] | ascii_downcase] | index("self-hosted") == null))
+          | select((.status == "queued" and age(.created_at) < 86400) or (.status == "in_progress" and age(.started_at) < $live))] | length end) as $hosted
+      | (if any($all[]; .name == "Detect changes" and (.status == "queued" or .status == "in_progress")) then 1 else 0 end) as $detecting
       | [$all[] | select([.labels[] | ascii_downcase] | length > 0 and all(.[]; . as $x | $pool | index($x) != null))] as $ours
       | ([$ours[] | select(.status == "queued") | age(.created_at) | select(. < 86400)] | max // 0 | floor) as $wait
       | ([$ours[] | select(.status == "in_progress" and ([.labels[] | ascii_downcase] | index("self-hosted-ovis") != null)
@@ -225,8 +236,8 @@ pool_jobs() {
           | age(.created_at) | select(. < 86400)] | max // 0 | floor) as $rust_wait
       | ([$all[] | select([.labels[] | ascii_downcase] | index("self-hosted-ovis-win") != null)
           | select(.status == "queued" or (.status == "in_progress" and age(.started_at) < $live))] | length) as $win
-      | "\($wait) \($running) \($rust_wait) \($win) \(preferred($all; $fast)) \(preferred($all; $integration)) \(preferred($all; $vm)) \(queued($all; $vm)) \(queued($all; $integration)) \(preferred($all; $overflow)) \(started($all; $vm; $since)) \(queued($all; ["ovis-vm-ci"])) \(started($all; ["ovis-vm-ci"]; $since)) \(if $self then [$all[] | select(.status == "in_progress" and age(.started_at) < $live and ([.labels[] | ascii_downcase] | index("ovis-vm-ci") != null))] | length else 0 end) \(preferred($all; [$vm[] | select(ascii_downcase != "ovis-vm-ci")])) \(preferred($all; ["ovis-vm-ci"])) \(queued($all; $common)) \(started($all; $common; $since)) \($common_backlog) \($hosted_backlog)"' <<<"$jobs") || return 1
-    read -r wait live rust win fw fl iw il vw vl vq iq ow ol vs cq cs own sw sl cw cl lq ls common_slow hosted_slow <<<"$counts"
+      | "\($wait) \($running) \($rust_wait) \($win) \(preferred($all; $fast)) \(preferred($all; $integration)) \(preferred($all; $vm)) \(queued($all; $vm)) \(queued($all; $integration)) \(preferred($all; $overflow)) \(started($all; $vm; $since)) \(queued($all; ["ovis-vm-ci"])) \(started($all; ["ovis-vm-ci"]; $since)) \(if $self then [$all[] | select(.status == "in_progress" and age(.started_at) < $live and ([.labels[] | ascii_downcase] | index("ovis-vm-ci") != null))] | length else 0 end) \(preferred($all; [$vm[] | select(ascii_downcase != "ovis-vm-ci")])) \(preferred($all; ["ovis-vm-ci"])) \(queued($all; $common)) \(started($all; $common; $since)) \($common_backlog) \($hosted_backlog) \($hosted) \($detecting)"' <<<"$jobs") || return 1
+    read -r wait live rust win fw fl iw il vw vl vq iq ow ol vs cq cs own sw sl cw cl lq ls common_slow hosted_slow hosted_now detecting <<<"$counts"
     if (( wait > longest )); then longest=$wait; fi
     if (( rust > rust_longest )); then rust_longest=$rust; fi
     running=$((running + live))
@@ -253,16 +264,19 @@ pool_jobs() {
     common_started=$((common_started + ls))
     common_backlog=$((common_backlog + common_slow))
     hosted_backlog=$((hosted_backlog + hosted_slow))
+    hosted_jobs=$((hosted_jobs + hosted_now))
+    # run ids grow, so of two runs that start together only the later one counts the other
+    if [[ "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ ]] && (( id < GITHUB_RUN_ID )); then ahead=$((ahead + detecting)); fi
     # the Rust route reads the scan only when opted in and the Windows route only while winvm waits; otherwise the
     # Linux route's answer is enough to stop
-    if [[ "$linux_labels" == '[]' ]] && (( longest > queue_limit )) && { [[ "${RUST_SELF_HOSTED:-}" != true ]] || (( rust_longest > rust_queue_limit )); } \
+    if [[ "$linux_labels" == '[]' && -z "${HOSTED_LIMIT:-}" ]] && (( longest > queue_limit )) && { [[ "${RUST_SELF_HOSTED:-}" != true ]] || (( rust_longest > rust_queue_limit )); } \
       && { [[ -n "$winvm_why" ]] || (( winvm_taken > 0 )); } \
       && { [[ "$fast_prefer" == '[]' ]] || (( fast_wait > prefer_queue_limit )); } \
       && { [[ "$integration_prefer" == '[]' ]] || (( integration_wait > prefer_queue_limit )); } \
       && { [[ "$vm_labels" == '[]' ]] || { (( vm_shared_wait > vm_queue_limit )) && { [[ "$vm_ci_labels" == '[]' && "$hook_labels" == '[]' ]] || (( vm_ci_wait > vm_queue_limit )); }; }; } \
       && { [[ "$overflow_labels" == '[]' ]] || [[ "$event" != pull_request && "$queue_pool" != true ]] || (( overflow_wait > prefer_queue_limit )); }; then break; fi
   done
-  echo "$longest $running $rust_longest $winvm_taken $fast_wait $fast_live $integration_wait $integration_live $vm_wait $vm_live $vm_queued $integration_queued $overflow_wait $overflow_live $vm_started $vm_ci_queued $vm_ci_started $vm_own_ci $vm_shared_wait $vm_shared_live $vm_ci_wait $vm_ci_live $common_queued $common_started $common_backlog $hosted_backlog"
+  echo "$longest $running $rust_longest $winvm_taken $fast_wait $fast_live $integration_wait $integration_live $vm_wait $vm_live $vm_queued $integration_queued $overflow_wait $overflow_live $vm_started $vm_ci_queued $vm_ci_started $vm_own_ci $vm_shared_wait $vm_shared_live $vm_ci_wait $vm_ci_live $common_queued $common_started $common_backlog $hosted_backlog $hosted_jobs $ahead"
 }
 
 # pool_jobs once for the three routes, the Linux and Rust ones each in a subshell: its answer, or "failed". Without a
@@ -275,7 +289,7 @@ pool_counts() {
   # only a whole answer counts: a cache the disk would not take (empty, cut short) is a failed read
   local counts
   counts=$(cat "$pool_file")
-  [[ "$counts" =~ ^[0-9]+(\ [0-9]+){25}$ ]] && echo "$counts"
+  [[ "$counts" =~ ^[0-9]+(\ [0-9]+){27}$ ]] && echo "$counts"
 }
 
 # Why the VM runners cannot take a run now, or nothing when they can (their heartbeat only: the queue comes after).
@@ -346,6 +360,25 @@ overflow_closed() {
   fi
 }
 
+# Whether this run's jobs go to GitHub's machines first (HOSTED_LIMIT, above run_jobs). Unset, 0 or not a number is no, and
+# so is a jobs list the API does not give: then our runners' own rules decide.
+hosted_first() {
+  local limit="${HOSTED_LIMIT:-}" counts expected
+  local -a all
+  if ! [[ "$limit" =~ ^[1-9][0-9]{0,2}$ ]]; then return 1; fi
+  if ! counts=$(pool_counts); then return 1; fi
+  read -r -a all <<<"$counts"
+  expected=$(( all[26] + (all[27] + 1) * run_jobs ))
+  if (( expected <= limit )); then
+    echo "Runner: ubuntu-24.04 (GitHub first: ${all[26]} hosted jobs run or wait, ${all[27]} earlier runs are about to queue theirs; $expected with this run's, limit $limit)" >&2
+  elif (( all[22] >= overflow_jobs )); then
+    echo "Runner: ubuntu-24.04 (GitHub first: $expected hosted jobs with this run's are over the limit $limit, but ${all[22]} jobs wait for our runners too)" >&2
+  else
+    echo "GitHub first: $expected hosted jobs with this run's (${all[26]} now, ${all[27]} earlier runs about to queue theirs) are over the limit $limit: our runners" >&2
+    return 1
+  fi
+}
+
 route_pull_request() {
   # the common route: Fast checks, Integration tests and the live contract take no preferred label set (prefer)
   if [[ "$linux_labels" != '[]' ]]; then echo "common=true"; fi
@@ -363,7 +396,7 @@ route_pull_request() {
     echo "linux=$hosted"
     return
   fi
-  read -r waited running _ _ _ _ _ _ vm_wait vm_live vm_queued _ overflow_wait overflow_live vm_started vm_ci_queued vm_ci_started vm_own_ci vm_shared_wait vm_shared_live vm_ci_wait vm_ci_live common_queued common_started common_backlog hosted_backlog <<<"$counts"
+  read -r waited running _ _ _ _ _ _ vm_wait vm_live vm_queued _ overflow_wait overflow_live vm_started vm_ci_queued vm_ci_started vm_own_ci vm_shared_wait vm_shared_live vm_ci_wait vm_ci_live common_queued common_started common_backlog hosted_backlog _ <<<"$counts"
   closed=$(overflow_closed "$overflow_wait" "$overflow_live")
   local last_why=""
   if [[ "$overflow_labels" != '[]' ]]; then last_why="; last tier: $closed"; fi
@@ -478,7 +511,12 @@ elif [[ -n "${configured//[[:space:]]/}" ]]; then
 elif [[ "$event" == push ]]; then
   choose_labels "default for $event (CI_SELF_HOSTED_LABELS unset)" "$default_labels"
 elif [[ "$event" == pull_request || "$queue_pool" == true ]]; then
-  route_pull_request
+  if hosted_first; then
+    echo "linux=$hosted"
+    echo "github=true"
+  else
+    route_pull_request
+  fi
 else
   echo "Runner: ubuntu-24.04 ($event, CI_SELF_HOSTED_LABELS unset)" >&2
   echo "linux=$hosted"
@@ -500,6 +538,9 @@ route_rust() {
     echo "rust=$hosted"
   elif [[ "${configured_all//[[:space:]]/}" == "$hosted" ]]; then
     echo "Rust PTY host: ubuntu-24.04 (from repository variable CI_SELF_HOSTED_LABELS)" >&2
+    echo "rust=$hosted"
+  elif [[ "$github_route" == true ]]; then
+    echo "Rust PTY host: ubuntu-24.04 (GitHub first)" >&2
     echo "rust=$hosted"
   elif [[ "$event" != pull_request && "$event" != push && "$queue_pool" != true ]]; then
     echo "Rust PTY host: ubuntu-24.04 ($event)" >&2
@@ -574,6 +615,7 @@ hc_line=$(sed -n 's/^hc=//p' <<<"$line")
 hook_line=$(sed -n 's/^hook=//p' <<<"$line")
 hosted_shards=$(sed -n 's/^hosted_shards=//p' <<<"$line")
 common_route=$(sed -n 's/^common=//p' <<<"$line")
+github_route=$(sed -n 's/^github=//p' <<<"$line")
 line=$(grep -m 1 '^linux=' <<<"$line")
 rust_line=$(route_rust)
 echo "$line"
