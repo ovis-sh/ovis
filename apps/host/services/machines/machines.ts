@@ -32,7 +32,7 @@ import { PcInstaller, type InstallConnect } from "./pc-install.ts";
 import { MachineActionRequired, setupStepWords } from "./machine-setup.ts";
 import { prepareRun } from "./prepare-run.ts";
 import { ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
-import { MachineSetups, type SetupOptions, type SetupPorts } from "./machines-setup.ts";
+import { MachineSetups, type SetupOptions } from "./machines-setup.ts";
 import { closeWebForward, openWebForward, type ForwardHolder } from "./port-forward.ts";
 import { leftoverStopCommand, reachBridge } from "./bridge-proof.ts";
 import { BridgePins } from "./bridge-pins.ts";
@@ -70,8 +70,8 @@ export class MachineManager {
   private heardAgents = new AgentNews();
   private localTimer: ReturnType<typeof setInterval>;
   private saveTimer?: ReturnType<typeof setTimeout> | undefined;
-  private readonly sshRuntimes = new WeakMap<SshConnection, Runtime>(); // the PC each SSH connection reaches (tunnel)
-  private profileState: HerdrProfileState;
+  /** @internal */ readonly sshRuntimes = new WeakMap<SshConnection, Runtime>(); // the PC each SSH connection reaches (tunnel)
+  /** @internal */ readonly profileState: HerdrProfileState;
   private readonly agentChanges: AgentChanges;
   private statePath: string;
   /** @internal */ readonly pins: BridgePins; // the bridges pinned to the protected channel, apart from the list of PCs (bridge-pins.ts)
@@ -83,7 +83,7 @@ export class MachineManager {
   private local: Machine = { id: LOCAL_MACHINE, name: hostname(), kind: "local", enabled: true, state: "connecting", error: null, snapshot: null };
   private localFinishes = new FinishEpochLedger();
   private localDiagnostics = new ConnectionDiagnostics("machine.local");
-  private remoteDiagnostics = new ConnectionDiagnostics("machine.remote");
+  /** @internal */ readonly remoteDiagnostics = new ConnectionDiagnostics("machine.remote");
   private discoveryTimer?: ReturnType<typeof setTimeout>;
   private discoveryStarted = false;
   private hcTimer?: ReturnType<typeof setTimeout>;
@@ -100,7 +100,7 @@ export class MachineManager {
   private emitTimer?: ReturnType<typeof setTimeout> | undefined;
   private bootId?: string | undefined;
   private localFinishEpoch?: (() => string) | undefined;
-  private now: () => number;
+  /** @internal */ readonly now: () => number;
   private sourceToken = 0;
   private sourceStarts = new Map<string, number>();
   /** @internal */ readonly ownUpdatePollMs: number;
@@ -114,7 +114,7 @@ export class MachineManager {
   /** @internal places in the update queue, by PC: a cancel deletes the place, so a turn whose token is gone starts nothing */
   readonly updateQueued = new Map<string, symbol>();
   /** the setup and install group (machines-setup.ts): made with the fields, so it is there before the constructor hands `this` out */
-  private readonly setups = new MachineSetups({ machines: this.machines, jobs: this.jobs, updateQueued: this.updateQueued }, this.setupPorts());
+  private readonly setups = new MachineSetups(this);
   private moveOfferMs: { idle: number; active: number };
   private serverId?: (() => string | undefined) | undefined;
   private readonly sshCandidateOptions: SshCandidatesOptions;
@@ -357,7 +357,7 @@ export class MachineManager {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  private runtime(machine: Machine): Runtime { return { machine, attempts: 0, generation: 0, refreshing: false, refreshQueued: false, snapshotRevision: 0, terminals: new Set(), finishes: new FinishEpochLedger(machine.snapshot), failures: new RemoteFailures() }; }
+  /** @internal */ runtime(machine: Machine): Runtime { return { machine, attempts: 0, generation: 0, refreshing: false, refreshQueued: false, snapshotRevision: 0, terminals: new Set(), finishes: new FinishEpochLedger(machine.snapshot), failures: new RemoteFailures() }; }
   list(): Machine[] {
     const own = this.serverId?.();
     for (const runtime of this.machines.values()) {
@@ -378,7 +378,7 @@ export class MachineManager {
     });
   }
   /** @internal */ updateOffer(runtime: Runtime): PcUpdateOffer | null { return this.updates.updateOffer(runtime); }
-  private watchOwnOffer(runtime: Runtime, generation: number): void { this.updates.watchOwnOffer(runtime, generation); }
+  /** @internal */ watchOwnOffer(runtime: Runtime, generation: number): void { this.updates.watchOwnOffer(runtime, generation); }
   finishEnded(pc: string, epoch: string): boolean {
     if (pc === LOCAL_MACHINE) {
       const current = this.localFinishEpoch?.() ?? this.local.snapshot?.finish_epoch;
@@ -490,8 +490,9 @@ export class MachineManager {
    * disk pays for the write and its fsync. `last` is for the save that adds a relay or address PC
    * (addRelay, addAddress): that kind's own file, its registration, goes last instead, so a save that
    * fails before it leaves the PC off disk, as it leaves no key or token (#2833).
+   * @internal
    */
-  private persist(last?: "address"): void {
+  persist(last?: "address"): void {
     if (last !== "address") this.persistAddress();
     const owned = [...this.machines.values()].filter(({ machine }) => !machine.herdr_profile_id && machine.kind !== "hc").map(({ machine }) => machine);
     const data: StoredMachine[] = owned.filter((m) => m.kind !== "address").map((m) => ({ id: m.id, name: m.name, target: m.target!, ...(m.server_id ? { server_id: m.server_id } : {}), ...(m.bridge_fallback ? { bridge_fallback: true as const } : {}), enabled: m.enabled, snapshot: m.snapshot }));
@@ -561,41 +562,7 @@ export class MachineManager {
   /** @internal */ nextOwn(): void { this.updates.nextOwn(); }
   /** @internal */ updateOwn(runtime: Runtime, shown?: string): string { return this.updates.updateOwn(runtime, shown); }
   setup(request: SetupRequest, options: SetupOptions = {}): SetupJob { return this.setups.setup(request, options); }
-  /** What the setup and install group reads and calls of this manager, each when its code reads or calls it (machines-setup.ts). */
-  private setupPorts(): SetupPorts {
-    return {
-      stopped: () => this.stopped,
-      previewProfile: () => this.previewProfile,
-      sshDir: () => this.sshDir,
-      now: () => this.now(),
-      installer: () => this.installer,
-      profileState: () => this.profileState,
-      remoteDiagnostics: () => this.remoteDiagnostics,
-      setup: (...args) => this.setup(...args),
-      cancelJob: (...args) => this.cancelJob(...args),
-      stage: (...args) => this.stage(...args),
-      wait: (...args) => this.wait(...args),
-      tunnel: (...args) => this.tunnel(...args),
-      step: (...args) => this.step(...args),
-      showUpdate: (...args) => this.showUpdate(...args),
-      updateOffer: (...args) => this.updateOffer(...args),
-      updateRunning: (...args) => this.updateRunning(...args),
-      updateOwn: (...args) => this.updateOwn(...args),
-      nextOwn: () => this.nextOwn(),
-      emit: () => this.emit(),
-      runtime: (...args) => this.runtime(...args),
-      disconnect: (...args) => this.disconnect(...args),
-      prepare: (...args) => this.prepare(...args),
-      inspectForAccount: (...args) => this.inspectForAccount(...args),
-      observe: (...args) => this.observe(...args),
-      publish: (...args) => this.publish(...args),
-      persist: () => this.persist(),
-      watchOwnOffer: (...args) => this.watchOwnOffer(...args),
-      retryLater: (...args) => this.retryLater(...args),
-      trackSsh: (ssh, runtime) => { this.sshRuntimes.set(ssh, runtime); },
-    };
-  }
-  private inspectForAccount(job: JobState, ssh: SshConnection, generation: number): Promise<AccountAddTarget> { return inspectAccountOverSsh(job, ssh, generation); }
+  /** @internal */ inspectForAccount(job: JobState, ssh: SshConnection, generation: number): Promise<AccountAddTarget> { return inspectAccountOverSsh(job, ssh, generation); }
   accountTake(jobId: string, serverId: string, account: string) { return takeAccountOverSsh(this.jobs, this.machines, jobId, serverId, account); }
   /** @internal a step by its code (its English beside it), or by words with no code: a PC's own notice */
   step(job: JobState, step: SetupStepCode | string): void {
@@ -627,7 +594,7 @@ export class MachineManager {
   }
   action(id: string, action: SetupAction): void { this.setups.action(id, action); }
   /** @internal */ cancelJob(id: string, timedOut = false, asked = false): void { this.setups.cancelJob(id, timedOut, asked); }
-  private prepare(runtime: Runtime, job?: JobState): Promise<void> {
+  /** @internal */ prepare(runtime: Runtime, job?: JobState): Promise<void> {
     return prepareRun(this, runtime, job);
   }
   /** @internal The bridge's endpoint for the PC this SSH connection reaches, by bridge-proof.ts bridgeTransport (reachBridge). */
@@ -768,7 +735,7 @@ export class MachineManager {
       }
     }
   }
-  private async observe(runtime: Runtime): Promise<void> {
+  /** @internal */ async observe(runtime: Runtime): Promise<void> {
     const generation = runtime.generation;
     await this.refresh(runtime);
     if (generation !== runtime.generation || this.stopped) throw new Error("Connection cancelled");
@@ -890,7 +857,7 @@ export class MachineManager {
     if (!(error instanceof MachineActionRequired)) waitsOnApproval(runtime, message);
     this.retryLater(runtime);
   }
-  private retryLater(runtime: Runtime): void {
+  /** @internal */ retryLater(runtime: Runtime): void {
     runtime.machine.state = "reconnecting";
     const delay = Math.min(60_000, 1000 * 2 ** Math.min(runtime.attempts++, 6));
     runtime.retryAt = this.now() + delay;
@@ -963,7 +930,7 @@ export class MachineManager {
     this.bridgeWork.set(id, tracked);
     return tracked;
   }
-  private disconnect(runtime: Runtime): void {
+  /** @internal */ disconnect(runtime: Runtime): void {
     if (!this.stopped && runtime.observer) this.agentChanges.disconnected(runtime.machine.id);
     runtime.generation++;
     runtime.failures.reset();
@@ -1032,7 +999,7 @@ export class MachineManager {
     })();
     return { call, fresh: true };
   }
-  private publish(runtime: Runtime, snapshot: SessionSnapshot, settled = false, server?: string): void {
+  /** @internal */ publish(runtime: Runtime, snapshot: SessionSnapshot, settled = false, server?: string): void {
     if (runtime.move) { runtime.move.snapshot = snapshot; runtime.move.snapshotServer = settled ? snapshot.order_epoch : server; return; }
     this.agentChanges.snapshot(runtime.machine.id, snapshot, true);
     runtime.machine.snapshot = snapshot;
