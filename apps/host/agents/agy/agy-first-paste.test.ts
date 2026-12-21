@@ -43,8 +43,16 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
   }
 
   const folded = "[Pasted text #1 +18 lines]";
-  it.each(["grey", "typed", "changed", "unreadable", "typed during attach", "grey fold"])("checks the last colors of a first Agy mode hint (%s)", mode => withOwner(async f => {
-    const hint = mode === "grey fold" ? folded : "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)";
+  // Agy 1.6.1's muted status colors on the trust screen. The editor rows are simulated.
+  it.each([
+    ["terminal", "38;5;8", "hint"], ["light", "38;2;95;99;104", "hint"], ["dark", "38;2;154;160;166", "hint"],
+    ["terminal", "38;5;8", "typed"], ["light", "38;2;95;99;104", "typed"], ["dark", "38;2;154;160;166", "typed"],
+    ["terminal", "38;5;8", "changed"], ["terminal", "38;5;8", "unreadable"], ["terminal", "38;5;8", "grey fold"],
+    ["terminal", "38;5;8", "typed during attach"], ["dark", "38;2;154;160;166", "typed during attach"],
+    ["light", "38;2;95;99;104", "wrapped"], ["dark", "38;2;154;160;166", "typed continuation"],
+  ] as const)("checks the last colors of a first Agy mode hint (%s, %s, %s)", (_scheme, muted, mode) => withOwner(async f => {
+    const wrap = mode === "wrapped" || mode === "typed continuation";
+    const hint = mode === "grey fold" ? folded : "Auto mode: edits & safe commands auto-approved" + (wrap ? "\n  " : " ") + "(shift+tab to cycle)";
     const screen = empty.replace("\n>\n", `\n> ${hint}\n`);
     const read = herdr.paneRead;
     const reads: string[] = [];
@@ -55,8 +63,11 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
       reads.push(`${request.source}/${request.format}`);
       if (request.format !== "ansi") return reply;
       if (mode === "unreadable") throw new Error("lost viewport");
-      const color = typed ? "39" : "38;5;8";
-      return { ...reply, text: screen.replace(hint, `\x1b[${color}m${mode === "changed" ? "other hint" : hint}\x1b[0m`) };
+      const colored = (value: string, color: string = muted) => `\x1b[${color}m${value}\x1b[0m`;
+      const content = mode === "changed" ? "other hint" : hint;
+      const rendered = content.split("\n").map((line, i) =>
+        colored(line, typed || (i === 1 && mode === "typed continuation") ? "39" : muted)).join("\n");
+      return { ...reply, text: screen.replace(hint, rendered).replace("? for shortcuts", colored("? for shortcuts")) };
     });
     if (mode === "typed during attach") {
       await f.withCore(async () => {
@@ -65,19 +76,18 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
       }, () => { typed = true; });
       expect(typed).toBeTrue();
     } else await submit(f, lines, box(folded), screen);
-    if (mode === "grey") {
+    if (mode === "hint" || mode === "wrapped") {
       expect(f.replies).toMatchObject([{ ok: true }]);
       expect(f.writes).toEqual([`A:pane.send_text:${lines}`, "A:pane.send_keys:Enter"]);
       expect(reads.at(-1)).toBe("visible/ansi");
       expect(reads.at(-2)).toBe("detection/text");
     } else {
-      expect(f.replies).toMatchObject([{ ok: false }]);
+      expect(f.replies).toMatchObject([{ ok: false, code: "input_draft" }]);
       expect(f.writes).toEqual([]);
     }
   }));
 
   it.each([
-    ["visible", "hello", "hello", undefined],
     ["cursor reply", "hello", "hello", "\x1b[12;24R"],
     ["fold and cursor reply", lines, folded, "\x1b[12;24R"],
     ["fold and device attributes", lines, folded, "\x1b[?1;2c"],
@@ -91,6 +101,31 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
     await submit(f, text, box(draft));
     expect(f.writes).toEqual([`A:pane.send_text:${text}`, "A:pane.send_keys:Enter"]);
     expect(f.replies).toMatchObject([{ ok: true }]);
+  }));
+
+  it("withholds Enter when a writer intervenes even if the visible draft still matches", () => withOwner(async f => {
+    await f.withCore(async () => {
+      await submit(f, "hello", box("hello"));
+      return 0;
+    }, () => { if (f.writes.length) inputLedger.record(f.id, typingOf("other")); });
+    expect(f.writes).toEqual(["A:hc.input:\x1b[200~hello\x1b[201~"]);
+    expect(f.replies).toMatchObject([{ ok: false }]);
+  }));
+
+  it.each([false, true])("checks input between the paste and hc's close acknowledgement (reply %s)", reply => withOwner(async f => {
+    let intervened = false;
+    f.hooks.closing = () => {
+      if (f.writes.length !== 1) return;
+      intervened = true;
+      inputLedger.record(f.id, typingOf("other", reply ? "\x1b[0n" : undefined));
+    };
+    await f.withCore(async () => {
+      await submit(f, lines, box(folded));
+      return 0;
+    }, () => {});
+    expect(intervened).toBeTrue();
+    expect(f.writes).toEqual([`A:hc.input:\x1b[200~${lines}\x1b[201~`, ...(reply ? ["A:hc.input:\r"] : [])]);
+    expect(f.replies).toMatchObject([{ ok: reply }]);
   }));
 
   it("leaves a fold already in the editor untouched", () => withOwner(async f => {

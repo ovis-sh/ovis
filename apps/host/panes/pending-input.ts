@@ -3,7 +3,6 @@ import type { AgentStatus, PendingMessage } from "../../../packages/protocol/pro
 import type { AgentSessionInfo } from "../../../packages/protocol/runtime-api.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
 import type { CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
-import type { AgyFirstPaste } from "../agents/agy/agy-store.ts";
 
 export interface PendingIdentity {
   agent: string | null;
@@ -16,7 +15,7 @@ export interface PendingIdentity {
   requireEmptyCodexEditor?: true;
   agySelection?: string | undefined;
   /** Only between a successful paste and the guarded Enter on an unwritten Agy session. */
-  agyPasted?: AgyFirstPaste | undefined;
+  agyPasted?: string | undefined;
   agyVisit?: string | undefined;
   claudeSelection?: string | undefined;
   /** A cold submit first verified without waiting behind other input. Only an explicit Send now can adopt it. */

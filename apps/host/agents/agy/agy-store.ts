@@ -7,7 +7,7 @@ import { paneProcessInfo } from "../../herdr/client.ts";
 import { probeProcess } from "../../platform/process-owner.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { descendantProcesses, type ProcessRow } from "../../platform/windows-processes.ts";
-import { agyStartScreenMatch, agyStartScreenUnused } from "../common/start-screen.ts";
+import { agyStartScreenUnused } from "../common/start-screen.ts";
 
 export interface AgyStore { root: string; session: string; path: string; pid: number; started: string; ledgerIdentity?: string | null | undefined }
 
@@ -181,28 +181,22 @@ function agyStartedOnNoSession(owner: { pid: number; argv?: string[] | null }): 
   return argv !== null && !argv.slice(1).some((arg) => AGY_SESSION_FLAGS.has(arg) || /^--(?:conversation|remote-agent|prompt|prompt-interactive)=/.test(arg));
 }
 
-/** Shared by all selection reads up to Enter. Keep the guard if any read relied on a fold or layout alone. */
-export interface AgyFirstPaste { readonly text: string; needsInputGuard: boolean }
-
 /**
  * Agy 1.6.1 folds a paste above half the terminal height (at most 15 lines), or with a
  * line longer than 1000 code points. It labels the whole paste, including the first line.
  * Only the first fold after our guarded paste into an empty editor can stand for that draft.
  * Keep the same banner, rules, footer and whole-box checks as for visible text.
  */
-function agyFirstScreen(screen: string, paste?: AgyFirstPaste): boolean {
-  const match = agyStartScreenMatch(screen, paste?.text);
-  if (!paste || match === "draft") return match !== false;
-  paste.needsInputGuard = true;
-  if (match === "layout") return true;
-  if (!screen.includes("[Pasted text #1 ")) return false;
-  const lines = paste.text.split("\n");
-  return (lines.length > 1 && agyStartScreenUnused(screen, `[Pasted text #1 +${lines.length} lines]`))
-    || (lines.length <= 15 && lines.some(line => Array.from(line).length > 1000)
-      && agyStartScreenUnused(screen, `[Pasted text #1 ${Array.from(paste.text).length} chars]`));
+function agyFirstScreen(screen: string, pasted?: string): boolean {
+  if (agyStartScreenUnused(screen, pasted)) return true;
+  if (!pasted || !screen.includes("[Pasted text #1 ")) return false;
+  const lines = pasted.split("\n");
+  if (lines.length > 1 && agyStartScreenUnused(screen, `[Pasted text #1 +${lines.length} lines]`)) return true;
+  return lines.length <= 15 && lines.some(line => Array.from(line).length > 1000)
+    && agyStartScreenUnused(screen, `[Pasted text #1 ${Array.from(pasted).length} chars]`);
 }
 
-export async function agyFreshSession(pane: Pick<HerdrPane, "agent" | "pane_id">, screen: string, pasted?: AgyFirstPaste): Promise<string | null> {
+export async function agyFreshSession(pane: Pick<HerdrPane, "agent" | "pane_id">, screen: string, pasted?: string): Promise<string | null> {
   // Windows names held locks from a shared, cached scan: an empty answer there proves no absence
   if (process.platform === "win32" || pane.agent !== "agy" || !agyFirstScreen(screen, pasted)) return null;
   try {
