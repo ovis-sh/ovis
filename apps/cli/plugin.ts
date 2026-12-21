@@ -53,7 +53,8 @@ import { type AppHealth, appHealth, bridgeHealth, health, healthError, profileRe
 import { stop, stopDependencies, stopSpawned } from "./plugin-stop.ts";
 import { pair, phone } from "./plugin-pair.ts";
 import { handOn, linkCommand, pairRelayCommand, phoneSetup, skillCommand } from "./plugin-commands.ts";
-import { exitAfterOutput } from "./cli-output.ts";
+import { exitAfterOutput, watchOutputStreams } from "./cli-output.ts";
+import type { McpCommandDeps } from "./mcp-server.ts";
 
 // a setting the shell still holds under its name from before the rename: this run reads it under its name now, and nothing it
 // starts (`ovis tui`'s terminals, the server) is handed the old one; renameLegacySettings below writes it to the settings files
@@ -64,19 +65,13 @@ adoptLegacyEnv(process.env);
 const words = process.argv.slice(2);
 const cliContext: CliContext = { tui: platform() !== "win32" };
 const early = parseCommand(words, cliContext);
-async function runWithSignal(run: () => Promise<number>): Promise<number> {
+watchOutputStreams();
+async function runMcpCli(args: readonly string[], deps: McpCommandDeps = {}): Promise<never> {
   let signalled = false;
-  const mark = (): void => { signalled = true; };
-  process.once("SIGTERM", mark);
-  process.once("SIGINT", mark);
-  try {
-    const code = await run();
-    if (signalled) process.exit(code);
-    return code;
-  } finally {
-    process.off("SIGTERM", mark);
-    process.off("SIGINT", mark);
-  }
+  const { runMcpCommand } = await import("./mcp-server.ts");
+  const code = await runMcpCommand(args, { ...deps, onSignal: () => { signalled = true; } });
+  if (signalled) process.exit(code);
+  return await exitAfterOutput(code);
 }
 if (early.kind === "help" && (words[0] === "tui" || words[1] === "tui" || words[0] === "sdk" || words[1] === "sdk" || words[0] === "mcp" || words[1] === "mcp")) {
   process.stdout.write(early.text);
@@ -89,7 +84,7 @@ if (early.kind === "run" && (early.command === "sdk" || early.command === "mcp")
   const ownHost = () => commandServer(process.env, () => readPluginSettings(startedWith, homedir()), homedir());
   await exitAfterOutput(early.command === "sdk"
     ? await (await import("./sdk-cmd.ts")).runSdkCommand(early.args, { ownHost })
-    : await runWithSignal(async () => (await import("./mcp-server.ts")).runMcpCommand(early.args, { ownHost })));
+    : await runMcpCli(early.args, { ownHost }));
 }
 if (import.meta.main) await dispatchBareCommand(words);
 
@@ -932,7 +927,7 @@ export async function runPlugin(): Promise<void> {
     case "phone-setup": return await exitAfterOutput(await phoneSetup());
     case "tui": return await exitAfterOutput(await runTui(args));
     case "sdk": return await exitAfterOutput(await (await import("./sdk-cmd.ts")).runSdkCommand(args));
-    case "mcp": return await exitAfterOutput(await runWithSignal(async () => (await import("./mcp-server.ts")).runMcpCommand(args)));
+    case "mcp": return await runMcpCli(args);
     case "skill": return await exitAfterOutput(await skillCommand(args));
   }
 }

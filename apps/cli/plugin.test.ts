@@ -1544,26 +1544,33 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
     return { child, call, end };
   }
 
-  it.skipIf(process.platform === "win32")("exits on one SIGTERM while an MCP stdout reader does not read", async () => {
-    const child = Bun.spawn(["bun", "apps/cli/plugin.ts", "mcp", "--http", "--port", "0", "--token-env", "MCP_SECRET"], {
-      cwd: ROOT,
-      env: launchEnv({ PORT: String(quietPort()), MCP_SECRET: "test-secret" }),
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 30_000,
-      killSignal: "SIGKILL",
-    });
-    const stderr = child.stderr.getReader();
-    let ready = "";
-    while (!ready.includes("ovis mcp listening")) {
-      const next = await stderr.read();
-      if (next.done) throw new Error(`MCP ended before listening: ${ready}`);
-      ready += new TextDecoder().decode(next.value);
+  it.skipIf(process.platform === "win32")("exits on one SIGTERM while an MCP stdio reader does not read", async () => {
+    const seen: string[] = [];
+    const server = standIn(seen);
+    try {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        seen.length = 0;
+        const child = Bun.spawn(["bun", "apps/cli/plugin.ts", "mcp"], {
+          cwd: ROOT,
+          env: launchEnv({ OVIS_URL: server.url.origin }),
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 30_000,
+          killSignal: "SIGKILL",
+        });
+        await child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspaces.list", arguments: {} } })}\n${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`);
+        await child.stdin.flush();
+        const deadline = Date.now() + 30_000;
+        while (seen.length === 0 && Date.now() < deadline) await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(seen).toContain("/api/session/passive");
+        child.kill("SIGTERM");
+        expect(await child.exited).toBe(0);
+      }
+    } finally {
+      await server.stop(true);
     }
-    child.kill("SIGTERM");
-    expect(await child.exited).toBe(0);
-  });
+  }, 30_000);
 
   it("starts `ovis mcp` with a token while its Ovis is down, and sends that Ovis the token once it answers as one", async () => {
     const port = quietPort();
@@ -2886,5 +2893,12 @@ describe("ovis audit", () => {
     const child = Bun.spawn(["bash", "-o", "pipefail", "-c", "bun apps/cli/plugin.ts sdk list --json > /dev/full"], { cwd: ROOT, env: launchEnv({ PORT: "1" }), stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" });
     const [out, err, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     expect({ exitCode, out, err }).toEqual({ exitCode: 1, out: "", err: expect.stringContaining("output") });
+  });
+
+  it.skipIf(process.platform !== "linux")("reports a full disk on version without a stack trace", async () => {
+    const child = Bun.spawn(["bash", "-o", "pipefail", "-c", "bun apps/cli/plugin.ts --version > /dev/full"], { cwd: ROOT, env: launchEnv({ PORT: "1" }), stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" });
+    const [out, err, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    expect({ exitCode, out, err }).toEqual({ exitCode: 1, out: "", err: expect.stringContaining("output") });
+    expect(err).not.toContain("at ");
   });
 });
