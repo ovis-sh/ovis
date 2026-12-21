@@ -22,6 +22,7 @@ import {
 } from "../../packages/sdk/index.ts";
 import { mcpHelp } from "./sdk-help.ts";
 import { commandClient, resolveOvisConnection, type CliEnv, type ConnectionFlagInput, type SdkCommandDeps } from "./sdk-cmd.ts";
+import { exitAfterOutput } from "./cli-output.ts";
 
 export { mcpHelp };
 
@@ -1077,5 +1078,5 @@ export async function runMcpCommand(
 
 if (import.meta.main) {
   const code = await runMcpCommand(process.argv.slice(2));
-  if (code !== 0) process.exit(code);
+  if (code !== 0) await exitAfterOutput(code);
 }

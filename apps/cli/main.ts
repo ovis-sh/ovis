@@ -1,4 +1,5 @@
 import { ENTRIES, type EntryName, ROOT } from "../host/platform/entries.ts";
+import { exitAfterOutput } from "./cli-output.ts";
 
 type CliEntryName = EntryName | "sdk" | "mcp";
 
@@ -19,14 +20,14 @@ const RUN: Record<CliEntryName, () => Promise<unknown>> = {
   sdk: async () => {
     const { runSdkCommand } = await import("./sdk-cmd.ts");
     const code = await runSdkCommand(process.argv.slice(2));
-    if (code !== 0) process.exit(code);
+    if (code !== 0) await exitAfterOutput(code);
   },
   mcp: async () => {
     const { runMcpCommand } = await import("./mcp-server.ts");
     const code = await runMcpCommand(process.argv.slice(2));
-    if (code !== 0) process.exit(code);
+    if (code !== 0) await exitAfterOutput(code);
   },
-  "core-free": () => import("../host/herdr-core/core-free.ts").then(async (entry) => process.exit(await entry.coreFree())),
+  "core-free": async () => await exitAfterOutput(await (await import("../host/herdr-core/core-free.ts")).coreFree()),
 };
 
 const USAGE = `usage: ovis-server <${Object.keys(ENTRIES).join("|")}> [arguments]`;
@@ -37,16 +38,16 @@ const isHelp = (argument: string | undefined) => argument === "-h" || argument =
 const name = process.argv[2];
 if (name === undefined || !Object.hasOwn(RUN, name)) {
   console.error(USAGE);
-  process.exit(2);
+  await exitAfterOutput(2);
 }
 const rest = process.argv.slice(3);
-if (!OWN_HELP.has(name) && (name === "serve" ? rest.some(isHelp) : isHelp(rest[0]))) {
+if (!OWN_HELP.has(name ?? "") && (name === "serve" ? rest.some(isHelp) : isHelp(rest[0]))) {
   console.log(USAGE);
-  process.exit(0);
+  await exitAfterOutput(0);
 }
 if (name === "serve" && rest.length > 0) {
   console.error(`ovis-server serve: unknown argument ${rest[0]}\n${USAGE}`);
-  process.exit(2);
+  await exitAfterOutput(2);
 }
 process.argv.splice(2, 1);
 await RUN[name as CliEntryName]();

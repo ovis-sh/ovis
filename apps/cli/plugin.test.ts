@@ -22,6 +22,7 @@ import { processStartSync } from "../../packages/protocol/desktop-process.ts";
 import { testGitEnv } from "../../scripts/test-git.ts";
 import { recordDesktopListener } from "../host/services/desktop-listener.ts";
 import { RENAMED } from "../host/platform/legacy-env.ts";
+import { filterSurfaceEntries } from "../../packages/sdk/index.ts";
 
 const ROOT = join(import.meta.dir, "../..");
 let scratch: string;
@@ -2835,5 +2836,46 @@ describe("ovis audit", () => {
     // the reader starts a second late, so the command's writes outrun the pipe: all it printed must still arrive
     const counted = await Bun.$`bun apps/cli/plugin.ts audit --tail 4000 | (sleep 1; wc -c)`.cwd(ROOT).env(launchEnv({ OVIS_STATE_DIR: state, PORT: "1" }) as Record<string, string>).text();
     expect(Number(counted.trim())).toBe(Buffer.byteLength(line) * 4000);
+  });
+
+  it("prints long SDK JSON whole to a reader that starts late", async () => {
+    const expected = Buffer.byteLength(`${JSON.stringify(filterSurfaceEntries(), null, 2)}\n`);
+    const delayedWriter = join(scratch, "delayed-writer.ts");
+    writeFileSync(delayedWriter, `
+      const delayWrites = (stream) => {
+        const nativeWrite = stream.write.bind(stream);
+        stream.write = ((chunk, encoding, callback) => {
+          const callbackFn = typeof encoding === "function" ? encoding : callback;
+          const textEncoding = typeof encoding === "string" ? encoding : undefined;
+          setTimeout(() => textEncoding === undefined
+            ? nativeWrite(chunk, callbackFn)
+            : nativeWrite(chunk, textEncoding, callbackFn), 20);
+          return true;
+        });
+      };
+      delayWrites(process.stdout);
+      delayWrites(process.stderr);
+    `);
+    const env = launchEnv({ PORT: "1" });
+    env["BUN_OPTIONS"] = `${env["BUN_OPTIONS"]} --preload ${delayedWriter}`;
+    const child = Bun.spawn([
+      "bash",
+      "-o",
+      "pipefail",
+      "-c",
+      `bun apps/cli/plugin.ts sdk list --json | (sleep 1; wc -c)`,
+    ], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" });
+    const [out, err, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect({ exitCode, err, bytes: Number(out.trim()) }).toEqual({ exitCode: 0, err: "", bytes: expected });
+    expect(expected).toBeGreaterThan(8192);
+
+    const errorChild = Bun.spawn(["bun", "apps/cli/plugin.ts", "sdk", "not-a-command"], { cwd: ROOT, env, stdout: "ignore", stderr: "pipe" });
+    const errorCode = await errorChild.exited;
+    const error = await new Response(errorChild.stderr).text();
+    expect({ errorCode, error }).toEqual({ errorCode: 2, error: expect.stringContaining('"error"') });
   });
 });
