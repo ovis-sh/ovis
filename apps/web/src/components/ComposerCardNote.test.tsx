@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, expect, it, mock, spyOn } from "bun:test";
 import { act } from "react";
 import type { Page } from "../lib/page.fixture.ts";
 import { openComposerPage } from "./Composer.fixture.ts";
 import { Composer, type ComposerProps } from "./Composer.tsx";
 import { composerDrafts } from "../lib/composerDraft.ts";
+import { paneLifetimes } from "../lib/paneLifetime.ts";
 
 const pane = "card-note-pane", draftKey = `ovis:composer-draft:${pane}`;
 const CARD = "Type 1–2 to choose…";
@@ -109,4 +110,100 @@ it("keeps a note that was there before the card opened when the card goes", asyn
   await page.render(<Composer {...props("card-1", "The agent is busy.")} />);
   await page.render(<Composer {...props(null, "The agent is busy.")} />);
   expect(shownNote()).toBe("The agent is busy.");
+});
+
+it("offers Discard held input and send on a held-input refusal: it drops the held text, then sends the same message", async () => {
+  const held = { note: "Not sent: send or discard the held input first.", held: true as const };
+  const sends: string[] = [];
+  const discarded: string[] = [];
+  let first = true;
+  const onSend: ComposerProps["onSend"] = (text) => { sends.push(text); if (!first) return true; first = false; return held; };
+  await page.render(<Composer {...props(null, held)} onSend={onSend} onDiscardHeld={() => discarded.push("held")} />);
+  await send("hello agent");
+  expect(shownNote()).toBe(held.note);
+  const action = page.container.querySelector<HTMLButtonElement>(".composer-note-action");
+  expect(action?.textContent).toBe("Discard held input and send");
+  await act(async () => { action?.click(); });
+  expect(discarded).toEqual(["held"]);
+  expect(sends).toEqual(["hello agent", "hello agent"]);
+});
+
+it("sends exactly the refused input-draft when Discard held input and send follows a Send it, and keeps the Draft line", async () => {
+  const agentDraft = { note: "Not sent: Claude Code's input box in the terminal already holds “old words”.", draft: "old words" };
+  const held = { note: "Not sent: send or discard the held input first.", held: true as const };
+  const sends: unknown[][] = [];
+  const discarded: string[] = [];
+  const onSend: ComposerProps["onSend"] = (...args) => { sends.push(args); return sends.length === 1 ? agentDraft : sends.length === 2 ? held : true; };
+  await page.render(<Composer {...props(null, held)} onSend={onSend} onDiscardHeld={() => discarded.push("held")} />);
+  await send("typed message");
+  const button = (): HTMLButtonElement | undefined => [...page.container.querySelectorAll<HTMLButtonElement>(".composer-note-action")].find((item) => item.textContent === "Send it");
+  await act(async () => { button()?.click(); });
+  expect(shownNote()).toContain("Draft: “old words”");
+  const discard = [...page.container.querySelectorAll<HTMLButtonElement>(".composer-note-action")].find((item) => item.textContent === "Discard held input and send");
+  await act(async () => { discard?.click(); });
+  expect(discarded).toEqual(["held"]);
+  expect(sends[2]?.slice(0, 2)).toEqual(["old words", "old words"]);
+});
+
+it("offers Send anyway on a refusal for an unnamed herdr: this one message goes ungated, and the stored state is left alone", async () => {
+  const unnamed = { note: "Not sent: this PC has not confirmed which terminals it holds. Your message stayed here. If this PC's terminals were restarted, it may reach a different one.", unnamed: true as const };
+  const sends: unknown[][] = [];
+  const cannot = spyOn(paneLifetimes, "cannotName").mockImplementation(() => {});
+  const other = "ovis:composer-draft:another-pane";
+  composerDrafts.set(other, "another pane's draft", "replace");
+  try {
+    await page.render(<Composer {...props(null, unnamed)} onSend={(...args) => { sends.push(args); return sends.length === 1 ? unnamed : true; }} />);
+    await send("hello agent");
+    const action = page.container.querySelector<HTMLButtonElement>(".composer-note-action");
+    expect(action?.textContent).toBe("Send anyway");
+    await act(async () => { action?.click(); });
+    expect(cannot).not.toHaveBeenCalled();
+    expect(sends.map((args) => args[0])).toEqual(["hello agent", "hello agent"]);
+    expect(sends[0]?.[7]).toBeUndefined();
+    expect(sends[1]?.[7]).toBe(true);
+    expect(composerDrafts.read(other).text).toBe("another pane's draft");
+  } finally { cannot.mockRestore(); composerDrafts.set(other, "", "replace"); }
+});
+
+const action = (label: string): HTMLButtonElement | undefined => [...page.container.querySelectorAll<HTMLButtonElement>(".composer-note-action")].find((item) => item.textContent === label);
+
+it("keeps the held input until the send over it is accepted, through a refusal and that note's own button", async () => {
+  const held = { note: "Not sent: send or discard the held input first.", held: true as const };
+  const box = { note: "Not sent: Claude Code's input box may not be empty.", anyway: true as const };
+  const sends: unknown[][] = [];
+  const discarded: string[] = [];
+  const answers = [held, box, true] as const;
+  const onSend: ComposerProps["onSend"] = (...args) => { sends.push(args); return answers[sends.length - 1]!; };
+  await page.render(<Composer {...props(null, held)} onSend={onSend} onDiscardHeld={() => discarded.push("held")} />);
+  await send("hello agent");
+  await act(async () => { action("Discard held input and send")?.click(); });
+  expect(discarded).toEqual([]);
+  await act(async () => { action("Send anyway")?.click(); });
+  expect(sends.map((args) => args[8])).toEqual([undefined, true, true]);
+  expect(discarded).toEqual(["held"]);
+});
+
+it("gives a Take it back that timed out on an unnamed herdr no Send anyway", async () => {
+  const withheld = { note: "Not sent: Enter was withheld.", withheld: "hello agent" };
+  const unnamed = { note: "Not sent: this PC has not confirmed which terminals it holds.", unnamed: true as const };
+  let count = 0;
+  await page.render(<Composer {...props(null, withheld)} onSend={() => ++count === 1 ? withheld : unnamed} />);
+  await send("hello agent");
+  await act(async () => { action("Take it back")?.click(); });
+  expect(shownNote()).toBe(unnamed.note);
+  expect(action("Send anyway")).toBeUndefined();
+});
+
+it("gives a Take it back refused over held input no Discard held input and send, which would send the box", async () => {
+  const withheld = { note: "Not sent: Enter was withheld.", withheld: "hello agent" };
+  const held = { note: "Not sent: send or discard the held input first.", held: true as const };
+  const discarded: string[] = [];
+  let count = 0;
+  await page.render(<Composer {...props(null, withheld)} onSend={() => ++count === 1 ? withheld : held} onDiscardHeld={() => discarded.push("held")} />);
+  await send("hello agent");
+  await act(async () => { action("Take it back")?.click(); });
+  expect(count).toBe(2);
+  expect(shownNote()).toBe(held.note);
+  expect(action("Discard held input and send")).toBeUndefined();
+  expect(discarded).toEqual([]);
 });

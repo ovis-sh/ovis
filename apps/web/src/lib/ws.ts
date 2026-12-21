@@ -56,6 +56,11 @@ const SHOWN_GRACE_MS = 5_000;
 export const PTY_ACK_BATCH_BYTES = 32 * 1024;
 /** Quiet timer before a coalesced `pty-ack` flushes (well below OUTPUT_STALL_MS = 2000 ms). */
 export const PTY_ACK_QUIET_MS = 150;
+/** A page hidden this long comes back with a socket the OS has most likely cut: it reconnects at once instead of probing it */
+export const STALE_AFTER_HIDDEN_MS = 30_000;
+/** How long a send tapped while the connection is down waits for it to come back before it is given up (and its text kept) */
+export const RECONNECT_SEND_WAIT_MS = 10_000;
+const RECONNECT_FAILED: SubmitResult = { ok: false, code: "not_transmitted", message: "the connection did not come back in time" };
 /**
  * The most pane frames a stream keeps while its relay carrier is down (HerdrSocket.send): sizes and views of a pane
  * replace their own, so only what the user does fills it, and a resume sends it far inside the relay socket's limits.
@@ -130,14 +135,24 @@ export class HerdrSocket {
       this.conn.pageHidden = true;
       // Flush any coalesced pty-ack before the page can freeze so the host does not wait on a hidden timer.
       this.flushOutputAck();
+      if (this.conn.hiddenAt === 0) this.conn.hiddenAt = Date.now();
       // a deadline must not run out while the page is frozen, and a probe cut short is not an
       // answer: it pauses, and the page coming back asks again
       this.pauseProbe();
       return;
     }
+    const away = this.conn.hiddenAt === 0 ? 0 : Date.now() - this.conn.hiddenAt;
+    this.conn.hiddenAt = 0;
     if (this.conn.pageHidden) {
       this.conn.pageHidden = false;
       this.conn.shownAt = Date.now();
+    }
+    // back after a long hide, a phone's socket reads OPEN but is dead: a probe would take its 3 s twice to say so, and a send
+    // would wait behind it. A relay carrier resumes its own stream (drop), so only a direct socket is replaced here
+    const socket = this.conn.socket;
+    if (away >= STALE_AFTER_HIDDEN_MS && Date.now() - this.conn.lastFrameAt >= STALE_AFTER_HIDDEN_MS && socket?.readyState === SOCKET_OPEN && this.carrier.resumable !== true && !this.conn.disposed && !this.conn.stopped) {
+      this.dropNow(socket);
+      return;
     }
     this.wake();
   };
@@ -221,6 +236,11 @@ export class HerdrSocket {
     return this.conn.socket?.readyState === SOCKET_OPEN;
   }
 
+  /** The connection is down but this page is bringing it back (a resume, a drop): a send may wait for it (submit) */
+  get reconnecting(): boolean {
+    return this.conn.lostAt !== null && !this.connected && !this.conn.disposed && !this.conn.stopped && !this.conn.left && this.conn.mode !== "observe";
+  }
+
   /**
    * What a wait on the pane's input saw: this connection, its role and the pane's readiness, each
    * counted at every change. Something that waited (a clipboard read) compares it before it writes:
@@ -290,6 +310,8 @@ export class HerdrSocket {
     this.conn.outputSeen.clear();
     this.conn.zstdStreams.clear();
     this.conn.featuresKnown = false;
+    // the herdr the last connection proved is kept for a send that waits for this one to open (submit)
+    if (this.conn.lifetime !== null) this.conn.priorLifetime = this.conn.lifetime;
     this.conn.lifetime = null;
     this.conn.terminalHistory = false;
     this.conn.featuresSeen = new Promise((resolve) => { this.conn.markFeatures = resolve; });
@@ -328,6 +350,7 @@ export class HerdrSocket {
       this.conn.hostMode = null;
       this.sendRole();
       this.conn.superseded.clear();
+      for (const run of [...this.conn.openWaiters]) { this.conn.openWaiters.delete(run); run(); }
       if (this.conn.presence !== null) this.rawSend({ type: "presence", active: this.conn.presence });
       for (const handler of this.conn.beforeReplayHandlers) handler();
       for (const [paneId, state] of this.conn.attached) {
@@ -1195,7 +1218,50 @@ export class HerdrSocket {
    * `sendAnyway`: an immediate send after a refusal that showed the box (ClientMessage `send_anyway`)
    * `holdOnly`: a hold that must never go on its own (the composer's Alt+Enter): refused, not queued, where the bridge cannot hold
    * `withheld`: Send it or Take it back on this same message, whose Enter into Claude Code was withheld (ClientMessage `withheld`) */
-  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back"): Promise<SubmitResult> | null {
+  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back", clickedAt?: number): Promise<SubmitResult> | null {
+    // a send tapped while the connection is coming back waits for it, up to RECONNECT_SEND_WAIT_MS, and goes once when it
+    // opens: the caller shows it as sent at once and keeps its text until the PC's receipt (an answer that names no
+    // delivery leaves the draft where it was)
+    if (!this.connected && this.reconnecting && delivery === "immediate" && resendId === undefined && !typed) {
+      // the herdr it was typed for: a replaced herdr that reuses the pane ID must never be handed it
+      const queuedFor = this.conn.lifetime !== null ? this.conn.lifetime : this.conn.priorLifetime;
+      // a send that already waited for the herdr's name has used part of the limit
+      const tappedAt = clickedAt ?? Date.now();
+      return new Promise<SubmitResult>((resolve) => {
+        let timer = 0, over = false;
+        // the limit's end, or the socket's own close
+        const giveUp = (): void => {
+          over = true;
+          window.clearTimeout(timer);
+          this.conn.openWaiters.delete(run);
+          this.conn.waitingSends.delete(giveUp);
+          resolve(RECONNECT_FAILED);
+        };
+        const run = (): void => {
+          // the 10 s limit keeps running until the features word is in: a socket that opens and never says it ends the wait
+          // the new connection's word on what it supports and which herdr it is comes first: a send before it would carry no
+          // receipt to recover from, and could go to another herdr's pane
+          void this.conn.featuresSeen.then(() => {
+            if (over) return;
+            window.clearTimeout(timer);
+            this.conn.waitingSends.delete(giveUp);
+            // a phone can freeze the page's timers past the limit: the clock since the tap still counts
+            if (Date.now() - tappedAt > RECONNECT_SEND_WAIT_MS || !this.connected || !this.conn.featuresKnown) { resolve(RECONNECT_FAILED); return; }
+            // a herdr named on neither side, or on one, is not known to be the same one
+            if (typeof queuedFor !== "string" || typeof this.conn.lifetime !== "string") { resolve({ ok: false, code: "reconnect_unconfirmed", message: "Could not confirm the PC's terminals after reconnecting. Nothing was sent." }); return; }
+            if (this.conn.lifetime !== queuedFor) {
+              resolve({ ok: false, code: "pending_target_changed", message: "The PC's terminals were replaced while reconnecting. Nothing was sent." });
+              return;
+            }
+            const sent = this.submit(paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey, onSent, selection, withheld);
+            if (sent === null) resolve(RECONNECT_FAILED); else void sent.then(resolve);
+          });
+        };
+        timer = window.setTimeout(giveUp, Math.max(0, RECONNECT_SEND_WAIT_MS - (Date.now() - tappedAt)));
+        this.conn.waitingSends.add(giveUp);
+        this.conn.openWaiters.add(run);
+      });
+    }
     // where the PC keeps receipts, a chat send with no draft key of its own gets one, so it can be asked about too
     const receipts = this.answersLookups();
     const key = commandKey ?? (receipts && !typed && resendId === undefined ? newReceiptId() : undefined);
@@ -1297,6 +1363,7 @@ export class HerdrSocket {
     this.conn.socket?.dispose();
     this.conn.socket = null;
     wsSubmit.settleSubmits(this.conn, wsSubmit.DISCONNECTED);
+    for (const giveUp of [...this.conn.waitingSends]) giveUp();
     this.tasks.close();
     this.conn.handlers.clear();
     this.conn.disconnectHandlers.clear();

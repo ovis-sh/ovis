@@ -98,6 +98,8 @@ export class SocketState {
   readonly lostInput = new Map<string, { lifetime: string | undefined | null; typed: string[] }>();
   /** the herdr this connection proved by a trusted features frame or its snapshot (`herdr_lifetime`); null until then */
   lifetime: string | undefined | null = null;
+  /** the herdr an earlier connection of this socket proved, kept while a new one has not (null: none yet) */
+  priorLifetime: string | undefined | null = null;
   readonly conversationWanted = new Set<string>();
   retries = 0;
   /** When this connection opened; a brief open must not restart a flapping connection's retries. */
@@ -151,6 +153,12 @@ export class SocketState {
   stopped = false;
   stoppedHidden = false;
   pageHidden = false;
+  /** when the page was hidden, 0 while it is shown: a long hide leaves a socket the phone has most likely cut */
+  hiddenAt = 0;
+  /** sends tapped while the connection is down, each run once when it opens, in the order they were tapped */
+  readonly openWaiters = new Set<() => void>();
+  /** ends each send still waiting for the connection, as not transmitted */
+  readonly waitingSends = new Set<() => void>();
   left = false;
   shownAt = 0;
   features = new Set<ServerFeature>();

@@ -60,7 +60,11 @@ export function pendingActionUncertain(code: string, state: string): boolean {
 }
 
 /** `withheld`: the message Claude Code's box holds with its Enter withheld, which Send it and Take it back act on */
-export type DraftRefusal = { note: string; draft: string } | { note: string; anyway: true; plain?: boolean } | { note: string; withheld: string };
+export type DraftRefusal = { note: string; draft: string } | { note: string; anyway: true; plain?: boolean } | { note: string; withheld: string }
+  /** `held`: input this page holds for the pane (lib/draft.ts) stands in front of the send: Discard held input and send */
+  | { note: string; held: true; draft?: string }
+  /** `unnamed`: the send waited for the PC to name its herdr and none came: Send anyway sends it ungated, once */
+  | { note: string; unnamed: true };
 
 /**
  * A Claude send pasted with its Enter withheld (FALLBACK_ENTER_WITHHELD_MESSAGE), or Send it or Take it back refused:
@@ -76,13 +80,16 @@ export function withheldRefusal(text: string, note?: string, changed = false): D
 }
 
 export function submitRefusal(code: string, message: string, draft?: string, box?: string, agent?: string | null): string | DraftRefusal {
+  if (code === "held_input") return { note: submitNote(code, message, agent), held: true };
   if (code === "input_draft" && draft) return { note: t("Not sent: Claude Code's input box in the terminal already holds “{draft}”.", { draft }), draft };
   if (code === "input_draft" && box) return { note: t("Not sent: Claude Code's input box in the terminal may not be empty. It shows “{box}”.", { box }), anyway: true };
   return submitNote(code, message, agent);
 }
 
 export function draftSendNote(result: string | DraftRefusal, draft: string): string | DraftRefusal {
-  if (typeof result !== "string" && ("draft" in result || "withheld" in result)) return result;
+  // a refused Send it: Discard held input and send sends exactly this draft, and the note names it
+  if (typeof result !== "string" && "held" in result) return { note: `${result.note}\n${t("Draft: “{draft}”", { draft })}`, held: true, draft };
+  if (typeof result !== "string" && ("draft" in result || "withheld" in result || "held" in result || "unnamed" in result)) return result;
   const note = typeof result === "string" ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note);
   return `${note}\n${t("Draft: “{draft}”", { draft })}`;
 }
@@ -169,6 +176,7 @@ export function submitNote(code: string, message: string, agent?: string | null)
   if (code === "first_message_unattended") return t("Not sent: the page that started this agent left before it was ready. Send it now or discard it.");
   if (code === "first_message_launch_ended") return t("Not sent: the agent started for this message has ended. Review the message before sending it.");
   if (code === "session_target_unsupported") return t("This PC can't send to the selected conversation. Your draft stayed here. Use the terminal.");
+  if (code === "reconnect_unconfirmed") return t("Could not confirm the PC's terminals after reconnecting. Send it again.");
   if (code === "pending_target_changed") return t("Not sent: the pane's terminal or agent session changed. Review the message before sending it again.");
   if (code === "typed_while_waiting") return t("Not sent: something was typed in the terminal while omp was starting. Check its input line there, then send this message.");
   if (code === "disconnected" || code === "timeout" || (code === "submit_changed" && (agent === "codex" || message === GROK_SEND_UNCONFIRMED_MESSAGE))) {
