@@ -54,7 +54,6 @@ export const FILES_ZH: Record<string, string> = {
   "File source": "文件源码",
   "Only part of this file is shown. Download it to read the rest.": "仅显示文件的一部分。请下载文件以阅读其余内容。",
   "Show": "显示",
-  "Changes": "更改",
   "Changed files": "已更改的文件",
   "Compare": "比较",
   "Working tree": "工作区",

@@ -97,7 +97,7 @@ describe("the files of a pane in its document panel", () => {
     const deadline = Date.now() + 2_000;
     while (!check()) {
       if (Date.now() > deadline) throw new Error(`Timed out waiting for condition; drawn: ${drawn().join(" | ")}`);
-      await act(async () => { await new Promise((done) => setTimeout(done, 5)); });
+      await act(async () => { await Promise.resolve(); });
     }
   };
   function Probe() {

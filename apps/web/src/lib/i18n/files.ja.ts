@@ -54,7 +54,6 @@ export const FILES_JA: Record<string, string> = {
   "File source": "ファイルのソース",
   "Only part of this file is shown. Download it to read the rest.": "ファイルの一部のみ表示しています。残りはダウンロードしてお読みください。",
   "Show": "表示",
-  "Changes": "変更",
   "Changed files": "変更されたファイル",
   "Compare": "比較",
   "Working tree": "作業ツリー",

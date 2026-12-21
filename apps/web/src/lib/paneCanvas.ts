@@ -44,7 +44,7 @@ export function paneInput(frame: Pick<Element, "querySelector"> | null): HTMLEle
 }
 
 /** Gives the keyboard to a pane drawn under `root`, where a mouse drives the page: a touch screen would raise its own. */
-export function focusPane(root: ParentNode, paneId: string): void {
+export function focusPaneInput(root: ParentNode, paneId: string): void {
   if (window.matchMedia("(pointer: coarse)").matches) return;
   paneInput(root.querySelector(`.pane-frame[data-layout-pane="${CSS.escape(paneId)}"]:not(.is-hidden)`))?.focus({ preventScroll: true });
 }

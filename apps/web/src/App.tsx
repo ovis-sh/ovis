@@ -71,7 +71,7 @@ import { useHiddenMachines, useShownMachines } from "./lib/hiddenMachines.ts";
 import { formatKeys, shortcutDisplayKeys, useShortcuts } from "./lib/shortcuts.ts";
 import { useHerdrPrefixKeys } from "./lib/herdrKeys.ts";
 import { useMediaQuery } from "./lib/useMediaQuery.ts";
-import { CRAMPED_QUERY, focusPane, tabRowHidden, withoutTabTwins } from "./lib/paneCanvas.ts";
+import { CRAMPED_QUERY, focusPaneInput, tabRowHidden, withoutTabTwins } from "./lib/paneCanvas.ts";
 import { useTabSheet } from "./lib/useTabSheet.ts";
 import type { PaneView, PaneControls } from "./lib/actions.ts";
 import { removePushSubscription } from "./lib/push.ts";
@@ -755,7 +755,7 @@ export function App() {
     if (listPane !== null) {
       if (!listOpen) actions.counted?.("files", "button");
       panelLists.show(selectedMachineId, listPane, listOpen ? null : "files");
-      if (listOpen) requestAnimationFrame(() => focusPane(document, listPane.pane_id));
+      if (listOpen) requestAnimationFrame(() => focusPaneInput(document, listPane.pane_id));
     } else if (filesBeside) setFilesOpen(false);
     else { actions.counted?.("files", "button"); revealFiles(); }
   };

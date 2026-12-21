@@ -26,22 +26,24 @@ const list = (page: Page): Locator => page.locator(".doc-panel:not(.is-hidden) .
 const terminalFocused = (page: Page, pane: string): Promise<unknown> => page.waitForFunction((id) => document.activeElement?.matches(`.pane-frame[data-layout-pane="${id}"] .xterm-helper-textarea`), pane);
 const widthOf = async (page: Page, pane: string): Promise<number> => (await page.locator(`.pane-frame[data-layout-pane="${pane}"]`).boundingBox())!.width;
 
-/** Every width the pane was drawn at while `act` ran and for a while after it, in order. */
+/** Every width the pane was drawn at while `act` ran and until it had kept one for 24 frames after it, in order. */
 async function widthsOver(page: Page, pane: string, act: () => Promise<void>): Promise<number[]> {
   await page.evaluate((id) => {
     const frame = document.querySelector(`.pane-frame[data-layout-pane="${id}"]`)!;
     const seen: number[] = [];
-    const watch = { on: true, seen };
+    const watch = { on: true, seen, still: 0 };
     (window as unknown as { widths: typeof watch }).widths = watch;
     const look = (): void => {
       const width = Math.round(frame.getBoundingClientRect().width);
-      if (seen.at(-1) !== width) seen.push(width);
+      if (seen.at(-1) === width) watch.still++;
+      else { seen.push(width); watch.still = 0; }
       if (watch.on) requestAnimationFrame(look);
     };
     look();
   }, pane);
   await act();
-  await page.waitForTimeout(400);
+  await page.evaluate(() => { (window as unknown as { widths: { still: number } }).widths.still = 0; });
+  await page.waitForFunction(() => (window as unknown as { widths: { still: number } }).widths.still >= 24);
   return page.evaluate(() => { const { widths } = window as unknown as { widths: { on: boolean; seen: number[] } }; widths.on = false; return widths.seen; });
 }
 

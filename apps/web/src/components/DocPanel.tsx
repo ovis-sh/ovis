@@ -24,7 +24,7 @@ import { fileLineTarget, pathParts } from "../lib/filePaths.ts";
 import { filePresentation } from "../lib/filePresentation.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
-import { focusPane } from "../lib/paneCanvas.ts";
+import { focusPaneInput } from "../lib/paneCanvas.ts";
 import { usePaneObserving } from "../lib/paneObserving.ts";
 import { panelLists, type PanelList } from "../lib/panelLists.ts";
 import type { RepoDiffTarget } from "../lib/repoDiff.ts";
@@ -202,7 +202,7 @@ export function DocPanel({ pane, panel, list: openList = null, shown, editable, 
       if (!left) return;
       const tab = keyed ? frontTab(frame) : null;
       if (tab !== null) tab.focus({ preventScroll: true });
-      else if (canvas) focusPane(canvas, pane.pane_id);
+      else if (canvas) focusPaneInput(canvas, pane.pane_id);
     });
   };
   const closeList = (keyed = false): void => closing(() => panelLists.show(machineId, pane, null), keyed);
