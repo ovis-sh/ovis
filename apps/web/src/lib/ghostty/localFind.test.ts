@@ -10,7 +10,7 @@ async function history(text: string, cols = 20, rows = 3) {
   vt.write(text);
   const buffer = activeBuffer(vt);
   return {
-    cols, rows, buffer, searchRevision: 1,
+    cols, rows, buffer, searchRevision: 1, scrollOffsetPixels: 0,
     search: (query: string) => vt.search(query),
     scrollLines(amount: number) {
       const { baseY, viewportY } = buffer.active;
@@ -80,4 +80,15 @@ test("keeps the newest hit highlighted past 1024 results and searches only the a
   expect(localPaneFind(term, "other", "backward", null).total).toBe(1);
   term.write("\x1b[?1049l");
   expect(localPaneFind(term, "here", "backward", null).total).toBe(1100);
+});
+
+test("a partially visible preceding row shares the scrolling highlight offset", async () => {
+  using term = await history("hit\r\nhit\r\nhit\r\nhit");
+  const result = localPaneFind(term, "hit", "refresh", null);
+  const rows = () => localFindRects(term, result).map(hit => hit.row);
+  expect(rows()).toEqual([0, 1, 2]);
+  term.scrollOffsetPixels = 0.5;
+  expect(rows()).toEqual([-1, 0, 1, 2]);
+  term.scrollOffsetPixels = 0;
+  expect(rows()).toEqual([0, 1, 2]);
 });

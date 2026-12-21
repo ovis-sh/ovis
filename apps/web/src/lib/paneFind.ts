@@ -9,7 +9,7 @@ export function findResultAfterError(result: PaneFindResponse | null, cause: unk
   return cause instanceof ApiError && cause.code === "stale_content" ? null : result;
 }
 
-type LocalTerminal = Pick<GhosttyTerminal, "search" | "searchRevision" | "rows" | "cols" | "buffer" | "scrollLines">;
+type LocalTerminal = Pick<GhosttyTerminal, "search" | "searchRevision" | "scrollOffsetPixels" | "rows" | "cols" | "buffer" | "scrollLines">;
 type Direction = "forward" | "backward" | "refresh";
 const MATCH_WINDOW = 1024;
 
@@ -90,15 +90,18 @@ export function localFindRects(term: LocalTerminal, result: PaneFindResponse): F
   if (term.searchRevision !== result.content_revision) return [];
   const rows = viewRows(term);
   const top = rows.viewportY, bottom = top + term.rows - 1;
+  // A fractional upward scroll exposes the bottom of the previous row. Keep row zero
+  // at the viewport origin so the shared pixel translation also positions row -1.
+  const first = term.scrollOffsetPixels > 0 ? Math.max(0, top - 1) : top;
   const rects: FindCellRect[] = [];
   const search = indexes.get(result);
   if (!search || search.owner !== term) return [];
   const { coordinates } = search;
   const limit = boundary(coordinates, bottom, true);
-  for (let i = boundary(coordinates, top, false); i < limit; i++) {
+  for (let i = boundary(coordinates, first, false); i < limit; i++) {
     const match = rangeAt(coordinates, i);
     const current = sameFindMatch(result.match, match);
-    for (let row = Math.max(top, match.start.row); row <= Math.min(bottom, match.end.row); row++) {
+    for (let row = Math.max(first, match.start.row); row <= Math.min(bottom, match.end.row); row++) {
       const col = row === match.start.row ? match.start.col : 0;
       const end = row === match.end.row ? match.end.col + (rows.getLine(row)?.getCell(match.end.col)?.getWidth() || 1) : term.cols;
       rects.push({ row: row - top, col, width: Math.min(term.cols, end) - col, current });

@@ -76,7 +76,15 @@ it("searches a passive TUI copy locally and drops a refresh from a different pan
     const input = document.querySelector<HTMLInputElement>('input[type="search"]')!;
     await page.type(input, "one");
     expect(document.querySelector("mark")?.textContent).toBe("one");
-    await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!.click(); });
+    const enter = async (code: number) => {
+      const event = new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      Object.defineProperty(event, "keyCode", { value: code });
+      await act(async () => { input.dispatchEvent(event as unknown as Event); });
+      return event.defaultPrevented;
+    };
+    expect(await enter(229)).toBe(false);
+    expect(document.querySelector("mark")?.previousSibling).toBeNull();
+    expect(await enter(13)).toBe(true);
     expect(document.querySelector("mark")?.previousSibling?.textContent).toBe("one.");
     expect(reads).toHaveLength(1);
     await act(async () => { [...document.querySelectorAll("button")].find(b => b.textContent === "Refresh")!.click(); });

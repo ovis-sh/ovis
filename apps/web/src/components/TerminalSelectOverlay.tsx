@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ClipboardCheck, X } from "lucide-react";
 import { copyText } from "../lib/clipboard.ts";
+import { isImeComposingKey } from "../lib/ime.ts";
 import { useT } from "../lib/i18n.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
@@ -143,7 +144,7 @@ export function TerminalHistorySnapshot({ paneId, onClose }: { paneId: string; o
     <div className="flex items-center gap-1 p-2">
       <input type="search" className="input min-w-0 flex-1" aria-label={t("Find in terminal")} placeholder={t("Find in terminal")} value={query}
         maxLength={1024} onChange={event => { setQuery(event.target.value); setAt(0); }}
-        onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); step(event.shiftKey ? -1 : 1); } }} />
+        onKeyDown={event => { if (event.key === "Enter" && !isImeComposingKey(event)) { event.preventDefault(); step(event.shiftKey ? -1 : 1); } }} />
       <span className="text-meta tabular-nums" role="status">{query && text !== null ? hits.length ? t("{current} of {total}", { current: at + 1, total: hits.length }) : t("No matches") : ""}</span>
       <Button variant="icon" aria-label={t("Previous match")} disabled={!hits.length} onClick={() => step(-1)}><ArrowUp /></Button>
       <Button variant="icon" aria-label={t("Next match")} disabled={!hits.length} onClick={() => step(1)}><ArrowDown /></Button>
