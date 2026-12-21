@@ -471,14 +471,26 @@ describe.skipIf(!bin || process.platform === "win32")("the screen's entry agains
       expect(made?.label.startsWith("worktree-")).toBe(true);
       expect(await git("worktree", "list")).toContain(made!.worktree!.checkout_path);
       // The sidebar's grouped row itself: the dialog's lower left corner reads └─ too while it closes.
-      // The create write may paint the grouped row once before its layout hold releases. Read the
-      // current frame again before the right press so the hit map and its coordinate are settled.
-      const row = await at("└─ · worktree-", 26);
-      const rowFrame = run.output().length;
-      await run.until(new RegExp(`^[\\s\\S]{${rowFrame + 1}}`), "the grouped row's layout release");
-      // Delete worktree checkout... on the grouped row: asked first, then removed with its workspace
-      // on its name: the tree's lines are no part of the row's hit, as in herdr's (parity's rc-workspace-worktree presses there too)
-      press(2, { x: row.x + 5, y: row.y });
+      const menuEntry = async (): Promise<{ x: number; y: number } | null> => {
+        const deadline = performance.now() + 300;
+        for (;;) {
+          const rows = (await gridText(run.output(), 100, 30)).split("\\n");
+          const y = rows.findIndex((line) => line.includes("Delete worktree checkout..."));
+          if (y >= 0) return { x: rows[y]!.indexOf("Delete worktree checkout..."), y };
+          if (performance.now() >= deadline) return null;
+          await Bun.sleep(10);
+        }
+      };
+      let deleteEntry: { x: number; y: number } | null = null;
+      const retryBy = performance.now() + 100_000;
+      while (deleteEntry === null && performance.now() < retryBy) {
+        // A right press during the create write is refused by design (`busy("context")`). Read
+        // the current row and try again only while the context menu is still absent.
+        const row = await at("└─ · worktree-", 26);
+        press(2, { x: row.x + 5, y: row.y });
+        deleteEntry = await menuEntry();
+      }
+      if (deleteEntry === null) throw new Error("Delete worktree checkout... did not open after retrying the grouped row");
       press(0, await at("Delete worktree checkout..."));
       await at("delete worktree checkout?");
       run.type("\r");
