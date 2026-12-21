@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { chosenHerdrSocketStatus, discoverHerdrSessions, parseFoundHerdrSessions, profileGroups, throwawayPath } from "./herdr-discovery.ts";
+import { chosenHerdrSocketStatus, coreSessionOfHerdr, discoverHerdrSessions, parseFoundHerdrSessions, profileGroups, throwawayPath } from "./herdr-discovery.ts";
 import { harmlessGroups } from "../platform/harmless-groups.ts";
 
 const roots: string[] = [];
@@ -252,5 +252,29 @@ describe("the machine profile's own folders", () => {
     expect(harmlessGroups("darwin", own)(80, "/opt/homebrew/var/herdr")).toBe(true);
     const groups = profileGroups(own);
     expect([groups(80, "/opt/homebrew/var/herdr"), groups(80, "/usr/local/state"), groups(20, "/Users/me/.config"), groups(21, "/Users/me/.config")]).toEqual([false, false, true, false]);
+  });
+});
+
+describe("coreSessionOfHerdr", () => {
+  const named = "/home/u/.config/herdr/sessions/work/herdr.sock";
+  it("names the herdr-core session after the named herdr session a server serves", () => {
+    expect(coreSessionOfHerdr({ HERDR_SOCKET: named })).toBe("work");
+  });
+  it("leaves the unnamed herdr session on hc's shared session", () => {
+    expect(coreSessionOfHerdr({ HERDR_SOCKET: "/home/u/.config/herdr/herdr.sock" })).toBeUndefined();
+    expect(coreSessionOfHerdr({})).toBeUndefined();
+  });
+  it("never overrides a core the environment names already", () => {
+    expect(coreSessionOfHerdr({ HERDR_SOCKET: named, HC_SESSION: "other" })).toBeUndefined();
+    expect(coreSessionOfHerdr({ HERDR_SOCKET: named, HC_SOCKET: "/tmp/hc.sock" })).toBeUndefined();
+    expect(coreSessionOfHerdr({ HERDR_SOCKET: named, HC_SESSION: " " })).toBe("work");
+  });
+  it("leaves the desktop app and an hc machine's child alone", () => {
+    expect(coreSessionOfHerdr({ HERDR_SOCKET: named, OVIS_DESKTOP_APP: "1" })).toBeUndefined();
+    expect(coreSessionOfHerdr({ HERDR_SOCKET: named, OVIS_HC_MACHINE: "rohan" })).toBeUndefined();
+  });
+  it("takes no session from a socket outside a herdr root's sessions/", () => {
+    expect(coreSessionOfHerdr({ HERDR_SOCKET: "/tmp/sessions/work/herdr.sock" })).toBeUndefined();
+    expect(coreSessionOfHerdr({ HERDR_SOCKET: "/home/u/.config/herdr/sessions/../x/herdr.sock" })).toBeUndefined();
   });
 });
