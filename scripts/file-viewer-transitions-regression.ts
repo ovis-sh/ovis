@@ -22,6 +22,10 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     openFiles, reportArrivals } = m;
   const { origin, context, pane, page, frozen, contentsLink, errors, browser } = a;
   const { virtualRows } = b;
+  const fixtureStart = () => page.evaluate(() => performance.now());
+  const noLongTask = async (name: string, started: number): Promise<void> => {
+    assert.deepEqual(await frozen(started), [], `${name}: no task held the page for two seconds`);
+  };
   if (m.units.standalone) for (const width of [1280, 601, 600, 390]) {
     const readerContext = await withoutWorker(await browser.newContext({ viewport: { width, height: 800 } }));
     await drawsNoDroplet(readerContext);
@@ -156,13 +160,15 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     await page.locator(".markdown-code").first().locator(".hl-keyword", { hasText: "const" }).waitFor();
     console.log("PASS A chat code block too slow to highlight stays plain, the others are colored");
     const many = page.locator(".markdown-code").nth(2);
+    const manyStarted = await fixtureStart();
     await many.getByRole("button", { name: "Show all 30000 lines", exact: true }).click();
     await many.getByRole("button", { name: "Show less", exact: true }).waitFor();
     assert.equal(await many.locator(".hl-line").count(), 0, "no element per line");
     assert.equal((await many.locator(".hl-code").innerText()).split("\n").length, 30_000);
-    assert.deepEqual(await frozen(), [], "no task held the page for two seconds");
+    await noLongTask("30,000-line code block", manyStarted);
     console.log("PASS A chat code block of 30 000 lines opens as one text, and the page never freezes");
 
+    const slowStarted = await fixtureStart();
     await page.getByRole("button", { name: "slow preview", exact: true }).click();
     const slow = page.getByRole("dialog", { name: "slow.md", exact: true });
     await slow.locator(".file-viewer-markdown p").first().waitFor({ timeout: 15_000 });
@@ -173,7 +179,7 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     assert.equal(await slow.locator(".hl-note").count(), 0, "the note is not repeated under the code");
     await slow.locator(".file-viewer-text .hl-line").first().waitFor();
     assert.equal(await slow.locator(".file-viewer-text code span:not(.hl-line)").count(), 0, "the source is plain");
-    assert.deepEqual(await frozen(), [], "no task held the page for two seconds");
+    await noLongTask("slow Markdown preview", slowStarted);
     console.log("PASS A Markdown file the highlighter is slow on previews, its source stays plain, and the page never freezes");
     await page.getByRole("button", { name: "Close file", exact: true }).click();
     await page.locator(".file-viewer").waitFor({ state: "hidden" });
@@ -202,12 +208,13 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     assert.ok((await virtualRows()) < 500, "a bounded window of rows");
     await page.getByRole("button", { name: "Close file", exact: true }).click();
     await page.locator(".file-viewer").waitFor({ state: "hidden" });
+    const longListStarted = await fixtureStart();
     await page.getByRole("button", { name: "long list", exact: true }).click();
     const longList = page.getByRole("dialog", { name: "list.md", exact: true });
     await page.waitForFunction(() => (document.querySelector(".file-viewer-notice")?.getAttribute("title") ?? "").includes("Too long to preview"), undefined, { timeout: 15_000 });
     await page.waitForFunction(() => (document.querySelector("diffs-container")?.shadowRoot?.querySelectorAll("[data-line]").length ?? 0) > 0);
     assert.equal(await longList.locator(".file-viewer-markdown").count(), 0, "the Preview is not drawn");
-    assert.deepEqual(await frozen(), [], "no task held the page for two seconds");
+    await noLongTask("long Markdown list", longListStarted);
     console.log("PASS A file of too many lines shows its first 200 000 as rows, a Markdown file of too many elements as its source, and the page never freezes");
     await page.getByRole("button", { name: "Close file", exact: true }).click();
     await page.locator(".file-viewer").waitFor({ state: "hidden" });
