@@ -524,6 +524,11 @@ test.each([
   });
 });
 
+// Letta 0.34.23 cuts a longer command's preview and says so: no card asks to run a command no one sees whole
+test.each(["long-a1", "multi-a1", "phone-a1"])("leaves Letta's recorded approval of a command it cut (%s) to the terminal", async (name) => {
+  await withPane("letta", "blocked", recordedTurn("letta", name), async () => { expect(await card()).toBeNull(); });
+});
+
 // Grok's refusal is read off the permission panel that ends the screen only: a Grok question drawn like one (its own
 // footer says "Tab:next answer"), or a row like the refusal above the panel, gets no key that the panel would take
 // for another row

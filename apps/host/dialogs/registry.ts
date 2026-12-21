@@ -7,7 +7,7 @@ import { hermesModalWaits } from "./hermes.ts";
 import { agyApprovalLeftToTerminal, agyApprovalWaits, agyWriteInWaits } from "./agy.ts";
 import { kiroApprovalLeftToTerminal, kiroApprovalWaits } from "./kiro.ts";
 import type { DialogReader, OmoAsk } from "./shared.ts";
-import { agentPickerOwnsScreen } from "./fallback.ts";
+import { agentPickerOwnsScreen, lettaCommandCut } from "./fallback.ts";
 export type { DialogReader } from "./shared.ts";
 
 export interface ReaderContext {
@@ -19,7 +19,7 @@ export interface ReaderContext {
   readonly working: boolean;
 }
 
-export const SCREEN_READ_AGENTS: ReadonlySet<string> = new Set(["claude", "omp", "codex", "omo", "pi", "gjc", "hermes", "cmd", "opencode", "letta", ""]);
+export const SCREEN_READ_AGENTS: ReadonlySet<string> = new Set(["claude", "omp", "codex", "omo", "pi", "gjc", "hermes", "cmd", "opencode", ""]);
 
 /**
  * A picker of its own that has an agent's input while herdr may report it at rest (agentPickerOwnsScreen), for agents
@@ -42,6 +42,7 @@ export const registry = {
     return (agent === "pi" && isPiQuestionnaireScreen(screen)) || claudeModelListWaits(screen) || claudeModelListWaits(screen, CLAUDE_EFFORT_GUARD_RE) || (agent === "codex" && codexModelListWaits(screen))
       || (agent === "claude" && claudeAskWaits(screen))
       || (agent === "copilot" && copilotOtherEditor(screen)) || (agent === "hermes" && hermesModalWaits(screen))
-      || (agent === "agy" && (agyWriteInWaits(screen) || agyApprovalLeftToTerminal(screen))) || (agent === "kiro" && kiroApprovalLeftToTerminal(screen));
+      || (agent === "agy" && (agyWriteInWaits(screen) || agyApprovalLeftToTerminal(screen))) || (agent === "kiro" && kiroApprovalLeftToTerminal(screen))
+      || (agent === "letta" && lettaCommandCut(screen));
   },
 };
