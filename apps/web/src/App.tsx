@@ -425,7 +425,6 @@ export function App() {
   const { selectedPane } = useSelectedPane({ store, selectedMachineId, snapshot, selectedPaneId });
   useScreenWakeLock(settings.keepScreenOn && locked === false && selectedPane !== null);
   const { selectedWorkspace, presentedPaneId } = useSelectedLayout({ selectedPane, snapshot, drawerOpen, selectedMachineId, selectedPaneId, setSelectedPaneId, setAutoSelected });
-  const localWorkspace = selectedMachineId === LOCAL_MACHINE ? selectedWorkspace?.workspace_id : undefined;
   const closeFapIfOpen = useCallback(() => {}, []);
   const tabStripMounted = selectedPane !== null && selectedWorkspace !== null;
   const targetHerdr = selectedMachineId === "local" ? health?.herdr : selectedMachine?.herdr;
