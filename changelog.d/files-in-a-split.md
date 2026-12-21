@@ -13,3 +13,5 @@
 ### Fixed
 - With **Open files** set to **In a split**, a file opened while the tab is zoomed on one pane shows
   in a popup. It used to open out of sight.
+- Files lists the first 500 files of a longer folder by name. It used to pick any 500, in the order
+  the disk gave them.
