@@ -1,0 +1,14 @@
+### Added
+- With **Open files** set to **In a split** (Settings → Chat), the folder button at the top right
+  opens the pane's files as a list beside its terminal or Chat, instead of over it. Folders open in
+  place, the filter finds a file in folders you have not opened, and the list can show documents
+  only, show hidden files and make a folder. Changed files have a dot. Changes has a button of its
+  own beside the folder button there.
+
+### Changed
+- With **Open files** set to **In a split**, every file you open joins as a tab. A file pressed in
+  the pane no longer takes the place of the last one.
+
+### Fixed
+- With **Open files** set to **In a split**, a file opened while the tab is zoomed on one pane shows
+  in a popup. It used to open out of sight.

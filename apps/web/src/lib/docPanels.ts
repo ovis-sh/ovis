@@ -51,8 +51,7 @@ export interface DiffDocument {
 export interface WebDocument { kind: "web"; url: string; panelId?: string }
 export type PanelDocument = FileDocument | DiffDocument | WebDocument;
 
-/** `reused`: the tab the next file opened from the pane takes over, as an editor's preview tab is. */
-export interface DocTab { id: string; doc: PanelDocument; reused: boolean }
+export interface DocTab { id: string; doc: PanelDocument }
 
 /** Kept only while it has a tab: closing the last one leaves no panel and no record. */
 export interface DocPanel {
@@ -128,7 +127,7 @@ export function parseDocPanel(raw: string | null): ParsedDocPanel {
     const doc = documentOf(entry);
     if (doc === null) continue;
     ids.add(entry["id"]);
-    tabs.push({ id: entry["id"], doc, reused: entry["reused"] === true });
+    tabs.push({ id: entry["id"], doc });
   }
   const first = tabs[0];
   if (first === undefined) return NONE;
@@ -147,7 +146,7 @@ function tabRecord(tab: DocTab): Record<string, unknown> {
     ? { kind: doc.kind, path: doc.path, ...(doc.from === undefined ? {} : { from: doc.from }) }
     : doc.kind === "web" ? { kind: doc.kind, url: doc.url, ...(doc.panelId === undefined ? {} : { panel_id: doc.panelId }) }
     : { kind: doc.kind, directory: doc.directory, scope: doc.scope, base: doc.base, head: doc.head, comparison: doc.comparison, path: doc.path, old_path: doc.oldPath, ...(doc.terminal === undefined ? {} : { terminal: doc.terminal }) };
-  return { id: tab.id, ...own, ...(tab.reused ? { reused: true } : {}) };
+  return { id: tab.id, ...own };
 }
 
 export function serializeDocPanel(panel: DocPanel): string {
@@ -167,24 +166,21 @@ export function sameDocument(open: PanelDocument, asked: PanelDocument): boolean
 
 /**
  * The panel with `doc` open and in front. A document it already holds comes to the front, at the line now asked for;
- * a page it holds stays the panel the server keeps it as. Else one opened from the pane (`reuse`) takes the place of
- * the last one opened that way, and one opened from the app's own lists takes a tab of its own. Past MAX_DOC_TABS the
+ * a page it holds stays the panel the server keeps it as. Any other takes a tab of its own. Past MAX_DOC_TABS the
  * oldest tab not in front goes.
  *
  * A file found only by the spelling its tab was first asked for by keeps that tab but is asked for again: the pane's
  * folder may have changed since, and the same spelling may name another file there.
  */
-export function withDocument(panel: DocPanel | null, doc: PanelDocument, reuse: boolean, anchor: Anchor, newId: () => string): DocPanel {
+export function withDocument(panel: DocPanel | null, doc: PanelDocument, anchor: Anchor, newId: () => string): DocPanel {
   const current: DocPanel = panel ?? { tabs: [], active: "", ratio: DEFAULT_RATIO, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null };
   const open = current.tabs.find((tab) => sameDocument(tab.doc, doc));
   if (open) {
     const shown: PanelDocument = open.doc.kind === "file" && doc.kind === "file" && stem(open.doc.path) === stem(doc.path) ? { ...open.doc, path: `${stem(open.doc.path)}${lineOf(doc.path)}` }
       : open.doc.kind === "web" ? open.doc : doc;
-    return { ...current, active: open.id, tabs: current.tabs.map((tab) => tab === open ? { ...tab, doc: shown, reused: tab.reused && reuse } : tab) };
+    return { ...current, active: open.id, tabs: current.tabs.map((tab) => tab === open ? { ...tab, doc: shown } : tab) };
   }
-  const taken = reuse ? current.tabs.find((tab) => tab.reused) : undefined;
-  if (taken) return { ...current, active: taken.id, tabs: current.tabs.map((tab) => tab === taken ? { ...tab, doc } : tab) };
-  const made: DocTab = { id: newId(), doc, reused: reuse };
+  const made: DocTab = { id: newId(), doc };
   const tabs = [...current.tabs, made];
   while (tabs.length > MAX_DOC_TABS) tabs.splice(tabs.findIndex((tab) => tab.id !== made.id), 1);
   return { ...current, active: made.id, tabs };
@@ -211,7 +207,7 @@ export function withLocated(panel: DocPanel, tabId: string, located: string): Do
 /** `from` joined to the panel its heir has already: a document both hold stays once, as the heir has it. */
 function merged(into: DocPanel | null, from: DocPanel, anchor: Anchor): DocPanel {
   if (into === null) return { ...from, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null };
-  const added = from.tabs.filter((tab) => !into.tabs.some((held) => sameDocument(held.doc, tab.doc))).map((tab) => ({ ...tab, reused: false }));
+  const added = from.tabs.filter((tab) => !into.tabs.some((held) => sameDocument(held.doc, tab.doc)));
   const tabs = [...into.tabs, ...added];
   while (tabs.length > MAX_DOC_TABS) tabs.splice(tabs.findIndex((tab) => tab.id !== into.active), 1);
   return { ...into, tabs };
@@ -390,10 +386,10 @@ export class DocPanels {
    * false where the pane's record is a newer Ovis's: nothing is written, and the caller opens the document elsewhere.
    * A page opened this way was asked for in this window (`asked`): only such a page is the server told to keep.
    */
-  open(machineId: string, pane: Anchor, doc: PanelDocument, reuse: boolean): boolean {
+  open(machineId: string, pane: Anchor, doc: PanelDocument): boolean {
     const asked: PanelDocument = doc.kind === "diff" && pane.terminal_id !== "" ? { ...doc, terminal: pane.terminal_id } : doc;
     return this.edit(machineId, pane, (panel) => {
-      const opened = withDocument(panel, asked, reuse, pane, this.newId);
+      const opened = withDocument(panel, asked, pane, this.newId);
       if (doc.kind === "web") this.wanted.add(opened.active);
       return opened;
     });
@@ -407,7 +403,7 @@ export class DocPanels {
   add(machineId: string, pane: Anchor, doc: PanelDocument): boolean {
     return this.edit(machineId, pane, (panel) => {
       const open = panel?.tabs.find((tab) => sameDocument(tab.doc, doc));
-      if (panel === null || open === undefined) return withDocument(panel, doc, false, pane, this.newId);
+      if (panel === null || open === undefined) return withDocument(panel, doc, pane, this.newId);
       if (open.doc.kind !== "web" || doc.kind !== "web" || open.doc.panelId !== undefined || doc.panelId === undefined) return panel;
       return { ...panel, tabs: panel.tabs.map((tab) => tab === open ? { ...tab, doc } : tab) };
     });

@@ -109,7 +109,7 @@ describe("a pane's document panel", () => {
       }));
   }
   const draw = () => page.render(createElement(SettingsProvider, null, createElement(Probe)));
-  const open = (path: string) => act(async () => { docPanels.open("local", P1, { kind: "file", path }, false); });
+  const open = (path: string) => act(async () => { docPanels.open("local", P1, { kind: "file", path }); });
   const tabs = (): string[] => [...page.container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent ?? "");
   const button = (label: string) => page.container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   const shownBody = (): string => [...page.container.querySelectorAll<HTMLElement>('[role="tabpanel"]')].filter((view) => !view.hidden).map((view) => view.textContent ?? "").join("|");
@@ -209,34 +209,34 @@ describe("a pane's document panel", () => {
     expect(tabs()).toEqual(["a.md"]);
   });
 
-  it("hands a file that is no text to a popup when it took the tab of a file that was text", async () => {
-    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "docs/a.md" }, true); });
+  it("hands a file that is no text to a popup and leaves the tab of the text file before it", async () => {
+    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "docs/a.md" }); });
     await draw();
     await flush(() => shownBody().includes("Body of a.md."));
-    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "docs/picture.md" }, true); });
+    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "docs/picture.md" }); });
     await flush(() => popups.length > 0);
     expect(popups).toEqual(["docs/picture.md"]);
-    expect(docPanels.of("local", P1)).toBeNull();
+    expect(tabs()).toEqual(["a.md"]);
   });
 
-  it("keeps the viewer of a file asked for again at another line, and draws a new one for another file in the same tab", async () => {
-    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "/w/docs/a.md" }, true); });
+  it("keeps the viewer of a file asked for again at another line, and draws a new one for another file", async () => {
+    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "/w/docs/a.md" }); });
     await draw();
     await flush(() => shownBody().includes("Body of a.md."));
-    const viewer = () => page.one("section.file-viewer-pane");
+    const viewer = () => page.container.querySelector("section.file-viewer-pane")!;
     const first = viewer();
-    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "/w/docs/a.md:3" }, true); });
+    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "/w/docs/a.md:3" }); });
     await settle();
     expect(viewer()).toBe(first);
     expect(stats).toEqual(["/w/docs/a.md"]);
-    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "/w/docs/b.md" }, true); });
+    await act(async () => { docPanels.open("local", P1, { kind: "file", path: "/w/docs/b.md" }); });
     await flush(() => shownBody().includes("Body of b.md."));
-    expect(viewer()).not.toBe(first);
-    expect(tabs()).toEqual(["b.md"]);
+    expect(viewer()).toBe(first);
+    expect(tabs()).toEqual(["a.md", "b.md"]);
   });
 
   it("does not fetch a change again when its record is only read again, as after another window's write", async () => {
-    await act(async () => { docPanels.open("local", P1, { kind: "diff", directory: "/r", scope: "branch", base: "main", head: null, comparison: { ...COMPARISON }, path: "art/logo.png", oldPath: null }, false); });
+    await act(async () => { docPanels.open("local", P1, { kind: "diff", directory: "/r", scope: "branch", base: "main", head: null, comparison: { ...COMPARISON }, path: "art/logo.png", oldPath: null }); });
     await draw();
     await flush(() => diffs === 1);
     await act(async () => { docPanels.invalidate(); });
@@ -249,7 +249,7 @@ describe("a pane's document panel", () => {
 
   it("draws a page as a tab named by its address, holding what the app puts in a page's place, and closes it as any tab", async () => {
     await open("docs/a.md");
-    await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }, false); });
+    await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }); });
     await draw();
     expect(tabs()).toEqual(["a.md", "localhost:5173/app"]);
     expect(shownBody()).toBe(`page ${PAGE}`);
@@ -260,7 +260,7 @@ describe("a pane's document panel", () => {
   });
 
   it("puts nothing in the place of a page that was never in front, and reaches the one in front with the panel's own Reload", async () => {
-    await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }, false); });
+    await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }); });
     await open("docs/a.md");
     await draw();
     await flush(() => shownBody().includes("Body of a.md."));
@@ -278,7 +278,7 @@ describe("a pane's document panel", () => {
   });
 
   it("hands a page's tab the panel the layout knows the page as, once the server keeps it", async () => {
-    await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }, false); });
+    await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }); });
     await draw();
     await act(async () => { docPanels.kept("local", "p1", "t1", PAGE, "bp_page"); });
     expect(panelIds).toEqual([undefined, "bp_page"]);
@@ -287,7 +287,7 @@ describe("a pane's document panel", () => {
   it("says so in the tab of a page there is nothing to frame of, and still closes it as any tab", async () => {
     framed = false;
     await open("docs/a.md");
-    await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }, false); });
+    await act(async () => { docPanels.open("local", P1, { kind: "web", url: PAGE }); });
     await draw();
     expect(page.one<HTMLElement>('[role="tabpanel"]:not([hidden]) .web-panel-notice').dataset["failure"]).toBe("browser_wrong_pc");
     await act(async () => { button("Close localhost:5173/app")!.click(); });

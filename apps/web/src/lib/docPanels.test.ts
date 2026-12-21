@@ -61,7 +61,7 @@ describe("a stored document panel", () => {
     const newer = JSON.stringify({ v: 3, layout: { rows: [] } });
     const { panels, raw } = store({ [KEY]: newer });
     expect(panels.of("local", pane("p1"))).toBeNull();
-    expect(panels.open("local", pane("p1"), file("/r/a.md"), false)).toBe(false);
+    expect(panels.open("local", pane("p1"), file("/r/a.md"))).toBe(false);
     panels.close("local", pane("p1"));
     expect(raw()).toBe(newer);
   });
@@ -69,7 +69,7 @@ describe("a stored document panel", () => {
   it("reads back what it wrote, a diff's comparison included", () => {
     const { panels, raw } = store();
     const compared = diff("src/app.ts", { scope: "branch", base: "main", comparison: { repository_root: "/r", head_oid: "h", base_oid: "b", merge_base_oid: "m" }, oldPath: "src/old.ts" });
-    panels.open("local", pane("p1"), compared, false);
+    panels.open("local", pane("p1"), compared);
     const parsed = parseDocPanel(raw());
     expect(parsed.state).toBe("ok");
     if (parsed.state !== "ok") return;
@@ -84,44 +84,40 @@ describe("a stored document panel", () => {
 });
 
 describe("where a document opens", () => {
-  it("gives a file opened from the pane the tab of the last one opened that way", () => {
+  it("gives every document a tab of its own, in the order they were opened", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), file("docs/a.md"), true);
-    panels.open("local", pane("p1"), file("docs/b.md"), true);
-    expect(names(panels)).toEqual(["docs/b.md"]);
-    expect(panels.of("local", pane("p1"))!.tabs[0]!.reused).toBe(true);
+    panels.open("local", pane("p1"), file("docs/a.md"));
+    panels.open("local", pane("p1"), file("docs/b.md"));
+    panels.open("local", pane("p1"), diff("src/app.ts"));
+    expect(names(panels)).toEqual(["docs/a.md", "docs/b.md", "src/app.ts"]);
+    expect(front(panels)).toBe("src/app.ts");
   });
 
-  it("gives one opened from the app's lists a tab of its own, which a later open from the pane leaves alone", () => {
-    const { panels } = store();
-    panels.open("local", pane("p1"), file("docs/a.md"), true);
-    panels.open("local", pane("p1"), diff("src/app.ts"), false);
-    panels.open("local", pane("p1"), file("notes.txt"), false);
-    panels.open("local", pane("p1"), file("docs/c.md"), true);
-    expect(names(panels)).toEqual(["docs/c.md", "src/app.ts", "notes.txt"]);
-    expect(front(panels)).toBe("docs/c.md");
+  it("opens beside a tab an older Ovis kept for the next file, and leaves that tab its file", () => {
+    const { panels, record } = store({ [KEY]: JSON.stringify({ v: 1, ratio: 0.5, active: "a", tabs: [{ id: "a", kind: "file", path: "docs/a.md", reused: true }] }) });
+    panels.open("local", pane("p1"), file("docs/b.md"));
+    expect(names(panels)).toEqual(["docs/a.md", "docs/b.md"]);
+    expect(JSON.stringify(record())).not.toContain("reused");
   });
 
-  it("brings a document it already holds to the front, at the line now asked for, and keeps it once the app's lists opened it", () => {
+  it("brings a document it already holds to the front, at the line now asked for", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), file("src/app.ts"), true);
-    panels.open("local", pane("p1"), file("notes.txt"), false);
-    panels.open("local", pane("p1"), file("src/app.ts:60"), false);
+    panels.open("local", pane("p1"), file("src/app.ts"));
+    panels.open("local", pane("p1"), file("notes.txt"));
+    panels.open("local", pane("p1"), file("src/app.ts:60"));
     expect(names(panels)).toEqual(["src/app.ts:60", "notes.txt"]);
     expect(front(panels)).toBe("src/app.ts:60");
-    panels.open("local", pane("p1"), file("docs/other.md"), true);
-    expect(names(panels)).toEqual(["src/app.ts:60", "notes.txt", "docs/other.md"]);
   });
 
   it("drops the oldest tab not in front past the most it holds", () => {
     const { panels } = store();
-    for (let index = 0; index <= MAX_DOC_TABS; index++) panels.open("local", pane("p1"), file(`f${index}.md`), false);
+    for (let index = 0; index <= MAX_DOC_TABS; index++) panels.open("local", pane("p1"), file(`f${index}.md`));
     expect(names(panels)).toEqual(Array.from({ length: MAX_DOC_TABS }, (_, index) => `f${index + 1}.md`));
   });
 
   it("names the terminal a diff was opened from", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), diff("src/app.ts"), false);
+    panels.open("local", pane("p1"), diff("src/app.ts"));
     expect(panels.of("local", pane("p1"))!.tabs[0]!.doc).toMatchObject({ kind: "diff", terminal: "p1:term" });
   });
 });
@@ -131,7 +127,7 @@ describe("a page among a pane's documents", () => {
 
   it("is kept by the address its PC knows it by, and read back", () => {
     const { panels, raw, record } = store();
-    panels.open("local", pane("p1"), web(PAGE), false);
+    panels.open("local", pane("p1"), web(PAGE));
     expect((record()!["tabs"] as unknown[])[0]).toEqual({ id: "tab1", kind: "web", url: PAGE });
     const parsed = parseDocPanel(raw());
     expect(parsed.state === "ok" && parsed.panel.tabs[0]!.doc).toEqual({ kind: "web", url: PAGE });
@@ -150,25 +146,25 @@ describe("a page among a pane's documents", () => {
     expect(parseDocPanel(JSON.stringify({ v: 1, tabs: [{ id: "a", kind: "web", url }] }))).toEqual({ state: "none" });
   });
 
-  it("takes a tab of its own, which the pane's next file leaves alone, and comes to the front when asked for again", () => {
+  it("takes a tab of its own, and comes to the front when asked for again", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), file("docs/a.md"), true);
-    panels.open("local", pane("p1"), web(PAGE), false);
-    panels.open("local", pane("p1"), file("docs/b.md"), true);
-    expect(names(panels)).toEqual(["docs/b.md", PAGE]);
+    panels.open("local", pane("p1"), file("docs/a.md"));
+    panels.open("local", pane("p1"), web(PAGE));
+    panels.open("local", pane("p1"), file("docs/b.md"));
+    expect(names(panels)).toEqual(["docs/a.md", PAGE, "docs/b.md"]);
     expect(front(panels)).toBe("docs/b.md");
-    panels.open("local", pane("p1"), web(PAGE), false);
-    expect(names(panels)).toEqual(["docs/b.md", PAGE]);
+    panels.open("local", pane("p1"), web(PAGE));
+    expect(names(panels)).toEqual(["docs/a.md", PAGE, "docs/b.md"]);
     expect(front(panels)).toBe(PAGE);
-    panels.open("local", pane("p1"), web("http://localhost:5173/other"), false);
-    expect(names(panels)).toEqual(["docs/b.md", PAGE, "http://localhost:5173/other"]);
+    panels.open("local", pane("p1"), web("http://localhost:5173/other"));
+    expect(names(panels)).toEqual(["docs/a.md", PAGE, "docs/b.md", "http://localhost:5173/other"]);
   });
 
   it("is added beside a pane once, in front where the pane had no panel, and leaves what is in front there where it had the page", () => {
     const { panels } = store();
     expect(panels.add("local", pane("p1"), web(PAGE))).toBe(true);
     expect(front(panels)).toBe(PAGE);
-    panels.open("local", pane("p1"), file("docs/a.md"), false);
+    panels.open("local", pane("p1"), file("docs/a.md"));
     expect(panels.add("local", pane("p1"), web(PAGE))).toBe(true);
     expect(names(panels)).toEqual([PAGE, "docs/a.md"]);
     expect(front(panels)).toBe("docs/a.md");
@@ -183,9 +179,9 @@ describe("a page among a pane's documents", () => {
 
   it("is written in a record an Ovis from before pages takes for a newer one's, while a panel without a page stays one every Ovis reads", () => {
     const { panels, record } = store();
-    panels.open("local", pane("p1"), file("docs/a.md"), false);
+    panels.open("local", pane("p1"), file("docs/a.md"));
     expect(record()!["v"]).toBe(1);
-    panels.open("local", pane("p1"), web(PAGE), false);
+    panels.open("local", pane("p1"), web(PAGE));
     expect(record()!["v"]).toBe(2);
     panels.closeTab("local", pane("p1"), panels.of("local", pane("p1"))!.tabs[1]!.id);
     expect(record()!["v"]).toBe(1);
@@ -194,7 +190,7 @@ describe("a page among a pane's documents", () => {
   it("is asked for in the window that opened it until the server is heard to keep it, and is known by that panel from then on, a reload included", () => {
     const { panels, raw, record } = store();
     panels.add("local", pane("p1"), web("http://localhost:3000/"));
-    panels.open("local", pane("p1"), web(PAGE), false);
+    panels.open("local", pane("p1"), web(PAGE));
     expect(panels.asked("local", "p1", PAGE)).toBe(true);
     expect(panels.asked("local", "p1", "http://localhost:3000/")).toBe(false);
     panels.kept("local", "p1", "t1", PAGE, "bp_page");
@@ -206,10 +202,10 @@ describe("a page among a pane's documents", () => {
 
   it("stays the panel it is when asked for again, and is asked for anew", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), web(PAGE), false);
+    panels.open("local", pane("p1"), web(PAGE));
     panels.kept("local", "p1", "t1", PAGE, "bp_page");
-    panels.open("local", pane("p1"), file("docs/a.md"), false);
-    panels.open("local", pane("p1"), web(PAGE), false);
+    panels.open("local", pane("p1"), file("docs/a.md"));
+    panels.open("local", pane("p1"), web(PAGE));
     expect(front(panels)).toBe(PAGE);
     expect(panels.of("local", pane("p1"))!.tabs[0]!.doc).toEqual({ kind: "web", url: PAGE, panelId: "bp_page" });
     expect(panels.asked("local", "p1", PAGE)).toBe(true);
@@ -221,10 +217,10 @@ describe("a page among a pane's documents", () => {
       const doc = panels.of("local", of)?.tabs[0]?.doc;
       return doc?.kind === "web" ? doc.panelId : undefined;
     };
-    panels.open("local", pane("p1"), web(PAGE), false);
-    panels.open("local", pane("p2"), web(PAGE), false);
-    panels.open("local", pane("p3", "t2"), web(PAGE), false);
-    panels.open("local", pane("p4", "t7"), web(PAGE), false);
+    panels.open("local", pane("p1"), web(PAGE));
+    panels.open("local", pane("p2"), web(PAGE));
+    panels.open("local", pane("p3", "t2"), web(PAGE));
+    panels.open("local", pane("p4", "t7"), web(PAGE));
     panels.kept("local", "p4", "t1", PAGE, "bp_page");
     expect([known(pane("p1")), known(pane("p2")), known(pane("p3", "t2")), known(pane("p4", "t7"))]).toEqual(["bp_page", "bp_page", undefined, "bp_page"]);
     expect([panels.asked("local", "p1", PAGE), panels.asked("local", "p3", PAGE), panels.asked("local", "p4", PAGE)]).toEqual([false, true, false]);
@@ -232,7 +228,7 @@ describe("a page among a pane's documents", () => {
 
   it("added for the panel the server keeps, takes that panel where it stood with none, and stays the panel it is known by", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), web(PAGE), false);
+    panels.open("local", pane("p1"), web(PAGE));
     expect(panels.add("local", pane("p1"), { kind: "web", url: PAGE, panelId: "bp_first" })).toBe(true);
     expect(panels.add("local", pane("p1"), { kind: "web", url: PAGE, panelId: "bp_other" })).toBe(true);
     expect(panels.of("local", pane("p1"))!.tabs.map((tab) => tab.doc)).toEqual([{ kind: "web", url: PAGE, panelId: "bp_first" }]);
@@ -243,7 +239,7 @@ describe("a page among a pane's documents", () => {
     const left: string[] = [];
     panels.onLeft((_machineId, _from, doc) => { left.push(shownAs(doc)); });
     panels.add("local", pane("p1"), { kind: "web", url: PAGE, panelId: "bp_page" });
-    panels.open("local", pane("p1"), file("docs/a.md"), false);
+    panels.open("local", pane("p1"), file("docs/a.md"));
     panels.add("local", pane("p2"), { kind: "web", url: PAGE, panelId: "bp_page" });
     for (const found of panels.pages()) panels.dropped("local", found.paneId, found.id);
     expect(names(panels)).toEqual(["docs/a.md"]);
@@ -253,7 +249,7 @@ describe("a page among a pane's documents", () => {
 
   it("is found among the pages of every panel that was read, or that a reload left in storage, with the tab its pane was last seen in", () => {
     const { panels } = store({ "ovis:pane-docs:p2": JSON.stringify({ v: 2, tab_id: "t2", tabs: [{ id: "x", kind: "web", url: PAGE, panel_id: "bp_two" }, { id: "y", kind: "file", path: "a.md" }] }) });
-    panels.open("local", pane("p1"), web("http://localhost:3000/"), false);
+    panels.open("local", pane("p1"), web("http://localhost:3000/"));
     const found = (): string[] => panels.pages().map((stands) => `${stands.paneId} ${stands.tabId} ${stands.doc.url} ${stands.doc.panelId} ${stands.asked}`);
     expect(found()).toEqual(["p1 t1 http://localhost:3000/ undefined true"]);
     panels.observe([roster([pane("p1"), pane("p2", "t2")])]);
@@ -268,17 +264,16 @@ describe("the documents an edit takes out of a panel", () => {
     return left;
   };
 
-  it("are told: a tab closed, a document the pane's next one took the place of, one pushed out past the most, and each tab of a panel closed whole", () => {
+  it("are told: a tab closed, one pushed out past the most, and each tab of a panel closed whole", () => {
     const { panels } = store();
     const left = heard(panels);
-    panels.open("local", pane("p1"), web("http://localhost:5173/"), false);
-    panels.open("local", pane("p1"), file("a.md"), true);
-    panels.open("local", pane("p1"), file("b.md"), true);
-    expect(left).toEqual(["local p1 t1 a.md"]);
+    panels.open("local", pane("p1"), web("http://localhost:5173/"));
+    panels.open("local", pane("p1"), file("b.md"));
+    expect(left).toEqual([]);
     panels.closeTab("local", pane("p1"), panels.of("local", pane("p1"))!.tabs[0]!.id);
-    expect(left).toEqual(["local p1 t1 a.md", "local p1 t1 http://localhost:5173/"]);
-    for (let index = 0; index < MAX_DOC_TABS; index++) panels.open("local", pane("p1"), file(`f${index}.md`), false);
-    expect(left).toEqual(["local p1 t1 a.md", "local p1 t1 http://localhost:5173/", "local p1 t1 b.md"]);
+    expect(left).toEqual(["local p1 t1 http://localhost:5173/"]);
+    for (let index = 0; index < MAX_DOC_TABS; index++) panels.open("local", pane("p1"), file(`f${index}.md`));
+    expect(left).toEqual(["local p1 t1 http://localhost:5173/", "local p1 t1 b.md"]);
     left.length = 0;
     panels.close("local", pane("p1"));
     expect(left).toEqual(Array.from({ length: MAX_DOC_TABS }, (_, index) => `local p1 t1 f${index}.md`));
@@ -287,7 +282,7 @@ describe("the documents an edit takes out of a panel", () => {
   it("names the tab its pane is in now, not the one the record last saw", () => {
     const { panels } = store();
     const left = heard(panels);
-    panels.open("local", pane("p1"), web("http://localhost:5173/"), false);
+    panels.open("local", pane("p1"), web("http://localhost:5173/"));
     panels.close("local", pane("p1", "t7"));
     expect(left).toEqual(["local p1 t7 http://localhost:5173/"]);
   });
@@ -295,9 +290,9 @@ describe("the documents an edit takes out of a panel", () => {
   it("are none where a document only stays, moves with its pane, or was taken out in another window", () => {
     const { panels, kept } = store();
     const left = heard(panels);
-    panels.open("local", pane("p1"), web("http://localhost:5173/"), false);
-    panels.open("local", pane("p1"), file("src/app.ts"), false);
-    panels.open("local", pane("p1"), file("src/app.ts:60"), false);
+    panels.open("local", pane("p1"), web("http://localhost:5173/"));
+    panels.open("local", pane("p1"), file("src/app.ts"));
+    panels.open("local", pane("p1"), file("src/app.ts:60"));
     panels.located("local", pane("p1"), panels.of("local", pane("p1"))!.tabs[1]!.id, "/r/src/app.ts");
     panels.resize("local", pane("p1"), 0.3);
     panels.moved("local", "p1", "p9");
@@ -312,9 +307,9 @@ describe("the documents an edit takes out of a panel", () => {
   it("leave the tab holding a document for as long as a panel beside another of its panes holds it", () => {
     const { panels } = store();
     const page = web("http://localhost:5173/");
-    panels.open("local", pane("p1"), page, false);
-    panels.open("local", pane("p2"), page, false);
-    panels.open("local", pane("p3", "t2"), file("a.md"), false);
+    panels.open("local", pane("p1"), page);
+    panels.open("local", pane("p2"), page);
+    panels.open("local", pane("p3", "t2"), file("a.md"));
     expect(panels.holds("local", "t1", page)).toBe(true);
     expect(panels.holds("local", "t2", page)).toBe(false);
     expect(panels.holds("other-pc", "t1", page)).toBe(false);
@@ -328,7 +323,7 @@ describe("the documents an edit takes out of a panel", () => {
     const { panels } = store();
     const left: string[] = [];
     const stop = panels.onLeft((_machineId, _from, doc) => { left.push(shownAs(doc)); });
-    panels.open("local", pane("p1"), file("a.md"), false);
+    panels.open("local", pane("p1"), file("a.md"));
     stop();
     panels.close("local", pane("p1"));
     expect(left).toEqual([]);
@@ -338,7 +333,7 @@ describe("the documents an edit takes out of a panel", () => {
 describe("closing", () => {
   it("puts the neighbour of the closed tab in front and takes the record away with the last tab", () => {
     const { panels, raw } = store();
-    for (const name of ["a.md", "b.md", "c.md"]) panels.open("local", pane("p1"), file(name), false);
+    for (const name of ["a.md", "b.md", "c.md"]) panels.open("local", pane("p1"), file(name));
     const [a, b, c] = panels.of("local", pane("p1"))!.tabs.map((tab) => tab.id) as [string, string, string];
     panels.closeTab("local", pane("p1"), c);
     expect(front(panels)).toBe("b.md");
@@ -354,18 +349,18 @@ describe("closing", () => {
 describe("the path a file is kept under", () => {
   it("becomes the full path the PC named, so a reload does not read it from wherever the pane then is", () => {
     const { panels, record } = store();
-    panels.open("local", pane("p1"), file("docs/a.md#L6"), true);
+    panels.open("local", pane("p1"), file("docs/a.md#L6"));
     const tab = panels.of("local", pane("p1"))!.tabs[0]!.id;
     panels.located("local", pane("p1"), tab, "/r/docs/a.md");
-    expect((record()!["tabs"] as unknown[])[0]).toEqual({ id: tab, kind: "file", path: "/r/docs/a.md#L6", from: "docs/a.md#L6", reused: true });
+    expect((record()!["tabs"] as unknown[])[0]).toEqual({ id: tab, kind: "file", path: "/r/docs/a.md#L6", from: "docs/a.md#L6" });
   });
 
   it("answers to the spelling it was first asked for by with the same tab, and asks for that spelling again: the pane's folder may have changed", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), file("docs/a.md"), false);
+    panels.open("local", pane("p1"), file("docs/a.md"));
     const tab = panels.of("local", pane("p1"))!.tabs[0]!.id;
     panels.located("local", pane("p1"), tab, "/r/docs/a.md");
-    panels.open("local", pane("p1"), file("docs/a.md:12"), false);
+    panels.open("local", pane("p1"), file("docs/a.md:12"));
     expect(panels.of("local", pane("p1"))!.tabs.map((held) => [held.id, held.doc])).toEqual([[tab, { kind: "file", path: "docs/a.md:12" }]]);
     panels.located("local", pane("p1"), tab, "/other/docs/a.md");
     expect(names(panels)).toEqual(["/other/docs/a.md:12"]);
@@ -373,10 +368,10 @@ describe("the path a file is kept under", () => {
 
   it("keeps the full path, and the first spelling, when it is asked for by the full path again", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), file("docs/a.md"), false);
+    panels.open("local", pane("p1"), file("docs/a.md"));
     const tab = panels.of("local", pane("p1"))!.tabs[0]!.id;
     panels.located("local", pane("p1"), tab, "/r/docs/a.md");
-    panels.open("local", pane("p1"), file("/r/docs/a.md#L3"), false);
+    panels.open("local", pane("p1"), file("/r/docs/a.md#L3"));
     expect(panels.of("local", pane("p1"))!.tabs.map((held) => [held.id, held.doc])).toEqual([[tab, { kind: "file", path: "/r/docs/a.md#L3", from: "docs/a.md" }]]);
   });
 });
@@ -384,14 +379,14 @@ describe("the path a file is kept under", () => {
 describe("a panel and the pane it stands beside", () => {
   it("is not drawn beside another terminal that was given the pane's ID", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), file("a.md"), false);
+    panels.open("local", pane("p1"), file("a.md"));
     expect(panels.of("local", pane("p1", "t1", "other:term"))).toBeNull();
     expect(panels.of("local", pane("p1", "t1", ""))).not.toBeNull();
   });
 
   it("goes with a pane herdr moved under a new ID", () => {
     const { panels, raw } = store();
-    panels.open("local", pane("p1"), file("a.md"), false);
+    panels.open("local", pane("p1"), file("a.md"));
     panels.moved("local", "p1", "p9");
     expect(raw()).toBeNull();
     expect(names(panels, pane("p9", "t1", "p1:term"))).toEqual(["a.md"]);
@@ -399,7 +394,7 @@ describe("a panel and the pane it stands beside", () => {
 
   it("follows its terminal to the ID a roster shows it under", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), file("a.md"), false);
+    panels.open("local", pane("p1"), file("a.md"));
     panels.observe([roster([pane("p7", "t4", "p1:term"), pane("p2")])]);
     expect(names(panels, pane("p7", "t4", "p1:term"))).toEqual(["a.md"]);
     expect(panels.of("local", pane("p2"))).toBeNull();
@@ -407,9 +402,9 @@ describe("a panel and the pane it stands beside", () => {
 
   it("moves beside another pane of its tab when its pane closes, joining the documents already there", () => {
     const { panels } = store();
-    panels.open("local", pane("p1"), file("a.md"), false);
-    panels.open("local", pane("p1"), file("shared.md"), false);
-    panels.open("local", pane("p2"), file("shared.md"), false);
+    panels.open("local", pane("p1"), file("a.md"));
+    panels.open("local", pane("p1"), file("shared.md"));
+    panels.open("local", pane("p2"), file("shared.md"));
     panels.observe([roster([pane("p2"), pane("p3", "t2")])]);
     expect(names(panels, pane("p2"))).toEqual(["shared.md", "a.md"]);
     expect(panels.of("local", pane("p3", "t2"))).toBeNull();
@@ -417,12 +412,12 @@ describe("a panel and the pane it stands beside", () => {
 
   it("leaves the record where it was when storage refuses the one it would move to", () => {
     const moved = store({}, "L1", ["ovis:pane-docs:p9"]);
-    moved.panels.open("local", pane("p1"), file("a.md"), false);
+    moved.panels.open("local", pane("p1"), file("a.md"));
     moved.panels.moved("local", "p1", "p9");
     expect(moved.record("ovis:pane-docs:p1")).not.toBeNull();
 
     const closed = store({}, "L1", ["ovis:pane-docs:p2"]);
-    closed.panels.open("local", pane("p1"), file("a.md"), false);
+    closed.panels.open("local", pane("p1"), file("a.md"));
     closed.panels.observe([roster([pane("p2")])]);
     expect(closed.record("ovis:pane-docs:p1")).not.toBeNull();
     expect(names(closed.panels, pane("p2"))).toEqual(["a.md"]);
@@ -430,7 +425,7 @@ describe("a panel and the pane it stands beside", () => {
 
   it("goes when the last pane of its tab closes", () => {
     const { panels, raw } = store();
-    panels.open("local", pane("p1"), file("a.md"), false);
+    panels.open("local", pane("p1"), file("a.md"));
     panels.observe([roster([pane("p3", "t2")])]);
     expect(raw()).toBeNull();
     expect(panels.of("local", pane("p3", "t2"))).toBeNull();
@@ -438,7 +433,7 @@ describe("a panel and the pane it stands beside", () => {
 
   it("finds after a reload the panel of a pane that closed while the page was away", () => {
     const { panels: before, kept } = store();
-    before.open("local", pane("p1"), file("a.md"), false);
+    before.open("local", pane("p1"), file("a.md"));
     const { panels } = store(Object.fromEntries(kept));
     panels.observe([roster([pane("p2")])]);
     expect(names(panels, pane("p2"))).toEqual(["a.md"]);
@@ -450,14 +445,14 @@ describe("a panel and the pane it stands beside", () => {
     ["a roster of another herdr", roster([pane("p2")], {}, "L0")],
   ])("is left where it is by %s, which proves nothing", (_what, machine) => {
     const { panels } = store();
-    panels.open("local", pane("p1"), file("a.md"), false);
+    panels.open("local", pane("p1"), file("a.md"));
     panels.observe([machine]);
     expect(names(panels)).toEqual(["a.md"]);
   });
 
   it("keeps the tab and terminal of its pane as the roster last showed them", () => {
     const { panels, record } = store();
-    panels.open("local", pane("p1", "t1", ""), file("a.md"), false);
+    panels.open("local", pane("p1", "t1", ""), file("a.md"));
     expect(record()).toMatchObject({ tab_id: "t1", terminal_id: null });
     panels.observe([roster([pane("p1", "t5")])]);
     expect(record()).toMatchObject({ tab_id: "t5", terminal_id: "p1:term" });
@@ -469,7 +464,7 @@ describe("subscribers", () => {
     const { panels, kept } = store();
     let heard = 0;
     const stop = panels.subscribe(() => { heard += 1; });
-    panels.open("local", pane("p1"), file("a.md"), false);
+    panels.open("local", pane("p1"), file("a.md"));
     expect(heard).toBe(1);
     kept.set(KEY, JSON.stringify({ v: 1, tabs: [{ id: "x", kind: "file", path: "/r/other.md" }] }));
     expect(names(panels)).toEqual(["a.md"]);
@@ -487,8 +482,8 @@ describe("subscribers", () => {
     const told: string[][] = [];
     panels.subscribe(() => { drawn += 1; });
     const stop = panels.onOutside((left) => { told.push(left.map((gone) => `${gone.machineId} ${gone.paneId} ${gone.tabId} ${shownAs(gone.doc)}`)); });
-    panels.open("local", pane("p1"), web("http://localhost:5173/"), false);
-    panels.open("local", pane("p1"), file("a.md"), false);
+    panels.open("local", pane("p1"), web("http://localhost:5173/"));
+    panels.open("local", pane("p1"), file("a.md"));
     const before = kept.get(KEY)!;
     const after = JSON.stringify({ v: 1, tab_id: "t1", tabs: [{ id: "x", kind: "file", path: "a.md" }, { id: "y", kind: "file", path: "b.md" }] });
     kept.set(KEY, after);
@@ -525,8 +520,8 @@ describe("subscribers", () => {
     const told: string[] = [];
     panels.onOutside((left) => { told.push(...left.map((gone) => `${gone.paneId} ${shownAs(gone.doc)}`)); });
     const page = web("http://localhost:5173/");
-    panels.open("local", pane("p1"), page, false);
-    panels.open("local", pane("p2"), page, false);
+    panels.open("local", pane("p1"), page);
+    panels.open("local", pane("p2"), page);
     const before = kept.get(KEY)!;
     kept.delete(KEY);
     panels.outside({ key: KEY, before, after: null });
