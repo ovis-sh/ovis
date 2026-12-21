@@ -8,6 +8,7 @@ import { ACTIVE_LATE_DAYS, COUNTS_LATE_DAYS, emptyUsage, harnessOf, TELEMETRY_CO
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
 import { telemetrySettingsSnapshot } from "../../web/src/lib/settings.ts";
 import { DEFAULT_SETTINGS, type Settings } from "../../web/src/lib/settings-model.ts";
+import { countRuntime } from "../runtime/quality.ts";
 import { handleTelemetryRequest, Telemetry } from "./telemetry.ts";
 import { COUNTS_SETTLE_MS, installMethod, telemetryBlocked, USAGE_RESEND_MS, visitSurface, type VisitPane } from "./telemetry-records.ts";
 
@@ -2236,4 +2237,24 @@ describe("agents and answers", () => {
     await telemetry.active([{ agent: "claude", ovis: true, version: "2.1.0" }]);
     expect(telemetry.status().active.usage).toEqual(emptyUsage());
   });
+});
+
+test("local runtime diagnostics require opt-in, the notice and an enabled switch", () => {
+  const log = spyOn(console, "info").mockImplementation(() => {});
+  try {
+    for (const mode of ["default", "no notice", "off", "environment", "enabled"]) {
+      const { telemetry } = setup({ runtime: "herdr-core", env: {
+        ...(mode !== "default" && { OVIS_RUNTIME_METRICS: "1" }),
+        ...(mode === "environment" && { DO_NOT_TRACK: "1" }),
+      } });
+      if (mode !== "no notice") telemetry.change({ notice_seen: true, notice_version: NOTICE_VERSION });
+      telemetry.start();
+      countRuntime("move_committed");
+      if (mode === "off") telemetry.change({ enabled: false });
+      telemetry.stop();
+    }
+    expect(log.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+      { event: "runtime.quality", runtime: "herdr-core", counts: { move_committed: 1 } },
+    ]);
+  } finally { log.mockRestore(); }
 });

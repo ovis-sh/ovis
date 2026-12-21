@@ -14,6 +14,7 @@
  * Only the real entrypoint (index.ts) makes one of these, so tests and a remote PC's bridge
  * send nothing.
  */
+import { localQuality } from "../runtime/quality.ts";
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -360,6 +361,7 @@ export class Telemetry {
    * tells them again, and no version it replaced (known only from before the off).
    */
   private forgetUnsent(): void {
+    this.quality?.reset();
     this.saved.active = [];
     this.saved.counts = [];
     this.saved.settings = null;
@@ -643,8 +645,19 @@ export class Telemetry {
     return { clear: () => clearTimeout(timer) };
   }
 
-  start(): void { this.schedule(START_DELAY_MS); }
-  stop(): void { clearTimeout(this.timer); this.abort?.abort(); this.activeTimer?.clear(); this.activeAbort?.abort(); this.countsTimer?.clear(); this.countsAbort?.abort(); }
+  private quality: ReturnType<typeof localQuality> | undefined;
+  start(): void {
+    this.schedule(START_DELAY_MS);
+    if (this.options.env["OVIS_RUNTIME_METRICS"] === "1" && !this.blocked()) {
+      this.quality ??= localQuality(this.options.runtime ?? "herdr", () => this.countingUsage());
+    }
+  }
+  stop(): void {
+    const quality = this.quality;
+    this.quality = undefined;
+    quality?.stop();
+    clearTimeout(this.timer); this.abort?.abort(); this.activeTimer?.clear(); this.activeAbort?.abort(); this.countsTimer?.clear(); this.countsAbort?.abort();
+  }
 
   active(agents: readonly VisitPane[] | Promise<readonly VisitPane[]>, visit: { surface?: TelemetrySurface | null | undefined; ingress?: TelemetryIngress | null | undefined } = {}): Promise<void> {
     const day = utcDay(this.now());
