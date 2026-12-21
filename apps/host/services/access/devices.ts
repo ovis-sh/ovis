@@ -448,7 +448,7 @@ export class DeviceStore {
     tailnet.allow(id);
   }
 
-  revoke(id: string, by: DeviceRemovedEvent["by"] = "pc"): boolean { return this.core.revocations.revoke(id, by); }
+  revoke(id: string, by?: DeviceRemovedEvent["by"]): boolean { return this.core.revocations.revoke(id, by); }
 
   /**
    * Called after revokeAll saves the empty registry, so a listener sees the committed removal.

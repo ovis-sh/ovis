@@ -22,10 +22,13 @@ import { DeviceMatching } from "./device-matching.ts";
 import { DevicePairing } from "./device-pairing.ts";
 import { type AccountTombstone, addedByMember, pairedHere, type StoredDevice, storedDevice } from "./device-registry.ts";
 import { DeviceRegistryLoad } from "./device-registry-load.ts";
-import { describe, DeviceRemovals, type RemovalPorts } from "./device-removals.ts";
-import { DeviceRevocations, type RevocationPorts } from "./device-revocations.ts";
+import { describe, DeviceRemovals } from "./device-removals.ts";
+import { DeviceRevocations } from "./device-revocations.ts";
 import { type DeviceStoreState, readTombstones, tailnetNodesOf, tombstoneApplies } from "./device-store-parts.ts";
 import type { DeviceStore } from "./devices.ts";
+
+/** The public members of a DeviceStore that tests replace on it, by a spy or a getter of their own. */
+type ReplaceableMembers = Pick<DeviceStore, "account" | "accountPolicyActive" | "failsClosed" | "opensAll" | "sessionRow" | "settleMovedRows">;
 
 export interface DeviceStoreCoreOptions {
   readonly stateDir: string;
@@ -68,7 +71,7 @@ export class DeviceStoreCore {
   private readonly foreignSibling: boolean;
   private readonly legacyCredential: DeviceStoreCoreOptions["siblingLegacyCredential"];
 
-  constructor(private readonly store: DeviceStore, private readonly state: DeviceStoreState, options: DeviceStoreCoreOptions) {
+  constructor(private readonly store: ReplaceableMembers, private readonly state: DeviceStoreState, options: DeviceStoreCoreOptions) {
     this.pc = options.pc;
     this.stateDir = options.stateDir;
     this.revokeAllPath = join(options.stateDir, "revoke-all.json");
@@ -78,9 +81,9 @@ export class DeviceStoreCore {
     this.foreignSibling = options.foreignSibling;
     this.legacyCredential = options.siblingLegacyCredential;
     this.pairing = new DevicePairing(state, this);
-    this.revocations = new DeviceRevocations(state, this.revocationPorts());
+    this.revocations = new DeviceRevocations(state, this);
     this.accountRows = new DeviceAccountRows(state, this);
-    this.removals = new DeviceRemovals(state, this.removalPorts());
+    this.removals = new DeviceRemovals(state, this);
     this.matching = new DeviceMatching(state, this);
     this.enrollment = new DeviceEnrollment(state, this);
     this.admission = new DeviceAdmission(state, this);
@@ -90,7 +93,7 @@ export class DeviceStoreCore {
     this.listeners = new DeviceListeners(state, this);
   }
 
-  // Asked on the store, never answered here: tests replace these members there, and must be heard by every group.
+  // Asked on the store at each call, never answered here, so that a replaced member answers every group too.
   account(): string | null { return this.store.account(); }
   opensAll(): boolean { return this.store.opensAll(); }
   get failsClosed(): boolean { return this.store.failsClosed; }
@@ -267,32 +270,4 @@ export class DeviceStoreCore {
   readPendingTombstones(): AccountTombstone[] | null { return readTombstones(this.pendingTombstonePath); }
   writePendingTombstones(tombstones: readonly AccountTombstone[]): void { writePrivateState(this.pendingTombstonePath, { v: 1, tombstones }); }
   removePendingTombstones(): void { rmSync(this.pendingTombstonePath, { force: true }); }
-
-  private revocationPorts(): RevocationPorts {
-    return {
-      pc: () => this.pc, revokeAllPath: () => this.revokeAllPath, joinedRows: () => this.joinedRows, seenNodeIds: () => this.tailnet?.seenIds(), rawGated: () => this.rawGated, failsClosed: () => this.failsClosed,
-      holdsCode: id => this.state.pending?.holders.has(id) === true, assertWritable: () => this.assertWritable(), anyRow: id => this.anyRow(id),
-      stale: device => this.stale(device), nextStamp: now => this.loading.nextStamp(now), keepOutNodesOf: rows => this.keepOutNodesOf(rows),
-      keepOutTailnetNodes: nodes => this.keepOutTailnetNodes(nodes), tombstone: (rows, now) => this.tombstone(rows, now), drop: (gone, by) => this.removals.drop(gone, by),
-      dropWaiting: keys => this.removals.dropWaiting(keys), closeAccountSessions: id => this.accountRows.closeAccountSessions(id),
-      endPairing: (match, why) => this.pairing.endPairing(match, why), voidPending: why => this.pairing.voidPending(why),
-      save: (devices, gateClosedAt) => this.save(devices, gateClosedAt), announceRemoval: (device, by) => this.removals.announceRemoval(device, by),
-      clearAccountBinding: (reason, by, expectedBinding) => this.accountRows.clearAccountBinding(reason, by, expectedBinding), endAccountRows: reason => this.accountRows.endAccountRows(reason),
-      tellGateClosed: () => this.listeners.tellGateClosed(), recheckListedSessions: () => this.accountRows.recheckListedSessions(), joinedAsStored: row => this.joinedAsStored(row),
-    };
-  }
-
-  private removalPorts(): RemovalPorts {
-    return {
-      opensAll: () => this.opensAll(), account: () => this.account(), joinedRows: () => this.joinedRows, assertAccountWritable: () => this.assertAccountWritable(),
-      resumeRevokeAll: () => this.revocations.resumeRevokeAll(), deny: (keys, write) => this.revocations.deny(keys, write), keepOut: rows => this.revocations.keepOut(rows),
-      dropBeforeWrite: (gone, by, joined) => this.revocations.dropBeforeWrite(gone, by, joined), closeAccountSessions: id => this.accountRows.closeAccountSessions(id),
-      keepOutNodesOf: rows => this.keepOutNodesOf(rows), save: (devices, gateClosedAt) => this.save(devices, gateClosedAt), endPairing: (match, why) => this.pairing.endPairing(match, why),
-      codeOver: (pending, now) => this.pairing.codeOver(pending, now), revoke: (id, by) => this.store.revoke(id, by), rowsOfKey: key => this.rowsOfKey(key), later: (a, b) => this.later(a, b),
-      tombstones: () => this.tombstones, isTombstoned: key => this.isTombstoned(key), writeTombstones: next => this.writeTombstones(next),
-      readPendingTombstones: () => this.readPendingTombstones(),
-      writePendingTombstones: tombstones => this.writePendingTombstones(tombstones),
-      removePendingTombstones: () => this.removePendingTombstones(),
-    };
-  }
 }
