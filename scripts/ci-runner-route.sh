@@ -16,8 +16,7 @@ event="${EVENT_NAME:-}"
 # opt-in: unset or anything else is the hosted image, and deleting it is the way back): then they take a
 # same-repository pull request's route (route_pull_request), the pool while its queue is short, and Fast checks and
 # Integration tests its preferred labels (prefer), and its Rust PTY host the Rust runners by a pull request's rule
-# (route_rust). Its Native Windows install has an opt-in of its own (CI_QUEUE_WINVM, below), and
-# CI_LINUX_SELF_HOSTED_LABELS does not move it.
+# (route_rust). CI_LINUX_SELF_HOSTED_LABELS does not move it.
 queue_pool=false
 if [[ "$event" == merge_group && "${QUEUE_SELF_HOSTED:-}" == true ]]; then queue_pool=true; fi
 requested="${REQUESTED_LABELS:-}"
@@ -176,12 +175,11 @@ api() {
   return 1
 }
 
-# Prints "<longest wait> <live> <longest Rust wait> <winvm taken>": the seconds the longest-waiting queued job of
+# Prints "<longest wait> <live> <longest Rust wait>": the seconds the longest-waiting queued job of
 # the pool has waited for a runner (a day at most: GitHub drops it then), how many jobs that can only run on the
-# pool's label and started within the last hour are running, the seconds the longest-waiting queued job that
-# asks for the Rust runners' label has waited, and how many jobs that name winvm's label are queued, or started
-# within the last hour and running. A job "in progress" for longer is a stale record (some stay so for days), not
-# a runner; so is a run nothing has updated for a day, which is not read. One read serves all three routes. Then, for
+# pool's label and started within the last hour are running, and the seconds the longest-waiting queued job that
+# asks for the Rust runners' label has waited. A job "in progress" for longer is a stale record (some stay so for
+# days), not a runner; so is a run nothing has updated for a day, which is not read. One read serves both routes. Then, for
 # the preferred labels of Fast checks and of Integration tests and for the VM runners' labels, "<longest wait> <live>"
 # of the jobs that ask for one of their own labels (0 0 when none are set); then how many jobs asking for the VM runners'
 # labels are queued, then how many jobs asking for Integration tests' preferred labels are; then the last tier's
@@ -192,20 +190,22 @@ api() {
 # how many jobs asking for the common label are queued and started since that count (counted with CI_LINUX_COMMON_LABELS
 # deleted too: jobs it routed there before still hold CI-only runners); then how many jobs have waited overflow_age for
 # ubuntu-24.04; last, how many runs of ci.yml that started before this one are still in Detect changes and will queue
-# their jobs for the common label, and how many of those may take winvm.
+# their jobs for the common label. Only a list that shows that job unfinished says so: GitHub creates a run's other jobs
+# once it ends, and a list that is empty or holds only others may be one it has not filled yet, which predicts nothing.
 pool_jobs() {
-  local runs me run_event run_started run_head run_path detecting ahead=0 winvm_ahead=0 id jobs counts wait live rust win fw fl iw il vw vl vq iq ow ol vs cq cs own sw sl cw cl lq ls hosted_slow longest=0 running=0 rust_longest=0 winvm_taken=0 fast_wait=0 fast_live=0 integration_wait=0 integration_live=0 vm_wait=0 vm_live=0 vm_queued=0 integration_queued=0 overflow_wait=0 overflow_live=0 vm_started=0 vm_ci_queued=0 vm_ci_started=0 vm_own_ci=0 vm_shared_wait=0 vm_shared_live=0 vm_ci_wait=0 vm_ci_live=0 common_queued=0 common_started=0 hosted_backlog=0
+  local runs me run_event run_started run_head run_path detecting ahead=0 id jobs counts wait live rust fw fl iw il vw vl vq iq ow ol vs cq cs own sw sl cw cl lq ls hosted_slow longest=0 running=0 rust_longest=0 fast_wait=0 fast_live=0 integration_wait=0 integration_live=0 vm_wait=0 vm_live=0 vm_queued=0 integration_queued=0 overflow_wait=0 overflow_live=0 vm_started=0 vm_ci_queued=0 vm_ci_started=0 vm_own_ci=0 vm_shared_wait=0 vm_shared_live=0 vm_ci_wait=0 vm_ci_live=0 common_queued=0 common_started=0 hosted_backlog=0
   # The lists filtered by status can leave out a run that started a minute or two before (seen live: a merge queue run
   # whose six VM jobs had run for 70 s was missing; github.com/orgs/community/discussions/53266), so the newest runs,
   # unfiltered, are read too.
-  # "<id> <event> <start, epoch seconds> <head repository> <workflow file>"; a re-run starts at its new attempt
+  # "<id> <event> <start, epoch seconds> <head repository> <workflow file>"; a re-run starts at its new attempt, and
+  # where the lists disagree about a run its newest start counts
   local line='select(now - (.updated_at | fromdateiso8601) < 86400)
     | "\(.id) \(.event // "-") \(.run_started_at // .created_at // .updated_at | fromdateiso8601) \(.head_repository.full_name // "-") \(.path // "-")"'
   runs=$( { for status in in_progress queued; do
     api "repos/$REPOSITORY/actions/runs?status=$status&per_page=100" | jq -r ".workflow_runs[] | $line" || exit 1
   done
   api "repos/$REPOSITORY/actions/runs?per_page=100" once | jq -r ".workflow_runs[] | select(.status == \"in_progress\" or .status == \"queued\") | $line" || exit 1
-  } | sort -nu -k1,1) || return 1
+  } | sort -k1,1n -k3,3nr | awk '$1 != last { print; last = $1 }') || return 1
   # this run's own start: empty when the lists do not show it, and then any other run counts as an earlier one
   me=$(awk -v id="${GITHUB_RUN_ID:-}" '$1 == id { print $3; exit }' <<<"$runs")
   while read -r id run_event run_started run_head run_path; do
@@ -235,14 +235,11 @@ pool_jobs() {
           and age(.started_at) < $live)] | length) as $running
       | ([$all[] | select(.status == "queued" and ([.labels[] | ascii_downcase] | index($rust) != null))
           | age(.created_at) | select(. < 86400)] | max // 0 | floor) as $rust_wait
-      | ([$all[] | select([.labels[] | ascii_downcase] | index("self-hosted-ovis-win") != null)
-          | select(.status == "queued" or (.status == "in_progress" and age(.started_at) < $live))] | length) as $win
-      | "\($wait) \($running) \($rust_wait) \($win) \(preferred($all; $fast)) \(preferred($all; $integration)) \(preferred($all; $vm)) \(queued($all; $vm)) \(queued($all; $integration)) \(preferred($all; $overflow)) \(started($all; $vm; $since)) \(queued($all; ["ovis-vm-ci"])) \(started($all; ["ovis-vm-ci"]; $since)) \(if $self then [$all[] | select(.status == "in_progress" and age(.started_at) < $live and ([.labels[] | ascii_downcase] | index("ovis-vm-ci") != null))] | length else 0 end) \(preferred($all; [$vm[] | select(ascii_downcase != "ovis-vm-ci")])) \(preferred($all; ["ovis-vm-ci"])) \(queued($all; $common)) \(started($all; $common; $since)) \($hosted_backlog) \(if all($all[]; .name == "Detect changes") then 1 else 0 end)"' <<<"$jobs") || return 1
-    read -r wait live rust win fw fl iw il vw vl vq iq ow ol vs cq cs own sw sl cw cl lq ls hosted_slow detecting <<<"$counts"
+      | "\($wait) \($running) \($rust_wait) \(preferred($all; $fast)) \(preferred($all; $integration)) \(preferred($all; $vm)) \(queued($all; $vm)) \(queued($all; $integration)) \(preferred($all; $overflow)) \(started($all; $vm; $since)) \(queued($all; ["ovis-vm-ci"])) \(started($all; ["ovis-vm-ci"]; $since)) \(if $self then [$all[] | select(.status == "in_progress" and age(.started_at) < $live and ([.labels[] | ascii_downcase] | index("ovis-vm-ci") != null))] | length else 0 end) \(preferred($all; [$vm[] | select(ascii_downcase != "ovis-vm-ci")])) \(preferred($all; ["ovis-vm-ci"])) \(queued($all; $common)) \(started($all; $common; $since)) \($hosted_backlog) \(if any($all[]; .name == "Detect changes" and .status != "completed") then 1 else 0 end)"' <<<"$jobs") || return 1
+    read -r wait live rust fw fl iw il vw vl vq iq ow ol vs cq cs own sw sl cw cl lq ls hosted_slow detecting <<<"$counts"
     if (( wait > longest )); then longest=$wait; fi
     if (( rust > rust_longest )); then rust_longest=$rust; fi
     running=$((running + live))
-    winvm_taken=$((winvm_taken + win))
     if (( fw > fast_wait )); then fast_wait=$fw; fi
     if (( iw > integration_wait )); then integration_wait=$iw; fi
     fast_live=$((fast_live + fl))
@@ -269,21 +266,18 @@ pool_jobs() {
       && { [ -z "$me" ] || (( run_started < me || (run_started == me && id < GITHUB_RUN_ID) )); }; then
       # a push to main mostly runs nothing again (Detect changes' covered), and a fork's run is GitHub-hosted
       if [[ "$run_event" == pull_request && "$run_head" == "$REPOSITORY" ]] || [[ "$run_event" == merge_group && "${QUEUE_SELF_HOSTED:-}" == true ]]; then ahead=$((ahead + 1)); fi
-      if [[ "$run_event" == merge_group || "$run_event" == push ]]; then winvm_ahead=$((winvm_ahead + 1)); fi
     fi
-    # the Rust route reads the scan only when opted in and the Windows route only while winvm waits; otherwise the
-    # Linux route's answer is enough to stop
+    # the Rust route reads the scan only when opted in; otherwise the Linux route's answer is enough to stop
     if [[ "$linux_labels" == '[]' ]] && (( longest > queue_limit )) && { [[ "${RUST_SELF_HOSTED:-}" != true ]] || (( rust_longest > rust_queue_limit )); } \
-      && { [[ -n "$winvm_why" ]] || (( winvm_taken + winvm_ahead > 0 )); } \
       && { [[ "$fast_prefer" == '[]' ]] || (( fast_wait > prefer_queue_limit )); } \
       && { [[ "$integration_prefer" == '[]' ]] || (( integration_wait > prefer_queue_limit )); } \
       && { [[ "$vm_labels" == '[]' ]] || { (( vm_shared_wait > vm_queue_limit )) && { [[ "$vm_ci_labels" == '[]' && "$hook_labels" == '[]' ]] || (( vm_ci_wait > vm_queue_limit )); }; }; } \
       && { [[ "$overflow_labels" == '[]' ]] || [[ "$event" != pull_request && "$queue_pool" != true ]] || (( overflow_wait > prefer_queue_limit )); }; then break; fi
   done <<<"$runs"
-  echo "$longest $running $rust_longest $winvm_taken $fast_wait $fast_live $integration_wait $integration_live $vm_wait $vm_live $vm_queued $integration_queued $overflow_wait $overflow_live $vm_started $vm_ci_queued $vm_ci_started $vm_own_ci $vm_shared_wait $vm_shared_live $vm_ci_wait $vm_ci_live $common_queued $common_started $hosted_backlog $ahead $winvm_ahead"
+  echo "$longest $running $rust_longest $fast_wait $fast_live $integration_wait $integration_live $vm_wait $vm_live $vm_queued $integration_queued $overflow_wait $overflow_live $vm_started $vm_ci_queued $vm_ci_started $vm_own_ci $vm_shared_wait $vm_shared_live $vm_ci_wait $vm_ci_live $common_queued $common_started $hosted_backlog $ahead"
 }
 
-# pool_jobs once for the three routes, the Linux and Rust ones each in a subshell: its answer, or "failed". Without a
+# pool_jobs once for the two routes, each in a subshell: its answer, or "failed". Without a
 # temporary file each route reads the jobs itself, as a run with only one route needing them always did.
 pool_file=$(mktemp 2>/dev/null) || pool_file=""
 trap '[ -z "$pool_file" ] || rm -f "$pool_file"' EXIT
@@ -293,7 +287,7 @@ pool_counts() {
   # only a whole answer counts: a cache the disk would not take (empty, cut short) is a failed read
   local counts
   counts=$(cat "$pool_file")
-  [[ "$counts" =~ ^[0-9]+(\ [0-9]+){26}$ ]] && echo "$counts"
+  [[ "$counts" =~ ^[0-9]+(\ [0-9]+){24}$ ]] && echo "$counts"
 }
 
 # Why the VM runners cannot take a run now, or nothing when they can (their heartbeat only: the queue comes after).
@@ -381,7 +375,7 @@ route_pull_request() {
     echo "linux=$hosted"
     return
   fi
-  read -r waited running _ _ _ _ _ _ vm_wait vm_live vm_queued _ overflow_wait overflow_live vm_started vm_ci_queued vm_ci_started vm_own_ci vm_shared_wait vm_shared_live vm_ci_wait vm_ci_live common_queued common_started hosted_backlog ahead _ <<<"$counts"
+  read -r waited running _ _ _ _ _ vm_wait vm_live vm_queued _ overflow_wait overflow_live vm_started vm_ci_queued vm_ci_started vm_own_ci vm_shared_wait vm_shared_live vm_ci_wait vm_ci_live common_queued common_started hosted_backlog ahead <<<"$counts"
   closed=$(overflow_closed "$overflow_wait" "$overflow_live")
   local last_why=""
   if [[ "$overflow_labels" != '[]' ]]; then last_why="; last tier: $closed"; fi
@@ -553,37 +547,6 @@ route_rust() {
   fi
 }
 
-# Native Windows install: winvm, the Windows 11 VM on the maintainer's PC, while its launcher says its one runner
-# waits for a job (scripts/self-hosted-runner/winvm-runner.sh writes the Unix time into the repository variable
-# CI_WINVM_READY every minute while it listens, and 0 once a job starts or it stops), for a merge queue run whose
-# repository opted winvm in (CI_QUEUE_WINVM "true", apart from the Linux jobs' CI_QUEUE_SELF_HOSTED: a queued change
-# runs on the maintainer's PC there, ovis-sh/ovis#5998) and a push: winvm runs one job a round,
-# and the merge queue waits on this required job, so a pull request's run keeps windows-latest and leaves winvm to the
-# queue. Anything else gets windows-latest: hosted_only, any pull request, another event (WINVM_READY is empty for a
-# workflow that calls ci.yml), a mark that is missing or older than three minutes, a job of winvm's label already queued
-# or running (winvm runs one job a round; a second would wait for the next round, or forever when the launcher stops
-# after the first), an earlier run still in Detect changes that may take it, or a jobs list the API does not give.
-# winvm_why is decided before the routes read the jobs, so their one read knows whether winvm's jobs matter: empty while
-# they do.
-windows_hosted='"windows-latest"'
-windows_labels='["self-hosted","self-hosted-ovis-win"]'
-ready="${WINVM_READY:-}"
-now=$(date +%s)
-winvm_why=""
-if [[ "${HOSTED_ONLY:-}" == true ]]; then
-  winvm_why="called with hosted_only"
-elif [[ "$event" == pull_request || "$event" == pull_request_target ]]; then
-  winvm_why="a pull request: winvm is kept for the merge queue"
-elif [[ "$event" == merge_group && "${QUEUE_WINVM:-}" != true ]]; then
-  winvm_why="a merge queue run, and CI_QUEUE_WINVM does not opt winvm in"
-elif [[ "$event" != merge_group && "$event" != push ]]; then
-  winvm_why="${event:-no event}"
-elif ! [[ "$ready" =~ ^[1-9][0-9]{0,11}$ ]]; then
-  winvm_why="winvm's runner is not waiting for a job (CI_WINVM_READY ${ready:-unset})"
-elif (( now - ready > 180 || ready - now > 60 )); then
-  winvm_why="winvm's runner last said it was waiting $((now - ready))s ago"
-fi
-
 line=$(route_linux)
 # the Linux jobs' route for Fast checks and Integration tests when the browser jobs alone go to the VM runners
 pool_line=$(sed -n 's/^pool=//p' <<<"$line")
@@ -653,22 +616,22 @@ elif [[ ("$event" == pull_request || "$event" == push) && -z "$pool_line" && "$l
     echo "::warning::repository variable CI_FAST_SELF_HOSTED_LABELS must be a JSON array of strings that contains \"self-hosted\", got: $fast_labels; Fast checks follow the Linux jobs" >&2
   fi
 else
-  fast=$(prefer "Fast checks" CI_FAST_SELF_HOSTED_LABELS "$fast_labels" 4)
+  fast=$(prefer "Fast checks" CI_FAST_SELF_HOSTED_LABELS "$fast_labels" 3)
 fi
 echo "fast=$fast"
 echo "$rust_line"
-echo "integration=$(prefer "Integration tests" CI_INTEGRATION_SELF_HOSTED_LABELS "${INTEGRATION_LABELS:-}" 6)"
+echo "integration=$(prefer "Integration tests" CI_INTEGRATION_SELF_HOSTED_LABELS "${INTEGRATION_LABELS:-}" 5)"
 # The herdr-core live contract takes the fastest machines' labels like Integration tests, but
 # only while none of their jobs runs or waits: the workflow token cannot count their runners, and this run's own Fast
 # checks and Integration tests may already fill them. Otherwise it takes a free VM runner
 # (hc_line), else GitHub-hosted. It never takes the shared pool, where it took a slot of every run.
-hc=$(prefer "herdr-core live contract" CI_INTEGRATION_SELF_HOSTED_LABELS "${INTEGRATION_LABELS:-}" 6)
+hc=$(prefer "herdr-core live contract" CI_INTEGRATION_SELF_HOSTED_LABELS "${INTEGRATION_LABELS:-}" 5)
 if [[ "$hc" != "$linux" ]]; then
   # prefer read the jobs already, so this is its cached answer
   read -r -a all <<<"$(pool_counts || true)"
   # how many jobs wait, not the longest wait: a job queued less than a second ago, or with no time, waits 0 s
-  if (( ${#all[@]} < 12 || all[11] > 0 || all[7] > 0 )); then
-    echo "herdr-core live contract: the fastest machines' labels are in use (${all[11]:-unknown} queued, ${all[7]:-unknown} running)" >&2
+  if (( ${#all[@]} < 11 || all[10] > 0 || all[6] > 0 )); then
+    echo "herdr-core live contract: the fastest machines' labels are in use (${all[10]:-unknown} queued, ${all[6]:-unknown} running)" >&2
     hc=$linux
   fi
 fi
@@ -680,24 +643,3 @@ echo "hc=$hc"
 # Hook kill tests: a CI-only VM when the route found one free for it (route_pull_request), else GitHub-hosted
 echo "hook=${hook_line:-$hosted}"
 if [[ -n "$hosted_shards" ]]; then echo "hosted_shards=$hosted_shards"; fi
-
-if [[ -n "$winvm_why" ]]; then
-  why=$winvm_why
-elif ! counts=$(pool_counts); then
-  why="could not read the jobs of winvm's label"
-elif read -r _ _ _ taken _ <<<"$counts"; (( taken > 0 )); then
-  # the read stops at the first run that settles every route, so this is how many it saw, at least one
-  why="$taken job(s) of winvm's label already queued or running"
-# runs that start together all find winvm free, since none of their Windows jobs exists yet: only the earliest takes it
-elif ahead=${counts##* }; (( ahead > 0 )); then
-  why="$ahead earlier run(s) in Detect changes may take winvm"
-# the read may have taken minutes: the mark is checked again against the clock now
-elif now=$(date +%s); (( now - ready > 180 || ready - now > 60 )); then
-  why="winvm's runner last said it was waiting $((now - ready))s ago"
-else
-  echo "Windows: self-hosted $windows_labels (winvm's runner said it was waiting $((now - ready))s ago)" >&2
-  echo "windows=$windows_labels"
-  exit 0
-fi
-echo "Windows: windows-latest ($why)" >&2
-echo "windows=$windows_hosted"

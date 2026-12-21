@@ -106,7 +106,7 @@ With the host caches on, every cache refresh (once a minute) compares the tree o
 
 ## Merge queue groups
 
-A merge queue group holds every pull request queued ahead of its own, and its event names none of them, so `job-started.sh` cannot tell from the event alone whether a fork's change is in it. With the host caches on, the launcher reads the queue every 15 seconds (one GraphQL call: each entry's head commit and whether its pull request comes from another repository) and writes the head commits of the entries before the first one from another repository, under the time they were read, to `queue-heads` in the cache mount; one launcher of a repository on a host writes it, and the launcher waits for the first read as for the first cache refresh. The hook runs a `merge_group` job only when its group's head commit is in that list and the list is under a minute old; it waits up to a minute for one, then refuses. winvm's launcher copies the maintainer PC's list into the VM every 15 seconds while its runner listens, and `winvm-job-started.ps1` applies the same rule. The launcher lists only the entries from the first position on without a gap. The cloud VMs, which have no token to read the queue with, rely on `pr-merge` refusing a pull request from a fork (ovis-sh/ovis#5998): `vm-runner.sh` says so in a policy file it mounts read-only at `/etc/ovis-runner/merge-queue-guard`, and the hook skips the list only there; a missing list is never taken for that.
+A merge queue group holds every pull request queued ahead of its own, and its event names none of them, so `job-started.sh` cannot tell from the event alone whether a fork's change is in it. With the host caches on, the launcher reads the queue every 15 seconds (one GraphQL call: each entry's head commit and whether its pull request comes from another repository) and writes the head commits of the entries before the first one from another repository, under the time they were read, to `queue-heads` in the cache mount; one launcher of a repository on a host writes it, and the launcher waits for the first read as for the first cache refresh. The hook runs a `merge_group` job only when its group's head commit is in that list and the list is under a minute old; it waits up to a minute for one, then refuses. The launcher lists only the entries from the first position on without a gap. The cloud VMs, which have no token to read the queue with, rely on `pr-merge` refusing a pull request from a fork (ovis-sh/ovis#5998): `vm-runner.sh` says so in a policy file it mounts read-only at `/etc/ovis-runner/merge-queue-guard`, and the hook skips the list only there; a missing list is never taken for that.
 
 ## Build cache
 
@@ -143,7 +143,7 @@ gh variable set CI_QUEUE_SELF_HOSTED --body true   # merge queue runs take the p
 gh variable delete CI_QUEUE_SELF_HOSTED   # merge queue runs GitHub-hosted again
 ```
 
-Windows and macOS jobs are GitHub-hosted, except ci.yml's Native Windows install ([winvm](#windows-runner-winvm)) and the `macos-15` jobs that hold no secret, which follow `CI_MAC_LABELS` to the [Mac runner](#mac-runner) when it is set. Fork PRs always run GitHub-hosted.
+Windows and macOS jobs are GitHub-hosted, except the `macos-15` jobs that hold no secret, which follow `CI_MAC_LABELS` to the [Mac runner](#mac-runner) when it is set. Fork PRs always run GitHub-hosted.
 
 On the maintainer PC the launcher runs as the systemd user unit `ovis-ci-runner.service` (`run.sh --repo ovis-sh/ovis --count <N> --labels self-hosted-ovis` from a copy of this directory in `~/.local/share/ovis-ci-runner`). After changing these files, copy the directory again on every host whose launcher runs with `--build-cache`, by rename (`rsync -a`), not in place. A change to `run.sh` also needs a restart of the unit, which cancels the jobs in flight: restart while the slots are idle.
 
@@ -308,34 +308,3 @@ Anyone who holds a runner registration token can register a runner under any lab
 - Check: the `.env` line, the file's `shasum -a 256` against this one, and a same-repository job's "Set up runner" step, which shows `Runner guard: <event> from ovis-sh/ovis`. Do not run the hook by hand to see a refusal: refusals are tested in isolation.
 - A blocked refusal on the Mac (its system log says the parent was not proven) holds its job in that step. Cancel the job and do nothing else: the runner ends the worker at least 45 seconds after the cancel, and the hook then ends by itself.
 - Undo: restore the `.env` and hook file kept before the install, then restart the LaunchAgent.
-
-### Windows runner (winvm)
-
-`ovis-winvm` (labels `self-hosted, self-hosted-ovis-win` only) runs CI's Native Windows install in winvm, the Windows 11 VM on the maintainer's PC (`ssh winvm`, the `winvm` command and its lease: the repo's AGENTS.md). `winvm-runner.sh` runs on the PC as the user unit `ovis-winvm-runner`, one job per round:
-
-- It holds the winvm lease (`ci-winvm-runner`) while it runs. A lane that wants the VM stops the unit, which frees it.
-- Each round fences the VM (`winvm-fence.ps1` stops every other runner service), resets it to the snapshot and registers an ephemeral runner; the token goes over ssh's stdin, never on a command line.
-- While its runner listens it refreshes `CI_WINVM_READY`; the route sends the job there only while that mark is fresh, no winvm job waits and no earlier run is still choosing its runners, and to `windows-latest` otherwise.
-- A stop waits for a job in progress, then resets the VM and releases the lease. When it cannot, it keeps what it holds and exits nonzero (`winvm status` shows `ci-winvm-runner`): run `winvm reset && winvm start && winvm release` once no job runs there.
-
-`winvm-job-started.ps1` is the runner's `ACTIONS_RUNNER_HOOK_JOB_STARTED`, with `job-started.sh`'s verdict: a fork's code is refused, and so is any error before the verdict.
-
-Install on the PC (`winvm` on PATH, `gh` logged in as a repository admin):
-
-```ini
-# ~/.config/systemd/user/ovis-winvm-runner.service
-[Unit]
-Description=winvm's ephemeral runner for Native Windows install (ovis-sh/ovis)
-[Service]
-ExecStart=%h/workspace/ovis/scripts/self-hosted-runner/winvm-runner.sh
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-# the launcher alone gets the stop: it drains the runner, then resets and releases the VM
-KillMode=mixed
-# the drain (8.5 min), a job (10), three more rounds (about 17 each), the fence (10) and a reset (2)
-TimeoutStopSec=90min
-Restart=on-failure
-[Install]
-WantedBy=default.target
-```
-
-`systemctl --user enable --now ovis-winvm-runner`; `journalctl --user -u ovis-winvm-runner` shows each round. `winvm-runner.sh --once` runs one round in a terminal. Undo: stop and disable the unit and delete `CI_WINVM_READY` (`gh variable delete CI_WINVM_READY`); the job then always takes `windows-latest`.

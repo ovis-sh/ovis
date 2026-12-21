@@ -58,7 +58,6 @@ jobs:
       hosted_shards: ${{ steps.route.outputs.hosted_shards }}
       fast: ${{ steps.route.outputs.fast }}
       integration: ${{ steps.route.outputs.integration }}
-      windows: ${{ steps.route.outputs.windows }}
       rust: ${{ steps.route.outputs.rust }}
       hc: ${{ steps.route.outputs.hc }}
       hook: ${{ steps.route.outputs.hook }}
@@ -102,9 +101,6 @@ jobs:
           # same-repository pull request's route; unset keeps them GitHub-hosted (scripts/ci-runner-route.sh); in ci.yml's
           # own runs only
           QUEUE_SELF_HOSTED: ${{ github.workflow == 'CI' && vars.CI_QUEUE_SELF_HOSTED || '' }}
-          # "true" lets a merge queue run's Native Windows install take winvm while it waits for a job; unset keeps it
-          # GitHub-hosted (scripts/ci-runner-route.sh, ovis-sh/ovis#5998); in ci.yml's own runs only
-          QUEUE_WINVM: ${{ github.workflow == 'CI' && vars.CI_QUEUE_WINVM || '' }}
           FAST_LABELS: ${{ vars.CI_FAST_SELF_HOSTED_LABELS }}
           # the fastest machine's own labels for Integration tests while its queue is short (scripts/ci-runner-route.sh)
           INTEGRATION_LABELS: ${{ vars.CI_INTEGRATION_SELF_HOSTED_LABELS }}
@@ -127,8 +123,6 @@ jobs:
           # the CI-only VMs' labels for Hook kill tests while one is free (scripts/ci-runner-route.sh); unset keeps it
           # GitHub-hosted; ci.yml's own runs only
           HOOK_LABELS: ${{ github.workflow == 'CI' && vars.CI_HOOK_VM_LABELS || '' }}
-          # winvm's runner, while it waits for a job (scripts/self-hosted-runner/winvm-runner.sh); in ci.yml's own runs only
-          WINVM_READY: ${{ github.workflow == 'CI' && vars.CI_WINVM_READY || '' }}
           # "true" opts the Rust PTY host job in to the Rust runners; unset keeps it hosted (scripts/ci-runner-route.sh)
           RUST_SELF_HOSTED: ${{ vars.CI_RUST_SELF_HOSTED }}
           # when scripts/self-hosted-runner/rust-heartbeat.sh last saw a Rust runner online (epoch seconds)
@@ -245,8 +239,8 @@ jobs:
     name: Native Windows install
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    # winvm when its runner waits for a job, else windows-latest; forks always windows-latest (scripts/ci-runner-route.sh)
-    runs-on: ${{ inputs.hosted_only && 'windows-latest' || fromJSON(needs.changes.outputs.windows) }}
+    # GitHub's image for every event: it runs this job in less than half the time a Windows VM of ours took (ovis-sh/ovis#7336)
+    runs-on: windows-latest
     # the installer's own run (below) adds a few minutes where a pull request changes it
     timeout-minutes: 20
     env:
