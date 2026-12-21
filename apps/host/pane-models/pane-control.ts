@@ -83,10 +83,10 @@ interface Typed {
   /** rejects where the agent's report or the conversation it shows cannot be read for the process `pid` */
   look(pid: number): Promise<Look>;
   /**
-   * A process that has shown no conversation yet may take up its first one under the control it was listed by, once
-   * this control's own line went: a conversation that opened before that is someone else's.
+   * Whether `conversation` is a pane that shows none yet, whose first one may come up under the control it was listed
+   * by, once this control's own line went: a conversation that opened before that is someone else's.
    */
-  readonly takesFirst?: true;
+  notBegun(conversation: string | null): boolean;
   control(sources: TerminalSources): ModelControl;
 }
 
@@ -113,7 +113,7 @@ async function typedTerminalControl(pane: HerdrPane, typed: Typed): Promise<Mode
   let bound: typeof seen | undefined;
   let sent = false;
   const continues = () => bound === undefined || (seen.process === bound.process
-    && (seen.conversation === bound.conversation || (sent && typed.takesFirst === true && bound.conversation === null)));
+    && (seen.conversation === bound.conversation || (sent && typed.notBegun(bound.conversation))));
   const sameConversation = () => fresh && continues();
   const holds = async (now: typeof terminal | null) => now?.foreground?.pid === pid && now.created_ms === terminal.created_ms
     && now.finished_ms == null && samePaneSession(pane, await paneGet(paneId).catch(() => null));
@@ -150,6 +150,8 @@ async function typedTerminalControl(pane: HerdrPane, typed: Typed): Promise<Mode
 
 const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | undefined): Promise<ModelControl | null> => typedTerminalControl(pane, {
   agent: "claude",
+  // Claude writes its transcript with the first line it runs, `/model` included. `holds` keeps the pane on this session.
+  notBegun: conversation => pane.agent_session?.kind === "id" && conversation === `unwritten:${pane.agent_session.value}`,
   look: async () => {
     const { metadata, history_id } = await paneConversation(pane.pane_id, undefined, { prompts: 1 });
     return { model: metadata.model, effort: metadata.reasoning_effort, process: null, conversation: history_id };
@@ -166,7 +168,7 @@ const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | un
  * Its first `/model` in a new process opens that process's first conversation, which the control then takes up.
  */
 const agyTerminalControl = (pane: HerdrPane): Promise<ModelControl | null> => typedTerminalControl(pane, {
-  agent: "agy", takesFirst: true,
+  agent: "agy", notBegun: conversation => conversation === null,
   look: async (pid) => {
     const shown = await agyShown(pane);
     if (shown?.pid !== pid) throw new Error("no single Agy in front of this terminal");

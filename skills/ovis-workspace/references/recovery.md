@@ -5,6 +5,7 @@
 - For a worker, check `tasks.list` and refresh with `tasks.read` using the original task ID.
   A timed-out `tasks.wait` leaves work running. An unfinished task can be unknown after a host
   restart. Inspect the original Terminal before retrying. Never send the prompt to a replacement.
+- A prompt that stayed unsent in the worker's box has its own steps [below](#a-prompt-left-in-the-box).
 - If you have a key but lost the launch response, keep the same identity, PC and
   exact request, including the key and parent. Only retry within the
   journal's retention window. An unknown outcome may need human inspection.
@@ -19,3 +20,33 @@
   type an answer on another pane or grant more permissions to get past the refusal.
 - Treat a truncated tail as partial evidence. Check the program's exit code, signal and
   expected files before calling a build successful.
+
+## A prompt left in the box
+
+A task can read `unknown` because its prompt was typed and never submitted. Only for a worker you opened or the person
+chose for this task, and never by sending the prompt again:
+
+1. Read `sessions.list`. The pane, `terminalId`, agent and `target` are the ones you assigned to, and the
+   worker is idle.
+2. Read the screen and the conversation:
+
+   ```sh
+   ovis sdk call terminals.read --input '{"paneId":"WORKER_PANE","source":"visible"}'
+   ovis sdk call sessions.read --input '{"paneId":"WORKER_PANE","prompts":3}'
+   ```
+
+3. Go on only with proof of all of these: the conversation does not hold your prompt; the input box
+   holds your prompt from its first to its last word (the line Ovis adds with the task ID included) and nothing
+   else; no question, approval, trust prompt or menu is open. A collapsed `[Pasted text]`, a box cut off by
+   the screen, or one extra word is not proof.
+4. Read the screen once more. If it is unchanged, press Enter once:
+
+   ```sh
+   ovis sdk call terminals.keys --input '{"paneId":"WORKER_PANE","keys":["enter"]}'
+   ```
+
+5. Confirm in `sessions.read` that your prompt is now a turn, then follow the same task ID and the report file. The task
+   can stay `unknown` while the worker works.
+
+Without that proof, or if one Enter changed nothing, stop: name the tab and offer the person its Terminal. Never
+press it twice, clear the box or type over it.

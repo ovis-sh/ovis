@@ -202,7 +202,7 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     codexSide.answer("refused");
     expect(await json(await route(paneId, { model: "m2" }))).toEqual({ status: 409, body: { error: { code: "model_change_failed", message: "Codex refused the change" } } });
     codexSide.answer("unknown");
-    expect(await json(await route(paneId, { model: "m2" }))).toEqual({ status: 409, body: { error: { code: "model_change_failed", message: "Codex did not answer the change; check its terminal" } } });
+    expect(await json(await route(paneId, { model: "m2" }))).toEqual({ status: 409, body: { error: { code: "outcome_unknown", message: "Codex did not answer the change; check its terminal" } } });
     expect((await route(paneId, { model: "nope" }))!.status).toBe(400);
     expect(codexSide.changes).toHaveLength(2);
   });
@@ -223,7 +223,7 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     expect((await json(await route(hermes))).body).toEqual({ error: { code: "no_model_control", message: "This pane's agent takes no model change from here" } });
   });
 
-  function claudeTerminal(read: () => { model: string; history: string }, send: (text: string) => void) {
+  function claudeTerminal(read: () => { model: string | null; history: string }, send: (text: string) => void) {
     const foreground = { pid: 7 };
     useTerminalCommandDeps({ heldApprovals: () => [], freeInput: async () => {}, inputEmpty: async () => true });
     restores.push(() => useTerminalCommandDeps(null));
@@ -262,6 +262,56 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({
       status: 200, body: { binding, applied: true, current: { model: "m2" } },
     });
+    expect(sent).toEqual(["/model m2"]);
+  });
+
+  /** A Claude no one has prompted: its session is known, and Claude 2.1.354 writes its transcript with the first `/model`. */
+  const UNUSED = { model: null as string | null, history: "unwritten:s1" };
+
+  it("confirms a fresh Claude's model once its own /model wrote the first transcript of that same session", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: showing("s1", "claude") });
+    const sent: string[] = [];
+    let now = UNUSED;
+    claudeTerminal(() => now, text => { sent.push(text); now = { model: text.slice("/model ".length), history: "written" }; });
+    const binding = (await json(await route(paneId))).body["binding"];
+    const changed = await json(await route(paneId, { binding, model: "m2" }));
+    expect(changed).toMatchObject({ status: 200, body: { applied: true, current: { model: "m2" }, binding: expect.any(String) } });
+    // the pane shows a written conversation now: the list from before it is spent, the one the answer names is not
+    expect(changed.body["binding"]).not.toBe(binding);
+    expect((await json(await route(paneId, { binding, model: "m1" }))).status).toBe(409);
+    expect(await json(await route(paneId, { binding: changed.body["binding"], model: "m1" }))).toMatchObject({ status: 200, body: { applied: true } });
+    expect(sent).toEqual(["/model m2", "/model m1"]);
+  });
+
+  it("types nothing into a fresh Claude whose first transcript was written by someone else before the pick's turn", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: showing("s1", "claude") });
+    const sent: string[] = [];
+    let now = UNUSED;
+    claudeTerminal(() => now, text => sent.push(text));
+    const binding = (await json(await route(paneId))).body["binding"];
+    const lease = leaseHeld(paneId);
+    const changing = route(paneId, { binding, model: "m2" });
+    await lease.revoked;
+    now = { model: "m1", history: "written" };
+    lease.ack();
+    expect(await json(await changing)).toMatchObject({ status: 409, body: { error: { code: "model_change_failed" } } });
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ["the pane went to another session", "unwritten:s1", "s2"],
+    ["the unwritten conversation is not the pane's session", "unwritten:other", "s1"],
+    ["the written conversation gave way to another", "first", "s1"],
+  ])("says a typed change is not confirmed, never that it failed, where %s", async (_name, history, after) => {
+    const paneId = freshPane();
+    const herdrPanes = panes({ [paneId]: showing("s1", "claude") });
+    const sent: string[] = [];
+    let now: typeof UNUSED = { model: "m1", history };
+    claudeTerminal(() => now, text => { sent.push(text); now = { model: "m2", history: "second" }; herdrPanes.set(paneId, showing(after, "claude")); });
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({ status: 409, body: { error: { code: "outcome_unknown" } } });
     expect(sent).toEqual(["/model m2"]);
   });
 

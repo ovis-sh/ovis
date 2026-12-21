@@ -7,7 +7,7 @@
 import { homedir } from "node:os";
 import type { ModelChange, PaneModelChoice, PaneModelSelection, PaneModelState, PaneModelVia } from "../../../packages/protocol/pane-model.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
-import { ModelChangeFailed, selectableModels, type CommandRefusal, type ModelControl } from "../agents/common/model-control.ts";
+import { ModelChangeFailed, ModelChangeUnconfirmed, selectableModels, type CommandRefusal, type ModelControl } from "../agents/common/model-control.ts";
 
 /** how long the agent has to report a change back before the picker says it is not confirmed */
 const CONFIRM_MS = 8_000;
@@ -131,7 +131,7 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
           if (seen !== null) card = seen.card;
           if (seen?.answered) continue; // delivery is not proof that the agent applied the change
         }
-        if (Date.now() >= deadline) throw new ModelChangeFailed(asking
+        if (Date.now() >= deadline) throw new ModelChangeUnconfirmed(asking
           ? `${agent} asks you to confirm the model switch in its terminal`
           : `${agent} did not confirm the change; check its terminal`);
         await Bun.sleep(POLL_MS);
