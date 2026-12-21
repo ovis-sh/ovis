@@ -16,7 +16,7 @@
  */
 import { agentDriver } from "../agents/agent-driver.ts";
 import { modelBinding, type LiveControl } from "../agents/agent-model.ts";
-import { agyShown } from "../agents/agy/agy-store.ts";
+import { agyFreshSession, agyShown } from "../agents/agy/agy-store.ts";
 import { startScreenMetadata } from "../agents/common/start-screen.ts";
 import { paneRead } from "../herdr/client.ts";
 import { omoPaneSocket } from "../panes/omo-pane-socket.ts";
@@ -79,6 +79,8 @@ type ConfirmModelSwitch = (paneId: string, label: string, card: string | null) =
 interface Look extends PaneModelSelection {
   process: string | null;
   conversation: string | null;
+  /** whether that tells which session a line typed now would reach; until it does, nothing is typed */
+  identified: boolean;
   /** the last change the agent said it refused, where it records one */
   refusal?: { id: string; text: string } | null;
 }
@@ -92,8 +94,6 @@ interface Typed {
    * by, once this control's own line went: a conversation that opened before that is someone else's.
    */
   notBegun(conversation: string | null): boolean;
-  /** Whether `conversation` tells which session a line typed now would reach; until it does, nothing is typed. */
-  identified(conversation: string | null): boolean;
   control(sources: TerminalSources): ModelControl;
 }
 
@@ -116,10 +116,10 @@ async function typedTerminalControl(pane: HerdrPane, typed: Typed): Promise<Mode
   if (!terminal || terminal.finished_ms != null || pid === undefined) return null;
   // herdr-core may leave the session unnamed. The agent's own record distinguishes /resume and /clear in one process.
   // A pending read keeps the last model and its conversation together for display. Only a fresh read may authorize a write.
-  let seen: Pick<Look, "process" | "conversation"> = { process: null, conversation: null };
+  let seen: Pick<Look, "process" | "conversation" | "identified"> = { process: null, conversation: null, identified: false };
   let fresh = false;
   let bound: typeof seen | undefined;
-  let refusal: Look["refusal"] = null;
+  let refusal: { id: string; text: string } | null = null;
   let sent = false;
   // the first conversation seen after this control's line went, where the pane showed none: that one and no later one
   let first: string | null | undefined;
@@ -132,23 +132,24 @@ async function typedTerminalControl(pane: HerdrPane, typed: Typed): Promise<Mode
     shows: async () => sameConversation() && await holds(await getTerminal(paneId)),
     reported: async () => {
       fresh = false;
-      const { process, conversation, refusal: said, ...now } = await typed.look(pid);
-      seen = { process, conversation };
+      const { process, conversation, identified, refusal: said, ...now } = await typed.look(pid);
+      seen = { process, conversation, identified };
+      // a first conversation is this pane's own only while the pane still holds the session the control was made for
       if (sent && first === undefined && bound && process === bound.process && conversation !== bound.conversation
-        && typed.notBegun(bound.conversation) && typed.identified(conversation)) first = conversation;
+        && typed.notBegun(bound.conversation) && identified && await holds(await getTerminal(paneId))) first = conversation;
       // a refusal in another conversation is none of this change
-      refusal = continues() ? said ?? null : null;
+      refusal = said && continues() && await holds(await getTerminal(paneId)) ? said : null;
       fresh = true;
       return now;
     },
     // The agent takes only a typed command. Check the choice inside that command's own write gate.
-    refusal: () => refusal ?? null,
+    refusal: () => refusal,
     type: async (text, change) => {
-      if (!typed.identified(seen.conversation)) return { code: "unavailable", message: "The agent has not named its session yet: pick again in a moment" };
+      if (!seen.identified) return { code: "unavailable", message: "The agent has not named its session yet: pick again in a moment" };
       const refused = await typeTerminalCommand(paneId, typed.agent, text, async (now) => {
         if (!await holds(now)) return false;
         const state = await control.read();
-        return state !== null && sameConversation() && typed.identified(seen.conversation) && offersChange(state, change);
+        return state !== null && sameConversation() && seen.identified && offersChange(state, change);
       });
       sent ||= refused === null || refused.code === "unconfirmed";
       return refused;
@@ -177,11 +178,10 @@ const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | un
   agent: "claude",
   // Claude writes its transcript with the first line it runs, `/model` included. `holds` keeps the pane on this session.
   notBegun: conversation => pane.agent_session?.kind === "id" && conversation === `unwritten:${pane.agent_session.value}`,
-  identified: conversation => conversation !== null && (!conversation.startsWith("unwritten:")
-    || (pane.agent_session?.kind === "id" && conversation === `unwritten:${pane.agent_session.value}`)),
   look: async () => {
     const { metadata, history_id, turns } = await paneConversation(pane.pane_id, undefined, { prompts: 1 });
-    return { model: metadata.model, effort: metadata.reasoning_effort, process: null, conversation: history_id, refusal: claudeRefusal(turns) };
+    const identified = !history_id.startsWith("unwritten:") || (pane.agent_session?.kind === "id" && history_id === `unwritten:${pane.agent_session.value}`);
+    return { model: metadata.model, effort: metadata.reasoning_effort, process: null, conversation: history_id, identified, refusal: claudeRefusal(turns) };
   },
   control: ({ shows, ...sources }) => claudeModelControl({
     ...sources, offered: () => claudeModelList(),
@@ -195,13 +195,16 @@ const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | un
  * Its first `/model` in a new process opens that process's first conversation, which the control then takes up.
  */
 const agyTerminalControl = (pane: HerdrPane): Promise<ModelControl | null> => typedTerminalControl(pane, {
-  agent: "agy", notBegun: conversation => conversation === null, identified: () => true,
+  agent: "agy", notBegun: conversation => conversation === null,
   look: async (pid) => {
     const shown = await agyShown(pane);
     if (shown?.pid !== pid) throw new Error("no single Agy in front of this terminal");
-    const row = startScreenMetadata("agy-transcript", (await paneRead({ paneId: pane.pane_id, source: "detection", format: "text" })).text);
+    const { text } = await paneRead({ paneId: pane.pane_id, source: "detection", format: "text" });
+    const row = startScreenMetadata("agy-transcript", text);
     if (row.model === null) throw new Error("Agy's status row names no model");
-    return { model: row.model, effort: row.reasoning_effort, process: shown.started, conversation: shown.session };
+    // no lock is also what an Agy between two conversations holds: only a start nobody used says that there is none
+    const identified = shown.session !== null || await agyFreshSession(pane, text) !== null;
+    return { model: row.model, effort: row.reasoning_effort, process: shown.started, conversation: shown.session, identified };
   },
   control: ({ reported, type }) => agyModelControl({ reported, type, offered: () => agyModelList() }),
 });

@@ -229,9 +229,10 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     useTerminalCommandDeps({ heldApprovals: () => [], freeInput: async () => {}, inputEmpty: async () => true });
     restores.push(() => useTerminalCommandDeps(null));
     spy(runtime, "coreConnection", (() => ({
-      call: async (method: string, params: { text: string }, _timeout?: number, _cancel?: AbortSignal, beforeWrite?: () => void) => {
+      call: async (method: string, params: { text: string }, _timeout?: number, _cancel?: AbortSignal, beforeWrite?: () => void, confirmWrite?: () => Promise<void>) => {
         if (method === "terminal.get") return { foreground, created_ms: 123, status: { state: "idle" } };
         if (method === "terminal.send") {
+          await confirmWrite?.();
           beforeWrite?.();
           send(params.text);
           return {};
@@ -356,11 +357,78 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
   it("says a change is not confirmed where the core's answer to the typed line was lost", async () => {
     const paneId = freshPane();
     panes({ [paneId]: showing("s1", "claude") });
-    let model = "m1";
-    claudeTerminal(() => ({ model, history: "first" }), () => { model = "m2"; throw new HcError("timeout", "hc terminal.send timed out"); });
+    const sent: string[] = [];
+    claudeTerminal(() => ({ model: "m1", history: "first" }), (text) => { sent.push(text); throw new HcError("timeout", "hc terminal.send timed out"); });
     const binding = (await json(await route(paneId))).body["binding"];
     expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({ status: 409, body: { error: { code: "outcome_unknown" } } });
-    expect((await json(await route(paneId))).body["current"]).toEqual({ model: "m2", effort: null });
+    expect(sent).toEqual(["/model m2"]);
+  });
+
+  it.each([
+    ["confirms a change whose answer was lost where the same Claude already reports it", "s1", 200],
+    ["never takes another session's model as the proof of a change whose answer was lost", "s2", 409],
+  ] as const)("%s", async (_name, after, status) => {
+    const paneId = freshPane();
+    const herdrPanes = panes({ [paneId]: showing("s1", "claude") });
+    const sent: string[] = [];
+    let model = "m1";
+    claudeTerminal(() => ({ model, history: "first" }), (text) => {
+      sent.push(text);
+      model = "m2";
+      herdrPanes.set(paneId, showing(after, "claude"));
+      throw new HcError("timeout", "hc terminal.send timed out");
+    });
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({ status, body: status === 200 ? { applied: true, current: { model: "m2" } } : { error: { code: "outcome_unknown" } } });
+    expect(sent).toEqual(["/model m2"]);
+  });
+
+  const refusedAt = (ts: string) => ({ role: "user" as const, ts, parts: [{ kind: "notice" as const, text: "API error: 400 · model not changed", source: "local-command" as const }] });
+
+  it("takes no other session's first history, nor the refusal recorded in it, for the answer to a fresh Claude's change", async () => {
+    const paneId = freshPane();
+    const herdrPanes = panes({ [paneId]: showing("s1", "claude") });
+    let resumed = false, reads = 0;
+    claudeTerminal(() => UNUSED, () => { resumed = true; herdrPanes.set(paneId, showing("s2", "claude")); });
+    spy(conversation, "paneConversation", async () => ({
+      // the other session's own model is the one asked for by the second look, which proves nothing either
+      metadata: { model: resumed ? (++reads > 1 ? "m2" : "m1") : null, reasoning_effort: null }, history_id: resumed ? "s2-history" : "unwritten:s1", source: "claude-transcript",
+      turns: resumed ? [refusedAt("2026-12-01T00:00:00Z")] : [], cursor: null, version: "1",
+    }));
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({ status: 409, body: { error: { code: "outcome_unknown" } } });
+    expect(resumed).toBeTrue();
+  });
+
+  it("does not take a refusal Claude recorded while the pick waited for a typing lease for this change's own", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: showing("s1", "claude") });
+    let turns: ReturnType<typeof refusedAt>[] = [], readsSince = -1;
+    claudeTerminal(() => UNUSED, () => { readsSince = 0; });
+    spy(conversation, "paneConversation", async () => {
+      // the change shows only with the second read after the line
+      if (readsSince >= 0) readsSince++;
+      return { metadata: { model: readsSince > 1 ? "m2" : "m1", reasoning_effort: null }, history_id: "first", source: "claude-transcript", turns, cursor: null, version: "1" };
+    });
+    const binding = (await json(await route(paneId))).body["binding"];
+    const lease = leaseHeld(paneId);
+    const changing = route(paneId, { binding, model: "m2" });
+    await lease.revoked;
+    turns = [refusedAt("2026-12-22T00:00:05Z")];
+    lease.ack();
+    expect(await json(await changing)).toMatchObject({ status: 200, body: { applied: true, current: { model: "m2" } } });
+  });
+
+  it("types nothing into a Claude that resumed another conversation while its box was read a last time", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "claude" } });
+    const sent: string[] = [];
+    let history = "A", looks = 0;
+    claudeTerminal(() => ({ model: "m1", history }), text => sent.push(text));
+    useTerminalCommandDeps({ heldApprovals: () => [], freeInput: async () => {}, inputEmpty: async () => { if (++looks === 2) history = "B"; return true; } });
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect((await route(paneId, { binding, model: "m2" }))!.status).toBe(409);
+    expect([looks, sent]).toEqual([2, []]);
   });
 
   it("requires fresh Claude history at the write gate even when the last read succeeded", async () => {
@@ -691,14 +759,15 @@ describe("Antigravity's model switch: its own /model and /effort, typed for the 
     if (text === "/model gemini-4-carbon") agy.row = "Gemini 4 Carbon · medium";
     if (text === "/effort high") agy.row = "Gemini 4 Neon · high";
   }) {
-    const agy = { pid: 7, front: 7 as number | null, started: "boot:100", session: "a" as string | null, row: "Gemini 4 Neon · low" as string | null, listed: LISTED as typeof LISTED | null };
+    const agy = { pid: 7, front: 7 as number | null, started: "boot:100", session: "a" as string | null, row: "Gemini 4 Neon · low" as string | null, listed: LISTED as typeof LISTED | null, unused: true };
     const sent: string[] = [];
     useTerminalCommandDeps({ heldApprovals: () => [], freeInput: async () => {}, inputEmpty: async () => true });
     restores.push(() => useTerminalCommandDeps(null));
     spy(runtime, "coreConnection", (() => ({
-      call: async (method: string, params: { text: string }, _timeout?: number, _cancel?: AbortSignal, beforeWrite?: () => void) => {
+      call: async (method: string, params: { text: string }, _timeout?: number, _cancel?: AbortSignal, beforeWrite?: () => void, confirmWrite?: () => Promise<void>) => {
         if (method === "terminal.get") return { foreground: { pid: agy.pid }, created_ms: 123, status: { state: "idle" } };
         if (method === "terminal.send") {
+          await confirmWrite?.();
           beforeWrite?.();
           sent.push(params.text);
           send(params.text, agy);
@@ -709,6 +778,7 @@ describe("Antigravity's model switch: its own /model and /effort, typed for the 
     })) as unknown as typeof runtime.coreConnection);
     spy(agyModel, "agyModelList", async () => agy.listed);
     spy(agyStore, "agyShown", async () => agy.front === null ? undefined : { pid: agy.front, started: agy.started, session: agy.session });
+    spy(agyStore, "agyFreshSession", async () => agy.session === null && agy.unused ? `unwritten:agy:${agy.pid}` : null);
     spy(herdr, "paneRead", (async () => ({
       text: ["> /effort", "  ⎿  Effort set to low", "", "─".repeat(60), ">", "─".repeat(60), agy.row === null ? "~/work · main · 42%" : `? for shortcuts${" ".repeat(12)}${agy.row}`].join("\n"),
     })) as unknown as typeof herdr.paneRead);
@@ -769,6 +839,28 @@ describe("Antigravity's model switch: its own /model and /effort, typed for the 
     agy.session = "b";
     lease.ack();
     expect((await changing)!.status).toBe(409);
+    expect(sent).toEqual([]);
+  });
+
+  it("types nothing into an Agy that locked another conversation while its box was read a last time", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "agy" } });
+    const { agy, sent } = agyTerminal();
+    let looks = 0;
+    useTerminalCommandDeps({ heldApprovals: () => [], freeInput: async () => {}, inputEmpty: async () => { if (++looks === 2) agy.session = "b"; return true; } });
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect((await route(paneId, { binding, model: "gemini-4-carbon" }))!.status).toBe(409);
+    expect([looks, sent]).toEqual([2, []]);
+  });
+
+  it("types nothing into an Agy that holds no lock and is not at a start nobody used, as between two conversations", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "agy" } });
+    const { agy, sent } = agyTerminal();
+    Object.assign(agy, { session: null, unused: false });
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect(binding).toBeString();
+    expect(await json(await route(paneId, { binding, model: "gemini-4-carbon" }))).toMatchObject({ status: 409, body: { error: { code: "model_change_failed" } } });
     expect(sent).toEqual([]);
   });
 

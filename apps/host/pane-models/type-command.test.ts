@@ -15,18 +15,20 @@ let inBox: "empty" | "draft" = "empty";
 let sendHeld: Promise<void> = Promise.resolve();
 /** set: the line's terminal.send fails here with it (no answer from hc) */
 let sendLost: Error | null = null;
+/** what happens in the pane while the line's connection still opens (hc's hello) */
+let opening: () => void = () => {};
 let arrived = Promise.withResolvers<void>();
 const terminal = (shown: Shown) => ({ address: "t1", foreground: { pid: shown.pid }, finished_ms: shown.finished ?? null, status: { state: shown.state } });
 const core = spyOn(runtime, "coreConnection").mockReturnValue({
-  call: async (method: string, params: Record<string, unknown>, _timeout?: number, _cancel?: AbortSignal, beforeWrite?: () => void) => {
+  call: async (method: string, params: Record<string, unknown>, _timeout?: number, _cancel?: AbortSignal, beforeWrite?: () => void, confirmWrite?: () => Promise<void>) => {
     if (method === "terminal.get") return terminal(reads.length > 1 ? reads.shift()! : reads[0]!);
-    if (method === "terminal.send") { beforeWrite?.(); sent.push(params); arrived.resolve(); await sendHeld; if (sendLost) throw sendLost; return {}; }
+    if (method === "terminal.send") { opening(); await confirmWrite?.(); beforeWrite?.(); sent.push(params); arrived.resolve(); await sendHeld; if (sendLost) throw sendLost; return {}; }
     throw new Error(`unexpected ${method}`);
   },
 } as never);
 afterAll(() => { core.mockRestore(); useTerminalCommandDeps(null); });
 beforeEach(() => {
-  reads = []; sent = []; held = []; inBox = "empty"; sendHeld = Promise.resolve(); sendLost = null; arrived = Promise.withResolvers<void>();
+  reads = []; sent = []; held = []; inBox = "empty"; sendHeld = Promise.resolve(); sendLost = null; opening = () => {}; arrived = Promise.withResolvers<void>();
   useTerminalCommandDeps({
     heldApprovals: () => held,
     freeInput: async () => { if (inBox === "draft") throw Object.assign(new Error("draft"), { code: "input_draft" }); },
@@ -125,6 +127,28 @@ it.each([
   });
   expect(await typing).toMatchObject({ code });
   expect([looks, sent]).toEqual([2, []]);
+});
+
+it.each([
+  ["a dialog opened over the box", "busy"],
+  ["an approval came", "waiting_human"],
+  ["the agent went to another conversation", "unsupported"],
+  ["another program took the foreground", "unsupported"],
+  ["the agent began to work", "busy"],
+] as const)("types nothing where %s while the connection for the line opened", async (change, code) => {
+  reads = [{ state: "idle", pid: 7 }];
+  let empty = true, same = true;
+  useTerminalCommandDeps({ heldApprovals: () => held, freeInput: async () => {}, inputEmpty: async () => empty });
+  opening = () => {
+    if (change === "a dialog opened over the box") empty = false;
+    if (change === "an approval came") held = [{}];
+    if (change === "the agent went to another conversation") same = false;
+    if (change === "another program took the foreground") reads = [{ state: "idle", pid: 8 }];
+    if (change === "the agent began to work") reads = [{ state: "working", pid: 7 }];
+  };
+  const before = inputLedger.mark("t1");
+  expect(await typeTerminalCommand("t1", "claude", "/model x", async () => same)).toMatchObject({ code });
+  expect([sent, inputLedger.mark("t1")]).toEqual([[], before]);
 });
 
 it("tells a line the core refused, or that never went, from one whose answer was lost", async () => {

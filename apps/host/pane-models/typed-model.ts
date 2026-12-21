@@ -115,8 +115,11 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
       const before = await reported(offered);
       if (before === null) throw new ModelChangeFailed(sources.unread);
       if (says(before)) return;
-      const refusedBefore = sources.refusal?.()?.id;
       const refused = await sources.type("model" in change ? `/model ${change.model}` : `/effort ${change.effort}`, change);
+      // the report `type` read last, right before the line went: a refusal the agent wrote until then is none of this change
+      const refusedBefore = sources.refusal?.()?.id;
+      // the line may have gone: one look for the proof, and it is never typed again
+      if (refused?.code === "unconfirmed" && says(await reported(offered))) return;
       if (refused?.code === "unconfirmed") throw new ModelChangeUnconfirmed(`${agent} may have taken the change; check its terminal`);
       if (refused) throw new ModelChangeFailed(notTyped[refused.code] ?? refused.message);
       const deadline = Date.now() + (sources.confirmMs ?? CONFIRM_MS);

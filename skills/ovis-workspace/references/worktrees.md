@@ -28,7 +28,7 @@ one of them or run them in order.
    `agent_started` and `error`. If the answer is lost, look for the branch in
    `workspaces.worktrees_list` before anything else. Never create it twice.
 
-   `linked_worktree_source`: you run in a linked worktree and the project's main checkout has no open workspace.
+   `http_404` (the server's `linked_worktree_source`): you run in a linked worktree and the project's main checkout has no open workspace.
    Nothing was created. Ask the person to open the main checkout in Ovis, then run the same call again.
 2. **Pick the model now** if the person named one, with `"args":["--model","MODEL"]` beside `kind` for Claude Code
    or Codex. It holds for that worker only. Never pass a flag that skips permissions or approvals.
