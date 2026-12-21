@@ -446,7 +446,8 @@ describe("native task lifecycle", () => {
     expect(await client.tasks.read(task.id)).toMatchObject({ state: "accepted", waiting: false });
   });
 
-  it("ends a task at once where this host can never confirm its Codex, and says why", async () => {
+  // on Windows every Codex is refused for its platform before its runtime or setting is looked at
+  it.skipIf(process.platform === "win32")("ends a task at once where this host can never confirm its Codex, and says why", async () => {
     const shell = process.env["OVIS_CODEX_SHELL"];
     try {
       for (const [optedIn, version, reason] of [["0", "0.179.0", "codex_target_off"], ["1", "0.168.0", "codex_version_unsupported"], ["1", "0.180.0", "codex_version_unsupported"]] as const) {
@@ -476,7 +477,7 @@ describe("native task lifecycle", () => {
     }
   });
 
-  it("tells that a new Codex on herdr needs its first prompt from the person, then sends the task itself", async () => {
+  it.skipIf(process.platform === "win32")("tells that a new Codex on herdr needs its first prompt from the person, then sends the task itself", async () => {
     const { client, state, orders, created, accepted } = host();
     state.named = false;
     spyOn(herdr, "paneRead").mockResolvedValue({ text: "  >_ OpenAI Codex (v0.179.0)\n\n› Ask Codex to do anything\n" } as never);

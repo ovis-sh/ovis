@@ -33,7 +33,7 @@ it("names why a Codex pane on Windows has no target, and names nothing where a t
 
 it("names what a Codex without a target needs on each runtime", () => {
   delete process.env["OVIS_HC_MACHINE"];
-  const off = targetRefusals(snapshot, "linux", HERDR_CORE, undefined);
+  const off = targetRefusals(snapshot, "linux", HERDR_CORE, "0");
   expect(Object.keys(off)).toEqual(["codex"]);
   expect(off["codex"]).toEqual({ code: "codex_target_off", message: expect.stringContaining("OVIS_CODEX_SHELL=1") });
   const herdr = targetRefusals(snapshot, "linux", HERDR, "1");
