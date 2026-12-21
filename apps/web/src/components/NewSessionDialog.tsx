@@ -418,12 +418,14 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   };
 
   // A start can time out after the shell already took the line. Inspect that pane before retrying.
-  const unconfirmedLaunch = (result: { pane_id: string; agent_started?: boolean; error?: { message: string } }): boolean => {
-    if (!agentKind || result.agent_started !== false) return false;
+  const unconfirmedLaunch = (request: CreateWorkspaceRequest, result: { pane_id: string; agent_started?: boolean; error?: { message: string } }): boolean => {
+    if (!agentKind || result.agent_started === true) return false;
     setPending(false);
     setPendingStep(null);
-    writeNewSessionDraft(draftKey, null);
-    setError({ message: t("Ovis couldn't confirm that {agent} started. Check the new terminal before trying again.", { agent: agentLabel }), detail: result.error?.message ?? null });
+    // Keep a pending first message in the launch form. A shell in an unconfirmed pane is no recipient.
+    if (!request.first_message) writeNewSessionDraft(draftKey, null);
+    const why = t("Ovis couldn't confirm that {agent} started. Check the new terminal before trying again.", { agent: agentLabel });
+    setError({ message: request.first_message ? why + " " + t("Your first message is still in this form.") : why, detail: result.error?.message ?? null });
     setCreatedPaneId(result.pane_id);
     return true;
   };
@@ -431,7 +433,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   // Git, PR and folder launches all receive a separate receipt for a queued first message.
   const finishLaunch = (request: CreateWorkspaceRequest, result: WorkspaceCreated | WorktreeOpened, ahead: ReturnType<typeof catchTypeAhead> | null): void => {
     setPendingStep(null);
-    if (unconfirmedLaunch(result)) return;
+    if (unconfirmedLaunch(request, result)) return;
     const outcome = firstMessageOutcome(request, result);
     if (outcome.kind === "not_queued") {
       composerDrafts.set(`ovis:composer-draft:${paneStorageId(machineId, result.pane_id)}`, request.first_message!, "replace");

@@ -60,7 +60,7 @@ describe("NewSessionDialog", () => {
             asked.push(new URL(url, "http://ovis.test").searchParams.get("agent")!);
             return models();
           }
-          if (url.includes("/agents/commands")) return Response.json({ commands: [] });
+          if (url.includes("/agent/commands")) return Response.json({ commands: [] });
           if (url.includes("/agents/catalog")) return Response.json({ agents: [] });
           if (url.includes("/agents")) return Response.json({ agents: [
             { kind: "codex", label: "Codex" }, { kind: "dsh-tui", label: "DeepSeek Harness" }, { kind: "pi", label: "pi" },
@@ -184,6 +184,27 @@ describe("NewSessionDialog", () => {
     await act(async () => { submit.click(); });
     expect(sentPrompt).toBeNull();
     expect(created).toHaveBeenCalledWith("p2", true, true);
+  });
+
+  it("retains a pending first message in the launch form when the agent never confirmed", async () => {
+    launchFailure = true;
+    const open = mock((_pane: string) => {});
+    const form = <SettingsProvider>
+      <NewSessionDialog open defaultCwd="/work" prefill={{ cwd: null, name: null, agent: "pi" }}
+        onClose={() => {}} onCreated={() => {}} onOpenPane={open} />
+    </SettingsProvider>;
+    await page.render(form);
+    const field = () => document.querySelector<HTMLTextAreaElement>("#new-session-prompt")!;
+    await page.type(field(), "Still unsent");
+    const start = document.querySelector<HTMLButtonElement>(".new-session-submit")!;
+    await act(async () => { start.click(); });
+    expect(document.querySelector(".new-session-error")?.textContent).toContain("still in this form");
+    await act(async () => { start.click(); });
+    expect(open).toHaveBeenCalledWith("p2");
+    await page.render(null);
+    await page.render(form);
+    expect(field().value).toBe("Still unsent");
+    expect(launchedVia).toEqual(["workspace"]);
   });
 
   it.each(["workspace", "tab"])("opens the created %s in Terminal after an unconfirmed launch without starting another", async (kind) => {
