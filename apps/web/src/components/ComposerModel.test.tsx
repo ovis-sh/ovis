@@ -29,6 +29,7 @@ describe("the composer's model switch", () => {
   /** a change is answered once this settles */
   let holds: Promise<void> | null;
   let changes: number;
+  let postAttempts: number;
   let posted: unknown[];
   /** a read fails without saying anything of the pane */
   let breaks: boolean;
@@ -59,6 +60,7 @@ describe("the composer's model switch", () => {
     holds = null;
     readHolds = null;
     changes = 0;
+    postAttempts = 0;
     posted = [];
     breaks = false;
     reads = 0;
@@ -73,6 +75,7 @@ describe("the composer's model switch", () => {
         if (readHolds !== null) return Response.json(asked);
         return breaks ? Response.json({ error: { code: "internal", message: "the server could not ask the agent" } }, { status: 500 }) : Response.json(agent);
       }
+      postAttempts += 1;
       if (!takesChange) return Response.json({ error: noControl }, { status: 404 });
       changes += 1;
       await holds;
@@ -624,7 +627,7 @@ describe("the composer's model switch", () => {
     expect(menu()?.textContent).toContain("Enter /model");
     expect(opened).toBe(0);
     await press(all(".composer-model-terminal")[0]);
-    expect([opened, changes, menu()]).toEqual([1, 0, null]);
+    expect([opened, postAttempts, menu()]).toEqual([1, 0, null]);
   });
 
   it("reads again as a panel that sent the pick to the agent's terminal opens, and lists what the agent lists by then", async () => {
