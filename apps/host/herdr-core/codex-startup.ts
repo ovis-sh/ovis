@@ -15,12 +15,22 @@ const CODEX_ROOT_BOOL_FLAGS = new Set([
   "--no-daemon", "--oss", "--search", "--no-alt-screen",
 ]);
 const CODEX_RESUME_ONLY_BOOL_FLAGS = new Set(["--all", "--include-non-interactive"]);
+const CODEX_STARTUP_BOOL_FLAGS = new Set(["--strict-config", "--approve-for-me", "--dangerously-bypass-hook-trust", "--worktree"]);
 const OTHER_COMMANDS = new Set([
   "review", "login", "logout", "mcp", "mcp-server", "plugin", "remote-control",
   "completion", "update", "doctor", "sandbox", "debug", "queue", "archive", "delete", "unarchive",
   "migrate-rollouts", "migrate-nfs-db", "exec-server", "features", "help", "apply", "a", "cloud",
 ]);
 const NOT_STARTUP_TUI = new Set(["agents", "proto", "responses-api-proxy", "stdio-to-uds", "generate-ts"]);
+
+/** Whether a Codex option takes the next argument; null for one that is not listed here. */
+export function codexOptionTakesValue(option: string): boolean | null {
+  if (CODEX_SINGLE_VALUE_FLAGS.has(option) || CODEX_MULTI_VALUE_FLAGS.has(option)) return true;
+  // `-mgpt-6` holds its value itself
+  if (/^-[^-]./u.test(option) && CODEX_SINGLE_VALUE_FLAGS.has(option.slice(0, 2))) return false;
+  return CODEX_ROOT_BOOL_FLAGS.has(option) || CODEX_RESUME_ONLY_BOOL_FLAGS.has(option) || CODEX_STARTUP_BOOL_FLAGS.has(option)
+    || option === "--cloud" || option === "--last" || option === "-l" ? false : null;
+}
 
 /** Advance past one known Codex CLI option at `argv[i]`, or null on an unknown/terminator flag. */
 export function skipCodexOption(argv: readonly string[], i: number, inResume: boolean): number | null {
@@ -57,7 +67,7 @@ export function localCodexCommand(argv: readonly string[] | undefined, startupOn
     if (arg === "exec" || arg === "e") return "exec";
     if (arg === "app-server") return "app-server";
     if (OTHER_COMMANDS.has(arg)) return null;
-    if (!arg.startsWith("-") || ["--strict-config", "--approve-for-me", "--dangerously-bypass-hook-trust", "--worktree"].includes(arg)) {
+    if (!arg.startsWith("-") || CODEX_STARTUP_BOOL_FLAGS.has(arg)) {
       i++;
       continue;
     }

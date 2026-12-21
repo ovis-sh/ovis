@@ -1,7 +1,7 @@
 import { countRuntime } from "../runtime/quality.ts";
 import { AGENT_LABELS } from "../../../packages/hc/agent-identity.ts";
 import type { AgentKind } from "../../../packages/protocol/agents.ts";
-import { withSavedLaunchMode, type SavedLaunchModes } from "../../../packages/protocol/launch-rules.ts";
+import type { SavedLaunchModes } from "../../../packages/protocol/launch-rules.ts";
 import type { CreateWorkspaceRequest, PendingMessage, SessionResumeRequest, WorkspaceCreated } from "../../../packages/protocol/protocol.ts";
 import { claudeRewindOpen } from "../agents/claude/claude-input.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
@@ -23,6 +23,7 @@ import { versionSourceOf } from "../panes/pane-agent.ts";
 import type { FirstMessageAsk } from "../panes/pending-input.ts";
 import { confirmClaudeModelSwitch, handlePromptRequest } from "../panes/prompt.ts";
 import type { PromptRequestOptions } from "../panes/prompt-read.ts";
+import { withSavedLaunchMode } from "../panes/saved-launch-mode.ts";
 import type { ResumeLock } from "../panes/session-resume.ts";
 import { paneProcessRoots, paneTranscript } from "../panes/transcript-paths.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";

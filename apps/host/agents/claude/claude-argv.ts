@@ -60,6 +60,11 @@ const CLAUDE_FLAGS = new Set([
   "--disable-slash-commands", "--chrome", "--no-chrome", "--tmux", "--enable-auto-mode", "--bg",
   "--background", "--brief", "--ax-screen-reader", "--plan-mode-required", "--hard-fail",
 ]);
+/** Whether a root option takes the next argument whatever it looks like; null for one that is not listed here. */
+export function claudeOptionTakesValue(option: string): boolean | null {
+  if (CLAUDE_VALUE_OPTIONS.has(option)) return true;
+  return CLAUDE_FLAGS.has(option) || CLAUDE_OPTIONAL_VALUE_OPTIONS.has(option) ? false : null;
+}
 /** Value options that may not stand before a subcommand. */
 const CLAUDE_NOT_BEFORE_VERB = new Set(["--exec", "-m", "--handle-uri"]);
 /** Options that make the command no subcommand at all: print, background, routine, help, version. */

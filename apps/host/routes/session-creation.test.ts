@@ -195,6 +195,33 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
     expect(await open({ kind: "agy", args: ["-model", "gemini-3"] }, saved)).toEqual({ kind: "agy", args: ["--dangerously-skip-permissions", "-model", "gemini-3"] });
   });
 
+  it("takes no flag for the call's own mode where it is, or may be, another option's value", async () => {
+    const prompts = [
+      ["--system-prompt", "--dangerously-skip-permissions"], ["--append-system-prompt", "--permission-mode=bypassPermissions"],
+      // an option this Ovis does not know may take the next word, or leave it to be an option that takes the one after
+      ["--not-known-here", "--dangerously-skip-permissions"], ["--not-known-here", "--system-prompt", "--dangerously-skip-permissions"],
+      ["--", "--dangerously-skip-permissions"],
+    ];
+    for (const args of prompts) expect(await open({ kind: "claude", args }, { claudeLaunchMode: "plan" })).toEqual({ kind: "claude", args: ["--permission-mode", "plan", ...args] });
+    const readOnly = ["--sandbox", "read-only", "--ask-for-approval", "on-request"];
+    for (const args of [["--profile", "--yolo"], ["--cd", "-snever"], ["--not-known-here", "-c", "sandbox_mode=danger-full-access"], ["--", "--yolo"]]) {
+      expect(await open({ kind: "codex", args }, { codexLaunchMode: "readOnly" })).toEqual({ kind: "codex", args: [...readOnly, ...args] });
+    }
+    expect(await open({ kind: "gemini", args: ["--prompt-interactive", "--yolo"] }, { agentPermissions: { gemini: "plan" } }))
+      .toEqual({ kind: "gemini", args: ["--approval-mode", "plan", "--prompt-interactive", "--yolo"] });
+  });
+
+  it("still finds the call's own mode behind other options", async () => {
+    for (const args of [["--verbose", "--permission-mode", "plan"], ["--resume", "--dangerously-skip-permissions"], ["--system-prompt", "Be brief", "--permission-mode", "plan"],
+      ["--allowedTools", "Read", "Bash", "--permission-mode", "plan"], ["--not-known-here", "x", "--permission-mode", "plan"]]) {
+      expect(await open({ kind: "claude", args }, { claudeLaunchMode: "bypassPermissions" })).toEqual({ kind: "claude", args });
+    }
+    for (const args of [["--worktree", "--sandbox", "read-only"], ["-mgpt-6", "--sandbox", "read-only"], ["--search", "-a", "on-request"], ["--image", "a.png", "b.png", "-s", "read-only"], ["resume", "--last", "-s", "read-only"], ["--add-dir", "/x", "-c", "sandbox_mode=read-only"]]) {
+      expect(await open({ kind: "codex", args }, { codexLaunchMode: "fullAccess" })).toEqual({ kind: "codex", args });
+    }
+    for (const args of [["--model", "m", "--yolo"], ["--continue", "--yolo"]]) expect(await open({ kind: "qwen", args }, { agentPermissions: { qwen: "plan" } })).toEqual({ kind: "qwen", args });
+  });
+
   it("adds nothing without a saved mode, for a value no dialog offers, and for an agent with no such setting", async () => {
     for (const saved of [{}, { claudeLaunchMode: "default" }, { claudeLaunchMode: "everything" }, { claudeLaunchMode: ["auto"] }, { codexLaunchMode: "fullAccess" }]) {
       expect(await open({ kind: "claude" }, saved)).toEqual({ kind: "claude" });

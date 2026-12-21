@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
-import { withSavedLaunchMode } from "../../../packages/protocol/launch-rules.ts";
+import { withSavedLaunchMode } from "../panes/saved-launch-mode.ts";
 import type { NativeTask } from "../../../packages/protocol/native-task.ts";
 import type { SharedPreferences } from "../../../packages/protocol/preferences.ts";
 import { createOvisClient } from "../../../packages/sdk/index.ts";
