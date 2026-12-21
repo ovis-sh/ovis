@@ -276,7 +276,7 @@ carry are left out of the network events it hears (a script it runs in the page 
 shows), it sends no file, opens no other page and keeps the page's 1280x800 view, and while the person holds the page
 its input, navigations and scripts fail with `browser_control_paused`. The connection closes when the control ends.
 
-The [ovis-workspace skill](../skills/ovis-workspace/SKILL.md#drive-a-page) walks an agent through it, refusals included.
+The ovis-workspace skill's [browser guide](../skills/ovis-workspace/references/browser.md) walks an agent through it, refusals included.
 Ovis installs that skill for the agents on its PC and keeps it current with the running version
 ([Keeping the skill at hand](agent-setup.md#keeping-the-skill-at-hand), `ovis skill status`).
 

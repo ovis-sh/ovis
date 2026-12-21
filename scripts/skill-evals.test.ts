@@ -62,6 +62,11 @@ describe("skill evals", () => {
     ]));
   });
 
+  test("reads no flag in the JSON a call passes a tool, and each one beside it", () => {
+    const skill = "```sh\novis sdk call x --input '{\"args\":[\"--model\",\"m\"]}' --read-only\n```\n";
+    expect(namedCommands(skill)).toEqual(new Map([["ovis sdk", new Set(["--input", "--read-only"])]]));
+  });
+
   test("checks commands in the offline guides as well as in the main skill", async () => {
     const dir = repo({ ...GOOD, guides: ["skills/demo/topic.md"] });
     writeFileSync(join(dir, "skills/demo/topic.md"), "Run `ovis status --missing`.");

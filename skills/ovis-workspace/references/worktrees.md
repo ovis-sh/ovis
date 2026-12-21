@@ -19,7 +19,9 @@ and the files other workers own. Two tasks that need the same file go to one wor
    ```
 
    Keep `workspace_id`, `pane_id`, `path` and `branch` from the answer: these are yours. Read `agent_started` and `error`.
-   After a lost answer, look for the branch in `workspaces.worktrees_list` before you create anything.
+   After a lost answer, look for the branch in `workspaces.worktrees_list` before you create anything. After
+   `linked_worktree_source` nothing was created: you run in a linked worktree, and the project's main checkout has no open
+   workspace. The person opens it in Ovis, then the same call works.
 3. In `sessions.list`, find the row with that pane and workspace. Go on when it is idle and its `target` is not `null`. A new
    folder can make the agent ask whether to trust it: `ovis sdk guide orchestration`, "Prompts a worker shows".
 4. Before you hand over the work, check in `sessions.model` that the model and effort are the ones you picked. What it does
@@ -62,10 +64,17 @@ verified, and open questions. Keep secrets out of both files.
 
 ## Hand it over
 
-`target` is the row's whole `target`, written by a JSON encoder. The prompt only names the file.
+Copy the row's whole `target` as `sessions.list` printed it, quotes and backslashes included. The quoted heredoc keeps the
+shell from changing it. The prompt only names the file.
 
 ```sh
-ovis sdk call tasks.assign --input '{"from":"PANE_ID","to":"WORKER_PANE","agent":"claude","target":{"machineId":"local","paneId":"WORKER_PANE","binding":"BINDING"},"key":"UUID","prompt":"Read .omo/run/brief.md in this folder and carry out that task, following its rules. When done, write .omo/run/report.md."}'
+input=$(cat <<'JSON'
+{"from":"PANE_ID","to":"WORKER_PANE","agent":"claude","key":"UUID",
+ "target":{"machineId":"local","paneId":"WORKER_PANE","binding":"BINDING"},
+ "prompt":"Read .omo/run/brief.md in this folder and carry out that task, following its rules. When done, write .omo/run/report.md."}
+JSON
+)
+ovis sdk call tasks.assign --input "$input"
 ```
 
 If the task reads `needs_terminal` with `task_target_changed`, nothing was sent. List the sessions again. With another
@@ -96,26 +105,55 @@ corrections to the same worker as a new assignment with a new key. Merge in depe
 ## Clean up
 
 Remove a worktree you created in this run once its work is merged or the person dropped it. Until then it stays, and your
-last message names it.
+last message names it. Removal ends every pane of the workspace and deletes the folder, ignored files included, without a
+warning. Whatever is unclear below goes into the person's message, and the worktree stays.
 
-1. The worker is idle with no open task, and `git -C "WORKTREE_PATH" status --porcelain` prints nothing.
-2. `git -C "WORKTREE_PATH" rev-parse HEAD` is the last commit of the merged pull request.
-3. Copy the brief and the report if they are still needed. Ignored files go with the folder, without a warning.
-4. Read the workspace's row in `workspaces.list` again. `worktree.checkout_path` must be your `path`. Pass it, and
-   `worktree.git_id` when the row has one:
+1. Merged work: `git -C "WORKTREE_PATH" rev-parse HEAD` is the last commit of the merged pull request. Dropped work: show
+   the person the branch and its unmerged commits, and go on once they confirm this worktree.
+2. Look for work that Git does not hold:
+
+   ```sh
+   git -C "WORKTREE_PATH" status --porcelain --ignored
+   ```
+
+   A line without `!!` is unsaved work, so the worktree stays. For a line with `!!`, look inside the folder it names. Copy
+   out your brief and the report. Beyond those, only what the project's own install or build makes again may be lost: any
+   other file, `.env` and notes included, is the person's to decide.
+3. Nobody else is there. In `terminals.list`, the worker's pane is the only row of that `workspace_id`, and no other row has
+   a `cwd` or `foreground_cwd` in the folder. The worker is idle with no open task and no background work. Of other
+   programs, this shows only the worker's own:
+
+   ```sh
+   lsof -a -d cwd | grep -F "WORKTREE_PATH"
+   ```
+
+   Without `lsof`, or when you cannot tell whose a process is, the worktree stays.
+4. In `workspaces.list`, the workspace's `worktree.checkout_path` is your `path`. On herdr this read is the only check of
+   it. Pass both `expected` fields all the same, `expectedGitId` when the row has a `worktree.git_id`:
 
    ```sh
    ovis sdk call workspaces.worktrees_remove --input '{"workspaceId":"WORKTREE_WORKSPACE","expectedCheckout":"WORKTREE_PATH","expectedGitId":"GIT_ID"}'
    ```
 
-It closes the workspace, deletes the folder and keeps the branch. After any error, leave it for
-the person's message. Never pass `force`, and never run `git worktree prune`.
+Do steps 2 to 4 together, right before the removal. The branch stays. After any error, leave the worktree for the person's
+message. Never pass `force`, and never run `git worktree prune`.
 
 ## Change a model later
 
 Pick both at launch, as above. In a running tab, `sessions.set_model` and `sessions.set_reasoning` type the agent's own
 command. Claude Code and Antigravity **also save the choice as the default for the person's new sessions**, so the person
 agrees to that first.
+
+Read `sessions.model`, check that the pane still shows your worker, and pass the `binding` it returned on **every** change.
+Without it, the change reaches whatever conversation the pane shows by then.
+
+```sh
+ovis sdk call sessions.model --input '{"paneId":"WORKER_PANE"}'
+ovis sdk call sessions.set_model --input '{"paneId":"WORKER_PANE","binding":"BINDING","model":"MODEL_ID"}'
+```
+
+The answer carries the binding for the next change. After a refusal or a switched conversation, read `sessions.model` again
+and check whose conversation it is.
 
 - `applied: true` is the agent's own confirmation.
 - `outcome_unknown`: the command went out and nothing confirmed it. Read `sessions.model`, or the screen, before you repeat it.

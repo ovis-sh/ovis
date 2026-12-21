@@ -88,6 +88,7 @@
     { "file": "packages/protocol/native-task.ts", "contains": "TASK_WAIT_MS = 60_000" },
     { "file": "apps/host/herdr-core/core-wire-answers.ts", "contains": "\"dirty_worktree_requires_force\"" },
     { "file": "apps/host/herdr-core/core-wire-answers.ts", "contains": "\"worktree_target_changed\"" },
+    { "file": "apps/host/herdr-core/core-wire-answers.ts", "contains": "\"linked_worktree_source\"" },
     { "file": "apps/host/routes/native-task-routes.ts", "contains": "\"task_target_changed\"" },
     { "file": "apps/host/panes/pane-model.ts", "contains": "conflictResponse(\"outcome_unknown\"" },
     { "file": "apps/host/fixtures/claude-model-2.1.330.jsonl", "contains": "saved as your default for new sessions" },

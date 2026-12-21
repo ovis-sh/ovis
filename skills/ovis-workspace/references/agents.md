@@ -41,7 +41,7 @@ Cancel button.
    Keep the answer's `id`. After an unclear answer (`timeout`, `outcome_unknown`), read the target's conversation first: Ovis
    forgets the key when it restarts, and would send again. When your message is not there, call again with the same key and
    message.
-3. Follow it. This answers once the task changed after `since`, the `updated_at` you last saw, or after a minute:
+3. Follow it. This answers once the task changed after `since`, the `updated_at` you last saw as a number, or after a minute:
 
    ```sh
    ovis sdk call sessions.delegations --input '{"id":"ID","since":0,"waitMs":60000}'

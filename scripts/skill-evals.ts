@@ -73,7 +73,8 @@ export function namedCommands(skill: string): Map<string, Set<string>> {
   const named = new Map<string, Set<string>>();
   const add = (name: string, args: string) => {
     const flags = named.get(name) ?? new Set<string>();
-    for (const flag of args.matchAll(FLAG)) flags.add(flag[0]);
+    // the JSON of --input is a tool's: a flag in it is one of the agent it starts
+    for (const flag of args.replace(/(--input\s+)'[^']*'/g, "$1").matchAll(FLAG)) flags.add(flag[0]);
     named.set(name, flags);
   };
   // a flag goes with the command until the shell starts another one: each line, and each part of it after &&, ||, ; or &
