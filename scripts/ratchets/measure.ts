@@ -5,14 +5,13 @@ import { join, posix } from "node:path";
 import { CATALOG_ENTRIES } from "../../packages/protocol/agent-catalog-entries.ts";
 import { scanImports } from "../layer-scan.ts";
 import * as ts from "typescript/ast";
-import { HOME, SOURCE_EXTENSIONS, isTestCode, lineOf, read, repo, resolveSource, roleOf, stripComments, under } from "../source-scan.ts";
+import { HOME, SOURCE_EXTENSIONS, folders, isTestCode, lineOf, read, repo, resolveSource, roleOf, stripComments, under } from "../source-scan.ts";
 import { parseSourceFile } from "../ts-api.ts";
 
 const { web, host, shared, hc, relay, scripts } = HOME;
 
 export const LONG_FILES = `${scripts}/ratchets/long-files.json`;
 export const VIOLATIONS = `${scripts}/ratchets/layer-violations.json`;
-export const AGENT_NAMES = `${scripts}/ratchets/agent-names.json`;
 export const AGENT_FOLDERS = `${scripts}/ratchets/agent-folders.json`;
 export const CYCLES = `${scripts}/ratchets/import-cycles.json`;
 export const SUPPRESSIONS = `${scripts}/ratchets/suppressions.json`;
@@ -133,7 +132,7 @@ const aliases = new Map([["dsh-tui", "dsh"], ["prime-agent", "prime"]]);
 const equality = new Set([ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken]);
 const registry = new Set([`${AGENTS}/agent-driver.ts`, `${shared}/agent-catalog.ts`, `${shared}/agent-catalog-entries.ts`]);
-type AgentSite = { from: string; line: number; agent: string; key: string };
+export type AgentSite = { from: string; line: number; agent: string; key: string };
 
 function unwrapped(value: ts.Expression): ts.Expression {
   while (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value)
@@ -177,7 +176,7 @@ export function agentNameSites(file: string, code: string): AgentSite[] {
     // Include the ID because moving between two agents' folders can change which literal on the same line is exempt.
     const start = code.lastIndexOf("\n", comparison.getStart(source) - 1) + 1;
     const end = code.indexOf("\n", comparison.getEnd());
-    const key = agent + "\n" + code.slice(start, end < 0 ? code.length : end);
+    const key = agent + "\n" + code.slice(start, end < 0 ? code.length : end).replace(/^\s+/, "");
     found.push({ from: file, line: source.getLineAndCharacterOfPosition(value.getStart(source)).line + 1, agent, key });
   };
   const seen = new Set<ts.Node>();
@@ -214,14 +213,46 @@ export function agentNameScopeOf(text: (file: string) => string | null): ((file:
   const roots = JSON.parse(table) as Record<string, string | string[]>;
   const folders = (JSON.parse(record) as LongFiles).roles.flatMap((role) => roots[role] ?? []);
   const native = [roots["native"] ?? []].flat();
-  return (file) => folders.some((folder) => file.startsWith(`${folder}/`)) && SOURCE_EXTENSIONS.some((ext) => file.endsWith(ext))
+  return (file) => folders.some((folder) => file.startsWith(`${folder}/`)) && !file.startsWith(`${scripts}/`) && SOURCE_EXTENSIONS.some((ext) => file.endsWith(ext))
     && !isTestFile(file) && !file.split("/").includes("node_modules")
     && !(nativeOutput.test(file) && native.some((folder) => file.startsWith(`${folder}/`)));
 }
 
+const agentSource = (file: string): boolean => !isTestFile(file) && !file.startsWith(`${scripts}/`) && SOURCE_EXTENSIONS.some((ext) => file.endsWith(ext));
+
 export const agentComparisons = (roles: readonly string[], root: string = repo): AgentSite[] =>
-  sourcesIn(roles, `**/*.{${extensions}}`, root).filter((file) => !isTestFile(file))
+  sourcesIn(roles, `**/*.{${extensions}}`, root).filter(agentSource)
     .flatMap((file) => agentNameSites(file, readFileSync(join(root, file), "utf8")));
+
+/** Agent comparisons as they existed at a commit, without checking out or mutating another worktree. */
+export function agentComparisonsAt(base: string, roles: readonly string[], root: string = repo): AgentSite[] {
+  const roots = roles.flatMap((role) => folders(HOME[role as keyof typeof HOME])).map((folder) => `${folder}/`);
+  const listed = Bun.spawnSync(["git", "ls-tree", "-r", "--name-only", base], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  if (listed.exitCode !== 0) throw new Error(`git ls-tree ${base} failed: ${listed.stderr.toString()}`);
+  const files = listed.stdout.toString().split("\n").filter((file) => roots.some((folder) => file.startsWith(folder)) && agentSource(file));
+  if (files.length === 0) return [];
+  const batch = Bun.spawnSync(["git", "cat-file", "--batch"], {
+    cwd: root,
+    stdin: Buffer.from(files.map((file) => `${base}:${file}`).join("\n") + "\n"),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (batch.exitCode !== 0) throw new Error(`git cat-file ${base} failed: ${batch.stderr.toString()}`);
+  const bytes = batch.stdout;
+  const decoder = new TextDecoder();
+  const sites: AgentSite[] = [];
+  let at = 0;
+  for (const file of files) {
+    const headerEnd = bytes.indexOf(10, at);
+    if (headerEnd < 0) throw new Error(`git cat-file ${base} returned no header for ${file}`);
+    const header = decoder.decode(bytes.slice(at, headerEnd)).split(" ");
+    const size = Number(header[2]);
+    at = headerEnd + 1;
+    sites.push(...agentNameSites(file, decoder.decode(bytes.slice(at, at + size))));
+    at += size + 1;
+  }
+  return sites;
+}
 
 /** The server's imports of a higher layer. */
 export const layerEdges = () => scanImports().wrongWay;

@@ -10,10 +10,10 @@ import { fixedSleeps, isTurnWaitFile, markedWaits, turnWaitCounts, turnWaitFiles
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
 import { type MovedInto, type MoveRule, atBase, claimedTwice, gitIn, raisedAbove, ratchetBase, renamesSince } from "./ratchets/count-moves.ts";
-import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, type SizeRecord, VIOLATIONS, agentFolderCrossings, agentFolderImports,
-  agentNameSites, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
+import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, type SizeRecord, VIOLATIONS, agentComparisons, agentComparisonsAt, agentFolderCrossings, agentFolderImports,
+  agentNameKeys, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
 import { raised, tooLong } from "./ratchets/sizes.ts";
-import { AGENT_NAME_COUNTS, DIRECT_CONTEXTS, FIXED_SLEEPS, FIXED_WAITS, type MovedCount, SUPPRESSION_COUNTS, countMoves } from "./ratchets/moves.ts";
+import { DIRECT_CONTEXTS, FIXED_SLEEPS, FIXED_WAITS, type MovedCount, SUPPRESSION_COUNTS, countMoves } from "./ratchets/moves.ts";
 import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, roleOf, staleEntries, stripComments, under, within } from "./source-scan.ts";
 import { getTsApi, parseSourceFile } from "./ts-api.ts";
 
@@ -1100,23 +1100,30 @@ describe("suppression comments", () => {
 });
 
 describe("agent names", () => {
-  const instead = `Move agent-specific behavior under ${AGENTS}/ or check a driver capability. For web code, expose a capability in the agent catalog (${shared}/agent-catalog-entries.ts). For a split, move the comparison lines unchanged. ${WRITE_MOVES}`;
-  it("points web authors to a capability in the agent catalog", () => {
-    expect(instead).toContain(`${shared}/agent-catalog-entries.ts`);
-    expect(instead).toContain("capability");
-  });
-  countRatchet({
-    ...AGENT_NAME_COUNTS, what: "literal agent comparison",
-    list: (file) => agentNameSites(file, read(file)).map(({ line, agent }) => `${file}:${line} compares with "${agent}"`),
-    instead,
+  const instead = `Move this check into ${host}/agents/<agent>/; in shared or web code, look the value up in a table keyed by agent.`;
+  const roles = () => (JSON.parse(read(LONG_FILES)) as SizeRecord).roles;
+  const current = () => agentComparisons(roles());
+
+  it("does not count scripts and ignores leading whitespace in a move key", () => {
+    expect(agentComparisons(roles()).some(({ from }) => from.startsWith(`${scripts}/`))).toBe(false);
+    expect(agentNameKeys('  if (kind === "codex") open();', "feature.ts")).toEqual(agentNameKeys('if (kind === "codex") open();', "feature.ts"));
   });
 
-  it("rejects a new or growing comparison count and allows unchanged and shrinking counts", () => {
-    const count = (n: number) => countByFile(agentNameSites("feature.ts", 'if (kind === "codex") open();\n'.repeat(n)));
-    expect(overCeiling(count(1), {})).toEqual([["feature.ts", 1]]);
-    expect(overCeiling(count(3), count(2))).toEqual([["feature.ts", 3]]);
-    expect(overCeiling(count(2), count(2))).toEqual([]);
-    expect(overCeiling(count(1), count(2))).toEqual([]);
+  it("holds comparisons to the merge base plus byte-identical moved comparisons", () => {
+    const base = ratchetBase();
+    if (base === null) return;
+    const beforeSites = agentComparisonsAt(base, roles());
+    const nowSites = current();
+    const available = new Map<string, number>();
+    for (const site of beforeSites) available.set(site.key, (available.get(site.key) ?? 0) + 1);
+    const newSites = nowSites.filter((site) => {
+      const count = available.get(site.key) ?? 0;
+      if (count === 0) return true;
+      available.set(site.key, count - 1);
+      return false;
+    });
+    const details = newSites.map(({ from, line, agent }) => `${from}:${line} compares with "${agent}"`);
+    fail(details, instead);
   });
 });
 

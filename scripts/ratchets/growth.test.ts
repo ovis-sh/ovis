@@ -7,6 +7,7 @@ import * as measure from "./measure.ts";
 import { gitIn } from "./count-moves.ts";
 import { lineReport, longAdditions, netLines } from "./net-lines.ts";
 import { raised, tooLong } from "./sizes.ts";
+import { withHeadroom } from "./tighten.ts";
 
 const { host, web, scripts, shared, native } = HOME;
 
@@ -151,6 +152,17 @@ describe("size ceilings", () => {
     expect(raised(moved, record, new Map([[to, source]]))).toEqual([]);
     expect(raised({ ...record, bytes: { ...record.bytes, files: { ...record.bytes.files, [to]: 70000 } } }, record, new Map([[to, source]])))
       .toEqual([expect.stringContaining("both take")]);
+  });
+
+  it("keeps two independent edits below the same recorded byte ceiling in either merge order", () => {
+    const entry = 70000, ceiling = withHeadroom(entry);
+    const merged = (first: number, second: number) => first + second;
+    for (const order of [[1000, 1500], [1500, 1000]]) {
+      for (const delta of order) expect(tooLong(new Map([[source, entry + delta]]), { limit: 65536, files: { [source]: ceiling } }, "bytes")).toEqual([]);
+      const result = merged(entry, order[0]! + order[1]!);
+      expect(result).toBe(72500);
+      expect(tooLong(new Map([[source, result]]), { limit: 65536, files: { [source]: ceiling } }, "bytes")).toEqual([]);
+    }
   });
 });
 
