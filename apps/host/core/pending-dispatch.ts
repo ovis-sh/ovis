@@ -10,7 +10,7 @@ import { claudeWriteTarget, localClaude } from "../agents/claude/claude-selectio
 import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { closeMention, type HarnessTask } from "../agents/common/command-driver.ts";
-import { promptBoxEmpty } from "../agents/common/start-screen.ts";
+import { agyInputEmpty } from "../agents/agy/agy-input.ts";
 import { claudeInputReady, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
@@ -257,7 +257,9 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       else await freeAgentInput(paneId, agent, context.identity, identity.requireEmptyCodexEditor ? "queue" : undefined);
       const input = native || (automatic && (agent === "grok" || agent === "agy" || agent === "opencode" || agent === "copilot" || agent === "gemini"))
         ? nativeQueueInput(agent, context, options.openCodeStateDir) : null;
-      if (input === "draft") throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
+      const firstAgy = identity.agySelection?.startsWith("unwritten:agy:");
+      const draft = firstAgy ? await agyInputEmpty(paneId, context.screen) !== true : input === "draft";
+      if (draft) throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
       if (native && context.working && input === "unknown") return { ok: false, code: "native_queue_unavailable" };
       // OpenCode v2 attaches a skill only through its autocomplete, never from a paste.
       const opencode = await openCodeSkillsToType(context.pane, prepareCommandSend(context.pane, text, context.screen), text, context.screen, options.openCodeStateDir);
@@ -318,11 +320,9 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         try { authorizePending(owner, paneId, lease); requireSelection(); return refusedPi === undefined; } catch { return false; }
       };
       const target = identity.agySelection;
-      const firstAgy = target?.startsWith("unwritten:agy:");
-      if (firstAgy && promptBoxEmpty(context.screen, ">") !== true) throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
       const confirmAgy = target === undefined ? undefined : async () => {
         changed = target !== await agySelection(paneId, identity.agyPasted).catch(() => null);
-        return !changed;
+        return !changed && (!firstAgy || identity.agyPasted !== undefined || await agyInputEmpty(paneId) === true);
       };
       let omoChanged = false;
       const confirmFor = (pane?: HerdrPane) => omoRequiresLivePin(identity.agent)
@@ -375,7 +375,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         prompt = result.prompt;
         command = skillsNotAttached(command, result.missed);
       } else {
-        const pasteTarget = claude ? withFinalConfirm(writer, confirm(false, context.pane)) : { writer, confirm: confirm(false, context.pane) };
+        const pasteTarget = claude || firstAgy ? withFinalConfirm(writer, confirm(false, context.pane)) : { writer, confirm: confirm(false, context.pane) };
         await inputController.sendText(pasteTarget.writer, paneId, `\u001b[200~${closeMention(sent)}\u001b[201~`, { confirm: pasteTarget.confirm, guard: () => allowed() && inTime() && (wrote = true) }).catch((error: unknown) => {
           if (refusedFirstWrite(error)) wrote = false;
           if (error instanceof HerdrError && error.code === "cancelled") {
@@ -388,10 +388,10 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           throw error;
         });
         wrote = true;
-        if (firstAgy) identity.agyPasted = closeMention(sent);
+        if (firstAgy) identity.agyPasted = { text: closeMention(sent), needsInputGuard: false };
       }
-      // Folded text hides the contents. Another write after this paste invalidates its preview.
-      const agyPasteMark = firstAgy ? inputLedger.mark(paneId) : undefined;
+      // A fold or an older banner cannot prove the whole draft. Keep the mark until the last selection read.
+      const agyPasteMark = firstAgy ? inputLedger.inputMark(paneId) : undefined;
       // fixed wait: the TUI takes the paste before its Enter, which arriving with it could read as a newline
       await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
       const enterRefused = (error: unknown): never => {
@@ -465,7 +465,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         ? inputController.sendText(enterTarget.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) })
         : inputController.sendKeys(enterTarget.writer, paneId, keys, { confirm: enterTarget.confirm, guard: () => {
           if (!allowed() || (refused = resumed())) return false;
-          if (agyPasteMark !== undefined && inputLedger.mark(paneId) !== agyPasteMark) return false;
+          if (identity.agyPasted?.needsInputGuard && inputLedger.inputMark(paneId) !== agyPasteMark) return false;
           if (agyAnchor) checkAgyDeliveryStart(agyAnchor);
           return true;
         } }))

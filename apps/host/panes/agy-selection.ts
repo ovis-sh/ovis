@@ -5,7 +5,7 @@ import { paneRead } from "../herdr/client.ts";
 import { writtenSessions } from "./transcript-state.ts";
 import { FileBusyError } from "../platform/file-pool.ts";
 import { agyCatalogOffThread, agyDatabasePath, AgyUnavailable } from "../agents/agy/agy.ts";
-import { agyFreshSession, agyOpeningVisit, agyVisit, resolveAgyStore, sameAgyStore, type AgyStore } from "../agents/agy/agy-store.ts";
+import { agyFreshSession, agyOpeningVisit, agyVisit, resolveAgyStore, sameAgyStore, type AgyFirstPaste, type AgyStore } from "../agents/agy/agy-store.ts";
 import { agyFirstRequest } from "../agents/agy/agy-delivery.ts";
 
 /** An opaque send guard. A stale transcript or a runtime's last session report is insufficient. */
@@ -38,7 +38,7 @@ export async function agyFirstTask(pane: HerdrPane, lifetime: string, binding: s
 }
 
 /** Private generation for pane writes and card IDs. Not a session-addressable transport. */
-export async function agySelection(paneId: string, pasted?: string): Promise<string | null> {
+export async function agySelection(paneId: string, pasted?: AgyFirstPaste): Promise<string | null> {
   const pane = { agent: "agy", pane_id: paneId };
   const store = await resolveAgyStore(pane);
   const visit = agyVisit(paneId);

@@ -12,6 +12,20 @@ const FOREIGN = { foreign: true as const };
 const UNKNOWN = { foreign: true as const, unknown: true as const };
 
 describe("InputLedger stamps: someone else's write is known, everything else is unknown", () => {
+  test("only recognized automatic replies leave a draft's mark intact", () => {
+    const ledger = new InputLedger();
+    ledger.record("p", ovisWriter("pending"));
+    const paste = ledger.inputMark("p");
+    for (const reply of ["\x1b[I", "\x1b[O", "\x1b[?1;2c", "\x1b[10;12R"]) ledger.record("p", typingOf("c", reply));
+    expect(ledger.inputMark("p")).toBe(paste);
+    expect(read(ledger, "p", paste, "d")).toEqual({ through: 5, ...FOREIGN });
+    for (const writer of [typingOf("c"), typingOf("c", "text"), typingOf("c", "\x1b[10;12R\r"), typingOf("c", "\x1b[A"), ovisWriter("http")]) {
+      const before = ledger.inputMark("p");
+      ledger.record("p", writer);
+      expect(ledger.inputMark("p")).toBeGreaterThan(before);
+    }
+  });
+
   test("another connection's typing is known foreign; a connection's own typing says nothing", () => {
     const ledger = new InputLedger();
     ledger.record("p", typingOf("c"));

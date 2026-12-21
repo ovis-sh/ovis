@@ -12,6 +12,10 @@ it("reserves commands, mentions, skills and image paths for the Codex terminal",
   }
 });
 
+it.each(["/tmp/shot.jfif", "/tmp/shot.apng", "/tmp/shot.ICO"])("preserves a Codex image paste of %s", path => {
+  expect(isPlainCodexText(path)).toBe(false);
+});
+
 it("keeps the draft key and selected session together on an immediate send", () => {
   const options = { agentOnly: true, commandKey: "draft", expectedTarget: "selection" };
   expect(submitFrame(1, "p", "review", options)).toMatchObject({

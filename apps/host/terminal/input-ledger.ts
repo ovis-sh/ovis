@@ -1,6 +1,7 @@
 import { InputController } from "./input-controller.ts";
 import { type Admission, type HandOff, decided, handOver } from "../herdr/channel.ts";
 import type { WriteStamp } from "../../../packages/protocol/input-ledger.ts";
+import { isTerminalReply } from "./input-guard.ts";
 import { ownWrite, type Pass, typingLeases, type TypingLeases } from "./typing-lease.ts";
 
 /** The server's own writers, none of them a browser's typing. */
@@ -28,10 +29,13 @@ export interface WriteTargetGuard {
  * sources, with the connection that asked for it when there is one (a composer send from X is X's, but no typing X saw).
  */
 export type Writer =
-  | { readonly kind: "typing"; readonly connection: string }
+  | { readonly kind: "typing"; readonly connection: string; readonly reply?: true }
   | { readonly kind: "ovis"; readonly source: OvisSource; readonly origin?: string; readonly targetGuard?: WriteTargetGuard | undefined };
 
-export const typingOf = (connection: string): Writer => ({ kind: "typing", connection });
+/** A client tag alone cannot make a key a reply. Include the program's cursor and device reports. */
+export const typingOf = (connection: string, automatic?: string): Writer =>
+  automatic && (isTerminalReply(automatic) || (automatic.startsWith("\x1b[") && /^(?:\??\d+;\d+R|>[\d;]+c)$/u.test(automatic.slice(2))))
+    ? { kind: "typing", connection, reply: true } : { kind: "typing", connection };
 export const ovisWriter = (source: OvisSource, origin?: string): Writer => origin === undefined ? { kind: "ovis", source } : { kind: "ovis", source, origin };
 
 /** Writes each pane keeps, for the stamps of frames read after them. */
@@ -51,6 +55,8 @@ export type Read = number | "replay" | "paint";
 interface PaneWrites {
   /** the pane's newest number */
   seq: number;
+  /** The latest write other than a verified automatic terminal reply. */
+  input: number;
   writes: { seq: number; writer: Writer }[];
 }
 
@@ -75,7 +81,7 @@ export class InputLedger {
     if (pane === undefined) {
       const start = this.retired.get(paneId) ?? this.retiredFloor;
       this.retired.delete(paneId);
-      pane = { seq: start, writes: [] };
+      pane = { seq: start, input: start, writes: [] };
     }
     this.panes.delete(paneId);
     this.panes.set(paneId, pane);
@@ -102,6 +108,7 @@ export class InputLedger {
   record(paneId: string, writer: Writer): void {
     const pane = this.pane(paneId);
     pane.writes.push({ seq: ++pane.seq, writer });
+    if (writer.kind !== "typing" || !writer.reply) pane.input = pane.seq;
     if (pane.writes.length > WRITES_KEPT) pane.writes.shift();
   }
 
@@ -123,6 +130,11 @@ export class InputLedger {
   /** The pane's number now, taken where its output is read (Read). */
   mark(paneId: string): number {
     return this.panes.get(paneId)?.seq ?? this.retired.get(paneId) ?? this.retiredFloor;
+  }
+
+  /** For draft checks only. Output stamps still count every reply. */
+  inputMark(paneId: string): number {
+    return this.panes.get(paneId)?.input ?? this.mark(paneId);
   }
 
   /**

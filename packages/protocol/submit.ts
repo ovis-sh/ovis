@@ -39,9 +39,9 @@ export function checkQueueEditor(agent: string | null): agent is "copilot" | "om
 }
 
 /** Tab can accept an autocomplete candidate. Slash and shell commands can run immediately. */
-export function canQueueText(agent: string | null, text: string): agent is QueueAgent {
+export function canQueueText(agent: string | null, text: string, codexTextPaths = true): agent is QueueAgent {
   if (!isQueueAgent(agent) || /^\s*[!/]/u.test(text)) return false;
-  if (agent === "codex") return isPlainCodexText(text);
+  if (agent === "codex") return isPlainCodexText(text, codexTextPaths);
   if (agent === "omp" && /^\s*(?:->|=>)/u.test(text)) return false;
   return agent === "claude" || !/(?:^|\s)[@$]/u.test(text);
 }
@@ -55,13 +55,16 @@ export function codexTerminalRefusal(text: string): string | null {
   const value = text.trim();
   if (value.startsWith("!")) return CODEX_TARGET_REFUSALS.shell;
   if (/^\/[^/\s]*(?:\s|$)/u.test(value)) return CODEX_TARGET_REFUSALS.slash;
-  if (/\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|heif|svg)["']?$/iu.test(value)) return CODEX_TARGET_REFUSALS.image;
+  if (/\.(?:a?png|jpe?g|jfif|gif|webp|bmp|ico|tiff?|heic|heif|svg)["']?$/iu.test(value)) return CODEX_TARGET_REFUSALS.image;
   if (/(?:^|\s)@/u.test(value)) return CODEX_TARGET_REFUSALS.mention;
   if (/(?:^|\s)\$/u.test(value)) return CODEX_TARGET_REFUSALS.skill;
   return null;
 }
 
-export function isPlainCodexText(text: string): boolean {
+/** A page can pin only forms its connected host will accept on the thread-bound route. */
+export function isPlainCodexText(text: string, codexTextPaths = true): boolean {
+  if (!codexTextPaths && (/(?:^|\s)[!/]/u.test(text)
+    || /\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|svg)(?![\p{L}\p{N}_])/iu.test(text))) return false;
   return codexTerminalRefusal(text) === null;
 }
 

@@ -241,6 +241,11 @@ function agyPastedDraft(rows: string[], pasted: string): boolean {
  * below the composer. During a first paste on 1.6, verify the draft even if the footer disappears.
  */
 export function agyStartScreenUnused(screen: string, pasted?: string): boolean {
+  return agyStartScreenMatch(screen, pasted) !== false;
+}
+
+/** Only a full comparison of the visible draft can replace the intervening-input guard. */
+export function agyStartScreenMatch(screen: string, pasted?: string): "draft" | "layout" | false {
   const all = screen.split("\n");
   let header = all.length - 1;
   while (header >= 0 && !AGY_HEADER.test(all[header]!)) header--;
@@ -263,11 +268,11 @@ export function agyStartScreenUnused(screen: string, pasted?: string): boolean {
   if (upper < 0 || visible.slice(0, upper).some((line) => AGY_RULE.test(line) || AGY_PROMPT.test(line) || AGY_CELL.test(line))) return false;
   if (firstPaste) {
     if (modelOnly && Bun.stringWidth(last) !== Bun.stringWidth(visible[lower]!)) return false;
-    return visible[upper] === visible[lower] && agyPastedDraft(visible.slice(upper + 1, lower), pasted);
+    return visible[upper] === visible[lower] && agyPastedDraft(visible.slice(upper + 1, lower), pasted) && "draft";
   }
   if (!footer) return false;
   const box = visible.slice(upper + 1, lower).filter((line) => line.trim() !== "");
-  return box.length > 0 && AGY_PROMPT.test(box[0]!) && box.slice(1).every((line) => /^\s{2,}\S/u.test(line));
+  return box.length > 0 && AGY_PROMPT.test(box[0]!) && box.slice(1).every((line) => /^\s{2,}\S/u.test(line)) && "layout";
 }
 
 /** OpenCode's logo as its home screen draws it (2.0.32 to 2.2.2): "open" and "code" side by side, or, in a narrow pane, "open" over "code". */

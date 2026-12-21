@@ -3,7 +3,7 @@ import { agentSessionKey, OVIS_CLAUDE_SOURCE, OVIS_CODEX_SOURCE, sessionBinding 
 import { agySelection } from "../panes/agy-selection.ts";
 import { withoutTrailingBreaks } from "../../../packages/protocol/launch-rules.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
-import { displayWidth, secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
+import { displayWidth, firstGraphemeWidth, secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
 import { CODEX_BUSY_MESSAGE, CODEX_TARGET_REFUSALS, codexTerminalRefusal } from "../../../packages/protocol/submit.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped, WITHHELD_CHANGED_MESSAGE, WITHHELD_WORKING_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { withCheck } from "../herdr/channel.ts";
@@ -384,7 +384,11 @@ function hcWrappedAboveClaudeBox(colors: string, live: string, boxRows: number |
       if (!line.startsWith(row, offset)) return false;
       offset += row.length;
       if (offset === line.length) break;
-      if (displayWidth(row) !== width) return false;
+      // The paint trims trailing spaces. Restore only spaces present in the joined line
+      // up to the margin. A two-column grapheme wraps with one column still free.
+      let left = width - displayWidth(row);
+      while (left > 0 && line[offset] === " ") { offset++; left--; }
+      if (left !== 0 && !(left === 1 && firstGraphemeWidth(line.slice(offset)) === 2)) return false;
     }
   }
   return at === start;

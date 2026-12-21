@@ -134,7 +134,7 @@ const RULE = "─".repeat(40);
 
 // On a fresh 200-column hc pane, Claude Code 2.1.354's launch line is still visible.
 // terminal.read joins the shell's soft wrap. The watch-only ANSI paint shows both rows.
-it.skipIf(!linux).each(["fresh", "after /model", "edit", "short row", "extra row", "new runtime", "changed color"])(
+it.skipIf(!linux).each(["fresh", "after /model", "space", "spaces", "wide", "short before wide", "edit", "short row", "extra row", "new runtime", "changed color"])(
   "checks the first targeted Claude paste across a wrapped launch line (%s)", async mode => {
     using _capabilities = spyOn(served, "capabilities").mockReturnValue(served.HERDR_CORE);
     record("idle");
@@ -143,7 +143,10 @@ it.skipIf(!linux).each(["fresh", "after /model", "edit", "short row", "extra row
     const first = "Read " + "x".repeat(180) + " and tell";
     const last = "me in one short message.";
     const text = first + " " + last;
-    const launch = "claude --settings " + "a".repeat(227);
+    const edge = mode === "space" ? " " : mode === "spaces" ? "   " : "";
+    const wide = mode === "wide" || mode === "short before wide";
+    const split = wide ? (mode === "wide" ? 199 : 198) : mode === "short row" ? 199 : 200;
+    const launch = "claude --settings ".padEnd(split - edge.length, "a") + edge + (wide ? "한글" : "") + "hooks/config.json";
     const header = [launch, " ▐▛███▛█   Claude Code v2.1.354", "▝▜██████▀  Opus 5.6 · API Usage Billing", "",
       ...(mode === "after /model" ? ["❯ /model opus", "  ⎿  Set model to Opus 5.6", ""] : [])];
     const box = (prompt: string) => [...header, rule, "❯\u00a0" + prompt, rule, "  Context ░░░░░░░░░░ 0%", "  ⏵⏵ auto mode on (shift+tab to cycle)"].join("\n");
@@ -157,14 +160,13 @@ it.skipIf(!linux).each(["fresh", "after /model", "edit", "short row", "extra row
       if (call.method !== "pane.read") return;
       screen = live;
       if (call.params["format"] !== "ansi") return;
-      const split = mode === "short row" ? 199 : 200;
-      screen = live.slice(0, split) + "\n" + live.slice(split);
+      screen = live.slice(0, split).trimEnd() + "\n" + live.slice(split);
       if (mode === "extra row") screen = "older\n" + screen;
       if (mode === "changed color" && ++paints > 1) screen = screen.replace(first, "\x1b[2m" + first + "\x1b[0m");
     };
     const sending = submit(() => runtime)("w:p1", text, text, Date.now(), false, undefined,
       { agentOnly: true, delegated: true, expectedTarget: target });
-    const accepted = mode === "fresh" || mode === "after /model";
+    const accepted = ["fresh", "after /model", "space", "spaces", "wide"].includes(mode);
     if (accepted) await sending;
     else await expect(sending).rejects.toMatchObject({ code: "submit_partial" });
     expect(typed().map(call => call.method)).toEqual(accepted ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);
