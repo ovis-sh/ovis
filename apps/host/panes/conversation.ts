@@ -73,6 +73,7 @@ import { POLL_TOOL, REPL_TOOL, replDeliveries, replDispatched, replOutput, virtu
 import { launchedAgents } from "./launched-agents.ts";
 import { agyInterruptedAtRest, readsStartScreen, startScreenMetadata } from "../agents/common/start-screen.ts";
 import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
+import { claudeUsageKey } from "../services/usage/usage-claude.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { codexOutputText } from "../agents/codex/codex-transcript-parser.ts";
 import { writtenSessions, copilotBindings, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberClaudePreviewTarget, rememberCodexPreviewTarget, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
@@ -266,7 +267,10 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     // /clear reports working for a moment (#2550)
     const status = snapshot.panes.find((pane) => pane.pane_id === paneId)?.agent_status;
     if ((status === "working" && error.source !== "claude-transcript" && error.source !== "agy-transcript") || status === "blocked") throw error;
-    return notBegun(error.source, `unwritten:${error.sessionId}`);
+    const answer = await notBegun(error.source, `unwritten:${error.sessionId}`);
+    // a Claude that has written nothing yet still runs as the account of its config dir
+    const usageKey = error.source === "claude-transcript" && error.configDir !== undefined ? claudeUsageKey(error.configDir) : null;
+    return usageKey === null ? answer : { ...answer, metadata: { ...answer.metadata, usage_key: usageKey }, version: answerVersion(answer.version, usageKey) };
   };
 
   const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
@@ -552,6 +556,9 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   if (resolved.source === "claude-transcript" && identity !== null) {
     rememberClaudePreviewTarget(paneId, identity, resolved.path, answer);
     answer = withToldMode(answer, toldMode(paneId), identity);
+    // the transcript is <config dir>/projects/<project>/<session>.jsonl: the config dir says which account this Claude is
+    const usageKey = claudeUsageKey(nodePath.dirname(nodePath.dirname(nodePath.dirname(resolved.path))));
+    if (usageKey !== null && usageKey !== answer.metadata.usage_key) answer = { ...answer, metadata: { ...answer.metadata, usage_key: usageKey }, version: answerVersion(answer.version, usageKey) };
   }
   if (resolved.source === "claude-transcript" && identity !== null && answer.metadata.context) {
     const window = readStatuslineContext(userHome(), identity, answer.metadata.model, resolved.path);

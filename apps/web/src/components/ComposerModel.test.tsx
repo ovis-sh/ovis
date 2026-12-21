@@ -10,6 +10,8 @@ import { MachineContext } from "../lib/machineContext.tsx";
 import { PaneShownContext, PaneTerminalContext } from "../lib/paneSubmitContext.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { ModelSwitch } from "./ComposerModel.tsx";
+import { useComposerUsage } from "./ComposerStatus.tsx";
+import * as usageLib from "../lib/usage.ts";
 import { CHANGE_DEADLINE_MS, usePaneModel } from "../lib/usePaneModel.ts";
 
 const PANE = "w9:p1";
@@ -35,9 +37,9 @@ describe("the composer's model switch", () => {
   let breaks: boolean;
   let reads: number;
 
-  function Pill({ kind, status, target }: { kind: string; status: string; target?: string | null }) {
+  function Pill({ kind, status, target, account }: { kind: string; status: string; target?: string | null; account?: string | null }) {
     const control = usePaneModel(PANE, kind, reports, true, status, target);
-    return <ModelSwitch control={control}>{`${control.shown.model ?? "none"} ${control.shown.effort ?? "none"}`}</ModelSwitch>;
+    return <ModelSwitch control={control} account={account ?? null}>{`${control.shown.model ?? "none"} ${control.shown.effort ?? "none"}`}</ModelSwitch>;
   }
 
   beforeEach(() => {
@@ -785,6 +787,35 @@ describe("the composer's model switch", () => {
     expect(document.getElementById(levels!.getAttribute("aria-labelledby")!)?.textContent).toBe("Reasoning");
     expect(document.querySelectorAll('.composer-model-menu[role="dialog"]')).toHaveLength(1);
     expect(all('[role="radio"][aria-checked="true"]')).toHaveLength(2);
+  });
+
+  it("tells a Claude chat's account, read-only, with how to switch it", async () => {
+    await page.render(<SettingsProvider><Pill kind="claude" status="idle" account="me@example.com" /></SettingsProvider>);
+    await until(() => switches() === 1);
+    await press(pill());
+    await until(() => menu() !== null);
+    expect(all(".composer-model-account").map((note) => note.textContent)).toEqual(["Account: me@example.comStart a new chat to switch account"]);
+  });
+
+  it("names the account without a meter on a phone, and counts no record-only account as a sign-in", async () => {
+    const row = (key: string, extra: object = {}) => ({ id: "claude", key, account: `${key}@example.com`, plan: null, problem: null, checked_at: null, windows: [], ...extra });
+    let providers = [row("claude:a"), row("claude:b")];
+    spyOn(usageLib, "useUsage").mockImplementation(() => ({ report: { server_time: new Date().toISOString(), providers }, loading: false, refresh: () => {}, sourceStatus: { kind: "local" } }) as never);
+    const settings = { usageOrder: [], usageHidden: [], usageSort: "manual", usageGlance: "session", usageCount: "used", usageSource: "" } as never;
+    function Told({ meterShown }: { meterShown: boolean }) {
+      const meter = useComposerUsage(true, "claude", undefined, settings, "en", false, "claude:a", meterShown);
+      return <p className="told">{`${meter.usageAccount ?? "none"} ${meter.usage === undefined ? "no meter" : "meter"}`}</p>;
+    }
+    await page.render(<SettingsProvider><Told meterShown={false} /></SettingsProvider>);
+    expect(page.one(".told").textContent).toBe("claude:a@example.com no meter");
+    providers = [row("claude:a"), row("claude:b", { recorded: { by: "omp", signed_in: false } })];
+    await page.render(<SettingsProvider><Told meterShown /></SettingsProvider>);
+    expect(page.one(".told").textContent).toBe("none meter");
+  });
+
+  it("tells no account where none is known", async () => {
+    await open();
+    expect(all(".composer-model-account").length).toBe(0);
   });
 
   it("is a bottom sheet on a phone, which its scrim closes", async () => {

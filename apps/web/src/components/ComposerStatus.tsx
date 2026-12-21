@@ -5,7 +5,7 @@ import type { AgentStatus, ConversationMetadata } from "../../../../packages/pro
 import { composerModelDraw, composerStatusWord } from "../lib/compose.ts";
 import { useT } from "../lib/i18n.ts";
 import type { Settings } from "../lib/settings-model.ts";
-import { composerUsage, formatPercent, formatResetIn, HIGH_PERCENT, isCurrent, meterPercent, meterText, planForPane, recordedNote, resetSinceReadText, startedOver, statusWindows, usageName, useUsage, WARN_PERCENT, windowLabel } from "../lib/usage.ts";
+import { composerUsage, formatPercent, formatResetIn, HIGH_PERCENT, isCurrent, meterPercent, meterText, planForPane, recordedNote, resetSinceReadText, startedOver, statusWindows, usageName, useUsage, visibleUsageAccounts, WARN_PERCENT, windowLabel } from "../lib/usage.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import {
   COMPOSER_MODEL_ID_CLS,
@@ -24,25 +24,38 @@ import { modelMakerMark, pillModel } from "../lib/modelName.ts";
 import type { usePaneModel } from "../lib/usePaneModel.ts";
 import { cn } from "./ui/cn.ts";
 
-/** The plan meter of the pane's agent, read again when a window it shows resets. */
-export function useComposerUsage(usageEnabled: boolean, kind: string | null, provider: string | undefined, settings: Settings, resolvedLanguage: string, remotePane = false) {
+/**
+ * The plan meter of the pane's agent, read again when a window it shows resets. Without `meterShown` (a phone) no
+ * meter is drawn and only the account is told.
+ */
+export function useComposerUsage(usageEnabled: boolean, kind: string | null, provider: string | undefined, settings: Settings, resolvedLanguage: string, remotePane = false, usageKey?: string, meterShown = true) {
   const t = useT();
   const { report: usageReport, sourceStatus } = useUsage(usageEnabled, settings.usageSource);
   const remoteSource = sourceStatus?.kind === "remote";
   const suppressedLocalFallback = remotePane && (sourceStatus.kind === "fallback" || sourceStatus.kind === "local");
   const [usageNow, setUsageNow] = useState(() => Date.now());
-  const usage = useMemo(
-    () => usageEnabled && !suppressedLocalFallback && usageReport !== null ? composerUsage(usageReport.providers, kind, remoteSource ? [] : settings.usageOrder, remoteSource ? [] : settings.usageHidden, provider, settings.usageSort, settings.usageGlance, usageNow) : undefined,
-    [usageEnabled, suppressedLocalFallback, usageReport, kind, remoteSource, settings.usageOrder, settings.usageHidden, provider, settings.usageSort, settings.usageGlance, usageNow],
+  const read = useMemo(
+    () => usageEnabled && !suppressedLocalFallback && usageReport !== null ? composerUsage(usageReport.providers, kind, remoteSource ? [] : settings.usageOrder, remoteSource ? [] : settings.usageHidden, provider, settings.usageSort, settings.usageGlance, usageNow, usageKey) : undefined,
+    [usageEnabled, suppressedLocalFallback, usageReport, kind, remoteSource, settings.usageOrder, settings.usageHidden, provider, settings.usageSort, settings.usageGlance, usageNow, usageKey],
   );
+  const usage = meterShown ? read : undefined;
+  // the Claude account a pane is signed in as, for the model panel: only where it is named and more than one is signed in
+  const usageAccount = useMemo(() => {
+    if (!usageKey || read === undefined || read.id !== "claude" || !read.account || usageReport === null) return null;
+    // an account a harness's record alone knows is not a sign-in
+    const accounts = usageReport.providers.filter((entry) => entry.recorded?.signed_in !== false);
+    const signedIn = visibleUsageAccounts(accounts, [], [], "manual", settings.usageGlance, usageNow).accounts.filter((entry) => entry.id === "claude");
+    return signedIn.length > 1 ? read.account : null;
+  }, [usageKey, read, usageReport, settings.usageGlance, usageNow]);
   const usageWindows = useMemo(() => (usage === undefined ? [] : statusWindows(usage)), [usage]);
   const resetSourceWindows = useMemo(() => {
     if (!usageEnabled || usageReport === null) return [];
-    if (settings.usageSort === "manual") return usageWindows;
+    // a pane that knows its account meters that one alone, so the order of the others moves nothing
+    if (settings.usageSort === "manual" || usageKey) return usageWindows;
     const providerId = planForPane(kind, provider);
     if (providerId === null) return usageWindows;
     return usageReport.providers.filter((entry) => entry.id === providerId).flatMap((entry) => entry.windows);
-  }, [usageEnabled, usageReport, settings.usageSort, usageWindows, kind, provider]);
+  }, [usageEnabled, usageReport, settings.usageSort, usageWindows, kind, provider, usageKey]);
   useEffect(() => {
     if (!usageEnabled || resetSourceWindows.length === 0) return;
     const now = Date.now();
@@ -71,7 +84,7 @@ export function useComposerUsage(usageEnabled: boolean, kind: string | null, pro
     const accessible = usage === undefined ? "" : `${t("Subscription usage")}: ${titleHead}, ${recorded ? `${recorded.join(", ")}, ` : ""}${detail.replaceAll("\n", ", ")}`;
     return { usageActiveLimit: activeLimit, usageDetail: detail, usageCaption: caption, usageRecorded: recorded, usageAccessible: accessible, usageTitleHead: titleHead };
   }, [usageWindows, usage, usageNow, settings.usageCount, sourceStatus, resolvedLanguage, t]);
-  return { usage, ...meter };
+  return { usage, usageAccount, ...meter };
 }
 
 /** Fits the status row to its card: marks data-model, data-step-out, data-hint-alone and data-meta-empty. */
@@ -148,7 +161,7 @@ export interface ComposerStatusRowProps {
  */
 export function ComposerStatusRow({
   statusRef, hintRef, active, connected, shownStatus, hint, hintText, agent, agentLabel, paneModel,
-  metadata, mobile, usage: { usage, usageActiveLimit, usageDetail, usageCaption, usageRecorded, usageAccessible, usageTitleHead }, backgroundTasks,
+  metadata, mobile, usage: { usage, usageActiveLimit, usageDetail, usageCaption, usageRecorded, usageAccessible, usageTitleHead, usageAccount }, backgroundTasks,
 }: ComposerStatusRowProps) {
   const t = useT();
   const { model: shownModel, effort: shownEffort } = paneModel.shown;
@@ -189,7 +202,7 @@ export function ComposerStatusRow({
             (.is-bare): the mark, a level if it has one, and the ring stand in the row as they are */}
         <span className={shownModel ? COMPOSER_PILL_CLS : COMPOSER_PILL_BARE_CLS}>
           {mark && <span className="contents" aria-hidden="true"><AgentMark agent={mark} size={14} /></span>}
-          {modelShown && <ModelSwitch control={paneModel}>{modelInner}</ModelSwitch>}
+          {modelShown && <ModelSwitch control={paneModel} account={usageAccount}>{modelInner}</ModelSwitch>}
           {/* plan mode (Claude Code's, or a Codex Ovis started) is the one mode the pill marks: in words on a desktop, as an
               icon on a phone, where the row has no room for them; every other mode draws nothing */}
           {metadata?.permission_mode === "plan" && (mobile

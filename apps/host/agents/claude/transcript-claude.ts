@@ -131,6 +131,8 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
   if (processes.length > 1) throw new ConversationUnavailable("no_session_id");
   const only = processes.length === 1 ? processes[0] : undefined;
   let processDir: string | null = null;
+  // true when the pane's store could not be verified and the server's stands in: it names no account
+  let fallback = false;
   // the folder under projects/ the process's CLAUDE_CODE_PROJECT_DIR_NAME names, read with its store
   let projectName: string | null = null;
   try {
@@ -138,7 +140,7 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
     // one reported (#3931). herdr-core names the leader alone, and an empty jobClaude may be two Claudes: no hint there
     if (only) {
       const argv = only.argv ?? [only.argv0 ?? only.name ?? ""];
-      processDir = await processClaudeConfigDir(only.pid, argv, home);
+      processDir = await processClaudeConfigDir(only.pid, argv, home, undefined, undefined, () => { fallback = true; });
       projectName = await processClaudeProjectName(only.pid, argv, home);
     } else if (processes.length === 0 && capabilities().foreground === "job") {
       const hinted = await hintedClaudeSource(facts?.foreground_processes ?? []);
@@ -165,7 +167,7 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
   } else if (!reported) {
     session = live;
   }
-  return { home, session, live, configDir, projectName, pid: only?.pid, foreground: attach === null ? live : attach.session };
+  return { home, session, live, configDir, storeKnown: Boolean(processDir) && !fallback, projectName, pid: only?.pid, foreground: attach === null ? live : attach.session };
 }
 
 /**
@@ -176,7 +178,7 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
  */
 export async function claudeTranscriptPath(paneId: string, cwds: readonly (string | null | undefined)[], onProcess?: (pid: number, attach: boolean) => void, known?: KnownProcesses, proofs?: Map<string, string>, pane?: HerdrPane): Promise<string> {
   const observe = observeClaude(paneId);
-  const { home, session, live, configDir, projectName, pid, foreground } = await transcriptSource(paneId, known, onProcess, pane).catch(error => {
+  const { home, session, live, configDir, storeKnown, projectName, pid, foreground } = await transcriptSource(paneId, known, onProcess, pane).catch(error => {
     observe(undefined, null);
     throw error;
   });
@@ -184,7 +186,7 @@ export async function claudeTranscriptPath(paneId: string, cwds: readonly (strin
   if (typeof session !== "string" || !SESSION_ID.test(session)) throw new ConversationUnavailable("no_session_id");
   const path = await claudeTranscriptFile(home, session, cwds, configDir, { selected: live }, proofs, projectName);
   // Claude writes the file with its first message: until then the session it reports holds nothing
-  if (!path) throw new ConversationNotStarted(live ?? session, "claude-transcript");
+  if (!path) throw new ConversationNotStarted(live ?? session, "claude-transcript", live ?? session, storeKnown ? configDir : undefined);
   return path;
 }
 
