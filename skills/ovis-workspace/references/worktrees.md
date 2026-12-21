@@ -11,7 +11,8 @@ run in order.
 
 1. Pick the agent, and the model and effort by how hard the task is. They go into the launch, in `args`, and hold for that
    worker only: `["--model","MODEL","--effort","high"]` for Claude Code and Antigravity, and
-   `["--model","MODEL","-c","model_reasoning_effort=high"]` for Codex. The permission mode is the one the person saved.
+   `["--model","MODEL","-c","model_reasoning_effort=high"]` for Codex. The permission mode is the one the person saved. Any
+   other option, a list of tools for example, starts the worker without it.
 2. Run `git fetch` in your checkout, then create the worktree from the base you mean, with your own `workspaceId` and a new
    branch name.
 

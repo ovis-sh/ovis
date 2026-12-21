@@ -309,14 +309,15 @@ key to the same host using the same identity. A different request with that key 
 `tasks.list()` and `tasks.read(id)` recover past tasks. Both the source pane and the new tab run on
 the directly connected PC. For a worker already open, use [tasks.assign](#reuse-a-worker-with-its-current-permissions).
 
-By default, `tasks.start` accepts `codex`, `claude`, `agy` and `pi`. It opens one ordinary tab in the
-source workspace. It does not copy another tab's launch choices. The agent starts in
-the mode saved for it in this PC's **Settings → Permissions**. The same holds for `sessions.spawn` and for an
-`agent` in `workspaces.create`, `workspaces.create_tab` and `workspaces.worktrees_create` whose `args`
-name no mode. A mode in `args` is used as given. The saved mode is the one shared between this PC's
-browsers: with none saved, the agent starts at its own default. Once the host can
-confirm the target conversation, it sends the prompt through the normal delegation path.
-A short instruction appended to the prompt tells the worker to report the result.
+By default, `tasks.start` accepts `codex`, `claude`, `agy` and `pi`. It opens one ordinary tab in the source
+workspace. It does not copy another tab's launch choices. The agent starts in the mode saved for it in this PC's
+**Settings → Permissions**. The same holds for `sessions.spawn` and for an `agent` in `workspaces.create`,
+`workspaces.create_tab` and `workspaces.worktrees_create`, with or without `args` for the model, effort, folders,
+conversation or prompt. Any other option in `args`, such as a permission mode or a list of allowed tools, is the
+call's own choice: the agent then starts exactly as `args` say, without the saved mode. The saved mode is the one
+shared between this PC's browsers: with none saved, the agent starts at its own default. Once the host can confirm the
+target conversation, it sends the prompt through the normal delegation path. A short instruction appended to the
+prompt tells the worker to report the result.
 If the tab, agent or runtime changes before that, the task ends in `needs_terminal`. Inspect
 the tab in Terminal. The host never retries by sending to an unbound occupant.
 

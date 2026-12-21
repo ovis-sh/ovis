@@ -5,7 +5,8 @@
   your own message can start such a run.
 
 ### Changed
-- Agents started by another agent or a script (`ovis sdk`, `ovis mcp`) use the permission you saved for them in Settings →
-  Permissions, so workers no longer ask again about what you already settled. A mode named in the call is kept.
+- Agents started by another agent or a script (`ovis sdk`, `ovis mcp`) use the permission you saved for them in
+  Settings → Permissions, so workers no longer ask again about what you already settled. A call that sets permissions
+  or tools itself is kept as written.
 - The `ovis-workspace` skill is shorter. An agent that coordinates workers opens, follows up, recovers and closes its own
   tabs without asking, and puts what is left for you in one message.

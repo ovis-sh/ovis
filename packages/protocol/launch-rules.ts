@@ -184,30 +184,28 @@ const CODEX_MODE_ARGS: Readonly<Record<CodexLaunchMode, readonly string[]>> = {
 /**
  * The permission flag each other agent's own command line takes, read from its `--help` in an isolated HOME on
  * 2026-11-29 (the version beside each). `switch`: one setting that skips asking; `modes`: the values of one flag, with
- * the one that skips asking (Settings → Permissions' "Skip confirmations for every agent"). `also`: its other flags that
- * choose how much it asks, read the same way on 2026-12-22. Kiro takes its flag on `chat` only (the top level refuses
- * it), and herdr types `kiro-cli` for the kind kiro (apps/host/herdr-core/core-wire-parts.ts), so its words lead the
- * launch. Ovis only adds these to the command line; no agent's own settings file is written.
+ * the one that skips asking (Settings → Permissions' "Skip confirmations for every agent"). Kiro takes its flag on
+ * `chat` only (the top level refuses it), and herdr types `kiro-cli` for the kind kiro (apps/host/herdr-core/core-wire-parts.ts),
+ * so its words lead the launch. Ovis only adds these to the command line; no agent's own settings file is written.
  */
-export type AgentPermission = { readonly also?: readonly string[] } & (
+export type AgentPermission =
   | { readonly kind: "switch"; readonly args: readonly string[] }
-  | { readonly kind: "modes"; readonly flag: string; readonly modes: readonly string[]; readonly skip: string });
+  | { readonly kind: "modes"; readonly flag: string; readonly modes: readonly string[]; readonly skip: string };
 export const AGENT_PERMISSIONS: Readonly<Record<string, AgentPermission>> = {
-  copilot: { kind: "switch", args: ["--allow-all"], also: ["--allow-all-tools", "--yolo", "--assisted-approval", "--mode", "--plan", "--autopilot"] }, // 1.0.109
+  copilot: { kind: "switch", args: ["--allow-all"] }, // 1.0.109
   opencode: { kind: "switch", args: ["--auto"] }, // 2.2.2
   devin: { kind: "modes", flag: "--permission-mode", modes: ["auto", "accept-edits", "smart", "dangerous"], skip: "dangerous" }, // 3000.12.43
-  grok: { kind: "modes", flag: "--permission-mode", modes: ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"], skip: "bypassPermissions", also: ["--always-approve"] }, // 1.0.92
-  // its parser takes one dash for two
-  agy: { kind: "switch", args: ["--dangerously-skip-permissions"], also: ["-dangerously-skip-permissions", "--mode", "-mode"] }, // 1.5.20
-  kiro: { kind: "switch", args: ["chat", "--trust-all-tools"], also: ["-a", "--trust-tools"] }, // 3.6.2
-  omp: { kind: "modes", flag: "--approval-mode", modes: ["always-ask", "always-ask-cached", "write", "yolo"], skip: "yolo", also: ["--auto-approve", "--plan-yolo"] }, // 18.14.0
-  omo: { kind: "modes", flag: "--permission-preset", modes: ["ask", "read-only", "auto", "accept-edits", "workspace", "full-access"], skip: "full-access", also: ["--permission"] }, // 5.1.86
-  cmd: { kind: "modes", flag: "--permission-mode", modes: ["default", "plan", "accept-edits", "dont-ask", "yolo"], skip: "yolo", also: ["--plan", "--accept-edits", "--yolo", "--dangerously-skip-permissions"] }, // 1.88.2
-  muse: { kind: "modes", flag: "--approval-mode", modes: ["untrusted", "on-request", "never"], skip: "never", also: ["--permission-profile", "--yolo", "--disable-approval"] }, // 1.4.25
-  droid: { kind: "modes", flag: "--auto", modes: ["low", "medium", "high"], skip: "high", also: ["--use-spec"] }, // 1.9.0
-  gemini: { kind: "modes", flag: "--approval-mode", modes: ["default", "auto_edit", "yolo", "plan"], skip: "yolo", also: ["--approvalMode", "--yolo", "-y"] }, // 0.71.1
-  qwen: { kind: "modes", flag: "--approval-mode", modes: ["plan", "default", "auto-edit", "auto", "yolo"], skip: "yolo", also: ["--approvalMode", "--yolo", "-y"] }, // 0.28.4
-  kimi: { kind: "switch", args: ["--auto"], also: ["--yolo", "-y", "--plan"] }, // 2.8.1: Never Ask mode
+  grok: { kind: "modes", flag: "--permission-mode", modes: ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"], skip: "bypassPermissions" }, // 1.0.92
+  agy: { kind: "switch", args: ["--dangerously-skip-permissions"] }, // 1.5.20
+  kiro: { kind: "switch", args: ["chat", "--trust-all-tools"] }, // 3.6.2
+  omp: { kind: "modes", flag: "--approval-mode", modes: ["always-ask", "always-ask-cached", "write", "yolo"], skip: "yolo" }, // 18.14.0
+  omo: { kind: "modes", flag: "--permission-preset", modes: ["ask", "read-only", "auto", "accept-edits", "workspace", "full-access"], skip: "full-access" }, // 5.1.86
+  cmd: { kind: "modes", flag: "--permission-mode", modes: ["default", "plan", "accept-edits", "dont-ask", "yolo"], skip: "yolo" }, // 1.88.2
+  muse: { kind: "modes", flag: "--approval-mode", modes: ["untrusted", "on-request", "never"], skip: "never" }, // 1.4.25
+  droid: { kind: "modes", flag: "--auto", modes: ["low", "medium", "high"], skip: "high" }, // 1.9.0
+  gemini: { kind: "modes", flag: "--approval-mode", modes: ["default", "auto_edit", "yolo", "plan"], skip: "yolo" }, // 0.71.1
+  qwen: { kind: "modes", flag: "--approval-mode", modes: ["plan", "default", "auto-edit", "auto", "yolo"], skip: "yolo" }, // 0.28.4
+  kimi: { kind: "switch", args: ["--auto"] }, // 2.8.1: Never Ask mode
 };
 /** a switch that is on */
 export const PERMISSION_ON = "on";
