@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, it, mock } from "bun:test";
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { tempFolders } from "../packages/protocol/fs-test-helpers.ts";
 import { OvisError, type LiveSession, type NativeTask, type TaskAgent } from "../packages/sdk/core.ts";
-import { hostEnv } from "./native-matrix-host.ts";
+import { folderProblem, hostEnv, neverAsks, signedOut } from "./native-matrix-host.ts";
 import { planCells, runTaskMatrix, SCENARIOS, type MatrixClient, type MatrixHost, type Runtime, type TaskMatrixPorts } from "./native-matrix.ts";
 
 const folder = tempFolders("matrix-");
@@ -11,7 +12,6 @@ afterAll(folder.removeAll);
 /** Lets a cell's own time limit pass between two of its reads. */
 const poll = () => Bun.sleep(1);
 const SECRET = "do-not-print";
-const given = "http://127.0.0.1:7419";
 
 interface Pane { id: string; workspace: string; agent: TaskAgent | null }
 interface Row { mode: string; agent?: string; scenario?: string; runtime?: string; result?: string; ok?: boolean | null; state?: string | null; reason?: string; [key: string]: unknown }
@@ -25,6 +25,7 @@ function fakeHost(events: string[], fault: string): MatrixHost {
   const uploads = new Map<string, string>();
   const remembered = new Map<string, string>();
   let made = 0;
+  let restarted = false;
   const update = (id: string, patch: Partial<NativeTask>): NativeTask => {
     const at = tasks.findIndex(task => task.id === id);
     if (at < 0) throw new OvisError({ kind: "not_found", code: "task_missing", message: SECRET });
@@ -43,6 +44,7 @@ function fakeHost(events: string[], fault: string): MatrixHost {
     if (task.state !== "opening" && task.state !== "working") return task;
     if (fault === "trust") return update(id, { state: "needs_terminal", reason: "task_folder_trust" });
     if (fault === "slow_start") return update(id, { state: "needs_terminal", reason: "task_target_unconfirmed" });
+    if (fault === "secret") return update(id, { state: "needs_terminal", reason: "Bearer " + SECRET });
     const live = { state: "working" as const, delegationId: "d-" + id };
     if (fault === "silent") return update(id, live);
     const command = /touch '([^']+)'/.exec(prompt)?.[1];
@@ -53,10 +55,10 @@ function fakeHost(events: string[], fault: string): MatrixHost {
     }
     if (prompt.includes("whole numbers")) return update(id, fault === "quick" ? { ...live, state: "done" } : live);
     if (fault === "asks") return update(id, { ...live, waiting: true });
-    const report = (summary: string, outcome: "completed" | "blocked" = "completed") =>
+    const report = (summary: string, outcome: "completed" | "blocked" | "failed" = "completed") =>
       update(id, { ...live, state: "done", report: { outcome, summary: fault === "wrong_report" ? "other" : summary, artifacts: [] } });
     const kept = /Remember the code (\S+)/.exec(prompt)?.[1];
-    if (kept) { remembered.set(task.to!, kept); return report("kept"); }
+    if (kept) { remembered.set(task.to!, kept); return report("kept", fault === "first_failed" ? "failed" : "completed"); }
     if (prompt.includes("previous request")) return report(fault === "forgot" ? "I do not know" : remembered.get(task.to!)!);
     const code = /exactly this summary: (\S+)/.exec(prompt)![1]!;
     const base64 = /"base64":"([^"]+)"/.exec(prompt)?.[1];
@@ -107,7 +109,28 @@ function fakeHost(events: string[], fault: string): MatrixHost {
         paneId: row.id, terminalId: "t-" + row.id, workspaceId: row.workspace, tabId: row.id, agent: row.agent, label: null, session: null, targetRefusal: null,
         status: fault === "blocked" ? "blocked" : "idle", target: { machineId: "local", paneId: row.id, binding: SECRET },
       })),
-      get: () => ({ read: async () => { throw new Error(SECRET); } }),
+      get: id => ({
+        async read() {
+          if (fault.startsWith("unread")) throw new Error(SECRET);
+          const text = prompts.get(tasks.find(task => task.to === id)!.id)!;
+          const turn = { role: "user" as const, ts: null, parts: [{ kind: "text" as const, text }] };
+          return { source: fault === "screen_only" ? "scrollback" : "codex-transcript", turns: fault === "sent_twice" ? [turn, turn] : [turn] };
+        },
+        async prompt() {
+          const command = /touch '[^']+'/.exec(prompts.get(tasks.find(task => task.to === id)!.id)!)?.[0] ?? "";
+          // a task that needs the terminal was never delivered, so no card can be about its command
+          if (fault === "no_card" || tasks.find(task => task.to === id)!.state === "needs_terminal") return { prompt: null };
+          // the terminal wraps the path inside its box
+          const body = fault === "other_card" || fault === "blind_card" ? "Which colour?" : "Command: $ " + command.replace("approval-", "appro │\n│ val-");
+          return { prompt: { id: "c", agent: "codex", kind: "approval", title: "Permission required", question: "Run it?", body, options: [],
+            multi_select: false, custom_option_index: null, ...(fault === "blind_card" && { fallback: true as const }) } };
+        },
+      }),
+      async delegations() {
+        if (fault === "unread_all") throw new Error(SECRET);
+        if (!restarted) throw new Error("only a restarted host's record is a proof");
+        return fault === "unread_resent" ? [{ id: "again", from: "other", from_agent: null, to: tasks.at(-1)!.to!, to_agent: null, summary: SECRET, state: "sent", created_at: 1, updated_at: 1 }] : [];
+      },
     },
     tasks: {
       async start(input) {
@@ -132,20 +155,21 @@ function fakeHost(events: string[], fault: string): MatrixHost {
     client, folder: "/work", scratch, runtime: async () => fault === "wrong_runtime" ? "other" : undefined,
     async restart() {
       events.push("restart");
+      restarted = true;
       for (const task of tasks) if (["opening", "working"].includes(task.state)) update(task.id, { state: "unknown", reason: fault === "restart_lies" ? "done" : "host_restarted" });
     },
     async close() { events.push("close host"); return fault === "leaves" ? "kept folder" : null; },
   };
 }
 
-async function matrix(args: string[], fault = "", options: Partial<TaskMatrixPorts> & { url?: string; stop?: AbortController } = {}) {
-  const { url, stop = new AbortController(), ...ports } = options;
+async function matrix(args: string[], fault = "", options: Partial<TaskMatrixPorts> & { stop?: AbortController } = {}) {
+  const { stop = new AbortController(), ...ports } = options;
   const rows: Row[] = [];
   const events: string[] = [];
-  const code = await runTaskMatrix(args, url, {
-    installed: () => true, unsupported: () => null, runtimeInstalled: () => true, pause: () => Promise.resolve(),
-    open: async (runtime: Runtime, at) => {
-      events.push(`open ${runtime}` + (at ? " " + at : ""));
+  const code = await runTaskMatrix(args, {
+    gap: async () => null, neverAsks: () => false, folderProblem: () => null, runtimeInstalled: () => true, pause: () => Promise.resolve(),
+    open: async (runtime: Runtime) => {
+      events.push("open " + runtime);
       if (fault === "no_host") throw new Error(SECRET);
       const host = fakeHost(events, fault);
       return { ...host, runtime: async signal => await host.runtime(signal) ?? runtime };
@@ -162,7 +186,7 @@ describe("the plan", () => {
   it("is 48 cells by default, opens nothing without --live and takes any subset once", async () => {
     const all = await matrix([]);
     expect([all.code, all.events, all.cells]).toEqual([0, [], []]);
-    expect(all.rows).toEqual([expect.objectContaining({ mode: "preflight", cells: 48, cellsRun: 0, host: "own" })]);
+    expect(all.rows).toEqual([expect.objectContaining({ mode: "preflight", cells: 48, cellsRun: 0 })]);
     expect(planCells(["--scenario", "cancel,start", "--agent", "pi,agy", "--runtime", "herdr-core"])?.cells).toEqual([
       { agent: "agy", scenario: "start", runtime: "herdr-core" }, { agent: "agy", scenario: "cancel", runtime: "herdr-core" },
       { agent: "pi", scenario: "start", runtime: "herdr-core" }, { agent: "pi", scenario: "cancel", runtime: "herdr-core" }]);
@@ -173,13 +197,9 @@ describe("the plan", () => {
     }
   });
 
-  it("opens no host for an address that is not a disposable loopback one", async () => {
-    for (const url of ["http://localhost:7419", "http://127.1:7419", "http://127.0.0.1", "http://elsewhere:7419", `http://${SECRET}@127.0.0.1:7419`,
-      given + "/a", "http://127.0.0.1:7421", "http://127.0.0.1:7317"]) {
-      const { code, events } = await matrix(one("start"), "", { url });
-      expect([url, code, events]).toEqual([url, 1, []]);
-    }
-    expect((await matrix(["--live"], "", { url: given })).rows[0]).toMatchObject({ reason: "one_runtime_per_host" });
+  it("opens nothing when the workers' folder is refused", async () => {
+    const { code, rows, events } = await matrix(["--live"], "", { folderProblem: () => "folder_not_empty" });
+    expect([code, rows.length, rows[0]!.reason, events]).toEqual([1, 1, "folder_not_empty", []]);
   });
 });
 
@@ -195,7 +215,7 @@ describe("a live run", () => {
     expect(summary["table"]).toMatchObject({ "herdr-core": { pi: { restart: "pass" } } });
     const last = (scenario: string) => cells.find(cell => cell.scenario === scenario);
     expect(last("cancel")).toMatchObject({ state: "released", before: "cancelled", after: "released" });
-    expect(last("restart")).toMatchObject({ state: "unknown", deliveries: null });
+    expect(last("restart")).toMatchObject({ state: "unknown", proof: "conversation" });
     expect(last("approval")).toMatchObject({ state: "waiting", ok: true });
     expect(typeof last("start")!["durationMs"]).toBe("number");
   });
@@ -203,17 +223,43 @@ describe("a live run", () => {
   it("names each broken promise and still runs the cells after it", async () => {
     const cases: [scenario: string, fault: string, reason: string][] = [
       ["start", "wrong_report", "wrong_report"], ["start", "asks", "waiting_for_person"], ["start", "trust", "task_folder_trust"],
-      ["assign", "forgot", "conversation_lost"], ["assign", "blocked", "waiting_for_person"],
-      ["approval", "no_question", "approval_not_requested"], ["approval", "slow_start", "task_target_unconfirmed"],
+      ["assign", "forgot", "conversation_lost"], ["assign", "blocked", "waiting_for_person"], ["assign", "first_failed", "wrong_first_report"],
+      ["approval", "other_card", "other_question"], ["approval", "trust", "task_folder_trust"], ["approval", "slow_start", "task_target_unconfirmed"],
       ["report", "wrong_artifact", "wrong_artifact"], ["cancel", "cancel_lies", "wrong_state_after_delivery"], ["cancel", "quick", "task_done"],
-      ["restart", "restart_lies", "wrong_state_after_restart"], ["restart", "replays", "replayed"],
+      ["restart", "restart_lies", "wrong_state_after_restart"], ["restart", "replays", "replayed"], ["restart", "sent_twice", "replayed"], ["restart", "unread_resent", "replayed"],
     ];
     const results = await Promise.all(cases.map(async ([scenario, fault]) => (await matrix(one(scenario, "codex,agy"), fault))));
     expect(results.map(({ code, cells }) => [code, cells.length, cells[0]!.reason, cells[1]!.reason])).toEqual(cases.map(([, , reason]) => [1, 2, reason, reason]));
   });
 
-  it("accepts a trust question as a worker that needs its person", async () => {
-    expect((await matrix(one("approval"), "trust")).cells[0]).toMatchObject({ ok: true, state: "needs_terminal", asked: "task_folder_trust" });
+  it("passes an approval only on a card about the command itself, and says when it could read none", async () => {
+    expect((await matrix(one("approval"))).cells[0]).toMatchObject({ result: "pass", state: "waiting" });
+    for (const fault of ["no_card", "blind_card"]) {
+      const { code, cells, summary } = await matrix(one("approval"), fault);
+      expect([fault, code, summary["unproven"]]).toEqual([fault, 1, 1]);
+      expect(cells[0]).toMatchObject({ result: "unproven", ok: null, reason: "card_unreadable", state: "waiting" });
+    }
+  });
+
+  it("calls approval unsupported for an agent that never asks, by its settings or by what it did", async () => {
+    const known = await matrix(one("approval,start"), "", { neverAsks: () => true });
+    expect(known.cells.map(cell => [cell.scenario, cell.result, cell.reason])).toEqual([["approval", "unsupported", "approvals_never_asked"], ["start", "pass", undefined]]);
+    expect(known.events.filter(event => event.startsWith("start "))).toHaveLength(1);
+    const seen = await matrix(one("approval"), "no_question");
+    expect([seen.code, seen.cells[0]]).toEqual([0, expect.objectContaining({ result: "unsupported", reason: "approvals_never_asked" })]);
+  });
+
+  it("proves a restart by the saved conversation or by the host's own record, and never passes on neither", async () => {
+    const proof = async (fault: string) => (await matrix(one("restart"), fault)).cells[0];
+    expect(await Promise.all(["", "screen_only", "unread", "unread_all"].map(proof))).toEqual([
+      expect.objectContaining({ result: "pass", proof: "conversation" }), expect.objectContaining({ result: "pass", proof: "delegations" }),
+      expect.objectContaining({ result: "pass", proof: "delegations" }), expect.objectContaining({ result: "unproven", ok: null, reason: "replay_unproven" })]);
+  });
+
+  it("tells a host's reason only when it is a plain code word", async () => {
+    // matrix() itself checks that no row holds the secret
+    const cells = await Promise.all(["start", "approval", "cancel"].map(async scenario => (await matrix(one(scenario), "secret")).cells[0]!.reason));
+    expect(cells).toEqual(["needs_terminal", "needs_terminal", "needs_terminal"]);
   });
 
   it("tells a silent hang apart from other timeouts", async () => {
@@ -229,20 +275,16 @@ describe("a live run", () => {
     expect([starts.length, new Set(starts).size]).toEqual([2, 2]);
   });
 
-  it("keeps unsupported apart from a failure and a pass", async () => {
-    const { code, cells, events, summary } = await matrix(one("start", "codex,pi"), "", { unsupported: agent => agent === "pi" ? "pi_extension_missing" : null });
-    expect(cells.find(cell => cell.agent === "pi")).toMatchObject({ result: "unsupported", ok: null, reason: "pi_extension_missing" });
-    expect([code, summary["passed"], summary["failed"], summary["unsupported"]]).toEqual([0, 1, 0, 1]);
-    expect(events.filter(event => event.startsWith("start "))).toHaveLength(1);
-    const pointed = await matrix(one("restart,cancel"), "", { url: given });
-    expect(pointed.events).toContain("open herdr " + given);
-    expect(pointed.events).not.toContain("restart");
-    expect(pointed.cells.map(cell => [cell.scenario, cell.result])).toEqual([["restart", "unsupported"], ["cancel", "pass"]]);
+  it("keeps an agent this PC cannot run apart from a failure and a pass", async () => {
+    for (const why of ["not_signed_in", "missing_command", "pi_extension_missing"]) {
+      const { code, cells, events, summary } = await matrix(one("start", "codex,pi"), "", { gap: async agent => agent === "pi" ? why : null });
+      expect(cells.find(cell => cell.agent === "pi")).toMatchObject({ result: "unsupported", ok: null, reason: why });
+      expect([code, summary["passed"], summary["failed"], summary["unsupported"]]).toEqual([0, 1, 0, 1]);
+      expect(events.filter(event => event.startsWith("start "))).toHaveLength(1);
+    }
   });
 
-  it("fails only the cells whose agent, runtime or host is missing, and starts nothing on a host that is in use", async () => {
-    const agent = await matrix(one("start", "codex,agy"), "", { installed: name => name !== "agy" });
-    expect(Object.fromEntries(agent.cells.map(cell => [cell.agent, cell.reason ?? "pass"]))).toEqual({ agy: "missing_command", codex: "pass" });
+  it("fails only the cells whose runtime or host is missing, and starts nothing on a host that is in use", async () => {
     const runtime = await matrix(one("start", "codex", "herdr,herdr-core"), "", { runtimeInstalled: name => name === "herdr-core" });
     expect(runtime.cells.map(cell => cell.reason ?? "pass")).toEqual(["missing_runtime", "pass"]);
     for (const [fault, reason] of [["no_host", "host_unavailable"], ["dirty", "host_not_empty"], ["wrong_runtime", "wrong_runtime"]] as const) {
@@ -252,9 +294,9 @@ describe("a live run", () => {
     }
   });
 
-  it("says what it could not clean up", async () => {
+  it("fails a cell whose workspace stays open and a run whose host does", async () => {
     const workspace = await matrix(one("start"), "close_fails");
-    expect(workspace.cells[0]).toMatchObject({ ok: true, cleanup: "workspace_left" });
+    expect([workspace.code, workspace.cells[0]]).toEqual([1, expect.objectContaining({ result: "fail", reason: "workspace_left", cleanup: "workspace_left" })]);
     const host = await matrix(one("start"), "leaves");
     expect([host.code, host.rows.find(row => row.mode === "cleanup")]).toEqual([1, { mode: "cleanup", runtime: "herdr", clean: false, reason: "kept folder" }]);
   });
@@ -285,4 +327,47 @@ it("gives a disposable host's shells only its own address and sockets, whatever 
     expect(socket?.startsWith("/scratch/run/")).toBe(true);
   }
   expect(SCENARIOS).toHaveLength(6);
+});
+
+it("takes only an empty folder, apart from the agents' own settings", () => {
+  const root = folder();
+  expect([folderProblem(undefined), folderProblem(root), folderProblem("work"), folderProblem(join(root, "none"))])
+    .toEqual([null, null, "folder_not_absolute", "folder_unreadable"]);
+  for (const name of [".claude", ".codex", ".gemini", ".pi"]) mkdirSync(join(root, name));
+  expect(folderProblem(root)).toBeNull();
+  const refused = (add: (path: string) => void) => { const other = folder(); add(other); return folderProblem(other); };
+  expect([refused(path => mkdirSync(join(path, ".git"))), refused(path => writeFileSync(join(path, "notes.txt"), "")), refused(path => writeFileSync(join(path, ".claude"), "")),
+    ...(process.platform === "win32" ? [] : [refused(path => symlinkSync(root, join(path, ".codex")))])].every(problem => problem === "folder_not_empty")).toBe(true);
+});
+
+it("reads from Codex's and Claude Code's settings whether they never ask", () => {
+  const home = folder(), work = folder();
+  const write = (path: string, text: string) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text); };
+  const both = () => [neverAsks("codex", work, {}, home), neverAsks("claude", work, {}, home)];
+  expect(both()).toEqual([false, false]);
+  write(join(home, ".codex/config.toml"), 'approval_policy = "never"\n');
+  write(join(home, ".claude/settings.json"), '{"permissions":{"defaultMode":"bypassPermissions"}}');
+  expect(both()).toEqual([true, true]);
+  write(join(home, ".codex/config.toml"), 'approval_policy = "on-request"\nprofile = "p"\n[profiles.p]\napproval_policy = "never"\n');
+  expect(both()).toEqual([true, true]);
+  // the folder's own settings win
+  write(join(work, ".codex/config.toml"), 'approval_policy = "on-request"\n');
+  write(join(work, ".claude/settings.json"), '{"permissions":{"defaultMode":"default"}}');
+  expect(both()).toEqual([false, false]);
+  expect([neverAsks("agy", work, {}, home), neverAsks("pi", work, {}, home)]).toEqual([false, false]);
+});
+
+it("calls an agent signed out only on its own clear word", async () => {
+  const pi = folder();
+  const says = (out: string) => async (argv: string[]) => ({ code: 0, out: argv.includes("--version") ? "1.6.1" : out });
+  const out = (agent: TaskAgent, text: string) => signedOut(agent, pi, says(text));
+  expect(await Promise.all([out("codex", "Not logged in"), out("claude", '{\n  "loggedIn": false\n}'), out("agy", "Error: not signed in; run 'agy login' to sign in"), out("pi", "")])).toEqual([true, true, true, true]);
+  expect(await Promise.all([out("codex", "Logged in using ChatGPT"), out("claude", '{"loggedIn": true}'), out("agy", "Signed in as a@example.com (Google OAuth)."), out("codex", "")])).toEqual([false, false, false, false]);
+  const asked: string[] = [];
+  expect(await signedOut("agy", pi, async argv => { asked.push(argv.join(" ")); return { code: 0, out: "1.5.0" }; })).toBe(false);
+  expect(asked).toEqual(["agy --version"]);
+  writeFileSync(join(pi, "auth.json"), "{}");
+  expect(await out("pi", "")).toBe(true);
+  writeFileSync(join(pi, "auth.json"), '{"openai":{}}');
+  expect(await out("pi", "")).toBe(false);
 });

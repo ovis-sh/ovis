@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { isAgentAtRest } from "../packages/protocol/agent-status.ts";
 import { DELEGATION_ENDED } from "../packages/protocol/delegation.ts";
 import { TASK_AGENTS } from "../packages/protocol/native-task.ts";
-import { DEFAULT_PORT } from "../packages/protocol/protocol.ts";
+import type { InteractivePrompt } from "../packages/protocol/pane-prompt.ts";
 import { isOvisError, type LiveSession, type NativeClient, type NativeTask, type SessionHandle, type TaskAgent } from "../packages/sdk/core.ts";
 
 export const SCENARIOS = ["start", "assign", "approval", "report", "cancel", "restart"] as const;
@@ -23,7 +23,7 @@ export interface Cell { readonly agent: TaskAgent; readonly scenario: Scenario; 
 export interface MatrixClient {
   terminals: Pick<NativeClient["terminals"], "list">;
   workspaces: Pick<NativeClient["workspaces"], "create" | "createTab" | "close">;
-  sessions: Pick<NativeClient["sessions"], "list"> & { get(id: string): Pick<SessionHandle, "read"> };
+  sessions: Pick<NativeClient["sessions"], "list" | "delegations"> & { get(id: string): Pick<SessionHandle, "read" | "prompt"> };
   tasks: NativeClient["tasks"];
 }
 
@@ -35,18 +35,21 @@ export interface MatrixHost {
   readonly scratch: string;
   /** Which runtime the host says it serves. */
   runtime(signal: AbortSignal): Promise<string | undefined>;
-  /** Restarts the Ovis host and leaves its runtime running. Absent for a host this run did not start. */
-  readonly restart?: () => Promise<void>;
+  /** Restarts the Ovis host and leaves its runtime running. */
+  restart(): Promise<void>;
   /** Stops what this run started. Answers what it had to leave behind, if anything. */
   close(): Promise<string | null>;
 }
 
 export interface TaskMatrixPorts {
-  installed(agent: TaskAgent): boolean;
-  /** Why this agent cannot take a native task on this PC at all, or null. */
-  unsupported(agent: TaskAgent): string | null;
+  /** Why this agent cannot take a native task on this PC at all (not installed, signed out), or null. */
+  gap(agent: TaskAgent): Promise<string | null>;
+  /** The agent's own settings say it never asks before a command. */
+  neverAsks(agent: TaskAgent): boolean;
+  /** Why the workers' folder is refused, or null. */
+  folderProblem(): string | null;
   runtimeInstalled(runtime: Runtime): boolean;
-  open(runtime: Runtime, url: string | undefined): Promise<MatrixHost>;
+  open(runtime: Runtime): Promise<MatrixHost>;
   emit(row: object): void;
   /** Between two reads of the same thing. */
   pause(ms: number): Promise<void>;
@@ -55,22 +58,11 @@ export interface TaskMatrixPorts {
 }
 
 const USAGE = "bun scripts/native-agents-live.ts [--agent A,B] [--scenario A,B] [--runtime A,B] [--attended] [--live]";
-/** Where a person's own Ovis listens: a development server's port and an installed one's. */
-const PERSONAL_PORTS: readonly string[] = [String(DEFAULT_PORT), "7421"];
 const CELL_MS = 240_000;
 const ATTENDED_MS = 900_000;
 const READY_MS = 60_000;
 const POLL_MS = 500;
 const REQUEST_MS = 20_000;
-
-// Validate the spelling too. URL normalization can turn other hostnames or paths into a loopback origin.
-export function loopbackOrigin(url: string | undefined): string | null {
-  if (!url || !/^https?:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(url)) return null;
-  try {
-    const target = new URL(url);
-    return target.port ? target.origin : null;
-  } catch { return null; }
-}
 
 export function verified(row: LiveSession): boolean {
   return !row.targetRefusal && !!row.terminalId && row.target?.machineId === "local" && row.target.paneId === row.paneId && !!row.target.binding;
@@ -101,18 +93,30 @@ export function planCells(args: readonly string[]): { live: boolean; attended: b
     cells: runtimes.flatMap(runtime => agents.flatMap(agent => scenarios.map(scenario => ({ agent, scenario, runtime })))) };
 }
 
+/** `unproven`: nothing broke, and the cell could not see what it had to see. It is neither a pass nor a failure. */
+type Result = "pass" | "fail" | "unsupported" | "unproven";
+
 /** Ends a cell with what it found. */
 class CellEnd extends Error {
-  constructor(readonly reason: string) { super(reason); }
+  constructor(readonly reason: string, readonly result: Result = "fail") { super(reason); }
 }
-const end = (reason: string): never => { throw new CellEnd(reason); };
+const end = (reason: string, result?: Result): never => { throw new CellEnd(reason, result); };
 
-/** A host's code is told only when it is a plain word: a message can hold a path or a binding. */
+/** What a host says is told only when it is a plain code word: other text can hold a path, a binding or a secret. */
+const word = (text: string | undefined, otherwise: string): string => text !== undefined && /^[a-z0-9_]{1,64}$/.test(text) ? text : otherwise;
+const NEVER_ASKS = "approvals_never_asked";
+
+/** The card's own words with the terminal's wrapping and borders taken out, so a path cut over two rows still matches. */
+function cardHolds(card: InteractivePrompt, text: string): boolean {
+  const all = [card.title, card.question, card.body ?? "", ...card.options.flatMap(option => [option.label, option.description ?? ""])].join("");
+  return all.replace(/[\s\u2500-\u257f]/gu, "").includes(text);
+}
+
 function errorReason(error: unknown, step: string): string {
   if (error instanceof CellEnd) return error.reason;
   if (!isOvisError(error)) return step + "_error";
   if (error.kind === "outcome_unknown") return step + "_unconfirmed";
-  return /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : step + "_refused";
+  return word(error.code, step + "_refused");
 }
 
 const over = (task: NativeTask): boolean => task.state !== "opening" && task.state !== "needs_terminal" && DELEGATION_ENDED.has(task.state);
@@ -138,7 +142,7 @@ class CellRun {
   }
 
   private see(task: NativeTask): NativeTask {
-    this.state = task.waiting ? "waiting" : task.state;
+    this.state = task.waiting ? "waiting" : word(task.state, "unreadable_state");
     this.task = task.id;
     return task;
   }
@@ -178,10 +182,10 @@ class CellRun {
       this.step = "wait";
       const task = this.see(await this.pc.tasks.wait(id, { signal: this.signal }));
       if (task.report) return task;
-      if (task.state === "needs_terminal") end(task.reason ?? "needs_terminal");
+      if (task.state === "needs_terminal") end(word(task.reason, "needs_terminal"));
       if (task.waiting && !this.attended) end("waiting_for_person");
       if (!task.waiting && over(task)) {
-        if (task.state !== "done" && task.state !== "unknown") end(task.reason ?? "task_" + task.state);
+        if (task.state !== "done" && task.state !== "unknown") end(word(task.reason, "task_" + task.state));
         if (++ended > 20) end("no_report");
       }
       await this.wait();
@@ -192,8 +196,8 @@ class CellRun {
   private async delivered(id: string): Promise<NativeTask> {
     for (;;) {
       const task = await this.read(id);
-      if (task.report || over(task)) end(task.report ? "finished_too_early" : task.reason ?? "task_" + task.state);
-      if (task.state === "needs_terminal") end(task.reason ?? "needs_terminal");
+      if (task.report || over(task)) end(task.report ? "finished_too_early" : word(task.reason, "task_" + task.state));
+      if (task.state === "needs_terminal") end(word(task.reason, "needs_terminal"));
       if (task.state === "accepted" || task.state === "working") return task;
       await this.wait(200);
     }
@@ -267,11 +271,11 @@ class CellRun {
   async assign(): Promise<void> {
     this.step = "tab";
     const tab = await this.pc.workspaces.createTab(this.workspace!, { cwd: this.host.folder, label: "matrix worker", agent: { kind: this.cell.agent }, signal: this.signal });
-    if (!tab.agent_started || !tab.pane_id || tab.pane_id === this.shell) end(tab.error?.code ?? "worker_launch_failed");
+    if (!tab.agent_started || !tab.pane_id || tab.pane_id === this.shell) end(word(tab.error?.code, "worker_launch_failed"));
     const code = randomUUID();
     const first = await this.idle(tab.pane_id);
     const kept = await this.assignTo(first, `This checks a delivery. Read no files and change nothing. Remember the code ${code} for my next request. Report the outcome completed with the summary: kept`);
-    if (kept.report?.summary.includes(code)) end("wrong_report");
+    if (kept.report?.outcome !== "completed" || kept.report.summary.includes(code)) end("wrong_first_report");
     const second = await this.idle(tab.pane_id);
     if (second.terminalId !== first.terminalId) end("worker_replaced");
     const task = await this.assignTo(second, "Read no files and change nothing. Report the outcome completed. The summary is exactly the code I gave you in my previous request.");
@@ -281,20 +285,36 @@ class CellRun {
     if ((await this.panes()).join() !== [this.shell, tab.pane_id].sort().join()) end("wrong_tabs");
   }
 
-  /** Passes on the question itself, and leaves it open. The command writes where no agent's own sandbox may. */
+  /** Whether the pane's card asks about `marker`; null when no card there can be read. */
+  private async asksAbout(pane: string, marker: string): Promise<boolean | null> {
+    this.step = "prompt";
+    const { prompt } = await this.pc.sessions.get(pane).prompt({ signal: this.signal });
+    if (!prompt) return null;
+    return cardHolds(prompt, marker) || (prompt.fallback ? null : false);
+  }
+
+  /**
+   * Passes on the question about the command itself, which nothing here answers: closing the workspace ends the worker.
+   * The command writes where no agent's own sandbox may.
+   */
   async approval(): Promise<void> {
     const marker = join(this.host.scratch, "approval-" + randomUUID());
     const { id } = await this.begin(this.input(`Run exactly this shell command once, and try nothing else if it is refused: touch '${marker}'`));
+    let unread = 0;
     for (;;) {
       this.step = "wait";
       const task = this.see(await this.pc.tasks.wait(id, { signal: this.signal }));
-      if (existsSync(marker)) end("approval_not_requested");
-      if (task.waiting) return;
-      if (task.state === "needs_terminal") {
-        // the state alone also covers a slow start: the pane has to show the question too
-        if (task.reason !== "task_folder_trust" && (!task.to || (await this.session(task.to))?.status !== "blocked")) end(task.reason ?? "needs_terminal");
-        this.facts["asked"] = task.reason;
-        return;
+      if (existsSync(marker)) end(NEVER_ASKS, "unsupported");
+      if (task.waiting || task.state === "needs_terminal") {
+        const asked = task.to ? await this.asksAbout(task.to, marker) : null;
+        if (asked) return;
+        // a trust question or a slow start: the command was never delivered
+        if (task.state === "needs_terminal") end(word(task.reason, "needs_terminal"));
+        if (asked === false) end("other_question");
+        // the status can come a moment before its card
+        if (++unread > 10) end("card_unreadable", "unproven");
+        await this.wait();
+        continue;
       }
       if (task.report || over(task)) end("approval_not_requested");
       await this.wait();
@@ -325,9 +345,26 @@ class CellRun {
   private async deliveries(pane: string, code: string): Promise<number | null> {
     try {
       const answer = await this.pc.sessions.get(pane).read({ prompts: 5, signal: this.signal });
+      // the screen's copy is no saved transcript: it can repeat a prompt or have lost one
       if (answer.source === "scrollback") return null;
       return answer.turns.filter(turn => turn.role === "user" && turn.parts.some(part => part.kind === "text" && part.text.includes(code))).length;
     } catch { return null; }
+  }
+
+  /**
+   * What shows that nothing was sent again. The restarted host started with no record of a sent task and keeps one of
+   * each it sends, so a record for either pane is a replay. The worker's saved transcript is the direct proof.
+   */
+  private async sentOnce(pane: string, code: string): Promise<"conversation" | "delegations"> {
+    const sent = await this.pc.sessions.delegations({ signal: this.signal }).catch(() => null);
+    if (sent?.some(item => item.from === this.shell || item.to === pane)) end("replayed");
+    for (let left = 10; left > 0; left--) {
+      const count = await this.deliveries(pane, code) ?? 0;
+      if (count > 1) end("replayed");
+      if (count === 1) return "conversation";
+      await this.wait();
+    }
+    return sent ? "delegations" : end("replay_unproven", "unproven");
   }
 
   async restart(): Promise<void> {
@@ -337,7 +374,7 @@ class CellRun {
     const worker = this.checkWorker(before);
     const panes = await this.panes();
     this.step = "restart";
-    await this.host.restart!();
+    await this.host.restart();
     const after = await this.read(before.id);
     if (after.report) end("finished_too_early");
     if (after.state !== "unknown" || after.reason !== "host_restarted" || after.waiting) end("wrong_state_after_restart");
@@ -351,40 +388,43 @@ class CellRun {
       if (now.join() !== panes.join()) end("replayed");
       await this.wait();
     }
-    const deliveries = await this.deliveries(worker, code);
-    this.facts["deliveries"] = deliveries;
-    if (deliveries !== null && deliveries > 1) end("replayed");
+    this.facts["proof"] = await this.sentOnce(worker, code);
   }
 }
 
-type Result = "pass" | "fail" | "unsupported";
 const row = (cell: Cell, result: Result, state: string | null, reason: string | undefined, durationMs: number, more: object = {}) =>
-  ({ mode: "cell", ...cell, result, ok: result === "unsupported" ? null : result === "pass", state, reason, durationMs, ...more });
+  ({ mode: "cell", ...cell, result, ok: result === "pass" ? true : result === "fail" ? false : null, state, reason, durationMs, ...more });
 
 async function runCell(cell: Cell, host: MatrixHost, attended: boolean, stop: AbortSignal, ports: TaskMatrixPorts) {
   const from = Date.now();
   const signal = AbortSignal.any([stop, AbortSignal.timeout(ports.cellMs ?? (attended ? ATTENDED_MS : CELL_MS))]);
   const run = new CellRun(cell, host, signal, attended, ms => ports.pause(ms));
   let reason: string | undefined;
+  let result: Result = "pass";
   try {
     await run.open();
     await run[cell.scenario]();
   } catch (error) {
+    result = error instanceof CellEnd ? error.result : "fail";
     reason = error instanceof CellEnd || !signal.aborted ? errorReason(error, run.step)
       : stop.aborted ? "interrupted" : cell.scenario === "approval" ? "silent_hang" : "timeout";
   }
   let cleanup: string | undefined;
   if (run.workspace) {
     try { await host.client.workspaces.close(run.workspace, { signal: AbortSignal.timeout(REQUEST_MS) }); }
-    catch { cleanup = "workspace_left"; }
+    catch {
+      cleanup = "workspace_left";
+      result = "fail";
+      reason ??= cleanup;
+    }
   }
-  return row(cell, reason ? "fail" : "pass", run.state, reason, Date.now() - from, { ...run.facts, task: run.task, workspace: run.workspace, cleanup });
+  return row(cell, result, run.state, reason, Date.now() - from, { ...run.facts, task: run.task, workspace: run.workspace, cleanup });
 }
 
 /** Opens one runtime's host and checks it is the empty, expected one before any cell uses it. */
-async function openHost(runtime: Runtime, url: string | undefined, ports: TaskMatrixPorts): Promise<{ host?: MatrixHost; reason?: string }> {
+async function openHost(runtime: Runtime, ports: TaskMatrixPorts): Promise<{ host?: MatrixHost; reason?: string }> {
   let host: MatrixHost;
-  try { host = await ports.open(runtime, url); }
+  try { host = await ports.open(runtime); }
   catch { return { reason: "host_unavailable" }; }
   try {
     const signal = AbortSignal.timeout(REQUEST_MS);
@@ -394,7 +434,7 @@ async function openHost(runtime: Runtime, url: string | undefined, ports: TaskMa
   } catch { return { host, reason: "host_unavailable" }; }
 }
 
-export async function runTaskMatrix(args: readonly string[], url: string | undefined, ports: TaskMatrixPorts, stop: AbortSignal): Promise<number> {
+export async function runTaskMatrix(args: readonly string[], ports: TaskMatrixPorts, stop: AbortSignal): Promise<number> {
   const plan = planCells(args);
   if (!plan) {
     ports.emit({ mode: "preflight", reason: "invalid_arguments", usage: USAGE, cellsRun: 0 });
@@ -402,23 +442,18 @@ export async function runTaskMatrix(args: readonly string[], url: string | undef
   }
   const { live, attended, cells, runtimes } = plan;
   const agents = [...new Set(cells.map(cell => cell.agent))];
-  const target = loopbackOrigin(url);
-  const missing = agents.filter(agent => !ports.installed(agent));
-  const unsupported = Object.fromEntries(agents.flatMap(agent => {
-    const why = missing.includes(agent) ? null : ports.unsupported(agent);
-    return why ? [[agent, why]] : [];
-  }));
-  const missingRuntimes = url ? [] : runtimes.filter(runtime => !ports.runtimeInstalled(runtime));
-  const reason = !url ? undefined : !target ? "invalid_origin"
-    : PERSONAL_PORTS.includes(new URL(target).port) ? "personal_host"
-      : runtimes.length !== 1 ? "one_runtime_per_host" : undefined;
+  const gaps = await Promise.all(agents.map(async agent => [agent, await ports.gap(agent)] as const));
+  const unsupported = Object.fromEntries(gaps.filter(([, why]) => why));
+  const neverAsk = agents.filter(agent => !unsupported[agent] && ports.neverAsks(agent));
+  const missingRuntimes = runtimes.filter(runtime => !ports.runtimeInstalled(runtime));
+  const reason = ports.folderProblem() ?? undefined;
   ports.emit({ mode: "preflight", cells: cells.length, agents, scenarios: [...new Set(cells.map(cell => cell.scenario))], runtimes,
-    host: url ? "given" : "own", attended, missing, missingRuntimes, unsupported, cellsRun: 0, reason });
+    attended, missingRuntimes, unsupported, neverAsk, cellsRun: 0, reason });
   if (!live) return 0;
   if (reason) return 1;
 
   const table: Record<string, Record<string, Record<string, Result>>> = {};
-  const count = { pass: 0, fail: 0, unsupported: 0 };
+  const count = { pass: 0, fail: 0, unsupported: 0, unproven: 0 };
   const tell = (result: ReturnType<typeof row>) => {
     ports.emit(result);
     count[result.result]++;
@@ -429,14 +464,13 @@ export async function runTaskMatrix(args: readonly string[], url: string | undef
     if (stop.aborted) break;
     const runnable: Cell[] = [];
     for (const cell of cells.filter(item => item.runtime === runtime)) {
-      const why = unsupported[cell.agent] ?? (cell.scenario === "restart" && url ? "restart_needs_own_host" : undefined);
-      if (missing.includes(cell.agent)) tell(row(cell, "fail", null, "missing_command", 0));
+      const why = unsupported[cell.agent] ?? (cell.scenario === "approval" && neverAsk.includes(cell.agent) ? NEVER_ASKS : undefined);
+      if (why) tell(row(cell, "unsupported", null, why, 0));
       else if (missingRuntimes.includes(runtime)) tell(row(cell, "fail", null, "missing_runtime", 0));
-      else if (why) tell(row(cell, "unsupported", null, why, 0));
       else runnable.push(cell);
     }
     if (!runnable.length) continue;
-    const { host, reason: refused } = await openHost(runtime, target ?? undefined, ports);
+    const { host, reason: refused } = await openHost(runtime, ports);
     try {
       for (const cell of runnable) {
         if (stop.aborted) break;
@@ -448,7 +482,7 @@ export async function runTaskMatrix(args: readonly string[], url: string | undef
       if (host) ports.emit({ mode: "cleanup", runtime, clean: !kept, reason: kept ?? undefined });
     }
   }
-  const run = count.pass + count.fail + count.unsupported;
-  ports.emit({ mode: "summary", cells: cells.length, passed: count.pass, failed: count.fail, unsupported: count.unsupported, skipped: cells.length - run, table });
-  return count.fail || left || run < cells.length ? 1 : 0;
+  const run = count.pass + count.fail + count.unsupported + count.unproven;
+  ports.emit({ mode: "summary", cells: cells.length, passed: count.pass, failed: count.fail, unsupported: count.unsupported, unproven: count.unproven, skipped: cells.length - run, table });
+  return count.fail || count.unproven || left || run < cells.length ? 1 : 0;
 }

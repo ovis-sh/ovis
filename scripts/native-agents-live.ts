@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { isAgentAtRest } from "../packages/protocol/agent-status.ts";
 import { createNativeClient, type NativeClient, type NativeTask, type SessionHandle } from "../packages/sdk/core.ts";
 import { livePorts } from "./native-matrix-host.ts";
-import { loopbackOrigin, runTaskMatrix, verified } from "./native-matrix.ts";
+import { runTaskMatrix, verified } from "./native-matrix.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
 
 const harnesses = ["claude", "codex", "agy"] as const;
@@ -37,6 +37,15 @@ function plan(args: readonly string[]) {
   if (caller && worker) return reuseAgy && worker !== "agy" ? null : { live, reuseAgy, pairs: [{ caller, worker }] };
   if (caller || worker) return null;
   return { live, reuseAgy, pairs: harnesses.flatMap(from => harnesses.map(to => ({ caller: from, worker: to }))) };
+}
+
+// Validate the spelling too. URL normalization can turn other hostnames or paths into a loopback origin.
+function origin(url: string | undefined): string | null {
+  if (!url || !/^https?:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(url)) return null;
+  try {
+    const target = new URL(url);
+    return target.port ? target.origin : null;
+  } catch { return null; }
 }
 
 type Host = {
@@ -164,7 +173,7 @@ export async function runMatrix(args: readonly string[], url: string | undefined
   }
   const { live, pairs, reuseAgy } = selected;
   const missing = [...new Set(pairs.flatMap(pair => [pair.caller, pair.worker]))].filter(name => !ports.installed(name));
-  const target = loopbackOrigin(url);
+  const target = origin(url);
   const reason = missing.length ? "missing_commands" : !url ? "missing_host" : !target ? "invalid_origin" : undefined;
   ports.emit({ mode: "preflight", pairs, reuseAgy, missing, testHostConfigured: !!target, pairsRun: 0, reason });
   if (!live) return 0;
@@ -194,15 +203,14 @@ export async function runMatrix(args: readonly string[], url: string | undefined
 }
 
 async function main(args: readonly string[]): Promise<number> {
-  const url = process.env["OVIS_MATRIX_URL"];
   if (args[0] !== "handoffs") {
     if (args.includes("--live")) refuseHeavyHere("native agent matrix");
     // the first Ctrl+C ends the current cell, and the run still stops what it started
     const stop = new AbortController();
     for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => stop.abort());
-    return runTaskMatrix(args, url, livePorts, stop.signal);
+    return runTaskMatrix(args, livePorts, stop.signal);
   }
-  return runMatrix(args.slice(1), url, {
+  return runMatrix(args.slice(1), process.env["OVIS_MATRIX_URL"], {
     installed: name => !!Bun.which(name),
     connect: at => createNativeClient({ url: at, token: process.env["OVIS_MATRIX_TOKEN"] }),
     createRoot: () => mkdtempSync(join(tmpdir(), "ovis-matrix-")),
