@@ -30,8 +30,8 @@ import { SERVER_ID_PATTERN } from "../../../../packages/mux/relay-offer.ts";
 import { sshCandidates, type SshCandidatesOptions } from "./ssh-candidates.ts";
 import { PcInstaller, type InstallConnect } from "./pc-install.ts";
 import { MachineActionRequired, setupStepWords } from "./machine-setup.ts";
-import { type PrepareManager, prepareRun } from "./prepare-run.ts";
-import { type OwnUpdateManager, ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
+import { prepareRun } from "./prepare-run.ts";
+import { ownUpdateOffer, runOwnUpdate } from "./own-update.ts";
 import { MachineSetups, type SetupOptions, type SetupPorts } from "./machines-setup.ts";
 import { closeWebForward, openWebForward, type ForwardHolder } from "./port-forward.ts";
 import { leftoverStopCommand, reachBridge } from "./bridge-proof.ts";
@@ -74,12 +74,12 @@ export class MachineManager {
   private profileState: HerdrProfileState;
   private readonly agentChanges: AgentChanges;
   private statePath: string;
-  private readonly pins: BridgePins; // the bridges pinned to the protected channel, apart from the list of PCs (bridge-pins.ts)
+  /** @internal */ readonly pins: BridgePins; // the bridges pinned to the protected channel, apart from the list of PCs (bridge-pins.ts)
   private written: string | undefined;
   private addressStatePath: string;
   private addressWritten: string | undefined;
   private setAside: string[] = [];
-  private sshDir: string;
+  /** @internal */ readonly sshDir: string;
   private local: Machine = { id: LOCAL_MACHINE, name: hostname(), kind: "local", enabled: true, state: "connecting", error: null, snapshot: null };
   private localFinishes = new FinishEpochLedger();
   private localDiagnostics = new ConnectionDiagnostics("machine.local");
@@ -118,8 +118,8 @@ export class MachineManager {
   private moveOfferMs: { idle: number; active: number };
   private serverId?: (() => string | undefined) | undefined;
   private readonly sshCandidateOptions: SshCandidatesOptions;
-  /** a preview app's server (OVIS_PREVIEW_PROFILE): it leaves every PC's own Ovis alone */
-  private readonly previewProfile: boolean;
+  /** @internal a preview app's server (OVIS_PREVIEW_PROFILE): it leaves every PC's own Ovis alone */
+  readonly previewProfile: boolean;
 
   constructor(readonly stateDir: string, private push: PushService, private completions: CompletionTracker, private readLocal: () => Promise<SessionSnapshot> = () => this.completions.readSnapshot(sessionSnapshot, labelOmoPanes),
     options: { restoreReplaced?: () => boolean; installer?: string; bootId?: string | undefined; localFinishEpoch?: () => string; now?: () => number; ownUpdate?: { pollMs?: number; startMs?: number; checkMs?: number; offerMs?: number }; moveOfferMs?: { idle: number; active: number }; previewProfile?: boolean; serverId?: (() => string | undefined) | undefined; sshCandidates?: SshCandidatesOptions | undefined } = {}) {
@@ -567,23 +567,14 @@ export class MachineManager {
       stopped: () => this.stopped,
       previewProfile: () => this.previewProfile,
       sshDir: () => this.sshDir,
-      stateDir: () => this.stateDir,
       now: () => this.now(),
-      ownUpdateCheckMs: () => this.ownUpdateCheckMs,
-      ownUpdateStartMs: () => this.ownUpdateStartMs,
       installer: () => this.installer,
       profileState: () => this.profileState,
       remoteDiagnostics: () => this.remoteDiagnostics,
       setup: (...args) => this.setup(...args),
       cancelJob: (...args) => this.cancelJob(...args),
-      verify: (...args) => this.verify(...args),
       stage: (...args) => this.stage(...args),
-      progress: (...args) => this.progress(...args),
       wait: (...args) => this.wait(...args),
-      ownOffer: (...args) => this.ownOffer(...args),
-      runOwnUpdate: (...args) => this.runOwnUpdate(...args),
-      mayManageBridge: (...args) => this.mayManageBridge(...args),
-      pause: (...args) => this.pause(...args),
       tunnel: (...args) => this.tunnel(...args),
       step: (...args) => this.step(...args),
       showUpdate: (...args) => this.showUpdate(...args),
@@ -602,47 +593,45 @@ export class MachineManager {
       watchOwnOffer: (...args) => this.watchOwnOffer(...args),
       retryLater: (...args) => this.retryLater(...args),
       trackSsh: (ssh, runtime) => { this.sshRuntimes.set(ssh, runtime); },
-      bridgePinned: (pin) => this.pins.has(pin),
     };
   }
   private inspectForAccount(job: JobState, ssh: SshConnection, generation: number): Promise<AccountAddTarget> { return inspectAccountOverSsh(job, ssh, generation); }
   accountTake(jobId: string, serverId: string, account: string) { return takeAccountOverSsh(this.jobs, this.machines, jobId, serverId, account); }
-  /** a step by its code (its English beside it), or by words with no code: a PC's own notice */
-  private step(job: JobState, step: SetupStepCode | string): void {
+  /** @internal a step by its code (its English beside it), or by words with no code: a PC's own notice */
+  step(job: JobState, step: SetupStepCode | string): void {
     job.public.step = typeof step === "string" ? step : setupStepWords(step);
     job.public.step_code = typeof step === "string" ? null : step;
   }
-  private stage(job: JobState, phase: SetupJob["phase"], step: SetupStepCode | string): void {
+  /** @internal */ stage(job: JobState, phase: SetupJob["phase"], step: SetupStepCode | string): void {
     if (job.abort.signal.aborted) throw new Error("Setup cancelled");
     job.public.phase = phase; this.step(job, step); job.public.challenge = null; job.public.ssh_output = null;
     if (phase === "installing") clearTimeout(job.timer);
     job.public.progress = null;
     this.showUpdate(job);
   }
-  private progress(job: JobState, stage: SetupProgress["stage"], done: number, total: number | null): void {
+  /** @internal */ progress(job: JobState, stage: SetupProgress["stage"], done: number, total: number | null): void {
     const now = Date.now();
     if (job.public.progress?.stage !== stage) job.stageStartedAt = now;
     const elapsed = now - job.stageStartedAt;
     job.public.progress = { stage, done, total, rate: elapsed >= 500 && done > 0 ? Math.round(done / (elapsed / 1000)) : null, elapsed_ms: elapsed };
     this.showUpdate(job);
   }
-  private showUpdate(job: JobState): void {
+  /** @internal */ showUpdate(job: JobState): void {
     if (!job.runtime) return;
     job.runtime.machine.updating = { job_id: job.public.id, step: job.public.step, progress: job.public.progress ?? null, ...(job.own ? { ovis: true } : {}) };
     if (!this.emitTimer) { this.emitTimer = setTimeout(() => { this.emitTimer = undefined; this.emit(); }, 250); this.emitTimer.unref(); }
   }
-  private wait(job: JobState): Promise<string> {
+  /** @internal */ wait(job: JobState): Promise<string> {
     if (job.abort.signal.aborted) return Promise.reject(new Error("Setup cancelled"));
     return new Promise((resolve, reject) => { job.pending = { resolve, reject }; });
   }
   action(id: string, action: SetupAction): void { this.setups.action(id, action); }
   /** @internal */ cancelJob(id: string, timedOut = false, asked = false): void { this.setups.cancelJob(id, timedOut, asked); }
-  private get prepareManager(): PrepareManager { return this.setups.prepareManager; }
   private prepare(runtime: Runtime, job?: JobState): Promise<void> {
-    return prepareRun(this.prepareManager, runtime, job);
+    return prepareRun(this, runtime, job);
   }
-  /** The bridge's endpoint for the PC this SSH connection reaches, by bridge-proof.ts bridgeTransport (reachBridge). */
-  private tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> { return reachBridge(ssh, descriptor, this.sshRuntimes.get(ssh), this.pins, () => { this.persist(); this.emit(); }); }
+  /** @internal The bridge's endpoint for the PC this SSH connection reaches, by bridge-proof.ts bridgeTransport (reachBridge). */
+  tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> { return reachBridge(ssh, descriptor, this.sshRuntimes.get(ssh), this.pins, () => { this.persist(); this.emit(); }); }
   fallbackPcs(): string[] { return [...this.machines.values()].flatMap(({ machine }) => machine.bridge_fallback ? [machine.id] : []); } // PCs reached without the channel, until remote-v61
   /** A browser's local TCP forward is separate from the bridge and belongs to this SSH connection (port-forward.ts). */
   forwardWebPort(id: string, remotePort: number, bind: string, ovisPort: number, signal: AbortSignal, holder?: ForwardHolder): Promise<number> {
@@ -652,21 +641,20 @@ export class MachineManager {
   releaseWebPort(id: string, remotePort: number, bind: string): Promise<boolean> {
     return closeWebForward(this.machines.get(id), remotePort, bind);
   }
-  private pause(signal?: AbortSignal): Promise<void> {
+  /** @internal */ pause(signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
       const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
       const timer = setTimeout(done, this.ownUpdatePollMs);
       signal?.addEventListener("abort", done, { once: true });
     });
   }
-  private get ownUpdateManager(): OwnUpdateManager { return this.setups.ownUpdateManager; }
-  private ownOffer(ssh: SshConnection, descriptor: BridgeDescriptor, target: SshTarget, signal?: AbortSignal): ReturnType<typeof ownUpdateOffer> {
-    return ownUpdateOffer(this.ownUpdateManager, ssh, descriptor, target, signal);
+  /** @internal */ ownOffer(ssh: SshConnection, descriptor: BridgeDescriptor, target: SshTarget, signal?: AbortSignal): ReturnType<typeof ownUpdateOffer> {
+    return ownUpdateOffer(this, ssh, descriptor, target, signal);
   }
-  private runOwnUpdate(job: JobState, ssh: SshConnection, host: RemoteHost, descriptor: BridgeDescriptor, expectedSocket: string, offer: RemoteOvis): Promise<BridgeDescriptor> {
-    return runOwnUpdate(this.ownUpdateManager, job, ssh, host, descriptor, expectedSocket, offer);
+  /** @internal */ runOwnUpdate(job: JobState, ssh: SshConnection, host: RemoteHost, descriptor: BridgeDescriptor, expectedSocket: string, offer: RemoteOvis): Promise<BridgeDescriptor> {
+    return runOwnUpdate(this, job, ssh, host, descriptor, expectedSocket, offer);
   }
-  private verify(ssh: SshConnection, descriptor: BridgeDescriptor, expectedSocket: string, forReplacement = false, discover = false): ReturnType<MachineSetups["verify"]> { return this.setups.verify(ssh, descriptor, expectedSocket, forReplacement, discover); }
+  /** @internal */ verify(ssh: SshConnection, descriptor: BridgeDescriptor, expectedSocket: string, forReplacement = false, discover = false): ReturnType<MachineSetups["verify"]> { return this.setups.verify(ssh, descriptor, expectedSocket, forReplacement, discover); }
   endpoint(id: string): { url: string; token: string } | undefined {
     const runtime = this.machines.get(id);
     return runtime?.machine.enabled && runtime.machine.state === "connected" ? runtime.endpoint : undefined;

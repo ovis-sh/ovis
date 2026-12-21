@@ -39,23 +39,14 @@ export interface SetupPorts {
   stopped(): boolean;
   previewProfile(): boolean;
   sshDir(): string;
-  stateDir(): string;
   now(): number;
-  ownUpdateCheckMs(): number;
-  ownUpdateStartMs(): number;
   installer(): Pick<PcInstaller, "running" | "runningAt" | "runningFor" | "start">;
   profileState(): Pick<HerdrProfileState, "allowConnection" | "approve">;
   remoteDiagnostics(): Pick<ConnectionDiagnostics, "failed">;
   setup(request: SetupRequest, options?: SetupOptions): SetupJob;
   cancelJob: PrepareManager["cancelJob"];
-  verify: PrepareManager["verify"];
   stage: PrepareManager["stage"];
-  progress: PrepareManager["progress"];
   wait: PrepareManager["wait"];
-  ownOffer: PrepareManager["ownOffer"];
-  runOwnUpdate: PrepareManager["runOwnUpdate"];
-  mayManageBridge: PrepareManager["mayManageBridge"];
-  pause: PrepareManager["pause"];
   tunnel: OwnUpdateManager["tunnel"];
   step: OwnUpdateManager["step"];
   showUpdate: OwnUpdateManager["showUpdate"];
@@ -75,14 +66,12 @@ export interface SetupPorts {
   retryLater(runtime: Runtime): void;
   /** the PC an SSH connection reaches, for the bridge tunnel's rule (machines.ts tunnel) */
   trackSsh(ssh: SshConnection, runtime: Runtime): void;
-  bridgePinned: PrepareManager["bridgePinned"];
 }
 
 /**
  * The setup and install group of MachineManager: a setup job and its run (sign in, prepare, save the PC), an install of
- * Ovis on a PC and the connect after it, the address lookups before them, a job's approve, answer and cancel, the
- * manager as a PC's preparation and its own update see it, and the bridge's verification. The manager's members of the
- * same names delegate here; this group keeps no state of its own.
+ * Ovis on a PC and the connect after it, the address lookups before them, a job's approve, answer and cancel, and the
+ * bridge's verification. The manager's members of the same names delegate here; this group keeps no state of its own.
  */
 export class MachineSetups {
   constructor(private readonly state: SetupState, private readonly ports: SetupPorts) {}
@@ -384,42 +373,6 @@ export class MachineSetups {
     clearTimeout(job.timer);
     if (ownCancel) { job.closing = true; job.cancelling = ownCancel().then((words) => { job.public.error = words; this.ports.emit(); }).finally(() => { job.ssh?.close(); job.closing = false; }); }
     else job.ssh?.close();
-  }
-  /** The manager as a PC's preparation sees it (prepare-run.ts): each value read when the preparation reads it. */
-  get prepareManager(): PrepareManager {
-    const manager = this.ports;
-    const state = this.state;
-    return {
-      get stopped() { return manager.stopped(); },
-      get previewProfile() { return manager.previewProfile(); },
-      get sshDir() { return manager.sshDir(); },
-      get stateDir() { return manager.stateDir(); },
-      get machines() { return state.machines; },
-      stage: (job, phase, step) => manager.stage(job, phase, step),
-      verify: (ssh, descriptor, expectedSocket, forReplacement, discover) => manager.verify(ssh, descriptor, expectedSocket, forReplacement, discover),
-      progress: (job, stage, done, total) => manager.progress(job, stage, done, total),
-      ownOffer: (ssh, descriptor, target, signal) => manager.ownOffer(ssh, descriptor, target, signal),
-      wait: (job) => manager.wait(job),
-      runOwnUpdate: (job, ssh, host, descriptor, expectedSocket, offer) => manager.runOwnUpdate(job, ssh, host, descriptor, expectedSocket, offer),
-      mayManageBridge: (runtime) => manager.mayManageBridge(runtime),
-      bridgePinned: (pin) => manager.bridgePinned(pin),
-      cancelJob: (id, timedOut, asked) => manager.cancelJob(id, timedOut, asked),
-      pause: (signal) => manager.pause(signal),
-    };
-  }
-  /** The manager as the PC's own update sees it (own-update.ts): each value read when the update reads it. */
-  get ownUpdateManager(): OwnUpdateManager {
-    const manager = this.ports;
-    return {
-      tunnel: (ssh, descriptor) => manager.tunnel(ssh, descriptor),
-      pause: (signal) => manager.pause(signal),
-      stage: (job, phase, step) => manager.stage(job, phase, step),
-      step: (job, step) => manager.step(job, step),
-      showUpdate: (job) => manager.showUpdate(job),
-      get ownUpdateCheckMs() { return manager.ownUpdateCheckMs(); },
-      get ownUpdateStartMs() { return manager.ownUpdateStartMs(); },
-      get stopped() { return manager.stopped(); },
-    };
   }
   async verify(ssh: SshConnection, descriptor: BridgeDescriptor, expectedSocket: string, forReplacement = false, discover = false): Promise<{ endpoint: { url: string; token: string }; identity: BridgeIdentity }> {
     const endpoint = await this.ports.tunnel(ssh, descriptor);
