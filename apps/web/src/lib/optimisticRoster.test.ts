@@ -60,11 +60,74 @@ function makeMachine(snapshot: SessionSnapshot): Machine {
   return { id: "local", name: "local", kind: "local", enabled: true, state: "connected", error: null, snapshot };
 }
 
+function singlePaneLayout(): SessionSnapshot {
+  const base = makeSnapshot();
+  const rect = { x: 0, y: 0, width: 100, height: 40 };
+  base.layouts = [{
+    workspace_id: "w1", tab_id: "w1:t1", focused_pane_id: "w1:p1", zoomed: false, area: rect,
+    panes: [{ pane_id: "w1:p1", focused: true, rect }], splits: [],
+  }];
+  return base;
+}
+
 describe("OptimisticRosterStore", () => {
   let store: OptimisticRosterStore;
 
   beforeEach(() => {
     store = new OptimisticRosterStore();
+  });
+
+  it("places confirmed splits before the next roster, keeps their terminal ids and yields to the server's ratios", () => {
+    const base = singlePaneLayout();
+    const first = { ...makePane("right", "w1", "w1:t1"), focused: true };
+    store.injectSplit("local", "w1:p1", "right", first);
+    store.injectSplit("local", "right", "down", makePane("below", "w1", "w1:t1"));
+    const shown = store.applyToSnapshot("local", base);
+    expect(shown.layouts[0]?.panes.map((item) => item.rect)).toEqual([
+      { x: 0, y: 0, width: 50, height: 40 }, { x: 50, y: 0, width: 50, height: 20 }, { x: 50, y: 20, width: 50, height: 20 },
+    ]);
+    expect(shown.layouts[0]?.focused_pane_id).toBe("right");
+    expect(shown.tabs[0]?.pane_count).toBe(3);
+    expect(shown.panes.find((item) => item.pane_id === "right")?.terminal_id).toBe(first.terminal_id);
+    expect(base).toEqual(singlePaneLayout());
+    const confirmed = structuredClone(shown);
+    confirmed.layouts[0]!.splits[0]!.ratio = 0.55;
+    expect(store.applyToSnapshot("local", confirmed)).toBe(confirmed);
+    store.reconcileMachines([makeMachine(confirmed)]);
+    expect(store.applyToSnapshot("local", base)).toBe(base);
+  });
+
+  it("fills a closed pane's space with its sibling subtree and restores it on rollback", () => {
+    const base = singlePaneLayout();
+    store.injectSplit("local", "w1:p1", "right", makePane("right", "w1", "w1:t1"));
+    store.injectSplit("local", "right", "down", makePane("below", "w1", "w1:t1"));
+    const full = structuredClone(store.applyToSnapshot("local", base));
+    store.reconcileMachines([makeMachine(full)]);
+    const close = store.tombstonePanes("local", ["w1:p1"]);
+    const layout = store.applyToSnapshot("local", full).layouts[0]!;
+    expect(layout.panes.map((item) => item.rect)).toEqual([
+      { x: 0, y: 0, width: 100, height: 20 }, { x: 0, y: 20, width: 100, height: 20 },
+    ]);
+    expect(layout.splits.map((item) => [item.id, item.direction])).toEqual([["split_0_root", "down"]]);
+    close.rollback();
+    expect(store.applyToSnapshot("local", full)).toBe(full);
+    expect(full.layouts[0]!.panes).toHaveLength(3);
+    expect(full.layouts[0]!.splits).toHaveLength(2);
+  });
+
+  it("skips a split receipt for a source that left the tab", () => {
+    const base = singlePaneLayout();
+    store.injectSplit("local", "gone", "right", makePane("right", "w1", "w1:t1"));
+    expect(store.applyToSnapshot("local", base)).toBe(base);
+  });
+
+  it("never projects a late split into a replacement runtime that reused the source id", () => {
+    const base = singlePaneLayout();
+    const replacement = { ...base, herdr_lifetime: "replacement" };
+    store.injectSplit("local", "w1:p1", "right", makePane("right", "w1", "w1:t1"), "old");
+    expect(store.applyToSnapshot("local", replacement)).toBe(replacement);
+    store.reconcileMachines([makeMachine(replacement)]);
+    expect(store.isProvisionalPane("local", "right")).toBe(false);
   });
 
   it("tombstones a workspace immediately and rolls back cleanly on failure", () => {
