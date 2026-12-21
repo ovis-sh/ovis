@@ -5,7 +5,7 @@ test.each(["herdr", "herdr-core"] as const)("local %s counters contain only boun
   let allowed = true;
   const lines: string[] = [];
   countRuntime("move_interrupted");
-  const start = () => localQuality(runtime, () => allowed, line => lines.push(line));
+  const start = () => localQuality(runtime, () => allowed ? 1 : null, line => lines.push(line));
   const first = start();
   for (let i = 0; i < 10_000; i++) countRuntime("submit_accepted");
   countRuntime("launch_failed");

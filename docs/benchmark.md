@@ -155,9 +155,9 @@ See [the toolchain measurements](toolchain-benchmark.md) for the separate instal
 ## Runtime quality counts
 
 The [usage report](../scripts/telemetry-report.ts) groups reported answers and delivered or
-opened alerts by runtime over seven finished days. It also counts changes in either direction
-between consecutive days on the same installation. Gaps, days without a runtime and the current
-day are excluded from the change counts. A change can come from a manual switch. The report
+opened alerts by runtime over seven finished days. Over the last 28 finished days it also
+counts changes in either direction between consecutive days on the same installation.
+Gaps, days without a runtime and the current day are excluded from the change counts. A change can come from a manual switch. The report
 cannot tell whether a move succeeded or why someone went back.
 
 For a local diagnostic run, start the host with `OVIS_RUNTIME_METRICS=1`. The normal telemetry

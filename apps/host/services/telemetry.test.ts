@@ -2258,3 +2258,32 @@ test("local runtime diagnostics require opt-in, the notice and an enabled switch
     ]);
   } finally { log.mockRestore(); }
 });
+
+test("local diagnostics start on acknowledgement, reset on re-enable and reject an off/on from a second host", () => {
+  const log = spyOn(console, "info").mockImplementation(() => {});
+  const env = { OVIS_RUNTIME_METRICS: "1" };
+  const { telemetry, stateDir } = setup({ env });
+  try {
+    telemetry.start();
+    countRuntime("submit_refused");
+    telemetry.change({ notice_seen: true, notice_version: NOTICE_VERSION });
+    countRuntime("launch_started");
+    telemetry.stop();
+    telemetry.start();
+    countRuntime("launch_failed");
+    telemetry.change({ enabled: false });
+    countRuntime("submit_refused");
+    telemetry.change({ enabled: true });
+    countRuntime("submit_accepted");
+    telemetry.stop();
+    telemetry.start();
+    const second = setup({ stateDir, env }).telemetry;
+    second.change({ enabled: false });
+    countRuntime("model_in_terminal");
+    second.change({ enabled: true });
+    telemetry.stop();
+    expect(log.mock.calls.map(([line]) => JSON.parse(line).counts)).toEqual([
+      { launch_started: 1 }, { submit_accepted: 1 },
+    ]);
+  } finally { telemetry.stop(); log.mockRestore(); }
+});

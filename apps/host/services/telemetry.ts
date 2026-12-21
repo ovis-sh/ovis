@@ -339,6 +339,7 @@ export class Telemetry {
     if (applied === "busy") applied = apply();
     if (applied === "busy") throw new FileBusyError(CHANGE_BUSY);
     if (applied === "superseded") return this.status();
+    if (clean.notice_seen || clean.enabled !== undefined) this.quality?.refresh();
     if (clean.alert_opened) {
       if (this.tally("alerts_opened") === false) throw new FileBusyError(CHANGE_BUSY);
       // a tap alone sends nothing: the day's next visit carries it, so no message tells when it was
@@ -649,7 +650,11 @@ export class Telemetry {
   start(): void {
     this.schedule(START_DELAY_MS);
     if (this.options.env["OVIS_RUNTIME_METRICS"] === "1" && !this.blocked()) {
-      this.quality ??= localQuality(this.options.runtime ?? "herdr", () => this.countingUsage());
+      this.quality ??= localQuality(this.options.runtime ?? "herdr", () => {
+        if (!this.countingUsage()) return null;
+        const mark = offMark(this.offFile);
+        return mark === this.saved.enabled_mark ? pageGeneration(this.saved.forgotten, mark) : null;
+      });
     }
   }
   stop(): void {
