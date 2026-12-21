@@ -88,7 +88,7 @@ export function useRelay() {
   }, []);
   const onSuccess = useCallback(() => setReadFailed(false), []);
   const delay = useCallback((status: RelayStatus | null): number => status === null ? 15_000 : pollDelay(status), []);
-  const { status, setStatus, mounted, refresh } = useServerStatus({ read: fetchRelay, delay, enabled: !unsupported, onError, onSuccess });
+  const { status, setStatus, mounted, refresh } = useServerStatus({ read: fetchRelay, delay, enabled: !unsupported, clearWhenDisabled: false, onError, onSuccess });
   useEffect(() => {
     if (unsupported || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
     const onChanged = (event: Event): void => {

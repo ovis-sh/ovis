@@ -17,9 +17,10 @@ export function useUpdates(enabled: boolean) {
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const visible = usePageVisible();
   useEffect(() => {
     if (!enabled) { setPending(false); setError(null); setErrorCode(null); }
-  }, [enabled]);
+  }, [enabled, visible]);
   const [chunkFailed, setChunkFailed] = useState(lazyChunkFailed);
   useEffect(() => {
     let asked = 0;
@@ -32,7 +33,6 @@ export function useUpdates(enabled: boolean) {
     setChunkFailed(lazyChunkFailed());
     return stop;
   }, [enabled]);
-  const visible = usePageVisible();
   const [fetched, setFetched] = useState<UpdateNotes | null>(null);
   const offer = enabled ? notesOffer(status) : null;
   const revision = offer === null ? null : status?.latest_revision ?? null;

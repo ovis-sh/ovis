@@ -198,3 +198,38 @@ describe("the update status poll lifecycle", () => {
     await expect(update).resolves.toBeUndefined();
   });
 });
+
+describe("locked update errors", () => {
+  let page: Page | null = null;
+  let restore: (() => void) | null = null;
+
+  afterEach(async () => {
+    try { await page?.close(); } finally { restore?.(); page = null; restore = null; }
+  });
+
+  it("clears an error when a locked page becomes visible again", async () => {
+    let reject!: (error: Error) => void;
+    const pending = new Promise<void>((_, fail) => { reject = fail; });
+    const request = spyOn(api, "requestUpdate").mockReturnValue(pending);
+    const status = spyOn(api, "fetchUpdateStatus").mockResolvedValue(managedAt(PC_RELEASE));
+    const notes = spyOn(api, "fetchInstalledNotes").mockReturnValue(new Promise(() => {}));
+    restore = () => { request.mockRestore(); status.mockRestore(); notes.mockRestore(); };
+    const opened = openPage();
+    page = opened;
+    let enabled = true;
+    let hook!: ReturnType<typeof useUpdates>;
+    const Probe = () => { hook = useUpdates(enabled); return null; };
+    await opened.render(createElement(Probe));
+    const update = hook.request({ command: "check" });
+    enabled = false;
+    await act(async () => { await opened.render(createElement(Probe)); });
+    await act(async () => { reject(new Error("update failed")); await update; });
+    expect(hook.error).toBe("update failed");
+
+    Object.defineProperty(opened.window.document, "visibilityState", { configurable: true, value: "hidden" });
+    await act(async () => { opened.window.document.dispatchEvent(new opened.window.Event("visibilitychange")); });
+    Object.defineProperty(opened.window.document, "visibilityState", { configurable: true, value: "visible" });
+    await act(async () => { opened.window.document.dispatchEvent(new opened.window.Event("visibilitychange")); });
+    expect(hook.error).toBeNull();
+  });
+});

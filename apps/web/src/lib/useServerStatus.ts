@@ -5,6 +5,7 @@ export interface ServerStatusOptions<T> {
   read: () => Promise<T>;
   delay: (status: T | null) => number;
   enabled?: boolean;
+  clearWhenDisabled?: boolean;
   /** Return true when the poll should stop after this error. */
   onError?: (error: unknown) => boolean | void;
   onSuccess?: (status: T) => void;
@@ -18,7 +19,7 @@ export interface ServerStatus<T> {
 }
 
 /** Reads one server status while this page is visible, retaining the last answer across failures. */
-export function useServerStatus<T>({ read, delay, enabled = true, onError, onSuccess }: ServerStatusOptions<T>): ServerStatus<T> {
+export function useServerStatus<T>({ read, delay, enabled = true, clearWhenDisabled = true, onError, onSuccess }: ServerStatusOptions<T>): ServerStatus<T> {
   const [status, setStatus] = useState<T | null>(null);
   const [refresh, setRefresh] = useState(0);
   const mounted = useRef(false);
@@ -32,10 +33,11 @@ export function useServerStatus<T>({ read, delay, enabled = true, onError, onSuc
   const reread = useCallback(() => setRefresh((value) => value + 1), []);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled && clearWhenDisabled) {
       setStatus(null);
       return;
     }
+    if (!enabled) return;
     if (!visible) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
@@ -55,7 +57,7 @@ export function useServerStatus<T>({ read, delay, enabled = true, onError, onSuc
     }
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [delay, enabled, onError, onSuccess, read, refresh, visible]);
+  }, [clearWhenDisabled, delay, enabled, onError, onSuccess, read, refresh, visible]);
 
   return { status, setStatus, mounted, refresh: reread };
 }

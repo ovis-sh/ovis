@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { HerdrUpdateStatus } from "../../../../packages/protocol/update.ts";
 import { fetchHerdrUpdate, requestHerdrUpdate } from "./api.ts";
 import { useServerStatus } from "./useServerStatus.ts";
@@ -13,6 +13,9 @@ export function useHerdrUpdate(enabled: boolean) {
   const { status, setStatus, mounted, refresh } = useServerStatus({ read: fetchHerdrUpdate, delay, enabled });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  useEffect(() => {
+    if (!enabled) { setPending(false); setError(null); }
+  }, [enabled]);
 
   const request = useCallback(async () => {
     setPending(true); setError(null);
