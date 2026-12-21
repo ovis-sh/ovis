@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, jest, mock, setSystemTime, spyOn } from "bun:test";
 import { crossingMs, OUTPUT_HARD_BYTES, OUTPUT_HIGH_BYTES, OUTPUT_JOIN_BYTES_PER_SECOND, OUTPUT_PAUSE_MAX_MS, OUTPUT_STALL_MS, OutputWindow, ReplayBuffer, wireBytes } from "../terminal/output-window.ts";
-import { connectionData, send } from "./connections.ts";
+import { connectionData, send, type Client } from "./connections.ts";
 import { codexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 import { createInputLane } from "./input.ts";
 import type { PaneAttachment } from "./terminal-process.ts";
@@ -568,16 +568,32 @@ async function resizableAttach() {
     close() {},
   };
   jest.useFakeTimers();
+  const clients = new Set<Client>([client]);
   const registry = createTerminalRegistry({
-    options: {}, clients: new Set([client]), stopped: () => false,
+    options: {}, clients, stopped: () => false,
     terminalAttach: async () => true, holdFor: terminalProcess.ATTACH_HOLD_MS, heldRetry: 60_000, retryFor: 0, relookupFor: 5_000,
     holdPending() {}, holdPendingPane() {}, attached() {}, inputReady() {}, end(_client, reason) { ended.push(reason); },
   });
   await registry.terminalFrames.attach(client, { type: "attach", pane_id: "p", cols: 80, rows: 24, flow_control: "ack" });
   const attach = attempts[0] ?? coreAttaches[0];
   if (!attach) throw new Error("no attach was started");
+  const viewer = () => {
+    const seen: ServerMessage[] = [];
+    const peer: Client = {
+      data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0,
+      send(raw: string) {
+        const frame = JSON.parse(raw) as ServerMessage;
+        seen.push(frame);
+        if (frame.type === "pty-data" && frame.flow) registry.terminalFrames["pty-ack"](peer, { type: "pty-ack", pane_id: "p", stream_id: frame.flow.stream_id, offset: frame.flow.offset });
+        return raw.length;
+      },
+      close() {},
+    };
+    clients.add(peer);
+    return { client: peer, frames: seen };
+  };
   return {
-    attach, pty: attempts[0], core: coreAttaches[0], ended, writes,
+    attach, pty: attempts[0], core: coreAttaches[0], ended, writes, registry, client, frames, viewer,
     ready: (): boolean => frames.some((frame) => frame.type === "input-ready" && frame.ready !== false),
     painted: (): string => frames.flatMap((frame) => frame.type === "pty-data" ? [frame.data] : []).join(""),
     sent: (): string[] => frames.flatMap((frame) => frame.type === "pty-data" ? [frame.data] : []),
@@ -1226,6 +1242,51 @@ it("stamps each chunk with the ledger's number at its PTY read, also one the bat
   pane.data("k");
   jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
   expect(stamps(own)).toEqual([["older", { through: echo!.writes!.through, foreign: true, unknown: true }], ["k", { through: echo!.writes!.through + 1, foreign: true, unknown: true }]]);
+});
+
+it("keeps a herdr first paint tail held past another viewer's write at its read-time mark so the echo still reads as known foreign", async () => {
+  await using pane = await resizableAttach();
+  const before = inputLedger.mark("p");
+  // herdr's screen ends in \x1b[?25h; guard holds the trailing "h" for ATTACH_HOLD_MS while waiting for a possible "herdr: " refusal
+  pane.attach.onData(herdrScreen(80, 24, "ready>", true));
+  expect(pane.ready()).toBe(true);
+  const d = pane.viewer();
+  await pane.registry.terminalFrames.attach(d.client, { type: "attach", pane_id: "p", cols: 80, rows: 24, flow_control: "ack" });
+  const mark = coreOutput(d.frames).length;
+
+  expect(pane.registry.sight(pane.client, "p").write("a", false)).toBe(true);
+  // The refusal-guard timer flushes the held "h" from the first paint before the echo of "a" arrives.
+  jest.advanceTimersByTime(terminalProcess.ATTACH_HOLD_MS);
+  pane.attach.onData("<a>");
+
+  const after = coreOutput(d.frames).slice(mark);
+  expect(after.map((frame) => [frame.data, frame.paint ?? false, frame.writes])).toEqual([
+    ["h", true, { through: before, foreign: true, unknown: true }],
+    ["<a>", false, { through: before + 1, foreign: true }],
+  ]);
+});
+
+it("keeps a herdr-core first paint held in AttachBatch past another viewer's write at its read-time mark so the echo still reads as known foreign", async () => {
+  using pane = corePane();
+  await pane.join();
+  const d = pane.viewer();
+  await pane.join(d);
+  const before = inputLedger.mark("p");
+  // First paint chunk arrives while AttachBatch is still holding until PAINT_END / ATTACH_BATCH_MAX_MS.
+  pane.data("ready>");
+  const mark = coreOutput(d.frames).length;
+
+  expect(pane.registry.sight(pane.client, "p").write("a", false)).toBe(true);
+  // First paint flushes after the write, before the echo of "a" arrives.
+  jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+  pane.data("<a>");
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+
+  const after = coreOutput(d.frames).slice(mark);
+  expect(after.map((frame) => [frame.data.endsWith("ready>") ? "paint" : frame.data, frame.paint ?? false, frame.writes])).toEqual([
+    ["paint", true, { through: before, foreign: true, unknown: true }],
+    ["<a>", false, { through: before + 1, foreign: true }],
+  ]);
 });
 
 it("compresses a stream only for a viewer that offered zstd, keeps echo-sized output plain, and counts the payload in its offsets", async () => {

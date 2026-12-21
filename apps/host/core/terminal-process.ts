@@ -727,7 +727,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
           } else data = (probes?.flush() ?? "") + data;
           if (!data) return;
           readChars += data.length;
-          reads.push({ end: readChars, mark: held !== null ? "paint" : inputLedger.mark(paneId) });
+          reads.push({ end: readChars, mark: held !== null ? { kind: "paint", at: inputLedger.mark(paneId) } : inputLedger.mark(paneId) });
           output = (output + data).slice(-1024);
           if (held === null) return guard(data);
           noteResize();

@@ -126,7 +126,9 @@ export class AttachBatch {
   flush(): void {
     if (this.held.length === 0) return;
     const data = this.held.join("");
-    const read: Read | null = this.heldPaint ? "paint" : this.heldRead;
+    const read: Read | null = this.heldPaint
+      ? (this.heldRead === null ? "paint" : { kind: "paint", at: this.heldRead })
+      : this.heldRead;
     this.held = [];
     this.heldRead = null;
     this.heldPaint = false;

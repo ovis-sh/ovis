@@ -186,7 +186,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   function sendOutput(client: Client, paneId: string, data: string, read: Read | null, precomputedWire?: number): void {
     const window = client.data.output.get(paneId);
     const claim = client.data.attached.get(paneId);
-    const replay = read === "replay";
+    const replay = read === "replay" || (typeof read === "object" && read !== null && read.kind === "replay");
+    const paint = read === "paint" || (typeof read === "object" && read !== null && read.kind === "paint");
     const writes = read === null ? undefined : inputLedger.stamp(paneId, claim?.writesThrough ?? 0, read, client.data.connectionId);
     if (claim && writes) claim.writesThrough = writes.through;
     const bytes = Buffer.byteLength(data);
@@ -203,7 +204,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         `{"type":"pty-data","pane_id":${JSON.stringify(paneId)},"data":${encodedData},"flow":{"stream_id":${JSON.stringify(window.id)},"offset":${offset}}`,
       ];
       if (replay) parts.push(`,"replay":true`);
-      if (read === "paint") parts.push(`,"paint":true`);
+      if (paint) parts.push(`,"paint":true`);
       if (writes) parts.push(`,"writes":${JSON.stringify(writes)}`);
       parts.push("}");
       sendEncoded(client, parts.join(""));
@@ -213,7 +214,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       type: "pty-data", pane_id: paneId, data: zstd === undefined ? data : "", ...(zstd === undefined ? {} : { zstd }),
       ...(window ? { flow: { stream_id: window.id, offset: window.write(bytes, zstd === undefined ? (precomputedWire ?? wireBytes(data)) : zstd.length) } } : {}),
       ...(replay ? { replay: true as const } : {}),
-      ...(read === "paint" ? { paint: true as const } : {}),
+      ...(paint ? { paint: true as const } : {}),
       ...(writes ? { writes } : {}),
     });
   }
@@ -231,7 +232,10 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     let painting = true;
     const forward = (data: string, read: Read | null) => {
       if (!current()) return;
-      sendOutput(client, paneId, data, painting && read !== null ? "replay" : read);
+      const stamped: Read | null = painting && read !== null
+        ? (typeof read === "number" ? { kind: "replay", at: read } : typeof read === "object" ? { kind: "replay", at: read.at } : "replay")
+        : read;
+      sendOutput(client, paneId, data, stamped);
       reconcileOutput(paneId);
     };
     const batch = new AttachBatch(forward);
