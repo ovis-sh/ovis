@@ -1497,27 +1497,15 @@ describe("pane input serialization and HerdrError status codes", () => {
     }
   });
 
-  it("maps HerdrError codes from HTTP pane routes to accurate HTTP statuses", async () => {
+  it("answers a missing pane, and a write herdr refuses, with the status of its HerdrError", async () => {
     const missing = await post("/api/pane/input", { pane_id: "no-such-pane-3947", text: "hi" });
     expect(missing.status).toBe(404);
     expect(((await missing.json()) as ApiError).error.code).toBe("pane_not_found");
 
-    for (const [code, expectedStatus] of [
-      ["invalid_params", 400],
-      ["agent_blocked", 409],
-      ["cancelled", 409],
-      ["closed", 502],
-      ["socket_error", 502],
-      ["server_unavailable", 503],
-    ] as const) {
-      const spy = spyOn(herdrClient, "paneSendKeys").mockRejectedValueOnce(new HerdrError(code, `fixture ${code}`));
-      try {
-        const res = await post("/api/pane/keys", { pane_id: "w1:p1", keys: ["Enter"] });
-        expect([code, res.status, ((await res.json()) as ApiError).error.code]).toEqual([code, expectedStatus, code]);
-      } finally {
-        spy.mockRestore();
-      }
-    }
+    // herdr/worded-errors.fixture.ts lists every code's status, and pane-routes.test.ts sends them all
+    using _refused = spyOn(herdrClient, "paneSendKeys").mockRejectedValueOnce(new HerdrError("cancelled", "fixture cancelled"));
+    const cancelled = await post("/api/pane/keys", { pane_id: "w1:p1", keys: ["Enter"] });
+    expect([cancelled.status, ((await cancelled.json()) as ApiError).error.code]).toEqual([409, "cancelled"]);
   });
 });
 
