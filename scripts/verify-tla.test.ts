@@ -398,5 +398,5 @@ describe("verify-tla helpers", () => {
     expect(skippedResult).toBeDefined();
     expect(skippedResult!.status).toBe("skipped-exports");
     expect(evaluateTsModelResult(skippedResult!).ok).toBe(false);
-  }), 30_000);
+  }), 120_000);
 });

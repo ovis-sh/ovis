@@ -110,6 +110,36 @@
       "before": "this.host.now() - waiting.since > RESUME_INPUT_WAIT_MS",
       "after": "false",
       "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-given-up-attempt-still-sends",
+      "target": "apps/web/src/lib/paneWaitList.ts",
+      "before": "    if (notice.state === \"given-up\") { this.fail(); return; }\n",
+      "after": "",
+      "breaks": "nothingWrongWasSeen"
+    }
+  ],
+  "formal/card-waits.tla.ts": [
+    {
+      "name": "an-answer-forgets-the-one-before",
+      "target": "apps/host/panes/card-waits.ts",
+      "before": "const kept = this.reading.has(paneId) ? this.answeredAskings.get(paneId) : undefined;",
+      "after": "const kept = undefined;",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "an-answer-beside-another-wait-is-lost",
+      "target": "apps/host/panes/card-waits.ts",
+      "before": "    else this.remember(paneId, asking, lifetime);\n",
+      "after": "    else if (wait === undefined) this.remember(paneId, asking, lifetime);\n",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "read-before-the-answer-ends-the-wait",
+      "target": "apps/host/panes/card-waits.ts",
+      "before": "(answeredAt !== undefined && readStarted > answeredAt)",
+      "after": "answeredAt !== undefined",
+      "breaks": "nothingWrongWasSeen"
     }
   ]
 }

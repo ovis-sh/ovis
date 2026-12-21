@@ -41,8 +41,8 @@ let attempt = 0;
 /** when the newest list started, and what it waits for: an attach, or the proof of one attempt before its deadline */
 let startedAt = 0;
 let awaited: { readonly attempt: number; readonly deadline: number } | null = null;
-/** what releases keys now: an attach, or the proof of one attempt */
-let releasing: "attach" | 1 | 2 | null = null;
+/** what the list hears now: an attach, or that one attempt was proven or given up. Only the first two may release keys */
+let releasing: "attach" | "given-up" | 1 | 2 | null = null;
 let openHolds = 0;
 let hint = false;
 let violation: string | null = null;
@@ -61,6 +61,7 @@ function send(pane: string, key: Key): boolean {
   if (held[key.pane]) violation ??= `key ${String(key.n)} ran ahead of the held draft`;
   if (keys.some((other, at) => at < key.n - 1 && other.pane === key.pane && other.waiting)) violation ??= `key ${String(key.n)} ran ahead of a waiting key`;
   if (releasing !== null) {
+    if (releasing === "given-up") violation ??= `key ${String(key.n)} sent as its attempt was given up`;
     if (clock - startedAt > LIMIT_MS) violation ??= `key ${String(key.n)} sent after its list's limit`;
     if (awaited !== null && (releasing !== awaited.attempt || clock >= awaited.deadline || !gate)) violation ??= `key ${String(key.n)} sent without its proof`;
   }
@@ -144,7 +145,7 @@ export const attach = (): void => {
 
 export const proof = (of: 1 | 2, state: "proven" | "given-up"): void => {
   if (of > attempt || list.pane === null) return;
-  releasing = of;
+  releasing = state === "proven" ? of : "given-up";
   list.carrier({ state, attempt: of });
   releasing = null;
   settle();

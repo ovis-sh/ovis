@@ -379,4 +379,37 @@ describe("a wait on a card", () => {
     expect(cards.waiting("t1")).toBe(false);
     expect(told).toEqual([["t1", true], ["t1", false]]);
   });
+
+  it("starts no wait from a read begun before two answers, whichever of the two askings it returns", async () => {
+    for (const returned of ["asking:1", "asking:2"]) {
+      const slow = Promise.withResolvers<CardRead>();
+      const told: [string, boolean][] = [];
+      const cards = new CardWaits(() => slow.promise, (paneId, waiting) => { told.push([paneId, waiting]); });
+      const inFlight = cards.tick(listed(() => [pane("codex")]), all);
+      cards.answer("t1", undefined, "asking:1", 0);
+      cards.answer("t1", undefined, "asking:2", 0);
+      slow.resolve({ kind: "question", id: "q1", asking: returned });
+      await inFlight;
+      expect(cards.waiting("t1")).toBe(false);
+      expect(told).toEqual([]);
+    }
+  });
+
+  it("starts no wait for an asking answered while a read of the one before it was under way", async () => {
+    const reads = [Promise.withResolvers<CardRead>(), Promise.withResolvers<CardRead>()];
+    let begun = 0;
+    const told: [string, boolean][] = [];
+    const cards = new CardWaits(() => reads[begun++]!.promise, (paneId, waiting) => { told.push([paneId, waiting]); });
+    const first = cards.tick(listed(() => [pane("codex")]), all);
+    // the user answers asking:1 in the terminal and asking:2 from its card, which began with no wait
+    const began = { generation: cards.generation("t1"), asking: cards.askingOf("t1") };
+    reads[0]!.resolve({ kind: "question", id: "q1", asking: "asking:1" });
+    await first;
+    const second = cards.tick(listed(() => [pane("codex")]), all);
+    cards.answer("t1", began.generation, "asking:2", 0, began.asking);
+    reads[1]!.resolve({ kind: "question", id: "q2", asking: "asking:2" });
+    await second;
+    expect(cards.waiting("t1")).toBe(false);
+    expect(told).toEqual([["t1", true], ["t1", false]]);
+  });
 });
