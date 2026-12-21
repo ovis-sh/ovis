@@ -45,7 +45,7 @@ function fakeHost(events: string[], fault: string): MatrixHost {
     const prompt = prompts.get(id)!;
     if (task.state !== "opening" && task.state !== "working") return task;
     if (fault === "trust") return update(id, { state: "needs_terminal", reason: "task_folder_trust" });
-    if (fault === "held") return update(id, { waiting: true, reason: "codex_target_off" });
+    if (fault === "held") return update(id, { state: "sent", delegationId: "d-" + id, waiting: true, reason: "codex_target_off" });
     if (fault === "slow_start") return update(id, { state: "needs_terminal", reason: "task_target_unconfirmed" });
     if (fault === "secret") return update(id, { state: "needs_terminal", reason: "Bearer " + SECRET });
     const live = { state: "working" as const, delegationId: "d-" + id };
@@ -174,8 +174,10 @@ async function matrix(args: string[], fault = "", options: Partial<TaskMatrixPor
   const { stop = new AbortController(), ...ports } = options;
   const rows: Row[] = [];
   const events: string[] = [];
+  let waits = 0;
   const code = await runTaskMatrix(args, {
-    gap: async () => null, neverAsks: () => false, folderProblem: () => null, runtimeInstalled: () => true, pause: () => Promise.resolve(),
+    gap: async () => null, neverAsks: () => false, folderProblem: () => null, runtimeInstalled: () => true,
+    pause: async () => { if (++waits > 200) throw new Error("too many waits"); },
     open: async (runtime: Runtime) => {
       events.push("open " + runtime);
       if (fault === "no_host") throw new Error(SECRET);
