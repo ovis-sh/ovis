@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Browser } from "playwright-core";
 import type { PaneFindResponse } from "../packages/protocol/protocol.ts";
 import { herdrRpc, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
+import { TERMINAL_FONT_DEFAULT_MOBILE } from "../apps/web/src/lib/settings-model.ts";
 import { ensureEvidenceDir, saveEvidence, withBrowserPage } from "./browser-page.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 import { shownRows } from "./shown-rows.ts";
@@ -215,10 +216,15 @@ export async function checkPaneFind(browser: Browser, origin: string): Promise<v
         assert.equal(resizeFrames.length, resizesBeforeUploadFind, "floating FindBar during upload must not trigger a PTY resize");
         assert.deepEqual(latestGeometry, geometryBeforeUploadFind, "floating FindBar during upload must preserve PTY cols/rows");
 
-        // Let the narrow viewport's own resize land first before opening the phone More sheet and floating FindBar.
+        // Let the narrow viewport's own resize and mobile font refit both settle before opening FindBar.
         const phoneViewport = resized();
         await page.setViewportSize({ width: 320, height: 844 });
         await phoneViewport;
+        await page.waitForFunction((expected) => {
+          const layer = document.querySelector<HTMLElement>(".ghostty-layer");
+          return layer !== null && Number.parseFloat(getComputedStyle(layer).fontSize) === expected;
+        }, TERMINAL_FONT_DEFAULT_MOBILE);
+        await page.waitForTimeout(300);
         const resizesBeforePhoneFind = resizeFrames.length;
         const geometryBeforePhoneFind = latestGeometry;
         await page.getByRole("button", { name: "More", exact: true }).click();
