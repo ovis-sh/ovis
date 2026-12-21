@@ -3,7 +3,6 @@ import { parseCodexNotes } from "../dialogs/codex.ts";
 
 import { omoEditorRows } from "../dialogs/omo.ts";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
@@ -27,6 +26,7 @@ import { parseFallbackPrompt } from "../dialogs/fallback.ts";
 import { ANSI_RE } from "../dialogs/shared.ts";
 
 
+import { listenAsHerdr } from "./prompt-socket.fixture.ts";
 import { labels, omo48PendingFixture, omoExtensionTail, omoPendingFixture, omoTaskRows, withOmoExtensionTail } from "./prompt.fixture.ts";
 
 describe("interactive prompt parsing", () => {
@@ -3555,34 +3555,17 @@ describe("Claude's suggestion on a prompt poll", () => {
     const root = mkdtempSync(join(tmpdir(), "herdr-prompt-suggestion-"));
     const path = join(root, "herdr.sock");
     const reads: string[] = [];
-    const sockets = new Set<Socket>();
-    const server = createServer((socket) => {
-      sockets.add(socket);
-      socket.on("close", () => sockets.delete(socket));
-      socket.on("error", () => undefined);
-      let input = "";
-      socket.on("data", (chunk) => {
-        input += chunk.toString();
-        if (!input.includes("\n")) return;
-        const request = JSON.parse(input.split("\n")[0]!) as { id: string; method: string; params: { format?: string } };
-        const answer = (result: unknown) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
-        if (request.method === "session.snapshot") {
-          return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: status }], layouts: [] } });
-        }
-        if (request.method === "pane.process_info") return answer({ process_info: { pane_id: "p_1", foreground_processes: [] } });
-        if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
-        reads.push(request.params.format ?? "");
-        if (request.params.format === "text") answer({ read: { text: "Done.\n\n────────\n❯ \n────────\n" } });
-      });
+    const stopHerdr = await listenAsHerdr(path, (request, answer) => {
+      if (request.method === "session.snapshot") {
+        return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: status }], layouts: [] } });
+      }
+      if (request.method === "pane.process_info") return answer({ process_info: { pane_id: "p_1", foreground_processes: [] } });
+      if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
+      reads.push(request.params.format ?? "");
+      if (request.params.format === "text") answer({ read: { text: "Done.\n\n────────\n❯ \n────────\n" } });
     });
-    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, resolve); });
-    const previous = process.env["HERDR_SOCKET"];
-    process.env["HERDR_SOCKET"] = path;
     try { await run(reads); } finally {
-      if (previous === undefined) delete process.env["HERDR_SOCKET"];
-      else process.env["HERDR_SOCKET"] = previous;
-      for (const socket of sockets) socket.destroy();
-      server.close();
+      stopHerdr();
       rmSync(root, { recursive: true, force: true });
     }
   }
@@ -3625,41 +3608,24 @@ describe("gjc's and omp's suggestion on a prompt poll", () => {
     const root = mkdtempSync(join(tmpdir(), "herdr-prompt-suggestion-"));
     const path = join(root, "herdr.sock");
     const reads: string[] = [];
-    const sockets = new Set<Socket>();
-    const server = createServer((socket) => {
-      sockets.add(socket);
-      socket.on("close", () => sockets.delete(socket));
-      socket.on("error", () => undefined);
-      let input = "";
-      socket.on("data", (chunk) => {
-        input += chunk.toString();
-        if (!input.includes("\n")) return;
-        const request = JSON.parse(input.split("\n")[0]!) as { id: string; method: string; params: { format?: string } };
-        const answer = (result: unknown) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
-        const scrollAt = (rows: number | null) => rows === null ? null : { offset_from_bottom: rows, max_offset_from_bottom: 100, viewport_rows: 40 };
-        if (request.method === "session.snapshot") {
-          return answer({ snapshot: { panes: [{ pane_id: "p_1", agent, agent_status: status, scroll: scrollAt(offset) }], layouts: [] } });
-        }
-        if (request.method === "pane.get") {
-          reads.push("scroll");
-          if (after === "stall") return;
-          if (after === "fail") return socket.end(`${JSON.stringify({ id: request.id, error: { code: "herdr_unavailable", message: "no answer" } })}\n`);
-          return answer({ pane: { pane_id: "p_1", agent, agent_status: status, scroll: scrollAt(after) } });
-        }
-        if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
-        reads.push(request.params.format ?? "");
-        const text = request.params.format === "ansi" ? screen : screen.replace(ANSI_RE, "");
-        answer({ read: { text } });
-      });
+    const stopHerdr = await listenAsHerdr(path, (request, answer, socket) => {
+      const scrollAt = (rows: number | null) => rows === null ? null : { offset_from_bottom: rows, max_offset_from_bottom: 100, viewport_rows: 40 };
+      if (request.method === "session.snapshot") {
+        return answer({ snapshot: { panes: [{ pane_id: "p_1", agent, agent_status: status, scroll: scrollAt(offset) }], layouts: [] } });
+      }
+      if (request.method === "pane.get") {
+        reads.push("scroll");
+        if (after === "stall") return;
+        if (after === "fail") return socket.end(`${JSON.stringify({ id: request.id, error: { code: "herdr_unavailable", message: "no answer" } })}\n`);
+        return answer({ pane: { pane_id: "p_1", agent, agent_status: status, scroll: scrollAt(after) } });
+      }
+      if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
+      reads.push(request.params.format ?? "");
+      const text = request.params.format === "ansi" ? screen : screen.replace(ANSI_RE, "");
+      answer({ read: { text } });
     });
-    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, resolve); });
-    const previous = process.env["HERDR_SOCKET"];
-    process.env["HERDR_SOCKET"] = path;
     try { await run(reads); } finally {
-      if (previous === undefined) delete process.env["HERDR_SOCKET"];
-      else process.env["HERDR_SOCKET"] = previous;
-      for (const socket of sockets) socket.destroy();
-      server.close();
+      stopHerdr();
       rmSync(root, { recursive: true, force: true });
     }
   }

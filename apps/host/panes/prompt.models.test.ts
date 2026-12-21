@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HerdrPane, InteractivePrompt } from "../../../packages/protocol/protocol.ts";
@@ -22,6 +21,7 @@ import { parsedByPublicPrompt } from "../dialogs/shared.ts";
 
 import { typingLeases } from "../terminal/typing-lease.ts";
 import { inputLedger } from "../terminal/input-ledger.ts";
+import { listenAsHerdr } from "./prompt-socket.fixture.ts";
 import { CLAUDE_EFFORT_ARROW, CODEX_HEAD, claudeBackgroundApproval, CLAUDE_BACKGROUND_APPROVAL_FOOTER, EARLIER_BRIDGE_CARD_ID, labels, CLAUDE_EFFORT_HINT, CLAUDE_EFFORT_SET, CLAUDE_MODEL_CLOSED, CLAUDE_MODEL_HINT, CLAUDE_MODELS, CLAUDE_ULTRACODE_SET, claudeEffort, claudeFruitQuestion, claudeModelList, CODEX_LEVELS, CODEX_MODELS, CODEX_OPENS, CODEX_PICKS, codexLevels, codexList, codexModels, PI_THINKING_HINT, piThinking } from "./prompt.fixture.ts";
 
 describe("Claude's plan card on a prompt poll", () => {
@@ -51,37 +51,20 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
     const planFile = join(root, "claude", "plans", "mellow-purring-pike.md");
     writeFileSync(transcript, `${JSON.stringify({ type: "user", slug: "mellow-purring-pike" })}\n`);
     writeFileSync(planFile, "# Plan\n\n1. The first step, gone from the pane.\n4. The last step that fits the pane.\n");
-    const sockets = new Set<Socket>();
-    const server = createServer((socket) => {
-      sockets.add(socket);
-      socket.on("close", () => sockets.delete(socket));
-      socket.on("error", () => undefined);
-      let input = "";
-      socket.on("data", (chunk) => {
-        input += chunk.toString();
-        if (!input.includes("\n")) return;
-        const request = JSON.parse(input.split("\n")[0]!) as { id: string; method: string };
-        const answer = (result: unknown) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
-        if (request.method === "session.snapshot") {
-          return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: "blocked" }], layouts: [] } });
-        }
-        if (request.method === "pane.send_keys" || request.method === "pane.send_text") {
-          planTyped.push((request as unknown as { params: unknown }).params);
-          return answer({});
-        }
-        if (request.method === "pane.process_info") return answer({ process_info: { pane_id: "p_1", foreground_processes: [] } });
-        if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
-        answer({ read: { text: SCREEN } });
-      });
+    const stopHerdr = await listenAsHerdr(path, (request, answer) => {
+      if (request.method === "session.snapshot") {
+        return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: "blocked" }], layouts: [] } });
+      }
+      if (request.method === "pane.send_keys" || request.method === "pane.send_text") {
+        planTyped.push(request.params);
+        return answer({});
+      }
+      if (request.method === "pane.process_info") return answer({ process_info: { pane_id: "p_1", foreground_processes: [] } });
+      if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
+      answer({ read: { text: SCREEN } });
     });
-    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(path, resolve); });
-    const previous = process.env["HERDR_SOCKET"];
-    process.env["HERDR_SOCKET"] = path;
     try { await run(transcript, planFile); } finally {
-      if (previous === undefined) delete process.env["HERDR_SOCKET"];
-      else process.env["HERDR_SOCKET"] = previous;
-      for (const socket of sockets) socket.destroy();
-      server.close();
+      stopHerdr();
       rmSync(root, { recursive: true, force: true });
     }
   }
