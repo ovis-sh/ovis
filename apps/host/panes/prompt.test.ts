@@ -170,8 +170,9 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
     expect(labels(approval)).toEqual(["Approve", "Deny"]);
   });
 
-  test("recognizes OMP's clipped legacy single-select footer only with its full menu identity", () => {
-    const screen = (footer = "Enter select · n note · ↑/↓ move · Tab/←/→ · Esc can…", rows = ["❯ ○ Local socket", "  ○ Remote relay", "  ○ Other (type your own)"], suffix = "") => `
+  describe("OMP's legacy single-select footer, clipped by its panel", () => {
+    const HINT = "Enter select · n note · ↑/↓ move";
+    const screen = (footer = `${HINT} · Tab/←/→ · Esc can…`, rows = ["❯ ○ Local socket", "  ○ Remote relay", "  ○ Other (type your own)"], suffix = "") => `
 ╭─ Ask ─────────────────────────────────────────────────╮
 │ Which route should carry the fictional session?       │
 ├───────────────────────────────────────────────────────┤
@@ -180,36 +181,45 @@ ${rows.map((row) => `│ ${row.padEnd(52)}│`).join("\n")}
 │ ${footer.padEnd(52)}│
 ╰───────────────────────────────────────────────────────╯${suffix}
 `;
-    const prompt = parseInteractivePrompt("omp", screen());
-    expect(prompt).toMatchObject({ kind: "question", question: "Which route should carry the fictional session?", custom_option_index: 2 });
-    expect(labels(prompt)).toEqual(["Local socket", "Remote relay"]);
-    expect(answerKeys(prompt!, { option_index: 1 })).toEqual([{ keys: ["down"] }, { keys: ["enter"] }]);
-    for (const clipped of ["c…", "ca…", "can…", "canc…", "cance…"]) {
-      expect(parseInteractivePrompt("omp", screen(`Enter select · n note · ↑/↓ move · Tab/←/→ · Esc ${clipped}`))).not.toBeNull();
-    }
-    expect(parseInteractivePrompt("omp", screen("Enter select · n note · ↑/↓ move · Esc ca…"))).not.toBeNull();
-    expect(parseInteractivePrompt("omp", screen("Enter select · n note · ↑/↓ move · Esc…"))).not.toBeNull();
-    expect(parseInteractivePrompt("omp", screen("Enter select · n note · ↑/↓ move · Tab/←/→…"))).not.toBeNull();
-    expect(parseInteractivePrompt("omp", screen("Enter select · n note · ↑/↓ move · Tab/←/→..."))).not.toBeNull();
 
-    expect(parseInteractivePrompt("omp", screen("Enter select · ↑/↓ move · Tab/←/→ · Esc can…"))).toBeNull();
-    expect(parseInteractivePrompt("omp", screen("Enter select · n note · Tab/←/→ · Esc can…"))).toBeNull();
-    expect(parseInteractivePrompt("omp", screen("Enter select · ↑/↓ move · Tab/←/→…"))).toBeNull();
-    expect(parseInteractivePrompt("omp", screen("Enter select · n note · ↑/↓ move · Tab/←/→"))).toBeNull();
-    expect(parseInteractivePrompt("omp", screen("Enter select · n note · ↑/↓ move · Tab/←/…"))).toBeNull();
-    for (const unmarked of ["c", "ca", "can"]) {
-      expect(parseInteractivePrompt("omp", screen(`Enter select · n note · ↑/↓ move · Tab/←/→ · Esc ${unmarked}`))).toBeNull();
-    }
-    expect(parseInteractivePrompt("omp", screen("Enter select · n note · ↑/↓ move · Esc"))).toBeNull();
-    expect(parseInteractivePrompt("omp", screen("Enter select · n note · ↑/↓ move · Tab/←/→ · Esc cypress…"))).toBeNull();
-    expect(parseInteractivePrompt("omp", screen(undefined, ["❯ ○ Local socket", "  ○ Remote relay"]))).toBeNull();
-    expect(parseInteractivePrompt("omp", screen(undefined, ["❯ ○ Local socket", "❯ ○ Remote relay", "  ○ Other (type your own)"]))).toBeNull();
-    expect(parseInteractivePrompt("omp", screen(undefined, ["❯ ○ Local socket", "  ○ Remote relay", "  Other (type your own)"]))).toBeNull();
-    expect(parseInteractivePrompt("omp", screen(undefined, ["❯ ○ Local socket", " ○ Remote relay", "  ○ Other (type your own)"]))).toBeNull();
-    expect(parseInteractivePrompt("omp", screen(undefined, ["   ❯ ○ Local socket", "     ○ Remote relay", "     ○ Other (type your own)"]))).not.toBeNull();
-    expect(parseInteractivePrompt("omp", screen(undefined, undefined, "\nUnrelated output\n"))).toBeNull();
+    test.each([
+      ["Esc c…", screen(`${HINT} · Tab/←/→ · Esc c…`)],
+      ["Esc ca…", screen(`${HINT} · Tab/←/→ · Esc ca…`)],
+      ["Esc can…", screen(`${HINT} · Tab/←/→ · Esc can…`)],
+      ["Esc canc…", screen(`${HINT} · Tab/←/→ · Esc canc…`)],
+      ["Esc cance…", screen(`${HINT} · Tab/←/→ · Esc cance…`)],
+      ["Esc ca… with no Tab", screen(`${HINT} · Esc ca…`)],
+      ["Esc… with no Tab", screen(`${HINT} · Esc…`)],
+      ["Tab/←/→…", screen(`${HINT} · Tab/←/→…`)],
+      ["Tab/←/→...", screen(`${HINT} · Tab/←/→...`)],
+      ["Esc can…, under rows set further in", screen(undefined, ["   ❯ ○ Local socket", "     ○ Remote relay", "     ○ Other (type your own)"])],
+    ])("reads the menu over a footer that ends at %s", (_end, drawn) => {
+      const prompt = parseInteractivePrompt("omp", drawn);
+      expect(prompt).toMatchObject({ kind: "question", question: "Which route should carry the fictional session?", custom_option_index: 2 });
+      expect(labels(prompt)).toEqual(["Local socket", "Remote relay"]);
+      expect(answerKeys(prompt!, { option_index: 1 })).toEqual([{ keys: ["down"] }, { keys: ["enter"] }]);
+    });
+
+    test.each([
+      ["no note key", screen("Enter select · ↑/↓ move · Tab/←/→ · Esc can…")],
+      ["no note key, cut after Tab", screen("Enter select · ↑/↓ move · Tab/←/→…")],
+      ["no move keys", screen("Enter select · n note · Tab/←/→ · Esc can…")],
+      ["Tab's own keys cut", screen(`${HINT} · Tab/←/…`)],
+      ["an end not marked as cut: Tab/←/→", screen(`${HINT} · Tab/←/→`)],
+      ["an end not marked as cut: Esc", screen(`${HINT} · Esc`)],
+      ["an end not marked as cut: Esc c", screen(`${HINT} · Tab/←/→ · Esc c`)],
+      ["an end not marked as cut: Esc ca", screen(`${HINT} · Tab/←/→ · Esc ca`)],
+      ["an end not marked as cut: Esc can", screen(`${HINT} · Tab/←/→ · Esc can`)],
+      ["another word after Esc", screen(`${HINT} · Tab/←/→ · Esc cypress…`)],
+      ["no typed-answer row", screen(undefined, ["❯ ○ Local socket", "  ○ Remote relay"])],
+      ["a typed-answer row without its mark", screen(undefined, ["❯ ○ Local socket", "  ○ Remote relay", "  Other (type your own)"])],
+      ["two cursors", screen(undefined, ["❯ ○ Local socket", "❯ ○ Remote relay", "  ○ Other (type your own)"])],
+      ["a row out of its column", screen(undefined, ["❯ ○ Local socket", " ○ Remote relay", "  ○ Other (type your own)"])],
+      ["output under the panel", screen(undefined, undefined, "\nUnrelated output\n")],
+    ])("offers no card for %s", (_why, drawn) => {
+      expect(parseInteractivePrompt("omp", drawn)).toBeNull();
+    });
   });
-
 
   test("parses current OMP question hints and keeps descriptions out of the answer rows", () => {
     const screen = `
