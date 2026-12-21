@@ -1,16 +1,18 @@
 import { describe, expect, it } from "bun:test";
 import { withTempDir } from "../packages/protocol/fs-test-helpers.ts";
+import { publicHttp as webPublicHttp, signInCode as webSignInCode } from "../packages/protocol/pc-address.ts";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { packShell, SHELL_ASSETS } from "../apps/mobile/scripts/bundled-shell.ts";
 import { appHome, appOrigin, writeNativeOrigin } from "../apps/mobile/scripts/hosted-origin.ts";
+import { writePages } from "../apps/mobile/scripts/pages.ts";
 import { pretendardCss } from "../apps/mobile/scripts/pretendard.ts";
 // @ts-expect-error apps/mobile/web is plain JavaScript the app carries as is, without types
 import { APP_HOME, APP_ORIGIN, homeHost, knownLogins, listedProviders, loopbackHost, openFailure, parseAddress, publicHttp, relayLink, signInCode, sshDetails, sshOrAddress, savedPcLabel, tabPcs, tailnetHost } from "../apps/mobile/web/shell.js";
 import { phoneSavedPcs } from "../apps/web/src/components/ConnectStart.tsx";
-import { addressOf, openFailureText, publicHttp as webPublicHttp, signInCode as webSignInCode, sshTarget } from "../apps/web/src/components/RelayAddPc.tsx";
+import { addressOf, openFailureText, sshTarget } from "../apps/web/src/components/RelayAddPc.tsx";
 import type { Translate } from "../apps/web/src/lib/i18n.ts";
 import { isLoopbackHost, tailnetHost as webTailnetHost } from "../apps/web/src/lib/phone.ts";
 import { exportPublicKey, generateKeyPair } from "../packages/mux/relay-e2ee.ts";
@@ -112,6 +114,24 @@ describe("the one column (a hosted-home build, where the hosted screen did not l
     expect(page).toMatch(/<button type="button" class="way" id="ssh-way" aria-expanded="false" aria-controls="ssh-add">/);
     expect(page).toMatch(/<div id="ssh-add"[^>]*hidden>/);
   });
+});
+
+describe("the app's pages as the app carries them", () => {
+  it("hold the address rules with nothing to fetch but the files beside them, and the lines the native builds read", () => withTempDir("app-pages-", async (www) => {
+    await writePages(www);
+    const built = (file: string) => readFileSync(join(www, file), "utf8");
+    const imports = (code: string) => new Bun.Transpiler({ loader: "js" }).scanImports(code).map(({ path }) => path);
+    expect(imports(built("shell.js"))).toEqual(["./pc-address.js"]);
+    expect(imports(built("pc-address.js"))).toEqual([]);
+    // the lines check-hosted-origin.sh and Gradle match, and the one build-web.ts swaps
+    for (const line of ['export const APP_ORIGIN = "https://app.ovis.sh";', 'export const APP_HOME = "hosted";', "export const ACCOUNT_SIGN_IN = true;"]) expect(built("shell.js").split("\n")).toContain(line);
+    const check = spawnSync("sh", [join(import.meta.dir, "../apps/mobile/ios/check-hosted-origin.sh"), join(www, "shell.js"), APP_ORIGIN, APP_HOME, "hosted", join(www, "no-shell"), "build", "sh.ovis.app"], { encoding: "utf8" });
+    expect([check.status, check.stdout]).toEqual([0, ""]);
+    // error.html is served alone: its styles, its picture and its rules are in it
+    expect([...built("error.html").matchAll(/(?:src|href)="(?!data:)([^"]*)"/g)].map(([, to]) => to)).toEqual([]);
+    const scripts = [...built("error.html").matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(([, script]) => script!);
+    expect(scripts.map(imports)).toEqual([[]]);
+  }));
 });
 
 describe("the hosted page's typeface on the app's own pages", () => {
@@ -369,14 +389,6 @@ describe("why an address did not open", () => {
 // The phone page (apps/mobile/web/shell.js) and the web client on the same addresses: the same answers, and today's
 // differences between them, each written out as it is.
 
-/** error.html's own copy of homeHost, which stands alone. */
-const errorHomeHost = (() => {
-  const page = readFileSync(join(import.meta.dir, "../apps/mobile/web/error.html"), "utf8");
-  const source = page.match(/function homeHost\(hostname\) \{[\s\S]*?\n {4}\}\n/)?.[0];
-  if (source === undefined) throw new Error("error.html has no homeHost of its own");
-  return new Function(`${source}; return homeHost;`)() as (hostname: string) => boolean;
-})();
-
 /** The web client's own reading of the same addresses. */
 const web = { addressOf, openFailureText, publicHttp: webPublicHttp, signInCode: webSignInCode, sshTarget, phoneSavedPcs, loopbackHost: isLoopbackHost, tailnetHost: webTailnetHost };
 /** The web client's words in English, as its `t` gives them. */
@@ -396,12 +408,12 @@ const HOSTS: readonly (readonly [string, Kind])[] = [
 ];
 
 describe("what an address's host is, to both", () => {
-  it("is the same to the phone page, its error page and the web client", () => {
+  it("is the same to the phone page and the web client", () => {
     for (const [host, kind] of HOSTS) {
       const url = new URL(`http://${host}:7317`);
       expect([host, url.hostname]).toEqual([host, host]);
       const home = kind !== "public";
-      expect([host, homeHost(host), errorHomeHost(host), publicHttp(url), web.publicHttp(url)]).toEqual([host, home, home, !home, !home]);
+      expect([host, homeHost(host), publicHttp(url), web.publicHttp(url)]).toEqual([host, home, !home, !home]);
       expect([host, tailnetHost(host), web.tailnetHost(host)]).toEqual([host, kind === "tailnet", kind === "tailnet"]);
       expect([host, loopbackHost(host), web.loopbackHost(host)]).toEqual([host, kind === "phone", kind === "phone"]);
       expect([host, publicHttp(new URL(`https://${host}`)), web.publicHttp(new URL(`https://${host}`))]).toEqual([host, false, false]);
@@ -419,7 +431,7 @@ describe("what an address's host is, to both", () => {
       expect([host, loopbackHost(host), web.loopbackHost(host)]).toEqual([host, false, true]);
       // and neither takes it for a home address
       const url = new URL(`http://${host}`);
-      expect([host, homeHost(host), errorHomeHost(host), publicHttp(url), web.publicHttp(url)]).toEqual([host, false, false, true, true]);
+      expect([host, homeHost(host), publicHttp(url), web.publicHttp(url)]).toEqual([host, false, true, true]);
     }
   });
 });
