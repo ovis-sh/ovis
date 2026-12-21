@@ -7,7 +7,7 @@
  *
  * Verifies:
  * - `nothingWrongWasSeen`, judged at every send and hold:
- *   - a key reaches only the pane it was typed in, once, and only after every earlier key typed there;
+ *   - a key reaches only the pane it was typed in, or its held draft, once, and only after every earlier key typed there;
  *   - no key runs ahead of the pane's held draft;
  *   - no key goes once its list waited past the limit;
  *   - a list that waits for a relay proof goes only at that attempt's proof, before its deadline, with the gate open;
@@ -47,8 +47,13 @@ let openHolds = 0;
 let hint = false;
 let violation: string | null = null;
 
-function hold(key: Key): void {
+const overtakes = (key: Key): boolean => keys.some((other, at) => at < key.n - 1 && other.pane === key.pane && other.waiting);
+
+/** The key goes to the held draft of `pane`. */
+function hold(pane: string, key: Key): void {
   const record = keys[key.n - 1]!;
+  if (key.pane !== pane) violation ??= `key ${String(key.n)} of ${key.pane} held for ${pane}`;
+  if (overtakes(key)) violation ??= `key ${String(key.n)} held ahead of a waiting key`;
   if (!record.waiting) violation ??= `key ${String(key.n)} held after it was sent, held or dropped`;
   record.waiting = false;
   held[key.pane] = true;
@@ -59,13 +64,13 @@ function send(pane: string, key: Key): boolean {
   if (key.pane !== pane || pane !== current) violation ??= `key ${String(key.n)} of ${key.pane} sent to ${pane}`;
   if (!record.waiting) violation ??= `key ${String(key.n)} sent after it was sent, held or dropped`;
   if (held[key.pane]) violation ??= `key ${String(key.n)} ran ahead of the held draft`;
-  if (keys.some((other, at) => at < key.n - 1 && other.pane === key.pane && other.waiting)) violation ??= `key ${String(key.n)} ran ahead of a waiting key`;
+  if (overtakes(key)) violation ??= `key ${String(key.n)} ran ahead of a waiting key`;
   if (releasing !== null) {
     if (releasing === "given-up") violation ??= `key ${String(key.n)} sent as its attempt was given up`;
     if (clock - startedAt > LIMIT_MS) violation ??= `key ${String(key.n)} sent after its list's limit`;
     if (awaited !== null && (releasing !== awaited.attempt || clock >= awaited.deadline || !gate)) violation ??= `key ${String(key.n)} sent without its proof`;
   }
-  if (!gate) { hold(key); return false; }
+  if (!gate) { hold(pane, key); return false; }
   record.waiting = false;
   return true;
 }
@@ -75,7 +80,7 @@ const list = new PaneWaitList<Key>({
   secretNow: () => false,
   draftHeld: (pane) => held[pane as Pane],
   send,
-  retain: (_pane, key) => { hold(key); },
+  retain: (pane, key) => { hold(pane, key); },
   gateOpen: () => gate,
   now: () => clock,
   setTimer: (run, ms) => {
@@ -129,7 +134,7 @@ export const type = (): void => {
   if (keys.length >= 2) return;
   const key: Key = { n: keys.length + 1, pane: current };
   keys.push({ pane: current, waiting: true });
-  if (held[current]) { hold(key); return; }
+  if (held[current]) { hold(current, key); return; }
   if (list.pane !== null && list.pane !== current) list.take();
   if (!list.push(key, false)) send(current, key);
   settle();

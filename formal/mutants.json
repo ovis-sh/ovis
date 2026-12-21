@@ -117,6 +117,20 @@
       "before": "    if (notice.state === \"given-up\") { this.fail(); return; }\n",
       "after": "",
       "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "held-keys-turn-around",
+      "target": "apps/web/src/lib/paneWaitList.ts",
+      "before": "for (const typed of waiting.items) this.host.retain(",
+      "after": "for (const typed of [...waiting.items].reverse()) this.host.retain(",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-held-key-loses-its-pane",
+      "target": "apps/web/src/lib/paneWaitList.ts",
+      "before": "        this.host.retain(waiting.pane, typed, secret);\n      },",
+      "after": "        this.host.retain(\"\", typed, secret);\n      },",
+      "breaks": "nothingWrongWasSeen"
     }
   ],
   "formal/card-waits.tla.ts": [

@@ -549,13 +549,16 @@ export function loadTsMutants(root: string = repo): Readonly<Record<string, read
   return JSON.parse(readFileSync(join(root, TS_MUTANTS_FILE), "utf8")) as Record<string, TsMutant[]>;
 }
 
-/** The selected models, heaviest first, and then each one's mutants. */
+/** The selected models, heaviest first, and then each one's mutants. A model without one would prove nothing, so it is refused. */
 export function tsRuns(names: readonly TlaTsModelName[], mutants: Readonly<Record<string, readonly TsMutant[]>>): TsRun[] {
   const models = names.map((name) => TLA_TS_MODELS[name]);
   return [
     ...models.map(({ name, file }) => ({ name, file })),
-    ...models.flatMap(({ name, file }) =>
-      (mutants[file] ?? []).map((mutant) => ({ name: `${name}::${mutant.name}`, file: `${file}::${mutant.name}`, breaks: mutant.breaks }))),
+    ...models.flatMap(({ name, file }) => {
+      const own = mutants[file] ?? [];
+      if (own.length === 0) throw new Error(`${TS_MUTANTS_FILE} lists no mutant of ${file}: add a break that the model must catch.`);
+      return own.map((mutant) => ({ name: `${name}::${mutant.name}`, file: `${file}::${mutant.name}`, breaks: mutant.breaks }));
+    }),
   ];
 }
 
