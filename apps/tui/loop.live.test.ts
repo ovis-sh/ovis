@@ -458,7 +458,6 @@ describe.skipIf(!bin || process.platform === "win32")("the screen's entry agains
       press(0, await at("New worktree"));
       await at("create and open");
       run.type("\r");
-      // the sidebar's grouped row itself: the dialog's lower left corner reads └─ too while it closes
       type Session = { snapshot: { workspaces: { workspace_id: string; label: string; worktree?: { is_linked_worktree: boolean; repo_name: string; checkout_path: string } | null }[] } };
       // the web's session follows the core's events a moment behind the screen: read it until it has the new workspace
       const linked = async () => ((await (await fetch(`${origin}/api/session`)).json()) as Session).snapshot.workspaces.find((workspace) => workspace.worktree?.is_linked_worktree);
@@ -471,11 +470,15 @@ describe.skipIf(!bin || process.platform === "win32")("the screen's entry agains
       expect(made?.worktree?.repo_name).toBe("repo");
       expect(made?.label.startsWith("worktree-")).toBe(true);
       expect(await git("worktree", "list")).toContain(made!.worktree!.checkout_path);
-      // Delete worktree checkout... on the grouped row: asked first, then removed with its workspace
-      // on its name: the tree's lines are no part of the row's hit, as in herdr's (parity's rc-workspace-worktree presses there too)
+      // The sidebar's grouped row itself: the dialog's lower left corner reads └─ too while it closes.
       // The create write may paint the grouped row once before its layout hold releases. Read the
       // current frame again before the right press so the hit map and its coordinate are settled.
-      press(2, (await at("└─ · worktree-", 26)));
+      const row = await at("└─ · worktree-", 26);
+      const rowFrame = run.output().length;
+      await run.until(new RegExp(`^[\\s\\S]{${rowFrame + 1}}`), "the grouped row's layout release");
+      // Delete worktree checkout... on the grouped row: asked first, then removed with its workspace
+      // on its name: the tree's lines are no part of the row's hit, as in herdr's (parity's rc-workspace-worktree presses there too)
+      press(2, { x: row.x + 5, y: row.y });
       press(0, await at("Delete worktree checkout..."));
       await at("delete worktree checkout?");
       run.type("\r");
