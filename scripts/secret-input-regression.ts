@@ -184,7 +184,13 @@ process.stdin.on("data", chunk => {
     await page.setViewportSize({ width: 1280, height: 800 });
     if (process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "secret-input-desktop.png") });
     await field.fill("discarded-secret");
-    const cancelSent = new Promise<void>((resolve) => { inputSent = resolve; });
+    const cancelSent = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        inputSent = undefined;
+        reject(new Error("Masked input cancellation did not reach the terminal"));
+      }, 4_000);
+      inputSent = () => { clearTimeout(timer); resolve(); };
+    });
     await page.locator(".secret-input").getByRole("button", { name: "Cancel", exact: true }).click();
     await cancelSent;
     await field.waitFor({ state: "detached" });

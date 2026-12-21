@@ -233,12 +233,20 @@ await withViteFixtureBrowser({
         timeoutMs: 15_000, consoleErrors: true,
         beforeGoto: async (_page, context) => {
           await context.addInitScript(() => {
-            const record = window as unknown as { longTasks: number[] };
+            const record = window as unknown as { longTasks: { startTime: number; duration: number }[] };
             record.longTasks = [];
-            new PerformanceObserver((list) => { for (const entry of list.getEntries()) record.longTasks.push(entry.duration); }).observe({ type: "longtask" });
+            new PerformanceObserver((list) => {
+              for (const entry of list.getEntries()) record.longTasks.push({ startTime: entry.startTime, duration: entry.duration });
+            }).observe({ type: "longtask" });
           });
         },
       }, async ({ page, errors }) => {
+        const fixtureStart = () => page.evaluate(() => performance.now());
+        const noLongTask = async (name: string, started: number): Promise<void> => {
+          const tasks = await page.evaluate(() => (window as unknown as { longTasks?: { startTime: number; duration: number }[] }).longTasks ?? []);
+          assert.deepEqual(tasks.filter(({ startTime, duration }) => startTime >= started && duration >= 1_000).map(({ duration }) => duration), [], `${name}: no task held the page for a second`);
+        };
+        const bigStarted = await fixtureStart();
         await open(page, "/src/big.ts");
         await waitRows(page);
         const top = await mounted(page);
@@ -273,9 +281,11 @@ await withViteFixtureBrowser({
         assert.equal(colors.row, colors.text, `${label}: the rows read in the app's text color: ${JSON.stringify(colors)}`);
         assert.ok([colors.bg, "rgba(0, 0, 0, 0)"].includes(colors.pre) && [colors.bg, "rgba(0, 0, 0, 0)"].includes(colors.host), `${label}: no code background of the package's own: ${JSON.stringify(colors)}`);
         await close(page);
+        await noLongTask(`${label} big source`, bigStarted);
         assert.deepEqual(errors, [], `${label}: no errors while opening the big source`);
         console.log(`PASS ${label}: 120 000+ lines as a bounded window of rows at the top, the middle and the end (rows ${top.rows}/${middle.rows}/${end.rows})`);
 
+        const farStarted = await fixtureStart();
         await open(page, `/src/big.ts:${FAR_LINE}`);
         await waitRows(page);
         await settled(page, FAR_LINE, `${label} reveal`);
@@ -304,13 +314,17 @@ await withViteFixtureBrowser({
         await page.evaluate(() => window.virtualQA.settings({ wrapCode: false }));
         await settled(page, FAR_LINE, `${label} wrap off`);
         await close(page);
+        await noLongTask(`${label} far-line source`, farStarted);
         assert.deepEqual(errors, [], `${label}: no errors around the far line`);
         console.log(`PASS ${label}: line ${FAR_LINE} marked and in view, with wrap off and on, across a File text size change while wrapped, after a resize to ${other.width}px and back`);
 
+        const reopenedStarted = await fixtureStart();
         await open(page, `/src/big.ts:${FAR_LINE}`);
         await waitRows(page);
         await settled(page, FAR_LINE, `${label} reopened`);
         await close(page);
+        await noLongTask(`${label} reopened far-line source`, reopenedStarted);
+        const coloredStarted = await fixtureStart();
         await open(page, "/src/mid.ts");
         await waitRows(page);
         await waitColored(page);
@@ -318,11 +332,9 @@ await withViteFixtureBrowser({
         await assertSyntaxPalette(page);
         await shot(page, `colored-${width}-${theme}`);
         await close(page);
+        await noLongTask(`${label} colored source`, coloredStarted);
         assert.deepEqual(errors, [], `${label}: no errors on reopen and colors`);
         console.log(`PASS ${label}: close and reopen, and a 3 000-line source colored in the worker`);
-
-        const frozen = (await page.evaluate(() => (window as unknown as { longTasks?: number[] }).longTasks ?? [])).filter((duration) => duration >= 1_000);
-        assert.deepEqual(frozen, [], `${label}: no task held the page for a second`);
       });
     }
 

@@ -158,6 +158,7 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     await page.locator(".markdown-code .hl-note", { hasText: "Too long to highlight" }).waitFor();
     assert.equal(await page.locator(".markdown-code").nth(1).locator("code span:not(.hl-line)").count(), 0, "the slow block is plain");
     await page.locator(".markdown-code").first().locator(".hl-keyword", { hasText: "const" }).waitFor();
+    await noLongTask("initial chat load", 0);
     console.log("PASS A chat code block too slow to highlight stays plain, the others are colored");
     const many = page.locator(".markdown-code").nth(2);
     const manyStarted = await fixtureStart();
@@ -184,6 +185,7 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     await page.getByRole("button", { name: "Close file", exact: true }).click();
     await page.locator(".file-viewer").waitFor({ state: "hidden" });
 
+    const longNotesStarted = await fixtureStart();
     await page.getByRole("button", { name: "long notes", exact: true }).click();
     const long = page.getByRole("dialog", { name: "long.md", exact: true });
     await long.locator(".file-viewer-markdown .markdown-h1").first().waitFor();
@@ -196,16 +198,19 @@ export async function fileViewerTransitions(m: FileViewerShared, a: FileViewerRe
     // accessible name in the document: the check itself must not monopolize the page.
     const longHeader = long.locator(".file-viewer-header");
     await longHeader.getByRole("button", { name: "Show source", exact: true }).waitFor();
+    await noLongTask("long Markdown preview", longNotesStarted);
     console.log("PASS A Markdown file past the load limit previews its first 256 KB and says it is cut");
     await longHeader.getByRole("button", { name: "Close file", exact: true }).click();
     await page.locator(".file-viewer").waitFor({ state: "hidden" });
 
+    const manyLinesStarted = await fixtureStart();
     await page.getByRole("button", { name: "many lines", exact: true }).click();
     const manyLines = page.getByRole("dialog", { name: "lines.txt", exact: true });
     await page.waitForFunction(() => document.querySelector(".file-viewer-notice")?.getAttribute("title") === "Showing the first 200,000 lines of this file. Download it to read the rest.");
     await page.waitForFunction(() => (document.querySelector("diffs-container")?.shadowRoot?.querySelectorAll("[data-line]").length ?? 0) > 0);
     assert.equal(await manyLines.locator(".file-viewer-text").count(), 0, "no element per line");
     assert.ok((await virtualRows()) < 500, "a bounded window of rows");
+    await noLongTask("200,000-line source", manyLinesStarted);
     await page.getByRole("button", { name: "Close file", exact: true }).click();
     await page.locator(".file-viewer").waitFor({ state: "hidden" });
     const longListStarted = await fixtureStart();

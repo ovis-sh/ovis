@@ -105,11 +105,20 @@ describe("PaneTerminal parts (characterisation)", () => {
   const text = (selector: string) => [...page.container.querySelectorAll(selector)].map((node) => node.textContent ?? "");
   const waitForText = async (selector: string, expected: string): Promise<void> => {
     if (text(selector).includes(expected)) return;
-    await new Promise<void>((resolve) => {
-      const observer = new MutationObserver(() => {
-        if (!text(selector).includes(expected)) return;
+    await new Promise<void>((resolve, reject) => {
+      let observer: MutationObserver;
+      const timer = setTimeout(() => {
+        observer.disconnect();
+        reject(new Error(`Timed out waiting for ${expected} in ${selector}`));
+      }, 4_000);
+      const finish = () => {
+        clearTimeout(timer);
         observer.disconnect();
         resolve();
+      };
+      observer = new MutationObserver(() => {
+        if (!text(selector).includes(expected)) return;
+        finish();
       });
       observer.observe(page.container, { childList: true, subtree: true, characterData: true });
     });
