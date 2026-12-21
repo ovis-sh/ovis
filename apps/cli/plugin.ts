@@ -64,6 +64,20 @@ adoptLegacyEnv(process.env);
 const words = process.argv.slice(2);
 const cliContext: CliContext = { tui: platform() !== "win32" };
 const early = parseCommand(words, cliContext);
+async function runWithSignal(run: () => Promise<number>): Promise<number> {
+  let signalled = false;
+  const mark = (): void => { signalled = true; };
+  process.once("SIGTERM", mark);
+  process.once("SIGINT", mark);
+  try {
+    const code = await run();
+    if (signalled) process.exit(code);
+    return code;
+  } finally {
+    process.off("SIGTERM", mark);
+    process.off("SIGINT", mark);
+  }
+}
 if (early.kind === "help" && (words[0] === "tui" || words[1] === "tui" || words[0] === "sdk" || words[1] === "sdk" || words[0] === "mcp" || words[1] === "mcp")) {
   process.stdout.write(early.text);
   await exitAfterOutput(0);
@@ -75,7 +89,7 @@ if (early.kind === "run" && (early.command === "sdk" || early.command === "mcp")
   const ownHost = () => commandServer(process.env, () => readPluginSettings(startedWith, homedir()), homedir());
   await exitAfterOutput(early.command === "sdk"
     ? await (await import("./sdk-cmd.ts")).runSdkCommand(early.args, { ownHost })
-    : await (await import("./mcp-server.ts")).runMcpCommand(early.args, { ownHost }));
+    : await runWithSignal(async () => (await import("./mcp-server.ts")).runMcpCommand(early.args, { ownHost })));
 }
 if (import.meta.main) await dispatchBareCommand(words);
 
@@ -94,7 +108,8 @@ if (process.env["OVIS_DESKTOP_COMMAND"] === "1" && early.kind !== "help" && earl
     process.stderr.write("ovis: open the Ovis app first, then run this again\n");
     await exitAfterOutput(1);
   }
-  desktopPort = listener!.port;
+  if (listener === null) process.exit(1);
+  desktopPort = listener.port;
 }
 
 const CONFIG_DIR = pluginConfigDir(process.env, homedir());
@@ -615,7 +630,7 @@ async function launcherHandover(args: readonly string[]): Promise<number> {
   const abandon = () => {
     if (recorded || abandoned) return;
     abandoned = true;
-    void (child ? stopSpawned(child) : Promise.resolve()).finally(() => { void exitAfterOutput(1); });
+    void (child ? stopSpawned(child) : Promise.resolve()).finally(() => process.exit(1));
   };
   for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.once(signal, abandon);
   // OVIS_LAUNCHER_RELEASE: the launcher runs this release only (apps/host/launch-plan.ts), and its updates keep it
@@ -898,7 +913,7 @@ export async function runPlugin(): Promise<void> {
     process.stderr.write(unknownCommand(parsed.word));
     await exitAfterOutput(2);
   }
-  if (parsed.kind !== "run") return;
+  if (parsed.kind !== "run") process.exit(2);
   const { command, args } = parsed;
   // run from the release Settings → Updates installed: its checkout starts and stops it, as herdr's Start does, so the
   // server runs and updates that checkout rather than taking the release's folder for it
@@ -917,7 +932,7 @@ export async function runPlugin(): Promise<void> {
     case "phone-setup": return await exitAfterOutput(await phoneSetup());
     case "tui": return await exitAfterOutput(await runTui(args));
     case "sdk": return await exitAfterOutput(await (await import("./sdk-cmd.ts")).runSdkCommand(args));
-    case "mcp": return await exitAfterOutput(await (await import("./mcp-server.ts")).runMcpCommand(args));
+    case "mcp": return await exitAfterOutput(await runWithSignal(async () => (await import("./mcp-server.ts")).runMcpCommand(args)));
     case "skill": return await exitAfterOutput(await skillCommand(args));
   }
 }

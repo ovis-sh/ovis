@@ -31,7 +31,6 @@ import { constants } from "node:os";
 import { join, resolve } from "node:path";
 import { installServer, NoBinaryRelease } from "../../scripts/server-install.ts";
 import { sourceTrees } from "../../scripts/server-manifest.ts";
-import { exitAfterOutput } from "./cli-output.ts";
 
 const root = resolve(import.meta.dir, "../..");
 const USAGE = "usage: bun apps/cli/plugin-launch.ts install | <command> [flags]   (the commands of apps/cli/plugin.ts: start, stop, status, phone-setup, add, ...)";
@@ -236,4 +235,4 @@ export async function main(args: string[], { home = join(root, ".ovis", "server"
   return await run([binary, "plugin", command, ...rest], { OVIS_PLUGIN_CHECKOUT: root });
 }
 
-if (import.meta.main) await exitAfterOutput(await main(process.argv.slice(2)));
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

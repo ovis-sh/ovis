@@ -1544,6 +1544,27 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
     return { child, call, end };
   }
 
+  it.skipIf(process.platform === "win32")("exits on one SIGTERM while an MCP stdout reader does not read", async () => {
+    const child = Bun.spawn(["bun", "apps/cli/plugin.ts", "mcp", "--http", "--port", "0", "--token-env", "MCP_SECRET"], {
+      cwd: ROOT,
+      env: launchEnv({ PORT: String(quietPort()), MCP_SECRET: "test-secret" }),
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 30_000,
+      killSignal: "SIGKILL",
+    });
+    const stderr = child.stderr.getReader();
+    let ready = "";
+    while (!ready.includes("ovis mcp listening")) {
+      const next = await stderr.read();
+      if (next.done) throw new Error(`MCP ended before listening: ${ready}`);
+      ready += new TextDecoder().decode(next.value);
+    }
+    child.kill("SIGTERM");
+    expect(await child.exited).toBe(0);
+  });
+
   it("starts `ovis mcp` with a token while its Ovis is down, and sends that Ovis the token once it answers as one", async () => {
     const port = quietPort();
     const sent: string[] = [];
@@ -2838,44 +2859,32 @@ describe("ovis audit", () => {
     expect(Number(counted.trim())).toBe(Buffer.byteLength(line) * 4000);
   });
 
-  it("prints long SDK JSON whole to a reader that starts late", async () => {
+  it("prints long SDK JSON whole through a full pipe to a reader that starts late", async () => {
     const expected = Buffer.byteLength(`${JSON.stringify(filterSurfaceEntries(), null, 2)}\n`);
-    const delayedWriter = join(scratch, "delayed-writer.ts");
-    writeFileSync(delayedWriter, `
-      const delayWrites = (stream) => {
-        const nativeWrite = stream.write.bind(stream);
-        stream.write = ((chunk, encoding, callback) => {
-          const callbackFn = typeof encoding === "function" ? encoding : callback;
-          const textEncoding = typeof encoding === "string" ? encoding : undefined;
-          setTimeout(() => textEncoding === undefined
-            ? nativeWrite(chunk, callbackFn)
-            : nativeWrite(chunk, textEncoding, callbackFn), 20);
-          return true;
-        });
-      };
-      delayWrites(process.stdout);
-      delayWrites(process.stderr);
-    `);
     const env = launchEnv({ PORT: "1" });
-    env["BUN_OPTIONS"] = `${env["BUN_OPTIONS"]} --preload ${delayedWriter}`;
     const child = Bun.spawn([
       "bash",
       "-o",
       "pipefail",
       "-c",
-      `bun apps/cli/plugin.ts sdk list --json | (sleep 1; wc -c)`,
-    ], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" });
+      `(head -c 60000 /dev/zero; bun apps/cli/plugin.ts sdk list --json) | (sleep 1; wc -c)`,
+    ], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" });
     const [out, err, exitCode] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    expect({ exitCode, err, bytes: Number(out.trim()) }).toEqual({ exitCode: 0, err: "", bytes: expected });
+    expect({ exitCode, err, bytes: Number(out.trim()) }).toEqual({ exitCode: 0, err: "", bytes: 60000 + expected });
     expect(expected).toBeGreaterThan(8192);
 
-    const errorChild = Bun.spawn(["bun", "apps/cli/plugin.ts", "sdk", "not-a-command"], { cwd: ROOT, env, stdout: "ignore", stderr: "pipe" });
-    const errorCode = await errorChild.exited;
-    const error = await new Response(errorChild.stderr).text();
-    expect({ errorCode, error }).toEqual({ errorCode: 2, error: expect.stringContaining('"error"') });
+    const early = Bun.spawn(["bash", "-o", "pipefail", "-c", "bun apps/cli/plugin.ts sdk list --json | head -n 1"], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" });
+    const [earlyOut, earlyErr, earlyCode] = await Promise.all([new Response(early.stdout).text(), new Response(early.stderr).text(), early.exited]);
+    expect({ earlyCode, earlyOut, earlyErr }).toEqual({ earlyCode: 0, earlyOut: "[\n", earlyErr: "" });
+  });
+
+  it.skipIf(process.platform !== "linux")("fails briefly when stdout is a full disk", async () => {
+    const child = Bun.spawn(["bash", "-o", "pipefail", "-c", "bun apps/cli/plugin.ts sdk list --json > /dev/full"], { cwd: ROOT, env: launchEnv({ PORT: "1" }), stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" });
+    const [out, err, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    expect({ exitCode, out, err }).toEqual({ exitCode: 1, out: "", err: expect.stringContaining("output") });
   });
 });
