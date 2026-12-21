@@ -321,4 +321,11 @@ export const CHAT_JA: Record<string, string> = {
   "Reported failure": "失敗の報告",
   "Delegated tasks": "依頼したタスク",
   "Opens the other pane": "相手のペインを開きます",
+  "Received tasks": "受けたタスク",
+  "{n} working": "作業中 {n} 件",
+  "{n} finished": "完了 {n} 件",
+  "Needs you: {names}": "応答待ち: {names}",
+  "{n} need you: {names}": "応答待ち {n} 件: {names}",
+  "Actions for {name}": "{name} の操作",
+  "Cancel task": "タスクをキャンセル",
 };
