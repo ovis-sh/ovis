@@ -5,10 +5,11 @@ import {
   validTaskParent, type TaskAgent, type TaskAssignRequest, type TaskReport, type TaskStart,
 } from "../../../packages/protocol/native-task.ts";
 import { DELEGATION_ENDED } from "../../../packages/protocol/delegation.ts";
+import { sameBoundSession } from "../../../packages/protocol/live-session.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { firstMessageFault, hasNoControlCharacters } from "../../../packages/protocol/launch-rules.ts";
 import { agentOf, DelegationRefused, NativeTaskError, pinTarget } from "../core/index.ts";
-import { agyFirstTask } from "../panes/agy-selection.ts";
+import { agyFirstTask, agySameConversation } from "../panes/agy-selection.ts";
 import { claudeInputBoxContent } from "../agents/claude/claude-input.ts";
 import { codexProcessesOf } from "../agents/codex/codex-processes.ts";
 import { codexStartScreenUnused } from "../agents/common/start-screen.ts";
@@ -147,6 +148,8 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
   const unready = (reason: string) => ({ to, terminal, target: undefined, failure: { state: "needs_terminal" as const, reason } });
   let confirmBy = Date.now() + CONFIRM_MS;
   let waiting: PersonWait | undefined;
+  /** The conversation first confirmed here. The task goes to that one alone, however long the wait after it. */
+  let binding: string | undefined;
   /**
    * Until when a confirmed agent's first status may still come: herdr reads it from the agent's screen seconds after its
    * prompt is drawn, and on herdr-core the agent reports it. Either refuses a prompt for an agent of unknown status.
@@ -161,6 +164,11 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
       || !terminal || terminal !== pane.terminal_id || (pane.agent && pane.agent !== input.agent)) return "changed" as const;
     const target = await pinTarget(roster, to);
     if (target && target.agent !== input.agent) return "changed" as const;
+    if (target && target.pin.binding !== (binding ??= target.pin.binding)) {
+      const same = input.agent === "agy" ? await agySameConversation(pane, lifetime, binding, target.pin.binding) : sameBoundSession(binding, target.pin.binding);
+      if (!same) return "changed" as const;
+      binding = target.pin.binding;
+    }
     // read after the conversation: a process still in front now was in front when that was read
     const same = waiting && await sameRun(to, input.agent, waiting);
     if (same === false) return "changed" as const;

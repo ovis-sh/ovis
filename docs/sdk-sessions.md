@@ -313,8 +313,9 @@ confirm the target conversation and the runtime shows the agent ready for a mess
 prompt through the normal delegation path. Herdr can show a new agent as `unknown` for seconds
 after its prompt is drawn. The task stays `opening` meanwhile.
 A short instruction appended to the prompt tells the worker to report the result.
-If the tab, agent or runtime changes before that, the task ends in `needs_terminal`. Inspect
-the tab in Terminal. The host never retries by sending to an unbound occupant.
+If the tab, agent or runtime changes before that, or the tab shows another conversation than the one
+first confirmed, the task ends in `needs_terminal`. Inspect the tab in Terminal. The host never
+retries by sending to an unbound occupant.
 
 A new agent can stop first at a question only a person may answer, such as folder trust or a
 sign-in. The task then stays `opening` with `waiting: true`, and its `reason` is `task_folder_trust`

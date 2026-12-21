@@ -37,7 +37,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
     handoffs.set(id, handoff.catch(() => {}));
     return handoff;
   }));
-  const state = { drive: true, readOnly: false, agentStarted: true, replaceWorker: false, session: "first", runtime: "r1", creates: 0, launches: 0, bridge: false,
+  const state = { drive: true, readOnly: false, agentStarted: true, replaceWorker: false, session: "first", selection: "", runtime: "r1", creates: 0, launches: 0, bridge: false,
     /** the process in front of B: its pid, its start, a bound on when it began, and whether the runtime lists it now */
     pid: 456, start: 1 as number | null, begun: null as number | null, processes: "listed" as "listed" | "shell" | "empty" | "fails", roster: true, shown: true, sendResult: { sent: true } as SendResult, workspace: "w", status: "idle", background: false, failed: false, waiting: false, owner: true, cwd: process.cwd(), endGrant: () => {} };
   const orders: string[] = [];
@@ -72,7 +72,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
     now: () => Date.now(), newId: () => orders.length ? "delegation-" + (orders.length + 1) : "delegation", schedule: () => () => {},
   });
   spyOn(claude, "selectedClaudePane").mockImplementation(async pane => ({ ...pane, agent_session: {
-    agent: "claude", kind: "id", value: state.session, selection: state.session, source: "ovis:claude",
+    agent: "claude", kind: "id", value: state.session, selection: state.selection || state.session, source: "ovis:claude",
   } }));
   spyOn(claude, "claudeSelectionCurrent").mockReturnValue(true);
   spyOn(agy, "agySelection").mockImplementation(async () => state.session);
@@ -92,7 +92,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
     tab_id: "tab-" + id, agent: id === "A" ? caller : state.shown ? worker : null, agent_status: id === "B" ? state.status : "idle",
     ...(id === "B" && state.background ? { background_wait: true } : {}),
     ...(id === "B" && state.failed ? { turn_failed: true } : {}),
-    agent_session: (id === "A" ? caller : worker) !== "codex" ? null : { agent: "codex", kind: "id", value: state.session, selection: state.session, source: "ovis:codex" },
+    agent_session: (id === "A" ? caller : worker) !== "codex" ? null : { agent: "codex", kind: "id", value: state.session, selection: state.selection || state.session, source: "ovis:codex" },
   })) });
   const core = { nativeTasks, sessions, agents, delegations, passiveSnapshot, broadcastAll() {} };
   const client = createOvisClient({ transport: {
@@ -513,6 +513,55 @@ describe("native task lifecycle", () => {
     }
   });
 
+  for (const worker of harnesses) it(`sends a new ${worker} its task only in the conversation it first confirmed`, async () => {
+    for (const runtime of ["herdr", "herdr-core"] as const) for (const then of ["another", "none, then another", "none, then the same"] as const) {
+      const { state, orders, looked } = await starting(worker, runtime);
+      if (then !== "another") {
+        state.session = "";
+        expect(await looked()).toMatchObject({ state: "opening" });
+      }
+      Object.assign(state, { session: then === "none, then the same" ? "first" : "second", status: "idle" });
+      const read = await looked();
+      if (then === "none, then the same") expect(read).toMatchObject({ state: "accepted" });
+      else expect(read).toMatchObject({ state: "needs_terminal", waiting: false, reason: "task_target_unconfirmed" });
+      expect(orders).toHaveLength(then === "none, then the same" ? 1 : 0);
+      mock.restore();
+    }
+  });
+
+  for (const worker of ["claude", "codex"] as const) it(`knows a new ${worker}'s conversation again when a missed read has it selected anew`, async () => {
+    const { state, orders, looked } = await starting(worker);
+    state.session = "";
+    expect(await looked()).toMatchObject({ state: "opening" });
+    Object.assign(state, { session: "first", selection: "another-look", status: "idle" });
+    expect(await looked()).toMatchObject({ state: "accepted" });
+    expect(orders).toHaveLength(1);
+  });
+
+  it("sends nothing after a person's answer when the conversation it had confirmed is no longer the one there", async () => {
+    for (const session of ["first", "second"]) {
+      const { state, orders, looked } = await starting("claude");
+      state.status = "blocked";
+      expect(await looked()).toMatchObject({ state: "opening", waiting: true });
+      Object.assign(state, { session, status: "idle" });
+      expect(await looked()).toMatchObject(session === "first" ? { state: "accepted" } : { state: "needs_terminal", reason: "task_target_unconfirmed" });
+      expect(orders).toHaveLength(session === "first" ? 1 : 0);
+      mock.restore();
+    }
+  });
+
+  it("follows an unused Agy into the file its own conversation gets, and into no other conversation", async () => {
+    for (const same of [true, false]) {
+      const { state, orders, looked } = await starting("agy");
+      const proof = spyOn(agy, "agySameConversation").mockResolvedValue(same);
+      Object.assign(state, { session: "written", status: "idle" });
+      expect(await looked()).toMatchObject(same ? { state: "accepted" } : { state: "needs_terminal", reason: "task_target_unconfirmed" });
+      expect(proof.mock.calls[0]?.slice(1)).toEqual(["r1", expect.stringContaining("first"), expect.stringContaining("written")]);
+      expect(orders).toHaveLength(same ? 1 : 0);
+      mock.restore();
+    }
+  });
+
   it("returns an opened worker once it is ready, or as it is after a bounded time", async () => {
     for (const tells of [true, false]) {
       const { client, state, created } = host(undefined, "codex", "claude");
@@ -530,6 +579,20 @@ describe("native task lifecycle", () => {
       expect(opened).toMatchObject({ paneId: "B", target: { paneId: "B", binding: expect.any(String) } });
       mock.restore();
     }
+  });
+
+  it("names no target for an opened worker whose conversation changed while it started", async () => {
+    const { client, state, created } = host(undefined, "codex", "claude");
+    state.status = "unknown";
+    const { look, paused } = stepLooks();
+    created.resolve();
+    const spawned = client.sessions.spawn({ workspaceId: "w", agent: "claude", label: "Review", prompt: "Review the diff" });
+    await paused();
+    Object.assign(state, { session: "second", status: "idle" });
+    await look();
+    const opened = await spawned;
+    expect(opened).toMatchObject({ paneId: "B", target: null, reason: "task_target_unconfirmed" });
+    expect(opened.receipt).toBeUndefined();
   });
 
   it("tells a finished turn without a report from one still working and from an unknown delivery", async () => {
