@@ -3,13 +3,14 @@ import { act, createElement, type ComponentProps } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import type { ConversationResponse } from "../../../../packages/protocol/protocol.ts";
+import type { ConversationDeltaFrame } from "../lib/conversationStream.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { ChatView } from "./ChatView.tsx";
 
 let page: Page;
 /** Every conversation read so far; `answer` is what each one gets, and none is answered before it is set. */
-let reads: ((response: Response) => void)[];
-let answer: (() => Response) | null;
+let reads: ((response: Response | Promise<Response>) => void)[];
+let answer: (() => Response | Promise<Response>) | null;
 let frames: FrameRequestCallback[];
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 
@@ -49,7 +50,7 @@ const until = async (seen: () => boolean, what: string) => {
   });
   if (!seen()) throw new Error(`${what} did not come`);
 };
-const answerWith = (next: () => Response) => act(async () => { answer = next; for (const read of reads) read(next()); });
+const answerWith = (next: () => Response | Promise<Response>) => act(async () => { answer = next; for (const read of reads) read(next()); });
 const find = (selector: string) => page.container.querySelector<HTMLElement>(selector);
 const words = () => [...page.container.querySelectorAll('[role="status"]')].map((node) => node.textContent).filter(Boolean);
 const refused = () => Response.json({ error: { code: "internal", message: "transcript store is locked" } }, { status: 500 });
@@ -85,6 +86,28 @@ test("a first read that failed says so in the middle, with another try and the t
   const asked = reads.length;
   await act(async () => { again!.click(); });
   await until(() => reads.length > asked, "another read");
+});
+
+test("a first read that cannot reach the PC offers the other try its advice asks for", async () => {
+  await mount();
+  await until(() => reads.length > 0, "the read");
+  await answerWith(() => Promise.reject(new TypeError("Failed to fetch")));
+  await until(() => find(".chat-first-failure") !== null, "the failure");
+  expect(find(".chat-first-failure")?.textContent).toContain("Check your connection, then try again.");
+  const asked = reads.length;
+  await act(async () => { find(".chat-first-failure .chat-failure-retry")!.click(); });
+  await until(() => reads.length > asked, "another read");
+});
+
+test("a reply that streams in before the first read answers takes the loading shape's place, and that read's failure is one line", async () => {
+  let stream: ((frame: ConversationDeltaFrame) => void) | null = null;
+  await mount({ agentStatus: "working", onConversationDelta: (listener) => { stream = listener; } });
+  await until(() => reads.length > 0 && stream !== null && find(".chat-loading") !== null, "the loading shape");
+  await act(async () => { stream!({ type: "conversation-delta", pane_id: "first", kind: "text", delta: "Live reply" }); });
+  await until(() => find(".chat-loading") === null, "the end of the loading shape");
+  await answerWith(refused);
+  await until(() => find(".chat-inline-error") !== null, "the inline failure");
+  expect(find(".chat-first-failure")).toBeNull();
 });
 
 test("a later read that fails keeps the turns and its one line under them", async () => {

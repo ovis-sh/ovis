@@ -1,7 +1,7 @@
 import { CloudOff } from "lucide-react";
 
 import { useT } from "../lib/i18n.ts";
-import { offersRetry, type UserFailure } from "../lib/userError.ts";
+import type { UserFailure } from "../lib/userError.ts";
 import { FailureDetails, failureLine } from "./ChatFallback.tsx";
 import { Skeleton } from "./Skeleton.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -24,7 +24,8 @@ export function ChatLoading() {
   </div>;
 }
 
-/** The first read failed and nothing of the conversation is on screen: what happened, and the two ways on. */
+/** The first read failed and nothing of the conversation is on screen: what happened, and the two ways on. The advice for
+ * every failure but a lost sign-in is to try again, so the button is there for each of them. */
 export function ChatFirstReadFailure({ failure, onRetry, onOpenTerminal }: { failure: UserFailure; onRetry: () => void; onOpenTerminal?: (() => void) | undefined }) {
   const t = useT();
   return <div className="chat-first-failure chat-failure flex flex-1 flex-col items-center justify-center gap-[var(--space-2)] min-h-[calc(var(--row-h)*8)] px-[var(--space-4)] text-center text-text-dim text-sm" role="alert">
@@ -32,7 +33,7 @@ export function ChatFirstReadFailure({ failure, onRetry, onOpenTerminal }: { fai
     <p className="chat-failure-line m-0 text-text-strong font-medium wrap-anywhere">{failureLine(t("Couldn't load the conversation"), failure, t)}</p>
     {failure.advice !== null && <p className="m-0 max-w-[40ch] text-balance wrap-anywhere">{failure.advice}</p>}
     <div className="flex flex-wrap justify-center gap-[var(--space-2)] mt-[var(--space-2)]">
-      {offersRetry(failure) && <Button className="chat-failure-retry" onClick={onRetry}>{t("Try again")}</Button>}
+      {failure.kind !== "signed-out" && <Button className="chat-failure-retry" onClick={onRetry}>{t("Try again")}</Button>}
       {onOpenTerminal && <Button variant="ghost" onClick={onOpenTerminal}>{t("Open Terminal")}</Button>}
     </div>
     {failure.detail !== null && <FailureDetails advice={null} detail={failure.detail} />}

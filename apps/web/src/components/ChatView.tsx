@@ -916,7 +916,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [readPending, conversationRefresh]);
   // no read of this agent's conversation has answered yet (a failed one counts as `loaded`) and nothing of it is on
   // screen: the read has the whole chat to say how it goes
-  const firstRead = state === EMPTY_STATE && agent !== null && sentWaiting.length === 0;
+  const firstRead = state === EMPTY_STATE && agent !== null && timelineRows.length === 0 && sentWaiting.length === 0;
   const loading = firstRead && (error === null ? !loaded : waiting);
   const footer = useMemo(() => <>
       <p className={waitWords === null || (loading && !waiting) ? "visually-hidden" : "chat-inline-state"} role="status">{waitWords}</p>
