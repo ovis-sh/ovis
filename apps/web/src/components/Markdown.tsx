@@ -133,6 +133,20 @@ function useMermaidTheme(): { variables: MermaidThemeVariables; key: string } {
   return stable.current;
 }
 
+/** Where in a chart it was tapped, as parts of its width and height: an SVG is centered in a box of another shape. */
+function tappedSpot(event: MouseEvent<HTMLElement>): { x: number; y: number } | true {
+  const svg = event.currentTarget.querySelector("svg");
+  const [, , width = 0, height = 0] = svg?.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number) ?? [];
+  const box = svg?.getBoundingClientRect();
+  if (box === undefined || !(box.width > 0 && box.height > 0 && width > 0 && height > 0)) return true;
+  const scale = Math.min(box.width / width, box.height / height);
+  const part = (from: number, size: number, drawn: number): number => Math.min(1, Math.max(0, (from - (size - drawn) / 2) / drawn));
+  return { x: part(event.clientX - box.left, box.width, width * scale), y: part(event.clientY - box.top, box.height, height * scale) };
+}
+
+/** Whether the block is the end of a reply still being written: a chart half written does not draw, and is no failure yet. */
+const ArrivingContext = createContext(false);
+
 function MermaidDiagram({ value: written }: { value: string }) {
   const t = useT();
   const { variables, key: theme } = useMermaidTheme();
@@ -140,7 +154,7 @@ function MermaidDiagram({ value: written }: { value: string }) {
   const value = narrow ? narrowFlowchart(written) : written;
   // a diagram drawn before is drawn at once, so the chat list mounting it again keeps its height
   const [shown, setShown] = useState<{ value: string; theme: string; svg: string | null; failed?: true }>(() => ({ value, theme, svg: drawnMermaid(value, theme) }));
-  const [zoomed, setZoomed] = useState(false);
+  const [zoomed, setZoomed] = useState<{ x: number; y: number } | true | null>(null);
   useEffect(() => {
     // runs again when what is shown changes too: a render for another source that lands late is replaced
     if (shown.value === value && shown.theme === theme && (shown.svg !== null || shown.failed)) return;
@@ -164,11 +178,11 @@ function MermaidDiagram({ value: written }: { value: string }) {
   if (svg === null) return <CodeBlock language="mermaid" value={written} state={failed ? "failed" : "loading"} />;
   return (
     <div className="markdown-mermaid-frame relative mb-[var(--space-3)]">
-      <div className="markdown-mermaid flex justify-center overflow-clip cursor-zoom-in [&_svg]:max-w-full [&_svg]:max-h-[var(--chat-image-max-h,24rem)] [&_svg]:h-auto [&_img]:max-w-full [&_img]:max-h-[var(--chat-image-max-h,24rem)] [&_img]:h-auto" onClick={() => setZoomed(true)} dangerouslySetInnerHTML={{ __html: svg }} />
+      <div className="markdown-mermaid flex justify-center overflow-clip cursor-zoom-in [&_svg]:max-w-full [&_svg]:max-h-[var(--chat-image-max-h,24rem)] [&_svg]:h-auto [&_img]:max-w-full [&_img]:max-h-[var(--chat-image-max-h,24rem)] [&_img]:h-auto" onClick={(event) => setZoomed(tappedSpot(event))} dangerouslySetInnerHTML={{ __html: svg }} />
       <button type="button" className="icon-button markdown-mermaid-zoom absolute top-[var(--space-1)] right-[var(--space-1)]" onClick={() => setZoomed(true)} aria-label={t("Enlarge diagram")} title={t("Enlarge diagram")}>
         <Maximize2 aria-hidden="true" />
       </button>
-      {zoomed && <MermaidLightbox svg={svg} onClose={() => setZoomed(false)} />}
+      {zoomed !== null && <MermaidLightbox svg={svg} at={zoomed === true ? undefined : zoomed} onClose={() => setZoomed(null)} />}
     </div>
   );
 }
@@ -462,6 +476,7 @@ function CodeBlock({ language, value, state }: { language: string; value: string
   const { lang: parsedLang, title: fenceTitle } = parseFenceInfo(language);
   const grammar = languageForFence(parsedLang);
   const plain = PLAIN_FENCE.test(parsedLang);
+  const arriving = useContext(ArrivingContext);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -515,6 +530,7 @@ function CodeBlock({ language, value, state }: { language: string; value: string
         </div>
       </div>
       {copyFailed && <p className="markdown-code-error m-0 pt-[var(--space-2)] px-[var(--space-3)] text-danger-text text-xs select-none" role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
+      {state === "failed" && !arriving && <p className="markdown-code-failed select-none m-0 pt-[var(--space-2)] px-[var(--space-4)] text-text-dim text-xs">{t("This diagram could not be drawn, so its source is shown.")}</p>}
       {images !== null && named.some((piece) => typeof piece !== "string")
         ? <pre className="hl-code"><code>{named.map((piece, index) => typeof piece === "string" ? <Fragment key={index}>{linkFilePaths(piece, plain ? open : null)}</Fragment> : <ImageChip key={index} mention={piece} onOpen={images.open} />)}</code></pre>
         : diagram ? <DiagramCode code={shown} open={plain ? open : null} /> : <HighlightedCode code={shown} language={grammar} limit={CHAT_HIGHLIGHT_LIMIT} open={plain ? open : null} />}
@@ -722,7 +738,7 @@ const SettledMarkdownBlock = memo(function SettledMarkdownBlock({
       : parseCachedMarkdown(source, html, visualizations)),
     [source, html, visualizations, active],
   );
-  return <Blocks blocks={blocks} />;
+  return <ArrivingContext.Provider value={active}><Blocks blocks={blocks} /></ArrivingContext.Provider>;
 });
 
 /**

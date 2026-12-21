@@ -6,6 +6,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { parseMarkdown } from "../../../../packages/protocol/markdown.ts";
 import * as markdown from "../../../../packages/protocol/markdown.ts";
 import * as markdownCache from "../lib/markdownCache.ts";
+import * as mermaid from "../lib/mermaid.ts";
 import { SettingsProvider, useSettings } from "../lib/settings.ts";
 import * as svgFigure from "../lib/svgFigure.ts";
 import { PREVIEW_CHUNK_ELEMENTS } from "../lib/textPreview.ts";
@@ -269,4 +270,24 @@ test("streaming Markdown marks its blocks to fade in as they are drawn, except t
   await render("Read before.\n\nNew since.", true);
   expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
   expect(page.container.querySelector("p")).toBe(first);
+});
+
+test("a Mermaid block that does not draw says so above its source, but not while its reply is still being written", async () => {
+  page.setGlobals({ MutationObserver: page.window.MutationObserver });
+  using render = spyOn(mermaid, "renderMermaid").mockRejectedValue(new Error("Parse error"));
+  const source = "```mermaid\nflowchart TD\n  A[host (one)] --> B\n```";
+  const sentence = "This diagram could not be drawn, so its source is shown.";
+  const show = async (streaming: boolean) => {
+    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { children: source, streaming }) }));
+    // the wait before a render, then the chunk and the render itself
+    await act(async () => { jest.advanceTimersByTime(300); });
+    for (let turn = 0; turn < 20 && page.container.querySelector('[data-state="failed"]') === null; turn++) await act(async () => { await Promise.resolve(); });
+    expect(page.one(".markdown-code").getAttribute("data-state")).toBe("failed");
+  };
+  await show(true);
+  expect(render).toHaveBeenCalled();
+  expect(page.container.textContent).not.toContain(sentence);
+  await show(false);
+  expect(page.one(".markdown-code-failed").textContent).toBe(sentence);
+  expect(page.one("pre").textContent).toContain("A[host (one)] --> B");
 });
