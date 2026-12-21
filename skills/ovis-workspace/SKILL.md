@@ -157,7 +157,7 @@ ovis sdk call tasks.report --input '{"id":"TASK_ID","by":"YOUR_PANE","outcome":"
 | --- | --- |
 | A web page: open, use or test it | `ovis sdk guide browser`. Pause as soon as the person takes the page. |
 | Several workers | `ovis sdk guide orchestration`. Checking and merging their work stays with you. |
-| Code tasks for workers | `ovis sdk guide worktrees`: a worktree, a brief and a pull request each |
+| Code tasks for workers | `ovis sdk guide worktrees`: a worktree and a brief each |
 | Another PC the person named | `ovis sdk guide machines`. A build or server that outlives your command is a `jobs.start`. |
 
 ## When it fails

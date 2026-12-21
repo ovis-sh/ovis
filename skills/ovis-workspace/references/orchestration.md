@@ -5,7 +5,7 @@ Any of the agents can coordinate the others. The person's request covers the who
 | The work | Use |
 | --- | --- |
 | Reads only: a review, a search, a second copy of yourself | `tasks.start`: a new tab in your workspace |
-| Changes code | A worktree, a brief and a pull request for each task: `ovis sdk guide worktrees` |
+| Changes code | A worktree and a brief for each task: `ovis sdk guide worktrees` |
 | Is for an agent that is open already | `tasks.assign`, or `sessions.delegate` for a plain reply: `ovis sdk guide agents` |
 | Runs on a named PC | `ovis sdk guide machines` |
 
@@ -41,8 +41,8 @@ to in the same workspace: this groups them, and gives no control and no order.
 | Folder trust for a worktree you made in this run from your own repository | Answer it | The person |
 | Folder trust for any other folder | The person | The person |
 | A sign-in, a secret, a payment, a deploy or a release | The person | The person |
-| A push or a pull request of that worker's own branch, in the repository of this run | Answer it | The person |
-| Any other publishing or messaging outside: a push to the default branch or another repository, a force push and a merge included | The person | The person |
+| A push or a pull request of that worker's own branch, in the repository of this run, that its brief asks for | Answer it | The person |
+| Any other publishing or messaging outside: a push its brief does not ask for, one to the default branch or another repository, a force push and a merge included | The person | The person |
 | Deleting anything this run did not create | The person | The person |
 | Raising permissions, or a choice that lasts ("always", "don't ask again", "for this session") | The person | The person |
 | A card you cannot read in full, or anything outside the brief or folder | The person | The person |

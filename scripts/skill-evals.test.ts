@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evaluate, namedCommands, playRun, type Evals } from "./skill-evals.ts";
@@ -142,6 +142,27 @@ describe("skill evals", () => {
       { name: "ovis-skill-evals-no-such-tool on PATH", problem: "ovis-skill-evals-no-such-tool is not on PATH" },
       { name: "GUIDE.md says \"# Gone\"", problem: "GUIDE.md no longer says \"# Gone\"" },
     ]);
+  });
+});
+
+describe("the sample briefs of the workspace skill", () => {
+  const folder = join(import.meta.dir, "../skills/ovis-workspace");
+  const guides = [join(folder, "SKILL.md"), ...readdirSync(join(folder, "references")).map((name) => join(folder, "references", name))].map((path) => readFileSync(path, "utf8"));
+  const samples = guides.flatMap((guide) => [...guide.matchAll(/^( *)(`{3,})[^\n]*\n([\s\S]*?)^\1\2$/gm)].map((match) => match[3]!));
+
+  test("tell a worker to push or open a pull request only where the person asked for it", () => {
+    const publishing = samples.flatMap((sample) => sample.split("\n")).filter((line) => /\bpush\b|pull request/i.test(line));
+    expect(publishing.length).toBeGreaterThan(0);
+    expect(publishing.filter((line) => !/^Only when the person or their standing instructions ask for it: /.test(line))).toEqual([]);
+  });
+
+  test("hand over a brief in the prompt itself, for a repository that ignores no folder", () => {
+    // each sample input is JSON that a call takes as it stands
+    const inputs = samples.flatMap((sample) => [...sample.matchAll(/--input '(\{[^']*\})'|<<'JSON'\n([\s\S]*?)\n *JSON$/gm)])
+      .map((match) => JSON.parse(match[1] ?? match[2]!) as { prompt?: string });
+    const inline = inputs.flatMap(({ prompt }) => prompt?.includes("## Finish") ? [prompt] : []);
+    expect(inline).toHaveLength(1);
+    expect(inline[0]).not.toMatch(/brief\.md|report\.md/);
   });
 });
 

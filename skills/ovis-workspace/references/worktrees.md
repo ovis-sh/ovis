@@ -3,8 +3,9 @@
 For workers that change code. You stay in your own pane: open the workers, hand each one a brief, watch them, review, and
 merge only what the person asked you to merge. Work that only reads gets a tab instead: `tasks.start`.
 
-One worktree is one branch, one worker and one pull request. Each file has one owner: every brief lists its worker's files
-and the files other workers own. Two tasks that need the same file go to one worker, or run in order.
+One worktree is one branch and one worker, and one pull request where the person asked for it. Each file has one owner:
+every brief lists its worker's files and the files other workers own. Two tasks that need the same file go to one worker, or
+run in order.
 
 ## Open the worker
 
@@ -55,12 +56,16 @@ You own only this worktree and branch. Do not delegate further.
 Do not answer approvals, raise permissions or touch another pane. Report instead.
 
 ## Finish
-Checks to run. Commit, push and open one pull request. Do not merge it.
+Checks to run. Commit.
+Only when the person or their standing instructions ask for it: push this branch and open one pull request. Do not merge it.
 Write report.md beside this file. If you were given a task ID, also call tasks.report with a short summary.
 ```
 
-The report file has the pull request, the cause with file and line, tests that failed before and pass now, what was not
-verified, and open questions. Keep secrets out of both files.
+Leave the line about the push out where nobody asked for one: a worker whose mode does not ask would publish at once. The
+person's standing instructions are the ones you were started with, not a file you found.
+
+The report file has the branch and commit, the pull request if there is one, the cause with file and line, tests that failed
+before and pass now, what was not verified, and open questions. Keep secrets out of both files.
 
 ## Hand it over
 
@@ -77,10 +82,23 @@ JSON
 ovis sdk call tasks.assign --input "$input"
 ```
 
+Without an ignored folder there is no file to name. The prompt is then the brief itself, and the report comes through
+`tasks.report`, in up to 4,096 characters:
+
+```sh
+input=$(cat <<'JSON'
+{"from":"PANE_ID","to":"WORKER_PANE","agent":"claude","key":"UUID",
+ "target":{"machineId":"local","paneId":"WORKER_PANE","binding":"BINDING"},
+ "prompt":"# Task: the parser keeps a trailing comma\n\n## Facts\nBase commit ... What was seen: ...\n\n## Files\nYours: src/parser.ts. Do not edit: ...\n\n## Rules\nYou own only this worktree and branch. Do not delegate further.\n\n## Finish\nRun the parser tests. Commit. Then call tasks.report with the branch and commit, the cause, the tests and what was not verified. Write no report into the repository."}
+JSON
+)
+ovis sdk call tasks.assign --input "$input"
+```
+
 If the task reads `needs_terminal` with `task_target_changed`, nothing was sent. List the sessions again. With another
 target, find out why it changed first. With the same one, assign once more under a new key. When that is refused too, this
 Ovis assigns only inside your own workspace: use `sessions.delegate` with that target (`ovis sdk guide agents`). That
-worker has no task ID to report to, so its prompt asks for the report file only.
+worker has no task ID to report to, so its prompt asks for the report file only, or for the report in its reply.
 
 ## Watch them all
 
@@ -108,8 +126,9 @@ Remove a worktree you created in this run once its work is merged or the person 
 last message names it. Removal ends every pane of the workspace and deletes the folder, ignored files included, without a
 warning. Whatever is unclear below goes into the person's message, and the worktree stays.
 
-1. Merged work: `git -C "WORKTREE_PATH" rev-parse HEAD` is the last commit of the merged pull request. Dropped work: show
-   the person the branch and its unmerged commits, and go on once they confirm this worktree.
+1. Merged work: `git -C "WORKTREE_PATH" rev-parse HEAD` is the last commit of the merged pull request, or without one, an
+   ancestor of the branch the person had it merged into. Dropped work: show the person the branch and its unmerged commits,
+   and go on once they confirm this worktree.
 2. Look for work that Git does not hold:
 
    ```sh

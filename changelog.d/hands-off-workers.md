@@ -1,8 +1,8 @@
 ### Added
 - Tell an agent to run its workers without you ("do it yourself", "don't ask me") and it answers their ordinary prompts
-  itself, one at a time, a push or pull request of a worker's own branch included. Sign-ins, secrets, payments, deploys,
-  releases, merges, other publishing, deletions and raised permissions still come to you, and only your own message can
-  start such a run.
+  itself, one at a time, including a push or pull request you asked for, of a worker's own branch. Sign-ins, secrets,
+  payments, deploys, releases, merges, other publishing, deletions and raised permissions still come to you, and only
+  your own message can start such a run.
 
 ### Changed
 - Agents started by another agent or a script (`ovis sdk`, `ovis mcp`) use the permission you saved for them in Settings →

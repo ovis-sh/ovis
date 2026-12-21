@@ -18,9 +18,13 @@ assignments as the work needs. Either keeps its conversation, model and permissi
 
 3. Read the row again for each new assignment. After a lost answer send the identical request with the original key.
 
-A busy worker gets the task once it is idle. When the person switched the conversation, or the match stays unclear, leave the
-tab alone and tell them: a replacement would not have its context. A prompt during a task goes by
-`ovis sdk guide orchestration`, and the task keeps its ID.
+A busy worker is refused, not queued, on herdr and herdr-core alike: the task ends as `needs_terminal` with
+`task_worker_busy`, and nothing was sent. Wait until `sessions.list` shows it idle, then assign again with a new key.
+Background work counts as busy. After its last turn failed a worker stays refused, even where it reads idle: in place of
+your own, start a new one.
+
+When the person switched the conversation, or the match stays unclear, leave the tab alone and tell them: a replacement
+would not have its context. A prompt during a task goes by `ovis sdk guide orchestration`, and the task keeps its ID.
 
 For an Antigravity tab that runs commands without repeated approvals, the person opens it with **Run without asking**.
 Auto can still ask, and folder trust is a separate question.
