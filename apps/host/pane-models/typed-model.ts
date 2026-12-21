@@ -65,6 +65,8 @@ export interface TypedModelSources {
    * null): the card answered and whether that answer was final, or null where no such dialog shows.
    */
   confirm?(label: string, card: string | null): Promise<{ card: string; answered: boolean } | null>;
+  /** the agent's latest refusal of a change as of the last `reported`, by an id of its own, or null: only a new one answers this change */
+  refusal?(): { readonly id: string; readonly text: string } | null;
   readonly confirmMs?: number;
   /** what a pick is answered with where nothing could be read to confirm it against */
   readonly unread: string;
@@ -113,7 +115,9 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
       const before = await reported(offered);
       if (before === null) throw new ModelChangeFailed(sources.unread);
       if (says(before)) return;
+      const refusedBefore = sources.refusal?.()?.id;
       const refused = await sources.type("model" in change ? `/model ${change.model}` : `/effort ${change.effort}`, change);
+      if (refused?.code === "unconfirmed") throw new ModelChangeUnconfirmed(`${agent} may have taken the change; check its terminal`);
       if (refused) throw new ModelChangeFailed(notTyped[refused.code] ?? refused.message);
       const deadline = Date.now() + (sources.confirmMs ?? CONFIRM_MS);
       // the confirmation dialog this pick saw first, and whether it is settled: answered, or gone unanswered (the
@@ -124,6 +128,8 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
       let asking = false;
       for (;;) {
         if (says(await reported(offered))) return;
+        const refusal = sources.refusal?.();
+        if (refusal && refusal.id !== refusedBefore) throw new ModelChangeFailed(`${agent} refused the change: ${refusal.text}`);
         if (!settled && choice && sources.confirm) {
           const seen = await sources.confirm(choice.choice.label, card);
           settled = seen === null ? card !== null : seen.answered;

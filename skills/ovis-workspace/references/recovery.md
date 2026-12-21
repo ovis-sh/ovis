@@ -23,23 +23,24 @@
 
 ## A prompt left in the box
 
-A task can read `unknown` because its prompt was typed and never submitted. Only for a worker you opened or the person
-chose for this task, and never by sending the prompt again:
+A task can read `unknown` because its prompt was typed and never submitted. You may press Enter once, and only in a tab
+**you opened in this run** (`tasks.start` or `workspaces.worktrees_create`), whose pane ID your own call returned.
+In a tab the person opened or chose, press nothing: name it and offer its Terminal. Never send the prompt again.
 
-1. Read `sessions.list`. The pane, `terminalId`, agent and `target` are the ones you assigned to, and the
-   worker is idle.
-2. Read the screen and the conversation:
+1. Read `sessions.list`. The pane, `terminalId`, agent and `target` are the ones you assigned to, and the worker is idle.
+2. Read the conversation back to before the assignment, following `cursor` with `before` as far as that takes. If your
+   prompt is a turn anywhere, it was delivered: stop here and follow the task.
+3. Read the live screen. `detection` is the screen as the agent draws it now, even if someone scrolled up:
 
    ```sh
-   ovis sdk call terminals.read --input '{"paneId":"WORKER_PANE","source":"visible"}'
-   ovis sdk call sessions.read --input '{"paneId":"WORKER_PANE","prompts":3}'
+   ovis sdk call terminals.read --input '{"paneId":"WORKER_PANE","source":"detection"}'
    ```
 
-3. Go on only with proof of all of these: the conversation does not hold your prompt; the input box
-   holds your prompt from its first to its last word (the line Ovis adds with the task ID included) and nothing
-   else; no question, approval, trust prompt or menu is open. A collapsed `[Pasted text]`, a box cut off by
-   the screen, or one extra word is not proof.
-4. Read the screen once more. If it is unchanged, press Enter once:
+   Go on only if the input box holds your prompt from its first to its last word (the line Ovis adds with the task ID
+   included) and nothing else, with no question, approval, trust prompt or menu open. A collapsed `[Pasted text]`,
+   a box cut off by the screen, or one extra word is not proof.
+4. Run step 1 and the read of step 3 again, right before the key and with nothing in between. If anything differs, stop.
+   Then, once:
 
    ```sh
    ovis sdk call terminals.keys --input '{"paneId":"WORKER_PANE","keys":["enter"]}'
@@ -48,5 +49,5 @@ chose for this task, and never by sending the prompt again:
 5. Confirm in `sessions.read` that your prompt is now a turn, then follow the same task ID and the report file. The task
    can stay `unknown` while the worker works.
 
-Without that proof, or if one Enter changed nothing, stop: name the tab and offer the person its Terminal. Never
-press it twice, clear the box or type over it.
+The key itself checks nothing, so any doubt means stop. If one Enter changed nothing, name the tab and offer the
+person its Terminal. Never press it twice, clear the box or type over it.

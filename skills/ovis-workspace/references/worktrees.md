@@ -43,7 +43,7 @@ Put long instructions in a file inside the worker's worktree, not in the prompt.
 project already ignores, so that the brief is never committed. Check before you write:
 
 ```sh
-git -C WORKTREE_PATH check-ignore .omo/run/brief.md
+git -C "WORKTREE_PATH" check-ignore .omo/run/brief.md
 ```
 
 It prints the path when it is ignored. With no ignored folder, ask the person where it should go. Do not edit
@@ -74,10 +74,17 @@ pass now, what was not verified, and open questions. Keep secrets out of both fi
 
 ## Hand it over
 
-Encode the row's whole `target` with a JSON encoder. The prompt only names the file.
+Copy the row's whole `target` object as `sessions.list` printed it, quotes and backslashes included. The
+quoted heredoc keeps the shell from changing it. The prompt only names the file.
 
 ```sh
-ovis sdk call tasks.assign --input '{"from":"PANE_ID","to":"WORKER_PANE","agent":"claude","target":TARGET,"key":"UUID","prompt":"Read .omo/run/brief.md in this folder and carry out that task, following its rules. When done, write .omo/run/report.md."}'
+input=$(cat <<'JSON'
+{"from":"PANE_ID","to":"WORKER_PANE","agent":"claude","key":"UUID",
+ "target":{"machineId":"local","paneId":"WORKER_PANE","binding":"BINDING"},
+ "prompt":"Read .omo/run/brief.md in this folder and carry out that task, following its rules. When done, write .omo/run/report.md."}
+JSON
+)
+ovis sdk call tasks.assign --input "$input"
 ```
 
 If the task reads `needs_terminal` with `task_target_changed`, nothing was sent. List the sessions
@@ -115,26 +122,54 @@ Merge only what the person asked you to merge, in dependency order and by the pr
 
 Remove a worktree only if you created it in this task, and its work is merged or the person dropped it.
 
-1. The worker is idle with no open task, and `git -C WORKTREE_PATH status --porcelain` prints nothing.
-2. Merged work: `git -C WORKTREE_PATH rev-parse HEAD` is the last commit of the merged pull request.
+Removal ends every pane of the workspace and deletes the folder, ignored files included. Neither gives a warning.
+
+1. Merged work: `git -C "WORKTREE_PATH" rev-parse HEAD` is the last commit of the merged pull request.
    Dropped work: show the person the branch and its unmerged commits, and go on only when they confirm this worktree.
-3. Copy the brief and the report if they are still needed. Ignored files go with the folder, without a warning.
-4. Read the workspace's row in `workspaces.list` again. `worktree.checkout_path` must be your `path`.
-   Pass it, and `worktree.git_id` when the row has one:
+2. Look for work that Git does not hold:
+
+   ```sh
+   git -C "WORKTREE_PATH" status --porcelain --ignored
+   ```
+
+   A line without `!!` is unsaved work: stop. For each `!!` line, look inside the folder it names. Copy your brief and
+   the report out first. Only those copies, and what the project's own install or build makes again, may be lost.
+   For any other file, `.env` and notes included, stop and ask the person.
+3. Nobody else is there. In `terminals.list`, the worker's pane is the only row of that `workspace_id`, and no other row has a
+   `cwd` or `foreground_cwd` in the folder. Its worker is idle with no open task and no background work. Then look for other programs:
+
+   ```sh
+   lsof -a -d cwd | grep -F "WORKTREE_PATH"
+   ```
+
+   Only the worker's own processes may show. If `lsof` is missing, or you cannot tell whose a process is, ask the person.
+4. Read the workspace's row in `workspaces.list`. `worktree.checkout_path` must be your `path`. herdr does not check
+   the two `expected` fields, so this read is the only check there. Pass them all the same, with
+   `worktree.git_id` when the row has one:
 
    ```sh
    ovis sdk call workspaces.worktrees_remove --input '{"workspaceId":"WORKTREE_WORKSPACE","expectedCheckout":"WORKTREE_PATH","expectedGitId":"GIT_ID"}'
    ```
 
-It closes the workspace, deletes the folder and keeps the branch. If it refuses with
-`dirty_worktree_requires_force` or `worktree_target_changed`, stop and tell the person. Never pass `force`, and
-never run `git worktree prune`.
+Run steps 2 to 4 together, right before the removal, and again if the person was in between. The branch stays.
+On any error, stop and tell the person. Never pass `force`, and never run `git worktree prune`.
 
 ## Change a model later
 
 `sessions.set_model` types Claude Code's own `/model`, which **also saves the choice as the default for the
 person's new Claude sessions**. `sessions.set_reasoning` can do the same with `/effort`. Prefer the launch
 arguments above. For a worker that already runs, tell the person about the default and get their word first.
+
+Read `sessions.model` first, check that the pane still shows your worker, and pass the `binding` it returned on
+**every** model or effort change. Without it, the change reaches whatever conversation the pane shows by then.
+
+```sh
+ovis sdk call sessions.model --input '{"paneId":"WORKER_PANE"}'
+ovis sdk call sessions.set_model --input '{"paneId":"WORKER_PANE","binding":"BINDING","model":"MODEL_ID"}'
+```
+
+The answer carries the binding for the next change. After a refusal or a switched conversation, read
+`sessions.model` again and check whose conversation it is before you use the new one.
 
 - Success with `applied: true` is the agent's own confirmation.
 - `outcome_unknown`: the command went out and nothing confirmed it. Read `sessions.model`, or the screen, before

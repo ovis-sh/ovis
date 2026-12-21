@@ -77,11 +77,12 @@ export class InputController {
     return session.write(data, hand);
   }
 
-  async terminalCommand(writer: Writer, paneId: string, text: string, idle: boolean): Promise<void> {
+  /** `atWrite` runs right as the line goes to hc: what it throws keeps the line from going. */
+  async terminalCommand(writer: Writer, paneId: string, text: string, idle: boolean, atWrite: () => void): Promise<void> {
     const hand = this.ledger.handOff(paneId, writer);
     await handOverHeld(hand, begin => coreConnection().call("terminal.send", {
       terminal: paneId, text, ...(idle && { if: "idle" as const }),
-    }, undefined, undefined, begin), lostAtHc);
+    }, undefined, undefined, begin), lostAtHc, atWrite);
   }
 
   liveRequest(paneId: string, writer: Writer): boolean {

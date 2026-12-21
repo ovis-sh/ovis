@@ -22,7 +22,9 @@ export class ModelChangeUnconfirmed extends ModelChangeFailed {
   }
 }
 
-export type CommandRefusalCode = "busy" | "waiting_human" | "taken_over" | "bad_request" | "unsupported" | "unavailable";
+export type CommandRefusalCode = "busy" | "waiting_human" | "taken_over" | "bad_request" | "unsupported" | "unavailable"
+  /** the line went and its answer was lost: it may have been typed */
+  | "unconfirmed";
 
 export interface CommandRefusal {
   readonly code: CommandRefusalCode;

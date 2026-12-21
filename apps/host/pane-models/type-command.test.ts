@@ -3,7 +3,7 @@ import * as runtime from "../herdr-core/runtime.ts";
 import { typeTerminalCommand, useTerminalCommandDeps } from "./type-command.ts";
 import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
-import { HcError } from "../../../packages/hc/connection.ts";
+import { HcError, HcReplyError } from "../../../packages/hc/connection.ts";
 
 // what hc says of the pane, read before the checks and once more right before the keys
 type Shown = { state: "idle" | "done" | "working" | "blocked"; pid: number; finished?: number };
@@ -112,11 +112,35 @@ it.each([
   }
 });
 
+it.each([
+  ["a dialog over the box", "busy"],
+  ["an approval", "waiting_human"],
+] as const)("looks at the box and the approvals again as the line goes: %s that came during the last look at the agent gets no command", async (change, code) => {
+  reads = [{ state: "idle", pid: 7 }];
+  let empty = true, looks = 0;
+  useTerminalCommandDeps({ heldApprovals: () => held, freeInput: async () => {}, inputEmpty: async () => empty });
+  const typing = typeTerminalCommand("t1", "claude", "/model x", async () => {
+    if (++looks === 2) { if (change === "an approval") held = [{}]; else empty = false; }
+    return true;
+  });
+  expect(await typing).toMatchObject({ code });
+  expect([looks, sent]).toEqual([2, []]);
+});
+
+it("tells a line the core refused, or that never went, from one whose answer was lost", async () => {
+  reads = [{ state: "idle", pid: 7 }];
+  sendLost = new HcReplyError("invalid", "refused");
+  expect(await typeTerminalCommand("t1", "claude", "/model x", atPrompt)).toMatchObject({ code: "unavailable" });
+  core.mockReturnValueOnce({ call: async () => terminal(reads[0]!) } as never).mockReturnValueOnce({ call: async () => terminal(reads[0]!) } as never)
+    .mockReturnValueOnce({ call: async () => { throw new HcError("unavailable", "no hello"); } } as never);
+  expect(await typeTerminalCommand("t1", "claude", "/model x", atPrompt)).toMatchObject({ code: "unavailable" });
+});
+
 it("leaves the pane with no typing lease to grant after a line hc never answered here (r3 #4a)", async () => {
   reads = [{ state: "idle", pid: 7 }];
   sendLost = new HcError("timeout", "hc terminal.send timed out after 30000ms");
   try {
-    expect(await typeTerminalCommand("t1", "claude", "/model x", atPrompt)).toMatchObject({ code: "unavailable" });
+    expect(await typeTerminalCommand("t1", "claude", "/model x", atPrompt)).toMatchObject({ code: "unconfirmed" });
     const told: string[] = [];
     typingLeases.request("t1", "viewer", (frame) => told.push(frame.type));
     expect(told).toEqual(["lease-end"]);

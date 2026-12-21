@@ -18,6 +18,7 @@ import * as claude from "./claude-model.ts";
 import { useTerminalCommandDeps } from "./type-command.ts";
 import { PI_BRIDGE_MODEL_VERSION } from "../../../packages/protocol/pi-ask-bridge.ts";
 import { handlePaneModelRequest } from "../panes/pane-model.ts";
+import { HcError } from "../../../packages/hc/connection.ts";
 import { inputLedger } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
 import { paneControl, type PaneLane, terminalModelReason } from "./pane-control.ts";
@@ -302,7 +303,6 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
 
   it.each([
     ["the pane went to another session", "unwritten:s1", "s2"],
-    ["the unwritten conversation is not the pane's session", "unwritten:other", "s1"],
     ["the written conversation gave way to another", "first", "s1"],
   ])("says a typed change is not confirmed, never that it failed, where %s", async (_name, history, after) => {
     const paneId = freshPane();
@@ -313,6 +313,54 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     const binding = (await json(await route(paneId))).body["binding"];
     expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({ status: 409, body: { error: { code: "outcome_unknown" } } });
     expect(sent).toEqual(["/model m2"]);
+  });
+
+  it("takes up only the first history a fresh Claude wrote: one that replaced it since proves nothing", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: showing("s1", "claude") });
+    let now = UNUSED, polls = -1;
+    claudeTerminal(() => {
+      if (polls >= 0 && ++polls > 1) now = { model: "m2", history: "B" };
+      return now;
+    }, () => { now = { model: "m1", history: "A" }; polls = 0; });
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({ status: 409, body: { error: { code: "outcome_unknown" } } });
+  });
+
+  it.each(["unwritten:launch:pane:1", "unwritten:other"])("types nothing into a Claude whose session is not identified yet (%s)", async (history) => {
+    for (const pane of [{ agent: "claude" }, showing("s1", "claude")]) {
+      const paneId = freshPane();
+      panes({ [paneId]: pane });
+      const sent: string[] = [];
+      claudeTerminal(() => ({ model: null, history }), text => sent.push(text));
+      const binding = (await json(await route(paneId))).body["binding"];
+      expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({ status: 409, body: { error: { code: "model_change_failed" } } });
+      expect(sent).toEqual([]);
+    }
+  });
+
+  it("reports Claude's own \"model not changed\" as a refusal, and not one that stood before the pick", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: showing("s1", "claude") });
+    const notice = (ts: string) => ({ role: "user" as const, ts, parts: [{ kind: "notice" as const, text: "API error: 400 · model not changed", source: "local-command" as const }] });
+    let turns = [notice("2026-12-22T00:00:00Z")], model = "m1", refuses = true;
+    claudeTerminal(() => ({ model, history: "first" }), () => { if (refuses) turns = [...turns, notice("2026-12-22T00:00:09Z")]; else model = "m2"; });
+    spy(conversation, "paneConversation", async () => ({ metadata: { model, reasoning_effort: null }, history_id: "first", source: "claude-transcript", turns, cursor: null, version: "1" }));
+    const listed = await json(await route(paneId));
+    expect(listed.body["current"]).toEqual({ model: "m1", effort: null });
+    expect(await json(await route(paneId, { binding: listed.body["binding"], model: "m2" }))).toEqual({ status: 409, body: { error: { code: "model_change_failed", message: "Claude Code refused the change: API error: 400 · model not changed" } } });
+    refuses = false;
+    expect((await route(paneId, { binding: listed.body["binding"], model: "m2" }))!.status).toBe(200);
+  });
+
+  it("says a change is not confirmed where the core's answer to the typed line was lost", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: showing("s1", "claude") });
+    let model = "m1";
+    claudeTerminal(() => ({ model, history: "first" }), () => { model = "m2"; throw new HcError("timeout", "hc terminal.send timed out"); });
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect(await json(await route(paneId, { binding, model: "m2" }))).toMatchObject({ status: 409, body: { error: { code: "outcome_unknown" } } });
+    expect((await json(await route(paneId))).body["current"]).toEqual({ model: "m2", effort: null });
   });
 
   it("requires fresh Claude history at the write gate even when the last read succeeded", async () => {
