@@ -17,18 +17,34 @@ describe("SessionHistory", () => {
     try { await page.close(); } finally { mock.restore(); }
   });
 
-  async function show(agents: typeof pi[], sessions: Promise<Response>) {
+  async function show(agents: typeof pi[], sessions: Promise<Response>, select: (pane: string, view?: "terminal") => void = () => {}) {
     spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
       const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/tab/create")) return Response.json({ workspace_id: "w1", pane_id: "t2", agent_started: false, error: { code: "agent_start_failed", message: "Start timed out" } });
       return url.includes("/agents") ? Response.json({ agents }) : sessions;
     }, { preconnect: globalThis.fetch.preconnect }));
     const workspace: WorkspaceInfo = { workspace_id: "w1", label: "release", active_tab_id: "w1:t1", number: 1, pane_count: 1, tab_count: 1, agent_status: "idle", focused: false };
-    await page.render(<SettingsProvider><MachineContext.Provider value="local"><SessionHistory workspace={workspace} panes={[]} agent="pi" onClose={() => undefined} onSelectPane={() => undefined} onResumed={() => undefined} /></MachineContext.Provider></SettingsProvider>);
+    await page.render(<SettingsProvider><MachineContext.Provider value="local"><SessionHistory workspace={workspace} panes={[]} agent="pi" onClose={() => undefined} onSelectPane={select} onResumed={() => undefined} /></MachineContext.Provider></SettingsProvider>);
   }
 
   it("renders the next action when the selected agent has no saved sessions", async () => {
     await show([pi, codex], Promise.resolve(Response.json({ workspace_id: "w1", agent: "pi", cwd: "/repo", sessions: [] })));
     expect(page.window.document.body.textContent).toContain("No earlier Pi sessions in this folder. Choose another agent.");
+  });
+
+  it("offers the new terminal in place of another resume when the launch is unconfirmed", async () => {
+    const select = mock((_pane: string, _view?: "terminal") => {});
+    await show([pi], Promise.resolve(Response.json({ workspace_id: "w1", agent: "pi", cwd: "/repo", sessions: [{
+      id: "sess-1", title: "Review", firstMessage: null, updatedAt: null,
+      store: "default", resume: { argv: ["pi", "--resume", "sess-1"], cwd: "/repo" },
+    }] })), select);
+    const button = () => document.querySelector<HTMLButtonElement>(".session-action")!;
+    await act(async () => { button().click(); });
+    expect(document.querySelector(".session-error")?.textContent).toContain("Start timed out");
+    expect(button().textContent).toBe("Open Terminal");
+    expect(select).not.toHaveBeenCalled();
+    await act(async () => { button().click(); });
+    expect(select).toHaveBeenCalledWith("t2", "terminal");
   });
 
   it.each(["picker", "close"])("hands focus to the first session only from the agent picker (focus on %s)", async (focus) => {

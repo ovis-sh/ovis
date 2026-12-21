@@ -34,7 +34,7 @@ export interface SessionHistoryProps {
   recent?: readonly RecentResume[];
   onClose: () => void;
   /** browser selection only: herdr's focus stays where it is */
-  onSelectPane: (paneId: string) => void;
+  onSelectPane: (paneId: string, view?: "terminal") => void;
   onResumed: (opened: TabCreated, session: { agent: SessionHistoryAgent; id: string; store: string }) => void;
 }
 
@@ -53,6 +53,7 @@ export function SessionHistory({ paused = false, workspace, machineName, panes, 
   const [kinds, setKinds] = useState<AgentKind[]>([]);
   const [answer, setAnswer] = useState<SessionHistoryResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<{ key: string; pane: string } | null>(null);
   const [busyRetry, setBusyRetry] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -108,6 +109,7 @@ export function SessionHistory({ paused = false, workspace, machineName, panes, 
     if (!keepRows.current) setAnswer(null);
     keepRows.current = false;
     setError(null);
+    setUnconfirmed(null);
     setBusyRetry(false);
     readSessionHistory(() => fetchSessionHistory(workspace.workspace_id, agent, sourcePaneId), agent, { signal: controller.signal }).then(
       (listing) => { if (!cancelled) { setAnswer(listing); setRelisting(false); } },
@@ -155,11 +157,17 @@ export function SessionHistory({ paused = false, workspace, machineName, panes, 
     if (started === null) return;
     setPending(rowKey(row));
     setError(null);
+    setUnconfirmed(null);
     setRelisted(false);
     started.then(
       (opened) => {
         if ("opened" in opened) { setPending(null); onSelectPane(opened.opened); return; }
-        if (opened.agent_started === false && opened.error) { setPending(null); setError(opened.error.message); return; }
+        if (opened.agent_started === false) {
+          setPending(null);
+          setUnconfirmed({ key: rowKey(row), pane: opened.pane_id });
+          setError([t("Ovis couldn't confirm the resume. Check the new terminal before trying again."), opened.error?.message].filter(Boolean).join(" "));
+          return;
+        }
         onResumed(opened, { agent, id: row.id, store });
       },
       (reason: unknown) => failed(row, reason),
@@ -226,7 +234,9 @@ export function SessionHistory({ paused = false, workspace, machineName, panes, 
                       </span>
                       <span className="session-meta flex flex-none flex-col items-end gap-1">
                         {when && <time className="session-time whitespace-nowrap text-meta tabular-nums text-text-dim" dateTime={row.updatedAt} title={when.title}>{when.label}</time>}
-                        {shown || withheld ? (
+                        {unconfirmed?.key === key ? (
+                          <Button className="session-action" disabled={pending !== null || relisting} onClick={() => onSelectPane(unconfirmed.pane, "terminal")}>{t("Open Terminal")}</Button>
+                        ) : shown || withheld ? (
                           <span className="session-actions flex items-center gap-2 max-[640px]:flex-col max-[640px]:items-end max-[640px]:gap-1">
                             <UiBadge tone="neutral" className="pill">{t("Already open")}</UiBadge>
                             <Button className="session-action" disabled={pending !== null || relisting || shown === undefined} aria-label={t("Open the pane showing {title}", { title })} onClick={() => { if (shown) onSelectPane(shown.pane_id); }}>{t("Open")}</Button>
