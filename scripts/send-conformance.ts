@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { agentPrompt, layoutSetSplitRatio, paneRead, paneSendKeys, paneSendText, paneSplit, sessionSnapshot, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
+import { gotoFirstLoad } from "./browser-page.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 import { isAgentAtRest, isAgentBusy } from "../packages/protocol/agent-status.ts";
 import { AGENT_KINDS, agentProfile, type AgentKind, type AgentProfile } from "./send-conformance/agents.ts";
@@ -413,8 +414,7 @@ async function withheldSteps(agent: AgentPane, item: SendCase, composer: ReturnT
 let origin = "";
 async function showPane(page: Page, pane: string): Promise<void> {
   await page.evaluate((id) => localStorage.setItem(`ovis:view:${id}`, "chat"), pane);
-  await page.goto(`${origin}/?pane=${encodeURIComponent(pane)}`);
-  await page.locator(".conn-live").waitFor();
+  await gotoFirstLoad(page, `${origin}/?pane=${encodeURIComponent(pane)}`, { waitFor: ".conn-live" });
   await composerOf(page).box.waitFor();
 }
 

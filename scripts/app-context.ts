@@ -12,6 +12,13 @@ import type { Browser, BrowserContext, BrowserContextOptions, Page } from "playw
  */
 export const APP_CONTEXT = { serviceWorkers: "block", locale: "en-US" } as const satisfies BrowserContextOptions;
 
+/**
+ * Budget for a page's first navigation and readiness wait (`.conn-live` or first rendered view),
+ * where parallel CI workers on 4-core runners compile and boot the app. Only that first load gets
+ * this budget; every later wait and measured limit keeps the page's own shorter default timeout.
+ */
+export const FIRST_LOAD_TIMEOUT_MS = 45_000;
+
 /** Pages of an appContext context that have not been sent anywhere yet: no goto, no setContent. */
 const fresh = new WeakSet<Page>();
 
@@ -45,7 +52,10 @@ export async function appContext(browser: Browser, overrides: BrowserContextOpti
   context.on("page", (page) => {
     fresh.add(page);
     const goto = page.goto.bind(page);
-    page.goto = (url, options) => { fresh.delete(page); return goto(url, options); };
+    page.goto = (url, options) => {
+      const first = fresh.delete(page);
+      return goto(url, first && options?.timeout === undefined ? { ...options, timeout: FIRST_LOAD_TIMEOUT_MS } : options);
+    };
     const setContent = page.setContent.bind(page);
     page.setContent = (html, options) => { fresh.delete(page); return setContent(html, options); };
   });

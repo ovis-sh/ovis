@@ -10,6 +10,7 @@ import { herdrRpc, paneScrollInfo, workspaceClose, workspaceCreate } from "../ap
 import { omoSessionFolder } from "../apps/host/agents/omo/omo.ts";
 import { KEY_BAR_FULL_ITEMS } from "../apps/web/src/lib/keyBar.ts";
 import { FLING_STOPPED_MS } from "../apps/web/src/lib/touchFling.ts";
+import { gotoFirstLoad, waitForFirstLoad } from "./browser-page.ts";
 import { chromePath } from "./chrome-path.ts";
 import { unlessGone } from "./response-gone.ts";
 import { shownRows } from "./shown-rows.ts";
@@ -112,7 +113,7 @@ process.stdout.write(Array.from({ length: 400 }, (_, n) => "history " + n + "\\r
       await route.continue();
     });
     const metrics = delayed ? null : page.waitForResponse(response => response.url().includes("/pane/scroll?"));
-    await page.goto(`http://127.0.0.1:${server.port}/?pane=${encodeURIComponent(pane)}`);
+    await gotoFirstLoad(page, `http://127.0.0.1:${server.port}/?pane=${encodeURIComponent(pane)}`);
     if (!delayed) await metrics;
     const body: { snapshot: SessionSnapshot } = await (await page.request.get(`http://127.0.0.1:${server.port}/api/session`)).json();
     const reported = body.snapshot.panes.find((item: { pane_id: string }) => item.pane_id === pane);
@@ -120,7 +121,7 @@ process.stdout.write(Array.from({ length: 400 }, (_, n) => "history " + n + "\\r
     if (omo) assert.equal(reported.agent, "omo");
     else assert.equal(reported.agent, undefined);
     if (omo) assert.equal(reported.agent_status, "blocked");
-    await page.locator(".conn-live").waitFor();
+    await waitForFirstLoad(page);
     await page.getByText("Waiting for terminal input…", { exact: true }).waitFor({ state: "hidden" });
     await page.locator(shownRows(), { hasText: "FIXTURE_READY" }).waitFor();
     const screen = page.locator(".xterm-screen").first();

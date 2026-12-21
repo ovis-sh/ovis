@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { Browser } from "playwright-core";
+import { gotoFirstLoad, waitForFirstLoad } from "./browser-page.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { chromePath } from "./chrome-path.ts";
 import { shownRows } from "./shown-rows.ts";
@@ -85,7 +86,7 @@ export async function checkTerminalInput(browser: Browser, origin: string, pane:
     assert.equal(sent.length, beforeFocus, "focus does not submit or send terminal input");
 
     const waiting = page.locator(".terminal-banner", { hasText: "Waiting for terminal input…" });
-    await page.locator(".conn-live").waitFor();
+    await waitForFirstLoad(page);
     await waiting.waitFor({ state: "hidden" });
     await until(() => snapshotSent);
     holdPings = true;
@@ -828,8 +829,7 @@ async function checkCanonicalSubmit(browser: Browser): Promise<void> {
         return on < 0 && off < 0 ? "none" : on > off ? "on" : "off";
       };
       try {
-        await page.goto(`http://127.0.0.1:${servers[item.server].port}/?pane=${encodeURIComponent(pane)}`);
-        await page.locator(".conn-live").waitFor();
+        await gotoFirstLoad(page, `http://127.0.0.1:${servers[item.server].port}/?pane=${encodeURIComponent(pane)}`, { waitFor: ".conn-live" });
         const line = page.getByRole("textbox", { name: "Terminal input line", exact: true });
         await line.waitFor();
         await page.locator(shownRows(), { hasText: "$" }).waitFor();
