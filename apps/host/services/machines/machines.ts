@@ -38,7 +38,7 @@ import { leftoverStopCommand, reachBridge } from "./bridge-proof.ts";
 import { BridgePins } from "./bridge-pins.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
 import { readMoveOffer } from "./remote-move.ts";
-import { MachineUpdates, type UpdateState } from "./machines-updates.ts";
+import { MachineUpdates } from "./machines-updates.ts";
 import { accountTake as takeAccountOverSsh, inspectForAccount as inspectAccountOverSsh } from "./account-add-channel.ts";
 import type { HcMachine, MachineBridge } from "../../herdr-core/machine-bridge.ts";
 import { addressBootId, addressOrigin, AddressPcError, AddressPcRefused, checkAddressTarget, loadAddressPcToken, openAddressPcForward, pairAddressPc, removeAddressPcToken, saveAddressPcToken } from "./address-pc.ts";
@@ -52,11 +52,15 @@ export { AgentNews, bridgeAgentNews } from "./agent-news.ts";
 
 const pcLabel = (): string => `Ovis on ${hostname()}`.slice(0, 64);
 
+/**
+ * The PCs this server knows and their connections. A member marked @internal is not private only because the manager's
+ * groups (machines-setup.ts, machines-updates.ts, prepare-run.ts, own-update.ts) reach it: nothing else may use it.
+ */
 export class MachineManager {
-  private machines = new Map<string, Runtime>();
-  private jobs = new Map<string, JobState>();
+  /** @internal */ readonly machines = new Map<string, Runtime>();
+  /** @internal */ readonly jobs = new Map<string, JobState>();
   private listeners = new Map<(event: MachineEvent) => void, "internal" | "roster">();
-  private stopped = false;
+  /** @internal */ stopped = false;
   private readonly bridgeWork = new Map<string, Promise<void>>();
   private localBusy = false;
   private localRefreshQueued = false;
@@ -86,33 +90,29 @@ export class MachineManager {
   private hcStart?: (machine: Pick<HcMachine, "id" | "name">, signal: AbortSignal) => Promise<MachineBridge>;
   /** Aborts the bridges still starting: stop() would otherwise wait for their start deadline. */
   private readonly stopping = new AbortController();
-  private settingsPath: string;
-  private preferences: MachineSettings = { ...DEFAULT_SETTINGS };
-  private autoChain: Promise<void> = Promise.resolve();
-  private autoQueued = new Set<string>();
+  /** @internal */ readonly settingsPath: string;
+  /** @internal */ readonly preferences: MachineSettings = { ...DEFAULT_SETTINGS };
+  /** @internal bridge updates, asked or automatic, run one after another on this chain */
+  autoChain: Promise<void> = Promise.resolve();
+  /** @internal */ readonly autoQueued = new Set<string>();
   /** The updates group (machines-updates.ts): it reads this manager's state and members at the moment it needs each. */
-  private readonly updates = new MachineUpdates(this.updatesState, {
-    stopped: () => this.stopped, emit: () => this.emit(), settings: () => this.settings(), stateDir: () => this.stateDir, settingsPath: () => this.settingsPath, installer: () => this.installer,
-    ownOfferMs: () => this.ownOfferMs, ownUpdatePollMs: () => this.ownUpdatePollMs, ownUpdateStartMs: () => this.ownUpdateStartMs, ownUpdateCheckMs: () => this.ownUpdateCheckMs,
-    mayConnect: (runtime) => this.mayConnect(runtime), mayManageBridge: (runtime) => this.mayManageBridge(runtime), updateRunning: (runtime) => this.updateRunning(runtime),
-    mayStartOwn: (runtime) => this.mayStartOwn(runtime), ownRunning: () => this.ownRunning(), queueOwn: (...args) => this.queueOwn(...args),
-    setup: (...args) => this.setup(...args), install: (...args) => this.install(...args), cancelJob: (...args) => this.cancelJob(...args),
-    updateOffer: (runtime) => this.updateOffer(runtime), updateOwn: (...args) => this.updateOwn(...args), updateBridge: (...args) => this.updateBridge(...args), nextOwn: () => this.nextOwn(),
-  });
+  private readonly updates = new MachineUpdates(this);
   private emitTimer?: ReturnType<typeof setTimeout> | undefined;
   private bootId?: string | undefined;
   private localFinishEpoch?: (() => string) | undefined;
   private now: () => number;
   private sourceToken = 0;
   private sourceStarts = new Map<string, number>();
-  private ownUpdatePollMs: number;
-  private ownUpdateStartMs: number;
-  private ownUpdateCheckMs: number;
-  private ownOfferMs: number;
-  private ownWaiting: { id: string; shown?: string | undefined; token: symbol }[] = [];
-  private ownViaSetup = new Set<string>();
-  private readonly installer: PcInstaller;
-  private updateQueued = new Map<string, symbol>();
+  /** @internal */ readonly ownUpdatePollMs: number;
+  /** @internal */ readonly ownUpdateStartMs: number;
+  /** @internal */ readonly ownUpdateCheckMs: number;
+  /** @internal */ readonly ownOfferMs: number;
+  /** @internal */ readonly ownWaiting: { id: string; shown?: string | undefined; token: symbol }[] = [];
+  /** @internal PCs whose own update runs through a setup here (machines-updates.ts startOwn) */
+  readonly ownViaSetup = new Set<string>();
+  /** @internal */ readonly installer: PcInstaller;
+  /** @internal places in the update queue, by PC: a cancel deletes the place, so a turn whose token is gone starts nothing */
+  readonly updateQueued = new Map<string, symbol>();
   /** the setup and install group (machines-setup.ts): made with the fields, so it is there before the constructor hands `this` out */
   private readonly setups = new MachineSetups({ machines: this.machines, jobs: this.jobs, updateQueued: this.updateQueued }, this.setupPorts());
   private moveOfferMs: { idle: number; active: number };
@@ -339,14 +339,16 @@ export class MachineManager {
     }
     if (changed) this.emit();
   }
-  private mayConnect(runtime: Runtime): boolean {
+  /** @internal a PC added from herdr: connecting it here was approved */
+  mayConnect(runtime: Runtime): boolean {
     const machine = runtime.machine;
     return !machine.herdr_profile_id || !!machine.target && this.profileState.connectionApproved(machine.herdr_profile_id, machine.target);
   }
   private setupOwns(runtime: Runtime): boolean {
     return [...this.jobs.values()].some((job) => job.public.machine_id === runtime.machine.id && (!TERMINAL.has(job.public.phase) || job.closing));
   }
-  private mayManageBridge(runtime: Runtime): boolean {
+  /** @internal a PC added from herdr: this app's bridge on it was approved */
+  mayManageBridge(runtime: Runtime): boolean {
     const machine = runtime.machine;
     return !machine.herdr_profile_id || !!machine.target && this.profileState.approved(machine.herdr_profile_id, machine.target);
   }
@@ -375,15 +377,7 @@ export class MachineManager {
       return snapshot === machine.snapshot ? machine : { ...machine, snapshot };
     });
   }
-  /** The fields the updates group (machines-updates.ts) shares with the rest of the manager, each read from its field at every use. */
-  private get updatesState(): UpdateState {
-    return Object.defineProperties({}, {
-      machines: { get: () => this.machines }, jobs: { get: () => this.jobs }, updateQueued: { get: () => this.updateQueued }, autoQueued: { get: () => this.autoQueued },
-      ownViaSetup: { get: () => this.ownViaSetup }, ownWaiting: { get: () => this.ownWaiting }, preferences: { get: () => this.preferences },
-      autoChain: { get: () => this.autoChain, set: (chain: Promise<void>) => { this.autoChain = chain; } },
-    }) as UpdateState;
-  }
-  private updateOffer(runtime: Runtime): PcUpdateOffer | null { return this.updates.updateOffer(runtime); }
+  /** @internal */ updateOffer(runtime: Runtime): PcUpdateOffer | null { return this.updates.updateOffer(runtime); }
   private watchOwnOffer(runtime: Runtime, generation: number): void { this.updates.watchOwnOffer(runtime, generation); }
   finishEnded(pc: string, epoch: string): boolean {
     if (pc === LOCAL_MACHINE) {
@@ -402,7 +396,7 @@ export class MachineManager {
     listener({ type: "machines", machines: this.list() });
     return () => this.listeners.delete(listener);
   }
-  private emit(event?: MachineEvent): void {
+  /** @internal */ emit(event?: MachineEvent): void {
     if (this.stopped) return;
     if (event?.type === "machine-message" && event.message.type === "pane-status") {
       const changedAt = this.agentChanges.status(event.machine_id, event.message);
@@ -551,21 +545,21 @@ export class MachineManager {
     if (install) this.installer.cancel(install.id);
     if (this.updateQueued.delete(runtime.machine.id)) runtime.machine.updating = null;
   }
-  private updateRunning(runtime: Runtime): boolean {
+  /** @internal */ updateRunning(runtime: Runtime): boolean {
     return !!runtime.ownJob || this.updateQueued.has(runtime.machine.id) || this.autoQueued.has(runtime.machine.id) || !!this.installer.runningFor(runtime.machine.id) || [...this.jobs.values()].some((j) => j.public.machine_id === runtime.machine.id && !TERMINAL.has(j.public.phase));
   }
-  private mayStartOwn(runtime: Runtime): boolean {
+  /** @internal */ mayStartOwn(runtime: Runtime): boolean {
     return this.ownRunning() < OWN_UPDATES_AT_ONCE && (runtime.machine.state === "connected" || this.ownViaSetup.size < SETUP_JOBS_AT_ONCE - 1);
   }
-  private ownRunning(): number { let running = this.ownViaSetup.size; for (const runtime of this.machines.values()) if (runtime.ownJob || this.installer.runningFor(runtime.machine.id)) running++; return running; }
-  private queueOwn(runtime: Runtime, shown?: string): void {
+  /** @internal */ ownRunning(): number { let running = this.ownViaSetup.size; for (const runtime of this.machines.values()) if (runtime.ownJob || this.installer.runningFor(runtime.machine.id)) running++; return running; }
+  /** @internal */ queueOwn(runtime: Runtime, shown?: string): void {
     const token = Symbol(runtime.machine.id);
     this.updateQueued.set(runtime.machine.id, token);
     this.ownWaiting.push({ id: runtime.machine.id, shown, token });
     runtime.machine.updating = { job_id: "", step: "Waiting for the PCs before it to finish updating…", progress: null, queued: true };
   }
-  private nextOwn(): void { this.updates.nextOwn(); }
-  private updateOwn(runtime: Runtime, shown?: string): string { return this.updates.updateOwn(runtime, shown); }
+  /** @internal */ nextOwn(): void { this.updates.nextOwn(); }
+  /** @internal */ updateOwn(runtime: Runtime, shown?: string): string { return this.updates.updateOwn(runtime, shown); }
   setup(request: SetupRequest, options: SetupOptions = {}): SetupJob { return this.setups.setup(request, options); }
   /** What the setup and install group reads and calls of this manager, each when its code reads or calls it (machines-setup.ts). */
   private setupPorts(): SetupPorts {
@@ -642,7 +636,7 @@ export class MachineManager {
     return new Promise((resolve, reject) => { job.pending = { resolve, reject }; });
   }
   action(id: string, action: SetupAction): void { this.setups.action(id, action); }
-  private cancelJob(id: string, timedOut = false, asked = false): void { this.setups.cancelJob(id, timedOut, asked); }
+  /** @internal */ cancelJob(id: string, timedOut = false, asked = false): void { this.setups.cancelJob(id, timedOut, asked); }
   private get prepareManager(): PrepareManager { return this.setups.prepareManager; }
   private prepare(runtime: Runtime, job?: JobState): Promise<void> {
     return prepareRun(this.prepareManager, runtime, job);
