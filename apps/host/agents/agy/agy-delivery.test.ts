@@ -11,7 +11,10 @@ const pane = { pane_id: "p", agent: "agy" } as HerdrPane;
 const roots: string[] = [];
 const text = "큐 상태 체크";
 // agy stamps every step it records, to the second
-const record = (step_index: number, values: Record<string, unknown> = {}) => `${JSON.stringify({ step_index, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: text, created_at: new Date().toISOString(), ...values })}\n`;
+/** one stamp for every record of a run, later than any capture in it: a record written twice (once to the ledger, once as
+ * the expectation) must read the same, which a stamp taken at each call did not across a millisecond */
+const STAMPED = new Date(Date.now() + 3_600_000).toISOString();
+const record = (step_index: number, values: Record<string, unknown> = {}) => `${JSON.stringify({ step_index, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: text, created_at: STAMPED, ...values })}\n`;
 const envelope = (request: string) => `<USER_REQUEST>\n${request}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nbackground timer active\n</ADDITIONAL_METADATA>`;
 
 afterEach(async () => {
