@@ -1016,6 +1016,7 @@ export async function runMcpCommand(
     ...(deps.stdin !== undefined ? { input: deps.stdin } : {}),
     output: stdout,
     ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
+    ...(deps.onSignal !== undefined ? { onSignal: deps.onSignal } : {}),
   };
   let parsed: ParsedMcpArgs;
   let client: OvisClient;
@@ -1034,6 +1035,7 @@ export async function runMcpCommand(
       const footer = await import("./codex-statusline.ts");
       process.off("SIGINT", onStartupSignal);
       process.off("SIGTERM", onStartupSignal);
+      if (startupSignalled) return 0;
       return runStdio(rpcHandler({ kind: "codex-statusline", footer }), stdio);
     }
     parsed = parseMcpArgs(argv, deps.env);

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { spawn } from "node:child_process";
 import { watch } from "node:fs";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { platform, tmpdir, uptime } from "node:os";
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
 
@@ -1544,30 +1544,63 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
     return { child, call, end };
   }
 
-  it.skipIf(process.platform === "win32")("exits on one SIGTERM while an MCP stdio reader does not read", async () => {
+  it.skipIf(process.platform === "win32")("exits on one SIGTERM while an MCP named-pipe reader does not read", async () => {
+    const fifo = join(scratch, "mcp-output.fifo");
+    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+    const reader = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+    const writer = openSync(fifo, "w");
+    const child = Bun.spawn(["bun", "apps/cli/plugin.ts", "mcp"], {
+      cwd: ROOT,
+      env: launchEnv({ OVIS_URL: "http://127.0.0.1:1" }),
+      stdin: "pipe",
+      stdout: writer,
+      stderr: "ignore",
+      timeout: 30_000,
+      killSignal: "SIGKILL",
+    });
+    closeSync(writer);
+    try {
+      const request = `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`;
+      await child.stdin.write(request.repeat(20));
+      await child.stdin.flush();
+      const byte = Buffer.alloc(1);
+      let sawOutput = false;
+      const deadline = Date.now() + 30_000;
+      while (!sawOutput && Date.now() < deadline) {
+        try { sawOutput = readSync(reader, byte) === 1; }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error; }
+        if (!sawOutput) await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(sawOutput).toBe(true);
+      child.kill("SIGTERM");
+      expect(await child.exited).toBe(0);
+    } finally {
+      closeSync(reader);
+      child.kill();
+    }
+  }, 30_000);
+
+  it.skipIf(process.platform === "win32")("exits on one SIGTERM while MCP starts through a desktop record", async () => {
+    const record = join(scratch, "mcp-desktop.json");
     const seen: string[] = [];
     const server = standIn(seen);
+    const desktop = { PORT: String(server.port), OVIS_DESKTOP_COMMAND: "1", OVIS_DESKTOP_COMMAND_RECORD: record };
+    writeSaved(record, { port: Number(server.port), server: { pid: process.pid, ready: true, bun: process.execPath, started: processStartSync(process.pid) } });
+    const withdraw = recordDesktopListener(record, process.pid);
     try {
       for (let attempt = 0; attempt < 20; attempt++) {
         seen.length = 0;
-        const child = Bun.spawn(["bun", "apps/cli/plugin.ts", "mcp"], {
-          cwd: ROOT,
-          env: launchEnv({ OVIS_URL: server.url.origin }),
-          stdin: "pipe",
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: 30_000,
-          killSignal: "SIGKILL",
-        });
-        await child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspaces.list", arguments: {} } })}\n${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`);
+        const child = Bun.spawn(["bun", "apps/cli/plugin.ts", "mcp"], { cwd: ROOT, env: launchEnv(desktop), stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" });
+        await child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspaces.list", arguments: {} } })}\n`);
         await child.stdin.flush();
         const deadline = Date.now() + 30_000;
         while (seen.length === 0 && Date.now() < deadline) await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(seen).toContain("/api/session/passive");
+        expect(seen.length).toBeGreaterThan(0);
         child.kill("SIGTERM");
         expect(await child.exited).toBe(0);
       }
     } finally {
+      withdraw();
       await server.stop(true);
     }
   }, 30_000);
