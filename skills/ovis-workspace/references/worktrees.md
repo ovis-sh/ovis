@@ -27,6 +27,9 @@ one of them or run them in order.
    Keep `workspace_id`, `pane_id`, `path` and `branch` from the answer: these are yours. Read
    `agent_started` and `error`. If the answer is lost, look for the branch in
    `workspaces.worktrees_list` before anything else. Never create it twice.
+
+   `linked_worktree_source`: you run in a linked worktree and the project's main checkout has no open workspace.
+   Nothing was created. Ask the person to open the main checkout in Ovis, then run the same call again.
 2. **Pick the model now** if the person named one, with `"args":["--model","MODEL"]` beside `kind` for Claude Code
    or Codex. It holds for that worker only. Never pass a flag that skips permissions or approvals.
    See [Change a model later](#change-a-model-later).
@@ -113,7 +116,8 @@ Merge only what the person asked you to merge, in dependency order and by the pr
 Remove a worktree only if you created it in this task, and its work is merged or the person dropped it.
 
 1. The worker is idle with no open task, and `git -C WORKTREE_PATH status --porcelain` prints nothing.
-2. `git -C WORKTREE_PATH rev-parse HEAD` is the last commit of the merged pull request.
+2. Merged work: `git -C WORKTREE_PATH rev-parse HEAD` is the last commit of the merged pull request.
+   Dropped work: show the person the branch and its unmerged commits, and go on only when they confirm this worktree.
 3. Copy the brief and the report if they are still needed. Ignored files go with the folder, without a warning.
 4. Read the workspace's row in `workspaces.list` again. `worktree.checkout_path` must be your `path`.
    Pass it, and `worktree.git_id` when the row has one:
