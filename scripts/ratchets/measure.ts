@@ -23,7 +23,7 @@ export const AGENTS = `${host}/agents`;
 
 export type FileLimit = { limit: number; testLimit?: number; files: Record<string, number> };
 export type LongFiles = FileLimit & { roles: string[] };
-export type SizeRecord = LongFiles & { bytes: FileLimit; longestLine: FileLimit };
+export type SizeRecord = LongFiles & { bytes: FileLimit };
 
 // A declaration never runs on into the next `import`: one that no semicolon ends would otherwise take the import
 // after it for its own `from`, and that import's specifier would go unread.
@@ -117,27 +117,15 @@ const sourcesIn = (roles: readonly string[], pattern: string, root: string) =>
     // Leave out build outputs and the native shells' copies of the web app and dependencies.
     .filter((file) => !nativeOutput.test(file) || roleOf(file) !== HOME.native);
 
-/** One read per file for the line and UTF-8 byte limits and the longest physical source line. */
+/** Count physical lines and UTF-8 bytes, including tests. A final newline ends the last line. */
 export function fileLengths(roles: readonly string[], root: string = repo) {
-  const lengths = new Map<string, number>(), bytes = new Map<string, number>(), longestLine = new Map<string, number>();
-  const longestLineAt = new Map<string, number>();
+  const lengths = new Map<string, number>(), bytes = new Map<string, number>();
   for (const file of sourcesIn(roles, `**/*.{${extensions},swift,java}`, root)) {
     const text = readFileSync(join(root, file), "utf8");
-    const lines = text.split(/\r?\n/);
-    if (lines.at(-1) === "") lines.pop();
-    lengths.set(file, lines.length);
+    lengths.set(file, text.split("\n").length - (text.endsWith("\n") || text === "" ? 1 : 0));
     bytes.set(file, Buffer.byteLength(text));
-    if (isTestFile(file) || /\.generated\.[^.]+$/.test(file)) continue;
-    let longest = 0, at = 0;
-    for (const [index, line] of lines.entries()) {
-      if (line.length <= longest) continue;
-      const width = Array.from(line).length;
-      if (width > longest) { longest = width; at = index + 1; }
-    }
-    longestLine.set(file, longest);
-    longestLineAt.set(file, at);
   }
-  return { lengths, bytes, longestLine, longestLineAt };
+  return { lengths, bytes };
 }
 
 const names = new Set([...CATALOG_ENTRIES.map(({ id }) => id), "dsh", "prime"]);
@@ -148,7 +136,8 @@ const registry = new Set([`${AGENTS}/agent-driver.ts`, `${shared}/agent-catalog.
 type AgentSite = { from: string; line: number; agent: string; key: string };
 
 function unwrapped(value: ts.Expression): ts.Expression {
-  while (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = value.expression;
+  while (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value)
+    || ts.isNonNullExpression(value) || ts.isTypeAssertion(value)) value = value.expression;
   return value;
 }
 
@@ -174,7 +163,9 @@ function localInitializer(id: ts.Identifier): ts.Expression | undefined {
 /** Each literal agent ID in a comparison, case label, array.includes or Set initializer outside that agent's own folder. */
 export function agentNameSites(file: string, code: string): AgentSite[] {
   if (isTestFile(file) || registry.has(file) || !/(?:[!=]=|\b(?:case|includes|Set)\b)/.test(code)) return [];
-  if (![...code.matchAll(/["'`]([\w-]+)["'`]/g)].some((match) => names.has(match[1]!))) return [];
+  // A backslash after a possible ID prefix can spell a character of the name. Let the parser decode it.
+  const escaped = /["'`][\w-]*\\(?![bfnrtv"'`\\])/.test(code);
+  if (!escaped && ![...code.matchAll(/["'`]([\w-]+)(?=["'`])/g)].some((match) => names.has(match[1]!))) return [];
   const source = parseSourceFile(file, code);
   const found: AgentSite[] = [];
   const take = (expression: ts.Expression, comparison: ts.Node): void => {

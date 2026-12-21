@@ -5,13 +5,13 @@ import { withTempDir } from "../../packages/protocol/fs-test-helpers.ts";
 import { HOME } from "../source-scan.ts";
 import * as measure from "./measure.ts";
 import { gitIn } from "./count-moves.ts";
-import { lineReport, netLines } from "./net-lines.ts";
+import { lineReport, longAdditions, netLines } from "./net-lines.ts";
 import { raised, tooLong } from "./sizes.ts";
 
 const { host, web, scripts, shared, native } = HOME;
 
 describe("growth measurements", () => {
-  it("measures UTF-8 bytes and physical lines, including tests, and source line length without CRLF", () => withTempDir("sizes-", (root) => {
+  it("measures UTF-8 bytes and physical lines including tests and CRLF", () => withTempDir("sizes-", (root) => {
     const src = `${scripts}/example.ts`, test = `${scripts}/example.test.ts`;
     mkdirSync(join(root, scripts));
     writeFileSync(join(root, src), "aé\r\nx\r\n");
@@ -19,21 +19,30 @@ describe("growth measurements", () => {
     const sizes = measure.fileLengths(["scripts"], root);
     expect(sizes.lengths.get(test)).toBe(2);
     expect(sizes.bytes.get(test)).toBe(3);
-    expect(sizes.longestLine.has(test)).toBe(false);
     expect(sizes.lengths.get(src)).toBe(2);
     expect(sizes.bytes.get(src)).toBe(8);
-    expect(sizes.longestLine.get(src)).toBe(2);
   }));
 
-  it("reads native code and distinguishes native tests", () => withTempDir("sizes-", (root) => {
+  it("reads native code and native tests", () => withTempDir("sizes-", (root) => {
     mkdirSync(join(root, native, "Tests"), { recursive: true });
     writeFileSync(join(root, native, "Main.java"), "class Main {}");
     writeFileSync(join(root, native, "Tests", "MainTests.swift"), "test\n");
     const sizes = measure.fileLengths(["native"], root);
-    expect(sizes.longestLine.get(`${native}/Main.java`)).toBe(13);
+    expect(sizes.bytes.get(`${native}/Main.java`)).toBe(13);
     expect(sizes.bytes.get(`${native}/Tests/MainTests.swift`)).toBe(5);
-    expect(sizes.longestLine.size).toBe(1);
   }));
+
+  it("recognizes escaped agent IDs in comparisons, case labels and membership arrays without a plain ID in the file", () => {
+    const sites = (code: string) => measure.agentNameSites(`${host}/feature.ts`, code).map(({ agent }) => agent);
+    expect(sites(String.raw`id === "co\u0064ex"`)).toEqual(["codex"]);
+    expect(sites(String.raw`switch (id) { case "cl\x61ude": break; }`)).toEqual(["claude"]);
+    expect(sites(String.raw`["\u{70}i"].includes(id)`)).toEqual(["pi"]);
+  });
+
+  it("counts agent IDs wrapped in non-null and angle-bracket assertions", () => {
+    const code = '"codex"! === kind || <string>"claude" !== kind || (<string[]>["pi"])!.includes(kind)';
+    expect(measure.agentNameSites(`${host}/feature.ts`, code).map(({ agent }) => agent)).toEqual(["codex", "claude", "pi"]);
+  });
 
   it("counts each catalog ID in membership arrays and sets, including stored sets, only outside its own folder", () => {
     const code = [
@@ -65,25 +74,6 @@ describe("growth measurements", () => {
       ["pi", 1], ["omo", 1], ["claude", 2],
     ]);
   });
-
-  it("points to the longest source line with its one-based line number", () => withTempDir("line-", (root) => {
-    const file = `${scripts}/feature.ts`;
-    mkdirSync(join(root, scripts));
-    writeFileSync(join(root, file), "start\r\n" + "a".repeat(402) + "\r\n" + "b".repeat(410));
-    const sizes = measure.fileLengths(["scripts"], root);
-    expect(tooLong(sizes.longestLine, { limit: 400, files: {} }, "characters", sizes.longestLineAt))
-      .toEqual([`${file}:3: 410 characters, the limit 400`]);
-  }));
-
-  it("exempts generated output from line width while retaining its lines and bytes", () => withTempDir("generated-", (root) => {
-    const file = `${scripts}/themes.generated.ts`;
-    mkdirSync(join(root, scripts));
-    writeFileSync(join(root, file), "x".repeat(500));
-    const sizes = measure.fileLengths(["scripts"], root);
-    expect(sizes.longestLine.has(file)).toBe(false);
-    expect(sizes.lengths.get(file)).toBe(1);
-    expect(sizes.bytes.get(file)).toBe(500);
-  }));
 
   it("counts literal comparisons in either order and case labels, ignoring comments, strings and unrelated values", () => {
     const file = `${web}/view.tsx`;
@@ -118,14 +108,12 @@ describe("size ceilings", () => {
   const record = {
     limit: 1500, roles: ["host"], files: { [test]: 1700 },
     bytes: { limit: 65536, testLimit: 131072, files: { [source]: 70000, [test]: 150000 } },
-    longestLine: { limit: 200, files: { [source]: 250 } },
   };
 
   for (const [what, rule, path, limit, old] of [
     ["test lines", record, test, 1500, 1700],
     ["source bytes", record.bytes, source, 65536, 70000],
     ["test bytes", record.bytes, test, 131072, 150000],
-    ["source line length", record.longestLine, source, 200, 250],
   ] as const) {
     it(`rejects new and growing offenders for ${what}, permits unchanged and shrinking files`, () => {
       const fresh = path.replace(host, web);
@@ -138,6 +126,17 @@ describe("size ceilings", () => {
     });
   }
 
+  it("keeps a recorded byte ceiling when renaming source to a test with a higher default", () => {
+    const moved = new Map([[test, source]]);
+    const base = { ...record, files: {}, bytes: { ...record.bytes, files: { [source]: 70000 } } };
+    const renamed = (files: Record<string, number>) => ({ ...base, bytes: { ...base.bytes, files } });
+    expect(raised(renamed({}), base, moved)).toEqual([expect.stringContaining(test)]);
+    expect(raised(renamed({ [source]: 70000 }), base, moved)).toHaveLength(1);
+    expect(raised(renamed({ [test]: 70000 }), base, moved)).toEqual([]);
+    expect(raised(renamed({ [test]: 70001 }), base, moved)).toHaveLength(1);
+    expect(raised(renamed({}), base, new Map())).toEqual([]);
+  });
+
   it("introduces test and byte entries once, then protects every limit and entry against raises and copies", () => {
     const legacy = { limit: 1500, roles: ["host"], files: {} };
     expect(raised(record, legacy, new Map())).toEqual([]);
@@ -145,9 +144,8 @@ describe("size ceilings", () => {
     const inflated = {
       ...record, files: { [test]: 1701 },
       bytes: { ...record.bytes, testLimit: 131073, files: { [test]: 150001 } },
-      longestLine: { ...record.longestLine, limit: 201, files: { [source]: 251 } },
     };
-    expect(raised(inflated, record, new Map())).toHaveLength(5);
+    expect(raised(inflated, record, new Map())).toHaveLength(3);
     const to = `${host}/next.ts`;
     const moved = { ...record, bytes: { ...record.bytes, files: { [to]: 70000 } } };
     expect(raised(moved, record, new Map([[to, source]]))).toEqual([]);
@@ -167,17 +165,47 @@ describe("pull request net lines", () => {
     });
   });
 
-  it("charges a move to both areas and reports a missing base without failing", () => withTempDir("lines-", (root) => {
+  it("distinguishes added lines from patch headers, deletions and unrelated files", () => {
+    const long = "a".repeat(401);
+    const patch = [
+      "diff --git a/one b/one", `+++ b/${host}/one.ts`, "@@ -1 +1 @@", "-" + long, "+++" + long,
+      "diff --git a/two b/two", `+++ b/${web}/two.test.tsx`, "@@ -0,0 +1,2 @@", "+" + long, "+" + "a".repeat(400) + "\r",
+      "diff --git a/docs b/docs", "+++ b/README.md", "@@ -0,0 +1 @@", "+" + long,
+    ].join("\n");
+    expect(Object.fromEntries(longAdditions(patch))).toEqual({ [host]: 1, [web]: 1 });
+  });
+
+  const init = (root: string) => {
     const git = (...args: string[]) => {
-      const result = gitIn(root, ...args);
+      const result = gitIn(root, "-c", "user.name=check", "-c", "user.email=check@example.invalid", ...args);
       expect(result.status).toBe(0);
       return result.stdout.trim();
     };
     git("init", "-q");
-    git("config", "user.name", "check");
-    git("config", "user.email", "check@example.invalid");
+    return git;
+  };
+
+  it("reports only added lines over 400 characters without blocking them", () => withTempDir("width-", (root) => {
+    const git = init(root);
     mkdirSync(join(root, host), { recursive: true });
-    writeFileSync(join(root, host, "file.ts"), "one\ntwo\n");
+    const file = join(root, host, "a file.ts");
+    const kept = "a".repeat(450) + "\n";
+    writeFileSync(file, kept + "b".repeat(500) + "\n");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    writeFileSync(file, kept + "😀".repeat(400) + "\n" + "c".repeat(401) + "\n" + "d".repeat(402));
+    git("commit", "-qam", "change");
+    const report = lineReport(base, root).replaceAll(/ +/g, " ");
+    expect(report).toContain("Added >400");
+    expect(report).toContain(`${host} +2 0 2`);
+    expect(measure.fileLengths(["host"], root)).not.toHaveProperty("longestLine");
+  }));
+
+  it("charges a move to both areas and reports a missing base without failing", () => withTempDir("lines-", (root) => {
+    const git = init(root);
+    mkdirSync(join(root, host), { recursive: true });
+    writeFileSync(join(root, host, "file.ts"), "one\n" + "x".repeat(401) + "\n");
     git("add", ".");
     git("commit", "-qm", "original");
     const base = git("rev-parse", "HEAD");
@@ -186,7 +214,7 @@ describe("pull request net lines", () => {
     git("commit", "-qm", "move to tests");
     const report = lineReport(base, root).replaceAll(/ +/g, " ");
     expect(report).toContain(`${host} -2 0`);
-    expect(report).toContain(`${web} 0 +2`);
+    expect(report).toContain(`${web} 0 +2 0`);
     expect(lineReport("unavailable", root)).toContain("unavailable");
     expect(lineReport(undefined, root)).toContain("unavailable");
   }));

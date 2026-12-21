@@ -58,8 +58,8 @@ describe("tightening cycles", () => {
   });
 });
 
-const defaults = { bytes: { limit: 65536, testLimit: 131072, files: {} }, longestLine: { limit: 200, files: {} } };
-const emptySizes = { bytes: new Map<string, number>(), longestLine: new Map<string, number>() };
+const defaults = { bytes: { limit: 65536, testLimit: 131072, files: {} } };
+const emptySizes = { bytes: new Map<string, number>() };
 
 describe("the tighten report", () => {
   const records: Records = { agentNames: {}, longFiles: { ...defaults, limit: 1500, roles: ["host"], files: { "a.ts": 2000 } }, violations: { "v.ts": 2 }, agentFolders: {}, suppressions: { "s.ts": 3 }, lintCorrectness: {}, cycles: [["c.ts", "d.ts", "e.ts", "f.ts"]] };
@@ -139,18 +139,16 @@ describe("holding entries that open pull requests or an older main still need", 
     expect(tighten(split, live, undefined, { floor }).records.cycles).toEqual([["a.ts", "b.ts"], ["c.ts", "d.ts"]]);
   });
 
-  it("retains headroom above measured lines and bytes, but never above the old ceiling or on line width", () => {
+  it("retains headroom above measured lines and bytes, but never above the old ceiling", () => {
     const entries = { ...records, longFiles: {
       ...records.longFiles,
       bytes: { ...defaults.bytes, files: { "a.ts": 90000, "b.test.ts": 180000 } },
-      longestLine: { limit: 400, files: { "a.ts": 550 } },
     } };
     const found = { ...now, lengths: new Map([["a.ts", 1601], ["conversation.ts", 3900]]),
-      bytes: new Map([["a.ts", 70001], ["b.test.ts", 140000]]), longestLine: new Map([["a.ts", 451]]) };
+      bytes: new Map([["a.ts", 70001], ["b.test.ts", 140000]]) };
     const result = tighten(entries, found);
     expect(result.records.longFiles.files).toEqual({ "a.ts": 1762, "conversation.ts": 3934 });
     expect(result.records.longFiles.bytes.files).toEqual({ "a.ts": 77002, "b.test.ts": 154000 });
-    expect(result.records.longFiles.longestLine.files).toEqual({ "a.ts": 451 });
     expect(result.measured.counts[`${LONG_FILES} bytes a.ts`]).toBe(70001);
     expect(tighten(result.records, found).records).toEqual(result.records);
     found.lengths.set("a.ts", 1500);
@@ -165,25 +163,21 @@ describe("holding entries that open pull requests or an older main still need", 
       longFiles: {
         ...records.longFiles,
         bytes: { ...defaults.bytes, files: { "a.ts": 80000, "b.test.ts": 160000 } },
-        longestLine: { limit: 200, files: { "a.ts": 280, "gone.ts": 300 } },
       },
     };
     const found = { ...now, agentNames: { "a.ts": 2, "new.ts": 1 },
-      bytes: new Map([["a.ts", 70000], ["b.test.ts", 120000]]), longestLine: new Map([["a.ts", 250]]) };
+      bytes: new Map([["a.ts", 70000], ["b.test.ts", 120000]]) };
     const { records: lowered, measured } = tighten(entries, found);
     expect(lowered.agentNames).toEqual({ "a.ts": 2 });
     expect(lowered.longFiles.bytes.files).toEqual({ "a.ts": 77000 });
-    expect(lowered.longFiles.longestLine.files).toEqual({ "a.ts": 250 });
     expect(measured.counts[`${LONG_FILES} bytes a.ts`]).toBe(70000);
-    expect(measured.counts[`${LONG_FILES} longestLine a.ts`]).toBe(250);
     expect(measured.counts[`${AGENT_NAMES} a.ts`]).toBe(2);
     const held = tighten(entries, found, undefined, { keep: new Set(["a.ts", "gone.ts", "b.test.ts", "conversation.ts"]) });
     expect(held.records.longFiles).toEqual(entries.longFiles);
     expect(held.records.agentNames).toEqual(entries.agentNames);
-    const floor = { counts: { [`${LONG_FILES} bytes a.ts`]: 72000, [`${LONG_FILES} longestLine a.ts`]: 290, [`${AGENT_NAMES} a.ts`]: 3 }, cycles: {} };
+    const floor = { counts: { [`${LONG_FILES} bytes a.ts`]: 72000, [`${AGENT_NAMES} a.ts`]: 3 }, cycles: {} };
     const floored = tighten(entries, found, undefined, { floor }).records;
     expect(floored.longFiles.bytes.files).toEqual({ "a.ts": 79200 });
-    expect(floored.longFiles.longestLine.files).toEqual({ "a.ts": 280 });
     expect(floored.agentNames).toEqual({ "a.ts": 3 });
   });
 

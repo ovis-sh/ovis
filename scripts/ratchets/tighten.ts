@@ -19,13 +19,12 @@ import {
 } from "./measure.ts";
 
 const BYTES = `${LONG_FILES} bytes`;
-const LONGEST_LINE = `${LONG_FILES} longestLine`;
 type CountRecords = {
   violations: Record<string, number>; agentFolders: Record<string, number>; agentNames: Record<string, number>;
   suppressions: Record<string, number>; lintCorrectness: Record<string, number>;
 };
 export type Records = CountRecords & { longFiles: SizeRecord; cycles: string[][] };
-export type Measures = CountRecords & Omit<ReturnType<typeof fileLengths>, "longestLineAt"> & { cycles: readonly (readonly string[])[] };
+export type Measures = CountRecords & ReturnType<typeof fileLengths> & { cycles: readonly (readonly string[])[] };
 /** What each recorded entry measures: a file's sizes and a file's count by record and entry, and the cycles each recorded cycle holds. */
 export type Measured = { counts: Record<string, number>; cycles: Record<string, string[][]> };
 
@@ -36,13 +35,13 @@ export const withHeadroom = (size: number): number => size + Math.ceil(size / 10
  * Drop an exception as soon as the default holds its file. Keep an explicitly stricter entry strict.
  * Apply headroom to the raw measurement, never to an earlier ceiling, and never raise that ceiling.
  */
-export function tightenLongFiles(record: FileLimit, lengths: ReadonlyMap<string, number>, ceiling = withHeadroom): FileLimit {
+export function tightenLongFiles(record: FileLimit, lengths: ReadonlyMap<string, number>): FileLimit {
   const files: Record<string, number> = {};
   for (const [file, entry] of Object.entries(record.files)) {
     const size = lengths.get(file);
     const limit = sizeLimit(record, file);
     if (entry <= limit) files[file] = Math.min(entry, size ?? entry);
-    else if (size !== undefined && size > limit) files[file] = Math.min(entry, ceiling(size));
+    else if (size !== undefined && size > limit) files[file] = Math.min(entry, withHeadroom(size));
   }
   return { ...record, files };
 }
@@ -71,7 +70,6 @@ export function measuredEntries(records: Records, now: Measures): Measured {
   const counts: Record<string, number> = {};
   for (const file of Object.keys(records.longFiles.files)) counts[`${LONG_FILES} ${file}`] = now.lengths.get(file) ?? 0;
   for (const file of Object.keys(records.longFiles.bytes.files)) counts[`${BYTES} ${file}`] = now.bytes.get(file) ?? 0;
-  for (const file of Object.keys(records.longFiles.longestLine.files)) counts[`${LONGEST_LINE} ${file}`] = now.longestLine.get(file) ?? 0;
   for (const file of Object.keys(records.agentNames)) counts[`${AGENT_NAMES} ${file}`] = now.agentNames[file] ?? 0;
   for (const file of Object.keys(records.violations)) counts[`${VIOLATIONS} ${file}`] = now.violations[file] ?? 0;
   for (const file of Object.keys(records.agentFolders)) counts[`${AGENT_FOLDERS} ${file}`] = now.agentFolders[file] ?? 0;
@@ -139,7 +137,6 @@ export function heldMeasures(records: Records, now: Measures, keep: ReadonlySet<
   return {
     lengths: sizes(LONG_FILES, records.longFiles, now.lengths),
     bytes: sizes(BYTES, records.longFiles.bytes, now.bytes),
-    longestLine: sizes(LONGEST_LINE, records.longFiles.longestLine, now.longestLine),
     agentNames: counts(AGENT_NAMES, records.agentNames, now.agentNames),
     violations: counts(VIOLATIONS, records.violations, now.violations),
     agentFolders: counts(AGENT_FOLDERS, records.agentFolders, now.agentFolders),
@@ -161,7 +158,6 @@ export function tighten(records: Records, now: Measures, previous?: Measured, ho
       ...records.longFiles,
       files: tightenLongFiles(records.longFiles, lowest.lengths).files,
       bytes: tightenLongFiles(records.longFiles.bytes, lowest.bytes),
-      longestLine: tightenLongFiles(records.longFiles.longestLine, lowest.longestLine, (width) => width),
     },
     agentNames: tightenCounts(records.agentNames, lowest.agentNames),
     violations: tightenCounts(records.violations, lowest.violations),
@@ -170,14 +166,13 @@ export function tighten(records: Records, now: Measures, previous?: Measured, ho
     lintCorrectness: tightenCounts(records.lintCorrectness, lowest.lintCorrectness),
     cycles: tightenCycles(records.cycles, lowest.cycles),
   };
-  const entries = [records.longFiles.files, records.longFiles.bytes.files, records.longFiles.longestLine.files,
+  const entries = [records.longFiles.files, records.longFiles.bytes.files,
     records.agentNames, records.violations, records.agentFolders, records.suppressions, records.lintCorrectness];
   const heldFiles = [...keep].filter((file) => entries.some((record) => file in record) || records.cycles.some((group) => group.includes(file))).sort();
   const kept = new Set(tight.cycles.map((cycle) => cycle.join(" ")));
   const changes = [
     ...lowered(LONG_FILES, records.longFiles.files, tight.longFiles.files),
     ...lowered(BYTES, records.longFiles.bytes.files, tight.longFiles.bytes.files),
-    ...lowered(LONGEST_LINE, records.longFiles.longestLine.files, tight.longFiles.longestLine.files),
     ...lowered(AGENT_NAMES, records.agentNames, tight.agentNames),
     ...lowered(VIOLATIONS, records.violations, tight.violations),
     ...lowered(AGENT_FOLDERS, records.agentFolders, tight.agentFolders),

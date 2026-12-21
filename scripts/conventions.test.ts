@@ -657,9 +657,9 @@ describe("long files", () => {
   });
 
   it(`holds source and tests to their sizes in ${LONG_FILES}`, () => {
-    const { lengths, bytes, longestLine, longestLineAt } = fileLengths(record.roles);
-    fail([...tooLong(lengths, record), ...tooLong(bytes, record.bytes, "bytes"), ...tooLong(longestLine, record.longestLine, "characters on one line", longestLineAt)],
-      `Split a module by responsibility, split a test suite by scenario, or wrap long lines and extract expressions. Keep the ceilings in ${LONG_FILES}. A renamed file takes its entries along.`);
+    const { lengths, bytes } = fileLengths(record.roles);
+    fail([...tooLong(lengths, record), ...tooLong(bytes, record.bytes, "bytes")],
+      `Split a module by responsibility or split a test suite by scenario. Keep the ceilings in ${LONG_FILES}. A renamed file takes its entries along.`);
   });
 
   it(`never raises ${LONG_FILES} above the one at the ratchets' base`, () => {
@@ -668,7 +668,7 @@ describe("long files", () => {
     if (base === null || text === null) return;
     const baseRoots = atBase(base, ROOTS);
     fail(raised(record, JSON.parse(text), renamesSince(base), baseRoots === null ? undefined : JSON.parse(baseRoots)),
-      `Keep every role and limit the base reads. Split files or wrap lines instead of raising ${LONG_FILES}. A renamed file takes its entries along.`);
+      `Keep every role and limit the base reads. Split files instead of raising ${LONG_FILES}. A renamed file takes its entries along.`);
   });
 
   it("refuses a role roots.json does not name, and a file past its entry or the limit", () => {

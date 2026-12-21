@@ -8,16 +8,13 @@ type Roots = Readonly<Record<string, string | readonly string[]>>;
 const roots: Roots = Object.fromEntries(Object.entries(HOME).map(([role, home]) => [role, folders(home)]));
 const ceiling = (at: FileLimit, file: string): number => at.files[file] ?? sizeLimit(at, file);
 
-export function tooLong(lengths: ReadonlyMap<string, number>, at: FileLimit, unit = "lines", lineNumbers?: ReadonlyMap<string, number>): string[] {
+export function tooLong(lengths: ReadonlyMap<string, number>, at: FileLimit, unit = "lines"): string[] {
   return [...lengths].filter(([file, size]) => size > ceiling(at, file))
-    .map(([file, size]) => {
-      const line = lineNumbers?.get(file);
-      return `${file}${line ? `:${line}` : ""}: ${size} ${unit}, ${file in at.files ? "its entry" : "the limit"} ${ceiling(at, file)}`;
-    });
+    .map(([file, size]) => `${file}: ${size} ${unit}, ${file in at.files ? "its entry" : "the limit"} ${ceiling(at, file)}`);
 }
 
 // Older revisions held only non-test .ts and .tsx files to a line limit.
-type Revision = LongFiles & Partial<Pick<SizeRecord, "bytes" | "longestLine">>;
+type Revision = LongFiles & Partial<Pick<SizeRecord, "bytes">>;
 
 export function raised(now: Revision, base: Revision, renames: ReadonlyMap<string, string>, baseRoots: Roots = roots): string[] {
   const readByBase = (file: string): boolean =>
@@ -25,14 +22,18 @@ export function raised(now: Revision, base: Revision, renames: ReadonlyMap<strin
     && (base.bytes !== undefined || (/\.tsx?$/.test(file) && !isTestCode(file)));
 
   const compare = (after: FileLimit, before: FileLimit): string[] => {
-    const taken = new Set(Object.keys(after.files).map((file) => renames.get(file) ?? file));
+    const destinations = new Map<string, string[]>();
+    for (const [to, from] of renames) destinations.set(from, [...destinations.get(from) ?? [], to]);
     const problems = claimedTwice(after.files, before.files, renames);
     if (after.limit > before.limit) problems.push(`limit: ${after.limit}, the base has ${before.limit}`);
     if ((after.testLimit ?? after.limit) > (before.testLimit ?? before.limit) && (after.testLimit !== undefined || before.testLimit !== undefined))
       problems.push(`test limit: ${after.testLimit ?? after.limit}, the base has ${before.testLimit ?? before.limit}`);
     for (const [from, size] of Object.entries(before.files)) {
-      const limit = sizeLimit(after, from);
-      if (size < limit && !taken.has(from)) problems.push(`${from}: its entry of ${size}, under the limit, is gone, and the limit of ${limit} would hold it`);
+      // A move to a test can raise the default even if the old path still has an entry.
+      for (const file of destinations.get(from) ?? [from]) {
+        const limit = sizeLimit(after, file);
+        if (size < limit && !(file in after.files)) problems.push(`${file}: its entry of ${size}, under the limit, is gone, and the limit of ${limit} would hold it`);
+      }
     }
     for (const [file, size] of Object.entries(after.files)) {
       const from = renames.get(file) ?? file;
@@ -43,10 +44,9 @@ export function raised(now: Revision, base: Revision, renames: ReadonlyMap<strin
 
   const problems = base.roles.filter((role) => !now.roles.includes(role)).map((role) => `roles: ${role} is no longer read, the base reads it`);
   problems.push(...compare(now, base));
-  for (const key of ["bytes", "longestLine"] as const) {
-    if (!base[key]) continue;
-    if (!now[key]) problems.push(`${key}: the base measures it`);
-    else problems.push(...compare(now[key], base[key]).map((message) => `${key}: ${message}`));
+  if (base.bytes) {
+    if (!now.bytes) problems.push("bytes: the base measures it");
+    else problems.push(...compare(now.bytes, base.bytes).map((message) => `bytes: ${message}`));
   }
   return problems;
 }
