@@ -34,7 +34,7 @@ import { useAcceptSwipe, useCommitWait, useComposerPaste, usePasteAndSend } from
 import { skillSyntax } from "../../../../packages/protocol/skill-syntax.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
-import { composerDraftKey, composerDrafts, underSendLock } from "../lib/composerDraft.ts";
+import { composerDraftKey, composerDrafts, noteComposerTyped, underSendLock } from "../lib/composerDraft.ts";
 import { currentCodexThread } from "../lib/liveSessions.ts";
 import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { onQuoted } from "../lib/chatQuote.ts";
@@ -87,6 +87,8 @@ import { modalOpen } from "../lib/focus.ts";
 
 export interface ComposerProps {
   connected: boolean;
+  /** the connection is down and coming back: Send still works, its message waits for the connection (HerdrSocket.submit) */
+  reconnecting?: boolean;
   connectedBefore?: boolean;
   paneId: string;
   /** false: appearing must not take the keyboard (App switched to this pane on its own) */
@@ -102,7 +104,7 @@ export interface ComposerProps {
   metadata?: ConversationMetadata | null;
   answerHint?: string | null;
   /** the question card open now: its prompt's id, and the refusal a send gets for a reply that is none of its options, which goes with it */
-  card?: { id: string; refusal: string } | null;
+  card?: { id: string; refusal: string; /** typed text is its answer as it stands */ takesText?: boolean } | null;
   waitingAnswer?: { confirm(): Promise<boolean | string>; cancel(): void } | null;
   /** what the agent suggests typing next (the grey text in Claude's, gjc's or omp's empty input): the placeholder, taken with Tab */
   suggestion?: string | null;
@@ -113,8 +115,10 @@ export interface ComposerProps {
   role?: ClientRole;
   inert?: boolean;
   onOpenHistory?: (() => void) | undefined;
-  onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean, withheld?: "send" | "take_back") => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
+  onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean, withheld?: "send" | "take_back", ungated?: boolean, overHeld?: boolean) => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
   onClaim?: (delta: 1 | -1) => void;
+  /** drops the input held for the pane (PaneTerminal's Discard held input); the note's one-click Discard held input and send uses it */
+  onDiscardHeld?: () => void;
   onAbort: () => void;
   onUploadImage: (file: File) => Promise<string>;
   /** a masked prompt is on screen now, read at once: what the keyboard commits, a paste or a dictation then is not
@@ -151,6 +155,7 @@ function readSlashUsage(): Record<string, number> {
 
 export function Composer({
   connected,
+  reconnecting = false,
   connectedBefore = false,
   paneId,
   autoFocus = true,
@@ -175,6 +180,7 @@ export function Composer({
   onOpenHistory,
   onSend,
   onClaim,
+  onDiscardHeld,
   onAbort,
   onUploadImage,
   secretUp,
@@ -343,6 +349,16 @@ export function Composer({
     cardNote.current = { note: result, card: askedOf.id };
     return true;
   };
+  // the box held text when a question appeared or replaced another: it was not written for it, however it is edited
+  // since, until the warning has said so or the box is emptied
+  const unasked = useRef(false);
+  const seenCard = useRef(card?.id);
+  useLayoutEffect(() => {
+    if (seenCard.current === card?.id) return;
+    seenCard.current = card?.id;
+    if (card?.takesText === true && textRef.current.trim() !== "") unasked.current = true;
+  }, [card?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a card is its id
+  useLayoutEffect(() => { if (text.trim() === "") unasked.current = false; }, [text]);
   // as it is now: its refusal is in the language the page shows now
   useEffect(() => { openCard.current = card; });
   useEffect(() => {
@@ -666,11 +682,27 @@ export function Composer({
     [clearComposingPrefix, kind, machineId, onOpenHistory, setTextAndCaret, text],
   );
 
+  /** the latest send() was Discard held input and send's, so its note's buttons are too */
+  const overHeldRef = useRef(false);
   /** `clearDraft`: the terminal draft a DraftRefusal named, which the user asked to clear and send over;
-   * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter. */
-  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false): boolean => {
+   * `ungated`: this one message goes without waiting for the PC to name its herdr (Send anyway on that note);
+   * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter;
+   * `overHeld`: Discard held input and send: the held text is dropped only once this is accepted. */
+  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false, ungated = false, overHeld = false): boolean => {
+    // what a note's next button sends stays over the held input the user chose to discard
+    overHeldRef.current = overHeld;
     if (composingRef.current) return false;
-    if (viewOnly || !connected || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
+    if (viewOnly || !(connected || reconnecting) || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
+    // an answer carries words only: the images stay in the box, with the text
+    if (openCard.current !== null && !hold && attachments.length > 0) {
+      setNote(t("Images can't go in an answer."));
+      return false;
+    }
+    if (openCard.current?.takesText === true && !hold && unasked.current) {
+      unasked.current = false;
+      setNote(t("A new question appeared after you wrote this. Check it, then send again to answer it."));
+      return false;
+    }
     if (origin !== undefined && origin !== thread) {
       setNote(t("This draft belongs to another Codex conversation. Switch back or edit it to send it here."));
       return false;
@@ -731,6 +763,7 @@ export function Composer({
       if (result === true && mounted.current) syncPlaces(textRef.current);
       const acknowledged = result === true ? composerDrafts.settle(draftKey, draft, sendId) : null;
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
+      if (result === true && overHeld) onDiscardHeld?.();
       if (!mounted.current) return;
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
       if (typeof result === "object" && "withheld" in result) {
@@ -774,7 +807,7 @@ export function Composer({
     const ended = (): void => { composerDrafts.end(draftKey, sendId); replyComments.release(sentComments); };
     const pressedOn = drops.current;
     const claim = (): boolean => {
-      if (!mounted.current || !connectedRef.current || drops.current !== pressedOn || draftKeyRef.current !== draftKey) return false;
+      if (!mounted.current || !(connectedRef.current || reconnectingRef.current) || drops.current !== pressedOn || draftKeyRef.current !== draftKey) return false;
       const waiting = new Set(replyComments.read(commentsKey).map((item) => item.id));
       if (!sentComments.every((item) => waiting.has(item.id)) || !composerDrafts.claim(draftKey, draft)) return false;
       sendId = composerDrafts.sendOf(draftKey);
@@ -783,7 +816,9 @@ export function Composer({
       try {
         // a message with comments goes only to an agent: a shell would read `> quote` as a redirect
         const agentOnly = sentComments.length > 0 || composerDrafts.isAgentOnly(draftKey);
-        const result = now ? onSend(message, clearDraft, sendAnyway, agentOnly, true)
+        const result = overHeld ? onSend(message, clearDraft, sendAnyway, agentOnly, now, hold, undefined, ungated, true)
+          : ungated ? onSend(message, clearDraft, sendAnyway, agentOnly, false, false, undefined, true)
+          : now ? onSend(message, clearDraft, sendAnyway, agentOnly, true)
           : hold ? onSend(message, clearDraft, sendAnyway, agentOnly, false, true)
           : agentOnly ? onSend(message, clearDraft, sendAnyway, true) : onSend(message, clearDraft, sendAnyway);
         if (!(result instanceof Promise)) { settle(result); ended(); return true; }
@@ -803,7 +838,7 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, reconnecting, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onDiscardHeld, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();
@@ -819,7 +854,9 @@ export function Composer({
   sendRef.current = send;
   const connectedRef = useRef(connected);
   connectedRef.current = connected;
-  const { commitWait, sendTapped, sendCommitted } = useCommitWait({ connected, drops, send, sendRef, connectedRef, textRef, textareaRef, composingRef, setNote });
+  const reconnectingRef = useRef(reconnecting);
+  reconnectingRef.current = reconnecting;
+  const { commitWait, sendTapped, sendCommitted } = useCommitWait({ connected: connected || reconnecting, drops, send, sendRef, connectedRef, textRef, textareaRef, composingRef, setNote });
 
   /** `sent`: what to do here once the PC confirms the delivery */
   const sendBeside = useCallback((deliver: () => ReturnType<typeof onSend>, draft?: string, sent?: () => void) => {
@@ -829,10 +866,12 @@ export function Composer({
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (!mounted.current) return;
       if (!sent) withheldDraft.current = null;
+      // Send anyway, and Discard held input and send, would send what the box holds, not what was asked for here
+      if (typeof result === "object" && ("unnamed" in result || (draft === undefined && "held" in result))) result = result.note;
       if (result === true) sent?.();
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
-      if (typeof result !== "boolean") setNote(typeof result === "string" || "withheld" in result ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
+      if (typeof result !== "boolean") setNote(typeof result === "string" || "withheld" in result || "held" in result || "unnamed" in result ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
     };
     const unconfirmed = (): void => {
       const note = t("Not confirmed. Check the terminal before sending again.");
@@ -854,7 +893,10 @@ export function Composer({
     });
   }, [connected, draftKey, sending]);
   const sendQuick = useCallback((reply: string) => sendBeside(() => onSend(reply)), [onSend, sendBeside]);
-  const sendDraft = useCallback((draft: string) => sendBeside(() => onSend(draft, draft), draft), [onSend, sendBeside]);
+  const sendDraft = useCallback((draft: string) => {
+    const overHeld = overHeldRef.current;
+    sendBeside(() => overHeld ? onSend(draft, draft, false, false, false, false, undefined, false, true) : onSend(draft, draft), draft, overHeld ? onDiscardHeld : undefined);
+  }, [onSend, onDiscardHeld, sendBeside]);
   // Send it and Take it back act on the message Claude Code's box holds, which the PC checks, never on what this box holds
   // now: it may have been edited, or a quick reply never put the message here
   const sendWithheld = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "send"), undefined, () => {
@@ -1021,9 +1063,11 @@ export function Composer({
 
       {/* why the message in the box did not go: on the box's top edge, read with it, its one way on beside it */}
       <ComposerNoteLine note={note} attachments={attachments} connected={connected} sending={sending}
-        cannotSend={!connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
+        cannotSend={!(connected || reconnecting) || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
         onRetry={retryUpload} onPasteAsText={pasteAttachmentAsText} onSendDraft={sendDraft}
-        onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)}
+        onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway, false, false, false, overHeldRef.current)}
+        {...(onDiscardHeld ? { onDiscardHeldAndSend: (refused?: string) => { if (refused === undefined) { send(undefined, false, false, false, false, true); return; } overHeldRef.current = true; sendDraft(refused); } } : {})}
+        onSendUngated={() => send(undefined, false, false, false, true, overHeldRef.current)}
         onSendWithheld={sendWithheld} onTakeBack={takeBack} />
 
       {hasSideQuestions && (
@@ -1113,7 +1157,7 @@ export function Composer({
             selection.current = { start: Math.max(0, event.currentTarget.selectionStart - offset), end: Math.max(0, event.currentTarget.selectionEnd - offset) };
           }}
           // React's onChange can omit an input whose value its tracker already saw.
-          onInput={(event) => syncTextarea(event.currentTarget, undone(event.nativeEvent))}
+          onInput={(event) => { noteComposerTyped(draftKey); syncTextarea(event.currentTarget, undone(event.nativeEvent)); }}
           onChange={(event) => syncTextarea(event.currentTarget, undone(event.nativeEvent))}
         />
         <textarea
@@ -1139,7 +1183,7 @@ export function Composer({
           hint={hint} hintText={hintText} agent={agent} agentLabel={agentLabel} paneModel={paneModel}
           metadata={metadata} mobile={mobile} usage={usageMeter} backgroundTasks={backgroundTasks} />
         <ComposerSendStop sendShown={sendShown} sending={sending} stopDisabled={viewOnly || !connected}
-          sendDisabled={viewOnly || !connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
+          sendDisabled={viewOnly || !(connected || reconnecting) || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
           onStop={() => { tally(() => usageCounters.paneUse("composer_stop", machineId)); onAbort(); }} onSend={sendTapped} />
       </div>
       {/* above the whole composer: inside the surface it would cover the text being dictated */}

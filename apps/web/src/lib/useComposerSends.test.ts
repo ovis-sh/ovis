@@ -1,6 +1,7 @@
 import { expect, it, spyOn } from "bun:test";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { openPage } from "./page.fixture.ts";
 import { testTerminal } from "./ghostty/testTerminal.test-support.ts";
 import { readFileSync } from "node:fs";
 import { claudeMainAtRest } from "./compose.ts";
@@ -10,10 +11,10 @@ import { PendingMessageStore, pendingMessages } from "./pendingMessages.ts";
 import { sessionBinding } from "../../../../packages/protocol/live-session.ts";
 import { observePaneSessions } from "./liveSessions.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
-import { composerDrafts } from "./composerDraft.ts";
+import { composerDraftKey, composerDrafts } from "./composerDraft.ts";
 import { useComposerSends, type ComposerSendsDeps } from "./useComposerSends.ts";
 import type { HerdrSocket, SubmitDelivery, SubmitResult } from "./ws.ts";
-import { currentWaitingSends, forgetWaitingSends, settleWaitingSends, waitingKey } from "./sentWaiting.ts";
+import { currentWaitingSends, forgetWaitingSends, settleWaitingSends, subscribeWaitingSends, waitingKey } from "./sentWaiting.ts";
 import type { InteractivePrompt } from "../../../../packages/protocol/protocol.ts";
 
 function savedStorage() {
@@ -401,8 +402,94 @@ it("records a confirmed send for its original pane after navigation without foll
   try {
     expect(await result).toBe(true);
     expect(currentWaitingSends(key)).toMatchObject([{ text: "from original pane" }]);
-    expect(follow).toBe(0);
+    // followed once, as it was sent from the original pane: the receipt, after the navigation, does not follow again
+    expect(follow).toBe(1);
   } finally { forgetWaitingSends(key); }
+});
+
+it("shows the message as sent before the PC's receipt, restamps it on the receipt and takes it back on a refusal", async () => {
+  const pane = "optimistic", key = waitingKey("local", pane);
+  const first = Promise.withResolvers<SubmitResult>(), second = Promise.withResolvers<SubmitResult>(), third = Promise.withResolvers<SubmitResult>();
+  const receipts = [first, second, third];
+  let follows = 0;
+  const actions = sends(pane, { ok: true }, [], { setChatLocalSend: () => { follows++; }, submitComposerMessage: () => receipts.shift()!.promise });
+  try {
+    const a = actions.composerSend("shown at once");
+    // no receipt yet: the chat already has the bubble, and has followed it down
+    expect(currentWaitingSends(key)).toMatchObject([{ text: "shown at once" }]);
+    expect(follows).toBe(1);
+    first.resolve({ ok: true, sendingAt: new Date(5000).toISOString() });
+    expect(await a).toBe(true);
+    expect(currentWaitingSends(key)).toHaveLength(1);
+    expect(currentWaitingSends(key)[0]?.after?.pcFloor).toBe(5000);
+    expect(follows).toBe(1);
+    forgetWaitingSends(key);
+
+    const b = actions.composerSend("refused");
+    expect(currentWaitingSends(key)).toMatchObject([{ text: "refused" }]);
+    second.resolve({ ok: false, code: "agent_blocked", message: "waiting" });
+    expect(await b).not.toBe(true);
+    expect(currentWaitingSends(key)).toEqual([]);
+
+    const c = actions.composerSend("lost connection");
+    expect(currentWaitingSends(key)).toMatchObject([{ text: "lost connection" }]);
+    third.reject(new Error("closed"));
+    await expect(c).rejects.toThrow("closed");
+    expect(currentWaitingSends(key)).toEqual([]);
+  } finally { forgetWaitingSends(key); }
+});
+
+it("takes the shown message back when the receipt says it was queued, unconfirmed or replayed", async () => {
+  const pane = "optimistic-not-typed", key = waitingKey("local", pane);
+  const pendingRow = { id: "p1", created_at: "2026-01-01T00:00:00Z", request_id: "r1", agent_only: false, state: "queued" } as const;
+  try {
+    for (const answer of [{ ok: true, pending: pendingRow }, { ok: true, unconfirmed: true }, { ok: true, replayed: true }] as SubmitResult[]) {
+      const receipt = Promise.withResolvers<SubmitResult>();
+      const actions = sends(pane, { ok: true }, [], { submitComposerMessage: () => receipt.promise });
+      const result = actions.composerSend("maybe typed");
+      expect(currentWaitingSends(key)).toMatchObject([{ text: "maybe typed" }]);
+      receipt.resolve(answer);
+      await result;
+      expect(currentWaitingSends(key), JSON.stringify(answer)).toEqual([]);
+    }
+  } finally { forgetWaitingSends(key); }
+});
+
+it("takes the shown message back when the conversation selected changed before the receipt", async () => {
+  const pane = "optimistic-selection", key = waitingKey("local", pane);
+  const receipt = Promise.withResolvers<SubmitResult>();
+  const actions = sends(pane, { ok: true }, [], { submitComposerMessage: () => receipt.promise });
+  try {
+    const result = actions.composerSend("to the old conversation");
+    expect(currentWaitingSends(key)).toMatchObject([{ text: "to the old conversation" }]);
+    const item = { pane_id: pane, terminal_id: "term", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "ovis:claude", value: "B", selection: "selected" } };
+    observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: "runtime", panes: [item] } }]);
+    receipt.resolve({ ok: true });
+    await result;
+    expect(currentWaitingSends(key)).toEqual([]);
+  } finally { forgetWaitingSends(key); }
+});
+
+it("settles a turn that arrived before the receipt once the receipt's stamp is applied", async () => {
+  const pane = "optimistic-early-turn", key = waitingKey("local", pane);
+  const clock = spyOn(Date, "now").mockReturnValue(5000);
+  const receipt = Promise.withResolvers<SubmitResult>();
+  let announced = 0;
+  const stop = subscribeWaitingSends(() => { announced++; });
+  try {
+    const result = sends(pane, { ok: true }, [], { submitComposerMessage: () => receipt.promise }).composerSend("early turn");
+    // the PC's clock is behind this browser's: its turn is dated before the browser's send, so no baseline-free match
+    const turn = { role: "user" as const, ts: new Date(4000).toISOString(), parts: [{ kind: "text" as const, text: "early turn" }] };
+    settleWaitingSends(key, [turn]);
+    expect(currentWaitingSends(key)).toHaveLength(1);
+    const before = announced;
+    receipt.resolve({ ok: true, sendingAt: new Date(3000).toISOString() });
+    expect(await result).toBe(true);
+    // the restamp announces, which settles the chat's turns again under the stamped baseline
+    expect(announced).toBeGreaterThan(before);
+    settleWaitingSends(key, [turn]);
+    expect(currentWaitingSends(key)).toEqual([]);
+  } finally { stop(); clock.mockRestore(); forgetWaitingSends(key); }
 });
 
 it("a queued follow-up the bridge typed at once waits in the chat and follows it, as a send at once", async () => {
@@ -773,4 +860,315 @@ it("does not resend a local Claude copy without its original target", async () =
     expect(sent).toEqual([]);
     expect(pendingMessages.read(owner)).toMatchObject([{ id: copy.id, state: "held", error: { code: "pending_target_changed" } }]);
   } finally { pendingMessages.removeCopy(owner, copy.id); saved.restore(); }
+});
+
+it("sends through a reconnecting socket, and says so rather than doing nothing when none is coming back", async () => {
+  const pane = "reconnecting-pane", shown: string[] = [];
+  const t = ((text: string) => text) as ComposerSendsDeps["t"];
+  const calls: string[] = [];
+  const submit = (text: string) => { calls.push(text); return Promise.resolve<SubmitResult>({ ok: true }); };
+  const coming = sends(pane, { ok: true }, shown, { t, agent: "claude", agentStatus: "idle", socketRef: { current: { connected: false, reconnecting: true } as HerdrSocket }, submitComposerMessage: submit });
+  expect(await coming.composerSend("hello")).toBe(true);
+  expect(calls).toEqual(["hello"]);
+  const gone = sends(pane, { ok: true }, shown, { t, agent: "claude", agentStatus: "idle", socketRef: { current: { connected: false, reconnecting: false } as HerdrSocket }, submitComposerMessage: submit });
+  expect(await gone.composerSend("again")).toContain("disconnected");
+  expect(calls).toEqual(["hello"]);
+  // a queued message needs the connection up: it says so too
+  const queued = sends(pane, { ok: true }, shown, { t, agent: "claude", agentStatus: "working", settings: { autoSendQueued: true }, socketRef: { current: { connected: false, reconnecting: true } as HerdrSocket }, submitComposerMessage: () => null });
+  expect(await queued.composerSend("later")).toContain("disconnected");
+});
+
+it("sends from an agent's chat for an agent alone while the connection is down, and as before once it is up or from a shell", async () => {
+  const agentOnly: unknown[] = [];
+  const submitComposerMessage = ((...args: unknown[]) => { agentOnly.push(args[6]); return Promise.resolve({ ok: true } as const); }) as ComposerSendsDeps["submitComposerMessage"];
+  const send = (agent: string | null, connected: boolean) => sends("down-pane", { ok: true }, [], {
+    agent, agentStatus: "idle", submitComposerMessage, socketRef: { current: { connected, reconnecting: !connected } as HerdrSocket },
+  }).composerSend("hello");
+  await send("pi", false);
+  await send("pi", true);
+  await send(null, false);
+  expect(agentOnly).toEqual([true, false, false]);
+});
+
+it("holds a send until the PC names the herdr the stored state is for: it goes for the same one, and nothing is sent for another or none", async () => {
+  const pane = "awaiting-send", shown: string[] = [], typed: string[] = [];
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const named = spyOn(paneLifetimes, "whenNamed");
+  try {
+    const composer = sends(pane, { ok: true }, shown, { t: (text: string) => text, submitComposerMessage: (text) => { typed.push(text); return Promise.resolve({ ok: true }); } });
+    named.mockResolvedValue("different");
+    expect(await composer.composerSend("one")).toContain("Recover");
+    named.mockResolvedValue("timeout");
+    // Claude has no session to send to unnamed: the note alone
+    expect(await composer.composerSend("two")).toContain("not confirmed");
+    expect(typed).toEqual([]);
+    named.mockResolvedValue("same");
+    const box = composerDraftKey(paneStorageId("local", pane));
+    // the box was emptied while the send waited: nothing is sent
+    composerDrafts.set(box, "three", "replace");
+    const emptied = composer.composerSend("three");
+    composerDrafts.set(box, "", "replace");
+    expect(await emptied).toContain("changed");
+    expect(typed).toEqual([]);
+    // edited down to a part of the message: not the message that was asked for
+    composerDrafts.set(box, "three", "replace");
+    const edited = composer.composerSend("three");
+    composerDrafts.set(box, "thr", "replace");
+    expect(await edited).toContain("changed");
+    expect(typed).toEqual([]);
+    composerDrafts.set(box, "three", "replace");
+    expect(await composer.composerSend("three")).toBe(true);
+    // Send anyway: this message alone, without waiting
+    named.mockClear();
+    expect(await composer.composerSend("four", undefined, false, false, false, false, undefined, true)).toBe(true);
+    expect(named).not.toHaveBeenCalled();
+    expect(typed).toEqual(["three", "four"]);
+  } finally { awaiting.mockRestore(); named.mockRestore(); composerDrafts.set(composerDraftKey(paneStorageId("local", pane)), "", "replace"); }
+});
+
+it("shows the waiting bubble through the wait for the herdr's name: it stays when the send goes, and is taken back on a refusal", async () => {
+  const pane = "awaiting-bubble", key = waitingKey("local", pane), shown: string[] = [];
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const named = spyOn(paneLifetimes, "whenNamed");
+  const box = composerDraftKey(paneStorageId("local", pane));
+  try {
+    const composer = sends(pane, { ok: true }, shown, { t: (text: string) => text, submitComposerMessage: () => Promise.resolve({ ok: true }) });
+    composerDrafts.set(box, "hello", "replace");
+    const later = Promise.withResolvers<"same" | "different" | "timeout">();
+    named.mockReturnValue(later.promise);
+    const sent = composer.composerSend("hello") as Promise<unknown>;
+    expect(currentWaitingSends(key).map((item) => item.text)).toEqual(["hello"]);
+    later.resolve("same");
+    expect(await sent).toBe(true);
+    expect(currentWaitingSends(key).map((item) => item.text)).toEqual(["hello"]);
+    forgetWaitingSends(key);
+    named.mockResolvedValue("different");
+    await composer.composerSend("hello");
+    expect(currentWaitingSends(key)).toEqual([]);
+  } finally { awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(key); composerDrafts.set(box, "", "replace"); }
+});
+
+/** the hook on a live root, so that what the pane reads after the click reaches the send that waited */
+async function liveSends(pane: string, first: Partial<ComposerSendsDeps>) {
+  const page = openPage(), calls: unknown[][] = [];
+  let actions!: ReturnType<typeof useComposerSends>, extra = first;
+  const base = {
+    agent: "pi", agentStatus: "idle", claudeTarget: null, paneId: pane, paneRef: { current: pane }, machineId: "local", queueOwner: paneStorageId("local", pane),
+    socketRef: { current: { connected: true } as HerdrSocket }, sessionRef: { current: null }, pendingScopeRef: { current: "scope" },
+    heldRef: { current: false }, secretRef: { current: null }, observeRef: { current: false }, draftHeldForRef: { current: null },
+    stillOpenRef: { current: null }, stillOpenNotedRef: { current: false }, chatNavigation: { current: 0 }, setChatLocalSend: () => {},
+    ended: false, heldByOpenQueue: false, answering: null, answerPending: false, pendingAnswer: null, settings: { autoSendQueued: false },
+    noteSent: () => {}, t: (text: string) => text,
+    submitComposerMessage: (...args: unknown[]) => { calls.push(args); return Promise.resolve({ ok: true } as const); },
+  };
+  function Composer(props: { extra: Partial<ComposerSendsDeps> }) {
+    actions = useComposerSends({ ...base, ...props.extra } as unknown as ComposerSendsDeps);
+    return null;
+  }
+  const render = async (next: Partial<ComposerSendsDeps> = {}) => { extra = { ...extra, ...next }; await act(async () => { await page.render(createElement(Composer, { extra })); }); };
+  await render();
+  return { calls, render, send: (...args: Parameters<ReturnType<typeof useComposerSends>["composerSend"]>) => actions.composerSend(...args), close: () => page.close() };
+}
+
+it("sends a waited message with the session and agent the pane reads after the click, not those of the click", async () => {
+  const pane = "awaiting-target";
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const later = Promise.withResolvers<"same" | "different" | "timeout">();
+  const named = spyOn(paneLifetimes, "whenNamed").mockReturnValue(later.promise);
+  // no herdr named at the click: no session, so no target
+  const live = await liveSends(pane, { agent: "claude", claudeTarget: null });
+  try {
+    const sent = live.send("hello") as Promise<unknown>;
+    const item = { pane_id: pane, terminal_id: "term", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "ovis:claude", value: "A", selection: "selected" } };
+    observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: "runtime", panes: [item] } }]);
+    later.resolve("same");
+    await live.render({ claudeTarget: sessionBinding(item, "runtime") });
+    expect(await sent).toBe(true);
+    expect(live.calls.map((args) => [args[0], args[6]])).toEqual([["hello", true]]);
+  } finally { await live.close(); awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); }
+});
+
+it("sends for an agent alone after a wait, ungated, and while the PC names no herdr, though the agent exited meanwhile", async () => {
+  const pane = "shell-safe";
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const generation = spyOn(paneLifetimes, "generation").mockReturnValue("runtime");
+  const later = Promise.withResolvers<"same" | "different" | "timeout">();
+  const named = spyOn(paneLifetimes, "whenNamed").mockReturnValue(later.promise);
+  const live = await liveSends(pane, {});
+  try {
+    const waited = live.send("waited") as Promise<unknown>;
+    await live.render({ agent: null });
+    later.resolve("same");
+    expect(await waited).toBe(true);
+    await live.render({ agent: "pi" });
+    await live.send("ungated", undefined, false, false, false, false, undefined, true);
+    awaiting.mockReturnValue(false);
+    await live.send("named");
+    // a page that knew its herdr gets a read that names none
+    generation.mockReturnValue(null);
+    await live.send("unnamed");
+    await live.render({ agent: null });
+    await live.send("shell");
+    expect(live.calls.map((args) => [args[0], args[6]])).toEqual([["waited", true], ["ungated", true], ["named", false], ["unnamed", true], ["shell", false]]);
+  } finally { await live.close(); awaiting.mockRestore(); generation.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); }
+});
+
+it("offers Send anyway only for the box's own send, and not for Claude", async () => {
+  const pane = "anyway-only";
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const named = spyOn(paneLifetimes, "whenNamed").mockResolvedValue("timeout");
+  const live = await liveSends(pane, {});
+  try {
+    expect(await live.send("box")).toMatchObject({ unnamed: true });
+    for (const args of [["a", "a"], ["b", undefined, true], ["c", undefined, false, false, true], ["d", undefined, false, false, false, true], ["e", undefined, false, false, false, false, "take_back"]] as const) {
+      expect(typeof await live.send(...(args as unknown as [string]))).toBe("string");
+    }
+    await live.render({ agent: "claude" });
+    expect(typeof await live.send("box")).toBe("string");
+  } finally { await live.close(); awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); }
+});
+
+it("sends a quick reply that waited, whatever the box holds, and hands on the click's time and the discard", async () => {
+  const pane = "quick-reply", box = composerDraftKey(paneStorageId("local", pane));
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const named = spyOn(paneLifetimes, "whenNamed").mockResolvedValue("same");
+  const live = await liveSends(pane, {});
+  try {
+    composerDrafts.set(box, "a half-written draft", "replace");
+    const before = Date.now();
+    expect(await live.send("yes")).toBe(true);
+    const extra = live.calls[0]?.[11] as { overHeld: boolean; tappedAt: number };
+    expect(extra.overHeld).toBe(false);
+    expect(extra.tappedAt).toBeGreaterThanOrEqual(before);
+    awaiting.mockReturnValue(false);
+    await live.send("over", undefined, false, false, false, false, undefined, false, true);
+    expect(live.calls[1]?.[11]).toEqual({ overHeld: true });
+  } finally { await live.close(); awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); composerDrafts.set(box, "", "replace"); }
+});
+
+function queuedQuestion(over: Partial<InteractivePrompt> = {}): InteractivePrompt {
+  return {
+    id: "q1", agent: "codex", kind: "question", title: "Question", question: "Which color?", body: null, options: [
+      { label: "Red", description: null }, { label: "Green", description: null }, { label: "Other", description: null },
+    ], custom_option_index: 2, default_option_index: null, multi_select: false, queued: "collapsed", ...over,
+  } as InteractivePrompt;
+}
+
+it("a message sent while a Codex question is open, queued or held in the terminal, answers it", async () => {
+  for (const queued of ["collapsed", "open"] as const) {
+    const answers: unknown[] = [], submitted: string[] = [];
+    const actions = sends("qpane", { ok: true }, [], {
+      agent: "codex", heldByOpenQueue: queued === "open", answering: queuedQuestion({ queued }),
+      answerPanePrompt: (answer) => { answers.push(answer); return Promise.resolve({}); },
+      setPendingAnswer: () => {}, setPromptRefresh: () => {},
+      submitComposerMessage: (text) => { submitted.push(text); return Promise.resolve({ ok: true }); },
+    });
+    expect(await actions.composerSend("teal please")).toBe(true);
+    expect(await actions.composerSend("2")).toBe(true);
+    // an option picked by a word waits for the card's Confirm: nothing went for it
+    expect(answers).toEqual([{ pane_id: "qpane", prompt_id: "q1", custom_text: "teal please" }]);
+    // never a message typed into the agent
+    expect(submitted).toEqual([]);
+  }
+});
+
+it("a question with no typed-answer row refuses a message plainly and sends nothing", async () => {
+  const answers: unknown[] = [], submitted: string[] = [];
+  const actions = sends("qpane2", { ok: true }, [], {
+    agent: "codex", answering: (({ queued: _queued, ...rest }) => rest)(queuedQuestion({ custom_option_index: null })),
+    answerPanePrompt: (answer) => { answers.push(answer); return Promise.resolve({}); },
+    submitComposerMessage: (text) => { submitted.push(text); return Promise.resolve({ ok: true }); },
+  });
+  const refusal = await actions.composerSend("something else");
+  expect(typeof refusal).toBe("string");
+  expect(refusal).toContain("Your text is kept");
+  expect(answers).toEqual([]);
+  expect(submitted).toEqual([]);
+});
+
+it("a question that changed under an answer says it changed and keeps the answer to offer again", async () => {
+  const { ApiError } = await import("@ovis/sdk/host");
+  const actions = sends("qpane3", { ok: true }, [], {
+    agent: "codex", answering: queuedQuestion(), t: (text: string) => text,
+    answerPanePrompt: () => Promise.reject(new ApiError("/api/pane/prompt/answer", 409, "changed", "prompt_changed", null, false, false)),
+    setPendingAnswer: () => {}, setPromptRefresh: () => {},
+  });
+  const result = await actions.composerSend("teal please");
+  expect(typeof result).toBe("string");
+  expect(result).toContain("changed");
+});
+
+it("a main-box option pick waits for the card's Confirm, free text does not", async () => {
+  const answers: unknown[] = [], pending: unknown[] = [];
+  const actions = sends("qpane5", { ok: true }, [], {
+    agent: "codex", answering: queuedQuestion(),
+    answerPanePrompt: (answer) => { answers.push(answer); return Promise.resolve({}); },
+    setPendingAnswer: (answer) => { pending.push(answer); }, setPromptRefresh: () => {},
+  });
+  expect(await actions.composerSend("Green")).toBe(true);
+  expect(answers).toEqual([]);
+  expect(pending).toEqual([{ pane: "qpane5", promptId: "q1", answer: { option_index: 1 } }]);
+  await actions.composerSend("teal");
+  expect(answers).toEqual([{ pane_id: "qpane5", prompt_id: "q1", custom_text: "teal" }]);
+});
+
+for (const [name, queued, heldByOpenQueue, reaches] of [["collapsed", "collapsed", false, 1], ["open in the terminal", "open", true, 0]] as const) {
+  it(`Send now on a held row while a question is ${name} ${reaches === 1 ? "is left to the host" : "says why it did not go"}`, async () => {
+    const saved = savedStorage();
+    const pane = `steer-${name.length}`, owner = paneStorageId("local", pane), calls: unknown[][] = [];
+    const message = { id: `steer-${name.length}`, request_id: 1, text: "stop", state: "held" as const, created_at: "2026-10-28T00:00:00Z" };
+    const submitComposerMessage = ((...args: unknown[]) => { calls.push(args); return Promise.resolve({ ok: true } as const); }) as ComposerSendsDeps["submitComposerMessage"];
+    try {
+      new PendingMessageStore(() => saved.storage).accept(owner, message, "earlier");
+      pendingMessages.publish(owner, [], [{ id: message.id, outcome: "held", resumed: true, until: Date.now() + 60_000 }], "receipt");
+      await sends(pane, { ok: true }, [], { agent: "pi", answering: queuedQuestion({ queued }), heldByOpenQueue, t: (text: string) => text, pendingScopeRef: { current: "now" }, submitComposerMessage }).actOnPending(message.id, "steer");
+      expect(calls).toHaveLength(reaches);
+      if (reaches === 0) expect(JSON.stringify(pendingMessages.read(owner)[0])).toContain("Answer the open question first");
+    } finally {
+      pendingMessages.removeCopy(owner, message.id);
+      saved.restore();
+    }
+  });
+}
+
+it("a Confirm within 400 ms of a typed pick waiting is ignored, a later one sends it", async () => {
+  const answers: unknown[] = [];
+  const pick = { pane: "qpane6", promptId: "q1", answer: { option_index: 1 } };
+  const actions = sends("qpane6", { ok: true }, [], {
+    agent: "codex", answering: queuedQuestion(), pendingAnswer: pick,
+    answerPanePrompt: (answer) => { answers.push(answer); return Promise.resolve({}); },
+    setPendingAnswer: () => {}, setPromptRefresh: () => {},
+  });
+  await actions.composerSend("Green");
+  expect(await actions.waitingAnswer!.confirm()).toBe(false);
+  expect(answers).toEqual([]);
+  await new Promise((done) => setTimeout(done, 450));
+  expect(await actions.waitingAnswer!.confirm()).toBe(true);
+  expect(answers).toEqual([{ pane_id: "qpane6", prompt_id: "q1", option_index: 1 }]);
+});
+
+it("refuses a waited send when the question it was typed over changed, appeared or went during the wait", async () => {
+  const pane = "awaiting-card";
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const named = spyOn(paneLifetimes, "whenNamed");
+  const answers: unknown[] = [];
+  const asked = (id: string) => queuedQuestion({ id });
+  const live = await liveSends(pane, {
+    agent: "codex", codexTarget: null,
+    answerPanePrompt: (answer) => { answers.push(answer); return Promise.resolve({}); },
+    setPendingAnswer: () => {}, setPromptRefresh: () => {},
+  });
+  try {
+    for (const [before, after] of [["q1", "q2"], [null, "q1"], ["q1", null]] as const) {
+      const later = Promise.withResolvers<"same" | "different" | "timeout">();
+      named.mockReturnValue(later.promise);
+      await live.render({ answering: before === null ? null : asked(before) });
+      const sent = live.send("teal please") as Promise<unknown>;
+      await live.render({ answering: after === null ? null : asked(after) });
+      later.resolve("same");
+      expect(await sent).toContain("the question changed");
+    }
+    expect(answers).toEqual([]);
+    expect(live.calls).toEqual([]);
+  } finally { await live.close(); awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); }
 });

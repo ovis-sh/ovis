@@ -182,3 +182,37 @@ test.each([true, false])("native thinking shows elapsed in its status only witho
   if (withWork) expect(footer.textContent).toBe("Thinking…");
   else expect(footer.textContent).toMatch(/Thinking…· [1-9]\d*s/);
 });
+
+const mountFresh = (paneId: string, agent: "codex" | "grok", refreshKey: number) =>
+  page.render(createElement(SettingsProvider, null, createElement(ChatView, {
+    paneId, refreshKey, connected: true, ended: false, agent, agentStatus: "idle",
+  })));
+const bubbleText = () => page.container.querySelector(".chat-sent-waiting-list")?.textContent ?? null;
+
+test("a send on a new pane (not_found) shows its bubble at once, and the first transcript replaces it without a duplicate", async () => {
+  const paneId = "waiting-new-codex";
+  const key = waitingKey("local", paneId);
+  answer = { source: "scrollback", unavailable: "not_found", scrollback: "", turns: [] } as unknown as ConversationResponse;
+  rememberWaitingSend(key, "first words", Date.now());
+  try {
+    await act(async () => { await mountFresh(paneId, "codex", 0); await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(bubbleText()).toContain("first words");
+    expect(page.container.querySelector(".chat-empty")).toBeNull();
+    answer = { source: "codex-transcript", activity: "idle", turns: [{ role: "user", ts: new Date(Date.now() + 1_000).toISOString(), parts: [{ kind: "text", text: "first words" }] }] };
+    await act(async () => { await mountFresh(paneId, "codex", 1); await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(currentWaitingSends(key)).toEqual([]);
+    expect(bubbleText()).toBeNull();
+    expect((page.container.textContent ?? "").split("first words").length - 1).toBeLessThanOrEqual(1); // the virtual timeline draws no rows in happy-dom
+  } finally { act(() => { forgetWaitingSends(key); }); }
+});
+
+test("a scrollback read with no stated reason (Grok without a chat) shows no waiting bubble", async () => {
+  const paneId = "waiting-grok-none";
+  const key = waitingKey("local", paneId);
+  answer = { source: "scrollback", scrollback: "", turns: [] } as unknown as ConversationResponse;
+  rememberWaitingSend(key, "hello", Date.now());
+  try {
+    await act(async () => { await mountFresh(paneId, "grok", 0); await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(bubbleText()).toBeNull();
+  } finally { act(() => { forgetWaitingSends(key); }); }
+});
