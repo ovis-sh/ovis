@@ -222,11 +222,11 @@ describe("release.yml", () => {
     expect(Object.entries(release.jobs).filter(([, candidate]) => candidate.uses?.endsWith("/ci.yml")).map(([id]) => id)).toEqual([]);
   });
 
-  test("calls both store workflows for the tag once its shell is attached, each behind its own switch, with no write token", () => {
+  test("calls both store workflows for the tag once its shell is attached, each behind its own switch, with inherited environment secrets and no write token", () => {
     const stores = Object.keys(release.jobs).filter((id) => /\/(?:ios-testflight|android-play)\.yml$/.test(release.jobs[id]!.uses ?? "")).map((id) => [id, job(release, id)] as const);
-    expect(stores.map(([id, candidate]) => [id, candidate.uses, candidate.needs, candidate.if, candidate.with, candidate.permissions])).toEqual([
-      ["ios-store", "./.github/workflows/ios-testflight.yml", "shell-attach", "vars.STORE_RELEASE_IOS == 'on'", { tag: "v${{ inputs.version }}", submit_for_review: true }, { contents: "read" }],
-      ["android-store", "./.github/workflows/android-play.yml", "shell-attach", "vars.STORE_RELEASE_ANDROID == 'on'", { tag: "v${{ inputs.version }}", track: "production" }, { contents: "read" }],
+    expect(stores.map(([id, candidate]) => [id, candidate.uses, candidate.needs, candidate.if, candidate.with, candidate.secrets, candidate.permissions])).toEqual([
+      ["ios-store", "./.github/workflows/ios-testflight.yml", "shell-attach", "vars.STORE_RELEASE_IOS == 'on'", { tag: "v${{ inputs.version }}", submit_for_review: true }, "inherit", { contents: "read" }],
+      ["android-store", "./.github/workflows/android-play.yml", "shell-attach", "vars.STORE_RELEASE_ANDROID == 'on'", { tag: "v${{ inputs.version }}", track: "production" }, "inherit", { contents: "read" }],
     ]);
     expect(after("shell-attach").sort()).toEqual(["android-store", "ios-store"]);
   });

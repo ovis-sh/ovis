@@ -615,6 +615,7 @@ jobs:
     with:
       tag: v${{ inputs.version }}
       submit_for_review: true
+    secrets: inherit
     permissions:
       contents: read
   android-store:
@@ -624,6 +625,7 @@ jobs:
     with:
       tag: v${{ inputs.version }}
       track: production
+    secrets: inherit
     permissions:
       contents: read
   desktop:
