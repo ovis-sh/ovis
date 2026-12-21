@@ -465,3 +465,22 @@ it.each(["claude", "codex"])("refuses an exit after the verified %s holder chang
   expect(await source.sendExit("p1", agent, "one", "/exit", "t1")).toBe("plan_changed");
   expect(sent).toBe(false);
 });
+
+it.each(["claude", "codex"])("reads %s again after PID discovery before an exit", async agent => {
+  const pane = { pane_id: "p1", terminal_id: "t1", cwd: "/w", agent, agent_status: "idle" as const,
+    agent_session: { agent, kind: "id", source: "herdr", value: "one", selection: "A" } };
+  for (const change of [{ agent_status: "working" }, { cwd: "/elsewhere" }, { terminal_id: "t2" },
+    { agent_session: { ...pane.agent_session, selection: "B" } }]) {
+    let looked = false;
+    const readers = { ...moveAgentReaders(), runsOmo: async () => false, sessionPid: async () => { looked = true; return 10; } };
+    const owners = new Map<string, string>();
+    await withAgentSessions({ panes: [pane], agents: [] } as never, readers, owners);
+    looked = false;
+    const get = async () => (looked ? { ...pane, ...change } : pane) as never;
+    let sent = false;
+    const source = herdrSource(() => false, async () => true, inline, async () => { sent = true; },
+      () => sessionAwarePane("p1", get, readers), undefined, owners);
+    expect(await source.sendExit("p1", agent, "one", "/exit", "t1")).toBe("agent_status" in change ? "agent_busy" : "plan_changed");
+    expect(sent).toBe(false);
+  }
+});

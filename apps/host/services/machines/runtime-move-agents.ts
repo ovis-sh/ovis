@@ -143,7 +143,22 @@ export async function sessionAwarePane(paneId: string, get = paneGet, readers = 
   panes: () => Promise<PaneInfo[]> = async () => (await sessionSnapshot()).panes): Promise<ObservedPane> {
   const omo = await readers.runsOmo(paneId);
   const before = await get(paneId);
-  if (!omo && before.agent !== "agy") return checkReported(before, readers);
+  if (!omo && before.agent !== "agy") {
+    const checked = await checkReported(before, readers);
+    if (!checked.moveOwner || !before.agent_session) return checked;
+    // Resolving a process can take long enough for another turn to begin. Return the
+    // newest status and use the PID proof only for the exact selection just verified.
+    const now = await get(paneId);
+    const session = now.agent_session;
+    if (now.pane_id !== paneId || before.pane_id !== paneId || now.agent !== before.agent
+      || now.cwd !== before.cwd || now.terminal_id !== before.terminal_id
+      || !session || session.agent !== before.agent_session.agent || session.kind !== before.agent_session.kind
+      || session.value !== before.agent_session.value || session.selection !== before.agent_session.selection
+      || session.source !== before.agent_session.source) {
+      return { ...now, agent_session: { ...before.agent_session, value: "" } };
+    }
+    return { ...now, moveOwner: checked.moveOwner };
+  }
   const observation = await inspect(before, omo, panes, readers).catch(() => unread(omo ? "omo" : "agy"));
   const now = await get(paneId);
   if (now.agent !== before.agent || now.cwd !== before.cwd || now.terminal_id !== before.terminal_id) {

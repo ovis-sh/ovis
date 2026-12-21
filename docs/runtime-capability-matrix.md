@@ -36,8 +36,8 @@ operations the runtime supports, and each viewer uses the features its connectio
 The same checks apply to both runtimes. Test new launches, resumes, rejected first messages
 and the terminal fallback. For prompts, check one notification per asking, no duplicate
 answers and unchanged delivery authority. For a move, check changed terminals, conversations,
-holders, rollback and interrupted recovery. The capability and prompt suites run in
-`apps/host/runtime/capabilities.test.ts` and `apps/host/core/card-waiting-hub.test.ts`.
+holders, rollback and interrupted recovery. The runtime and prompt suites run in
+`apps/host/herdr-core/runtime.test.ts` and `apps/host/core/card-waiting-hub.test.ts`.
 
 Run the phone checks with `bun scripts/terminal-tap-click-demo-regression.ts` and
 `bun scripts/core-history-scroll-demo-regression.ts`. Use
