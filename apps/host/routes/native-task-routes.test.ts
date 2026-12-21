@@ -8,12 +8,14 @@ import { createOvisClient } from "../../../packages/sdk/index.ts";
 import { invokeSurface } from "../../../packages/sdk/surface.ts";
 import * as herdr from "../herdr/client.ts";
 import * as claude from "../agents/claude/claude-selection.ts";
+import * as codex from "../agents/codex/codex-processes.ts";
 import * as agy from "../panes/agy-selection.ts";
+import * as starts from "../platform/process-start.ts";
 import { NativeTasks } from "../core/native-tasks.ts";
 import { DelegationBook, type SendResult } from "../core/delegations.ts";
 import * as served from "../runtime/capabilities.ts";
 import { HERDR_CORE } from "../runtime/capabilities.ts";
-import { nativeTaskRoutes } from "./native-task-routes.ts";
+import { agentInFront, nativeTaskRoutes } from "./native-task-routes.ts";
 
 afterEach(() => mock.restore());
 
@@ -36,7 +38,8 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
     return handoff;
   }));
   const state = { drive: true, readOnly: false, agentStarted: true, replaceWorker: false, session: "first", runtime: "r1", creates: 0, launches: 0, bridge: false,
-    pid: 456, sendResult: { sent: true } as SendResult, workspace: "w", status: "idle", background: false, failed: false, waiting: false, owner: true, cwd: process.cwd(), endGrant: () => {} };
+    /** the process in front of B: its pid, its start, a bound on when it began, and whether the runtime lists it now */
+    pid: 456, start: 1, begun: null as number | null, processes: "listed" as "listed" | "shell" | "empty" | "fails", roster: true, sendResult: { sent: true } as SendResult, workspace: "w", status: "idle", background: false, failed: false, waiting: false, owner: true, cwd: process.cwd(), endGrant: () => {} };
   const orders: string[] = [];
   const agents = { launch: async (pane: string, launch: { kind: string }) => {
     expect([pane, launch.kind]).toEqual(["B", worker]);
@@ -73,9 +76,18 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
   } }));
   spyOn(claude, "claudeSelectionCurrent").mockReturnValue(true);
   spyOn(agy, "agySelection").mockImplementation(async () => state.session);
-  spyOn(herdr, "paneProcessInfo").mockImplementation(async id => ({ pane_id: id, shell_pid: 123,
-    foreground_processes: [{ pid: state.pid, name: worker, argv: [worker] }] }) as never);
-  const passiveSnapshot = async () => ({ herdr_lifetime: state.runtime, workspaces: [{ workspace_id: "w" }, { workspace_id: "other" }], tabs: [], agents: [], panes: ["A", "B"].map(id => ({
+  spyOn(herdr, "paneProcessInfo").mockImplementation(async id => {
+    if (state.processes === "fails") throw new Error("no answer");
+    return { pane_id: id, shell_pid: 123, foreground_processes: state.processes === "empty" ? []
+      : state.processes === "shell" ? [{ pid: 123, name: "bash", argv: ["bash"] }] : [{ pid: state.pid, name: worker, argv: [worker] }] } as never;
+  });
+  spyOn(starts, "processStartIdentity").mockImplementation(() => state.start);
+  spyOn(starts, "processStartUpperBound").mockImplementation(() => state.begun);
+  const passiveSnapshot = async () => {
+    if (!state.roster) throw new Error("no answer");
+    return roster();
+  };
+  const roster = () => ({ herdr_lifetime: state.runtime, workspaces: [{ workspace_id: "w" }, { workspace_id: "other" }], tabs: [], agents: [], panes: ["A", "B"].map(id => ({
     pane_id: id, cwd: state.cwd, terminal_id: id === "B" && state.replaceWorker ? "other" : "terminal-" + id, workspace_id: id === "B" ? state.workspace : "w",
     tab_id: "tab-" + id, agent: id === "A" ? caller : worker, agent_status: id === "B" ? state.status : "idle",
     ...(id === "B" && state.background ? { background_wait: true } : {}),
@@ -199,15 +211,24 @@ describe("native task lifecycle", () => {
     const task = await h.client.tasks.start(request);
     const held = await h.client.tasks.wait(task.id, { waitMs: 3000 });
     await paused();
-    /** the person answers in the terminal; the host looks once more, and its handoff ends */
-    const answer = async () => {
+    /** the person answers in the terminal, and a conversation is there */
+    const answered = () => {
       screen.text = "";
       h.state.status = "idle";
       selected = "first";
+    };
+    /** the host looks once more, and either waits again or ends its handoff */
+    const looked = async () => {
+      await look();
+      await Promise.race([paused(), h.handedOff(task.id)]);
+      return h.client.tasks.read(task.id);
+    };
+    const answer = async () => {
+      answered();
       await look();
       await h.handedOff(task.id);
     };
-    return { ...h, task, held, request, look, paused, answer };
+    return { ...h, task, held, request, look, paused, answer, answered, looked };
   }
 
   it("tells its caller about a folder trust prompt at once, and sends the same task once after the person answers it", async () => {
@@ -226,7 +247,7 @@ describe("native task lifecycle", () => {
 
   it("sends nothing after the prompt when the task was cancelled or the tab is no longer the one it opened", async () => {
     const changes = { cancelled: {}, runtime: { runtime: "r2" }, terminal: { replaceWorker: true }, workspace: { workspace: "other" },
-      process: { pid: 789 }, access: { drive: false }, grant: {} };
+      process: { pid: 789 }, reusedPid: { start: 2 }, access: { drive: false }, grant: {} };
     for (const [name, change] of Object.entries(changes)) {
       const { client, state, orders, task, answer } = await atTrust();
       if (name === "cancelled") expect(await client.tasks.cancel(task.id, { by: "A" })).toMatchObject({ state: "cancelled", waiting: false });
@@ -254,6 +275,105 @@ describe("native task lifecycle", () => {
     await answer();
     expect(await client.tasks.read(task.id)).toMatchObject({ state: "needs_terminal", reason: "task_target_unconfirmed" });
     expect(orders).toEqual([]);
+  });
+
+  it("sends nothing while it cannot read which process is in front, and waits on for the one it was told about", async () => {
+    for (const processes of ["fails", "empty"] as const) for (const then of ["same", "replaced", "never read"] as const) {
+      const { state, orders, answered, looked } = await atTrust();
+      const waits = { state: "opening", waiting: true, reason: "task_folder_trust" };
+      // the first agent was quit, and another one with a conversation of its own is there: no read tells them apart
+      state.processes = processes;
+      answered();
+      expect(await looked()).toMatchObject(waits);
+      expect(await looked()).toMatchObject(waits);
+      expect(orders).toEqual([]);
+      if (then === "never read") spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 60_000);
+      else state.processes = "listed";
+      if (then === "replaced") state.pid = 789;
+      const last = await looked();
+      if (then === "same") expect(last).toMatchObject({ state: "accepted", waiting: false });
+      else expect(last).toMatchObject({ state: "needs_terminal", waiting: false, reason: then === "replaced" ? "task_target_unconfirmed" : "task_folder_trust" });
+      expect(orders).toHaveLength(then === "same" ? 1 : 0);
+      mock.restore();
+    }
+  });
+
+  it("sends to a process it could not read when the wait began only once that one is shown to be older than the wait", async () => {
+    for (const begun of ["before", "after", "unknown"] as const) {
+      const { state, orders, held, answered, looked } = await atTrust(undefined, h => { h.state.processes = "empty"; });
+      expect(held).toMatchObject({ waiting: true, reason: "task_folder_trust" });
+      answered();
+      expect(await looked()).toMatchObject({ state: "opening", waiting: true });
+      state.processes = "listed";
+      state.begun = begun === "unknown" ? null : begun === "before" ? held.updatedAt - 1000 : Date.now() + 1000;
+      const read = await looked();
+      if (begun === "before") expect(read).toMatchObject({ state: "accepted", waiting: false });
+      else {
+        expect(read).toMatchObject({ state: "opening", waiting: true });
+        spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 60_000);
+        expect(await looked()).toMatchObject({ state: "needs_terminal", reason: "task_folder_trust" });
+      }
+      expect(orders).toHaveLength(begun === "before" ? 1 : 0);
+      mock.restore();
+    }
+  });
+
+  it("ends the wait at once when the agent had already left the tab as the wait began", async () => {
+    const { orders, looked } = await atTrust(undefined, h => { h.state.processes = "shell"; });
+    expect(await looked()).toMatchObject({ state: "needs_terminal", waiting: false, reason: "task_target_unconfirmed" });
+    expect(orders).toEqual([]);
+  });
+
+  it("keeps the trust prompt as its reason while a read of the tab fails", async () => {
+    const { client, state, orders, task, looked } = await atTrust();
+    const now = Date.now();
+    spyOn(Date, "now").mockReturnValue(now + 60_000);
+    const screen = spyOn(herdr, "paneRead").mockRejectedValueOnce(new Error("no answer"));
+    expect(await looked()).toMatchObject({ state: "opening", waiting: true, reason: "task_folder_trust" });
+    state.roster = false;
+    await looked();
+    state.roster = true;
+    expect(await client.tasks.read(task.id)).toMatchObject({ state: "opening", waiting: true, reason: "task_folder_trust" });
+    // a screen that is read and shows no trust prompt says so
+    screen.mockResolvedValue({ text: "Sign in to continue" } as never);
+    expect(await looked()).toMatchObject({ state: "opening", waiting: true, reason: "task_target_unconfirmed" });
+    expect(orders).toEqual([]);
+  });
+
+  it("reads the agent's process where the runtime names none, or only the pane's shell", async () => {
+    const info = (...foreground_processes: unknown[]) =>
+      spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: "B", shell_pid: 10, foreground_processes } as never);
+    // herdr-core on Linux, with a Codex that keeps other programs from reading it
+    info();
+    const found = spyOn(codex, "codexProcessesOf").mockResolvedValue({ list: [{ pid: 456 }], key: "456" });
+    expect(await agentInFront("B", "codex", undefined, "linux")).toMatchObject({ pid: 456 });
+    expect(await agentInFront("B", "agy", undefined, "linux")).toBeUndefined();
+    found.mockResolvedValue({ list: [], key: "" });
+    expect(await agentInFront("B", "codex", undefined, "linux")).toBeUndefined();
+    // herdr on Windows: the agent is below the shell, and a table that cannot be read says nothing
+    const shell = { pid: 10, name: "powershell.exe", argv: ["powershell.exe"] };
+    info(shell);
+    const row = (pid: number, parent: number, commandLine: string) => ({ pid, parent, path: null, commandLine });
+    const table = [row(10, 1, "powershell.exe"), row(456, 10, "agy.exe"), row(789, 1, "agy.exe")];
+    expect(await agentInFront("B", "agy", undefined, "win32", async () => table)).toMatchObject({ pid: 456 });
+    expect(await agentInFront("B", "agy", 456, "win32", async () => table.slice(0, 1))).toBeNull();
+    for (const unread of [async () => [], async () => { throw new Error("no table"); }]) {
+      expect(await agentInFront("B", "agy", 456, "win32", unread)).toBeUndefined();
+    }
+    expect(await agentInFront("B", "agy", undefined, "linux")).toBeNull();
+  });
+
+  it("waits on for the first status an answered agent reports on herdr-core, however long that takes within the wait", async () => {
+    const { state, orders, answered, looked } = await atTrust(undefined, () => { spyOn(served, "capabilities").mockReturnValue(HERDR_CORE); });
+    answered();
+    state.status = "unknown";
+    expect(await looked()).toMatchObject({ state: "opening", waiting: true });
+    spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    expect(await looked()).toMatchObject({ state: "opening", waiting: true });
+    expect(orders).toEqual([]);
+    state.status = "idle";
+    expect(await looked()).toMatchObject({ state: "accepted", waiting: false });
+    expect(orders).toHaveLength(1);
   });
 
   it("holds the tab for its waiting task, and leaves it to a task another caller handed it meanwhile", async () => {

@@ -319,9 +319,11 @@ sign-in. The task then stays `opening` with `waiting: true`, and its `reason` is
 for Antigravity's trust prompt or `task_target_unconfirmed` for anything else that keeps the
 conversation unconfirmed. A wait already open returns at once. Ask the person to answer in that
 tab. The host answers nothing. Once the same process in the same tab shows a verified conversation
-at rest, the host sends the prompt, once, under the same task ID. Do not start or assign it again:
+at rest, the host sends the prompt, once, under the same task ID. While it cannot tell which process
+runs there, it sends nothing and keeps waiting. Do not start or assign the task again during the wait:
 `tasks.assign` to that tab is refused as `task_worker_busy` meanwhile. The host follows the tab for 30 minutes,
-then ends the task in `needs_terminal`. `tasks.cancel` ends it sooner, with nothing sent. It also ends
+then ends the task in `needs_terminal`. `tasks.cancel` ends it sooner. Neither sends anything, so you can
+then select that tab again and give its verified target a new `tasks.assign` with a new key. The wait also ends
 if the caller loses access (`task_access`), and a host restart ends it as `unknown`.
 
 Each wait returns on a question, report or end state, or after at most 60 seconds. A timeout
@@ -345,7 +347,7 @@ A task can end without a report. Its `reason` says what the host saw:
 | `done` | `task_report_missing` | Codex named its turn and that turn finished. The worker reported nothing. |
 | `unknown` | `task_report_missing` | The worker went back to rest. Claude Code, Antigravity and Pi name no turn, so the host cannot say how it ended. |
 | `unknown` | `task_turn_unknown` | The worker ran, and the host lost sight of the turn: its pane closed or its time ran out. |
-| `unknown` | `task_delivery_unknown` | Nothing showed the worker running. The prompt may or may not have arrived. |
+| `unknown` | `task_delivery_unknown` | The host did not see the worker go from rest to work. The prompt may or may not have arrived. |
 
 None of these is a result. Read the worker's conversation, and never resend a prompt whose delivery
 is unknown. A worker can still report after its turn ended, which clears the reason.

@@ -35,7 +35,7 @@ export type SendResult = { readonly sent: true } | { readonly refused: { readonl
 
 /**
  * How a task's turn ended, as far as this PC saw it: `finished` (the turn is over), `lost` (it ran, and its end was not
- * seen), or `undelivered` (nothing showed it running, so its delivery itself is not certain). The host's own reading: a
+ * seen), or `undelivered` (nothing proved it running, so its delivery itself is not certain). The host's own reading: a
  * Delegation does not carry it.
  */
 export type DelegationEnding = "finished" | "lost" | "undelivered";
@@ -394,7 +394,7 @@ export class DelegationBook {
     // a task's end is told once: a later receipt of its send changes nothing, as a later report changes no receipt
     const { state, ...rest } = change;
     if (!ended && (state === "done" || state === "unknown")) {
-      const ran = entry.delegation.state === "working" || entry.delegation.turn_id !== undefined;
+      const ran = entry.delegation.state === "working" || entry.delegation.turn_id !== undefined || entry.worked;
       entry.ending = ending ?? (state === "done" ? "finished" : ran ? "lost" : "undelivered");
     }
     // later than every change before, of any task: a reader waiting past what it saw (`since`) never misses one

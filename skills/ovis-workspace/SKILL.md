@@ -69,7 +69,8 @@ ovis sdk call tasks.cancel --input '{"id":"TASK_ID","by":"YOUR_PANE"}'
   conversation or resolve an approval yourself. A cancelled task can leave the worker running.
 - `opening` with `waiting` means the new tab asks its person something before the task was sent, for example
   `task_folder_trust` in Antigravity. Leave the decision to the person. After they answer, the same task sends
-  itself once. Follow its ID, pause between reads, and never assign or start it again.
+  itself once. Follow its ID, pause between reads, and never assign or start it again while it waits. If the wait
+  ends in `needs_terminal`, nothing was sent: check that tab's target again and use `tasks.assign` with a new key.
 - `task_report_missing` means the turn ended with no report: read the worker's conversation. Never replay a task
   whose delivery is uncertain (`task_delivery_unknown`).
 - As the worker, report once before finishing. Use the assigned task ID and your own pane as `by`.

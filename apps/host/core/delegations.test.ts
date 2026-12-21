@@ -345,6 +345,28 @@ describe("delegation book", () => {
     expect([book.get(unsent.id)?.state, book.ending(unsent.id)]).toEqual(["unknown", "undelivered"]);
   });
 
+  it("calls a task lost, not undelivered, once its worker went from rest to work, though no receipt said so yet", async () => {
+    for (const [typed, last] of [[true, "gone"], [false, "gone"], [true, "deadline"], [false, "unsure"]] as const) {
+      const { book, make, status, end, advance } = harness();
+      const { id } = make("claude-a", "claude-c", "k1").delegation;
+      if (typed) await end(id, { sent: true });
+      status("claude-c", "working");
+      if (last === "gone") book.paneGone("claude-c");
+      else if (last === "unsure") await end(id, { unknown: true });
+      else {
+        status("claude-c", "idle");
+        advance(DELEGATION_IDLE_MS + 100);
+      }
+      expect([book.get(id)?.state, book.ending(id)]).toEqual(["unknown", "lost"]);
+    }
+    // an agent whose status was unknown may have been at work before: that shows no start of this task
+    const { book, make, status } = harness();
+    const { id } = make("claude-a", "claude-c", "k1", "claude", "unknown").delegation;
+    status("claude-c", "working");
+    book.paneGone("claude-c");
+    expect(book.ending(id)).toBe("undelivered");
+  });
+
   it("keeps a turn that rests on its own background work running until that work ends", async () => {
     const { book, make, deliver, status } = harness();
     const { delegation } = make("claude-a", "claude-c", "k1");

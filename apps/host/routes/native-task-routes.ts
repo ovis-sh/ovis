@@ -9,10 +9,13 @@ import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/prot
 import { firstMessageFault, hasNoControlCharacters } from "../../../packages/protocol/launch-rules.ts";
 import { agentOf, DelegationRefused, NativeTaskError, pinTarget } from "../core/index.ts";
 import { agyFirstTask } from "../panes/agy-selection.ts";
+import { codexProcessesOf } from "../agents/codex/codex-processes.ts";
 import { parseAgyTrust } from "../dialogs/agy.ts";
 import { paneProcessInfo, paneRead } from "../herdr/client.ts";
 import { agentProcessInFront } from "../panes/agent-process.ts";
 import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
+import { processStartIdentity, processStartUpperBound } from "../platform/process-start.ts";
+import { descendantProcesses, windowsProcessStarted, windowsProcessTable } from "../platform/windows-processes.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
@@ -65,11 +68,46 @@ function reportInput(body: Record<string, unknown>): { report: TaskReport; uploa
 const CONFIRM_MS = 10_000;
 const PERSON_WAIT_MS = 30 * 60_000;
 
-/** The process the wait began on still runs in the pane. A read that says nothing decides nothing. */
-async function stillInFront(paneId: string, agent: TaskAgent, pid: number | undefined): Promise<boolean> {
-  if (pid === undefined) return true;
+/** One run of an agent: its pid, what tells it from a later process with that pid, and a time it had begun by. */
+interface AgentRun { readonly pid: number; readonly start: number | null; readonly begunBy: number | null }
+
+/** The agent's process in front of the pane. `null`: only other programs are there. `undefined`: the read says nothing. */
+export async function agentInFront(paneId: string, agent: TaskAgent, pid?: number, platform = process.platform, table = windowsProcessTable): Promise<AgentRun | null | undefined> {
   const info = await paneProcessInfo(paneId).catch(() => null);
-  return !info?.foreground_processes?.length || agentProcessInFront(info, agent, pid)?.pid === pid;
+  if (!info) return undefined;
+  let listed: { pid: number; name: string; argv?: string[] | null }[] = info.foreground_processes ?? [];
+  if (platform === "win32" && info.shell_pid && !info.other_machine) {
+    // Windows has no foreground group: the runtime can name the pane's shell alone, and the agent runs below it
+    const rows = await table().catch(() => null);
+    if (!rows?.length) return undefined;
+    listed = [...listed, ...descendantProcesses(rows, info.shell_pid).map(row => ({ ...row, name: "" }))];
+  } else if (!listed.length && agent === "codex") {
+    // herdr-core on Linux names no process for a Codex that keeps other programs from reading it
+    const codex = await codexProcessesOf(paneId, info).catch(() => null);
+    listed = (codex?.list ?? []).map(row => ({ pid: row.pid, name: agent }));
+  }
+  if (!listed.length) return undefined;
+  const front = agentProcessInFront({ ...info, foreground_processes: listed }, agent, pid);
+  if (!front) return null;
+  const started = windowsProcessStarted(front.pid);
+  return { pid: front.pid, start: started ?? processStartIdentity(front.pid), begunBy: started ?? processStartUpperBound(front.pid) };
+}
+
+/** A task's wait for a person: what for, since when, and the agent that ran then. No `run`: it could not be read. */
+interface PersonWait { reason: string; readonly since: number; run: AgentRun | undefined }
+
+/**
+ * Whether the agent in front is still the run `wait` began on. Its task is sent on `true` alone: `false` is another
+ * process or none, and `undefined` proves neither, so the wait goes on. A run first read later counts once it is shown to have
+ * begun before the wait did, when the caller had not yet been told that a person is needed.
+ */
+async function sameRun(paneId: string, agent: TaskAgent, wait: PersonWait): Promise<boolean | undefined> {
+  const front = await agentInFront(paneId, agent, wait.run?.pid);
+  if (!front) return front === null ? false : undefined;
+  if (wait.run) return front.pid === wait.run.pid && front.start === wait.run.start;
+  if (front.begunBy === null || front.begunBy > wait.since) return undefined;
+  wait.run = front;
+  return true;
 }
 
 /**
@@ -92,7 +130,7 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
   const terminal = created.terminal_id;
   const unready = (reason: string) => ({ to, terminal, target: undefined, failure: { state: "needs_terminal" as const, reason } });
   let confirmBy = Date.now() + CONFIRM_MS;
-  let waiting: { reason: string; until: number; pid: number | undefined } | undefined;
+  let waiting: PersonWait | undefined;
   /**
    * Until when a confirmed agent on herdr-core may still report its first status: the send path types nothing into one
    * that has reported none. On herdr an agent can rest as `unknown` (Codex), and nothing is waited for.
@@ -104,25 +142,29 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
     const roster = await passiveSnapshot();
     const pane = roster.panes.find(row => row.pane_id === to);
     if (roster.herdr_lifetime !== lifetime || !pane || pane.workspace_id !== input.workspaceId
-      || !terminal || terminal !== pane.terminal_id || (pane.agent && pane.agent !== input.agent)
-      || !await stillInFront(to, input.agent, waiting?.pid)) return "changed" as const;
+      || !terminal || terminal !== pane.terminal_id || (pane.agent && pane.agent !== input.agent)) return "changed" as const;
     const target = await pinTarget(roster, to);
     if (target && target.agent !== input.agent) return "changed" as const;
+    // read after the conversation: a process still in front now was in front when that was read
+    const same = waiting && await sameRun(to, input.agent, waiting);
+    if (same === false) return "changed" as const;
     if (target && !held) return { target };
     const status = pane.agent_status;
     const asking = status === "blocked" || delegations.asks(to);
     if (target && !asking) {
       const untold = capabilities().agents === "reported" && !isAgentAtRest(status) && !isAgentBusy(status);
       if (untold) tellBy ??= Date.now() + CONFIRM_MS;
-      if (!(untold && Date.now() < tellBy!) && !(waiting && isAgentBusy(status))) return { target };
+      if (waiting ? same && !untold && !isAgentBusy(status) : !untold || Date.now() >= tellBy!) return { target };
     } else tellBy = undefined;
-    const screen = !target && input.agent === "agy"
-      ? await paneRead({ paneId: to, source: "detection", format: "text" }).catch(() => null) : null;
-    return { confirmed: !!target, asking, trust: !!screen && !!parseAgyTrust(screen.text) };
+    const drawn = !target && input.agent === "agy";
+    const screen = drawn ? await paneRead({ paneId: to, source: "detection", format: "text" }).catch(() => null) : null;
+    // a screen that cannot be read still shows what it showed last
+    const trust = screen ? !!parseAgyTrust(screen.text) : drawn && waiting?.reason === "task_folder_trust";
+    return { confirmed: !!target, asking, trust };
   };
   for (let delay = 100; allowed(); delay = Math.min(delay * 2, waiting ? 2000 : 1000)) {
-    if (waiting && Date.now() >= waiting.until) return unready(waiting.reason);
-    // one failed read does not end a wait that lasts minutes
+    if (waiting && Date.now() >= waiting.since + PERSON_WAIT_MS) return unready(waiting.reason);
+    // one failed read does not end a wait that lasts minutes, nor tell anything new of it
     const seen = await look().catch((error: unknown) => { if (!waiting) throw error; });
     if (seen === "changed" || !allowed()) break;
     if (seen && "target" in seen) return { to, terminal, target: seen.target };
@@ -130,13 +172,14 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
     // the agent gets its time to start again once its question is gone
     if (held && (seen?.trust || seen?.asking)) confirmBy = now + CONFIRM_MS;
     const late = now + delay >= confirmBy && !seen?.confirmed;
-    if (late || (held && (seen?.trust || seen?.asking))) {
-      const reason = seen?.trust ? "task_folder_trust" : "task_target_unconfirmed";
+    if (seen && (late || (held && (seen.trust || seen.asking)))) {
+      const reason = seen.trust ? "task_folder_trust" : "task_target_unconfirmed";
       if (!held) return unready(reason);
       // known before the caller hears of it: from then on the person may quit that agent and start another
-      const pid = waiting?.pid ?? agentProcessInFront(await paneProcessInfo(to).catch(() => null), input.agent)?.pid;
-      if (reason !== waiting?.reason) held(reason);
-      waiting = { reason, until: waiting?.until ?? now + PERSON_WAIT_MS, pid };
+      const before = waiting?.reason;
+      waiting ??= { reason, since: now, run: await agentInFront(to, input.agent) ?? undefined };
+      waiting.reason = reason;
+      if (reason !== before) held(reason);
     }
     await Bun.sleep(delay);
   }
