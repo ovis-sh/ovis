@@ -38,7 +38,7 @@ interface ProvisionalTabEntry {
 
 interface ProvisionalPaneEntry {
   readonly pane: HerdrPane;
-  readonly split?: { from: string; direction: SplitPaneDirection; lifetime: string | undefined };
+  readonly split?: { from: string; direction: SplitPaneDirection; lifetime: string };
   readonly agent: AgentInfo | null;
   readonly at: number;
 }
@@ -260,8 +260,8 @@ function projectSnapshot(snapshot: SessionSnapshot, overlay: MachineOverlay): Se
         for (const entry of layout.panes) {
           if (!remainingPaneIds.has(entry.pane_id)) closeLayoutPane(projected, entry.pane_id);
         }
-        layouts.push(projected.panes.length === layoutPanes.length ? projected
-          : { ...layout, panes: layoutPanes, focused_pane_id: nextFocused, splits: layoutPanes.length < 2 ? [] : layout.splits });
+        if (projected.panes.length !== layoutPanes.length) projected.panes = layoutPanes;
+        layouts.push(projected);
       }
     }
 
@@ -355,6 +355,14 @@ function projectSnapshot(snapshot: SessionSnapshot, overlay: MachineOverlay): Se
     tabs = nextTabs;
     panes = nextPanes;
     agents = nextAgents;
+  }
+
+  // A close can promote a nested divider to the root while herdr still has the old root.
+  // Use paths for the whole calculation above, then expose only the rectangles until herdr
+  // confirms the layout. Neither pointer nor keyboard resize may write a speculative path.
+  if (layouts !== snapshot.layouts) {
+    const reported = new Set(snapshot.layouts);
+    for (const layout of layouts) if (!reported.has(layout)) layout.splits = [];
   }
 
   if (
@@ -451,7 +459,7 @@ export class OptimisticRosterStore {
       map.set(id, { id: token, committed: false, at: now });
       if (kind === "workspaces") overlay.provWorkspaces.delete(id);
       else if (kind === "tabs") overlay.provTabs.delete(id);
-      else if (kind === "panes") overlay.provPanes.delete(id);
+      else if (!overlay.provPanes.get(id)?.split) overlay.provPanes.delete(id);
     }
     this.bump(machineId, overlay);
     let settled = false;
@@ -467,6 +475,9 @@ export class OptimisticRosterStore {
           const entry = current[kind].get(id);
           if (entry && entry.id === token) {
             current[kind].set(id, { id: token, committed: true, at: stamp });
+            // A tombstone hides a new split. Keep its receipt until the close succeeds so a
+            // refused close can restore it even when the next roster has yet to arrive.
+            if (kind === "panes") current.provPanes.delete(id);
             touched = true;
           }
         }
@@ -556,6 +567,9 @@ export class OptimisticRosterStore {
   }
 
   injectSplit(machineId: string, from: string, direction: SplitPaneDirection, pane: HerdrPane, lifetime?: string): void {
+    // An older bridge cannot prove that a receipt belongs to this runtime. Its layout
+    // update will place the pane without relying on ids that a restart could reuse.
+    if (!lifetime) return;
     const overlay = this.overlay(machineId);
     if (overlay.panes.has(pane.pane_id)) return;
     overlay.provPanes.set(pane.pane_id, { pane, split: { from, direction, lifetime }, agent: null, at: Date.now() });
