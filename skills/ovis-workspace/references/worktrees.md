@@ -20,8 +20,8 @@ and the files other workers own. Two tasks that need the same file go to one wor
 
    Keep `workspace_id`, `pane_id`, `path` and `branch` from the answer: these are yours. Read `agent_started` and `error`.
    After a lost answer, look for the branch in `workspaces.worktrees_list` before you create anything. After
-   `linked_worktree_source` nothing was created: you run in a linked worktree, and the project's main checkout has no open
-   workspace. The person opens it in Ovis, then the same call works.
+   `http_404` (the server's `linked_worktree_source`) nothing was created: you run in a linked worktree, and the project's
+   main checkout has no open workspace. The person opens it in Ovis, then the same call works.
 3. In `sessions.list`, find the row with that pane and workspace. Go on when it is idle and its `target` is not `null`. A new
    folder can make the agent ask whether to trust it: `ovis sdk guide orchestration`, "Prompts a worker shows".
 4. Before you hand over the work, check in `sessions.model` that the model and effort are the ones you picked. What it does
