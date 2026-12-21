@@ -30,10 +30,14 @@ case "$2" in
   *) f=newest ;;
 esac
 if [ -f "$FAKE_GH/refuse-$f" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+if [ -f "$FAKE_GH/down-$f" ]; then echo "gh: Service Unavailable (HTTP 503)" >&2; exit 1; fi
 if [ -f "$FAKE_GH/fail-$f" ]; then rm "$FAKE_GH/fail-$f"; echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
 cat "$FAKE_GH/$f.json"
 `);
 chmodSync(join(bin, "gh"), 0o755);
+// the pauses between tries are noted, not waited for
+writeFileSync(join(bin, "sleep"), '#!/bin/sh\necho "$1" >> "$FAKE_GH/slept"\n');
+chmodSync(join(bin, "sleep"), 0o755);
 
 type Job = { name: string; status: string; labels: string[]; created_at: string | null; started_at: string | null };
 const ago = (seconds: number): string => new Date(Date.now() - seconds * 1000).toISOString().replace(/\.\d+Z$/, "Z");
@@ -94,6 +98,28 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     expect(linux({ ...pull, FAKE_GH: actions({ 500: detecting(), 501: detecting(), 502: detecting(), 503: detecting() }) })).toBe(github);
   });
 
+  it("reserves a whole run for one whose jobs are not made yet, so three runs in their first seconds do not all fit", () => {
+    const together = () => actions({ 498: [], 499: [], 500: [] });
+    expect(linux({ ...pull, GITHUB_RUN_ID: "498", FAKE_GH: together() })).toBe(github);
+    expect(linux({ ...pull, GITHUB_RUN_ID: "499", FAKE_GH: together() })).toBe(github);
+    expect(linux({ ...pull, GITHUB_RUN_ID: "500", FAKE_GH: together() })).toEqual(ours);
+  });
+
+  it("reserves a whole run for one whose Detect changes just ended, or whose answer is cut, older or not", () => {
+    const ended = detecting().map((job) => ({ ...job, status: "completed" }));
+    expect(linux({ ...pull, FAKE_GH: actions({ 499: ended }) })).toBe(github);
+    expect(linux({ ...pull, FAKE_GH: actions({ 499: ended, 501: ended }) })).toEqual(ours);
+    expect(linux({ ...pull, FAKE_GH: actions({ 499: [...ended, ...running(1, ours)], 501: [...ended, ...running(1, ours)] }) })).toBe(github);
+    const cut = (listed: Job[], total_count: number) => {
+      const state = actions({ 1: running(3), 501: [] });
+      writeFileSync(join(state, "jobs-501.json"), JSON.stringify({ total_count, jobs: listed }));
+      return state;
+    };
+    expect(linux({ ...pull, FAKE_GH: cut(running(3), 3) })).toBe(github);
+    expect(linux({ ...pull, FAKE_GH: cut(running(3), 23) })).toEqual(ours);
+    expect(linux({ ...pull, FAKE_GH: cut([], 23) })).toEqual(ours);
+  });
+
   it("stays at GitHub over the limit once eight jobs wait for our runners too", () => {
     expect(linux({ ...pull, FAKE_GH: actions({ 1: running(50), 2: waiting(8, ["ovis-linux", "self-hosted"]) }) })).toBe(github);
     expect(linux({ ...pull, FAKE_GH: actions({ 1: running(50), 2: [...waiting(7, ours), ...waiting(9, ["self-hosted", "self-hosted-ovis-light"])] }) })).toEqual(ours);
@@ -111,6 +137,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     expect(linux({ ...pull, HOSTED_LIMIT: "0", FAKE_GH: full })).toEqual(ours);
     expect(linux({ ...pull, HOSTED_LIMIT: "0", FAKE_GH: tempDir() })).toEqual(ours);
     expect(linux({ ...pull, HOSTED_LIMIT: "999", FAKE_GH: actions({ 1: running(60) }) })).toBe(github);
+    expect(linux({ ...pull, HOSTED_LIMIT: "999", FAKE_GH: tempDir() })).toBe(github);
     for (const HOSTED_LIMIT of ["", "-1", "4 8", "1000", "ten"]) {
       const result = route({ ...pull, HOSTED_LIMIT, FAKE_GH: full });
       expect([result.status, result.stdout]).toEqual([1, ""]);
@@ -128,17 +155,25 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     }
   });
 
-  it("asks again after a server error, and goes to GitHub when the jobs cannot be read", () => {
+  it("asks three times with a pause between, and takes our runners when the count stays unknown", () => {
+    const slept = (state: string) => readFileSync(join(state, "slept"), "utf8");
     for (const f of ["in_progress", "newest", "jobs-1"]) {
-      const again = actions({ 1: running(60) });
+      const again = actions({ 1: running(1), 2: running(1) });
       writeFileSync(join(again, `fail-${f}`), "");
-      expect([f, linux({ ...pull, FAKE_GH: again })]).toEqual([f, ours]);
-      const refused = actions({ 1: running(60), 2: running(1) });
-      writeFileSync(join(refused, `refuse-${f}`), "");
-      const result = route({ ...pull, FAKE_GH: refused });
-      expect([f, result.status, result.stdout]).toEqual([f, 0, `linux="${github}"\n`]);
-      expect(result.stderr).toContain("::warning::could not read the runs' jobs");
+      expect([f, linux({ ...pull, FAKE_GH: again }), slept(again)]).toEqual([f, github, "2\n"]);
+      for (const how of ["down", "refuse"]) {
+        const unread = actions({ 1: running(1), 2: running(1) });
+        writeFileSync(join(unread, `${how}-${f}`), "");
+        const result = route({ ...pull, FAKE_GH: unread });
+        expect([how, f, result.status, result.stdout]).toEqual([how, f, 0, `linux=${JSON.stringify(ours)}\n`]);
+        expect(result.stderr).toContain("::warning::how many hosted jobs run is unknown");
+        if (how === "down") expect(slept(unread)).toBe("2\n4\n");
+      }
     }
+    // an answer without a body is no count either
+    const empty = actions({ 1: running(1) });
+    writeFileSync(join(empty, "jobs-1.json"), "");
+    expect(linux({ ...pull, FAKE_GH: empty })).toEqual(ours);
   });
 
   it("counts a run as ci.yml's jobs after Detect changes, without the two that end it", () => {

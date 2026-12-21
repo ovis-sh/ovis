@@ -112,7 +112,7 @@ The job's side comes with the checked-out commit and the launcher's is the insta
 
 ## When jobs come here
 
-GitHub's machines come first. `ci-runner-route.sh` counts, once a run, the hosted jobs that run or wait; while they and this run's own 23 stay within 48 (GitHub's Team plan runs 60 at once, the other workflows' jobs among them), its Linux tests run there. Over that they come to the runners with the label `ovis-linux`, unless eight jobs already wait for one. A fork's pull request never comes here.
+GitHub's machines come first. `ci-runner-route.sh` counts, once a run, the hosted jobs that run or wait; while they and this run's own 23 stay within 48 (GitHub's Team plan runs 60 at once, the other workflows' jobs among them), its Linux tests run there. Over that they come to the runners with the label `ovis-linux`, unless eight jobs already wait for one. A run whose jobs GitHub has not made or not all listed yet counts as 23. When the jobs cannot be read at all, the count is unknown, not zero, and the run comes here. A fork's pull request never comes here.
 
 ```sh
 gh variable set CI_HOSTED_LIMIT --repo ovis-sh/ovis --body 0     # every run here: GitHub's queue stands still
