@@ -186,7 +186,7 @@ class CellRun {
       const task = this.see(await this.pc.tasks.wait(id, { signal: this.signal }));
       if (task.report) return task;
       if (task.state === "needs_terminal") end(word(task.reason, "needs_terminal"));
-      if (task.waiting && !this.attended) end("waiting_for_person");
+      if (task.waiting && !this.attended) end(word(task.reason, "waiting_for_person"));
       if (!task.waiting && over(task)) {
         if (task.state !== "done" && task.state !== "unknown") end(word(task.reason, "task_" + task.state));
         if (++ended > 20) end("no_report");
@@ -202,6 +202,7 @@ class CellRun {
       if (task.report || over(task)) end(task.report ? "finished_too_early" : word(task.reason, "task_" + task.state));
       if (task.state === "needs_terminal") end(word(task.reason, "needs_terminal"));
       if (task.state === "accepted" || task.state === "working") return task;
+      if (task.state === "opening" && task.waiting && !this.attended) end(word(task.reason, "waiting_for_person"));
       await this.wait(200);
     }
   }
@@ -317,7 +318,10 @@ class CellRun {
         if (task.state === "needs_terminal") end(word(task.reason, "needs_terminal"));
         if (asked === false) end("other_question");
         // the status can come a moment before its card
-        if (++unread > 10) end("card_unreadable", "unproven");
+        if (++unread > 10) {
+          if (task.state === "opening") end(word(task.reason, "waiting_for_person"));
+          end("card_unreadable", "unproven");
+        }
         await this.wait();
         continue;
       }

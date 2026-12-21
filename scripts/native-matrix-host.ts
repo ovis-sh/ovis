@@ -20,6 +20,9 @@ const repo = resolve(import.meta.dir, "..");
 /** What a worker's shell keeps of the operator's: who they are, their language, and where their agents sign in. */
 const KEPT = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "DBUS_SESSION_BUS_ADDRESS",
   "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR"];
+/** The host's opt-ins for a Codex on its own app server: without one, herdr-core has no Codex conversation to confirm. */
+const CODEX_OPT_INS = ["OVIS_CODEX_SHELL", "OVIS_CODEX_APP_SERVER"];
+export const codexOptIns = (base: Record<string, string | undefined> = process.env): Record<string, string> => kept(base, CODEX_OPT_INS);
 /** The longest unix socket path both Linux and macOS take. */
 const SOCKET_MAX = 103;
 const START_MS = 60_000;
@@ -36,8 +39,8 @@ const runtimeBin = (runtime: Runtime): string | null => runtime === "herdr"
   ? process.env["OVIS_HERDR_BIN"] || Bun.which("herdr")
   : process.env["OVIS_HC_BIN"] || Bun.which("hc") || Bun.which("herdr-core");
 
-const kept = (base: Record<string, string | undefined>): Record<string, string> =>
-  Object.fromEntries(KEPT.flatMap(name => base[name] ? [[name, base[name]]] : []));
+const kept = (base: Record<string, string | undefined>, names = KEPT): Record<string, string> =>
+  Object.fromEntries(names.flatMap(name => base[name] ? [[name, base[name]]] : []));
 
 export function hostEnv(runtime: Runtime, root: string, port: number, base: Record<string, string | undefined> = process.env): Record<string, string> {
   return {
@@ -210,7 +213,7 @@ export async function ownHost(runtime: Runtime, folder: string | undefined, abor
     const api = client(env["OVIS_URL"]!);
     const start = async () => {
       const child = host = logged(root, "host.log", [process.execPath, join(repo, "apps/host/index.ts")], {
-        ...env, OVIS_STATE_DIR: join(root, "ovis"), OVIS_RUNTIME: runtime, HOST: "127.0.0.1", PORT: String(port),
+        ...env, ...codexOptIns(), OVIS_STATE_DIR: join(root, "ovis"), OVIS_RUNTIME: runtime, HOST: "127.0.0.1", PORT: String(port),
         OVIS_ACCOUNT_SERVICE_URL: "off", OVIS_TELEMETRY: "0", OVIS_CODEX_THREAD_ID: "0",
         ...(runtime === "herdr" ? { HERDR_SOCKET: env["HERDR_SOCKET_PATH"]!, OVIS_HERDR_BIN: bin } : { OVIS_HC_BIN: bin }),
       });
