@@ -26,6 +26,7 @@ function fakeHost(events: string[], fault: string): MatrixHost {
   const remembered = new Map<string, string>();
   let made = 0;
   let restarted = false;
+  let earlyWorkerGone = false;
   const update = (id: string, patch: Partial<NativeTask>): NativeTask => {
     const at = tasks.findIndex(task => task.id === id);
     if (at < 0) throw new OvisError({ kind: "not_found", code: "task_missing", message: SECRET });
@@ -84,7 +85,7 @@ function fakeHost(events: string[], fault: string): MatrixHost {
   const client: MatrixClient = {
     terminals: { list: async () => {
       if (fault === "dirty") return [{ pane_id: "theirs", workspace_id: "theirs" }] as never;
-      return panes.map(row => ({ pane_id: row.id, workspace_id: row.workspace })) as never;
+      return panes.filter(row => !(earlyWorkerGone && row.id === "p2")).map(row => ({ pane_id: row.id, workspace_id: row.workspace })) as never;
     } },
     workspaces: {
       async create(options) {
@@ -148,7 +149,9 @@ function fakeHost(events: string[], fault: string): MatrixHost {
         const task = update(id, {});
         expect(by).toBe(task.from);
         if (task.state === "opening" && fault.startsWith("early")) {
-          return update(id, { state: fault === "early_failed" ? "failed" : "released", ...(fault !== "early_no_record" && { delegationId: "d-" + id }) });
+          if (fault === "early_worker_gone") earlyWorkerGone = true;
+          return update(id, { state: fault === "early_failed" ? "failed" : "released", ...(fault !== "early_no_record" && { delegationId: "d-" + id }),
+            ...(fault === "early_worker_gone" && { to: undefined }) });
         }
         return update(id, { state: task.state === "opening" ? "cancelled" : fault === "cancel_lies" ? "cancelled" : "released" });
       },
@@ -252,10 +255,11 @@ describe("a live run", () => {
 
   it("takes a prompt that went before the first cancel as unproven, and any other early state as a defect", async () => {
     const early = async (fault: string) => (await matrix(one("cancel"), fault)).cells[0];
-    expect(await Promise.all(["early_sent", "early_no_record", "early_failed"].map(early))).toEqual([
+    expect(await Promise.all(["early_sent", "early_no_record", "early_failed", "early_worker_gone"].map(early))).toEqual([
       expect.objectContaining({ result: "unproven", ok: null, reason: "cancel_before_delivery_not_reached", before: "released", after: "released" }),
       expect.objectContaining({ result: "fail", reason: "wrong_state_before_delivery", before: "released" }),
-      expect.objectContaining({ result: "fail", reason: "wrong_state_before_delivery", before: "failed" })]);
+      expect.objectContaining({ result: "fail", reason: "wrong_state_before_delivery", before: "failed" }),
+      expect.objectContaining({ result: "fail", reason: "cancel_closed_tab", before: "released" })]);
   });
 
   it("calls approval unsupported for an agent that never asks, by its settings or by what it did", async () => {

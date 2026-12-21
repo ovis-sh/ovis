@@ -25,6 +25,10 @@ const SOCKET_MAX = 103;
 const START_MS = 60_000;
 const STOP_MS = 10_000;
 
+export class RuntimeStartError extends Error {
+  constructor(message: string, readonly keptRoot: string) { super(message); }
+}
+
 /** The gap between two reads of a cell's bounded loops. */
 const poll = (ms: number) => Bun.sleep(ms);
 
@@ -119,7 +123,10 @@ export async function startRuntime(runtime: Runtime, bin: string, root: string, 
       return endChild(server);
     };
     try { await until(() => Promise.resolve(existsSync(env["HERDR_SOCKET_PATH"]!)), server, "herdr"); }
-    catch (error) { await stop(); throw error; }
+    catch (error) {
+      if (!await stop().catch(() => false)) throw new RuntimeStartError(`${error instanceof Error ? error.message : String(error)}; kept ${root}`, root);
+      throw error;
+    }
     return stop;
   }
   if (userCore(env)) throw new Error("the matrix core would be the person's own");
@@ -136,7 +143,7 @@ export async function startRuntime(runtime: Runtime, bin: string, root: string, 
   } catch (error) {
     // first the command itself: while it runs it could still start a core
     await endChild(starting);
-    await stop();
+    if (!await stop().catch(() => false)) throw new RuntimeStartError(`${error instanceof Error ? error.message : String(error)}; kept ${root}`, root);
     throw error;
   }
   return stop;
@@ -215,7 +222,8 @@ export async function ownHost(runtime: Runtime, folder: string | undefined, abor
       await start();
     } };
   } catch (error) {
-    await close();
+    if (error instanceof RuntimeStartError) console.error(error.message);
+    else await close();
     throw error;
   }
 }

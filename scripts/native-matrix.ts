@@ -342,7 +342,8 @@ class CellRun {
     const late = await this.cancelled(sent.id);
     this.facts["after"] = late.state;
     if (late.state !== "released") end("wrong_state_after_delivery");
-    if (!(await this.panes()).includes(worker)) end("cancel_closed_tab");
+    const panes = await this.panes();
+    if (!panes.includes(worker) || (tooLate && (!early.to || !panes.includes(early.to)))) end("cancel_closed_tab");
     const still = await this.read(early.id);
     if (still.state !== early.state || still.delegationId !== early.delegationId) end("cancelled_task_was_sent");
     this.see(late);
