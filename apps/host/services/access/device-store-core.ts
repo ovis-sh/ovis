@@ -12,16 +12,16 @@ import type { PcAccountState } from "../../account/pc-binding.ts";
 import type { PairedDevice } from "../../../../packages/protocol/protocol.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
 import type { TailnetNodes } from "./tailnet-nodes.ts";
-import { DeviceAccountAdds, type AccountAddsPorts } from "./device-account-adds.ts";
+import { DeviceAccountAdds } from "./device-account-adds.ts";
 import { DeviceAccountRows, type AccountRowsPorts } from "./device-account-rows.ts";
 import { DeviceAdmission, type AdmissionPorts } from "./device-admission.ts";
 import { DeviceEnrollment, type EnrollmentPorts } from "./device-enrollment.ts";
 import { DeviceLinking, type LinkingPorts } from "./device-linking.ts";
-import { DeviceListeners, type ListenerPorts } from "./device-listeners.ts";
+import { DeviceListeners } from "./device-listeners.ts";
 import { DeviceMatching, type MatchingPorts } from "./device-matching.ts";
 import { DevicePairing, type PairingPorts } from "./device-pairing.ts";
 import { type AccountTombstone, addedByMember, keepsPairingOnUnlist, pairedHere, type StoredDevice, storedDevice } from "./device-registry.ts";
-import { DeviceRegistryLoad, type RegistryLoadPorts } from "./device-registry-load.ts";
+import { DeviceRegistryLoad } from "./device-registry-load.ts";
 import { describe, DeviceRemovals, type RemovalPorts } from "./device-removals.ts";
 import { DeviceRevocations, type RevocationPorts } from "./device-revocations.ts";
 import { type DeviceStoreState, readTombstones, tailnetNodesOf, tombstoneApplies } from "./device-store-parts.ts";
@@ -67,7 +67,6 @@ export class DeviceStoreCore {
   private readonly pendingTombstonePath: string;
   private readonly foreignSibling: boolean;
   private readonly legacyCredential: DeviceStoreCoreOptions["siblingLegacyCredential"];
-  private readonly listedChanges = new Set<() => void>();
 
   constructor(private readonly store: DeviceStore, private readonly state: DeviceStoreState, options: DeviceStoreCoreOptions) {
     this.pc = options.pc;
@@ -86,9 +85,9 @@ export class DeviceStoreCore {
     this.enrollment = new DeviceEnrollment(state, this.enrollmentPorts());
     this.admission = new DeviceAdmission(state, this.admissionPorts());
     this.linking = new DeviceLinking(state, this.linkingPorts());
-    this.loading = new DeviceRegistryLoad(state, this.registryLoadPorts());
-    this.accountAdds = new DeviceAccountAdds(state, this.accountAddsPorts());
-    this.listeners = new DeviceListeners(state, this.listenerPorts());
+    this.loading = new DeviceRegistryLoad(state, this);
+    this.accountAdds = new DeviceAccountAdds(state, this);
+    this.listeners = new DeviceListeners(state, this);
   }
 
   // Asked on the store, never answered here: tests replace these members there, and must be heard by every group.
@@ -185,19 +184,7 @@ export class DeviceStoreCore {
     for (const row of this.joinedRows?.rows() ?? []) {
       if (this.accountRows.accountRowStale(row)) this.accountRows.closeAccountSessions(row.id);
     }
-    this.listedChanged();
-  }
-
-  /** Hears that an account row may have stopped being listed: after a write of either file, a refusal, a safety change. */
-  onListedChange(listener: () => void): () => void {
-    this.listedChanges.add(listener);
-    return () => { this.listedChanges.delete(listener); };
-  }
-
-  private listedChanged(): void {
-    for (const listener of [...this.listedChanges]) {
-      try { listener(); } catch (error) { console.warn(`[devices] a listed-row listener failed: ${describe(error)}`); }
-    }
+    this.listeners.listedChanged();
   }
 
   /** A row of either store by id, an account row as the order checks see it. */
@@ -237,7 +224,7 @@ export class DeviceStoreCore {
     const closes = !this.rawGated && (gateClosedAt !== null || devices.length > 0);
     writePrivateState(this.registryPath, { gate_closed_at: gateClosedAt, devices: devices.map(storedDevice) });
     // while the account rows are on disk, every write may change who is listed: its listeners hear it (onListedChange)
-    if (this.joinedRows && !this.joinedRows.blocked() && !this.joinedRows.missing()) this.listedChanged();
+    if (this.joinedRows && !this.joinedRows.blocked() && !this.joinedRows.missing()) this.listeners.listedChanged();
     // The write that closes the gate: onGateClosed. Told once the caller has set the store's own fields, which each
     // does right after this returns, and before anything else of this process runs (no frame of a connection is
     // read in between). Each on its own: one that throws ends neither the others nor the pairing that closed the gate.
@@ -393,30 +380,6 @@ export class DeviceStoreCore {
       listed: id => this.list(null).find((d) => d.id === id) ?? null, save: devices => this.save(devices),
       enroll: (device, now, origin, codeSpent, path) => this.enrollment.enroll(device, now, origin, codeSpent, path), endNoAccountCode: () => this.pairing.endNoAccountCode(),
       closeAccountSessions: id => this.accountRows.closeAccountSessions(id), dropProvisional: (waiting, row, why, account) => this.removals.dropProvisional(waiting, row, why, account),
-    };
-  }
-
-  private listenerPorts(): ListenerPorts {
-    return {
-      rawGated: () => this.rawGated, assertWritable: () => this.assertWritable(), save: (devices, gateClosedAt) => this.save(devices, gateClosedAt),
-      voidPending: () => this.pairing.voidPending(), joinedRows: () => this.joinedRows,
-    };
-  }
-
-  private registryLoadPorts(): RegistryLoadPorts {
-    return {
-      pc: () => this.pc, error: () => this.error, joinedRows: () => this.joinedRows, tombstones: () => this.tombstones,
-      replaceTombstones: next => this.replaceTombstones(next),
-      isTombstoned: key => this.isTombstoned(key), stale: device => this.stale(device),
-      noteAccountProblem: message => { this.accountProblem ??= message; }, save: (devices, gateClosedAt) => this.save(devices, gateClosedAt),
-      settleMovedRows: moved => this.settleMovedRows(moved),
-    };
-  }
-
-  private accountAddsPorts(): AccountAddsPorts {
-    return {
-      account: () => this.account(), tombstones: () => this.tombstones, stale: device => this.stale(device),
-      accountGroups: () => this.store.accountGroups(), save: devices => this.save(devices),
     };
   }
 }

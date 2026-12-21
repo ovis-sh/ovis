@@ -21,11 +21,12 @@ import type { AccountPairing, AccountPairingEnd, AccountPairingState, DevicePair
 import type { MuxClock } from "../../../../packages/mux/relay-mux-engine.ts";
 import type { Access } from "./access.ts";
 import type { TailnetNodes } from "./tailnet-nodes.ts";
+import type { DeviceAccountAdds } from "./device-account-adds.ts";
 import { type DevicePairing, same } from "./device-pairing.ts";
 import { accountVouched, isRelayPublicKey, readDeviceRegistry, type StoredDevice } from "./device-registry.ts";
 import { describe } from "./device-removals.ts";
 import { DeviceStoreCore } from "./device-store-core.ts";
-import { type DeviceMatch, type DeviceStoreState, type KeptOut, type KeyRemovedCause, type LinkArrival, MONOTONIC, type PairingCode, type PairingFailurePath, readTombstones, VOUCHED } from "./device-store-parts.ts";
+import { type DeviceMatch, type DeviceStoreState, type KeptOut, type KeyRemovedCause, type LinkArrival, MONOTONIC, type PairingCode, type PairingFailurePath, readTombstones } from "./device-store-parts.ts";
 
 export { markBeforeMove, OWED_STRIPS_FILE, owesStrip, readOwedStrips, withoutMembership, type OwedStrip } from "./device-account-rows.ts";
 export { TOMBSTONE_RECORDS_MAX } from "./device-removals.ts";
@@ -251,7 +252,7 @@ export class DeviceStore {
    */
 
   /** Hears that an account row may have stopped being listed: after a write of either file, a refusal, a safety change. */
-  onListedChange(listener: () => void): () => void { return this.core.onListedChange(listener); }
+  onListedChange(listener: () => void): () => void { return this.core.listeners.onListedChange(listener); }
 
   onPairingStarted(listener: () => void): () => void { return this.core.pairing.onPairingStarted(listener); }
 
@@ -509,17 +510,7 @@ export class DeviceStore {
 
   accountRows(): { members: number; unlinked: string[]; own_word: string[] } { return this.core.accountAdds.accountRows(); }
 
-  /**
-   * The rows the owner is shown apart (/api/account/status, the owner's /api/health, `ovis status`): relay rows in no
-   * account, and members whose link was on their own word (`joined_by`). A row is in one of them at most.
-   */
-  accountGroups(): { unlinked: { id: string; label: string }[]; own_word: { id: string; label: string }[] } {
-    const shown = (d: StoredDevice) => ({ id: d.id, label: d.label });
-    return {
-      unlinked: this.state.devices.filter((d) => d.account === undefined && d.relay_public_key !== undefined).map(shown),
-      own_word: this.state.devices.filter((d) => d.account !== undefined && d.joined_by !== undefined && !VOUCHED.has(d.joined_by)).map(shown),
-    };
-  }
+  accountGroups(): ReturnType<DeviceAccountAdds["accountGroups"]> { return this.core.accountAdds.accountGroups(); }
 
   beforeMoveSigner(key: string, account: string): DeviceMatch | null { return this.core.removals.beforeMoveSigner(key, account); }
 
