@@ -354,9 +354,10 @@ describe.skipIf(process.platform === "win32")("a herdr-core start command that n
     const { root, bin, env, pid, gone } = stalled();
     const stop = new AbortController();
     const started = expect(startRuntime("herdr-core", bin, root, env, stop.signal)).rejects.toThrow("interrupted");
-    while (!existsSync(pid)) await poll();
+    for (const deadline = Date.now() + 4_000; !existsSync(pid) && Date.now() < deadline;) await poll();
     stop.abort();
     await started;
+    expect(existsSync(pid)).toBe(true);
     expect(gone()).toBe(true);
   });
 });
