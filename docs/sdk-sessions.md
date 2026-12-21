@@ -307,8 +307,11 @@ key to the same host using the same identity. A different request with that key 
 the directly connected PC. For a worker already open, use [tasks.assign](#reuse-a-worker-with-its-current-permissions).
 
 By default, `tasks.start` accepts `codex`, `claude`, `agy` and `pi`. It opens one ordinary tab in the
-source workspace using the harness defaults. It does not copy another tab's launch choices
-or read a browser's saved permission selection. Once the host can
+source workspace. It does not copy another tab's launch choices. The agent starts in
+the mode saved for it in this PC's **Settings → Permissions**. The same holds for `sessions.spawn` and for an
+`agent` in `workspaces.create`, `workspaces.create_tab` and `workspaces.worktrees_create` whose `args`
+name no mode. A mode in `args` is used as given. The saved mode is the one shared between this PC's
+browsers: with none saved, the agent starts at its own default. Once the host can
 confirm the target conversation, it sends the prompt through the normal delegation path.
 A short instruction appended to the prompt tells the worker to report the result.
 If the host cannot confirm the conversation, the task ends in `needs_terminal`. Inspect
@@ -316,7 +319,8 @@ the tab in Terminal. The host never retries by sending to an unbound occupant.
 
 Each wait returns on a question, report or end state, or after at most 60 seconds. A timeout
 returns the latest state. Use `taskNeedsAttention` from `@ovis/sdk/core` to decide when to stop
-waiting. A question needs the person. A task released with `tasks.cancel(id, { by: own.paneId })`
+waiting. A question needs the person, or a coordinator they told to run without them
+(`ovis sdk guide orchestration`). A task released with `tasks.cancel(id, { by: own.paneId })`
 can still be running. Cancellation never closes a tab.
 
 The worker can submit one result using its own pane ID.

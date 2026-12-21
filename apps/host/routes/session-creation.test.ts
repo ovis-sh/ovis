@@ -170,11 +170,40 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
     }
   });
 
+  it("starts every other agent on the choice saved for it", async () => {
+    const saved = { agentPermissions: { agy: "on", copilot: "on", kiro: "on", omp: "write", grok: "plan" } };
+    expect(await open({ kind: "agy" }, saved)).toEqual({ kind: "agy", args: ["--dangerously-skip-permissions"] });
+    expect(await open({ kind: "copilot", args: ["--model", "gpt-5"] }, saved)).toEqual({ kind: "copilot", args: ["--allow-all", "--model", "gpt-5"] });
+    expect(await open({ kind: "omp" }, saved)).toEqual({ kind: "omp", args: ["--approval-mode", "write"] });
+    expect(await open({ kind: "grok" }, saved)).toEqual({ kind: "grok", args: ["--permission-mode", "plan"] });
+    // Kiro takes its flag on chat only: a call that names chat gets one chat, and another command stays that command
+    expect(await open({ kind: "kiro" }, saved)).toEqual({ kind: "kiro", args: ["chat", "--trust-all-tools"] });
+    expect(await open({ kind: "kiro", args: ["chat", "--resume"] }, saved)).toEqual({ kind: "kiro", args: ["chat", "--trust-all-tools", "--resume"] });
+    expect(await open({ kind: "kiro", args: ["doctor"] }, saved)).toEqual({ kind: "kiro", args: ["doctor"] });
+  });
+
+  it("leaves another agent's own mode alone, in each spelling it takes", async () => {
+    const own: Record<string, string[][]> = {
+      agy: [["--mode", "plan"], ["-mode=plan"], ["--dangerously-skip-permissions"]], copilot: [["--plan"], ["--allow-all-tools"], ["--yolo"]],
+      kiro: [["chat", "--trust-tools=fs_read"], ["chat", "-a"]], grok: [["--always-approve"], ["--permission-mode=default"]],
+      omp: [["--approval-mode=always-ask"], ["--auto-approve"]], gemini: [["--yolo"], ["-y"], ["--approvalMode", "plan"]], cmd: [["--accept-edits"]],
+      muse: [["--permission-profile", "strict"]], droid: [["--use-spec"]], kimi: [["--plan"]], omo: [["--permission", "bash=ask"]],
+    };
+    const saved = { agentPermissions: { agy: "on", copilot: "on", kiro: "on", grok: "bypassPermissions", omp: "yolo", gemini: "auto_edit", cmd: "yolo", muse: "never", droid: "high", kimi: "on", omo: "full-access" } };
+    for (const [kind, calls] of Object.entries(own)) for (const args of calls) expect(await open({ kind, args }, saved)).toEqual({ kind, args });
+    // --model is no spelling of --mode
+    expect(await open({ kind: "agy", args: ["-model", "gemini-3"] }, saved)).toEqual({ kind: "agy", args: ["--dangerously-skip-permissions", "-model", "gemini-3"] });
+  });
+
   it("adds nothing without a saved mode, for a value no dialog offers, and for an agent with no such setting", async () => {
     for (const saved of [{}, { claudeLaunchMode: "default" }, { claudeLaunchMode: "everything" }, { claudeLaunchMode: ["auto"] }, { codexLaunchMode: "fullAccess" }]) {
       expect(await open({ kind: "claude" }, saved)).toEqual({ kind: "claude" });
     }
-    expect(await open({ kind: "pi" }, { claudeLaunchMode: "auto", codexLaunchMode: "auto" })).toEqual({ kind: "pi" });
+    expect(await open({ kind: "pi" }, { claudeLaunchMode: "auto", codexLaunchMode: "auto", agentPermissions: { agy: "on", pi: "on" } })).toEqual({ kind: "pi" });
+    for (const agentPermissions of [{}, { agy: "off" }, { agy: ["on"] }, { copilot: "on" }, ["agy"], "on", null]) {
+      expect(await open({ kind: "agy" }, { agentPermissions })).toEqual({ kind: "agy" });
+    }
+    expect(await open({ kind: "grok" }, { agentPermissions: { grok: "yolo" } })).toEqual({ kind: "grok" });
   });
 
   it("does not let a request raise the mode through another setting", async () => {
@@ -183,11 +212,13 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
       .toMatchObject({ args: ["--permission-mode", "plan"] });
     const settings = ["--settings", '{"permissions":{"defaultMode":"bypassPermissions"}}'];
     expect(await open({ kind: "claude", args: settings }, saved)).toEqual({ kind: "claude", args: ["--permission-mode", "plan", ...settings] });
+    expect(await open({ kind: "agy", agentPermissions: { agy: "on" } }, saved, "sdk", { agentPermissions: { agy: "on" } })).not.toHaveProperty("args");
     expect(await open({ kind: "codex", args: ["--profile", "yolo"] }, saved))
       .toEqual({ kind: "codex", args: ["--sandbox", "read-only", "--ask-for-approval", "on-request", "--profile", "yolo"] });
   });
 
   it("leaves an Ovis page's launch as the dialog sent it: Agent default there is a choice", async () => {
     expect(await open({ kind: "claude" }, { claudeLaunchMode: "bypassPermissions" }, "page")).toEqual({ kind: "claude" });
+    expect(await open({ kind: "agy" }, { agentPermissions: { agy: "on" } }, "page")).toEqual({ kind: "agy" });
   });
 });

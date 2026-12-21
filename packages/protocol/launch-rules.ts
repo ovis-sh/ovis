@@ -181,20 +181,64 @@ const CODEX_MODE_ARGS: Readonly<Record<CodexLaunchMode, readonly string[]>> = {
   fullAccess: ["--sandbox", "danger-full-access", "--ask-for-approval", "never"],
 };
 
+/**
+ * The permission flag each other agent's own command line takes, read from its `--help` in an isolated HOME on
+ * 2026-11-29 (the version beside each). `switch`: one setting that skips asking; `modes`: the values of one flag, with
+ * the one that skips asking (Settings → Permissions' "Skip confirmations for every agent"). `also`: its other flags that
+ * choose how much it asks, read the same way on 2026-12-22. Kiro takes its flag on `chat` only (the top level refuses
+ * it), and herdr types `kiro-cli` for the kind kiro (apps/host/herdr-core/core-wire-parts.ts), so its words lead the
+ * launch. Ovis only adds these to the command line; no agent's own settings file is written.
+ */
+export type AgentPermission = { readonly also?: readonly string[] } & (
+  | { readonly kind: "switch"; readonly args: readonly string[] }
+  | { readonly kind: "modes"; readonly flag: string; readonly modes: readonly string[]; readonly skip: string });
+export const AGENT_PERMISSIONS: Readonly<Record<string, AgentPermission>> = {
+  copilot: { kind: "switch", args: ["--allow-all"], also: ["--allow-all-tools", "--yolo", "--assisted-approval", "--mode", "--plan", "--autopilot"] }, // 1.0.109
+  opencode: { kind: "switch", args: ["--auto"] }, // 2.2.2
+  devin: { kind: "modes", flag: "--permission-mode", modes: ["auto", "accept-edits", "smart", "dangerous"], skip: "dangerous" }, // 3000.12.43
+  grok: { kind: "modes", flag: "--permission-mode", modes: ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"], skip: "bypassPermissions", also: ["--always-approve"] }, // 1.0.92
+  // its parser takes one dash for two
+  agy: { kind: "switch", args: ["--dangerously-skip-permissions"], also: ["-dangerously-skip-permissions", "--mode", "-mode"] }, // 1.5.20
+  kiro: { kind: "switch", args: ["chat", "--trust-all-tools"], also: ["-a", "--trust-tools"] }, // 3.6.2
+  omp: { kind: "modes", flag: "--approval-mode", modes: ["always-ask", "always-ask-cached", "write", "yolo"], skip: "yolo", also: ["--auto-approve", "--plan-yolo"] }, // 18.14.0
+  omo: { kind: "modes", flag: "--permission-preset", modes: ["ask", "read-only", "auto", "accept-edits", "workspace", "full-access"], skip: "full-access", also: ["--permission"] }, // 5.1.86
+  cmd: { kind: "modes", flag: "--permission-mode", modes: ["default", "plan", "accept-edits", "dont-ask", "yolo"], skip: "yolo", also: ["--plan", "--accept-edits", "--yolo", "--dangerously-skip-permissions"] }, // 1.88.2
+  muse: { kind: "modes", flag: "--approval-mode", modes: ["untrusted", "on-request", "never"], skip: "never", also: ["--permission-profile", "--yolo", "--disable-approval"] }, // 1.4.25
+  droid: { kind: "modes", flag: "--auto", modes: ["low", "medium", "high"], skip: "high", also: ["--use-spec"] }, // 1.9.0
+  gemini: { kind: "modes", flag: "--approval-mode", modes: ["default", "auto_edit", "yolo", "plan"], skip: "yolo", also: ["--approvalMode", "--yolo", "-y"] }, // 0.71.1
+  qwen: { kind: "modes", flag: "--approval-mode", modes: ["plan", "default", "auto-edit", "auto", "yolo"], skip: "yolo", also: ["--approvalMode", "--yolo", "-y"] }, // 0.28.4
+  kimi: { kind: "switch", args: ["--auto"], also: ["--yolo", "-y", "--plan"] }, // 2.8.1: Never Ask mode
+};
+/** a switch that is on */
+export const PERMISSION_ON = "on";
+
+const agentPermission = (kind: string): AgentPermission | null => Object.hasOwn(AGENT_PERMISSIONS, kind) ? AGENT_PERMISSIONS[kind]! : null;
+
+/** What a saved choice of AGENT_PERMISSIONS puts on the agent's command line; nothing for a value it does not take */
+export function agentPermissionArgs(kind: string, value: unknown): readonly string[] {
+  const permission = agentPermission(kind);
+  if (permission === null || typeof value !== "string") return [];
+  if (permission.kind === "switch") return value === PERMISSION_ON ? permission.args : [];
+  return permission.modes.includes(value) ? [permission.flag, value] : [];
+}
+
 /** Settings → Permissions' choices as they are stored: checked here, since another version may have written them */
 export interface SavedLaunchModes {
   readonly claudeLaunchMode?: unknown;
   readonly codexLaunchMode?: unknown;
+  readonly agentPermissions?: unknown;
 }
 
-/** The flags of the mode saved for Claude Code or Codex; none for "default", an unknown value or another agent */
+/** The flags of the permission choice saved for this agent; none for its own default, an unknown value or an agent without one */
 export function launchModeArgs(kind: string, saved: SavedLaunchModes): readonly string[] {
   if (kind === "claude") {
     const mode = CLAUDE_LAUNCH_MODES.find((known) => known === saved.claudeLaunchMode) ?? "default";
     return mode === "default" ? [] : ["--permission-mode", mode];
   }
   if (kind === "codex") return CODEX_MODE_ARGS[CODEX_LAUNCH_MODES.find((known) => known === saved.codexLaunchMode) ?? "default"];
-  return [];
+  const choices = saved.agentPermissions;
+  if (typeof choices !== "object" || choices === null || !Object.hasOwn(choices, kind)) return [];
+  return agentPermissionArgs(kind, (choices as Record<string, unknown>)[kind]);
 }
 
 /** The flags that name a mode themselves. A profile or a settings file only holds one: the saved mode's flags outrank it. */
@@ -204,11 +248,18 @@ const MODE_FLAGS: Readonly<Record<string, readonly string[]>> = {
 };
 const CODEX_MODE_CONFIG = /^\s*(["']?)(?:approval_policy|sandbox_mode)\1\s*=/u;
 
+function modeFlags(kind: string): readonly string[] {
+  const permission = agentPermission(kind);
+  if (permission === null) return MODE_FLAGS[kind] ?? [];
+  return [...(permission.kind === "switch" ? permission.args.filter((arg) => arg.startsWith("-")) : [permission.flag]), ...permission.also ?? []];
+}
+
 function namesLaunchMode(kind: string, args: readonly string[]): boolean {
   const options = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
-  const flags = MODE_FLAGS[kind] ?? [];
+  const flags = modeFlags(kind);
   return options.some((arg, at) => {
-    if (flags.some((flag) => arg === flag || arg.startsWith(flag.startsWith("--") ? `${flag}=` : flag))) return true;
+    // a one-letter flag's value may follow it directly
+    if (flags.some((flag) => arg === flag || arg.startsWith(flag.length === 2 ? flag : `${flag}=`))) return true;
     if (kind !== "codex") return false;
     const config = arg === "-c" || arg === "--config" ? options[at + 1] : /^(?:-c=?|--config=)(.+)$/su.exec(arg)?.[1];
     return config !== undefined && CODEX_MODE_CONFIG.test(config);
@@ -222,5 +273,10 @@ function namesLaunchMode(kind: string, args: readonly string[]): boolean {
 export function withSavedLaunchMode<Agent extends { kind: string; args?: string[] }>(agent: Agent, saved: SavedLaunchModes): Agent {
   const mode = launchModeArgs(agent.kind, saved);
   const given = agent.args ?? [];
-  return mode.length === 0 || namesLaunchMode(agent.kind, given) ? agent : { ...agent, args: [...mode, ...given] };
+  if (mode.length === 0 || namesLaunchMode(agent.kind, given)) return agent;
+  // Kiro's flag follows its chat command: a call that names chat keeps one, and one that names another command is no chat
+  const command = mode[0]!.startsWith("-") ? undefined : mode[0];
+  const named = command !== undefined && given[0] !== undefined && !given[0].startsWith("-");
+  if (named && given[0] !== command) return agent;
+  return { ...agent, args: [...mode, ...(named ? given.slice(1) : given)] };
 }

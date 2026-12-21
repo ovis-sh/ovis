@@ -35,7 +35,7 @@ function run(command: string[], env: Record<string, string>, cwd?: string): void
 function pc(root: string, env: Record<string, string>) {
   const bin = join(root, "bin"), started = join(root, "started"), repo = join(root, "repo");
   for (const folder of [bin, started, repo]) mkdirSync(folder, { recursive: true, mode: 0o700 });
-  for (const kind of ["claude", "codex"]) {
+  for (const kind of ["claude", "codex", "agy"]) {
     writeFileSync(join(bin, kind), `#!/bin/sh\ncase "$1" in --version) exit 1;; esac\nfor arg do printf '%s\\n' "$arg"; done > '${started}/.${kind}'\nmv '${started}/.${kind}' '${started}/${kind}'.$$\nwhile :; do sleep 1; done\n`);
     chmodSync(join(bin, kind), 0o755);
   }
@@ -73,7 +73,7 @@ async function check(root: string, env: Record<string, string>, runtime: Record<
   const { env: own, repo, next } = pc(root, env);
   const { url, client } = await serve(root, { ...own, ...runtime });
   const put = await fetch(`${url}/api/preferences`, { method: "PUT", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ settings: { claudeLaunchMode: "auto", codexLaunchMode: "readOnly" } }) });
+    body: JSON.stringify({ settings: { claudeLaunchMode: "auto", codexLaunchMode: "readOnly", agentPermissions: { agy: "on" } } }) });
   expect(put.status).toBe(200);
 
   const made = await client.workspaces.create({ cwd: repo, label: "ovis-test-saved-mode", agent: { kind: "claude" } });
@@ -90,6 +90,8 @@ async function check(root: string, env: Record<string, string>, runtime: Record<
 
   await client.tasks.start({ from: made.pane_id, agent: "claude", key: "saved-mode", prompt: "Say hello." });
   expect(await next("claude")).toEqual(CLAUDE_AUTO);
+  await client.tasks.start({ from: made.pane_id, agent: "agy", key: "saved-permission", prompt: "Say hello." });
+  expect(await next("agy")).toEqual(["--dangerously-skip-permissions"]);
   const spawned = client.sessions.spawn({ workspaceId: made.workspace_id, agent: "codex" }).catch(() => null);
   expect(await next("codex")).toEqual(CODEX_READ_ONLY);
   await spawned;

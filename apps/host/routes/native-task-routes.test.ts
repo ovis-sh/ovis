@@ -97,8 +97,8 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
 }
 
 describe("the saved launch mode", () => {
-  const saved = { claudeLaunchMode: "auto", codexLaunchMode: "readOnly" };
-  const args = { claude: ["--permission-mode", "auto"], codex: ["--sandbox", "read-only", "--ask-for-approval", "on-request"], agy: undefined };
+  const saved = { claudeLaunchMode: "auto", codexLaunchMode: "readOnly", agentPermissions: { agy: "on" } };
+  const args = { claude: ["--permission-mode", "auto"], codex: ["--sandbox", "read-only", "--ask-for-approval", "on-request"], agy: ["--dangerously-skip-permissions"] };
 
   it.each(harnesses)("starts a new %s task in the mode the person saved for it", async agent => {
     const { client, state, launched, created, accepted } = host(undefined, "codex", agent);
@@ -106,7 +106,7 @@ describe("the saved launch mode", () => {
     created.resolve();
     await client.tasks.start({ ...input, agent });
     await accepted;
-    expect(launched).toEqual([{ kind: agent, ...(args[agent] && { args: args[agent] }) }]);
+    expect(launched).toEqual([{ kind: agent, args: args[agent] }]);
   });
 
   it.each(harnesses)("starts a spawned %s session in the mode the person saved for it", async agent => {
@@ -114,7 +114,7 @@ describe("the saved launch mode", () => {
     state.saved = saved;
     created.resolve();
     await client.sessions.spawn({ workspaceId: "w", agent, label: "Review" });
-    expect(launched).toEqual([{ kind: agent, ...(args[agent] && { args: args[agent] }) }]);
+    expect(launched).toEqual([{ kind: agent, args: args[agent] }]);
   });
 });
 
