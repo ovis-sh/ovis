@@ -166,12 +166,6 @@ export class DeviceStoreCore {
 
   relayKeyOf(id: string): string | undefined { return this.state.devices.find((d) => d.id === id)?.relay_public_key; }
 
-  /** Only the list row for this very key may transfer its ID to a member. */
-  canAddAt(id: string, key: string): boolean {
-    const joined = this.joinedRows?.row(id);
-    return !this.state.devices.some((row) => row.id === id) && (!joined || joined.key === key);
-  }
-
   /** An account row as the order and Revoke checks see a row: its key, this PC's account, its admission order. */
   joinedAsStored(row: AccountRow): StoredDevice {
     return { id: row.id, label: row.label, role: "drive", token_hash: "", relay_public_key: row.key, created_at: row.confirmed_at, last_seen_at: null, account: this.account() ?? undefined, origin: row.origin };

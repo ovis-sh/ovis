@@ -519,9 +519,6 @@ export class DeviceStore {
 
   relayKeyOf(id: string): string | undefined { return this.core.relayKeyOf(id); }
 
-  /** Only the list row for this very key may transfer its ID to a member. */
-  canAddAt(id: string, key: string): boolean { return this.core.canAddAt(id, key); }
-
   addAccountDevice(entry: { id: string; key: string; label: string; kind?: DeviceKind; role: DeviceRole; account: string; addedBy: string; record?: AddRecord }, now = Date.now()): DeviceMatch {
     return this.core.enrollment.addAccountDevice(entry, now);
   }

@@ -216,7 +216,7 @@ export class DeviceEnrollment {
     this.core.assertAccountWritable();
     if (this.core.isTombstoned(entry.key)) throw new Error("tombstoned key");
     // an id another row holds would merge two devices' authority; a derived id collides only for the same key
-    if (!this.core.canAddAt(entry.id, entry.key)) throw new Error("device id in use");
+    if (!this.canAddAt(entry.id, entry.key)) throw new Error("device id in use");
     const label = normalizeLabel(entry.label, "Device");
     const kind = entry.kind ?? inferDeviceKind(label);
     const device: StoredDevice = {
@@ -229,6 +229,12 @@ export class DeviceEnrollment {
     // another key joined the account: the PC has had other devices, for good (T67, H2)
     if (this.core.pc !== null && this.core.pc.first()?.key !== entry.key) this.core.pc.setOthersEver();
     return { id: device.id, label: device.label, role: device.role };
+  }
+
+  /** Only the list row for this very key may transfer its ID to a member. */
+  private canAddAt(id: string, key: string): boolean {
+    const joined = this.core.joinedRows?.row(id);
+    return !this.state.devices.some((row) => row.id === id) && (!joined || joined.key === key);
   }
 
   /** Signed add and member digits have different membership metadata, but transfer the same listing and hold. */
