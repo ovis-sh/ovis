@@ -314,13 +314,26 @@ name no mode. A mode in `args` is used as given. The saved mode is the one share
 browsers: with none saved, the agent starts at its own default. Once the host can
 confirm the target conversation, it sends the prompt through the normal delegation path.
 A short instruction appended to the prompt tells the worker to report the result.
-If the host cannot confirm the conversation, the task ends in `needs_terminal`. Inspect
+If the tab, agent or runtime changes before that, the task ends in `needs_terminal`. Inspect
 the tab in Terminal. The host never retries by sending to an unbound occupant.
+
+A new agent can stop first at a question only a person may answer, such as folder trust or a
+sign-in. The task then stays `opening` with `waiting: true`, and its `reason` is `task_folder_trust`
+for Antigravity's trust prompt or `task_target_unconfirmed` for anything else that keeps the
+conversation unconfirmed. A wait already open returns at once. Ask the person to answer in that
+tab. The host answers nothing. Once the same process in the same tab shows a verified conversation
+at rest, the host sends the prompt, once, under the same task ID. While it cannot tell which process
+runs there, it sends nothing and keeps waiting. Do not start or assign the task again during the wait:
+`tasks.assign` to that tab is refused as `task_worker_busy` meanwhile. The host follows the tab for 30 minutes,
+then ends the task in `needs_terminal`. `tasks.cancel` ends it sooner. Neither sends anything, so you can
+then select that tab again and give its verified target a new `tasks.assign` with a new key. The wait also ends
+if the caller loses access (`task_access`), and a host restart ends it as `unknown`.
 
 Each wait returns on a question, report or end state, or after at most 60 seconds. A timeout
 returns the latest state. Use `taskNeedsAttention` from `@ovis/sdk/core` to decide when to stop
 waiting. A question needs the person, or a coordinator they told to run without them
-(`ovis sdk guide orchestration`). A task released with `tasks.cancel(id, { by: own.paneId })`
+(`ovis sdk guide orchestration`). While `waiting` is true every wait returns at once, so pause
+between reads. A task released with `tasks.cancel(id, { by: own.paneId })`
 can still be running. Cancellation never closes a tab.
 
 The worker can submit one result using its own pane ID.
@@ -328,6 +341,20 @@ The worker can submit one result using its own pane ID.
 ```sh
 ovis sdk call tasks.report --input '{"id":"TASK_ID","by":"WORKER_PANE","outcome":"completed","summary":"Ran 12 tests","artifacts":["reports/check.txt"]}'
 ```
+
+A task can end without a report. Its `reason` says what the host saw:
+
+| `state` | `reason` | What it means |
+| --- | --- | --- |
+| `accepted` | none | The pane took the prompt. Nothing shows it running yet. |
+| `working` | none | The worker's turn is running, or resting on its own background work. |
+| `done` | `task_report_missing` | Codex named its turn and that turn finished. The worker reported nothing. |
+| `unknown` | `task_report_missing` | The worker went back to rest. Claude Code, Antigravity and Pi name no turn, so the host cannot say how it ended. |
+| `unknown` | `task_turn_unknown` | The worker ran, and the host lost sight of the turn: its pane closed or its time ran out. |
+| `unknown` | `task_delivery_unknown` | The host did not see the worker go from rest to work. The prompt may or may not have arrived. |
+
+None of these is a result. Read the worker's conversation, and never resend a prompt whose delivery
+is unknown. A worker can still report after its turn ended, which clears the reason.
 
 The report can say `completed`, `blocked` or `failed`. It accompanies the turn state, even
 when the agent cannot prove the turn ended. It is a claim to verify. Ovis checks the
@@ -337,11 +364,12 @@ opens or uploads reported paths. Review files with the existing workspace-scoped
 The host keeps up to 256 task records. Finished tasks expire 24 hours after their last update.
 The private journal in the host state folder stores request digests, pane IDs, state and
 worker reports. Keep credentials out of reports. After a host restart, unfinished native work
-is `unknown`. Check Terminal before taking another action. Recovery does not start workers.
+is `unknown` with `host_restarted`. Check Terminal before taking another action. Recovery does not start workers.
 
 ### Reuse a worker with its current permissions
 
-Open an ordinary Antigravity tab in the same workspace. If you want the agent to run commands
+Open an ordinary Antigravity tab in any workspace of the same PC, for example one worktree per
+worker. If you want the agent to run commands
 without asking, choose **Run without asking** when launching that tab. Use this only in a
 workspace you trust. Auto can still request approval for commands such as `tasks.report`.
 Project trust is a separate decision. Select the same running tab for subsequent reviews.
@@ -354,7 +382,7 @@ selected pane ID and the complete current target from the same `sessions.list` r
 
 ```ts
 const worker = (await pc.sessions.list()).find(row => row.paneId === selectedPaneId)
-if (worker?.agent !== "agy" || worker.workspaceId !== own.workspaceId || !worker.target
+if (worker?.agent !== "agy" || !worker.target
     || !["idle", "done"].includes(worker.displayStatus ?? worker.status)) throw new Error("Check the selected tab in Terminal")
 const key = crypto.randomUUID()
 const task = await pc.tasks.assign({
@@ -370,9 +398,10 @@ is busy or has changed. A background wait or an unresolved failure also prevents
 Reuse the same key and exact request after a lost response. For a plain
 reply without a worker report, use [sessions.delegate](#hand-a-task-to-another-agent).
 
-If a new Agy launch ends with `task_folder_trust`, Ovis has sent no task. Once you decide to
-trust the folder, check the tab again and select it with `tasks.assign` and a new key. An
-approval during a delivered task is different. Respond in the worker tab and follow the original ID.
+The worker may be in another workspace. It must be a different pane on the PC the delegator runs on,
+and it must still be in the workspace it was selected in when the prompt is sent. The task's
+`workspaceId` stays the delegator's. For a question before or during a task, respond in the worker
+tab and follow the original ID.
 
 ### Run two independent reviews
 
@@ -397,8 +426,8 @@ reuse the exact request and run ID on the same host within the journal retention
 Review each finding against the diff before integrating changes.
 
 For a larger task tree, pass an existing Ovis task UUID as `parentId` when starting or
-assigning a worker in the same workspace. The caller must have initiated the parent or be
-its assigned worker. The journal stores that relationship in the same workspace. Schedule dependencies explicitly and
+assigning a worker. The caller must have initiated the parent or be its assigned worker, and its
+pane must still be in the workspace it had in that task. The two may be in different workspaces. Schedule dependencies explicitly and
 cancel each task separately. Only one worker should edit a given file at a time.
 
 ### Publish a small result
@@ -547,8 +576,11 @@ The underlying terminal history follows herdr-core's own retention policy.
 command examples and `ovis sdk guide recovery` for a lost response. MCP grants for
 `sessions.spawn`, `tasks.assign`, `tasks.artifact` and each `jobs.*` tool require the exact tool names in `--only`.
 
-[The live matrix](live-agent-matrix.md) supports a single ordered pair or the complete set.
-`bun scripts/native-agents-live.ts` reports local prerequisites without launching agents.
+[The live matrix](live-agent-matrix.md) checks each task operation with each agent on both runtimes.
+`bun scripts/native-agents-live.ts` reports local prerequisites without launching agents. With
+`--live` it starts a disposable host for each runtime and prints one JSON line per cell.
+
+The `handoffs` mode of the same script has one agent delegate to another, for a single ordered pair or the complete set.
 On a disposable test PC with signed-in Claude Code, Codex and Antigravity, set
 `OVIS_MATRIX_URL` to a dedicated loopback Ovis origin with no terminals or tasks.
 Configure its own CLI and skills to use that host. Set `OVIS_MATRIX_TOKEN` only for a host

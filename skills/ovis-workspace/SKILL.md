@@ -55,16 +55,17 @@ ovis sdk call tasks.list
 ovis sdk call tasks.cancel --input '{"id":"TASK_ID","by":"YOUR_PANE"}'
 ```
 
-`tasks.start` opens a tab in your workspace. For a tab that is open already, use `tasks.assign`
-(`ovis sdk guide agents`). A cancelled task can leave its worker running.
+`tasks.start` opens a tab in your workspace. For a tab that is open already, in any workspace of this PC, use
+`tasks.assign` (`ovis sdk guide agents`). A cancelled task can leave its worker running.
 
 | The task reads | What to do |
 | --- | --- |
-| Still `working`, or the wait timed out | Wait again on the same ID. |
-| `waiting: true` | The worker shows a prompt: `ovis sdk guide orchestration`. |
+| Still `accepted` or `working`, or the wait timed out | Wait again on the same ID. |
+| `waiting: true` | The worker shows a prompt: `ovis sdk guide orchestration`. A new worker (`opening`) gets its task by itself once that is answered: do not start or assign it again. Every wait answers at once meanwhile, so pause between reads. |
 | `needs_terminal` | Nothing was sent. For your own worker, read `sessions.prompt`: a prompt goes by the same guide. Without one, wait until `sessions.list` shows it idle with a `target`, then use `tasks.assign` with a new key. |
 | `failed` before it started (`agent_start_failed`) | Close that tab and start once more with a new key. After a second failure, leave it for the person. |
-| `unknown` | It may have been sent: `ovis sdk guide recovery`. Do not send it again. |
+| `task_report_missing` | The turn ended without a report, which is no result. Read the worker's conversation. |
+| Any other `unknown` | It may have been sent: `ovis sdk guide recovery`. Do not send it again. |
 | A `report` | A claim. Check it against the work. |
 
 **As the worker**, report once before finishing, with the task ID you were given and your own pane as `by`: `completed`,

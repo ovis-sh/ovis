@@ -29,7 +29,7 @@ Any of the agents can coordinate the others. The person's request covers the who
 6. Close your workers' tabs once their work is read, and report: results, prompts you answered, and what is left.
 
 Work that depends on another part starts once you verified that part. A follow-up can set `parentId` to the task it belongs
-to in the same workspace: this groups them, and gives no control and no order.
+to: this groups them, and gives no control and no order.
 
 ## Prompts a worker shows
 

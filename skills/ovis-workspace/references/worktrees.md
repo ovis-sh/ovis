@@ -96,9 +96,7 @@ ovis sdk call tasks.assign --input "$input"
 ```
 
 If the task reads `needs_terminal` with `task_target_changed`, nothing was sent. List the sessions again. With another
-target, find out why it changed first. With the same one, assign once more under a new key. When that is refused too, this
-Ovis assigns only inside your own workspace: use `sessions.delegate` with that target (`ovis sdk guide agents`). That
-worker has no task ID to report to, so its prompt asks for the report file only, or for the report in its reply.
+target, find out why it changed first. With the same one, assign once more under a new key.
 
 ## Watch them all
 
@@ -113,7 +111,8 @@ wait; printf '%s\n' "$out"
 Read each file, and wait again only on tasks that still run. The workspace skill says what each state means. A task with a
 report, an end or an open prompt answers at once: take it out of the loop until that is settled, or the loop spins.
 
-For work sent with `sessions.delegate`, use `sessions.delegations` with `id`, `since` and `waitMs` the same way.
+For work sent with `sessions.delegate`, use `sessions.delegations` with `id`, `since` and `waitMs` the same way. That
+worker has no task ID to report to, so its prompt asks for the report file only, or for the report in its reply.
 
 ## Review and merge
 
