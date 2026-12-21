@@ -157,7 +157,9 @@ export function gridLine(line: string, bars: boolean): GridPiece[] {
 /** Spaces before a box's edge, from `at` in the line, and the cells they take so that the edge stands in its column. */
 export interface EdgeGap { at: number; spaces: number; cols: number }
 
-const EDGE = /[│║┃]/gu;
+/** Past this a box is left as it is drawn: 60 lines of 160 columns, more than any picture a person reads whole. */
+export const EDGE_GAPS_MAX_CHARS = 10_000;
+const EDGE = /[│║┃]/u;
 const TOP = /^( *)([┌╭╔][─━═][^┌┐└┘╭╮╰╯╔╗╚╝]*[┐╮╗]) *$/u;
 const BOTTOM = /^( *)([└╰╚][─━═][^┌┐└┘╭╮╰╯╔╗╚╝]*[┘╯╝]) *$/u;
 /** A rule across the box: the columns under it are its own. */
@@ -185,6 +187,7 @@ function columnsUnder(indent: string, edge: string): number[] {
  */
 export function edgeGaps(lines: readonly string[]): ReadonlyMap<number, readonly EdgeGap[]> {
   const found = new Map<number, readonly EdgeGap[]>();
+  if (lines.reduce((sum, line) => sum + line.length + 1, -1) > EDGE_GAPS_MAX_CHARS) return found;
   for (let top = 0; top < lines.length; top++) {
     const [, indent, edge] = TOP.exec(lines[top]!) ?? [];
     if (indent === undefined || edge === undefined) continue;
@@ -205,19 +208,26 @@ export function edgeGaps(lines: readonly string[]): ReadonlyMap<number, readonly
   return found;
 }
 
+/** Read once from its start: an agent can write a row of thousands of edges, and it is read again as each word arrives. */
 function rowGaps(line: string, columns: readonly number[]): EdgeGap[] {
-  const edges = [...line.matchAll(EDGE)].map((match) => match.index);
-  if (edges[0] !== columns[0]) return [];
+  const edges: { at: number; column: number; spaces: number }[] = [];
+  let at = 0, column = 0, spaces = 0;
+  for (const char of line) {
+    if (EDGE.test(char)) edges.push({ at, column, spaces });
+    spaces = char === " " ? spaces + 1 : 0;
+    column += lineCells(char);
+    at += char.length;
+  }
+  if (edges[0]?.column !== columns[0]) return [];
   // with another number of edges than columns (a box in the box), only the last one's column is known
-  const known = edges.length === columns.length ? edges.map((at, index) => [at, columns[index]!] as const) : [[edges.at(-1)!, columns.at(-1)!] as const];
+  const known = edges.length === columns.length ? edges.map((edge, index) => [edge, columns[index]!] as const) : [[edges.at(-1)!, columns.at(-1)!] as const];
   const gaps: EdgeGap[] = [];
   let moved = 0;
-  for (const [at, column] of known) {
-    const off = lineCells(line.slice(0, at)) + moved - column;
+  for (const [edge, wanted] of known) {
+    const off = edge.column + moved - wanted;
     if (off === 0) continue;
-    const spaces = / *$/.exec(line.slice(0, at))![0].length;
-    if (spaces === 0 || spaces - off < 1) return [];
-    gaps.push({ at: at - spaces, spaces, cols: spaces - off });
+    if (edge.spaces === 0 || edge.spaces - off < 1) return [];
+    gaps.push({ at: edge.at - edge.spaces, spaces: edge.spaces, cols: edge.spaces - off });
     moved -= off;
   }
   return gaps;

@@ -797,7 +797,8 @@ export const Markdown = memo(function Markdown({ children, className, html = fal
             />
           ))
         ) : (
-          <Blocks blocks={blocks!} />
+          // not split, so which block is still arriving is not known: none is a failure until the reply ends
+          <ArrivingContext.Provider value={streaming}><Blocks blocks={blocks!} /></ArrivingContext.Provider>
         )}
       </div>
       </TableCellBreaksContext.Provider>

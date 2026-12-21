@@ -272,22 +272,43 @@ test("streaming Markdown marks its blocks to fade in as they are drawn, except t
   expect(page.container.querySelector("p")).toBe(first);
 });
 
-test("a Mermaid block that does not draw says so above its source, but not while its reply is still being written", async () => {
+test("a Mermaid block that does not draw says so above its source, but never while its fence is still open", async () => {
   page.setGlobals({ MutationObserver: page.window.MutationObserver });
   using render = spyOn(mermaid, "renderMermaid").mockRejectedValue(new Error("Parse error"));
-  const source = "```mermaid\nflowchart TD\n  A[host (one)] --> B\n```";
   const sentence = "This diagram could not be drawn, so its source is shown.";
-  const show = async (streaming: boolean) => {
-    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { children: source, streaming }) }));
+  const show = async (source: string, streaming: boolean, key = "reply") => {
+    render.mockClear();
+    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { key, children: source, streaming }) }));
     // the wait before a render, then the chunk and the render itself
     await act(async () => { jest.advanceTimersByTime(300); });
     for (let turn = 0; turn < 20 && page.container.querySelector('[data-state="failed"]') === null; turn++) await act(async () => { await Promise.resolve(); });
-    expect(page.one(".markdown-code").getAttribute("data-state")).toBe("failed");
+    expect(page.one(".markdown-code").getAttribute("data-state"), key).toBe("failed");
   };
-  await show(true);
+  const source = "```mermaid\nflowchart TD\n  A[host (one)] --> B\n```";
+  await show(source, true);
   expect(render).toHaveBeenCalled();
   expect(page.container.textContent).not.toContain(sentence);
-  await show(false);
+  await show(source, false);
   expect(page.one(".markdown-code-failed").textContent).toBe(sentence);
   expect(page.one("pre").textContent).toContain("A[host (one)] --> B");
+
+  // half a chart, a blank line in it: no failure yet, however the reply around it is split into blocks
+  const chart = "flowchart TD\n  A[one] --> B\n\n  B --> C[tw";
+  const under = (by: string) => chart.split("\n").map((line) => line && by + line).join("\n");
+  const open = {
+    "a fence": `Here it is.\n\n\`\`\`mermaid\n${chart}`,
+    "a fence that ends in blank lines": `\`\`\`mermaid\n${chart}\n\n`,
+    "a longer fence": `\`\`\`\`mermaid\n${chart}`,
+    "a fence in a list": `1. First\n\n   \`\`\`mermaid\n${under("   ")}`,
+    "a fence in a nested list": `- First\n  - Second\n\n    \`\`\`mermaid\n${under("    ")}`,
+    "a fence in a quote": `> \`\`\`mermaid\n${chart.replace(/^/gm, "> ")}`,
+    "a fence below a link's address": `See [the notes][1].\n\n[1]: https://example.com\n\n\`\`\`mermaid\n${chart}`,
+  };
+  const said: string[] = [];
+  for (const [name, reply] of Object.entries(open)) {
+    await show(reply, true, name);
+    expect(render.mock.calls.map(([drawn]) => drawn.trimEnd()), name).toEqual([chart]);
+    if (page.container.querySelector(".markdown-code-failed") !== null) said.push(name);
+  }
+  expect(said).toEqual([]);
 });
