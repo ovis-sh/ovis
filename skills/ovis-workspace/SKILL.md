@@ -61,6 +61,7 @@ ovis sdk call tasks.cancel --input '{"id":"TASK_ID","by":"YOUR_PANE"}'
 | The task reads | What to do |
 | --- | --- |
 | Still `accepted` or `working`, or the wait timed out | Wait again on the same ID. |
+| A `reason` that starts with `codex_` | Ovis cannot confirm that Codex, and nothing was sent. `codex_target_off`: the Ovis host needs `OVIS_CODEX_SHELL=1`. `codex_version_unsupported`: another Codex version is needed. `codex_first_prompt`: the person sends Codex a first message in that tab, with Herdr's Codex integration installed (`herdr integration install codex`). Tell them which, and offer another agent. |
 | `waiting: true` | The worker shows a prompt: `ovis sdk guide orchestration`. A new worker (`opening`) gets its task by itself once that is answered: do not start or assign it again. Every wait answers at once meanwhile, so pause between reads. |
 | `needs_terminal` | Nothing was sent. For your own worker, read `sessions.prompt`: a prompt goes by the same guide. Without one, wait until `sessions.list` shows it idle with a `target`, then use `tasks.assign` with a new key. |
 | `failed` before it started (`agent_start_failed`) | Close that tab and start once more with a new key. After a second failure, leave it for the person. |
