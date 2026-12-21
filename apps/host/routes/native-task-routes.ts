@@ -9,7 +9,9 @@ import type { HerdrPane, SessionSnapshot } from "../../../packages/protocol/prot
 import { firstMessageFault, hasNoControlCharacters } from "../../../packages/protocol/launch-rules.ts";
 import { agentOf, DelegationRefused, NativeTaskError, pinTarget } from "../core/index.ts";
 import { agyFirstTask } from "../panes/agy-selection.ts";
+import { claudeInputBoxContent } from "../agents/claude/claude-input.ts";
 import { codexProcessesOf } from "../agents/codex/codex-processes.ts";
+import { codexStartScreenUnused } from "../agents/common/start-screen.ts";
 import { parseAgyTrust } from "../dialogs/agy.ts";
 import { paneProcessInfo, paneRead } from "../herdr/client.ts";
 import { agentProcessInFront } from "../panes/agent-process.ts";
@@ -114,9 +116,20 @@ async function sameRun(paneId: string, agent: TaskAgent, wait: PersonWait): Prom
 }
 
 /**
- * Opens the worker's tab and confirms its conversation. A new agent can stop first at a question only its person may
- * answer (folder trust, a sign-in). With `held`, the caller is told so at once and the same tab is followed until the
- * person has answered there, within PERSON_WAIT_MS. Nothing here answers or types.
+ * Whether an agent whose status never came shows its own prompt and is sent to by it: a Codex through its own server, and
+ * a Claude Code on herdr-core, which some versions leave at unknown (composer.ts claudeInputFault). Any other send of a
+ * task is refused until the runtime tells a status.
+ */
+async function takesUntold(paneId: string, agent: TaskAgent): Promise<boolean> {
+  if (agent !== "codex" && !(agent === "claude" && capabilities().agents === "reported")) return false;
+  const screen = await paneRead({ paneId, source: "detection", format: "text" }).catch(() => null);
+  return !!screen && (agent === "codex" ? codexStartScreenUnused(screen.text) : claudeInputBoxContent(screen.text)?.startsWith("❯") === true);
+}
+
+/**
+ * Opens the worker's tab, confirms its conversation and waits until it is ready for a message. A new agent can stop
+ * first at a question only its person may answer (folder trust, a sign-in). With `held`, the caller is told so at once
+ * and the same tab is followed until the person has answered there, within PERSON_WAIT_MS. Nothing here answers or types.
  */
 async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: string, allowed: () => boolean, opened: (id: string) => boolean,
   held?: (reason: string) => void) {
@@ -135,8 +148,8 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
   let confirmBy = Date.now() + CONFIRM_MS;
   let waiting: PersonWait | undefined;
   /**
-   * Until when a confirmed agent on herdr-core may still report its first status: the send path types nothing into one
-   * that has reported none. On herdr an agent can rest as `unknown` (Codex), and nothing is waited for.
+   * Until when a confirmed agent's first status may still come: herdr reads it from the agent's screen seconds after its
+   * prompt is drawn, and on herdr-core the agent reports it. Either refuses a prompt for an agent of unknown status.
    */
   let tellBy: number | undefined;
   // Some TUIs report their conversation after the foreground process appears. Never follow
@@ -151,19 +164,20 @@ async function openWorker(route: RouteRequest, input: WorkerLaunch, lifetime: st
     // read after the conversation: a process still in front now was in front when that was read
     const same = waiting && await sameRun(to, input.agent, waiting);
     if (same === false) return "changed" as const;
-    if (target && !held) return { target };
     const status = pane.agent_status;
     const asking = status === "blocked" || delegations.asks(to);
-    if (target && !asking) {
-      const untold = capabilities().agents === "reported" && !isAgentAtRest(status) && !isAgentBusy(status);
-      if (untold) tellBy ??= Date.now() + CONFIRM_MS;
-      if (waiting ? same && !untold && !isAgentBusy(status) : !untold || Date.now() >= tellBy!) return { target };
-    } else tellBy = undefined;
+    const untold = !!target && !asking && !isAgentAtRest(status) && !isAgentBusy(status);
+    tellBy = untold ? tellBy ?? Date.now() + CONFIRM_MS : undefined;
+    const overdue = tellBy !== undefined && Date.now() >= tellBy;
+    // with no caller to hold it for, the worker is answered as it is once its time is over
+    const ready = !held ? !untold || overdue
+      : !asking && (!waiting || (same && !isAgentBusy(status))) && (!untold || (overdue && await takesUntold(to, input.agent)));
+    if (target && ready) return { target };
     const drawn = !target && input.agent === "agy";
     const screen = drawn ? await paneRead({ paneId: to, source: "detection", format: "text" }).catch(() => null) : null;
     // a screen that cannot be read still shows what it showed last
     const trust = screen ? !!parseAgyTrust(screen.text) : drawn && waiting?.reason === "task_folder_trust";
-    return { confirmed: !!target, asking, trust };
+    return { confirmed: !!target && !overdue, asking, trust };
   };
   for (let delay = 100; allowed(); delay = Math.min(delay * 2, waiting ? 2000 : 1000)) {
     if (waiting && Date.now() >= waiting.since + PERSON_WAIT_MS) return unready(waiting.reason);
