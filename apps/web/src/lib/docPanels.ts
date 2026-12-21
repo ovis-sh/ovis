@@ -8,10 +8,16 @@
  * The record is versioned: one a newer Ovis wrote is neither drawn nor written over. A record that holds a page is
  * written as version 2, which an Ovis from before a page was a document reads as a newer one's: it knows no such tab,
  * and its next write would take the page out for every window of this browser.
+ *
+ * A panel holds MAX_DOC_TABS tabs. One more takes out the tab looked at longest ago, never one with text nobody saved
+ * (`unsaved`): where every tab has some, the row grows. `seen`, the order of looking, is a help alone: an Ovis that
+ * does not know it leaves it out of what it writes, and the row's own order then stands for it.
  */
 import { browserPanelUrl } from "../../../../packages/protocol/browser-panel.ts";
 import { paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, RepoBranchComparison, RepoDiffScope } from "../../../../packages/protocol/protocol.ts";
+import { hasDiffNote } from "./diffNoteDrafts.ts";
+import { hasDraft } from "./fileDrafts.ts";
 import { fileLineTarget } from "./filePaths.ts";
 import { PANE_DOCS_PREFIX, paneLifetimes, paneStateKey } from "./paneLifetime.ts";
 import { REPO_DIFF_SCOPES } from "./repoDiff.ts";
@@ -57,6 +63,8 @@ export interface DocTab { id: string; doc: PanelDocument }
 export interface DocPanel {
   tabs: readonly DocTab[];
   active: string;
+  /** the tabs that were in front, by id, the last one last */
+  seen: readonly string[];
   /** the pane's share of the cell the two stand in */
   ratio: number;
   /** the tab and terminal of the pane it stands beside, as last seen in a roster */
@@ -133,8 +141,9 @@ export function parseDocPanel(raw: string | null): ParsedDocPanel {
   if (first === undefined) return NONE;
   const active = tabs.find((tab) => tab.id === value["active"])?.id ?? first.id;
   const ratio = typeof value["ratio"] === "number" && Number.isFinite(value["ratio"]) ? clampDocRatio(value["ratio"]) : DEFAULT_RATIO;
+  const seen = (Array.isArray(value["seen"]) ? value["seen"] : []).filter((id): id is string => typeof id === "string" && ids.has(id) && id !== active);
   return { state: "ok", panel: {
-    tabs, active, ratio,
+    tabs, active, ratio, seen: [...new Set(seen), active],
     tabId: typeof value["tab_id"] === "string" ? value["tab_id"] : null,
     terminalId: typeof value["terminal_id"] === "string" && value["terminal_id"] !== "" ? value["terminal_id"] : null,
   } };
@@ -151,7 +160,7 @@ function tabRecord(tab: DocTab): Record<string, unknown> {
 
 export function serializeDocPanel(panel: DocPanel): string {
   const v = panel.tabs.some((tab) => tab.doc.kind === "web") ? DOC_PANEL_VERSION : PAGELESS_VERSION;
-  return JSON.stringify({ v, ratio: panel.ratio, active: panel.active, tab_id: panel.tabId, terminal_id: panel.terminalId, tabs: panel.tabs.map(tabRecord) });
+  return JSON.stringify({ v, ratio: panel.ratio, active: panel.active, seen: panel.seen, tab_id: panel.tabId, terminal_id: panel.terminalId, tabs: panel.tabs.map(tabRecord) });
 }
 
 const stem = (path: string): string => fileLineTarget(path).path;
@@ -164,26 +173,43 @@ export function sameDocument(open: PanelDocument, asked: PanelDocument): boolean
   return asked.kind === "diff" && open.scope === asked.scope && open.base === asked.base && open.head === asked.head && open.directory === asked.directory && open.path === asked.path;
 }
 
+/** Whether a tab holds text nobody saved. */
+type Unsaved = (doc: PanelDocument) => boolean;
+
+/** The panel with that tab in front, the one looked at last. */
+const inFront = (panel: DocPanel, id: string): DocPanel => ({ ...panel, active: id, seen: [...panel.seen.filter((other) => other !== id), id] });
+
+/** The panel at MAX_DOC_TABS tabs, or as near to it as the tabs in front and with unsaved text allow. */
+function trimmed(panel: DocPanel, unsaved: Unsaved): DocPanel {
+  if (panel.tabs.length <= MAX_DOC_TABS) return panel;
+  const goes = new Set(panel.tabs
+    .filter((tab) => tab.id !== panel.active && !unsaved(tab.doc))
+    .sort((one, other) => panel.seen.indexOf(one.id) - panel.seen.indexOf(other.id))
+    .slice(0, panel.tabs.length - MAX_DOC_TABS)
+    .map((tab) => tab.id));
+  return { ...panel, tabs: panel.tabs.filter((tab) => !goes.has(tab.id)), seen: panel.seen.filter((id) => !goes.has(id)) };
+}
+
 /**
  * The panel with `doc` open and in front. A document it already holds comes to the front, at the line now asked for;
- * a page it holds stays the panel the server keeps it as. Any other takes a tab of its own. Past MAX_DOC_TABS the
- * oldest tab not in front goes.
+ * a page it holds stays the panel the server keeps it as, and a file with unsaved text stays as its editor shows it.
+ * Any other takes a tab of its own, and may push one out (`trimmed`).
  *
  * A file found only by the spelling its tab was first asked for by keeps that tab but is asked for again: the pane's
- * folder may have changed since, and the same spelling may name another file there.
+ * folder may have changed since, and the same spelling may name another file there. A tab with unsaved text is not
+ * asked again for that: the file takes a tab of its own, which goes if the PC says it is the same one (`withLocated`).
  */
-export function withDocument(panel: DocPanel | null, doc: PanelDocument, anchor: Anchor, newId: () => string): DocPanel {
-  const current: DocPanel = panel ?? { tabs: [], active: "", ratio: DEFAULT_RATIO, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null };
-  const open = current.tabs.find((tab) => sameDocument(tab.doc, doc));
+export function withDocument(panel: DocPanel | null, doc: PanelDocument, anchor: Anchor, newId: () => string, unsaved: Unsaved): DocPanel {
+  const current: DocPanel = panel ?? { tabs: [], active: "", seen: [], ratio: DEFAULT_RATIO, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null };
+  const named = (tab: DocTab): boolean => tab.doc.kind === "file" && doc.kind === "file" && stem(tab.doc.path) === stem(doc.path);
+  const open = current.tabs.find(named) ?? current.tabs.find((tab) => sameDocument(tab.doc, doc) && !(tab.doc.kind === "file" && unsaved(tab.doc)));
   if (open) {
-    const shown: PanelDocument = open.doc.kind === "file" && doc.kind === "file" && stem(open.doc.path) === stem(doc.path) ? { ...open.doc, path: `${stem(open.doc.path)}${lineOf(doc.path)}` }
-      : open.doc.kind === "web" ? open.doc : doc;
-    return { ...current, active: open.id, tabs: current.tabs.map((tab) => tab === open ? { ...tab, doc: shown } : tab) };
+    const shown: PanelDocument = open.doc.kind === "web" || (open.doc.kind === "file" && unsaved(open.doc)) ? open.doc
+      : open.doc.kind === "file" && doc.kind === "file" && named(open) ? { ...open.doc, path: `${stem(open.doc.path)}${lineOf(doc.path)}` } : doc;
+    return inFront({ ...current, tabs: current.tabs.map((tab) => tab === open ? { ...tab, doc: shown } : tab) }, open.id);
   }
   const made: DocTab = { id: newId(), doc };
-  const tabs = [...current.tabs, made];
-  while (tabs.length > MAX_DOC_TABS) tabs.splice(tabs.findIndex((tab) => tab.id !== made.id), 1);
-  return { ...current, active: made.id, tabs };
+  return trimmed(inFront({ ...current, tabs: [...current.tabs, made] }, made.id), unsaved);
 }
 
 /** The panel without the tab, its neighbour in front when the closed one was; null once that was the last tab. */
@@ -192,25 +218,29 @@ export function withoutTab(panel: DocPanel, tabId: string): DocPanel | null {
   if (at < 0) return panel;
   const tabs = panel.tabs.filter((tab) => tab.id !== tabId);
   if (tabs.length === 0) return null;
-  const active = panel.active === tabId ? (tabs[at] ?? tabs[at - 1])?.id ?? "" : panel.active;
-  return { ...panel, tabs, active };
+  const left = { ...panel, tabs, seen: panel.seen.filter((id) => id !== tabId) };
+  return panel.active === tabId ? inFront(left, (tabs[at] ?? tabs[at - 1])?.id ?? "") : left;
 }
 
-/** The tab's file under the full path the PC named it by, at the line it was asked at; `from` keeps the first spelling. */
-export function withLocated(panel: DocPanel, tabId: string, located: string): DocPanel {
+/**
+ * The tab's file under the full path the PC named it by, at the line it was asked at; `from` keeps the first spelling.
+ * A file another tab with unsaved text shows already is that tab's, which takes this one's place in front.
+ */
+export function withLocated(panel: DocPanel, tabId: string, located: string, unsaved: Unsaved): DocPanel {
   const tab = panel.tabs.find((candidate) => candidate.id === tabId);
   if (!tab || tab.doc.kind !== "file" || located === "" || stem(tab.doc.path) === located) return panel;
+  const same = panel.tabs.find((candidate) => candidate.doc.kind === "file" && stem(candidate.doc.path) === located && unsaved(candidate.doc));
+  if (same) return withoutTab(panel.active === tabId ? inFront(panel, same.id) : panel, tabId) ?? panel;
   const doc: FileDocument = { kind: "file", path: `${located}${lineOf(tab.doc.path)}`, from: tab.doc.from ?? tab.doc.path };
   return { ...panel, tabs: panel.tabs.map((candidate) => candidate === tab ? { ...tab, doc } : candidate) };
 }
 
 /** `from` joined to the panel its heir has already: a document both hold stays once, as the heir has it. */
-function merged(into: DocPanel | null, from: DocPanel, anchor: Anchor): DocPanel {
+function merged(into: DocPanel | null, from: DocPanel, anchor: Anchor, unsaved: Unsaved): DocPanel {
   if (into === null) return { ...from, tabId: anchor.tab_id, terminalId: anchor.terminal_id || null };
   const added = from.tabs.filter((tab) => !into.tabs.some((held) => sameDocument(held.doc, tab.doc)));
-  const tabs = [...into.tabs, ...added];
-  while (tabs.length > MAX_DOC_TABS) tabs.splice(tabs.findIndex((tab) => tab.id !== into.active), 1);
-  return { ...into, tabs };
+  const joined = new Set(added.map((tab) => tab.id));
+  return trimmed({ ...into, tabs: [...into.tabs, ...added], seen: [...from.seen.filter((id) => joined.has(id)), ...into.seen] }, unsaved);
 }
 
 type KeyStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -220,6 +250,14 @@ export interface DocPanelsOptions {
   generation?: (machineId: string) => string | null | undefined;
   storedKeys?: () => string[];
   newId?: () => string;
+  /** whether the document holds text typed beside that pane which nobody saved */
+  unsaved?: (machineId: string, paneId: string, doc: PanelDocument) => boolean;
+}
+
+/** What the file editor and a diff's note say of their own text; a page's PC says nothing of what stands in it. */
+function unsavedText(machineId: string, paneId: string, doc: PanelDocument): boolean {
+  if (doc.kind === "file") return hasDraft(machineId, stem(doc.path));
+  return doc.kind === "diff" && hasDiffNote({ ...doc, machineId, paneId });
 }
 
 function localKeys(): string[] {
@@ -239,6 +277,7 @@ export class DocPanels {
   private readonly generation: (machineId: string) => string | null | undefined;
   private readonly storedKeys: () => string[];
   private readonly newId: () => string;
+  private readonly unsaved: NonNullable<DocPanelsOptions["unsaved"]>;
   private readonly cache = new Map<string, { raw: string | null; parsed: ParsedDocPanel }>();
   private readonly held = new Map<string, Set<string>>();
   private readonly scanned = new Map<string, string | null>();
@@ -249,11 +288,12 @@ export class DocPanels {
   private readonly wanted = new Set<string>();
   private version = 0;
 
-  constructor({ storage = paneLifetimes.paneStorage, generation = (machineId) => paneLifetimes.generation(machineId), storedKeys = localKeys, newId = () => crypto.randomUUID() }: DocPanelsOptions = {}) {
+  constructor({ storage = paneLifetimes.paneStorage, generation = (machineId) => paneLifetimes.generation(machineId), storedKeys = localKeys, newId = () => crypto.randomUUID(), unsaved = unsavedText }: DocPanelsOptions = {}) {
     this.storage = storage;
     this.generation = generation;
     this.storedKeys = storedKeys;
     this.newId = newId;
+    this.unsaved = unsaved;
   }
 
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -274,13 +314,27 @@ export class DocPanels {
   /**
    * Another window of this browser wrote a panel, as the browser's `storage` event says: what is kept is read again,
    * so this window draws it at once, and whoever keeps something beside the panels is told what that write closed.
-   * A write of which the event says nothing more (the storage was cleared) names no document.
+   * A write of which the event says nothing more (the storage was cleared) names no document. That window knows
+   * nothing of the text typed in this one: a tab of such text that made room there comes back where it stood.
    */
   outside = (write?: OutsideWrite): void => {
     this.invalidate();
+    if (write !== undefined) this.restore(write);
     const left = write === undefined ? [] : this.leftBy(write);
     for (const listener of [...this.outsiders]) listener(left);
   };
+
+  private restore({ key, before, after }: OutsideWrite): void {
+    const owner = paneStateKey(key), was = parseDocPanel(before), now = parseDocPanel(after);
+    if (owner === null || was.state !== "ok" || now.state !== "ok") return;
+    // only a write that brought a tab made room for it; one that took a tab away alone is a person's close
+    if (now.panel.tabs.every((tab) => was.panel.tabs.some((held) => held.id === tab.id))) return;
+    const tabs = [...now.panel.tabs];
+    was.panel.tabs.forEach((tab, at) => {
+      if (!tabs.some((held) => sameDocument(held.doc, tab.doc)) && this.unsaved(owner.machineId, owner.paneId, tab.doc)) tabs.splice(at, 0, tab);
+    });
+    if (tabs.length > now.panel.tabs.length) this.store(owner.machineId, owner.paneId, { ...now.panel, tabs });
+  }
 
   private leftBy({ key, before, after }: OutsideWrite): LeftDocument[] {
     const owner = paneStateKey(key);
@@ -389,7 +443,7 @@ export class DocPanels {
   open(machineId: string, pane: Anchor, doc: PanelDocument): boolean {
     const asked: PanelDocument = doc.kind === "diff" && pane.terminal_id !== "" ? { ...doc, terminal: pane.terminal_id } : doc;
     return this.edit(machineId, pane, (panel) => {
-      const opened = withDocument(panel, asked, pane, this.newId);
+      const opened = withDocument(panel, asked, pane, this.newId, (held) => this.unsaved(machineId, pane.pane_id, held));
       if (doc.kind === "web") this.wanted.add(opened.active);
       return opened;
     });
@@ -403,7 +457,7 @@ export class DocPanels {
   add(machineId: string, pane: Anchor, doc: PanelDocument): boolean {
     return this.edit(machineId, pane, (panel) => {
       const open = panel?.tabs.find((tab) => sameDocument(tab.doc, doc));
-      if (panel === null || open === undefined) return withDocument(panel, doc, pane, this.newId);
+      if (panel === null || open === undefined) return withDocument(panel, doc, pane, this.newId, (held) => this.unsaved(machineId, pane.pane_id, held));
       if (open.doc.kind !== "web" || doc.kind !== "web" || open.doc.panelId !== undefined || doc.panelId === undefined) return panel;
       return { ...panel, tabs: panel.tabs.map((tab) => tab === open ? { ...tab, doc } : tab) };
     });
@@ -466,7 +520,7 @@ export class DocPanels {
   }
 
   activate(machineId: string, pane: Anchor, tabId: string): void {
-    this.edit(machineId, pane, (panel) => panel === null || panel.active === tabId || !panel.tabs.some((tab) => tab.id === tabId) ? panel : { ...panel, active: tabId });
+    this.edit(machineId, pane, (panel) => panel === null || panel.active === tabId || !panel.tabs.some((tab) => tab.id === tabId) ? panel : inFront(panel, tabId));
   }
 
   resize(machineId: string, pane: Anchor, ratio: number): void {
@@ -475,7 +529,7 @@ export class DocPanels {
   }
 
   located(machineId: string, pane: Anchor, tabId: string, path: string): void {
-    this.edit(machineId, pane, (panel) => panel && withLocated(panel, tabId, path));
+    this.edit(machineId, pane, (panel) => panel && withLocated(panel, tabId, path, (held) => this.unsaved(machineId, pane.pane_id, held)));
   }
 
   /**
@@ -535,7 +589,7 @@ export class DocPanels {
         const own = there.state === "ok" && (there.panel.terminalId === null || heir.terminal_id === "" || there.panel.terminalId === heir.terminal_id) ? there.panel : null;
         // storage refused the heir's record: this page shows the documents beside the heir, the record stays under the old
         // ID for a reload to find, and the move is not tried again on every roster
-        if (this.store(machine.id, heir.pane_id, merged(own, panel, heir))) this.store(machine.id, paneId, null);
+        if (this.store(machine.id, heir.pane_id, merged(own, panel, heir, (doc) => this.unsaved(machine.id, heir.pane_id, doc)))) this.store(machine.id, paneId, null);
         else this.held.get(machine.id)?.delete(paneId);
       }
     }

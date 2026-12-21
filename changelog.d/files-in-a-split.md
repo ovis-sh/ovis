@@ -7,7 +7,8 @@
 
 ### Changed
 - With **Open files** set to **In a split**, every file you open joins as a tab. A file pressed in
-  the pane no longer takes the place of the last one.
+  the pane no longer takes the place of the last one. A panel holds eight tabs: one more takes out
+  the tab you looked at longest ago, never one with unsaved text.
 
 ### Fixed
 - With **Open files** set to **In a split**, a file opened while the tab is zoomed on one pane shows

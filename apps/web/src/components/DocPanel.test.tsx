@@ -33,6 +33,7 @@ describe("a pane's document panel", () => {
   /** an address the app cannot frame has nothing put in its place */
   let framed: boolean;
   let diffs: number;
+  let editable: boolean;
 
   beforeEach(() => {
     page = openPage("http://localhost:7317/");
@@ -49,6 +50,7 @@ describe("a pane's document panel", () => {
     panelIds = [];
     framed = true;
     diffs = 0;
+    editable = false;
     setTransport({
       ...nativeTransport,
       fetch: async (input) => {
@@ -71,6 +73,7 @@ describe("a pane's document panel", () => {
             patch: null, unavailable: "binary", truncated: false, limits: { max_patch_bytes: 1_048_576, context_lines: 3 },
           });
         }
+        if (url.pathname === "/api/fs/text") return Response.json({ path, text: `# ${name}\n`, revision: "1", line_endings: "lf", size: 20, modified: "2026-12-01T00:00:00Z" });
         if (url.pathname === "/api/fs/file") return new Response(`# ${name}\n\nBody of ${name}. See [the next page](./next.md).\n`, { headers: { "content-type": "text/markdown" } });
         return Response.json({ error: { code: "not_found", message: "no such thing" } }, { status: 404 });
       },
@@ -99,7 +102,7 @@ describe("a pane's document panel", () => {
     const panel = docPanels.of("local", P1);
     return panel === null ? null : createElement("section", { className: "doc-panel" },
       createElement(DocPanel, {
-        pane: P1, panel, shown: true, editable: false, watching: false, reachable: true, machineName: "pc", onOpenFile: (path: string) => { opened.push(path); }, onPopup: (path: string) => { popups.push(path); },
+        pane: P1, panel, shown: true, editable, watching: false, reachable: true, machineName: "pc", onOpenFile: (path: string) => { opened.push(path); }, onPopup: (path: string) => { popups.push(path); },
         renderPage: ({ url, panelId }: WebDocument, close: () => void) => {
           if (!framed) return null;
           if (!pages.includes(url)) pages.push(url);
@@ -150,6 +153,46 @@ describe("a pane's document panel", () => {
     expect(shownBody()).toContain("Body of b.md.");
     await settle();
     expect(stats).toEqual(["docs/b.md", "docs/a.md"]);
+  });
+
+  describe("with text typed in a file's editor", () => {
+    const field = () => page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Text of a.md"]');
+    const typeInto = async (text: string): Promise<void> => {
+      editable = true;
+      page.window.localStorage.setItem("ovis:settings", JSON.stringify({ editTextFiles: true }));
+      await open("docs/a.md");
+      await draw();
+      await flush(() => button("Edit file") !== null && pathOf(0) === "/w/docs/a.md");
+      await act(async () => { button("Edit file")!.click(); });
+      await flush(() => field() !== null);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(page.window.HTMLTextAreaElement.prototype, "value")!.set!.call(field(), text);
+        field()!.dispatchEvent(new page.window.Event("input", { bubbles: true }) as unknown as Event);
+      });
+      expect(field()!.value).toBe(text);
+    };
+    const cancel = () => act(async () => { [...page.container.querySelectorAll<HTMLButtonElement>(".file-editor button")].find((item) => item.textContent === "Cancel")!.click(); });
+
+    it("keeps the tab and the text through a ninth file, and lets it go once the text is given up", async () => {
+      await typeInto("mine");
+      await act(async () => { for (let index = 1; index <= 8; index++) docPanels.open("local", P1, { kind: "file", path: `docs/f${index}.md` }); });
+      expect(tabs()).toEqual(["a.md", ...Array.from({ length: 7 }, (_, index) => `f${index + 2}.md`)]);
+      expect(field()!.value).toBe("mine");
+      await cancel();
+      await open("docs/f9.md");
+      expect(tabs()).toEqual(Array.from({ length: 8 }, (_, index) => `f${index + 2}.md`));
+    });
+
+    it("keeps the text in view when the same file is pressed again, at a line or by its first name", async () => {
+      await typeInto("mine");
+      await open("/w/docs/a.md:12");
+      await settle();
+      expect(field()!.value).toBe("mine");
+      await open("docs/a.md");
+      await flush(() => tabs().length === 1);
+      expect(field()!.value).toBe("mine");
+      await cancel();
+    });
   });
 
   it("reads the file in front again on Reload", async () => {

@@ -21,7 +21,8 @@ function roster(panes: readonly HerdrPane[], over: Partial<Machine> = {}, lifeti
   return { id: "local", state: "connected", snapshot, ...over } as Pick<Machine, "id" | "state" | "snapshot">;
 }
 
-function store(seed: Record<string, string> = {}, generation: string | null = "L1", refused: readonly string[] = []) {
+/** `edited`: the paths of the documents that hold text nobody saved. */
+function store(seed: Record<string, string> = {}, generation: string | null = "L1", refused: readonly string[] = [], edited: ReadonlySet<string> = new Set(), ids = "tab") {
   const kept = new Map(Object.entries(seed));
   let made = 0;
   const panels = new DocPanels({
@@ -32,7 +33,8 @@ function store(seed: Record<string, string> = {}, generation: string | null = "L
     },
     generation: () => generation,
     storedKeys: () => [...kept.keys()],
-    newId: () => `tab${++made}`,
+    newId: () => `${ids}${++made}`,
+    unsaved: (_machineId, _paneId, doc) => edited.has(shownAs(doc)),
   });
   return { panels, kept, raw: (key = KEY) => kept.get(key) ?? null, record: (key = KEY) => JSON.parse(kept.get(key) ?? "null") as Record<string, unknown> | null };
 }
@@ -109,16 +111,124 @@ describe("where a document opens", () => {
     expect(front(panels)).toBe("src/app.ts:60");
   });
 
-  it("drops the oldest tab not in front past the most it holds", () => {
+  it("drops the tab looked at longest ago past the most it holds", () => {
     const { panels } = store();
     for (let index = 0; index <= MAX_DOC_TABS; index++) panels.open("local", pane("p1"), file(`f${index}.md`));
     expect(names(panels)).toEqual(Array.from({ length: MAX_DOC_TABS }, (_, index) => `f${index + 1}.md`));
+    panels.activate("local", pane("p1"), panels.of("local", pane("p1"))!.tabs[0]!.id);
+    panels.open("local", pane("p1"), file("next.md"));
+    expect(names(panels)).toEqual(["f1.md", ...Array.from({ length: MAX_DOC_TABS - 2 }, (_, index) => `f${index + 3}.md`), "next.md"]);
   });
 
   it("names the terminal a diff was opened from", () => {
     const { panels } = store();
     panels.open("local", pane("p1"), diff("src/app.ts"));
     expect(panels.of("local", pane("p1"))!.tabs[0]!.doc).toMatchObject({ kind: "diff", terminal: "p1:term" });
+  });
+});
+
+describe("a tab with text nobody saved", () => {
+  const eight = Array.from({ length: MAX_DOC_TABS }, (_, index) => `/r/f${index}.md`);
+  const opened = (paths: readonly string[], edited: Set<string>, seed: Record<string, string> = {}) => {
+    const kept = store(seed, "L1", [], edited);
+    for (const path of paths) kept.panels.open("local", pane("p1"), file(path));
+    return kept;
+  };
+
+  it("stays when a ninth file opens, and the one looked at longest ago without any goes", () => {
+    const { panels } = opened(eight, new Set(["/r/f0.md"]));
+    panels.open("local", pane("p1"), file("/r/ninth.md"));
+    expect(names(panels)).toEqual(["/r/f0.md", ...eight.slice(2), "/r/ninth.md"]);
+    expect(front(panels)).toBe("/r/ninth.md");
+  });
+
+  it("stays with every other one when all have some: the row grows, and only what has none goes from it", () => {
+    const edited = new Set(eight);
+    const { panels } = opened(eight, edited);
+    panels.open("local", pane("p1"), file("/r/ninth.md"));
+    expect(names(panels)).toEqual([...eight, "/r/ninth.md"]);
+    panels.open("local", pane("p1"), diff("src/app.ts"));
+    expect(names(panels)).toEqual([...eight, "src/app.ts"]);
+    edited.delete("/r/f3.md");
+    edited.delete("/r/f5.md");
+    panels.open("local", pane("p1"), file("/r/tenth.md"));
+    expect(names(panels)).toEqual([...eight.filter((path) => path !== "/r/f3.md" && path !== "/r/f5.md"), "src/app.ts", "/r/tenth.md"]);
+  });
+
+  it("keeps the order of looking and a row that grew over a reload", () => {
+    const first = opened(eight, new Set());
+    first.panels.activate("local", pane("p1"), first.panels.of("local", pane("p1"))!.tabs[0]!.id);
+    const again = store({ [KEY]: first.raw()! });
+    again.panels.open("local", pane("p1"), file("/r/ninth.md"));
+    expect(names(again.panels)).toEqual(["/r/f0.md", ...eight.slice(2), "/r/ninth.md"]);
+
+    const grown = opened([...eight, "/r/ninth.md"], new Set(eight));
+    expect(names(store({ [KEY]: grown.raw()! }).panels)).toEqual([...eight, "/r/ninth.md"]);
+  });
+
+  it("goes by the row's order where an older Ovis kept no order of looking", () => {
+    const tabs = eight.map((path, index) => ({ id: `t${index}`, kind: "file", path }));
+    const { panels } = store({ [KEY]: JSON.stringify({ v: 1, ratio: 0.5, active: "t0", tabs }) });
+    panels.open("local", pane("p1"), file("/r/ninth.md"));
+    expect(names(panels)).toEqual(["/r/f0.md", ...eight.slice(2), "/r/ninth.md"]);
+  });
+
+  it("is a page's and a change's too: a page goes by when it was looked at, a change with a note being written stays", () => {
+    const { panels } = opened([], new Set(["src/app.ts"]));
+    panels.open("local", pane("p1"), diff("src/app.ts"));
+    panels.open("local", pane("p1"), web("http://localhost:5173/app"));
+    for (const path of eight.slice(1)) panels.open("local", pane("p1"), file(path));
+    expect(names(panels)).toEqual(["src/app.ts", ...eight.slice(1)]);
+  });
+
+  it("stays when the documents of a pane that closed join its panel", () => {
+    const { panels } = opened(eight.slice(0, 5), new Set(["/r/g0.md"]));
+    for (let index = 0; index < 5; index++) panels.open("local", pane("p2"), file(`/r/g${index}.md`));
+    panels.observe([roster([pane("p2")])]);
+    expect(names(panels, pane("p2"))).toEqual(["/r/g0.md", "/r/g1.md", "/r/g2.md", "/r/g3.md", "/r/g4.md", "/r/f2.md", "/r/f3.md", "/r/f4.md"]);
+  });
+
+  it("keeps its file when the pane, in another folder since, opens the same name there", () => {
+    const { panels } = opened(["src/app.ts"], new Set(["/r/src/app.ts"]));
+    const of = () => panels.of("local", pane("p1"))!;
+    panels.located("local", pane("p1"), of().active, "/r/src/app.ts");
+    panels.open("local", pane("p1"), file("src/app.ts:60"));
+    panels.open("local", pane("p1"), file("src/app.ts:61"));
+    expect(names(panels)).toEqual(["/r/src/app.ts", "src/app.ts:61"]);
+    panels.located("local", pane("p1"), of().active, "/other/src/app.ts");
+    expect(names(panels)).toEqual(["/r/src/app.ts", "/other/src/app.ts:61"]);
+  });
+
+  it("is one tab again once the PC says the name asked for is the same file", () => {
+    const { panels } = opened(["src/app.ts"], new Set(["/r/src/app.ts"]));
+    const of = () => panels.of("local", pane("p1"))!;
+    panels.located("local", pane("p1"), of().active, "/r/src/app.ts");
+    panels.open("local", pane("p1"), file("notes.txt"));
+    panels.open("local", pane("p1"), file("src/app.ts:60"));
+    panels.located("local", pane("p1"), of().active, "/r/src/app.ts");
+    expect(names(panels)).toEqual(["/r/src/app.ts", "notes.txt"]);
+    expect(front(panels)).toBe("/r/src/app.ts");
+  });
+
+  it("comes back where it stood when another window opened a file over it, and not when that window closed it", () => {
+    const { panels, kept, raw } = opened(eight, new Set(["/r/f0.md"]));
+    const before = raw()!;
+    const other = store({ [KEY]: before }, "L1", [], new Set(), "other");
+    other.panels.open("local", pane("p1"), file("/r/ninth.md"));
+    kept.set(KEY, other.raw()!);
+    const heard: string[] = [];
+    panels.onOutside((left) => { heard.push(...left.map((one) => shownAs(one.doc))); });
+    panels.outside({ key: KEY, before, after: other.raw() });
+    expect(names(panels)).toEqual([...eight, "/r/ninth.md"]);
+    expect(front(panels)).toBe("/r/ninth.md");
+    expect(heard).toEqual([]);
+
+    const now = raw()!;
+    const closer = store({ [KEY]: now });
+    closer.panels.closeTab("local", pane("p1"), closer.panels.of("local", pane("p1"))!.tabs[0]!.id);
+    kept.set(KEY, closer.raw()!);
+    panels.outside({ key: KEY, before: now, after: closer.raw() });
+    expect(names(panels)).toEqual([...eight.slice(1), "/r/ninth.md"]);
   });
 });
 
