@@ -52,19 +52,27 @@ const WORKERS = { payments: "w2", relay: "w3", billing: "w4", docs: "w1" } as co
 type Worker = keyof typeof WORKERS;
 const paneOf = (worker: Worker): string => `${WORKERS[worker]}:${worker}`;
 
-function rosterOf(panes: Partial<Record<Worker, Partial<HerdrPane>>> = {}): RosterStore {
+const conversation = (value: string, agent = "claude") => ({ agent, agent_session: { agent, source: `herdr:${agent}`, kind: "id", value } }) as Partial<HerdrPane>;
+
+function rosterOf(panes: Partial<Record<Worker, Partial<HerdrPane>>> = {}, lifetime = "herdr-1"): RosterStore {
   const store = new RosterStore();
-  const machine = (now: typeof panes): Machine => ({ id: "local", name: "This PC", state: "connected", snapshot: {
+  const machine = (now: typeof panes): Machine => ({ id: "local", name: "This PC", state: "connected", snapshot: { herdr_lifetime: lifetime,
     workspaces: [{ workspace_id: "w1", label: "ovis" }, { workspace_id: "w2", label: "payments-api" }, { workspace_id: "w3", label: "relay-fix" }, { workspace_id: "w4", label: "billing" }],
     tabs: [{ tab_id: "t1", workspace_id: "w1", label: "1", number: 1 }, { tab_id: "t-docs", workspace_id: "w1", label: "docs sweep", number: 2 },
       ...["w2", "w3", "w4"].map((workspace_id) => ({ tab_id: `t-${workspace_id}`, workspace_id, label: "1", number: 1 }))],
     agents: [],
     panes: [{ pane_id: "w1:p1", workspace_id: "w1", tab_id: "t1", agent: "claude", agent_status: "idle" },
       ...(Object.keys(WORKERS) as Worker[]).map((worker) => ({ pane_id: paneOf(worker), workspace_id: WORKERS[worker], tab_id: worker === "docs" ? "t-docs" : `t-${WORKERS[worker]}`,
-        agent: "claude", agent_status: "idle", ...now[worker] }))],
+        terminal_id: `term-${worker}`, ...conversation(`talk-${worker}`), agent_status: "idle", ...now[worker] }))],
   } }) as unknown as Machine;
   store.setMachines([machine(panes)]);
   return store;
+}
+
+/** Tells `tasks` as they stand, after the frame each was first told in: its send on the way, to the conversation its pane holds. */
+async function tellSent(tell: (next: readonly Delegation[]) => Promise<void>, tasks: readonly Delegation[]): Promise<void> {
+  await tell(tasks.map((task) => ({ ...task, state: "sent" as const })));
+  await tell(tasks);
 }
 
 let made = 0;
@@ -240,9 +248,9 @@ it("drops a finished row once the coordinator's next turn ended, and nothing els
   page = openPage();
   const tasks = [handed("payments", { state: "done", updated_at: 1000 }), handed("relay", { state: "unknown", updated_at: 3000 }), handed("billing", { updated_at: 500 }), handed("docs", { waiting: true, updated_at: 500 })];
   const at = (endedTurn: number | null) => page!.render(shown(registry, [], "w1:p1", { roster, endedTurn }));
-  const roster = rosterOf();
+  const roster = rosterOf({ relay: { changed_at: 2500 } });
   await at(null);
-  await tell(tasks);
+  await tellSent(tell, tasks);
   await press(line());
   expect(rows()).toHaveLength(4);
   // the turn that was running as the task finished is not the next one
@@ -259,7 +267,7 @@ it("reads a worker whose delivery was not confirmed by what its pane does now", 
   page = openPage();
   const roster = rosterOf({ payments: { agent_status: "working" }, relay: { agent_status: "idle", background_wait: true }, billing: { agent_status: "blocked" }, docs: { agent_status: "idle" } });
   await page.render(shown(registry, [], "w1:p1", { roster, endedTurn: 5000 }));
-  await tell((["payments", "relay", "billing", "docs"] as const).map((worker) => handed(worker, { state: "unknown", updated_at: worker === "docs" ? 9000 : 1000 })));
+  await tellSent(tell, (["payments", "relay", "billing", "docs"] as const).map((worker) => handed(worker, { state: "unknown", updated_at: worker === "docs" ? 9000 : 1000 })));
   expect(line().textContent).toContain("Needs you: billing");
   expect(line().textContent).toContain("2 working · 1 finished");
   await press(line());
@@ -270,6 +278,9 @@ it("reads a worker whose delivery was not confirmed by what its pane does now", 
   // it rests: finished since then, and there until the coordinator's next turn
   await act(async () => { roster.setMachines(rosterOf({ payments: { agent_status: "idle", changed_at: 6000 }, relay: { agent_status: "idle", changed_at: 4000 }, billing: { agent_status: "working" }, docs: {} }).roster); });
   expect(rows().map((row) => [nameOf(row), row.dataset["state"]])).toEqual([["billing", "working"], ["payments-api", "unknown"], ["docs sweep", "unknown"]]);
+  // an older PC says no time of that rest: nothing tells whether the coordinator read it
+  await act(async () => { roster.setMachines(rosterOf({ billing: {}, payments: { changed_at: 4000 }, relay: { changed_at: 4000 } }).roster); });
+  expect(rows().map(nameOf)).toEqual(["billing", "docs sweep"]);
 });
 
 it("says the same of a turn resting on its background work, whether the PC still calls it working or lost sight of it", async () => {
@@ -278,7 +289,7 @@ it("says the same of a turn resting on its background work, whether the PC still
     const { registry, tell } = fakeSessions();
     page = openPage();
     await page.render(shown(registry, [], "w1:p1", { roster }));
-    await tell([handed("payments", { state })]);
+    await tellSent(tell, [handed("payments", { state })]);
     expect(page.one(".chat-delegation").dataset["state"]).toBe("working");
     expect(page.one(".chat-delegation").textContent).toContain("Working");
     await page.close();
@@ -289,16 +300,58 @@ it("says the same of a turn resting on its background work, whether the PC still
 it("takes a pane's work for no task but the last one handed to that agent", async () => {
   const { registry, tell } = fakeSessions();
   page = openPage();
-  const roster = rosterOf({ payments: { agent_status: "working" }, relay: { agent_status: "working", agent: "codex" }, billing: { agent_status: "working" } });
+  const roster = rosterOf({ payments: { agent_status: "working" }, relay: { agent_status: "working", ...conversation("talk-relay") }, billing: { agent_status: "working" } });
   await page.render(shown(registry, [], "w1:p1", { roster }));
-  await tell([
-    // the pane works on a later task, another coordinator's one included; or another agent runs there now
+  await tellSent(tell, [
+    // the pane works on a later task, another coordinator's one included
     handed("payments", { state: "unknown" }), handed("payments", { state: "working" }),
     handed("billing", { state: "unknown" }), handed("billing", { state: "working", from: "w9:p9" }),
     handed("relay", { state: "unknown" }),
   ]);
+  // another agent runs there now
+  await act(async () => { roster.setMachines(rosterOf({ payments: { agent_status: "working" }, relay: { agent_status: "working", ...conversation("talk-relay", "codex") }, billing: { agent_status: "working" } }).roster); });
   await press(line());
   expect(rows().map((row) => [nameOf(row), row.dataset["state"]])).toEqual([["payments-api", "working"], ["payments-api", "unknown"], ["billing", "unknown"], ["relay-fix", "unknown"]]);
+  // a task refused before anything was typed never got to the pane
+  await tellSent(tell, [handed("payments", { state: "unknown" }), handed("payments", { state: "failed", refused: { code: "busy", message: "busy" } })]);
+  expect(rows().map((row) => row.dataset["state"])).toEqual(["working", "failed"]);
+});
+
+it("takes a pane's work for a task only while the pane holds the conversation the task was sent to", async () => {
+  const { registry, tell } = fakeSessions();
+  page = openPage();
+  const working = { payments: { agent_status: "working" }, relay: { agent_status: "blocked" } } as const;
+  const roster = rosterOf(working);
+  const states = () => rows().map((row) => row.dataset["state"]);
+  const now = (panes: Parameters<typeof rosterOf>[0], lifetime?: string) => act(async () => { roster.setMachines(rosterOf(panes, lifetime).roster); });
+  await page.render(shown(registry, [], "w1:p1", { roster }));
+  const tasks = [handed("payments", { state: "unknown" }), handed("relay", { state: "unknown" })];
+  await tellSent(tell, tasks);
+  await press(line());
+  expect(states()).toEqual(["waiting", "working"]);
+  // the same agent in the same pane, started anew
+  await now({ payments: { ...working.payments, ...conversation("talk-new") }, relay: { ...working.relay, ...conversation("talk-new") } });
+  expect(states()).toEqual(["unknown", "unknown"]);
+  expect(line().textContent).toContain("2 finished");
+  expect(line().textContent).not.toContain("Needs you");
+  expect(rows()[0]!.textContent).toContain("Ended · check its reply");
+  // the same conversation in another terminal, one the roster cannot name, and a runtime that gave the pane's ID out again
+  await now({ payments: { ...working.payments, terminal_id: "term-new" }, relay: { ...working.relay, agent_session: null } });
+  expect(states()).toEqual(["unknown", "unknown"]);
+  await now(working, "herdr-2");
+  expect(states()).toEqual(["unknown", "unknown"]);
+  await now(working);
+  expect(states()).toEqual(["waiting", "working"]);
+});
+
+it("compares a task it met after its send with nothing", async () => {
+  const { registry, tell } = fakeSessions();
+  page = openPage();
+  await page.render(shown(registry, [], "w1:p1", { roster: rosterOf({ payments: { agent_status: "working" }, relay: { agent_status: "working" } }) }));
+  const tasks = [handed("payments"), handed("relay", { state: "accepted" })];
+  await tell(tasks);
+  await tell(tasks.map((task) => ({ ...task, state: "unknown" })));
+  expect(line().textContent).toContain("2 finished");
 });
 
 it("opens the worker by its row, and keeps Cancel and the report in the row's menu", async () => {
@@ -314,7 +367,7 @@ it("opens the worker by its row, and keeps Cancel and the report in the row's me
   try {
     page = withMenus();
     await page.render(shown(registry, opened, "w1:p1", { roster: rosterOf({ relay: { agent_status: "working" } }) }));
-    await tell([running, handed("relay", { state: "unknown" }), handed("docs", { state: "done" })]);
+    await tellSent(tell, [running, handed("relay", { state: "unknown" }), handed("docs", { state: "done" })]);
     await press(line());
     expect(rows().flatMap(buttons).filter((text) => text?.includes("Cancel") || text?.includes("Open pane"))).toEqual([]);
     await press(open(rows()[0]!));
@@ -330,6 +383,25 @@ it("opens the worker by its row, and keeps Cancel and the report in the row's me
     // the PC cancels no task it calls over, one whose worker works on included
     await press(rows()[1]!.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!);
     expect(menuItems().map((button) => button.textContent)).toEqual(["Open pane"]);
+  } finally { fetchSpy.mockRestore(); }
+});
+
+it("keeps a report open as the only task becomes one of several, and one again", async () => {
+  const { registry, tell } = fakeSessions();
+  const first = handed("payments", { task_id: "worker-id" });
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () =>
+    Response.json({ id: "worker-id", delegationId: first.id, report: { outcome: "completed", summary: "All green", artifacts: [] } })) as unknown as typeof fetch);
+  try {
+    page = openPage();
+    await page.render(shown(registry, [], "w1:p1", { roster: rosterOf() }));
+    await tell([first]);
+    await press([...page.one(".chat-delegation").querySelectorAll("button")].find((button) => button.textContent === "View worker report")!);
+    expect(page.container.textContent).toContain("All green");
+    await tell([first, handed("relay")]);
+    expect(rows()).toHaveLength(2);
+    expect(page.container.textContent).toContain("All green");
+    await tell([first]);
+    expect(page.container.textContent).toContain("All green");
   } finally { fetchSpy.mockRestore(); }
 });
 
@@ -381,4 +453,24 @@ it("finds when the last ended turn began", () => {
   // a store that keeps no times drops nothing
   expect(lastEndedTurn([turn("user", null), turn("assistant", null)], true)).toBeNull();
   expect(lastEndedTurn([], true)).toBeNull();
+});
+
+it("takes no notice, result or unanswered message for a turn", () => {
+  const at = (ts: number) => new Date(ts).toISOString();
+  const row = (ts: number, part: ConversationTurn["parts"][number]): ConversationTurn => ({ role: "user", ts: at(ts), parts: [part] });
+  const ask = (ts: number) => row(ts, { kind: "text", text: "ask" });
+  const answer = (ts: number): ConversationTurn => ({ role: "assistant", ts: at(ts), parts: [{ kind: "text", text: "answer" }] });
+  const result = (ts: number) => row(ts, { kind: "task_result", tasks: [] });
+  // a background result that came while the agent worked stands before the reply it came into
+  expect(lastEndedTurn([ask(1000), result(2000), answer(1100)], true)).toBe(1000);
+  // the one that woke a resting agent began a turn
+  expect(lastEndedTurn([ask(1000), answer(1100), result(2000), answer(2100)], true)).toBe(2000);
+  expect(lastEndedTurn([ask(1000), answer(1100), result(2000)], true)).toBe(1000);
+  // compacting splits a turn and ends none
+  const compacted = [ask(1000), answer(1100), row(1500, { kind: "compact", text: "" }), answer(1600)];
+  expect(lastEndedTurn(compacted, false)).toBeNull();
+  expect(lastEndedTurn(compacted, true)).toBe(1000);
+  // a stop ends the turn it cut short
+  expect(lastEndedTurn([ask(1000), answer(1100), row(1200, { kind: "notice", text: "Stopped", source: "stopped" }), ask(2000), answer(2100)], false)).toBe(1000);
+  expect(lastEndedTurn([ask(1000), answer(1100), ask(2000), ask(3000)], false)).toBe(1000);
 });

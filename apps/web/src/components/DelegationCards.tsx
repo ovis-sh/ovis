@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronDown, Ellipsis, FileText, Forward, X } from "lucid
 
 import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
 import { DELEGATION_ENDED, type Delegation } from "../../../../packages/protocol/delegation.ts";
+import { sessionBinding } from "../../../../packages/protocol/live-session.ts";
 import { LOCAL_MACHINE, machinePath } from "../../../../packages/protocol/machines.ts";
 import { withWindowName } from "../../../../packages/protocol/notify-policy.ts";
 import type { ConversationTurn, HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
@@ -14,7 +15,7 @@ import { useMachineId } from "../lib/machineContext.tsx";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { paneTabPanelLabel } from "../lib/paneRegion.ts";
 import { PaneOpenContext } from "../lib/paneSubmitContext.ts";
-import { useRosterStore } from "../lib/rosterStore.ts";
+import { useRosterStore, type RosterStore } from "../lib/rosterStore.ts";
 import { paneStatus } from "../lib/status.ts";
 import { agentPaneName } from "../lib/tabName.ts";
 import { AgentMark } from "./AgentMark.tsx";
@@ -27,13 +28,44 @@ const NONE: readonly Delegation[] = [];
 const NOOP_SUBSCRIBE = () => () => {};
 const ZERO = () => 0;
 
+/** A pane's conversation, the same after a move gave the pane a new ID; null when the roster cannot prove one. */
+function conversationIn(roster: SessionSnapshot | undefined, pane: HerdrPane | undefined): string | null {
+  return roster && pane ? sessionBinding({ ...pane, pane_id: "" }, roster.herdr_lifetime) : null;
+}
+
+/** The conversation each task was sent to, by PC and task: the wire names none (`noteSentTo`). */
+const sentTo = new WeakMap<RosterStore, Map<string, ReadonlyMap<string, string>>>();
+
+/**
+ * Notes the conversation a task's pane holds while the task is `sent`: only then does the PC hold the target pinned.
+ * A task this page met later has none noted, and neither has one whose pane showed none.
+ */
+function noteSentTo(store: RosterStore, machineId: string, tasks: readonly Delegation[]): void {
+  const machines = sentTo.get(store) ?? new Map<string, ReadonlyMap<string, string>>();
+  sentTo.set(store, machines);
+  const roster = store.snapshot(machineId);
+  const noted = new Map<string, string>();
+  for (const { id, to, state } of tasks) {
+    const conversation = machines.get(machineId)?.get(id) ?? (state === "sent" ? conversationIn(roster, roster?.panes.find((pane) => pane.pane_id === to)) : null);
+    if (conversation) noted.set(id, conversation);
+  }
+  machines.set(machineId, noted);
+}
+
 /** Every task the PC last told: none, and nothing is asked of it. */
 function useDelegations(machineId: string | null): readonly Delegation[] {
   const sessions = useMachineSessions();
+  const store = useRosterStore();
   const session = machineId && sessions ? sessions.peek(machineId) ?? null : null;
-  const subscribe = useCallback((changed: () => void) => session
-    ? session.on((message) => { if (message.type === "delegations" || message.type === "features") changed(); })
-    : () => {}, [session]);
+  const subscribe = useCallback((changed: () => void) => {
+    if (!session || !machineId) return () => {};
+    if (session.delegations.length > 0) noteSentTo(store, machineId, session.delegations);
+    return session.on((message) => {
+      if (message.type === "delegations") noteSentTo(store, machineId, message.delegations);
+      // a new connection's first frame empties the list until the PC tells it again
+      if (message.type === "delegations" || message.type === "features") changed();
+    });
+  }, [session, store, machineId]);
   return useSyncExternalStore(subscribe, () => session?.delegations ?? NONE);
 }
 
@@ -46,21 +78,30 @@ function useRoster(machineId: string | null, wanted: boolean): SessionSnapshot |
 }
 
 /**
+ * Whether a user row stands inside a turn and starts none: a notice (a stop ends the turn), or a background result that
+ * came while the agent worked, which the transcript puts before the reply it came into.
+ */
+function insideTurn(turn: ConversationTurn, reply: ConversationTurn | null): boolean {
+  return turn.parts.length > 0 && turn.parts.every((part) => part.kind === "compact" || part.kind === "goal_wait" || (part.kind === "notice" && part.source !== "stopped")
+    || (part.kind === "task_result" && !!turn.ts && !!reply?.ts && Date.parse(turn.ts) > Date.parse(reply.ts)));
+}
+
+/**
  * When the last turn of a conversation that is over began, on its PC's clock: a task that ended before it was there to
- * be read in it. Null when no turn is over, or none says when it began. A message the agent has not taken up yet is no
- * turn.
+ * be read in it. Null when no turn is over, or none says when it began. A message the agent never answered is no turn.
  */
 export function lastEndedTurn(turns: readonly ConversationTurn[], resting: boolean): number | null {
-  let over = false;
+  let over = resting;
+  let reply: ConversationTurn | null = null;
   for (let at = turns.length - 1; at >= 0; at -= 1) {
     const turn = turns[at]!;
-    if (turn.role === "assistant") over ||= resting;
-    else {
-      const began = over && turn.ts !== null ? Date.parse(turn.ts) : NaN;
-      if (!Number.isNaN(began)) return began;
-      // whatever came before this message is over
-      over = true;
-    }
+    if (turn.role === "assistant") { reply = turn; continue; }
+    if (insideTurn(turn, reply)) continue;
+    const began = over && reply && turn.ts !== null ? Date.parse(turn.ts) : NaN;
+    if (!Number.isNaN(began)) return began;
+    // whatever came before this message is over
+    over = true;
+    reply = null;
   }
   return null;
 }
@@ -139,26 +180,36 @@ function stateTone(task: Shown["now"]): BadgeTone {
   }
 }
 
-/** Read on demand, only for a driver. A worker's text and paths are untrusted display data. */
-function useWorkerReport(task: Delegation) {
-  const [report, setReport] = useState<TaskReport | "loading" | "missing" | "error" | null>(null);
-  const load = async () => {
-    setReport("loading");
+type Report = TaskReport | "loading" | "missing" | "error";
+const isRead = (report: Report | undefined): report is TaskReport => typeof report === "object";
+
+/**
+ * The workers' reports by task, read on demand, only for a driver. Kept above the rows: one stays open as the only task
+ * becomes one of several. A worker's text and paths are untrusted display data.
+ */
+function useWorkerReports() {
+  const [reports, setReports] = useState<ReadonlyMap<string, Report>>(new Map());
+  const set = (id: string, report: Report | null) => setReports((before) => {
+    const next = new Map(before);
+    if (report === null) next.delete(id); else next.set(id, report);
+    return next;
+  });
+  const load = async (task: Delegation) => {
+    set(task.id, "loading");
     try {
       const result = await getJson<NativeTask>(`${TASK_PATH}?id=${encodeURIComponent(task.task_id!)}`);
-      if (result.id !== task.task_id || result.delegationId !== task.id) return setReport("error");
-      setReport(result.report ?? "missing");
-    } catch { setReport("error"); }
+      if (result.id !== task.task_id || result.delegationId !== task.id) return set(task.id, "error");
+      set(task.id, result.report ?? "missing");
+    } catch { set(task.id, "error"); }
   };
-  const visible = report !== null && typeof report === "object";
-  return { report, visible, toggle: () => visible ? setReport(null) : void load() };
+  return { reports, toggle: (task: Delegation) => isRead(reports.get(task.id)) ? set(task.id, null) : void load(task) };
 }
 
-function ReportText({ report }: { report: ReturnType<typeof useWorkerReport>["report"] }) {
+function ReportText({ report }: { report: Report | undefined }) {
   const t = useT();
   if (report === "missing") return <span role="status" className="ml-2 text-text-dim">{t("No worker report yet")}</span>;
   if (report === "error") return <span role="alert" className="ml-2 text-status-blocked">{t("Could not read the worker report")}</span>;
-  if (report === null || report === "loading") return null;
+  if (report === undefined || report === "loading") return null;
   return <div className="mt-[var(--space-2)] max-h-48 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] bg-surface-well rounded-md p-[var(--space-2)]">
     <strong className="text-text-strong">{report.outcome === "completed" ? t("Reported complete") : report.outcome === "blocked" ? t("Reported blocked") : t("Reported failure")}</strong>
     <p className="my-1">{report.summary}</p>
@@ -170,7 +221,9 @@ interface TaskProps {
   readonly shown: Shown;
   /** whether this pane handed the task over, or was given it */
   readonly outgoing: boolean;
-  readonly reportable: boolean;
+  readonly report: Report | undefined;
+  /** shows the worker's report, or hides it; absent where none can be read */
+  readonly onReport: (() => void) | undefined;
   /** opens the other pane; absent where nothing can */
   readonly onOpen: (() => void) | undefined;
   /** absent when the PC would cancel nothing */
@@ -178,9 +231,8 @@ interface TaskProps {
 }
 
 /** The only task: one line with everything on it. */
-function LoneTask({ shown: { task, now }, outgoing, reportable, onOpen, onCancel }: TaskProps) {
+function LoneTask({ shown: { task, now }, outgoing, report, onReport, onOpen, onCancel }: TaskProps) {
   const t = useT();
-  const { report, visible, toggle } = useWorkerReport(task);
   const agent = agentDisplayLabel(outgoing ? task.to_agent : task.from_agent);
   return <div className="chat-delegation flex flex-wrap items-center gap-[var(--space-2)] min-w-0 px-[var(--space-3)] py-[var(--space-2)] text-sm"
     data-state={now.waiting ? "waiting" : now.state}>
@@ -194,9 +246,9 @@ function LoneTask({ shown: { task, now }, outgoing, reportable, onOpen, onCancel
       {t("Open pane")}<ArrowUpRight aria-hidden="true" className="size-3" />
     </button>}
     {onCancel && <button type="button" className={LONE_ACTION_CLS} onClick={onCancel}>{t("Cancel")}</button>}
-    {reportable && <div className="basis-full min-w-0 text-sm">
-      <button type="button" className={CHAT_OUTCOME_ACTION_CLS} disabled={report === "loading"} aria-expanded={visible} onClick={toggle}>
-        {visible ? t("Hide worker report") : t("View worker report")}
+    {onReport && <div className="basis-full min-w-0 text-sm">
+      <button type="button" className={CHAT_OUTCOME_ACTION_CLS} disabled={report === "loading"} aria-expanded={isRead(report)} onClick={onReport}>
+        {isRead(report) ? t("Hide worker report") : t("View worker report")}
       </button>
       <ReportText report={report} />
     </div>}
@@ -208,9 +260,8 @@ const ROW_FOCUS_CLS = "focus-visible:outline-offset-[var(--ring-inset-offset)]";
 const MENU_ITEM_CLS = "[@media(pointer:coarse)]:min-h-[var(--touch-target)]";
 
 /** One of several: the row opens its pane, and what else can be done is in its menu. On a narrow pane it takes two lines. */
-function TaskRow({ shown: { task, now, rank, name }, outgoing, reportable, onOpen, onCancel }: TaskProps) {
+function TaskRow({ shown: { task, now, rank, name }, outgoing, report, onReport, onOpen, onCancel }: TaskProps) {
   const t = useT();
-  const { report, visible, toggle } = useWorkerReport(task);
   const [menu, setMenu] = useState(false);
   const agent = outgoing ? task.to_agent : task.from_agent;
   const state = stateLabel(now, t);
@@ -235,21 +286,24 @@ function TaskRow({ shown: { task, now, rank, name }, outgoing, reportable, onOpe
         </UiMenuTrigger>
         <UiMenuContent aria-label={t("Actions for {name}", { name })} onBack={() => setMenu(false)}>
           <UiMenuItem className={MENU_ITEM_CLS} disabled={!onOpen} onClick={onOpen}><ArrowUpRight aria-hidden="true" />{t("Open pane")}</UiMenuItem>
-          {reportable && <UiMenuItem className={MENU_ITEM_CLS} disabled={report === "loading"} onClick={toggle}>
-            <FileText aria-hidden="true" />{visible ? t("Hide worker report") : t("View worker report")}
+          {onReport && <UiMenuItem className={MENU_ITEM_CLS} disabled={report === "loading"} onClick={onReport}>
+            <FileText aria-hidden="true" />{isRead(report) ? t("Hide worker report") : t("View worker report")}
           </UiMenuItem>}
           {onCancel && <UiMenuItem className={MENU_ITEM_CLS} onClick={onCancel}><X aria-hidden="true" />{t("Cancel task")}</UiMenuItem>}
         </UiMenuContent>
       </UiMenu>
     </div>
-    {report !== null && report !== "loading" && <div className="px-[var(--space-3)] pb-[var(--space-2)]"><ReportText report={report} /></div>}
+    {report !== undefined && report !== "loading" && <div className="px-[var(--space-3)] pb-[var(--space-2)]"><ReportText report={report} /></div>}
   </li>;
 }
 
-/** Two tasks or more: one line that counts them and names who needs the person, and the rows once it is opened. */
-function TaskList({ tasks, outgoing, children }: { tasks: readonly Shown[]; outgoing: boolean; children: ReactNode }) {
+/**
+ * Two tasks or more: one line that counts them and names who needs the person, and the rows once it is opened. It
+ * comes opened when a report is being read in it (`reading`).
+ */
+function TaskList({ tasks, outgoing, reading, children }: { tasks: readonly Shown[]; outgoing: boolean; reading: boolean; children: ReactNode }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(reading);
   const listId = useId();
   const count = (rank: Rank): number => tasks.filter((shown) => shown.rank === rank).length;
   const needing = tasks.filter((shown) => shown.rank === NEEDS);
@@ -289,9 +343,11 @@ export function DelegationCards({ paneId, interactive, endedTurn = null }: { pan
   const machineId = useMachineId();
   const all = useDelegations(machineId);
   const own = useMemo(() => all.filter((task) => (task.from === paneId || task.to === paneId) && !task.taken_back), [all, paneId]);
+  const store = useRosterStore();
   const roster = useRoster(machineId, own.length > 0);
   const openPane = useContext(PaneOpenContext);
   const [failed, setFailed] = useState<string | null>(null);
+  const { reports, toggle } = useWorkerReports();
   if (own.length === 0 || !machineId) return null;
   const cancel = (task: Delegation) => {
     setFailed(null);
@@ -301,12 +357,15 @@ export function DelegationCards({ paneId, interactive, endedTurn = null }: { pan
   };
   const show = (task: Delegation): Shown[] => {
     const other = task.from === paneId ? task.to : task.from;
-    // the pane speaks for its last task alone, and only while the agent that took it is there
-    const last = !all.some((later) => later.to === task.to && later.created_at > task.created_at);
-    const worker = last ? roster?.panes.find((pane) => pane.pane_id === task.to && (!task.to_agent || pane.agent === task.to_agent)) : undefined;
+    // the pane speaks for the last task it was given alone (a refused one never got there), and only while it holds the
+    // conversation that task was sent to
+    const last = !all.some((later) => later.to === task.to && later.created_at > task.created_at && !later.refused);
+    const conversation = sentTo.get(store)?.get(machineId)?.get(task.id);
+    const worker = last && conversation ? roster?.panes.find((pane) => pane.pane_id === task.to && conversationIn(roster, pane) === conversation) : undefined;
     const now = standing(task, worker);
     const rank = rankOf(now);
-    const ended = task.state === "unknown" && worker && isAgentAtRest(worker.agent_status) ? Math.max(task.updated_at, worker.changed_at ?? 0) : task.updated_at;
+    // a worker the PC lost sight of ended when its pane came to rest; where nothing says when that was, its row stays
+    const ended = task.state === "unknown" && worker && isAgentAtRest(worker.agent_status) ? Math.max(task.updated_at, worker.changed_at ?? Infinity) : task.updated_at;
     if (rank >= FAILED && endedTurn !== null && ended < endedTurn) return [];
     const name = paneName(roster, other, paneId, t) ?? agentDisplayLabel(task.from === paneId ? task.to_agent : task.from_agent);
     return [{ task, now, rank, name }];
@@ -318,11 +377,12 @@ export function DelegationCards({ paneId, interactive, endedTurn = null }: { pan
   return <UiFrame className="chat-delegations @container w-full my-[var(--space-1)]" role="group" aria-label={t("Delegated tasks")}>
     {groups.map(({ outgoing, tasks }) => {
       const Task = tasks.length === 1 ? LoneTask : TaskRow;
-      const items = tasks.map((one) => <Task key={one.task.id} shown={one} outgoing={outgoing} reportable={local && !!one.task.task_id}
+      const items = tasks.map((one) => <Task key={one.task.id} shown={one} outgoing={outgoing} report={reports.get(one.task.id)}
+        onReport={local && one.task.task_id ? () => toggle(one.task) : undefined}
         onOpen={openPane ? () => openPane(machineId, outgoing ? one.task.to : one.task.from) : undefined}
         onCancel={local && !DELEGATION_ENDED.has(one.task.state) ? () => cancel(one.task) : undefined} />);
       return <UiFramePanel key={outgoing ? "handed" : "given"} className="overflow-hidden">
-        {tasks.length === 1 ? items : <TaskList tasks={tasks} outgoing={outgoing}>{items}</TaskList>}
+        {tasks.length === 1 ? items : <TaskList tasks={tasks} outgoing={outgoing} reading={tasks.some(({ task }) => isRead(reports.get(task.id)))}>{items}</TaskList>}
       </UiFramePanel>;
     })}
     {failed && <p className="m-0 px-[var(--space-2)] py-[var(--space-1)] text-sm text-status-blocked" role="alert">{failed}</p>}

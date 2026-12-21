@@ -5,5 +5,6 @@
 
 ### Fixed
 - A delegated worker that is still working no longer reads "Ended · check its reply" because its
-  start could not be confirmed, or because it was only resting on its own background work. Finished
-  tasks leave the list after the coordinator's next turn.
+  start could not be confirmed, or because it was only resting on its own background work, as long as
+  its pane holds the conversation Ovis saw the task go to. Finished tasks leave the list after the
+  coordinator's next turn.
