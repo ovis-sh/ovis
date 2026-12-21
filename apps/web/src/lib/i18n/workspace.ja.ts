@@ -5,6 +5,7 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const WORKSPACE_JA: Record<string, string> = {
+  "The terminal opened for this session has closed.": "このセッション用に開いたターミナルは閉じられました。",
   "Your first message is still in this form.": "最初のメッセージはこのフォームに残っています。",
   "Open": "開く",
   "Use folder {path}": "フォルダー {path} を使用",

@@ -5,6 +5,7 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const WORKSPACE_ZH: Record<string, string> = {
+  "The terminal opened for this session has closed.": "为此会话打开的终端已关闭。",
   "Your first message is still in this form.": "首条消息仍保留在此表单中。",
   "Open": "打开",
   "Use folder {path}": "使用文件夹 {path}",

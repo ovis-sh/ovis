@@ -5,6 +5,7 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const WORKSPACE_KO: Record<string, string> = {
+  "The terminal opened for this session has closed.": "이 세션을 위해 열었던 터미널이 닫혔습니다.",
   "Your first message is still in this form.": "첫 메시지는 이 양식에 남아 있습니다.",
   "Open": "열기",
   "Use folder {path}": "{path} 폴더 사용",
