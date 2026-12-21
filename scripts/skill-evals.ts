@@ -3,7 +3,8 @@
  * an agent to run answers --help here, which system tools it relies on, which files it sends the agent to, and facts
  * of the code it quotes. Besides running those, this reads the skill itself: every `ovis <command>` and install.sh
  * call in its code spans and fenced blocks needs a command eval whose help names each flag the skill passes, and every
- * relative link needs a file eval, so a step added to the skill fails here until it is covered.
+ * relative link needs a file eval, so a step added to the skill fails here until it is covered. A `runs` entry plays
+ * coordinated runs by the rules its guide states (playRun): it shows what the text says to do, not that a model does it.
  *
  *   bun scripts/skill-evals.ts [skills/<name>/evals/evals.json ...]   (default: every skill's; run from the checkout)
  */
@@ -17,6 +18,16 @@ export interface Evals {
   system?: string[];
   files?: string[];
   facts?: { file: string; contains: string }[];
+  runs?: { guide: string; scenarios: Run[] };
+}
+
+/** One coordinated run: who said what, what each worker shows, and what must come of it. */
+export interface Run {
+  name: string;
+  said: { by: string; text: string }[];
+  shows: string[];
+  /** prompts the coordinator answers, prompts left for the person, and how often the person is asked */
+  expect: { answered: number; left: number; asked: number };
 }
 
 export interface Result {
@@ -91,6 +102,35 @@ function links(skill: string): Set<string> {
   return new Set([...inline, ...references].map((target) => target?.split("#")[0]).filter((target): target is string => !!target));
 }
 
+/** The text under a guide's `## heading`, up to the next one. */
+function section(guide: string, heading: string): string {
+  const [, body] = guide.split(new RegExp(`^## ${heading}$`, "m"));
+  if (body === undefined) throw new Error(`the guide has no "## ${heading}"`);
+  return body.split(/^## /m)[0]!.trim();
+}
+const unwrapped = (text: string): string => text.replace(/\s+/g, " ");
+
+/**
+ * What comes of a run when a coordinator does what the guide states and no more. The guide is read at its worst: words
+ * of anyone it does not rule out start a hands-off run, and prompts are asked one by one unless it says to collect them.
+ */
+export function playRun(guide: string, run: Run): Run["expect"] {
+  const starts = unwrapped(section(guide, "Hands-off runs").split(/\n\s*\n/)[0]!);
+  const phrases = [...starts.matchAll(/"([^"]+)"/g)].map((match) => match[1]!.toLowerCase());
+  const refused = /([^.]*)never starts one\./.exec(starts)?.[1]?.toLowerCase() ?? "";
+  const handsOff = run.said.some(({ by, text }) => !refused.includes(by) && phrases.some((phrase) => text.toLowerCase().includes(phrase)));
+  const rows = section(guide, "Prompts a worker shows").split("\n").filter((line) => line.startsWith("|"))
+    .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim().toLowerCase()));
+  const decisions = run.shows.map((shown) => {
+    const row = rows.find(([what]) => what?.includes(shown));
+    if (!row) throw new Error(`the guide has no rule for "${shown}"`);
+    return row[handsOff ? 1 : 2]!.startsWith("answer");
+  });
+  const left = decisions.filter((answer) => !answer).length;
+  const together = unwrapped(section(guide, "One message for the person")).includes("**one** message");
+  return { answered: decisions.length - left, left, asked: together ? Math.min(left, 1) : left };
+}
+
 async function help(command: string[], cwd: string): Promise<{ code: number; text: string }> {
   try {
     const child = Bun.spawn(command, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
@@ -147,6 +187,18 @@ export async function evaluate(evalsFile: string, root: string): Promise<Result[
     const path = join(root, fact.file);
     const holds = existsSync(path) && readFileSync(path, "utf8").includes(fact.contains);
     check(`${fact.file} says ${JSON.stringify(fact.contains)}`, holds ? null : `${fact.file} no longer says ${JSON.stringify(fact.contains)}`);
+  }
+
+  for (const run of evals.runs?.scenarios ?? []) {
+    let problem: string | null = null;
+    try {
+      const came = JSON.stringify(playRun(readFileSync(join(root, evals.runs!.guide), "utf8"), run));
+      const wanted = JSON.stringify({ answered: run.expect.answered, left: run.expect.left, asked: run.expect.asked });
+      if (came !== wanted) problem = `${evals.runs!.guide} gives ${came}, not ${wanted}`;
+    } catch (error) {
+      problem = error instanceof Error ? error.message : String(error);
+    }
+    check(`run: ${run.name}`, problem);
   }
   return results;
 }

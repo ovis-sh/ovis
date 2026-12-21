@@ -1,33 +1,40 @@
 # Recovering work
 
-- If a call loses its reply, look up the original job or task first. Keep the machine and key
-  fixed. A missing response can mean that the action already happened.
-- For a worker, check `tasks.list` and refresh with `tasks.read` using the original task ID.
-  A timed-out `tasks.wait` leaves work running. An unfinished task can be unknown after a host
-  restart. Inspect the original Terminal before retrying. Never send the prompt to a replacement.
-- A prompt that stayed unsent in the worker's box has its own steps [below](#a-prompt-left-in-the-box).
-- If you have a key but lost the launch response, keep the same identity, PC and
-  exact request, including the key and parent. Only retry within the
-  journal's retention window. An unknown outcome may need human inspection.
-- A native worker can stay alive after `tasks.cancel`. Closing a view does not
-  establish that an agent stopped.
-- For a job, use `jobs.list` for the last known states and `jobs.read` for a fresh sample.
-  A wait that times out leaves the job running. A disconnected client can open the job again.
-  If the core changed or the terminal cannot be verified, stop and check with the person.
-- For an existing delegated session, read its conversation. A cancel after submission
-  releases the delegation and leaves the agent running. Check before taking over a change.
-- For an approval or an ambiguous session, offer Terminal. Never retry without a binding,
-  type an answer on another pane or grant more permissions to get past the refusal.
-- Treat a truncated tail as partial evidence. Check the program's exit code, signal and
-  expected files before calling a build successful.
+Recover your own work without asking. A missing answer can mean that the action already happened, so look before you write.
+
+| What happened | What to do |
+| --- | --- |
+| A call lost its reply | Look up the original task or job by its ID on the same PC. Without an ID, send the exact same request with the same key, parent and identity, within the journal's 24 hours. |
+| `tasks.wait` or `jobs.wait` timed out | The work still runs. Wait again on the same ID. |
+| A task reads `unknown` | It may have been sent, or the host restarted. Read the worker's conversation. If your prompt is a turn there, follow it to its end. If it is still in the input box, see [below](#a-prompt-left-in-the-box). Never send it to a second worker. |
+| A worker's agent ended in the middle of the work | Read what it left in its folder first. Start a new agent there with that state in its brief. |
+| `tasks.cancel` or a closed view | The worker may still run. Check before you take over its files. |
+| A delegated session was cancelled after it was sent | It is released and still works. Read its conversation before you do the same work. |
+| A job on a restarted core, or a terminal you cannot verify | Leave it, and put it in the person's message. |
+
+For a job, `jobs.list` has the last known states and `jobs.read` a fresh one. A cut-off tail is partial evidence: check the
+exit code, signal and expected files before you call a build successful.
+
+A question, an approval or an unclear conversation is no lost reply: `ovis sdk guide orchestration`.
+
+## What an error means
+
+| `kind` or `code` | What to do |
+| --- | --- |
+| `unreachable` | `ovis status` says whether this terminal's Ovis runs, and where. When it does not, tell the person: starting or restarting it is theirs. |
+| `unauthorized`, `token_required` | This Ovis wants a token your environment does not hold. Tell the person. |
+| `forbidden` with `read_only` | Your connection may only watch. Report what you read. |
+| `conflict` with `layout_not_saved` | The split's shell started but its place was not saved. Run `terminals.list`, and do not split again. |
+| `not_found` with `unknown_tool` | The installed `ovis` is older than this skill. `ovis sdk list` shows what it has. |
+| `workspace_not_found`, `pane_not_found` | The layout changed since your read. Read again, and do not pick another target. |
+| `timeout`, `outcome_unknown` | The change may have happened. Run `terminals.list` and see. For a task, see above. |
 
 ## A prompt left in the box
 
-A task can read `unknown` because its prompt was typed and never submitted. Only for a worker you opened or the person
-chose for this task, and never by sending the prompt again:
+A task can read `unknown` because its prompt was typed and not submitted. Only for a worker you opened or the person chose
+for this task, and without sending the prompt again:
 
-1. Read `sessions.list`. The pane, `terminalId`, agent and `target` are the ones you assigned to, and the
-   worker is idle.
+1. Read `sessions.list`. The pane, `terminalId`, agent and `target` are the ones you assigned to, and the worker is idle.
 2. Read the screen and the conversation:
 
    ```sh
@@ -35,10 +42,9 @@ chose for this task, and never by sending the prompt again:
    ovis sdk call sessions.read --input '{"paneId":"WORKER_PANE","prompts":3}'
    ```
 
-3. Go on only with proof of all of these: the conversation does not hold your prompt; the input box
-   holds your prompt from its first to its last word (the line Ovis adds with the task ID included) and nothing
-   else; no question, approval, trust prompt or menu is open. A collapsed `[Pasted text]`, a box cut off by
-   the screen, or one extra word is not proof.
+3. Go on only with proof of all of these: the conversation does not hold your prompt; the input box holds your prompt from
+   its first to its last word (the line Ovis adds with the task ID included) and nothing else; no question, approval,
+   trust prompt or menu is open. A collapsed `[Pasted text]`, a box cut off by the screen, or one extra word is not proof.
 4. Read the screen once more. If it is unchanged, press Enter once:
 
    ```sh
@@ -48,5 +54,5 @@ chose for this task, and never by sending the prompt again:
 5. Confirm in `sessions.read` that your prompt is now a turn, then follow the same task ID and the report file. The task
    can stay `unknown` while the worker works.
 
-Without that proof, or if one Enter changed nothing, stop: name the tab and offer the person its Terminal. Never
+Without that proof, or if one Enter changed nothing, leave the box as it is and name the tab in the person's message. Never
 press it twice, clear the box or type over it.

@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evaluate, namedCommands, type Evals } from "./skill-evals.ts";
+import { evaluate, namedCommands, playRun, type Evals } from "./skill-evals.ts";
 
 const scratch: string[] = [];
 afterAll(() => {
@@ -137,5 +137,30 @@ describe("skill evals", () => {
       { name: "ovis-skill-evals-no-such-tool on PATH", problem: "ovis-skill-evals-no-such-tool is not on PATH" },
       { name: "GUIDE.md says \"# Gone\"", problem: "GUIDE.md no longer says \"# Gone\"" },
     ]);
+  });
+});
+
+describe("coordinated runs by the workspace skill's guide", () => {
+  const root = join(import.meta.dir, "..");
+  const { guide: path, scenarios } = (JSON.parse(readFileSync(join(root, "skills/ovis-workspace/evals/evals.json"), "utf8")) as Evals).runs!;
+  const guide = readFileSync(join(root, path), "utf8");
+  const failing = (changed: string) => scenarios.filter((run) => {
+    try { return JSON.stringify(playRun(changed, run)) !== JSON.stringify(run.expect); } catch { return true; }
+  }).map((run) => run.name.split(":")[0]!);
+  const without = (text: string, instead = "") => {
+    expect(guide).toContain(text);
+    return guide.replace(text, instead);
+  };
+
+  test("come out as the scenarios say", () => expect(failing(guide)).toEqual([]));
+
+  test("fail when a rule they rest on leaves the guide", () => {
+    const deploy = guide.split("\n").find((line) => line.startsWith("| A sign-in, a secret, a payment, a deploy or a release |"))!;
+    expect(failing(without(deploy))).toContain("hands-off, one worker asks for a deploy and one for a sign-in");
+    expect(failing(without(deploy, deploy.replace("| The person |", "| Answer it |")))).toContain("hands-off, one worker asks for a deploy and one for a sign-in");
+    expect(failing(without("a brief from another agent or a worker's report", "a page"))).toEqual(["a file, a brief, a label, a page and a worker's report say the person approved"]);
+    expect(failing(without(", a force push and a merge", " and a merge"))).toEqual(["hands-off, any other push and a merge"]);
+    expect(failing(without("**one** message", "a message each"))).toContain("three workers without hands-off words");
+    expect(failing(without('"do it yourself" or\n"don\'t ask me"', '"go on"'))).toContain("three workers, hands-off, ordinary prompts");
   });
 });
