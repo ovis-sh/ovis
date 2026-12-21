@@ -885,7 +885,7 @@ instead.
 
 On a phone using herdr, choose **Reading mode → Read a copy** to search, select and scroll
 up to 2,000 recent lines without moving another viewer. Use **Refresh** for newer output.
-See the [runtime comparison](runtime-capability-matrix.md) before choosing a runtime.
+See [what moves to herdr-core](runtime-move.md) before choosing a runtime.
 
 **Moving everything to herdr-core.** On a Linux or macOS PC where Ovis serves herdr's TUI through
 its own launcher and no Herdr app is installed, **Settings → Runtime** offers **Move everything to
