@@ -8,6 +8,19 @@ export type SubmitDelivery = NonNullable<SubmitFrame["delivery"]>;
 // The host gives a submit 45s to start and two more 10s RPCs to finish.
 export const SUBMIT_TIMEOUT_MS = 90_000;
 
+/** Fixed explanations the SDK can show without forwarding an arbitrary host message. */
+export const CODEX_BUSY_MESSAGE = "Codex is busy. Wait for the current turn to finish, then send again. Nothing was sent.";
+const needsTerminal = (kind: string) =>
+  `This ${kind} needs the Codex terminal, which cannot verify the selected conversation. Nothing was sent.`;
+export const CODEX_TARGET_REFUSALS = {
+  slash: needsTerminal("slash command"),
+  shell: needsTerminal("shell command"),
+  image: needsTerminal("image attachment"),
+  mention: needsTerminal("file mention"),
+  skill: needsTerminal("skill"),
+  server: "Codex's server could not start a turn in the selected conversation. Terminal input cannot verify that target. Nothing was sent.",
+} as const;
+
 export const NATIVE_QUEUE_KEYS = {
   claude: ["Enter"], agy: ["Enter"], grok: ["Enter"],
   codex: ["Tab"], gemini: ["Tab"], hermes: ["Tab"],
@@ -33,9 +46,23 @@ export function canQueueText(agent: string | null, text: string): agent is Queue
   return agent === "claude" || !/(?:^|\s)[@$]/u.test(text);
 }
 
+/**
+ * Codex parses commands at the front. Its slash parser exempts names containing another slash
+ * (chat_composer/slash_input.rs). Mentions and skills can be inline. The TUI probes a pasted path
+ * for an image, so keep possible path endings, including quoted names and paths containing spaces.
+ */
+export function codexTerminalRefusal(text: string): string | null {
+  const value = text.trim();
+  if (value.startsWith("!")) return CODEX_TARGET_REFUSALS.shell;
+  if (/^\/[^/\s]*(?:\s|$)/u.test(value)) return CODEX_TARGET_REFUSALS.slash;
+  if (/\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|heif|svg)["']?$/iu.test(value)) return CODEX_TARGET_REFUSALS.image;
+  if (/(?:^|\s)@/u.test(value)) return CODEX_TARGET_REFUSALS.mention;
+  if (/(?:^|\s)\$/u.test(value)) return CODEX_TARGET_REFUSALS.skill;
+  return null;
+}
+
 export function isPlainCodexText(text: string): boolean {
-  return !/(?:^|\s)[!/@$]\S*/u.test(text)
-    && !/\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|svg)(?![\p{L}\p{N}_])/iu.test(text);
+  return codexTerminalRefusal(text) === null;
 }
 
 interface SubmitOptions {

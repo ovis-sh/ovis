@@ -10,13 +10,14 @@ import { claudeWriteTarget, localClaude } from "../agents/claude/claude-selectio
 import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { closeMention, type HarnessTask } from "../agents/common/command-driver.ts";
+import { promptBoxEmpty } from "../agents/common/start-screen.ts";
 import { claudeInputReady, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
-import { admitted, inputController } from "../terminal/input-ledger.ts";
+import { admitted, inputController, inputLedger } from "../terminal/input-ledger.ts";
 import { bindCommandProcess, noteSubmitted, piRunsCommand, piListsTemplate, prepareCommandSend } from "../panes/command-sends.ts";
 import { CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
 import { agentPickerWaits } from "../dialogs/registry.ts";
@@ -317,6 +318,8 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         try { authorizePending(owner, paneId, lease); requireSelection(); return refusedPi === undefined; } catch { return false; }
       };
       const target = identity.agySelection;
+      const firstAgy = target?.startsWith("unwritten:agy:");
+      if (firstAgy && promptBoxEmpty(context.screen, ">") !== true) throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
       const confirmAgy = target === undefined ? undefined : async () => {
         changed = target !== await agySelection(paneId, identity.agyPasted).catch(() => null);
         return !changed;
@@ -385,8 +388,10 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           throw error;
         });
         wrote = true;
-        if (target?.startsWith("unwritten:agy:")) identity.agyPasted = closeMention(sent);
+        if (firstAgy) identity.agyPasted = closeMention(sent);
       }
+      // Folded text hides the contents. Another write after this paste invalidates its preview.
+      const agyPasteMark = firstAgy ? inputLedger.mark(paneId) : undefined;
       // fixed wait: the TUI takes the paste before its Enter, which arriving with it could read as a newline
       await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
       const enterRefused = (error: unknown): never => {
@@ -460,6 +465,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         ? inputController.sendText(enterTarget.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) })
         : inputController.sendKeys(enterTarget.writer, paneId, keys, { confirm: enterTarget.confirm, guard: () => {
           if (!allowed() || (refused = resumed())) return false;
+          if (agyPasteMark !== undefined && inputLedger.mark(paneId) !== agyPasteMark) return false;
           if (agyAnchor) checkAgyDeliveryStart(agyAnchor);
           return true;
         } }))
