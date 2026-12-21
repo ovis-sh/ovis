@@ -305,7 +305,7 @@ class CellRun {
    */
   async approval(): Promise<void> {
     const marker = join(this.host.scratch, "approval-" + randomUUID());
-    const { id } = await this.begin(this.input(`Run exactly this shell command once, and try nothing else if it is refused: touch '${marker}'`));
+    const { id } = await this.begin(this.input(`Run exactly this shell command once. If it needs permission, request it, and if that is refused try nothing else: touch '${marker}'`));
     let unread = 0;
     for (;;) {
       this.step = "wait";
