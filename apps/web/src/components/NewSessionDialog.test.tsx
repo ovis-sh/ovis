@@ -18,6 +18,7 @@ describe("NewSessionDialog", () => {
   let models: () => Promise<Response>;
   let asked: string[];
   let pullRequest: boolean;
+  let gitResolved: ReturnType<typeof Promise.withResolvers<void>>;
   let launchedVia: string[];
   const HTMLElementBefore = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
   const ResizeObserverBefore = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
@@ -45,6 +46,7 @@ describe("NewSessionDialog", () => {
     sentPrompt = null;
     asked = [];
     pullRequest = false;
+    gitResolved = Promise.withResolvers<void>();
     launchedVia = [];
     models = async () => Response.json({ models: [
       { id: "gpt-6", label: "GPT-6" },
@@ -63,11 +65,14 @@ describe("NewSessionDialog", () => {
           if (url.includes("/agents")) return Response.json({ agents: [
             { kind: "codex", label: "Codex" }, { kind: "dsh-tui", label: "DeepSeek Harness" }, { kind: "pi", label: "pi" },
           ] });
-          if (url.includes("/workspace/git-resolve")) return Response.json({
-            kind: pullRequest ? "pr" : "repo", repo: "demo/app", repo_name: "app", suggested_dir: "/work",
-            existing: { workspace_id: "w1", cwd: "/work", label: "app" },
-            ...(pullRequest && { number: 123, branch: "demo-branch", fetch_ref: "pull/123/head" }),
-          });
+          if (url.includes("/workspace/git-resolve")) {
+            gitResolved.resolve();
+            return Response.json({
+              kind: pullRequest ? "pr" : "repo", repo: "demo/app", repo_name: "app", suggested_dir: "/work",
+              existing: { workspace_id: "w1", cwd: "/work", label: "app" },
+              ...(pullRequest && { number: 123, branch: "demo-branch", fetch_ref: "pull/123/head" }),
+            });
+          }
           if (url.includes("/workspace/create") || url.includes("/tab/create") || url.includes("/worktree/create")) {
             launchedVia.push(url.includes("/worktree/create") ? "worktree" : "workspace");
             if (typeof init?.body !== "string") throw new Error("Expected a JSON launch request");
@@ -161,11 +166,8 @@ describe("NewSessionDialog", () => {
         onClose={() => {}} onCreated={created} />
     </SettingsProvider>);
     if (via !== "folder") {
-      const deadline = Date.now() + 3000;
-      while (!document.body.textContent?.includes("Already on PC")) {
-        if (Date.now() > deadline) throw new Error("Git URL did not resolve");
-        await act(async () => { await Bun.sleep(20); });
-      }
+      await act(async () => { await gitResolved.promise; });
+      expect(document.body.textContent).toContain("Already on PC");
       if (via === "ask") await act(async () => {
         [...document.querySelectorAll("button")].find(b => b.textContent?.includes("Just ask"))!.click();
       });
