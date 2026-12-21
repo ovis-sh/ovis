@@ -13,23 +13,33 @@ import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSy
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { repo } from "../source-scan.ts";
 import { lintCounts, lintReads, readCeilingRecord } from "./lint.ts";
-import { AGENT_FOLDERS, CYCLES, LINT_CORRECTNESS, LONG_FILES, type LongFiles, SUPPRESSIONS, VIOLATIONS, agentFolderCrossings, countByFile, cycleGraph, fileLengths, importCycles, layerEdges, suppressionCounts } from "./measure.ts";
+import {
+  AGENT_FOLDERS, AGENT_NAMES, CYCLES, LINT_CORRECTNESS, LONG_FILES, SUPPRESSIONS, VIOLATIONS, type FileLimit, type SizeRecord,
+  agentComparisons, agentFolderCrossings, countByFile, cycleGraph, fileLengths, importCycles, layerEdges, sizeLimit, suppressionCounts,
+} from "./measure.ts";
 
-export type Records = { longFiles: LongFiles; violations: Record<string, number>; agentFolders: Record<string, number>; suppressions: Record<string, number>; lintCorrectness: Record<string, number>; cycles: string[][] };
-export type Measures = { lengths: ReadonlyMap<string, number>; violations: Record<string, number>; agentFolders: Record<string, number>; suppressions: Record<string, number>; lintCorrectness: Record<string, number>; cycles: readonly (readonly string[])[] };
-/** What each recorded entry measures: a long file's lines and a file's count by record and entry, and the cycles each recorded cycle holds. */
+const BYTES = `${LONG_FILES} bytes`;
+const LONGEST_LINE = `${LONG_FILES} longestLine`;
+type CountRecords = {
+  violations: Record<string, number>; agentFolders: Record<string, number>; agentNames: Record<string, number>;
+  suppressions: Record<string, number>; lintCorrectness: Record<string, number>;
+};
+export type Records = CountRecords & { longFiles: SizeRecord; cycles: string[][] };
+export type Measures = CountRecords & ReturnType<typeof fileLengths> & { cycles: readonly (readonly string[])[] };
+/** What each recorded entry measures: a file's sizes and a file's count by record and entry, and the cycles each recorded cycle holds. */
 export type Measured = { counts: Record<string, number>; cycles: Record<string, string[][]> };
 
 /**
  * The long-file entries at their files' lengths. An entry above the limit goes once its file is at or under the limit
  * (or gone), since the limit then holds it lower; an entry at or under the limit stays, as the limit would loosen it.
  */
-export function tightenLongFiles(record: LongFiles, lengths: ReadonlyMap<string, number>): LongFiles {
+export function tightenLongFiles(record: FileLimit, lengths: ReadonlyMap<string, number>): FileLimit {
   const files: Record<string, number> = {};
   for (const [file, entry] of Object.entries(record.files)) {
-    const lines = lengths.get(file);
-    if (entry <= record.limit) files[file] = Math.min(entry, lines ?? entry);
-    else if (lines !== undefined && lines > record.limit) files[file] = Math.min(entry, lines);
+    const size = lengths.get(file);
+    const limit = sizeLimit(record, file);
+    if (entry <= limit) files[file] = Math.min(entry, size ?? entry);
+    else if (size !== undefined && size > limit) files[file] = Math.min(entry, size);
   }
   return { ...record, files };
 }
@@ -57,6 +67,9 @@ export function tightenCycles(record: readonly (readonly string[])[], now: reado
 export function measuredEntries(records: Records, now: Measures): Measured {
   const counts: Record<string, number> = {};
   for (const file of Object.keys(records.longFiles.files)) counts[`${LONG_FILES} ${file}`] = now.lengths.get(file) ?? 0;
+  for (const file of Object.keys(records.longFiles.bytes.files)) counts[`${BYTES} ${file}`] = now.bytes.get(file) ?? 0;
+  for (const file of Object.keys(records.longFiles.longestLine.files)) counts[`${LONGEST_LINE} ${file}`] = now.longestLine.get(file) ?? 0;
+  for (const file of Object.keys(records.agentNames)) counts[`${AGENT_NAMES} ${file}`] = now.agentNames[file] ?? 0;
   for (const file of Object.keys(records.violations)) counts[`${VIOLATIONS} ${file}`] = now.violations[file] ?? 0;
   for (const file of Object.keys(records.agentFolders)) counts[`${AGENT_FOLDERS} ${file}`] = now.agentFolders[file] ?? 0;
   for (const file of Object.keys(records.suppressions)) counts[`${SUPPRESSIONS} ${file}`] = now.suppressions[file] ?? 0;
@@ -103,11 +116,14 @@ function joinOverlapping(cycles: readonly (readonly string[])[]): string[][] {
  */
 export function heldMeasures(records: Records, now: Measures, keep: ReadonlySet<string>, floor?: Measured): Measures {
   const atLeast = (path: string, file: string, value: number): number => Math.max(value, floor?.counts[`${path} ${file}`] ?? 0);
-  const lengths = new Map(now.lengths);
-  for (const [file, entry] of Object.entries(records.longFiles.files)) {
-    const lines = keep.has(file) ? entry : atLeast(LONG_FILES, file, now.lengths.get(file) ?? 0);
-    if (lines > 0) lengths.set(file, lines);
-  }
+  const sizes = (path: string, record: FileLimit, found: ReadonlyMap<string, number>) => {
+    const held = new Map(found);
+    for (const [file, entry] of Object.entries(record.files)) {
+      const size = keep.has(file) ? entry : atLeast(path, file, found.get(file) ?? 0);
+      if (size > 0) held.set(file, size);
+    }
+    return held;
+  };
   const counts = (path: string, record: Readonly<Record<string, number>>, found: Readonly<Record<string, number>>): Record<string, number> => {
     const held = { ...found };
     for (const [file, count] of Object.entries(record)) held[file] = keep.has(file) ? count : atLeast(path, file, found[file] ?? 0);
@@ -118,7 +134,10 @@ export function heldMeasures(records: Records, now: Measures, keep: ReadonlySet<
   const earlier = floor === undefined ? [] : Object.values(floor.cycles).flat().filter((cycle) => within(cycle, records.cycles));
   const found = [...now.cycles, ...earlier].filter((cycle) => !whole.some((group) => cycle.every((file) => group.includes(file))));
   return {
-    lengths,
+    lengths: sizes(LONG_FILES, records.longFiles, now.lengths),
+    bytes: sizes(BYTES, records.longFiles.bytes, now.bytes),
+    longestLine: sizes(LONGEST_LINE, records.longFiles.longestLine, now.longestLine),
+    agentNames: counts(AGENT_NAMES, records.agentNames, now.agentNames),
     violations: counts(VIOLATIONS, records.violations, now.violations),
     agentFolders: counts(AGENT_FOLDERS, records.agentFolders, now.agentFolders),
     suppressions: counts(SUPPRESSIONS, records.suppressions, now.suppressions),
@@ -135,17 +154,28 @@ export function tighten(records: Records, now: Measures, previous?: Measured, ho
   const keep = hold.keep ?? new Set<string>();
   const lowest = heldMeasures(records, now, keep, hold.floor);
   const tight: Records = {
-    longFiles: tightenLongFiles(records.longFiles, lowest.lengths),
+    longFiles: {
+      ...records.longFiles,
+      files: tightenLongFiles(records.longFiles, lowest.lengths).files,
+      bytes: tightenLongFiles(records.longFiles.bytes, lowest.bytes),
+      longestLine: tightenLongFiles(records.longFiles.longestLine, lowest.longestLine),
+    },
+    agentNames: tightenCounts(records.agentNames, lowest.agentNames),
     violations: tightenCounts(records.violations, lowest.violations),
     agentFolders: tightenCounts(records.agentFolders, lowest.agentFolders),
     suppressions: tightenCounts(records.suppressions, lowest.suppressions),
     lintCorrectness: tightenCounts(records.lintCorrectness, lowest.lintCorrectness),
     cycles: tightenCycles(records.cycles, lowest.cycles),
   };
-  const heldFiles = [...keep].filter((file) => file in records.longFiles.files || file in records.violations || file in records.agentFolders || file in records.suppressions || file in records.lintCorrectness || records.cycles.some((group) => group.includes(file))).sort();
+  const entries = [records.longFiles.files, records.longFiles.bytes.files, records.longFiles.longestLine.files,
+    records.agentNames, records.violations, records.agentFolders, records.suppressions, records.lintCorrectness];
+  const heldFiles = [...keep].filter((file) => entries.some((record) => file in record) || records.cycles.some((group) => group.includes(file))).sort();
   const kept = new Set(tight.cycles.map((cycle) => cycle.join(" ")));
   const changes = [
     ...lowered(LONG_FILES, records.longFiles.files, tight.longFiles.files),
+    ...lowered(BYTES, records.longFiles.bytes.files, tight.longFiles.bytes.files),
+    ...lowered(LONGEST_LINE, records.longFiles.longestLine.files, tight.longFiles.longestLine.files),
+    ...lowered(AGENT_NAMES, records.agentNames, tight.agentNames),
     ...lowered(VIOLATIONS, records.violations, tight.violations),
     ...lowered(AGENT_FOLDERS, records.agentFolders, tight.agentFolders),
     ...lowered(SUPPRESSIONS, records.suppressions, tight.suppressions),
@@ -187,7 +217,7 @@ export function parseOptions(argv: readonly string[], inRepo: (path: string) => 
 
 /** A record as the records are written: two-space JSON, long-files.json's roles on one line. */
 export function recordText(value: unknown): string {
-  return `${JSON.stringify(value, null, 2).replace(/"roles": \[[^\]]*\]/, () => `"roles": ${JSON.stringify((value as LongFiles).roles).replaceAll(",", ", ")}`)}\n`;
+  return `${JSON.stringify(value, null, 2).replace(/"roles": \[[^\]]*\]/, () => `"roles": ${JSON.stringify((value as SizeRecord).roles).replaceAll(",", ", ")}`)}\n`;
 }
 
 /** What the command line touches: files by path (records relative to the repository), the measuring, and where a path really lands. */
@@ -208,9 +238,17 @@ export function runCli(argv: readonly string[], io: Io): string {
   const previous = earlier("--since", options.since);
   const floor = earlier("--floor", options.floor);
   const keep = new Set(options.keep === undefined ? [] : io.read(options.keep).split("\n").map((line) => line.trim()).filter(Boolean));
-  const records: Records = { longFiles: JSON.parse(io.read(LONG_FILES)), violations: JSON.parse(io.read(VIOLATIONS)), agentFolders: JSON.parse(io.read(AGENT_FOLDERS)), suppressions: JSON.parse(io.read(SUPPRESSIONS)), lintCorrectness: readCeilingRecord(io.read(LINT_CORRECTNESS), LINT_CORRECTNESS, lintReads(io.read("package.json"), io.read(".oxlintrc.json"))), cycles: JSON.parse(io.read(CYCLES)) };
+  const records: Records = {
+    longFiles: JSON.parse(io.read(LONG_FILES)), violations: JSON.parse(io.read(VIOLATIONS)), agentFolders: JSON.parse(io.read(AGENT_FOLDERS)),
+    agentNames: JSON.parse(io.read(AGENT_NAMES)), suppressions: JSON.parse(io.read(SUPPRESSIONS)), cycles: JSON.parse(io.read(CYCLES)),
+    lintCorrectness: readCeilingRecord(io.read(LINT_CORRECTNESS), LINT_CORRECTNESS, lintReads(io.read("package.json"), io.read(".oxlintrc.json"))),
+  };
   const result = tighten(records, io.measure(records), previous, { keep, floor });
-  for (const [path, value] of [[LONG_FILES, result.records.longFiles], [VIOLATIONS, result.records.violations], [AGENT_FOLDERS, result.records.agentFolders], [SUPPRESSIONS, result.records.suppressions], [LINT_CORRECTNESS, result.records.lintCorrectness], [CYCLES, result.records.cycles]] as const) {
+  const tight = result.records;
+  for (const [path, value] of [
+    [LONG_FILES, tight.longFiles], [VIOLATIONS, tight.violations], [AGENT_FOLDERS, tight.agentFolders], [AGENT_NAMES, tight.agentNames],
+    [SUPPRESSIONS, tight.suppressions], [LINT_CORRECTNESS, tight.lintCorrectness], [CYCLES, tight.cycles],
+  ] as const) {
     if (io.read(path) !== recordText(value)) io.write(path, recordText(value));
   }
   if (options.measured !== undefined) io.write(options.measured, `${JSON.stringify(result.measured, null, 2)}\n`);
@@ -246,7 +284,11 @@ if (import.meta.main) {
         throw error;
       }
     },
-    measure: (records) => ({ lengths: fileLengths(records.longFiles.roles), violations: countByFile(layerEdges()), agentFolders: countByFile(agentFolderCrossings()), suppressions: suppressionCounts(), lintCorrectness: lintCounts("correctness"), cycles: importCycles(cycleGraph()) }),
+    measure: ({ longFiles }) => ({
+      ...fileLengths(longFiles.roles), agentNames: countByFile(agentComparisons(longFiles.roles)),
+      violations: countByFile(layerEdges()), agentFolders: countByFile(agentFolderCrossings()), suppressions: suppressionCounts(),
+      lintCorrectness: lintCounts("correctness"), cycles: importCycles(cycleGraph()),
+    }),
     inRepo: (path) => contains(realRepo, real(at(path))),
   }));
 }

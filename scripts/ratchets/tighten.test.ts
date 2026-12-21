@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, symlinkSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { repo } from "../source-scan.ts";
-import { AGENT_FOLDERS, CYCLES, LINT_CORRECTNESS, LONG_FILES, SUPPRESSIONS, VIOLATIONS } from "./measure.ts";
+import { AGENT_FOLDERS, AGENT_NAMES, CYCLES, LINT_CORRECTNESS, LONG_FILES, SUPPRESSIONS, VIOLATIONS } from "./measure.ts";
 import { LintSetupError } from "./lint.ts";
 import { type Records, callerPaths, contains, heldMeasures, lowered, measuredEntries, parseOptions, recordText, regained, runCli, tighten, tightenCounts, tightenCycles, tightenLongFiles } from "./tighten.ts";
 
@@ -58,12 +58,15 @@ describe("tightening cycles", () => {
   });
 });
 
+const defaults = { bytes: { limit: 65536, testLimit: 131072, files: {} }, longestLine: { limit: 200, files: {} } };
+const emptySizes = { bytes: new Map<string, number>(), longestLine: new Map<string, number>() };
+
 describe("the tighten report", () => {
-  const records: Records = { longFiles: { limit: 1500, roles: ["host"], files: { "a.ts": 2000 } }, violations: { "v.ts": 2 }, agentFolders: {}, suppressions: { "s.ts": 3 }, lintCorrectness: {}, cycles: [["c.ts", "d.ts", "e.ts", "f.ts"]] };
+  const records: Records = { agentNames: {}, longFiles: { ...defaults, limit: 1500, roles: ["host"], files: { "a.ts": 2000 } }, violations: { "v.ts": 2 }, agentFolders: {}, suppressions: { "s.ts": 3 }, lintCorrectness: {}, cycles: [["c.ts", "d.ts", "e.ts", "f.ts"]] };
   const holder = `${CYCLES} c.ts d.ts e.ts f.ts`;
 
   it("measures each recorded entry, and a recorded cycle by the cycles it holds", () => {
-    expect(measuredEntries(records, { lengths: new Map([["a.ts", 1900], ["new.ts", 9000]]), violations: { "v.ts": 1, "w.ts": 4 }, agentFolders: {}, suppressions: { "s.ts": 2, "t.ts": 5 }, lintCorrectness: {}, cycles: [["d.ts", "c.ts"], ["x.ts", "y.ts"]] }))
+    expect(measuredEntries(records, { ...emptySizes, agentNames: {}, lengths: new Map([["a.ts", 1900], ["new.ts", 9000]]), violations: { "v.ts": 1, "w.ts": 4 }, agentFolders: {}, suppressions: { "s.ts": 2, "t.ts": 5 }, lintCorrectness: {}, cycles: [["d.ts", "c.ts"], ["x.ts", "y.ts"]] }))
       .toEqual({ counts: { [`${LONG_FILES} a.ts`]: 1900, [`${VIOLATIONS} v.ts`]: 1, [`${SUPPRESSIONS} s.ts`]: 2 }, cycles: { [holder]: [["c.ts", "d.ts"]] } });
   });
 
@@ -82,9 +85,9 @@ describe("the tighten report", () => {
   });
 
   it("gives the records, the body and the measures, the regained slack only against a previous run", () => {
-    const now = { lengths: new Map([["a.ts", 1900]]), violations: { "v.ts": 2 }, agentFolders: {}, suppressions: { "s.ts": 1 }, lintCorrectness: {}, cycles: [["c.ts", "d.ts"]] };
+    const now = { ...emptySizes, agentNames: {}, lengths: new Map([["a.ts", 1900]]), violations: { "v.ts": 2 }, agentFolders: {}, suppressions: { "s.ts": 1 }, lintCorrectness: {}, cycles: [["c.ts", "d.ts"]] };
     const result = tighten(records, now, { counts: { [`${VIOLATIONS} v.ts`]: 1 }, cycles: {} });
-    expect(result.records).toEqual({ longFiles: { limit: 1500, roles: ["host"], files: { "a.ts": 1900 } }, violations: { "v.ts": 2 }, agentFolders: {}, suppressions: { "s.ts": 1 }, lintCorrectness: {}, cycles: [["c.ts", "d.ts"]] });
+    expect(result.records).toEqual({ agentNames: {}, longFiles: { ...defaults, limit: 1500, roles: ["host"], files: { "a.ts": 1900 } }, violations: { "v.ts": 2 }, agentFolders: {}, suppressions: { "s.ts": 1 }, lintCorrectness: {}, cycles: [["c.ts", "d.ts"]] });
     expect(result.body.split("\n").filter((line) => line.startsWith("- "))).toEqual([`- ${LONG_FILES} a.ts: 2000 -> 1900`, `- ${SUPPRESSIONS} s.ts: 3 -> 1`, `- ${holder}: c.ts d.ts`, `- ${VIOLATIONS} v.ts: 1 -> 2`]);
     expect(tighten(records, now).body).not.toContain("Regained");
   });
@@ -92,10 +95,10 @@ describe("the tighten report", () => {
 
 describe("holding entries that open pull requests or an older main still need", () => {
   const records: Records = {
-    longFiles: { limit: 1500, roles: ["host"], files: { "conversation.ts": 3934, "a.ts": 2000 } },
+    agentNames: {}, longFiles: { ...defaults, limit: 1500, roles: ["host"], files: { "conversation.ts": 3934, "a.ts": 2000 } },
     violations: { "v.ts": 2 }, agentFolders: { "f.ts": 3 }, suppressions: {}, lintCorrectness: {}, cycles: [["c.ts", "d.ts", "e.ts", "f.ts"], ["x.ts", "y.ts"]],
   };
-  const now = { lengths: new Map([["conversation.ts", 3926], ["a.ts", 1900]]), violations: { "v.ts": 1 }, agentFolders: { "f.ts": 1 }, suppressions: {}, lintCorrectness: {}, cycles: [["c.ts", "d.ts"]] };
+  const now = { ...emptySizes, agentNames: {}, lengths: new Map([["conversation.ts", 3926], ["a.ts", 1900]]), violations: { "v.ts": 1 }, agentFolders: { "f.ts": 1 }, suppressions: {}, lintCorrectness: {}, cycles: [["c.ts", "d.ts"]] };
 
   it("leaves the entry of a file a queued pull request grows under its old ceiling, so the merge group still passes", () => {
     const tight = tighten(records, now, undefined, { keep: new Set(["conversation.ts"]) });
@@ -130,10 +133,38 @@ describe("holding entries that open pull requests or an older main still need", 
   });
 
   it("leaves out an earlier cycle that no group the record holds now holds, so it joins no live cycles of a group since split", () => {
-    const split: Records = { longFiles: { limit: 1500, roles: ["host"], files: {} }, violations: {}, agentFolders: {}, suppressions: {}, lintCorrectness: {}, cycles: [["a.ts", "b.ts"], ["c.ts", "d.ts"]] };
+    const split: Records = { agentNames: {}, longFiles: { ...defaults, limit: 1500, roles: ["host"], files: {} }, violations: {}, agentFolders: {}, suppressions: {}, lintCorrectness: {}, cycles: [["a.ts", "b.ts"], ["c.ts", "d.ts"]] };
     const floor = { counts: {}, cycles: { [`${CYCLES} a.ts b.ts c.ts d.ts`]: [["b.ts", "c.ts"]] } };
-    const live = { lengths: new Map<string, number>(), violations: {}, agentFolders: {}, suppressions: {}, lintCorrectness: {}, cycles: [["a.ts", "b.ts"], ["c.ts", "d.ts"]] };
+    const live = { ...emptySizes, agentNames: {}, lengths: new Map<string, number>(), violations: {}, agentFolders: {}, suppressions: {}, lintCorrectness: {}, cycles: [["a.ts", "b.ts"], ["c.ts", "d.ts"]] };
     expect(tighten(split, live, undefined, { floor }).records.cycles).toEqual([["a.ts", "b.ts"], ["c.ts", "d.ts"]]);
+  });
+
+  it("tightens all sizes and agent names independently and honors held files and earlier floors", () => {
+    const entries = {
+      ...records, agentNames: { "a.ts": 4, "gone.ts": 2 },
+      longFiles: {
+        ...records.longFiles,
+        bytes: { ...defaults.bytes, files: { "a.ts": 80000, "b.test.ts": 160000 } },
+        longestLine: { limit: 200, files: { "a.ts": 280, "gone.ts": 300 } },
+      },
+    };
+    const found = { ...now, agentNames: { "a.ts": 2, "new.ts": 1 },
+      bytes: new Map([["a.ts", 70000], ["b.test.ts", 120000]]), longestLine: new Map([["a.ts", 250]]) };
+    const { records: lowered, measured } = tighten(entries, found);
+    expect(lowered.agentNames).toEqual({ "a.ts": 2 });
+    expect(lowered.longFiles.bytes.files).toEqual({ "a.ts": 70000 });
+    expect(lowered.longFiles.longestLine.files).toEqual({ "a.ts": 250 });
+    expect(measured.counts[`${LONG_FILES} bytes a.ts`]).toBe(70000);
+    expect(measured.counts[`${LONG_FILES} longestLine a.ts`]).toBe(250);
+    expect(measured.counts[`${AGENT_NAMES} a.ts`]).toBe(2);
+    const held = tighten(entries, found, undefined, { keep: new Set(["a.ts", "gone.ts", "b.test.ts", "conversation.ts"]) });
+    expect(held.records.longFiles).toEqual(entries.longFiles);
+    expect(held.records.agentNames).toEqual(entries.agentNames);
+    const floor = { counts: { [`${LONG_FILES} bytes a.ts`]: 75000, [`${LONG_FILES} longestLine a.ts`]: 290, [`${AGENT_NAMES} a.ts`]: 3 }, cycles: {} };
+    const floored = tighten(entries, found, undefined, { floor }).records;
+    expect(floored.longFiles.bytes.files).toEqual({ "a.ts": 75000 });
+    expect(floored.longFiles.longestLine.files).toEqual({ "a.ts": 280 });
+    expect(floored.agentNames).toEqual({ "a.ts": 3 });
   });
 
   it("holds and floors suppressions.json as the other count records", () => {
@@ -186,7 +217,8 @@ describe("the tighten command line", () => {
     const files: Record<string, string> = {
       "package.json": JSON.stringify({ scripts: { lint: "bun scripts/ratchets/lint.ts --type-aware src" } }),
       ".oxlintrc.json": JSON.stringify({ ignorePatterns: ["src/vendor/**"] }),
-      [LONG_FILES]: recordText({ limit: 1500, roles: ["host"], files: { "a.ts": 2000 } }),
+      [AGENT_NAMES]: recordText({}),
+      [LONG_FILES]: recordText({ ...defaults, limit: 1500, roles: ["host"], files: { "a.ts": 2000 } }),
       [VIOLATIONS]: recordText({ "v.ts": 2 }),
       [AGENT_FOLDERS]: recordText({}),
       [SUPPRESSIONS]: recordText({}),
@@ -198,7 +230,7 @@ describe("the tighten command line", () => {
     const io = {
       read: (path: string) => { if (!(path in files)) throw new Error(`no file ${path}`); return files[path]!; },
       write: (path: string, text: string) => { writes.push(path); files[path] = text; },
-      measure: () => ({ lintCorrectness: {}, ...now, agentFolders: {}, suppressions: {}, cycles: [] }),
+      measure: () => ({ ...emptySizes, agentNames: {}, lintCorrectness: {}, ...now, agentFolders: {}, suppressions: {}, cycles: [] }),
       inRepo: (path: string) => path in files && !path.startsWith("/out/"),
     };
     return { files, writes, io };

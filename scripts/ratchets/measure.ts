@@ -2,15 +2,17 @@
 // below its record, and for tighten.ts, which lowers each record to the value measured.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
+import { CATALOG_ENTRIES } from "../../packages/protocol/agent-catalog-entries.ts";
 import { scanImports } from "../layer-scan.ts";
 import * as ts from "typescript/ast";
-import { HOME, SOURCE_EXTENSIONS, isTestCode, lineOf, read, repo, resolveSource, stripComments, under } from "../source-scan.ts";
+import { HOME, SOURCE_EXTENSIONS, isTestCode, lineOf, read, repo, resolveSource, roleOf, stripComments, under } from "../source-scan.ts";
 import { parseSourceFile } from "../ts-api.ts";
 
 const { web, host, shared, hc, relay, scripts } = HOME;
 
 export const LONG_FILES = `${scripts}/ratchets/long-files.json`;
 export const VIOLATIONS = `${scripts}/ratchets/layer-violations.json`;
+export const AGENT_NAMES = `${scripts}/ratchets/agent-names.json`;
 export const AGENT_FOLDERS = `${scripts}/ratchets/agent-folders.json`;
 export const CYCLES = `${scripts}/ratchets/import-cycles.json`;
 export const SUPPRESSIONS = `${scripts}/ratchets/suppressions.json`;
@@ -19,7 +21,9 @@ export const LINT_CORRECTNESS = `${scripts}/ratchets/lint-correctness.json`;
 export const LINT_COMMAND = `bun ${scripts}/ratchets/lint.ts`;
 export const AGENTS = `${host}/agents`;
 
-export type LongFiles = { limit: number; roles: string[]; files: Record<string, number> };
+export type FileLimit = { limit: number; testLimit?: number; files: Record<string, number> };
+export type LongFiles = FileLimit & { roles: string[] };
+export type SizeRecord = LongFiles & { bytes: FileLimit; longestLine: FileLimit };
 
 // A declaration never runs on into the next `import`: one that no semicolon ends would otherwise take the import
 // after it for its own `from`, and that import's specifier would go unread.
@@ -100,19 +104,78 @@ export const countByFile = (list: readonly { from: string }[]): Record<string, n
   return byFile;
 };
 
-/** Each source file's lines, test code left out, in the folders of `roles`. */
-export const fileLengths = (roles: readonly string[]): Map<string, number> =>
-  new Map(under(roles.map((role) => HOME[role as keyof typeof HOME]), "**/*.{ts,tsx}").filter((file) => !isTestCode(file)).map((file) => {
-    const text = read(file);
-    return [file, text.split("\n").length - (text.endsWith("\n") ? 1 : 0)];
-  }));
+/** The tests the structure rules recognize, plus native test targets and tests in the other supported script extensions. */
+export const isTestFile = (file: string): boolean => isTestCode(file)
+  || /\.test\.[cm]?[jt]sx?$|\/(?:androidTest|test|Tests)\/|Tests?\.(?:java|swift)$/.test(file);
+
+export const sizeLimit = (at: FileLimit, file: string): number => isTestFile(file) ? at.testLimit ?? at.limit : at.limit;
+
+const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
+const sourcesIn = (roles: readonly string[], pattern: string, root: string) =>
+  under(roles.map((role) => HOME[role as keyof typeof HOME]), pattern, undefined, root)
+    // Leave out build outputs and the native shells' copies of the web app and dependencies.
+    .filter((file) => !/\/(?:dist|build|DerivedData|Pods|bundled-shell|www|App\/public|assets\/public)\//.test(file) || roleOf(file) !== HOME.native);
+
+/** One read per file for the line and UTF-8 byte limits and the longest physical source line. */
+export function fileLengths(roles: readonly string[], root: string = repo) {
+  const lengths = new Map<string, number>(), bytes = new Map<string, number>(), longestLine = new Map<string, number>();
+  for (const file of sourcesIn(roles, `**/*.{${extensions},swift,java}`, root)) {
+    const text = readFileSync(join(root, file), "utf8");
+    const lines = text.split(/\r?\n/);
+    if (lines.at(-1) === "") lines.pop();
+    lengths.set(file, lines.length);
+    bytes.set(file, Buffer.byteLength(text));
+    if (!isTestFile(file)) {
+      let longest = 0;
+      for (const line of lines) if (line.length > longest) longest = Math.max(longest, Array.from(line).length);
+      longestLine.set(file, longest);
+    }
+  }
+  return { lengths, bytes, longestLine };
+}
+
+const names = new Set([...CATALOG_ENTRIES.map(({ id }) => id), "dsh", "prime"]);
+const aliases = new Map([["dsh-tui", "dsh"], ["prime-agent", "prime"]]);
+const equality = new Set([ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken]);
+const registry = new Set([`${AGENTS}/agent-driver.ts`, `${shared}/agent-catalog.ts`, `${shared}/agent-catalog-entries.ts`]);
+type AgentSite = { from: string; line: number; agent: string };
+
+/** Literal equality checks and case labels outside the named agent's folder. Parse only files that can contain one. */
+export function agentNameSites(file: string, code: string): AgentSite[] {
+  if (isTestFile(file) || registry.has(file) || !/(?:[!=]=|\bcase\b)/.test(code)) return [];
+  if (![...code.matchAll(/["'`]([\w-]+)["'`]/g)].some((match) => names.has(match[1]!))) return [];
+  const source = parseSourceFile(file, code);
+  const found: AgentSite[] = [];
+  const take = (value: ts.Expression): void => {
+    while (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = value.expression;
+    if (!ts.isStringLiteralLikeNode(value) || !names.has(value.text)) return;
+    const agent = value.text;
+    if (file.startsWith(`${AGENTS}/${aliases.get(agent) ?? agent}/`)) return;
+    found.push({ from: file, line: source.getLineAndCharacterOfPosition(value.getStart(source)).line + 1, agent });
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isCaseClause(node)) take(node.expression);
+    if (ts.isBinaryExpression(node) && equality.has(node.operatorToken.kind)) {
+      take(node.left);
+      take(node.right);
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return found;
+}
+
+export const agentComparisons = (roles: readonly string[], root: string = repo): AgentSite[] =>
+  sourcesIn(roles, `**/*.{${extensions}}`, root).filter((file) => !isTestFile(file))
+    .flatMap((file) => agentNameSites(file, readFileSync(join(root, file), "utf8")));
 
 /** The server's imports of a higher layer. */
 export const layerEdges = () => scanImports().wrongWay;
 
 /** The imports of one agent's folder into another's. */
 export const agentFolderCrossings = () =>
-  agentFolderImports(under([host], `**/*.{${SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",")}}`), read, AGENTS);
+  agentFolderImports(under([host], `**/*.{${extensions}}`), read, AGENTS);
 
 /** The graph of value imports among the folders the cycle check reads. */
 export const cycleGraph = () => valueImports(under([host, web, shared, hc, relay], "**/*.{ts,tsx}").filter((file) => !isTestCode(file)), read);
@@ -207,7 +270,7 @@ export const lintFolderList = (manifest: string): string[] => lintArguments(mani
  */
 export function codeIn(folders: readonly string[], oxlintrc: string): (file: string) => boolean {
   const ignored = ((JSON.parse(oxlintrc) as { ignorePatterns?: string[] }).ignorePatterns ?? []).map((pattern) => new Bun.Glob(pattern));
-  const code = new Bun.Glob(`**/*.{${SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",")}}`);
+  const code = new Bun.Glob(`**/*.{${extensions}}`);
   return (file) => folders.some((folder) => file.startsWith(`${folder}/`)) && code.match(file)
     && !file.split("/").includes("node_modules") && !ignored.some((glob) => glob.match(file));
 }
@@ -223,7 +286,6 @@ export function suppressionScope(root: string = repo): SuppressionScope {
 /** The files the suppression count reads in the checkout at `root`, as suppressionScope gives them. */
 export function suppressionFiles(root: string = repo): string[] {
   const { folders, reads } = suppressionScope(root);
-  const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
   const all = new Set(folders.flatMap((folder) => [...new Bun.Glob(`${folder}/**/*.{${extensions}}`).scanSync({ cwd: root })]));
   return [...all].filter(reads).sort();
 }
