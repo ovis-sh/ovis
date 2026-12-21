@@ -10,7 +10,8 @@ import { AgyDeliveries, agyDeliveryAccepted, captureAgyDelivery, checkAgyDeliver
 const pane = { pane_id: "p", agent: "agy" } as HerdrPane;
 const roots: string[] = [];
 const text = "큐 상태 체크";
-const record = (step_index: number, values: Record<string, unknown> = {}) => `${JSON.stringify({ step_index, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: text, ...values })}\n`;
+// agy stamps every step it records, to the second
+const record = (step_index: number, values: Record<string, unknown> = {}) => `${JSON.stringify({ step_index, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: text, created_at: new Date().toISOString(), ...values })}\n`;
 const envelope = (request: string) => `<USER_REQUEST>\n${request}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nbackground timer active\n</ADDITIONAL_METADATA>`;
 
 afterEach(async () => {
@@ -396,6 +397,31 @@ describe("Agy sends waiting for their own record", () => {
     const anchor = await log.capture();
     await appendFile(log.path, record(2, { created_at: new Date(Math.floor(anchor.at / 1000) * 1000).toISOString() }));
     expect(await agyDeliveryAccepted(pane, anchor, text)).toBe(true);
+  });
+
+  it.each([["no", undefined], ["a malformed", "yesterday"], ["a non-text", 1_800_000_000_000]])("takes no input with %s stamp as proof", async (_name, created_at) => {
+    const log = await ledger();
+    const anchor = await log.capture();
+    await appendFile(log.path, record(1, { created_at }));
+    expect(await agyDeliveryAccepted(pane, anchor, text)).toBe(false);
+    expect(anchor.rejected).toBe(true);
+  });
+
+  it("does not take back a receipt captured before its pane's receipts were dropped", async () => {
+    const log = await ledger();
+    const deliveries = new AgyDeliveries<string>();
+    const anchor = await log.capture();
+    // holdPendingPane while the send's steering window still runs; its timeout then hands the receipt over
+    deliveries.invalidate("p");
+    deliveries.track("p", anchor, text, "late");
+    expect(deliveries.has("p")).toBe(false);
+    await appendFile(log.path, record(1));
+    expect(await deliveries.reconcile("p", () => true)).toEqual([]);
+    // a send captured after the drop is tracked as before
+    const next = await log.capture();
+    deliveries.track("p", next, text, "next");
+    await appendFile(log.path, record(2));
+    expect(await deliveries.reconcile("p", () => true)).toEqual(["next"]);
   });
 
   it("drops a receipt whose row is no longer held without claiming its record", async () => {

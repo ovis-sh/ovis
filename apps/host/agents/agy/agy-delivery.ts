@@ -14,6 +14,8 @@ const MAX_WAITING = 64;
 const MAX_UNREADABLE = 16;
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
 const utf8 = new TextDecoder("utf-8", { fatal: true });
+/** Counts the captures, so a pane's dropped receipts can be told from the sends that began after the drop. */
+let captures = 0;
 
 export interface AgyDeliveryAnchor {
   store: AgyStore;
@@ -29,6 +31,8 @@ export interface AgyDeliveryAnchor {
   at: number;
   /** Reads that could not be made, which prove nothing either way. */
   unreadable: number;
+  /** When it was captured, among all captures: one taken before its pane's receipts were dropped is never tracked. */
+  order: number;
   /** The ledger's size at the Enter's write guard, where agy's own steps had grown it: nothing before it is this send's. */
   enter?: number;
   /** The step of the input that proved this send. */
@@ -99,6 +103,7 @@ export async function agyFirstRequest(store: AgyStore): Promise<string | null> {
 
 /** Returning to the same process and log starts a new visit. Only the pre-Enter visit can acknowledge this send. */
 export async function captureAgyDelivery(pane: HerdrPane): Promise<AgyDeliveryAnchor | null> {
+  const order = ++captures;
   const at = Date.now();
   const deadline = at + READ_MS;
   let file: FileHandle | undefined;
@@ -126,7 +131,7 @@ export async function captureAgyDelivery(pane: HerdrPane): Promise<AgyDeliveryAn
     inTime(deadline);
     if (agyVisit(pane.pane_id) !== visit) return null;
     return { store: { ...store }, visit, file: before, size, prefix, step,
-      observedSize: size, observedPrefix: prefix, rejected: false, at, unreadable: 0 };
+      observedSize: size, observedPrefix: prefix, rejected: false, at, unreadable: 0, order };
   } catch { return null; }
   finally { await file?.close().catch(() => {}); }
 }
@@ -213,8 +218,9 @@ export async function agyDeliveryAccepted(pane: Pick<HerdrPane, "agent" | "pane_
       if (++users > 1 && claimed) continue;
       // An input written before the Enter is another client's, even after the write guard let agy's own steps pass.
       // So is one agy stamped before the capture, to the second (as Codex's and Pi's receipts compare their stamps).
+      // agy stamps every step it records: an input whose stamp is missing or does not parse proves nothing.
       const stamped = typeof value.created_at === "string" ? Date.parse(value.created_at) : Number.NaN;
-      if (users > 1 || start < (anchor.enter ?? anchor.size) || stamped < Math.floor(anchor.at / 1000) * 1000
+      if (users > 1 || start < (anchor.enter ?? anchor.size) || !(stamped >= Math.floor(anchor.at / 1000) * 1000)
         || value.source !== "USER_EXPLICIT" || value.status !== "DONE"
         || typeof value.content !== "string" || agyUserText(value.content) !== text) throw new Error("Ambiguous Agy user input");
       matched = step;
@@ -238,9 +244,13 @@ export async function agyDeliveryAccepted(pane: Pick<HerdrPane, "agent" | "pane_
  */
 export class AgyDeliveries<T> {
   private readonly panes = new Map<string, { waiting: { anchor: AgyDeliveryAnchor; text: string; value: T }[]; claimed: Set<number> }>();
+  /** Per pane, the last capture made before its receipts were dropped. */
+  private readonly dropped = new Map<string, number>();
 
   /** A send its steering window confirmed claims its record from those still waiting; an unconfirmed one waits for its own. */
   track(pane: string, anchor: AgyDeliveryAnchor, text: string, value: T): void {
+    // Its steering window can outlast the drop: what it hands over then belongs to the pane as it was, and is not kept.
+    if (anchor.order <= (this.dropped.get(pane) ?? 0)) return;
     let entry = this.panes.get(pane);
     const first = entry?.waiting[0]?.anchor;
     // A send to another visit or ledger cannot be confirmed by this one.
@@ -257,7 +267,10 @@ export class AgyDeliveries<T> {
   has(pane: string): boolean { return this.panes.has(pane); }
 
   /** The pane ended, moved, or its terminal changed: what waited there is confirmed by nothing (as CodexDeliveries). */
-  invalidate(pane: string): void { this.panes.delete(pane); }
+  invalidate(pane: string): void {
+    this.panes.delete(pane);
+    this.dropped.set(pane, captures);
+  }
 
   /**
    * The sends whose record the ledger shows now, of rows still `held` for them. One that can no longer be proven, or

@@ -100,8 +100,9 @@ describe("Send now on a working agy (#4325)", () => {
   const folder = tempFolders("agy-send-now-");
   afterEach(folder.removeAll);
 
+  // agy stamps every step it records, to the second
   const input = (content: string, index = 0) =>
-    JSON.stringify({ step_index: index, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content }) + "\n";
+    JSON.stringify({ step_index: index, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content, created_at: new Date().toISOString() }) + "\n";
 
   function receipt(initial = "") {
     const root = folder();
