@@ -298,7 +298,9 @@ describe("AgentSidebar one-line row titles", () => {
     const pc = machine([pane("t1"), pane("t2", { agent_status: "unknown" })]);
     const html = render([{ ...pc, runtime: "herdr-core" }]);
     expect(html).toContain("+1 ready");
-    expect(html.indexOf('data-pane="t2"')).toBeGreaterThan(0);
+    const unknown = html.match(/<li\b[^>]*data-pane="t2"[^>]*>/)?.[0];
+    expect(unknown).toBeDefined();
+    expect(unknown).not.toMatch(/\shidden(?:=|\s|>)/);
     expect(html.indexOf('data-pane="t2"')).toBeLessThan(html.indexOf("+1 ready"));
   });
 
