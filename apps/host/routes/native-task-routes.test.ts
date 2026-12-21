@@ -39,7 +39,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
   }));
   const state = { drive: true, readOnly: false, agentStarted: true, replaceWorker: false, session: "first", runtime: "r1", creates: 0, launches: 0, bridge: false,
     /** the process in front of B: its pid, its start, a bound on when it began, and whether the runtime lists it now */
-    pid: 456, start: 1, begun: null as number | null, processes: "listed" as "listed" | "shell" | "empty" | "fails", roster: true, sendResult: { sent: true } as SendResult, workspace: "w", status: "idle", background: false, failed: false, waiting: false, owner: true, cwd: process.cwd(), endGrant: () => {} };
+    pid: 456, start: 1 as number | null, begun: null as number | null, processes: "listed" as "listed" | "shell" | "empty" | "fails", roster: true, sendResult: { sent: true } as SendResult, workspace: "w", status: "idle", background: false, failed: false, waiting: false, owner: true, cwd: process.cwd(), endGrant: () => {} };
   const orders: string[] = [];
   const agents = { launch: async (pane: string, launch: { kind: string }) => {
     expect([pane, launch.kind]).toEqual(["B", worker]);
@@ -314,6 +314,26 @@ describe("native task lifecycle", () => {
         expect(await looked()).toMatchObject({ state: "needs_terminal", reason: "task_folder_trust" });
       }
       expect(orders).toHaveLength(begun === "before" ? 1 : 0);
+      mock.restore();
+    }
+  });
+
+  it("sends nothing to a process whose start it cannot read, since a later one can have the same pid", async () => {
+    for (const [atWait, later] of [[null, null], [null, 1], [1, null]] as const) {
+      const { state, orders, answered, looked } = await atTrust(undefined, h => { h.state.start = atWait; });
+      state.start = later;
+      answered();
+      expect(await looked()).toMatchObject({ state: "opening", waiting: true, reason: "task_folder_trust" });
+      expect(orders).toEqual([]);
+      if (atWait !== null) {
+        // the read works again, and it is the process the wait began on
+        state.start = atWait;
+        expect(await looked()).toMatchObject({ state: "accepted", waiting: false });
+      } else {
+        spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 60_000);
+        expect(await looked()).toMatchObject({ state: "needs_terminal", waiting: false, reason: "task_folder_trust" });
+      }
+      expect(orders).toHaveLength(atWait === null ? 0 : 1);
       mock.restore();
     }
   });

@@ -104,7 +104,10 @@ interface PersonWait { reason: string; readonly since: number; run: AgentRun | u
 async function sameRun(paneId: string, agent: TaskAgent, wait: PersonWait): Promise<boolean | undefined> {
   const front = await agentInFront(paneId, agent, wait.run?.pid);
   if (!front) return front === null ? false : undefined;
-  if (wait.run) return front.pid === wait.run.pid && front.start === wait.run.start;
+  if (wait.run && front.pid !== wait.run.pid) return false;
+  // a pid alone proves nothing: a later process can have the same one
+  if (front.start === null || wait.run?.start === null) return undefined;
+  if (wait.run) return front.start === wait.run.start;
   if (front.begunBy === null || front.begunBy > wait.since) return undefined;
   wait.run = front;
   return true;
