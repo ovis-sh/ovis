@@ -1,4 +1,6 @@
-import { expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { SDK_CLIENT_HEADER } from "../../../packages/protocol/delegation.ts";
+import type { SharedPreferences } from "../../../packages/protocol/preferences.ts";
 import { AgentController, SessionManager } from "../core/index.ts";
 import * as herdr from "../herdr/client.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
@@ -119,4 +121,73 @@ it("runs GET /api/worktree/inventory with bounded concurrency and reuses listing
   expect(body.entries.map((entry) => entry.workspace_id)).toEqual(ids);
   expect(called).toEqual(["w1", "w2", "w3", "w4", "w5", "w6"]);
   expect(body.entries[6]!.listing?.source).toMatchObject({ repo_key: "rk-r1", source_checkout_path: "/repos/r1-wt" });
+});
+
+const AUTO_CODEX = ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"];
+const openings = [
+  ["/api/workspace/create", {}],
+  ["/api/tab/create", { workspace_id: "w" }],
+  ["/api/worktree/create", { workspace_id: "w", branch: "new" }],
+] as const;
+
+/** What reaches the agent's command line when `body` asks for it, from an SDK or CLI call or from an Ovis page. */
+async function launchedWith(path: string, body: object, saved: SharedPreferences["settings"], caller: "sdk" | "page" = "sdk") {
+  const sessions = new SessionManager(() => "live");
+  const agents = new AgentController({}, sessions, undefined, () => saved);
+  using _create = spyOn(sessions, "create").mockResolvedValue({ workspace_id: "w", pane_id: "p", terminal_id: "t" });
+  using _worktree = spyOn(herdr, "worktreeCreate").mockResolvedValue({
+    workspace: { workspace_id: "wt" }, worktree: { path: "/example/checkout", branch: "new" }, root_pane: { pane_id: "p" },
+  } as Awaited<ReturnType<typeof herdr.worktreeCreate>>);
+  using launch = spyOn(agents, "launch").mockResolvedValue({ agent_started: true });
+  const url = new URL(path, "http://test.invalid");
+  const headers = caller === "sdk" ? { [SDK_CLIENT_HEADER]: "ovis-sdk" } : undefined;
+  const response = await handleWorkspaceRequest(new Request(url, { method: "POST", body: JSON.stringify(body), ...(headers && { headers }) }), url, path, { timeout() {} }, {
+    sessions, agents, broadcastAll() {},
+    askFirstMessage: () => ({ at() {}, end() {} }),
+    queueFirstMessage: async () => { throw new Error("unused"); },
+  }, () => { throw new Error("unused"); });
+  expect(response?.status).toBe(200);
+  return launch.mock.calls[0]?.[1];
+}
+
+describe.each(openings)("the saved launch mode on %s", (path, target) => {
+  const open = (agent: object, saved: SharedPreferences["settings"], caller?: "sdk" | "page", more: object = {}) =>
+    launchedWith(path, { ...target, ...more, agent }, saved, caller);
+
+  it("starts an SDK caller's agent in the mode the person saved", async () => {
+    expect(await open({ kind: "claude" }, { claudeLaunchMode: "auto" })).toEqual({ kind: "claude", args: ["--permission-mode", "auto"] });
+    expect(await open({ kind: "codex" }, { codexLaunchMode: "auto" })).toEqual({ kind: "codex", args: AUTO_CODEX });
+    expect(await open({ kind: "claude", args: ["--model", "opus"] }, { claudeLaunchMode: "plan" }))
+      .toEqual({ kind: "claude", args: ["--permission-mode", "plan", "--model", "opus"] });
+  });
+
+  it("leaves a caller's own mode alone", async () => {
+    for (const args of [["--permission-mode", "plan"], ["--permission-mode=plan"], ["--dangerously-skip-permissions"]]) {
+      expect(await open({ kind: "claude", args }, { claudeLaunchMode: "bypassPermissions" })).toEqual({ kind: "claude", args });
+    }
+    for (const args of [["-s", "read-only"], ["--sandbox=read-only"], ["-aon-request"], ["-c", 'approval_policy="on-request"'], ["--config=sandbox_mode=read-only"]]) {
+      expect(await open({ kind: "codex", args }, { codexLaunchMode: "fullAccess" })).toEqual({ kind: "codex", args });
+    }
+  });
+
+  it("adds nothing without a saved mode, for a value no dialog offers, and for an agent with no such setting", async () => {
+    for (const saved of [{}, { claudeLaunchMode: "default" }, { claudeLaunchMode: "everything" }, { claudeLaunchMode: ["auto"] }, { codexLaunchMode: "fullAccess" }]) {
+      expect(await open({ kind: "claude" }, saved)).toEqual({ kind: "claude" });
+    }
+    expect(await open({ kind: "pi" }, { claudeLaunchMode: "auto", codexLaunchMode: "auto" })).toEqual({ kind: "pi" });
+  });
+
+  it("does not let a request raise the mode through another setting", async () => {
+    const saved = { claudeLaunchMode: "plan", codexLaunchMode: "readOnly" };
+    expect(await open({ kind: "claude", claudeLaunchMode: "bypassPermissions" }, saved, "sdk", { claudeLaunchMode: "bypassPermissions", settings: { claudeLaunchMode: "bypassPermissions" } }))
+      .toMatchObject({ args: ["--permission-mode", "plan"] });
+    const settings = ["--settings", '{"permissions":{"defaultMode":"bypassPermissions"}}'];
+    expect(await open({ kind: "claude", args: settings }, saved)).toEqual({ kind: "claude", args: ["--permission-mode", "plan", ...settings] });
+    expect(await open({ kind: "codex", args: ["--profile", "yolo"] }, saved))
+      .toEqual({ kind: "codex", args: ["--sandbox", "read-only", "--ask-for-approval", "on-request", "--profile", "yolo"] });
+  });
+
+  it("leaves an Ovis page's launch as the dialog sent it: Agent default there is a choice", async () => {
+    expect(await open({ kind: "claude" }, { claudeLaunchMode: "bypassPermissions" }, "page")).toEqual({ kind: "claude" });
+  });
 });

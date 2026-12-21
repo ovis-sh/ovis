@@ -1,21 +1,11 @@
-import { hasNoControlCharacters, CLAUDE_EFFORTS, CLAUDE_ULTRACODE_SETTINGS, CODEX_EFFORTS, DSH_EFFORTS, MODEL_NAME } from "../../../../packages/protocol/launch-rules.ts";
+import {
+  hasNoControlCharacters, launchModeArgs, CLAUDE_EFFORTS, CLAUDE_LAUNCH_MODES, CLAUDE_ULTRACODE_SETTINGS, CODEX_EFFORTS, CODEX_LAUNCH_MODES, DSH_EFFORTS, MODEL_NAME,
+  type ClaudeLaunchMode, type CodexLaunchMode,
+} from "../../../../packages/protocol/launch-rules.ts";
 import type { Translate } from "./i18n.ts";
 
-export { CLAUDE_EFFORTS, CODEX_EFFORTS };
-
-/** Claude Code's `--permission-mode` choices; "default" leaves the flag out */
-export const CLAUDE_LAUNCH_MODES = ["default", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"] as const;
-export type ClaudeLaunchMode = (typeof CLAUDE_LAUNCH_MODES)[number];
-
-/** Codex's `/approvals` presets, each a sandbox and an approval policy; "default" leaves both out */
-export const CODEX_LAUNCH_MODES = ["default", "readOnly", "auto", "fullAccess"] as const;
-export type CodexLaunchMode = (typeof CODEX_LAUNCH_MODES)[number];
-
-const CODEX_ARGS: Record<Exclude<CodexLaunchMode, "default">, string[]> = {
-  readOnly: ["--sandbox", "read-only", "--ask-for-approval", "on-request"],
-  auto: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
-  fullAccess: ["--sandbox", "danger-full-access", "--ask-for-approval", "never"],
-};
+export { CLAUDE_EFFORTS, CLAUDE_LAUNCH_MODES, CODEX_EFFORTS, CODEX_LAUNCH_MODES };
+export type { ClaudeLaunchMode, CodexLaunchMode };
 
 /**
  * The permission flag each other agent's own command line takes, read from its `--help` in an isolated HOME on
@@ -260,9 +250,7 @@ export function modelDraftAfterSync(kind: string, draft: string, model: string):
 }
 
 export function launchArgs(kind: string, modes: LaunchModes, choices: LaunchChoices = {}): string[] | undefined {
-  const args: string[] = [...permissionArgs(kind, modes.agentPermissions[kind])];
-  if (kind === "claude" && modes.claudeLaunchMode !== "default") args.push("--permission-mode", modes.claudeLaunchMode);
-  if (kind === "codex" && modes.codexLaunchMode !== "default") args.push(...CODEX_ARGS[modes.codexLaunchMode]);
+  const args: string[] = [...permissionArgs(kind, modes.agentPermissions[kind]), ...launchModeArgs(kind, modes)];
   const can = launchCapabilities(kind);
   const { model, effort } = validSelection(kind, choices.model ?? "", choices.effort ?? "");
   if (model) args.push("--model", model);

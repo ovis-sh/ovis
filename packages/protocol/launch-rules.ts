@@ -165,3 +165,62 @@ export function launchArgsFault(kind: string, args: readonly string[]): string |
   }
   return null;
 }
+
+/** Claude Code's `--permission-mode` choices; "default" leaves the flag out */
+export const CLAUDE_LAUNCH_MODES = ["default", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"] as const;
+export type ClaudeLaunchMode = (typeof CLAUDE_LAUNCH_MODES)[number];
+
+/** Codex's `/approvals` presets, each a sandbox and an approval policy; "default" leaves both out */
+export const CODEX_LAUNCH_MODES = ["default", "readOnly", "auto", "fullAccess"] as const;
+export type CodexLaunchMode = (typeof CODEX_LAUNCH_MODES)[number];
+
+const CODEX_MODE_ARGS: Readonly<Record<CodexLaunchMode, readonly string[]>> = {
+  default: [],
+  readOnly: ["--sandbox", "read-only", "--ask-for-approval", "on-request"],
+  auto: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
+  fullAccess: ["--sandbox", "danger-full-access", "--ask-for-approval", "never"],
+};
+
+/** Settings → Permissions' choices as they are stored: checked here, since another version may have written them */
+export interface SavedLaunchModes {
+  readonly claudeLaunchMode?: unknown;
+  readonly codexLaunchMode?: unknown;
+}
+
+/** The flags of the mode saved for Claude Code or Codex; none for "default", an unknown value or another agent */
+export function launchModeArgs(kind: string, saved: SavedLaunchModes): readonly string[] {
+  if (kind === "claude") {
+    const mode = CLAUDE_LAUNCH_MODES.find((known) => known === saved.claudeLaunchMode) ?? "default";
+    return mode === "default" ? [] : ["--permission-mode", mode];
+  }
+  if (kind === "codex") return CODEX_MODE_ARGS[CODEX_LAUNCH_MODES.find((known) => known === saved.codexLaunchMode) ?? "default"];
+  return [];
+}
+
+/** The flags that name a mode themselves. A profile or a settings file only holds one: the saved mode's flags outrank it. */
+const MODE_FLAGS: Readonly<Record<string, readonly string[]>> = {
+  claude: ["--permission-mode", "--dangerously-skip-permissions"],
+  codex: ["--sandbox", "-s", "--ask-for-approval", "-a", "--approve-for-me", "--full-auto", "--yolo", "--dangerously-bypass-approvals-and-sandbox"],
+};
+const CODEX_MODE_CONFIG = /^\s*(["']?)(?:approval_policy|sandbox_mode)\1\s*=/u;
+
+function namesLaunchMode(kind: string, args: readonly string[]): boolean {
+  const options = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+  const flags = MODE_FLAGS[kind] ?? [];
+  return options.some((arg, at) => {
+    if (flags.some((flag) => arg === flag || arg.startsWith(flag.startsWith("--") ? `${flag}=` : flag))) return true;
+    if (kind !== "codex") return false;
+    const config = arg === "-c" || arg === "--config" ? options[at + 1] : /^(?:-c=?|--config=)(.+)$/su.exec(arg)?.[1];
+    return config !== undefined && CODEX_MODE_CONFIG.test(config);
+  });
+}
+
+/**
+ * An agent an SDK or CLI call starts, in the mode the person saved for it where the call names none. The caller's own
+ * mode stays as given. Only the stored settings are read, so nothing else in a request changes the mode added here.
+ */
+export function withSavedLaunchMode<Agent extends { kind: string; args?: string[] }>(agent: Agent, saved: SavedLaunchModes): Agent {
+  const mode = launchModeArgs(agent.kind, saved);
+  const given = agent.args ?? [];
+  return mode.length === 0 || namesLaunchMode(agent.kind, given) ? agent : { ...agent, args: [...mode, ...given] };
+}

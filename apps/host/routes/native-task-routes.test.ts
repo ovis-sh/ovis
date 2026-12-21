@@ -3,12 +3,15 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
+import { withSavedLaunchMode } from "../../../packages/protocol/launch-rules.ts";
 import type { NativeTask } from "../../../packages/protocol/native-task.ts";
+import type { SharedPreferences } from "../../../packages/protocol/preferences.ts";
 import { createOvisClient } from "../../../packages/sdk/index.ts";
 import { invokeSurface } from "../../../packages/sdk/surface.ts";
 import * as herdr from "../herdr/client.ts";
 import * as claude from "../agents/claude/claude-selection.ts";
 import * as agy from "../panes/agy-selection.ts";
+import type { AgentLaunch } from "../core/index.ts";
 import { NativeTasks } from "../core/native-tasks.ts";
 import { DelegationBook } from "../core/delegations.ts";
 import { nativeTaskRoutes } from "./native-task-routes.ts";
@@ -26,10 +29,13 @@ type Harness = typeof harnesses[number];
 function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex") {
   const nativeTasks = new NativeTasks(dir);
   const state = { drive: true, readOnly: false, agentStarted: true, replaceWorker: false, session: "first", runtime: "r1", creates: 0, launches: 0, bridge: false,
-    workspace: "w", status: "idle", background: false, failed: false, waiting: false, owner: true, cwd: process.cwd() };
+    workspace: "w", status: "idle", background: false, failed: false, waiting: false, owner: true, cwd: process.cwd(),
+    saved: {} as SharedPreferences["settings"] };
   const orders: string[] = [];
-  const agents = { launch: async (pane: string, launch: { kind: string }) => {
+  const launched: AgentLaunch[] = [];
+  const agents = { asSaved: (agent: AgentLaunch) => withSavedLaunchMode(agent, state.saved), launch: async (pane: string, launch: AgentLaunch) => {
     expect([pane, launch.kind]).toEqual(["B", worker]);
+    launched.push(launch);
     state.launches++;
     return state.agentStarted ? { agent_started: true } : { agent_started: false, error: { code: "agent_start_failed" } };
   } };
@@ -87,8 +93,30 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
       return response;
     },
   } });
-  return { client, state, orders, created, delegations, nativeTasks, accepted: accepted.promise, acceptedAgain: acceptedAgain.promise };
+  return { client, state, orders, launched, created, delegations, nativeTasks, accepted: accepted.promise, acceptedAgain: acceptedAgain.promise };
 }
+
+describe("the saved launch mode", () => {
+  const saved = { claudeLaunchMode: "auto", codexLaunchMode: "readOnly" };
+  const args = { claude: ["--permission-mode", "auto"], codex: ["--sandbox", "read-only", "--ask-for-approval", "on-request"], agy: undefined };
+
+  it.each(harnesses)("starts a new %s task in the mode the person saved for it", async agent => {
+    const { client, state, launched, created, accepted } = host(undefined, "codex", agent);
+    state.saved = saved;
+    created.resolve();
+    await client.tasks.start({ ...input, agent });
+    await accepted;
+    expect(launched).toEqual([{ kind: agent, ...(args[agent] && { args: args[agent] }) }]);
+  });
+
+  it.each(harnesses)("starts a spawned %s session in the mode the person saved for it", async agent => {
+    const { client, state, launched, created } = host(undefined, "codex", agent);
+    state.saved = saved;
+    created.resolve();
+    await client.sessions.spawn({ workspaceId: "w", agent, label: "Review" });
+    expect(launched).toEqual([{ kind: agent, ...(args[agent] && { args: args[agent] }) }]);
+  });
+});
 
 describe("native task lifecycle", () => {
   it("assigns to an existing Agy once with its current permissions and keeps a report across restart", () =>
