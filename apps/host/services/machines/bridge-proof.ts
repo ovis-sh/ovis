@@ -228,7 +228,9 @@ const posixLook = ({ pid, socket }: LeftoverBridge): string => [
   `named() { head -c 16385 "$1" 2>/dev/null | sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' | head -n 1; }`,
   `at ${pid} was`,
   posixLegacy([socket]),
-  `q=$(named "${posixRegistry({ legacy: true })}/${legacyName(socket)}"); [ -z "$q" ] || at "$q" "is $q"`,
+  `f="${posixRegistry({ legacy: true })}/${legacyName(socket)}"; q=$(named "$f"); [ -z "$q" ] || at "$q" "is $q"`,
+  // no entry there, only where the nearest folder that exists lets its names be looked up
+  'd=$f; while [ -n "$d" ] && [ ! -e "$d" ] && [ ! -L "$d" ]; do d=${d%/*}; done; [ "$d" = "$f" ] || [ ! -x "$d" ] || echo absent',
   `echo "new $(named "${posixRegistry({})}/${legacyName(socket)}")"`,
 ].join("\n");
 const windowsLook = ({ pid, socket }: LeftoverBridge): string => [
@@ -240,7 +242,8 @@ const windowsLook = ({ pid, socket }: LeftoverBridge): string => [
   "function Named($f) { try { (Get-Content -LiteralPath $f -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json).pid } catch {} }",
   `At ${pid} 'was'`,
   windowsLegacy([socket]),
-  `$q = Named (Join-Path "${WINDOWS_REGISTRY}" '${legacyName(socket)}'); if ($q) { At $q "is $q" }`,
+  `$f = Join-Path "${WINDOWS_REGISTRY}" '${legacyName(socket)}'; $q = Named $f; if ($q) { At $q "is $q" }`,
+  "try { [void][IO.File]::GetAttributes($f) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { 'absent' } catch {}",
   `'new ' + (Named (Join-Path "${WINDOWS_BRIDGES}" '${legacyName(socket)}'))`,
 ].join("\n");
 const LEFTOVER_ANSWER_MS = 20_000;
@@ -270,8 +273,8 @@ export async function leftoverNow(ssh: SshConnection, bridge: LeftoverBridge): P
   const last = said.filter((text) => text !== "").at(-1);
   if (was.state !== "gone" || last === undefined || !/^new( \d+)?$/.test(last)) return "runs";
   const entry = legacyEntry(said);
-  if (entry === undefined) return "gone";
-  if (entry === null) return "runs";
+  // no entry sent: none is there only where the PC says so, and a folder it could not look into proves nothing
+  if (!entry) return entry === undefined && said.includes("absent") ? "gone" : "runs";
   // the new bridge's own entry (only it names a channel, and this app's folder names it too), or none this app would take
   if (entry.bridge_key !== undefined || last === `new ${entry.pid}` || entry.socket_path !== bridge.socket || !Number.isSafeInteger(entry.pid) || entry.pid <= 0) return "gone";
   const back = leftoverBridge(entry, bridge.kind);

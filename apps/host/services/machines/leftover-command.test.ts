@@ -3,7 +3,7 @@
  * by a real shell as a person runs it, and that PC's own answer on whether the helper runs, is gone or came back (leftoverNow).
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseLstart, type ProcessBirth, readProcessBirth } from "../../platform/process-owner.ts";
@@ -85,10 +85,10 @@ describe.skipIf(process.platform === "win32")("the older helper's stop command",
   });
 });
 
-type Entries = Partial<Record<"old" | "own", object | string>>;
+type Entries = Partial<Record<"old" | "own", object | string>> & { oldFolder?: (path: string) => void };
 /**
  * A PC whose commands this one's shell runs, with programs of `shims` (name to script) before its own. `entries`: what the
- * folder older releases use, and this app's own, register for SOCKET there.
+ * folder older releases use, and this app's own, register for SOCKET there; `oldFolder` then changes the older one.
  */
 function pcHere(shims: Record<string, string> = {}, entries: Entries = {}): SshConnection {
   const dir = mkdtempSync(join(tmpdir(), "ovis-leftover-"));
@@ -100,6 +100,7 @@ function pcHere(shims: Record<string, string> = {}, entries: Entries = {}): SshC
     mkdirSync(join(dir, folder), { recursive: true });
     writeFileSync(join(dir, folder, legacyName(SOCKET)), typeof entry === "string" ? entry : JSON.stringify(entry));
   }
+  if (entries.oldFolder) { mkdirSync(join(dir, ".config/herdr-web-ui/bridges"), { recursive: true }); entries.oldFolder(join(dir, ".config/herdr-web-ui/bridges")); }
   return { run: async (script: string) => {
     const child = Bun.spawnSync(["sh", "-s"], { stdin: new TextEncoder().encode(`${script}\n`), env: { ...process.env, HOME: dir, PATH: `${dir}:${process.env.PATH}` }, stdout: "pipe", stderr: "pipe" });
     if (child.exitCode !== 0) throw new Error(child.stderr.toString());
@@ -177,6 +178,19 @@ describe.skipIf(process.platform === "win32")("whether the older helper is gone,
     });
   }
 
+  it("keeps it when the old folder could not be looked into, and lets it go when that folder holds no entry", async () => {
+    const first = await helper(), again = await helper();
+    const was = leftoverBridge(registered(first.pid, ownBirth(first.pid)), "posix"), old = registered(again.pid, ownBirth(again.pid));
+    first.kill(9); await first.exited;
+    const closed = (path: string) => { chmodSync(path, 0); cleanups.push(() => chmodSync(path, 0o700)); };
+    // root looks into a closed folder all the same
+    if (process.getuid!() !== 0) expect(await leftoverNow(pcHere({}, { old, oldFolder: closed }), was)).toBe("runs");
+    // a link that leads nowhere
+    expect(await leftoverNow(pcHere({}, { oldFolder: (path) => { rmSync(path, { recursive: true }); symlinkSync(path, path); } }), was)).toBe("runs");
+    expect(await leftoverNow(pcHere({}, { oldFolder: () => {} }), was)).toBe("gone");
+    expect(await leftoverNow(pcHere(), was)).toBe("gone");
+  });
+
   it("keeps it when the PC cannot tell: no working ps, no known system, a birth of another platform, no answer", async () => {
     const child = await helper();
     const dead = await helper();
@@ -196,12 +210,13 @@ describe.skipIf(process.platform === "win32")("whether the older helper is gone,
     const handle = registered(4321, { platform: "win32", value: "1734000000000", source: "handle" });
     const now = (said: string, of: typeof cim) => leftoverNow(windows(said), leftoverBridge(of, "windows"));
     const whole = (was: string, ...more: string[]) => [was, ...more, "", "new 99", ""].join("\n");
-    expect(await now(whole("was none"), cim)).toBe("gone");
+    expect(await now(whole("was none", "absent"), cim)).toBe("gone");
+    expect(await now(whole("was none"), cim)).toBe("runs");
     expect(await now(whole("was win32 R 1734000000000"), cim)).toBe("runs");
-    expect(await now(whole("was win32 R 1734000009000"), cim)).toBe("gone");
+    expect(await now(whole("was win32 R 1734000009000", "absent"), cim)).toBe("gone");
     // a birth read through the process's handle can be an hour off CIM's (process-owner.ts): within it nothing is proved
     expect(await now(whole("was win32 R 1734003600000"), handle)).toBe("runs");
-    expect(await now(whole("was win32 R 1734009000000"), handle)).toBe("gone");
+    expect(await now(whole("was win32 R 1734009000000", "absent"), handle)).toBe("gone");
     expect(await now(whole(""), cim)).toBe("runs");
     expect(await now(whole("was win32 R later"), cim)).toBe("runs");
     // an answer cut short

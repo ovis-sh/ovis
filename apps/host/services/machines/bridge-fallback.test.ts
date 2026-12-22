@@ -64,7 +64,7 @@ function pcs() {
       leftoverAsked.push(Number(at[1]));
       const said = await (leftovers.get(this.target.destination) ?? (() => ""))(Number(at[1]));
       const old = said === "none" ? cameBack.get(this.target.destination) : undefined;
-      return [`was ${said}`, ...(old ? [registryLine(old), `is ${old.pid} linux S ${old.birth!.value}`] : []), "new 31025"].join("\n");
+      return [`was ${said}`, ...(old ? [registryLine(old), `is ${old.pid} linux S ${old.birth!.value}`] : ["absent"]), "new 31025"].join("\n");
     }
     const descriptor = bridges.get(this.target.destination)!;
     const key = hostKeys.get(this.target.destination) ?? `ssh-ed25519 AAAA${this.target.destination}`;
