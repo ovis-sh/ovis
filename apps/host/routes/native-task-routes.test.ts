@@ -308,7 +308,8 @@ describe("native task lifecycle", () => {
   it("sends nothing while it cannot read which process is in front, and waits on for the one it was told about", async () => {
     for (const processes of ["fails", "empty"] as const) for (const then of ["same", "replaced", "never read"] as const) {
       const { state, orders, answered, looked } = await atTrust();
-      const waits = { state: "opening", waiting: true, reason: "task_folder_trust" };
+      // the trust was given: what a person is still needed for is another reason
+      const waits = { state: "opening", waiting: true, reason: "task_target_unconfirmed" };
       // the first agent was quit, and another one with a conversation of its own is there: no read tells them apart
       state.processes = processes;
       answered();
@@ -320,7 +321,7 @@ describe("native task lifecycle", () => {
       if (then === "replaced") state.pid = 789;
       const last = await looked();
       if (then === "same") expect(last).toMatchObject({ state: "accepted", waiting: false });
-      else expect(last).toMatchObject({ state: "needs_terminal", waiting: false, reason: then === "replaced" ? "task_target_unconfirmed" : "task_folder_trust" });
+      else expect(last).toMatchObject({ state: "needs_terminal", waiting: false, reason: "task_target_unconfirmed" });
       expect(orders).toHaveLength(then === "same" ? 1 : 0);
       mock.restore();
     }
@@ -339,7 +340,7 @@ describe("native task lifecycle", () => {
       else {
         expect(read).toMatchObject({ state: "opening", waiting: true });
         spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 60_000);
-        expect(await looked()).toMatchObject({ state: "needs_terminal", reason: "task_folder_trust" });
+        expect(await looked()).toMatchObject({ state: "needs_terminal", reason: "task_target_unconfirmed" });
       }
       expect(orders).toHaveLength(begun === "before" ? 1 : 0);
       mock.restore();
@@ -351,7 +352,7 @@ describe("native task lifecycle", () => {
       const { state, orders, answered, looked } = await atTrust(undefined, h => { h.state.start = atWait; });
       state.start = later;
       answered();
-      expect(await looked()).toMatchObject({ state: "opening", waiting: true, reason: "task_folder_trust" });
+      expect(await looked()).toMatchObject({ state: "opening", waiting: true, reason: "task_target_unconfirmed" });
       expect(orders).toEqual([]);
       if (atWait !== null) {
         // the read works again, and it is the process the wait began on
@@ -359,7 +360,7 @@ describe("native task lifecycle", () => {
         expect(await looked()).toMatchObject({ state: "accepted", waiting: false });
       } else {
         spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 60_000);
-        expect(await looked()).toMatchObject({ state: "needs_terminal", waiting: false, reason: "task_folder_trust" });
+        expect(await looked()).toMatchObject({ state: "needs_terminal", waiting: false, reason: "task_target_unconfirmed" });
       }
       expect(orders).toHaveLength(atWait === null ? 0 : 1);
       mock.restore();
