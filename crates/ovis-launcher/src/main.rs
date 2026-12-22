@@ -28,7 +28,11 @@ use std::time::{Duration, Instant};
 const USAGE: &str = "Usage: ovis-launcher PLAN-COMMAND [ARGS...]   (the server's launch-plan entry: `bun <root>/apps/host/launch-plan.ts` or `<root>/ovis-server launch-plan`)";
 /// What OVIS_LAUNCHER_PROTOCOL tells the server: a server of a later release keeps speaking this one to an older launcher.
 /// 2: runs an installed binary's release (the plan's `binary`) and points its link at it (apps/host/services/updates/binary-updates.ts).
-const PROTOCOL: &str = "2";
+/// 3: OVIS_UPDATE_NOTICE names no path, since the server shows it to every device (apps/host/platform/shown-failure.ts).
+const PROTOCOL: &str = "3";
+/// What the app says of a server that gave no reason; its console has it (apps/host/platform/shown-failure.ts says the same).
+const FAILED_START: &str =
+    "The new bridge failed its startup health check. Ovis's console or log on the PC says why.";
 const READY_WITHIN: Duration = Duration::from_secs(20);
 /// The server drains for up to 2 s before it exits (apps/host/index.ts); past this it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(6);
@@ -550,7 +554,7 @@ impl Launcher {
         Err(if stopping() {
             "Ovis is stopping".into()
         } else {
-            refusal.unwrap_or_else(|| "The new bridge failed its startup health check.".into())
+            refusal.unwrap_or_else(|| FAILED_START.into())
         })
     }
 
@@ -737,7 +741,9 @@ impl Launcher {
         let mut notice = format!("The update stopped {ROLLBACK_AFTER} times within {} minutes of starting. Previous version restored.", TRIAL_WINDOW.as_secs() / 60);
         // the restored release runs either way; what would make the next start or check take the update again is said
         if let Err(error) = self.put_back(&trial.before) {
-            notice.push_str(&format!(" What records it could not be put back ({error}), so the next start may run the update again."));
+            // the error can name the link's path, which stays on the console
+            eprintln!("What records the restored version could not be put back: {error}");
+            notice.push_str(" What records it could not be put back, so the next start may run the update again.");
         }
         if let Err(error) = write_private(
             &self.plan.state_dir.join("failed.json"),
@@ -770,23 +776,24 @@ impl Launcher {
 
     /// Records `next` as the release that runs: current.json for a checkout's update, the link for an installed binary's.
     /// The link moves only from where it pointed when the update started, to a release still there: an installer that
-    /// ran meanwhile owns it, and may have removed the update's folder.
+    /// ran meanwhile owns it, and may have removed the update's folder. The error becomes the update's notice: no path in it.
     fn record(&self, next: &Release, record: &Value, before: &Record) -> Result<(), String> {
         match &self.plan.binary {
             Some(binary) => {
                 let unmoved = matches!(before, Record::Link(Some(target)) if fs::read_link(&binary.link).ok().as_ref() == Some(target));
                 if !unmoved || !binary.holds(&next.directory) {
-                    return Err(format!(
-                        "{} was changed by another install while the update started.",
-                        binary.link.display()
-                    ));
+                    eprintln!("{} does not name the release from before the update, or the update's folder is gone.", binary.link.display());
+                    return Err(
+                        "Another install changed this Ovis while the update started.".into(),
+                    );
                 }
                 platform::point_link(&binary.link, &binary.target(&next.directory)).map_err(
                     |error| {
-                        format!(
-                            "{} could not be pointed at the update ({error}).",
+                        eprintln!(
+                            "{} could not be pointed at the update: {error}",
                             binary.link.display()
-                        )
+                        );
+                        "The install could not be pointed at the update. Ovis's console or log on the PC says why.".into()
                     },
                 )
             }
