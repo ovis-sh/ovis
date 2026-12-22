@@ -111,5 +111,49 @@
       "after": "false",
       "breaks": "nothingWrongWasSeen"
     }
+  ],
+  "formal/relay-resume-adapter.tla.ts": [
+    {
+      "name": "a-copy-goes-before-its-receipt",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "this.copies[0].n <= acknowledged",
+      "after": "this.copies[0].n <= acknowledged + 1n",
+      "breaks": "peerReadsEachFrameOnce"
+    },
+    {
+      "name": "a-late-failure-parks-the-pump",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "      if (this.carrier && this.carrier !== carrier) return;\n",
+      "after": "",
+      "breaks": "pumpWaitsForAWrite"
+    },
+    {
+      "name": "a-held-frame-is-numbered",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "    if (!this.carrier && this.keeping) return this.park()",
+      "after": "    if (!this.carrier && this.keeping && bytes[1] === FrameType.RECEIVED) return this.park()",
+      "breaks": "heldFramesHaveNoNumber"
+    },
+    {
+      "name": "a-waiting-receipt-is-sent",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "bytes[1] === FrameType.RECEIVED ? undefined : this.submit(bytes)",
+      "after": "this.submit(bytes)",
+      "breaks": "waitingReceiptIsDropped"
+    },
+    {
+      "name": "an-old-replay-ends-the-live-carrier",
+      "target": "packages/mux/relay-resume.ts",
+      "before": ".catch(() => { if (this.carrier === carrier) this.lost(); });",
+      "after": ".catch(() => { this.lost(); });",
+      "breaks": "oldWritesEndNothing"
+    },
+    {
+      "name": "a-lost-replay-starts-the-clock",
+      "target": "packages/mux/relay-resume.ts",
+      "before": "      if (this.carrier !== carrier) return false;\n",
+      "after": "",
+      "breaks": "clockStopsWhileHeld"
+    }
   ]
 }

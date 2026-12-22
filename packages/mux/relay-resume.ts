@@ -11,7 +11,6 @@
  * waited in a pane go out.
  */
 import type { ResumeAnswer, ResumeClient, ResumeAttempt, ResumeLane, ResumeRefusalCode, ResumeTrafficKeys } from "../crypto/resume-keys.ts";
-import { parseResumeAnswer } from "../crypto/resume-keys.ts";
 import { MUX_FLIGHT } from "./relay-mux-engine.ts";
 import type { MuxClock, MuxEngine } from "./relay-mux-engine.ts";
 import { decodeFrame, encodeFrame, FrameType } from "./relay-mux.ts";
@@ -434,7 +433,7 @@ export class ClientResumeLane {
       return { kind: "end" };
     }
     this.attempt.took(this, result.keys);
-    return { kind: "taken", keys: result.keys, peer: parseResumeAnswer(text)! };
+    return { kind: "taken", keys: result.keys, peer: result.answer };
   }
 
   /** An `e2ee_resume_refused` on this lane's socket: that lane ends, and nothing else. False when it was not this lane's to read. */

@@ -6,10 +6,12 @@
  * one Node process amortizes the ~4-5s Node realm preparation across the whole suite.
  *
  * Protocol: emits one JSON line per requested model to stdout. A request is a model's path, or `<path>::<mutant>` for
- * that model over the target as `formal/mutants.json` breaks it. The mutant lives in memory: no source file is written.
+ * that model over the target as `formal/mutants.json` breaks it. The mutant lives in a temporary folder of its own: no
+ * file of the repository is written.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // tla's prepare-fast.js reads `Intl.DurationFormat.supportedLocalesOf` and, since 0.0.24, an instance's
@@ -51,14 +53,11 @@ function parseArgs(argv) {
 
 const RELATIVE_IMPORT = /(?:from|import)\s*\(?\s*"(\.{1,2}\/[^"]+\.ts)"/g;
 
-/**
- * Every file `model` reads, by absolute path, with the mutant's one site changed in its target: once `compile` is given
- * a file's text it reads nothing from disk, so the imports and the compiler options go along.
- */
+/** Every file of the repository `model` reads, by absolute path, with the mutant's one site changed in its target. */
 function mutantFiles(model, name) {
   const mutant = JSON.parse(readFileSync(resolve("formal/mutants.json"), "utf8"))[model]?.find((entry) => entry.name === name);
   if (!mutant) throw new Error(`formal/mutants.json names no mutant ${name} of ${model}`);
-  const files = new Map(["formal/tsconfig.json", "tsconfig.json"].map((config) => [resolve(config), readFileSync(resolve(config), "utf8")]));
+  const files = new Map(["formal/tsconfig.json", "tsconfig.json", "package.json"].map((config) => [resolve(config), readFileSync(resolve(config), "utf8")]));
   const queue = [resolve(model)];
   for (const path of queue) {
     // a comment can name a file that is not there; `compile` reports an import that is
@@ -71,6 +70,21 @@ function mutantFiles(model, name) {
   const parts = files.get(target)?.split(mutant.before) ?? [];
   if (parts.length !== 2) throw new Error(`mutant ${name}: its text must occur once in ${mutant.target}, which ${model} must import`);
   return files.set(target, parts.join(mutant.after));
+}
+
+/**
+ * The mutant's files in a folder laid out like the repository, with its packages linked. `compile` can take files in
+ * memory, but it then finds a package by its `exports` alone, and no file named without its extension.
+ */
+function writeMutant(files) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ovis-mutant-")));
+  for (const [path, text] of files) {
+    const copy = join(root, relative(process.cwd(), path));
+    mkdirSync(dirname(copy), { recursive: true });
+    writeFileSync(copy, text);
+  }
+  symlinkSync(resolve("node_modules"), join(root, "node_modules"), "dir");
+  return root;
 }
 
 function formatTrace(violation, formatValue) {
@@ -101,9 +115,11 @@ async function main() {
     const [model, mutant] = file.split("::");
     const fullPath = resolve(model);
     const compileStart = performance.now();
+    let root;
     try {
       const source = readFileSync(fullPath, "utf8");
-      const compiled = await compile({ source, fileName: fullPath, ...(mutant ? { files: mutantFiles(model, mutant) } : {}) });
+      root = mutant && writeMutant(mutantFiles(model, mutant));
+      const compiled = await compile({ source, fileName: root ? join(root, model) : fullPath });
       const compileMs = performance.now() - compileStart;
       const notes = Array.isArray(compiled.notes) ? compiled.notes.map(String) : [];
       const exportCounts = compiled.exportCounts ?? null;
@@ -179,6 +195,8 @@ async function main() {
           failure: error instanceof Error ? error.message : String(error),
         })}\n`,
       );
+    } finally {
+      if (root) rmSync(root, { recursive: true, force: true });
     }
   }
 }
