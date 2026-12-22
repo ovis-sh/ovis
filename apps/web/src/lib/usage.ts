@@ -108,6 +108,9 @@ export function planForPane(agent: string | null | undefined, provider: string |
   return providerForAgent(agent) ?? (provider && Object.hasOwn(PLAN_PROVIDER, provider) ? PLAN_PROVIDER[provider]! : null);
 }
 
+/** The plans whose panes the server names the account of (ConversationMetadata.usage_key). */
+const PANE_NAMES_ACCOUNT: ReadonlySet<UsageProviderId> = new Set(["claude"]);
+
 export function composerUsage(
   providers: readonly ProviderUsage[],
   agent: string | null,
@@ -127,8 +130,8 @@ export function composerUsage(
     const own = providers.find((usage) => usage.key === usageKey);
     return accounts.find((usage) => usage.key === usageKey || usage.sourceKeys?.includes(usageKey) || (own?.same_account !== undefined && usage.same_account === own.same_account));
   }
-  // Claude's server names the account; with several signed in (a hidden one too) and none named, none is guessed
-  return providerId === "claude" && mergeDuplicateUsage(providers).filter((usage) => usage.id === "claude").length > 1 ? undefined : accounts[0];
+  // with several signed in (a hidden one too) and none named, none is guessed
+  return PANE_NAMES_ACCOUNT.has(providerId) && mergeDuplicateUsage(providers).filter((usage) => usage.id === providerId).length > 1 ? undefined : accounts[0];
 }
 
 export function statusWindows(usage: ProviderUsage): UsageWindow[] {
