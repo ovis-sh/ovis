@@ -239,7 +239,8 @@ const PASTE_SIGNS: Readonly<Record<string, (sent: string) => RegExp>> = {
   },
   codex: (sent) => {
     const characters = Array.from(lineFeeds(sent)).length;
-    if (characters > 1000) return new RegExp(`^\\[Pasted Content ${characters} chars\\]$`, "u");
+    // numbered when the box has another one of that length
+    if (characters > 1000) return new RegExp(`^\\[Pasted Content ${characters} chars\\](?: #\\d+)?$`, "u");
     return PICTURE_PATH.test(sent.trim()) ? /^\[Image #\d+\]$/u : /(?!)/u;
   },
 };
@@ -265,6 +266,22 @@ export function queueBoxHolds(agent: string | null, screen: string, sent: string
     const shown = inkOf(rows.join(""));
     return shown === ours || PASTE_SIGNS[agent!]!(sent).test(signOf(rows)) || (cut && shown !== "" && ours.endsWith(shown));
   });
+}
+
+/**
+ * What the box shows once `sent` was typed behind what it held on the screen `before`: it ends with it, has more behind it,
+ * or neither. The rows under the box are left out: a status line may end with a short text too.
+ */
+export function queueBoxEnds(agent: string | null, before: string, screen: string, sent: string): "ours" | "more" | "other" {
+  const inkIn = (rows: string[] = []): string => inkOf(rows.join(""));
+  const held = inkIn(queueBoxes(agent, before)[0]?.rows), ours = inkOf(sent), boxes = queueBoxes(agent, screen);
+  const looks = boxes.filter(({ rows }) => rows.length === boxes[0]!.rows.length).map(({ rows, cut }) => {
+    const shown = inkIn(rows), sign = signOf(rows);
+    if (shown === held) return "other";
+    if (shown.endsWith(ours) || (cut && shown !== "" && ours.endsWith(shown)) || PASTE_SIGNS[agent!]!(sent).test(sign.slice(sign.lastIndexOf("[")))) return "ours";
+    return shown.startsWith(held + ours) ? "more" : "other";
+  });
+  return looks.find((look) => look !== "other") ?? "other";
 }
 
 /** What a box that held our paste alone shows now: that, our paste with something typed after it, or neither. */

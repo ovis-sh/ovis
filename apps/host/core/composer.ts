@@ -47,6 +47,7 @@ import { claudeForegroundWaiting } from "../agents/claude/claude-store.ts";
 import { type GrokBeforeSend, grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import { claudeBox, claudeBoxHolds, claudeBoxWords, type ClaudeInput } from "./claude-box.ts";
 import { type ClaudeBox, claudeCheckSays, type ClaudeInputLook, claudeLookSays, ClaudeRedraw } from "./claude-redraw.ts";
+import { keyedLine } from "./keyed-line.ts";
 import { withFinalConfirm } from "./target-guard.ts";
 import { drawsColour, inputRowState, POWERLINE_WORKING_RULE, readsTypedDraft, screenFromAnsi, typedDraft } from "../../../packages/protocol/input-row.ts";
 import { openCodeEditor } from "../../../packages/protocol/opencode-input.ts";
@@ -1337,7 +1338,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           if (error.code !== "agent_not_found" && error.code !== "agent_not_ready" && !queuedOnly) throw error;
         }
       }
-      if (fromTerminal && !sentText.includes("\n") && sentText.length > TYPED_LINE_MAX) {
+      const line = fromTerminal ? await keyedLine(paneId, closeMention(sentText)) : undefined;
+      if (fromTerminal && !line && !sentText.includes("\n") && sentText.length > TYPED_LINE_MAX) {
         try {
           inTime();
           const sentAt = Date.now();
@@ -1372,13 +1374,18 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           throw new HerdrError("submit_partial", FALLBACK_ENTER_WITHHELD_MESSAGE);
         }
       }
+      if (line) {
+        await line.shown();
+        await settlePaste(Promise.resolve());
+      }
       const sentAt = Date.now();
       let enterAttempted = false;
       try {
         authorize();
         enterAttempted = true;
-        await inputController.sendKeys(activeWriter, paneId, ["Enter"], { guard: mayType, confirm: codexTarget ? confirmTarget : undefined });
+        await inputController.sendKeys(activeWriter, paneId, ["Enter"], { guard: mayType, confirm: line?.holds ?? (codexTarget ? confirmTarget : undefined) });
       } catch (error) {
+        if (line && refused === undefined && error instanceof HerdrError && error.code === "cancelled") throw line.unsent();
         const enterWithheld = !enterAttempted
           || (error instanceof HerdrError && error.code === "cancelled")
           || refusedFirstWrite(error);
@@ -1387,6 +1394,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         }
         refusal(error);
       }
+      await line?.left();
       if (!fromTerminal) await confirmGrokQueue(closeMention(sentText));
       noteSubmitted(paneId, sentText, recorded(command), sentAt);
     } catch (error) {
