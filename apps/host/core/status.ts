@@ -60,6 +60,7 @@ import { onChatSubmitted } from "../panes/command-sends.ts";
 import { forgetPromptAsking, type OmpLookups, promptWaitEnded } from "../panes/prompt-askings.ts";
 import { currentPrompt, onPromptAnswering, waitingCard } from "../panes/prompt-read.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
+import { keepPaneMutes } from "../services/notify/pane-mutes-file.ts";
 import { createPushService, defaultStateDir } from "../services/notify/push.ts";
 import type { AlertTiming } from "../services/notify/push-payload.ts";
 import { SessionPlans } from "../panes/session-plan.ts";
@@ -164,6 +165,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     },
     onAlertDelivered: () => options.telemetry?.tally("alerts_delivered"),
   }), service => service.resetLocal());
+  const mutes = keepPaneMutes(options.stateDir ?? defaultStateDir(), preferences);
   const stopMutes = preferences.subscribe(() => push.mutesChanged());
 
   // on herdr-core every status is the program's own report (completion.ts reportedOnly)
@@ -595,6 +597,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     views.frame(id, status, finishes.status(id, status), about);
   const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, clientSnapshot, { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
   if (machines && options.herdrProfiles) machines.watchHerdrProfiles(options.herdrProfiles);
+  machines?.subscribe((event) => { mutes.heard(event); }, { internal: true });
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));
 
   const desktopActivity = options.desktopActivity === true ? trackDesktopActivity({
@@ -1113,7 +1116,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     drain: (paneId: string): void => { drainPending(paneId); },
   };
   const collector = startStatusCollector(...statusCollectorArgs({
-    onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate,
+    onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, mutes, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate,
     get waits() { return waits; }, get cards() { return cards; }, get ownStatus() { return ownStatus; }, get verification() { return verification; }, get bridgeAgents() { return bridgeAgents; }, get stopped() { return stopped; },
     get holderLostAt() { return holderLostAt; }, set holderLostAt(next) { holderLostAt = next; },
   }));
@@ -1165,6 +1168,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     desktopActivity?.stop();
     untrackOpenCode();
     stopMutes();
+    mutes.stop();
     stopSubmitted();
     stopAnswered();
     stopServed();

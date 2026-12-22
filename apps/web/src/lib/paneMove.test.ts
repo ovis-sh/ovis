@@ -3,7 +3,8 @@ import { paneStorageId, type Machine } from "../../../../packages/protocol/machi
 import { ComposerDraftStore, SEND_LEASE_MS } from "./composerDraft.ts";
 import { ReplyCommentStore } from "./replyComments.ts";
 import { PaneLifetimes, paneLifetimes } from "./paneLifetime.ts";
-import { carryPaneState, movedView } from "./paneMove.ts";
+import { carryMovedPane, carryPaneState, movedView } from "./paneMove.ts";
+import { currentPaneMutes, setPaneMutes } from "./paneMutes.ts";
 import { readTerminalDraft, setTerminalDraftSending, writeTerminalDraft } from "./terminalDraft.ts";
 function fixture() {
   const data = new Map<string, string>();
@@ -347,4 +348,15 @@ it("carries the card text another tab stored over this tab's older cached copy, 
   expect(data.get("ovis:card-text:w16:p2")).toBeUndefined();
   expect(getMemoryCardText("w15:p1")).toBeUndefined();
   expect(getMemoryCardText("w16:p2")).toBeUndefined();
+});
+it("keeps a muted pane muted under its new ID, and mutes no pane that was not", () => {
+  setPaneMutes([paneStorageId("local", "w1:p1")]);
+  try {
+    carryMovedPane("local", "w1:p1", "w2:p1");
+    expect(currentPaneMutes()).toEqual([paneStorageId("local", "w2:p1")]);
+    // heard again (each tab hears it), or for a pane nobody muted: the server may have moved the mute already
+    carryMovedPane("local", "w1:p1", "w2:p1");
+    carryMovedPane("local", "w1:p9", "w3:p1");
+    expect(currentPaneMutes()).toEqual([paneStorageId("local", "w2:p1")]);
+  } finally { setPaneMutes(null); }
 });

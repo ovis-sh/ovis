@@ -16,6 +16,7 @@ import type { SessionManager } from "./session-manager.ts";
 import type { Finishes } from "../panes/finishes.ts";
 import { openCodeVerificationCheckpoint } from "../panes/opencode-native.ts";
 import type { AgentNews, MachineManager } from "../services/machines/machines.ts";
+import type { keepPaneMutes } from "../services/notify/pane-mutes-file.ts";
 import type { ownStatuses } from "../panes/own-status.ts";
 import type { PushService } from "../services/notify/push-payload.ts";
 import type { createStatusHub } from "./status.ts";
@@ -39,6 +40,7 @@ export type StatusCollectorHub = {
   readonly waitingOn: (paneId: string) => boolean;
   readonly resting: (paneId: string, agent: string | null | undefined, status: AgentStatus) => AgentStatus;
   readonly push: PushService;
+  readonly mutes: ReturnType<typeof keepPaneMutes>;
   readonly logPushError: (error: unknown) => void;
   readonly alertRoster: Map<string, string | null>;
   readonly options: Parameters<typeof createStatusHub>[0]["options"];
@@ -60,7 +62,7 @@ export type StatusCollectorHub = {
 };
 
 export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof startStatusCollector> {
-  const { onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate } = hub;
+  const { onStatus, sessions, broadcastAll, completions, paneStatus, alert, waitingOn, resting, push, mutes, logPushError, alertRoster, options, machines, finishes, paneGone, moveStatus, paneMoved, rawSnapshot, gate } = hub;
   const { lifetime, startup, herdrLive } = sessions;
   return [{
     onStatus, herdrLive,
@@ -75,6 +77,8 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
       alert(paneId, alertStatus("idle", waitingOn(paneId)));
     },
     onBaseline: (panes, newer = new Set(), askedAt = Date.now(), created = new Map(), tabs: readonly TabInfo[] = []) => {
+      // before any alert below asks whether its pane is muted
+      mutes.roster("local", panes, askedAt);
       // A roster may already show a terminal under its new pane ID while its move event is in transit.
       const roster = new Map<string, string | null>();
       for (const pane of panes) {

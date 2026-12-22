@@ -1,5 +1,6 @@
 import { rosterPath } from "@ovis/sdk/host";
 import { collapsedKey } from "../../components/MachineHeader.tsx";
+import { otherPcMutesTold, readOtherPcMutes } from "../otherPcMutes.ts";
 import { keepRosterFeed } from "../rosterFeed.ts";
 import { RosterLedger } from "../rosterLedger.ts";
 import { machineWithPaneStatus } from "../snapshot.ts";
@@ -19,7 +20,7 @@ export function pagePcDeps(): Omit<OtherPcsDeps, "open" | "account"> {
       const socket = new HerdrSocket(defaultUrl(machineId, currentSurface()));
       const stop = keepRosterFeed(socket, transport, {
         ledger,
-        opened: () => events.live(true), lost: () => events.live(false), closed: () => events.live(false), polling: (on) => events.polling(on),
+        opened: () => events.live(true), lost: () => events.live(false), closed: () => events.live(false), polling: (on) => { if (on) void readOtherPcMutes(machineId); events.polling(on); },
         message: (payload, _kept, answer) => {
           if (payload.type === "machines" && answer !== undefined) {
             shown = answer.over(shown);
@@ -28,7 +29,7 @@ export function pagePcDeps(): Omit<OtherPcsDeps, "open" | "account"> {
             const status = payload.message;
             if (status.type === "pane-status") shown = shown.map((machine) => machine.id === payload.machine_id ? machineWithPaneStatus(machine, status) : machine);
             events.message(payload);
-          }
+          } else if (payload.type === "preferences") otherPcMutesTold(machineId, payload.preferences);
         },
         previous: (id) => shown.find((machine) => machine.id === id),
         // a pushed roster this page could not read in full: that PC's own full read takes its place
