@@ -4,6 +4,7 @@
  * reads or writes: each is looked up on it where it is used.
  */
 import { logAccess } from "../platform/connection-diagnostics.ts";
+import type { DeviceStore } from "../services/access/devices.ts";
 import type { AccountMailbox } from "./mailbox.ts";
 import { AccountServiceRefusal } from "./mailbox-parts.ts";
 import { readSnapshot, type ReadOutcome } from "./snapshot-read.ts";
@@ -17,8 +18,13 @@ export type ListingVerdict = "confirmed" | "unreachable" | "readd" | "refused";
 /** A mailbox answer's word on this PC's listing, with the binding and account it was asked for. */
 export interface NamedListing { readonly seq: number; readonly binding: string; readonly account: string; readonly listing: string | null | undefined }
 
-/** What one read uses of its mailbox: the state it reads and writes, and the mailbox's own calls. */
-type SnapshotMailbox = Pick<AccountMailbox, "options" | "stopped" | "pendingError" | "snapshotPage" | "listing" | "listingFresh" | "goneAccount" | "error">;
+/** What one read uses of its mailbox: the state it reads and writes, and the mailbox's own calls. Of the device store: these reads, and three writes (clear the binding, pin the listing, drop listed removals). */
+type SnapshotMailbox = Pick<AccountMailbox, "stopped" | "pendingError" | "snapshotPage" | "listing" | "listingFresh" | "goneAccount" | "error"> & {
+  readonly options: Pick<AccountMailbox["options"], "snapshot"> & {
+    readonly devices: Pick<DeviceStore, "accountRowsMoving" | "serviceBinding" | "linkBinding" | "serviceListing" | "waitClock"
+      | "awaitsFirstListing" | "clearAccountBinding" | "pinServiceListing" | "dropListedRemoved">;
+  };
+};
 
 /** `answer`: what this read's own mailbox call named as the PC's listing (a pull's drain, or askListingNamed). */
 /** `whole`: the account's rows were read whole, or there were none to read, or the service reads none (step2_off): what unreadKey may rest on. */

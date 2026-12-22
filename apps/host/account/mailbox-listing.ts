@@ -5,13 +5,18 @@
  * completion receipt and its stop: each is looked up on it where it is used.
  */
 import type { RelayIdentity } from "../relay/identity.ts";
+import type { DeviceStore } from "../services/access/devices.ts";
 import type { AccountMailbox } from "./mailbox.ts";
 import type { ListingVerdict, NamedListing } from "./mailbox-snapshot.ts";
 import { completed, LISTING_CONFIRMED_MS, listingChanged, type CompletionScope } from "./mailbox-parts.ts";
 import { UNPINNED_CLEAR } from "./pc-binding.ts";
 
-/** What the listing check uses of its mailbox: the state it reads, and the mailbox's own service calls. */
-type ListingMailbox = Readonly<Pick<AccountMailbox, "options" | "stopped" | "completion" | "page" | "confirmCompletion" | "askListing">>;
+/** What the listing check uses of its mailbox: the state it reads, and the mailbox's own service calls. Of the device store: these reads, and two writes (pin the listing, clear the binding). */
+type ListingMailbox = Readonly<Pick<AccountMailbox, "stopped" | "completion" | "page" | "confirmCompletion" | "askListing">> & {
+  readonly options: Pick<AccountMailbox["options"], "identity"> & {
+    readonly devices: Pick<DeviceStore, "account" | "serviceBinding" | "linkBinding" | "serviceListing" | "waitClock" | "pinServiceListing" | "clearAccountBinding">;
+  };
+};
 
 /**
  * The yes that stands for this PC's listing, and the checks that asked for one: every check and every mailbox read that
