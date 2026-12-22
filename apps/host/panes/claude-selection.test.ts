@@ -389,6 +389,53 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
       expect(await target.confirm()).toBe(true);
     });
 
+    describe("beside a record that Claude is just writing, in place", () => {
+      /** Another Claude, in a pane of its own. */
+      const other = () => {
+        const it = live();
+        record(it, { kind: "interactive", sessionId: next });
+        return it;
+      };
+      /** Empties the record of `who`; `write` makes it whole again. */
+      const emptied = (who: number) => {
+        const file = join(root, "sessions", `${who}.json`), whole = readFileSync(file, "utf8");
+        writeFileSync(file, "");
+        return { write: () => writeFileSync(file, whole) };
+      };
+
+      it.each([["the job's worker", () => pid], ["another pane's Claude", other]] as const)("lets the write go, and keeps the conversation, when it is that of %s", async (_whose, who) => {
+        const target = claudeWriteTarget(pane, (await foregroundChoice(pane))?.selection);
+        const { write } = emptied(who());
+        const pause = spyOn(Bun, "sleep").mockImplementationOnce(async () => write());
+        expect(await target.confirm(async () => true)).toBe(true);
+        expect(pause).toHaveBeenCalledTimes(1);
+        expect([target.current(), target.selected(), target.rewritten()]).toEqual([true, true, false]);
+      });
+
+      it("proves nothing with records that stay empty, and waits twice in all for however many", async () => {
+        const all = [other(), other(), other()].map(emptied);
+        const waiting: (() => void)[] = [];
+        let pauses = 0;
+        spyOn(Bun, "sleep").mockImplementation(() => new Promise<void>(go => {
+          // each pause ends once every record waits in it
+          if (waiting.push(go) < all.length) return;
+          pauses++;
+          for (const one of waiting.splice(0)) one();
+        }));
+        expect(await foregroundChoice(pane)).toBeNull();
+        expect([pauses, waiting.length]).toEqual([2, 0]);
+        for (const { write } of all) write();
+        expect((await foregroundChoice(pane))?.value).toBe(moved);
+      });
+
+      it("does not wait for one that a Claude which is gone left behind", async () => {
+        writeFileSync(join(root, "sessions", "5999999.json"), "");
+        const pause = spyOn(Bun, "sleep");
+        expect((await foregroundChoice(pane))?.value).toBe(moved);
+        expect(pause).not.toHaveBeenCalled();
+      });
+    });
+
     it("proves no conversation for a message that came before anyone looked", async () => {
       expect((await foregroundChoice(pane))?.value).toBe(moved);
       expect(await claudeGenerationAt(pane, Date.now() + 60_000)).toBeUndefined();

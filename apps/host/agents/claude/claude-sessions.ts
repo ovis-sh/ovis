@@ -757,9 +757,9 @@ async function jsonFiles(folder: string): Promise<string[]> {
 }
 
 /** A small file's text with the check that it is still the file read; null for one gone since its folder was listed. */
-async function guardedFile(path: string): Promise<{ text: string | null; unchanged: () => boolean } | null> {
+async function guardedFile(path: string, read = (at: string, capture: RecordGuard) => readSmallFile(at, 16 * 1024, capture)): Promise<{ text: string | null; unchanged: () => boolean } | null> {
   let unchanged = () => false;
-  try { return { text: await readSmallFile(path, 16 * 1024, (check) => { unchanged = check; }), unchanged: () => unchanged() }; } catch (error) { if (absent(error)) return null; throw error; }
+  try { return { text: await read(path, (check) => { unchanged = check; }), unchanged: () => unchanged() }; } catch (error) { if (absent(error)) return null; throw error; }
 }
 
 /**
@@ -815,14 +815,18 @@ async function attachedTerminals(configDir: string, pid: number): Promise<Attach
   };
 }
 
-/** The live background workers that run `job` or are watched. Rejects on a live process's record that cannot be read: it may be such a one. */
+/**
+ * The live background workers that run `job` or are watched. Rejects on a live process's record that cannot be read: it may be
+ * such a one. The records are read side by side, so those that Claude is just writing (readPidRecord) cost the list two pauses
+ * of 3 ms in all, however many they are.
+ */
 async function jobWorkers(configDir: string, job: string): Promise<JobWorker[]> {
   const folder = join(configDir, "sessions");
   const workers = await Promise.all((await jsonFiles(folder)).map(async (name): Promise<JobWorker | null> => {
     const pid = Number(name.slice(0, -5));
-    if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !processAlive(pid)) return null;
     try {
-      const file = await guardedFile(join(folder, name));
+      const file = await guardedFile(join(folder, name), readPidRecord);
       if (file === null) return null;
       const record = processRecord(file.text ?? "", pid, "bg");
       if (record === null || (record.unwatched && record.jobId !== job)) return null;
