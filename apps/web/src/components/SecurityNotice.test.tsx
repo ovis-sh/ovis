@@ -59,6 +59,20 @@ describe("SSH bridge security notices", () => {
     expect(button("OK")).toBeDefined();
   });
 
+  it("says Copied only of the command it copied, not of the next PC's", async () => {
+    const copied = spyOn(clipboard, "copyText").mockImplementation(() => Promise.resolve(true));
+    const [mac, linux] = [`ssh-mac-${crypto.randomUUID()}`, `ssh-linux-${crypto.randomUUID()}`];
+    await draw("Mac", mac, { id: mac, leftover_bridge: { command: "kill 111" } });
+    await act(async () => { button("Copy")!.click(); });
+    expect(button("Copied")).toBeDefined();
+    await draw("Linux", linux, { id: linux, leftover_bridge: { command: "kill 222" } });
+    expect(shown()).toContain("kill 222");
+    expect(button("Copied")).toBeUndefined();
+    await act(async () => { button("Copy")!.click(); });
+    expect(button("Copied")).toBeDefined();
+    expect(copied.mock.calls.map(([text]) => text)).toEqual(["kill 111", "kill 222"]);
+  });
+
   it("offers no Copy without a stop command, or on the protected-channel notice", async () => {
     const noCmd = `ssh-old-nocopy-${crypto.randomUUID()}`;
     await draw("Office", noCmd, { id: noCmd, leftover_bridge: { command: null } });
