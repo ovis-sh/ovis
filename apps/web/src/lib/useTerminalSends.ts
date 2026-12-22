@@ -53,7 +53,6 @@ export interface TerminalSendsDeps {
   setChatUnsent: Dispatch<SetStateAction<number>>;
   setDraft: (value: InputDraft | ((previous: InputDraft) => InputDraft)) => void;
   socketRef: RefObject<HerdrSocket | null>;
-  settleInferredNow: () => void;
   stillOpenNote: (open: { pane: string; agent: string; command: string; named: boolean; history: string | undefined }) => string;
   stillOpenRef: RefObject<{ pane: string; agent: string; command: string; named: boolean; history: string | undefined } | null>;
   submitRetention: PaneSubmitRetention | null;
@@ -64,7 +63,7 @@ export interface TerminalSendsDeps {
 
 export function useTerminalSends(deps: TerminalSendsDeps) {
   const { onImmediateSubmit } = deps;
-  const { activeRef, agent, cancelTouchRef, chatView, coarse, composingRef, directTyping, draft, draftHeldForRef, followCursorRef, heldRef, hostRef, inputLine, keyboardHeld, keyboardOwnerRef, keyboardToggleFocusRef, lineComposingRef, lineFocus, machineId, modifiersRef, consumeModifiers, onChatSuggestion, paneId, paneRef, pendingEpochRef, pendingSubmissionsRef, reassertIfStaleRef, redrawGreeting, releaseRef, secretRef, sessionRef, setChatRefresh, setChatSent, setChatUnsent, setDraft, socketRef, settleInferredNow, stillOpenNote, stillOpenRef, submitRetention, tRef, termRef, updateSettings } = deps;
+  const { activeRef, agent, cancelTouchRef, chatView, coarse, composingRef, directTyping, draft, draftHeldForRef, followCursorRef, heldRef, hostRef, inputLine, keyboardHeld, keyboardOwnerRef, keyboardToggleFocusRef, lineComposingRef, lineFocus, machineId, modifiersRef, consumeModifiers, onChatSuggestion, paneId, paneRef, pendingEpochRef, pendingSubmissionsRef, reassertIfStaleRef, redrawGreeting, releaseRef, secretRef, sessionRef, setChatRefresh, setChatSent, setChatUnsent, setDraft, socketRef, stillOpenNote, stillOpenRef, submitRetention, tRef, termRef, updateSettings } = deps;
   const sendDraft = useCallback(() => {
     const socket = socketRef.current;
     const pane = paneRef.current;
@@ -147,7 +146,6 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
   const sendComposerText = useCallback((text: string, delivery: "queue" | "immediate" = "immediate"): false | Promise<true | string> => {
     const pane = paneRef.current;
     // a screen a peek left open would take it: the row keeps it (the notice's close, or the screen's, lets it go)
-    settleInferredNow();
     const open = stillOpenRef.current;
     if (pane !== null && open !== null && open.pane === pane) return Promise.resolve(stillOpenNote(open));
     if (agent === "claude") return Promise.resolve(submitNote("session_target_unsupported", "", agent));
@@ -158,7 +156,7 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
       if (answer.unconfirmed && pane !== null) pendingMessages.keepUnconfirmed(paneStorageId(machineId, pane), text);
       return true;
     });
-  }, [submitComposerMessage, agent, machineId, stillOpenNote, settleInferredNow]);
+  }, [submitComposerMessage, agent, machineId, stillOpenNote]);
 
   const sendTerminalLine = useCallback((text: string): false | Promise<true | string> => {
     const term = termRef.current;

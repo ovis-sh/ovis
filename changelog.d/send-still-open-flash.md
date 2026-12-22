@@ -1,5 +1,8 @@
 ### Fixed
-- Sending a chat message to Codex no longer flashes "A screen is still open in the terminal". The
-  row Codex redraws for a moment as it takes a message was read as an open screen until the agent
-  reported working. A screen over the row now shows the notice only once it has stayed up for
-  about a second with the agent still at rest, so a pager, a menu or `/model` left open still does.
+- Sending a chat message to Codex no longer flashes "A screen is still open in the terminal", and in a
+  narrow window that notice no longer stays and refuses every message. Codex 0.175 and later changes
+  the hint under its message box while it writes an answer and where there is little room, and Ovis
+  took that for an open screen. A menu left open in the terminal still holds the message.
+  (by @dudedagger42)
+- A message sent while Codex writes its answer goes into Codex's own queue instead of waiting in Ovis
+  for the turn to end.

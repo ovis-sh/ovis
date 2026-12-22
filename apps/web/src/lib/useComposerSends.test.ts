@@ -39,7 +39,7 @@ function sends(pane: string, answer: SubmitResult, shown: string[], extra: Parti
       agent: "claude", claudeTarget: claudeTarget ?? null, paneId: pane, paneRef: { current: pane }, machineId: "local", queueOwner: paneStorageId("local", pane),
       socketRef: { current: { connected: true } as HerdrSocket }, sessionRef: { current: null }, pendingScopeRef: { current: "scope" },
       heldRef: { current: false }, secretRef: { current: null }, observeRef: { current: false }, draftHeldForRef: { current: null },
-      stillOpenRef: { current: null }, stillOpenNotedRef: { current: false }, settleInferredNow: () => {}, chatNavigation: { current: 0 }, setChatLocalSend: () => {},
+      stillOpenRef: { current: null }, stillOpenNotedRef: { current: false }, chatNavigation: { current: 0 }, setChatLocalSend: () => {},
       ended: false, heldByOpenQueue: false, answering: null, answerPending: false, pendingAnswer: null, settings: { autoSendQueued: false },
       noteSent: (_pane, text) => { shown.push(text); },
       submitComposerMessage: () => Promise.resolve(answer),
@@ -233,11 +233,8 @@ it("another tab's dismissal of its uncertain copy leaves this tab's live row wit
   const socket = { connected: true, on: () => () => {}, pendingAction: (...args: unknown[]) => { wire.push(args); return Promise.resolve({ ok: true }); } } as unknown as HerdrSocket;
   try {
     expect(pendingMessages.read(owner)).toMatchObject([{ id: live.id, state: "queued", serverOwned: true }]);
-    let settled = 0;
-    const actions = sends(pane, { ok: true }, [], { socketRef: { current: socket }, settleInferredNow: () => { settled += 1; } });
+    const actions = sends(pane, { ok: true }, [], { socketRef: { current: socket } });
     for (const action of ["edit", "steer", "discard"] as const) await actions.actOnPending(live.id, action);
-    // only Send now is a send: the others type nothing, so they settle no screen
-    expect(settled).toBe(1);
     expect(wire).toEqual([[pane, live.id, "discard", 0, true], [pane, live.id, "steer", 0, false, expect.any(Function)], [pane, live.id, "discard", 0, false]]);
     pendingMessages.publish(owner, [{ ...live, state: "held", error: { code: "agent_blocked", message: "waits for Send now" } }], [], "scope");
     expect(pendingMessages.read(owner)).toMatchObject([{ id: live.id, state: "held", serverOwned: true }]);
