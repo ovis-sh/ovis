@@ -21,7 +21,7 @@ import { AccessGate } from "./components/AccessGate.tsx";
 import { SetupGuideResume } from "./components/SetupGuideResume.tsx";
 import { useOtherDevice, useSetupGuide } from "./lib/useSetupGuide.ts";
 import { armHints, browserStorage, setupRowState } from "./lib/firstHints.ts";
-import { alertsFailed, alertsHere, alertsSurfaces } from "./lib/setupGuideFlow.ts";
+import { alertsFailed, alertsHere, alertsSurfaces, setupLeft } from "./lib/setupGuideFlow.ts";
 import { pushSupported, registeredPushEndpoint } from "./lib/push.ts";
 import { confirmation } from "./lib/pushConfirm.ts";
 import { SetupProgressRow } from "./components/SetupProgressRow.tsx";
@@ -329,8 +329,11 @@ export function App() {
   const otherDevicePaired = useOtherDevice(rowOn, [...pairedNotices, ...removedNotices].map((notice) => notice.event_id).join(" "), true);
   const alertsHealth = usePushHealth();
   const rowAlerts = alertsSurfaces(alertsHere({ alertsOn, notifications, desktop: desktopUpdateBridge() !== null, pushSupported: pushSupported(), pushOn, push: { checked: alertsHealth.checked, problem: alertsHealth.health.problem, delivered: alertsHealth.delivered }, confirmed: confirmation(registeredPushEndpoint()) })).row;
-  const setupRow = rowOn && otherDevicePaired !== undefined && rowAlerts !== "wait"
-    ? <SetupProgressRow facts={{ workspace: localSnapshot.workspaces.length > 0, phone: otherDevicePaired !== null, alerts: rowAlerts === "done" }} actions={{
+  const setupFacts = rowOn && otherDevicePaired !== undefined && rowAlerts !== "wait"
+    ? { workspace: localSnapshot.workspaces.length > 0, phone: otherDevicePaired !== null, alerts: rowAlerts === "done" } : null;
+  const setupDone = setupFacts === null ? null : setupLeft(setupFacts);
+  const setupRow = setupFacts !== null
+    ? <SetupProgressRow facts={setupFacts} actions={{
       workspace: () => actions.openNewSession(),
       // Add a connection on the Ovis relay tab, which needs no Tailscale; Tailscale only when picked there
       phone: () => { askAddConnection("relay"); setSettingsLinkPage("environments"); setSettingsOpen(true); },
@@ -566,9 +569,12 @@ export function App() {
   const drawerModal = locked === false && drawerOpen && !wideScreen;
   const { ref: drawerRef } = useDrawerDialog(drawerModal, setDrawerOpen, [peekSidebarRef]);
   usePhoneSheetBack(() => setDrawerOpen(false), drawerModal, true);
-  const { tabsInHeader, sheet: tabSheet, toggle: toggleTabSheet, close: closeTabSheet } = useTabSheet(selectedPane !== null && !guideShown ? JSON.stringify([selectedMachineId, selectedPane.workspace_id]) : null);
+  // over a pane the guide is a dialog like any other: the pane, its tabs and the status bar stay as they are behind it,
+  // so the terminal keeps its size and its connection
+  const guideAlone = guideShown && selectedPane === null;
+  const { tabsInHeader, sheet: tabSheet, toggle: toggleTabSheet, close: closeTabSheet } = useTabSheet(selectedPane !== null ? JSON.stringify([selectedMachineId, selectedPane.workspace_id]) : null);
   const cramped = useMediaQuery(CRAMPED_QUERY);
-  const classicStripInHeader = (wideScreen ? !splitOn && !tabsInHeader : tabsInHeader) && !guideShown && snapshot !== null && selectedPane !== null && selectedWorkspace !== null;
+  const classicStripInHeader = (wideScreen ? !splitOn && !tabsInHeader : tabsInHeader) && snapshot !== null && selectedPane !== null && selectedWorkspace !== null;
   // A lone pane draws no header of its own: fold its actions into More so nothing disappears.
   const paneHeadInMore = selectedPane !== null
     && rosterPanes(snapshot?.panes.filter((item) => item.tab_id === selectedPane.tab_id) ?? []).length === 1;
@@ -632,7 +638,7 @@ export function App() {
   const resolvedTerminalLineHeight = terminalLineHeightSetting(settings, mobileTerminal);
   const tabHoverMenu = useMediaQuery("(hover: hover) and (pointer: fine) and (min-width: 769px)");
   const tabMenuButton = tabTouchMenu || tabHoverMenu;
-  const hasTabMenu = tabMenuButton && !guideShown && shownSlots.some((slot) => {
+  const hasTabMenu = tabMenuButton && !guideAlone && shownSlots.some((slot) => {
     const active = !splitOn || split!.active === slot;
     const other = active ? undefined : others.get(slot);
     if (!active && !other) return false;
@@ -649,7 +655,7 @@ export function App() {
   const [glassHeader, setGlassHeader] = useState(false);
   const unlocked = locked === false;
   useLayoutEffect(() => {
-    if (!unlocked || wideScreen || !chatShown || guideShown) {
+    if (!unlocked || wideScreen || !chatShown || guideAlone) {
       setGlassHeader(false);
       return;
     }
@@ -689,7 +695,7 @@ export function App() {
     observer.observe(splitEl, { childList: true });
     syncSlots();
     return () => observer.disconnect();
-  }, [unlocked, wideScreen, chatShown, guideShown]);
+  }, [unlocked, wideScreen, chatShown, guideAlone]);
   const preloadFiles = useCallback((): void => { void FilesDialog.preload().catch(() => undefined); }, []);
   const preloadSettings = useCallback((): void => { void SettingsDialog.preload().catch(() => undefined); }, []);
   const preloadSidebarSettings = useCallback((event: { target: EventTarget | null }): void => {
@@ -710,7 +716,7 @@ export function App() {
   const stripInHeader = classicStripInHeader;
   // from 769px with a mouse the pane column ends in the Herdr app's status bar: where the pane is, its branch,
   // the connection.
-  const statusBarShown = wideScreen && keyboardLikely && selectedPane !== null && !guideShown;
+  const statusBarShown = wideScreen && keyboardLikely && selectedPane !== null;
   // one count per screen: More's dot when no status bar or drawer is shown
   const showWaiting = !statusBarShown && !drawerModal;
   // More's header keeps only the path (the status bar's tooltip has it from 769px) and an omo goal
@@ -782,14 +788,14 @@ export function App() {
       presentedPaneId={presentedPaneId} panePresence={panePresence}
       onOpen={onRosterOpen}>
     <MachineSessionsProvider sessions={machineSessions} machineIds={machineIds}><MachineContext.Provider value={selectedMachineId}><AppLayoutContext.Provider value={appLayout}><div className={cn("app flex flex-col h-[var(--app-height,100dvh)]", sidebarCollapsed ? "sidebar-collapsed [--sidebar-shown-w:0px]" : "[--sidebar-shown-w:min(var(--sidebar-user-w,var(--sidebar-w)),50vw)]", glassHeader && "has-glass-header [@media(max-width:768px)]:[--header-over:calc(var(--header-h)+env(safe-area-inset-top,0px))] [:root[data-fold-cover][data-fold-rail]_&]:[--header-over:0px]")} style={sidebarWidth === null ? undefined : { "--sidebar-user-w": `${sidebarWidth}px` } as CSSProperties}>
-      {selectedPane !== null && !guideShown && <h1 className="visually-hidden"><SessionSummaryContext.Consumer>{({ title }) => title}</SessionSummaryContext.Consumer></h1>}
+      {selectedPane !== null && <h1 className="visually-hidden"><SessionSummaryContext.Consumer>{({ title }) => title}</SessionSummaryContext.Consumer></h1>}
       <AppHeader
         settings={settings} resolvedTheme={resolvedTheme} auth={auth} selectedMachineId={selectedMachineId} selectedMachine={selectedMachine} snapshot={snapshot}
         viewOnly={viewOnly} health={health} localFreshness={localFreshness} terminalPeek={terminalPeek} note={note} drawerOpen={drawerOpen} setDrawerOpen={setDrawerOpen}
         toggleDrawerByButton={toggleDrawerByButton} secondTapOfOpening={secondTapOfOpening} wideScreen={wideScreen} sidebarCollapsed={sidebarCollapsed}
         setSidebarCollapsed={setSidebarCollapsed} peekToggleRef={peekToggleRef} peekToggleHandlers={peekToggleHandlers} openPalette={openPalette}
         renameRequest={renameRequest} clearRenameRequest={clearRenameRequest} closeTabRequest={closeTabRequest} clearCloseTabRequest={clearCloseTabRequest}
-        addPcTo={addPcTo} paneActionsRef={paneActionsRef} guideShown={guideShown} drawerHead={drawerHead} picks={picks} selectPane={selectPane}
+        addPcTo={addPcTo} paneActionsRef={paneActionsRef} guideAlone={guideAlone} setupParts={setupDone === null ? 0 : setupDone.total - setupDone.done} drawerHead={drawerHead} picks={picks} selectPane={selectPane}
         selectedPane={selectedPane} selectedWorkspace={selectedWorkspace} targetHerdr={targetHerdr} shownHerdr={shownHerdr}
         selectedAgent={selectedAgent} terminalAttach={terminalAttach} view={view} pressPane={pressPane} setView={setView} alertsOffDot={alertsOffDot}
         headerConnection={headerConnection} chipConnected={chipConnected} connWord={connWord} session={session} sessionLines={sessionLines} sessionShort={sessionShort}
@@ -843,7 +849,7 @@ export function App() {
         {/* the hosted app's sign-in again comes back to this page, which goes on with the add */}
         {health !== null && <UnconfirmedPcNotices enabled={machineSessions.peek("local")?.socket?.accountOpensAll() === true}
           onSignInAgain={hostedSignIn?.signInAgain} />}
-        {setupGuide.guide !== null && <MachineContext.Provider value="local"><LazySurface mode="page" hidden={setupGuide.paused} onClose={setupGuide.close} resetKey={setupGuide.guide.step}><SetupGuide auth={auth} security={security} opensAll={machineSessions.peek("local")?.socket?.accountOpensAll() === true} onEnableAlerts={enableNotifications} settingsOpen={settingsOpen} pushOn={pushOn} sharedSettingsKnown={sharedSettingsKnown} notifications={notifications} hidden={setupGuide.paused} state={setupGuide.guide} dispatch={setupGuide.dispatch} onClose={setupGuide.close} onOpenSettings={(page) => { setSettingsLinkPage(page); setSettingsOpen(true); }}
+        {setupGuide.guide !== null && <MachineContext.Provider value="local"><LazySurface mode={selectedPane === null ? "page" : "modal"} hidden={setupGuide.paused} onClose={setupGuide.close} resetKey={setupGuide.guide.step}><SetupGuide auth={auth} security={security} opensAll={machineSessions.peek("local")?.socket?.accountOpensAll() === true} onEnableAlerts={enableNotifications} settingsOpen={settingsOpen} pushOn={pushOn} sharedSettingsKnown={sharedSettingsKnown} notifications={notifications} hidden={setupGuide.paused} state={setupGuide.guide} dispatch={setupGuide.dispatch} onClose={setupGuide.close} onOpenSettings={(page) => { setSettingsLinkPage(page); setSettingsOpen(true); }}
           onOpenTelemetry={() => { setSettingsLinkPage("about"); setSettingsLinkSection("telemetry"); setSettingsOpen(true); }}
           // the tab was just made: picked before the roster has it, the pick would be released as a closed pane
           onOpenTerminal={(paneId) => { const at = picks.current; const latest = setupGuide.ticket(); void load().finally(() => { if (latest() && picks.current === at) selectTarget("local", paneId, "terminal"); }); }}
@@ -851,8 +857,7 @@ export function App() {
           onPaired={() => void loadHealth()}
           onOpened={(paneId, agentStarted) => { if (agentStarted) actions.agentStarted("local", paneId);
             if (agentStarted && setupGuide.guide?.reopened !== true) { try { armHints(window.localStorage); } catch {} } setupGuide.finish(() => selectTarget("local", paneId)); void load(); }} /></LazySurface></MachineContext.Provider>}
-        {/* Keep the native pane's local UI state while covered. Activity tears down its terminal effects. */}
-        {!guideShown && <Activity mode="visible">
+        {!guideAlone && <Activity mode="visible">
         <AppPaneSlots
           apple={apple} terminalFontSize={resolvedTerminalFontSize} terminalLineHeight={resolvedTerminalLineHeight} terminalWheelSpeed={settings.terminalWheelSpeed} terminalFontFamily={settings.terminalFontFamily} terminalColors={resolvedEntry.terminal} auth={auth} machines={machines} selectedMachineId={selectedMachineId}
           selectedMachine={selectedMachine} snapshot={snapshot} viewOnly={viewOnly} selectedPaneId={selectedPaneId} terminalPeek={terminalPeek}
