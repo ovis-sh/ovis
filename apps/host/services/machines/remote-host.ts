@@ -19,7 +19,7 @@ import { parseFoundHerdrSessions, validHerdrSocket } from "../../herdr-host/herd
 import type { BridgeDescriptor } from "./bridge.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import { bundleFile, type InstallStage } from "./remote-bundle.ts";
-import type { SshConnection } from "./ssh.ts";
+import { SshCommandFailed, type SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.ts";
 import { HomeUnsafe, RegistryUnsafe, ToolMissing } from "./machine-setup.ts";
@@ -656,10 +656,15 @@ export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice"
   },
 };
 
+/** no PowerShell on that PC, so no Windows PC: a POSIX shell's exit code for a command it cannot find, or csh's words, which has none */
+const noPowerShell = (error: unknown): boolean => error instanceof SshCommandFailed && (error.code === 127 || /^powershell: .*not found/im.test(error.message));
+/** ssh itself failed, or the command was stopped: nothing on that PC answered */
+const unanswered = (error: unknown): boolean => error instanceof SshCommandFailed && (error.code === 255 || error.code === null);
+
 /**
- * Try sh first. If neither shell answers, keep the original connection error (a refused
- * connection, a wrong key). PowerShell's missing-sh diagnostic already identifies the login
- * shell by its error ID, even when its localized message wasn't UTF-8.
+ * Try sh first. If both shells fail, the reason is that of the shell the PC has: PowerShell's, unless it has none. A Windows
+ * PC's words about a missing sh explain nothing, and its other languages are why this goes by exit codes. Where neither got
+ * an answer, the first failure of the connection stays the reason.
  */
 export async function detectHost(ssh: SshConnection, session?: string, socket?: string): Promise<{ host: RemoteHost; inspection: HostInspection }> {
   let posixError: unknown;
@@ -673,7 +678,7 @@ export async function detectHost(ssh: SshConnection, session?: string, socket?: 
   try { return { host: windowsHost, inspection: await windowsHost.inspect(ssh, session) }; }
   catch (error) {
     if (!(error instanceof WindowsProbeFailed)) throw error;
-    if (posixError instanceof Error && /FullyQualifiedErrorId\s*:\s*CommandNotFoundException\b/.test(posixError.message)) throw error;
+    if (!noPowerShell(error.cause) && !(unanswered(posixError) && unanswered(error.cause))) throw error;
     throw posixError instanceof Error ? posixError : new Error(String(posixError));
   }
 }

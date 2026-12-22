@@ -16,7 +16,8 @@ import { createServer } from "../../index.ts";
 import { MachineManager } from "./machines.ts";
 import { MachineActionRequired, setupStepWords } from "./machine-setup.ts";
 import { detectHost, posixHost, psQuote, UNSUPPORTED_HOST, windowsBridgeFiles, windowsHost } from "./remote-host.ts";
-import { decodeClixml, SshConnection } from "./ssh.ts";
+import { decodeClixml } from "./powershell-words.ts";
+import { SshCommandFailed, SshConnection } from "./ssh.ts";
 import { terminalAttachSupported } from "../../herdr/client.ts";
 import { attachableIdentity } from "../../herdr/legacy/sidecar.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
@@ -1084,9 +1085,10 @@ describe("terminal attach capability", () => {
 });
 
 describe("host detection", () => {
-  const pc = (shError: string | null, ps: string | Error): SshConnection => ({
+  // a shell that cannot find sh ends with 1 on Windows; ssh's own failure is told by its 255
+  const pc = (shError: string | SshCommandFailed | null, ps: string | Error): SshConnection => ({
     run: async (script: string) => {
-      if (shError !== null) throw new Error(shError);
+      if (shError !== null) throw typeof shError === "string" ? new SshCommandFailed(shError, 1) : shError;
       return script.includes("uname") ? "Linux\nx86_64\n/home/u\n/home/u/.config\n/usr/bin/herdr\nbundle-ready\n" : "/home/u/.config/herdr/herdr.sock";
     },
     runPowerShell: async (script: string) => {
@@ -1154,11 +1156,11 @@ describe("host detection", () => {
     await expect(detectHost(ssh)).rejects.toThrow("send fds failed");
   });
   it("reports the PowerShell failure when PowerShell itself said sh was missing", async () => {
-    const ssh = pc("sh : 'sh' \uFFFD\uFFFD ...\r\n    + FullyQualifiedErrorId : CommandNotFoundException", new Error("Message too long"));
+    const ssh = pc("sh : 'sh' \uFFFD\uFFFD ...\r\n    + FullyQualifiedErrorId : CommandNotFoundException", new SshCommandFailed("Message too long", 255));
     await expect(detectHost(ssh)).rejects.toThrow("Message too long");
   });
   it("reports sh's own error for a PC that answers neither shell", async () => {
-    await expect(detectHost(pc("ssh: connect to host pc port 22: Connection refused", new Error("Connection refused")))).rejects.toThrow("connect to host pc port 22");
+    await expect(detectHost(pc(new SshCommandFailed("ssh: connect to host pc port 22: Connection refused", 255), new SshCommandFailed("Connection refused", 255)))).rejects.toThrow("connect to host pc port 22");
   });
   it("reads PowerShell's words out of its CLIXML stderr", () => {
     const stderr = '#< CLIXML\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><MS><PR N="Record"><AV>처음 사용하기 위해 모듈을 준비하는 중입니다.</AV></PR></MS></Obj><S S="Error">Another installation is in progress; retry shortly_x000D__x000A_</S><S S="Error">At line:4 char:1 &lt;x&gt;_x000D__x000A_</S></Objs>';
