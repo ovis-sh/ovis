@@ -20,6 +20,10 @@ import { NO_ROUTE, stillDrives, type RouteAnswer, type RouteRequest } from "./ro
 
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const only = (body: Record<string, unknown>, keys: string[]) => Object.keys(body).every(key => keys.includes(key));
+/** Why this host can never hand that agent a task, for one whose conversation it may be unable to confirm. */
+const HOST_REFUSAL: { readonly [agent in TaskAgent]?: () => { code: string } | null } = { codex: () => codexHostRefusal() };
+/** Whether that agent shows a dialog while its status says it rests: herdr calls the one a new Claude opens with idle. */
+const RESTING_DIALOG: { readonly [agent in TaskAgent]?: (paneId: string) => Promise<boolean> } = { claude: (paneId) => claudeDialogOpen(paneId) };
 const taskAgent = (value: unknown): value is TaskAgent => TASK_AGENTS.some(agent => agent === value);
 const answer = (body: unknown, status = 200) => jsonResponse(body, status, { "cache-control": "no-store" });
 const denied = () => answer({ error: { code: "task_access", message: "Drive this PC directly to use native tasks." } }, 403);
@@ -155,7 +159,7 @@ export async function openWorker(route: RouteRequest, input: WorkerLaunch, lifet
     if (same === false) return "changed" as const;
     const status = pane.agent_status;
     const asking = status === "blocked" || delegations.asks(to)
-      || (!!target && input.agent === "claude" && isAgentAtRest(status) && await claudeDialogOpen(to));
+      || (!!target && isAgentAtRest(status) && await RESTING_DIALOG[input.agent]?.(to) === true);
     const untold = !!target && !asking && !isAgentAtRest(status) && !isAgentBusy(status);
     tellBy = untold ? tellBy ?? clock.now() + CONFIRM_MS : undefined;
     const overdue = tellBy !== undefined && clock.now() >= tellBy;
@@ -264,7 +268,7 @@ async function existingWorker(snapshot: SessionSnapshot, pane: HerdrPane | undef
 async function handoff(route: RouteRequest, input: TaskStart | TaskAssignRequest, id: string): Promise<void> {
   const { nativeTasks: tasks, sessions, passiveSnapshot, delegations } = route.ctx.services.core;
   // no tab is opened for a worker that could never get its task: the caller's own answer says why
-  const never = input.agent === "codex" ? codexHostRefusal() : null;
+  const never = HOST_REFUSAL[input.agent]?.();
   if (never) {
     tasks.opening(id, { state: "needs_terminal", reason: never.code });
     return;

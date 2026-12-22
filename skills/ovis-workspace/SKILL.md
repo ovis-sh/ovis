@@ -69,7 +69,7 @@ on each ID instead, again after each minute.
 | The task reads | What to do |
 | --- | --- |
 | Still `accepted` or `working` | It runs. Go on waiting with `ovis sdk follow`. |
-| A `reason` that starts with `codex_` | This Ovis hands no task to Codex, and nothing was sent. A second try ends the same way: give the work to another agent under a new key, and tell the person why. `codex_herdr_unsupported`: Ovis runs on Herdr, where no Codex can take one. `codex_target_off`: Ovis runs on herdr-core without `OVIS_CODEX_SHELL=1`, which is theirs to set. `codex_version_unsupported`: another Codex version is needed. |
+| A `reason` that starts with `codex_`, or `platform_unsupported` | This Ovis hands no task to Codex, and nothing was sent. A second try ends the same way: give the work to another agent under a new key, and tell the person why. `codex_herdr_unsupported`: Ovis runs on Herdr, where no Codex can take one. `codex_target_off`: Ovis runs on herdr-core without `OVIS_CODEX_SHELL=1`, which is theirs to set. `codex_version_unsupported`: another Codex version is needed. `platform_unsupported`: Ovis runs on Windows. |
 | `waiting: true` | The worker shows a prompt: `ovis sdk guide orchestration`. A new worker (`opening`) gets its task by itself once that is answered: do not start or assign it again. The command `ovis sdk follow` printed waits past the prompt it named. |
 | `needs_terminal` | Nothing was sent. For your own worker, read `sessions.prompt`: a prompt goes by the same guide. Without one, wait until `sessions.list` shows it idle with a `target`, then use `tasks.assign` with a new key. |
 | `failed` before it started (`agent_start_failed`) | Close that tab and start once more with a new key. After a second failure, leave it for the person. |
