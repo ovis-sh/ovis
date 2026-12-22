@@ -41,9 +41,9 @@ describe("where jobs run", () => {
     expect(Object.fromEntries(Object.entries(jobs).filter(([id]) => !OURS_TOO.includes(id)).map(([id, job]) => [id, job["runs-on"]]))).toEqual(ALWAYS_HOSTED);
   });
 
-  test("CI_HOSTED_LIMIT is the only runner variable, read by the route alone", () => {
+  test("CI_HOSTED_LIMIT and the runners' heartbeat are the only runner variables, read by the route alone", () => {
     const reads = names.flatMap((name) => readFileSync(join(dir, name), "utf8").split("\n").filter((line) => /vars\.CI_/.test(line)).map((line) => `${name}: ${line.trim()}`));
-    expect(reads).toEqual(["ci.yml: HOSTED_LIMIT: ${{ vars.CI_HOSTED_LIMIT || '48' }}"]);
+    expect(reads).toEqual(["ci.yml: HOSTED_LIMIT: ${{ vars.CI_HOSTED_LIMIT || '48' }}", "ci.yml: RUNNERS_SEEN: ${{ vars.CI_RUNNERS_SEEN }}"]);
   });
 
   const OURS = '["self-hosted","ovis-linux"]';

@@ -102,7 +102,7 @@ With the host caches on, every cache refresh (once a minute) compares the tree o
 
 ## Merge queue groups
 
-A merge queue group holds every pull request queued ahead of its own, and its event names none of them, so `job-started.sh` cannot tell from the event alone whether a fork's change is in it. With the host caches on, the launcher reads the queue every 15 seconds (one GraphQL call: each entry's head commit and whether its pull request comes from another repository) and writes the head commits of the entries before the first one from another repository, under the time they were read, to `queue-heads` in the cache mount; one launcher of a repository on a host writes it, and the launcher waits for the first read as for the first cache refresh. The hook runs a `merge_group` job only when its group's head commit is in that list and the list is under a minute old; it waits up to a minute for one, then refuses. The launcher lists only the entries from the first position on without a gap. A launcher with `--no-cache` writes no list, so its runners refuse every merge queue job.
+A merge queue group holds every pull request queued ahead of its own, and its event names none of them, so `job-started.sh` cannot tell from the event alone whether a fork's change is in it. With the host caches on, the launcher reads the queue every 15 seconds (one GraphQL call: each entry's head commit and whether its pull request comes from another repository) and writes the head commits of the entries before the first one from another repository, under the time they were read, to `queue-heads` in the cache mount; one launcher of a repository on a host writes it, and the launcher waits for the first read as for the first cache refresh. The hook runs a `merge_group` job only when its group's head commit is in that list and the list is under a minute old; it waits up to a minute for one, then refuses. The launcher lists only the entries from the first position on without a gap. A launcher with `--no-cache` writes no list, so its runners refuse every merge queue job. `ci.yml` sends no merge queue run here ([When jobs come here](#when-jobs-come-here)); this holds for one that comes anyway.
 
 ## Build cache
 
@@ -114,10 +114,27 @@ The job's side comes with the checked-out commit and the launcher's is the insta
 
 ## When jobs come here
 
-GitHub's machines come first. `ci-runner-route.sh` counts, once a run, the hosted jobs that run or wait; while they and this run's own 23 stay within 48 (GitHub's Team plan runs 60 at once, the other workflows' jobs among them), its Linux tests run there. Over that they come to the runners with the label `ovis-linux`, unless eight jobs already wait for one. A run whose jobs GitHub has not made or not all listed yet counts as 23. When the jobs cannot be read, or not within 40 seconds, or more than 60 runs are live, the count is unknown, not zero, and the run comes here. A fork's pull request never comes here.
+GitHub's machines come first. `ci-runner-route.sh` counts, once a run, the hosted jobs that run or wait; while they and this run's own 23 stay within 48 (GitHub's Team plan runs 60 at once, the other workflows' jobs among them), its Linux tests run there. Over that they come to the runners with the label `ovis-linux`, unless eight jobs already wait for one. A run whose jobs GitHub has not made or not all listed yet counts as 23. When the jobs cannot be read, or not within 40 seconds, or more than 60 runs are live, the count is unknown, not zero, and the run comes here. A fork's pull request never comes here, and neither does a merge queue run, whose group can hold one.
+
+No run comes here unless a runner with that label was seen online in the last five minutes, since a job waits a day for a runner that is not there. "Seen" is the repository variable `CI_RUNNERS_SEEN`: a systemd user timer on the maintainer PC runs `heartbeat.sh` with an admin `gh`. Without it everything stays on GitHub's machines.
+
+```ini
+# ~/.config/systemd/user/ovis-runner-heartbeat.service
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash %h/.local/share/ovis-ci-runner/heartbeat.sh
+
+# ~/.config/systemd/user/ovis-runner-heartbeat.timer
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+[Install]
+WantedBy=timers.target
+```
 
 ```sh
-gh variable set CI_HOSTED_LIMIT --repo ovis-sh/ovis --body 0     # every run here: GitHub's queue is long
+gh variable set CI_HOSTED_LIMIT --repo ovis-sh/ovis --body 0     # every run but the merge queue's here: GitHub's queue is long
 gh variable set CI_HOSTED_LIMIT --repo ovis-sh/ovis --body 999   # nothing here: these hosts are off
 gh variable delete CI_HOSTED_LIMIT --repo ovis-sh/ovis           # back to 48
 ```

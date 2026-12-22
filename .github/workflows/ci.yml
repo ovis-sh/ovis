@@ -31,8 +31,8 @@ concurrency:
   group: validation-${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # Jobs run on GitHub's machines. While GitHub is busy a run's Linux tests take our own runners instead (Detect changes'
-# route step, scripts/ci-runner-route.sh), never a fork's pull request's (scripts/self-hosted-runner/README.md,
-# scripts/light-runner-workflow.test.ts).
+# route step, scripts/ci-runner-route.sh), never a fork's pull request's or a merge queue run's
+# (scripts/self-hosted-runner/README.md, scripts/light-runner-workflow.test.ts).
 jobs:
   changes:
     name: Detect changes
@@ -80,6 +80,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           HOSTED_ONLY: ${{ inputs.hosted_only }}
           HOSTED_LIMIT: ${{ vars.CI_HOSTED_LIMIT || '48' }}
+          RUNNERS_SEEN: ${{ vars.CI_RUNNERS_SEEN }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci-runner-route.sh >> "$GITHUB_OUTPUT"
       # A push to main: the latest main commit in this push's history whose CI push run passed (of the last 100), for Fast checks'

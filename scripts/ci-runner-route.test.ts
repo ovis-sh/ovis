@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("./ci-runner-route.sh", import.meta.url));
+const heartbeat = fileURLToPath(new URL("./self-hosted-runner/heartbeat.sh", import.meta.url));
 const repo = "ovis-sh/ovis";
 const github = "ubuntu-24.04";
 const ours = ["self-hosted", "ovis-linux"];
@@ -60,9 +61,11 @@ function actions(runs: Record<number, Job[]>, lists: List[] = ["in_progress"], u
 }
 
 const pull = { EVENT_NAME: "pull_request", HEAD_REPO: repo, HOSTED_LIMIT: "48", GITHUB_RUN_ID: "500" };
+/** What heartbeat.sh wrote when it saw one of our runners online that long ago. */
+const seen = (secondsAgo: number): string => String(Math.floor(Date.now() / 1000) - secondsAgo);
 function route(env: Record<string, string>, path = script) {
   const { GITHUB_RUN_ID: _, ...inherited } = process.env;
-  const result = spawnSync("bash", [path], { encoding: "utf8", timeout: 20_000, env: { ...inherited, PATH: `${bin}:${process.env["PATH"]}`, REPOSITORY: repo, ...env } });
+  const result = spawnSync("bash", [path], { encoding: "utf8", timeout: 20_000, env: { ...inherited, PATH: `${bin}:${process.env["PATH"]}`, REPOSITORY: repo, RUNNERS_SEEN: seen(100), ...env } });
   expect(result.error).toBeUndefined();
   return result;
 }
@@ -75,7 +78,7 @@ function linux(env: Record<string, string>): unknown {
 
 describe.skipIf(process.platform === "win32")("CI runner route", () => {
   it("takes GitHub's machines while this run's jobs fit under the limit, and ours over it", () => {
-    for (const event of [pull, { ...pull, EVENT_NAME: "merge_group", HEAD_REPO: "" }, { ...pull, EVENT_NAME: "push", HEAD_REPO: "" }]) {
+    for (const event of [pull, { ...pull, EVENT_NAME: "push", HEAD_REPO: "" }]) {
       expect(linux({ ...event, FAKE_GH: actions({}) })).toBe(github);
       expect(linux({ ...event, FAKE_GH: actions({ 1: running(20), 2: waiting(5) }) })).toBe(github);
       expect(linux({ ...event, FAKE_GH: actions({ 1: running(20), 2: waiting(6) }) })).toEqual(ours);
@@ -162,6 +165,43 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       }
       expect(linux({ ...pull, HOSTED_ONLY: "true", HOSTED_LIMIT, FAKE_GH: busy })).toBe(github);
     }
+  });
+
+  it("keeps a merge queue run on GitHub's machines: its event does not say whether a fork's pull request is in the group", () => {
+    const queued = { ...pull, EVENT_NAME: "merge_group", HEAD_REPO: "" };
+    const down = actions({ 1: running(1) });
+    writeFileSync(join(down, "down-jobs-1"), "");
+    for (const FAKE_GH of [actions({ 1: running(60) }), down]) expect(linux({ ...queued, FAKE_GH })).toBe(github);
+    expect(linux({ ...queued, HOSTED_LIMIT: "0", FAKE_GH: tempDir() })).toBe(github);
+  });
+
+  it("sends no run to our runners unless one was seen online in the last five minutes, whatever the limit or an unknown count says", () => {
+    const down = actions({ 1: running(1) });
+    writeFileSync(join(down, "down-jobs-1"), "");
+    const cases = [{ FAKE_GH: actions({ 1: running(60) }) }, { FAKE_GH: down }, { HOSTED_LIMIT: "0", FAKE_GH: tempDir() }];
+    for (const env of cases) {
+      for (const RUNNERS_SEEN of [seen(0), seen(270), seen(-60)]) expect([RUNNERS_SEEN, linux({ ...pull, ...env, RUNNERS_SEEN })]).toEqual([RUNNERS_SEEN, ours]);
+      // too old, never written, not a time, and a clock that cannot be right
+      for (const RUNNERS_SEEN of [seen(330), "", "yes", "-5", `${seen(0)}000`, seen(-3600)]) expect([RUNNERS_SEEN, linux({ ...pull, ...env, RUNNERS_SEEN })]).toEqual([RUNNERS_SEEN, github]);
+    }
+    const idle = tempDir();
+    expect(route({ ...pull, RUNNERS_SEEN: "", FAKE_GH: idle }).stderr).toContain("none of our runners was seen online");
+    expect(existsSync(join(idle, "calls"))).toBe(false);
+  });
+
+  it("has a heartbeat that says so only while a runner with the label it asks for is online", () => {
+    const beat = (runners: { status: string; labels: string[] }[] | null) => {
+      const dir = tempDir();
+      if (runners) writeFileSync(join(dir, "runners.json"), JSON.stringify({ runners: runners.map(({ status, labels }, id) => ({ name: `r${id}`, status, labels: labels.map((name) => ({ name })) })) }));
+      writeFileSync(join(dir, "gh"), `#!/bin/sh\nif [ "$1" = api ]; then for last; do :; done; jq -r "$last" "${dir}/runners.json"; else echo "$*" > "${dir}/set"; fi\n`, { mode: 0o755 });
+      const { status } = spawnSync("bash", [heartbeat], { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env["PATH"]}` } });
+      return [status === 0, existsSync(join(dir, "set")) ? readFileSync(join(dir, "set"), "utf8") : null];
+    };
+    const other = { status: "online", labels: ["self-hosted", "another-label"] };
+    expect(beat([other, { status: "online", labels: ours }])).toEqual([true, expect.stringMatching(/^variable set CI_RUNNERS_SEEN --repo ovis-sh\/ovis --body \d{10}\n$/)]);
+    expect(beat([other, { status: "offline", labels: ours }])).toEqual([true, null]);
+    expect(beat([])).toEqual([true, null]);
+    expect(beat(null)).toEqual([false, null]);
   });
 
   it("asks three times with a pause between, and takes our runners when the count stays unknown", () => {

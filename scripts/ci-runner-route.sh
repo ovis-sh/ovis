@@ -3,6 +3,7 @@
 # (scripts/self-hosted-runner/README.md "When jobs come here"). Prints linux=<labels>, one answer for the whole run, and
 # says why on stderr. A fork's pull request is always GitHub-hosted: ci.yml's runs-on says so before it reads this answer,
 # since a fork's pull request runs its own copy of this script, and the runner refuses fork code too (job-started.sh).
+# So is a merge queue run: its group can hold a fork's pull request, which its event does not say.
 #
 # GitHub's plan runs 60 jobs at once, the other workflows' among them. So a run goes there while the hosted jobs that run
 # or wait now, those that each older run still in Detect changes is about to queue, and its own stay within HOSTED_LIMIT.
@@ -10,7 +11,9 @@
 # Over it the run takes our runners, unless own_queue jobs wait for them already: GitHub's queue then moves faster.
 # A count that cannot be read, or not within the deadline, is unknown, not zero: the run takes our runners then, which run
 # one job each whatever waits.
-# HOSTED_LIMIT 0 sends every run to our runners; 999 sends none, whatever is known (these hosts are off).
+# HOSTED_LIMIT 0 sends every other run to our runners; 999 sends none, whatever is known (these hosts are off).
+# A job waits a day for a runner that is not there. So no run takes our runners, whatever the limit or the count says, unless
+# one was seen online in the last seen_limit seconds: RUNNERS_SEEN, from scripts/self-hosted-runner/heartbeat.sh.
 set -euo pipefail
 
 hosted='"ubuntu-24.04"'
@@ -25,16 +28,23 @@ own_queue=8
 most_runs=60
 # seconds for the whole count: Detect changes ends after five minutes
 deadline=40
+# seconds: a heartbeat comes every two minutes, and one of them may fail
+seen_limit=300
 
 answer() { echo "Runner: $1 ($2)" >&2; echo "linux=$1"; exit 0; }
 
 if [[ "${HOSTED_ONLY:-}" == true ]]; then answer "$hosted" "called with hosted_only"; fi
 if [[ "${EVENT_NAME:-}" == pull_request* && "${HEAD_REPO:-}" != "${REPOSITORY:?}" ]]; then answer "$hosted" "a pull request from fork ${HEAD_REPO:-unknown}"; fi
+if [[ "${EVENT_NAME:-}" == merge_group ]]; then answer "$hosted" "a merge queue run, whose group can hold a fork's pull request"; fi
 limit="${HOSTED_LIMIT:-}"
 if ! [[ "$limit" =~ ^[0-9]{1,3}$ ]]; then echo "::error::CI_HOSTED_LIMIT must be a number from 0 to 999, got: $limit" >&2; exit 1; fi
 limit=$((10#$limit))
-if (( limit == 0 )); then answer "$ours" "CI_HOSTED_LIMIT is 0"; fi
 if (( limit == 999 )); then answer "$hosted" "CI_HOSTED_LIMIT is 999"; fi
+seen="${RUNNERS_SEEN:-}"
+if ! [[ "$seen" =~ ^[0-9]{1,12}$ ]]; then seen=0; fi
+age=$(( $(date +%s) - 10#$seen ))
+if (( ${age#-} > seen_limit )); then answer "$hosted" "none of our runners was seen online in the last $seen_limit s"; fi
+if (( limit == 0 )); then answer "$ours" "CI_HOSTED_LIMIT is 0"; fi
 
 # One page of the Actions API, asked again after two and four seconds when the server errs; a refusal (HTTP 4xx) would come again.
 page() {
