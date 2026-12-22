@@ -230,7 +230,7 @@ const windowTurns = createTurns();
 async function scanAhead({ path, source, live, signal }: RevisionTarget, authorized: ReturnType<typeof authorizedFile>): Promise<boolean> {
   if (authorized === null || authorized.link || source === undefined || !SCANNED_AHEAD.has(source)) return false;
   const wanted = (): boolean => (live?.() ?? true) && signal?.aborted !== true;
-  const unread = (): TranscriptStream | null => {
+  const unread = (): { stream: TranscriptStream; revision: TranscriptRevision } | null => {
     const revision = transcriptRevisions.get(path);
     if (revision === undefined || revision.identity !== `${authorized.dev}:${authorized.ino}`) return null;
     const id = streamId(authorized, revision.generation && `-${revision.generation}`);
@@ -238,13 +238,14 @@ async function scanAhead({ path, source, live, signal }: RevisionTarget, authori
     const from = kept !== undefined && kept.id === id && kept.source === source && kept.scanned <= revision.size ? Math.max(kept.scanned, kept.read ?? 0) : 0;
     if (revision.size - from <= scanAheadBytes) return null;
     const [mtimeMs = 0, ctimeMs = 0] = revision.changed.split(":").map(Number);
-    return { id, files: [{ path, start: 0, length: revision.size, offset: 0 }], length: revision.size, floor: 0, version: streamVersion(source, { ...authorized, size: revision.size, mtimeMs, ctimeMs }) };
+    return { revision, stream: { id, files: [{ path, start: 0, length: revision.size, offset: 0 }], length: revision.size, floor: 0, version: streamVersion(source, { ...authorized, size: revision.size, mtimeMs, ctimeMs }) } };
   };
   if (!wanted() || unread() === null) return false;
   return await scanTurn(path, async () => {
     // the one before it may have read it all
-    const stream = wanted() ? unread() : null;
-    if (stream === null) return true;
+    const found = wanted() ? unread() : null;
+    if (found === null) return true;
+    const { stream, revision } = found;
     let handle: FileHandle | undefined;
     let endTurn = (): void => {};
     try {
@@ -266,12 +267,23 @@ async function scanAhead({ path, source, live, signal }: RevisionTarget, authori
         return wanted();
       };
       stream.seen = { from: 0, digest: 0n };
-      // Kept only as one state of the file: rewritten between two windows it was read in, it would be part one file and
-      // part another, with the end of the new one to vouch for it. What a forgotten pane read is not kept either.
+      const base = clearScans.get(path), baseTail = base?.tail;
+      /** Whether the scan it went on from still fits, by what a page read asks of one: the file's first bytes and those where it ended. */
+      const baseStands = function* (from: number): Steps<boolean> {
+        if (from === 0) return true;
+        const head = revision.prefix && (yield* streamBytes(stream, 0, Math.min(PREFIX_BYTES, revision.prefix.at)));
+        if (head && createHash("sha256").update(head).digest("base64") === revision.prefix!.digest && (yield* bytesBeforeSteps(stream, from)) === baseTail) return true;
+        // a picture lookup waiting for this scan would go on from it, and look only at the file's end
+        if (clearScans.get(path) === base) clearScans.delete(path);
+        return false;
+      };
+      // Kept only as one state of the file: rewritten since its revision was settled, while this waited or between two
+      // windows, it would be part one file and part another, with the end of the new one to vouch for it. What a
+      // forgotten pane read is not kept either.
       stream.current = function* () {
         const after = yield* awaited(opened.stat());
-        const still = after.size === now.size && after.mtimeMs === now.mtimeMs && after.ctimeMs === now.ctimeMs;
-        return (still || (yield* seenBytesStandSteps(stream))) && (live?.() ?? true);
+        const still = after.size === revision.size && `${after.mtimeMs}:${after.ctimeMs}` === revision.changed;
+        return (still || ((yield* baseStands(stream.seen!.from)) && (yield* seenBytesStandSteps(stream)))) && (live?.() ?? true);
       };
       await finishAsync(applyHistoryBoundarySteps(path, stream, source, true));
       return true;

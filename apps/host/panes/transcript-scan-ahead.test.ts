@@ -312,6 +312,63 @@ describe("a transcript that changes while it is scanned", () => {
     } finally { ordinary(); }
   }, 30_000);
 
+  describe("read part way before", () => {
+    const picture = (data: string) => [{ type: "image", source: { type: "base64", media_type: "image/png", data } }];
+    const png = (text: string) => Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from(text)]).toString("base64");
+    const first = user(1, null, "x".repeat(400)), head = answer(2, 1, "y".repeat(100_000));
+    const base = first + head + talk(11, 2 * MB, 3, 2) + talk(1, 0, 14, 13), rest = talk(9, 2 * MB, 15, 14);
+    const old = user(70, 23, picture(png("old"))) + answer(71, 70, "seen"), more = user(72, 71, "one more");
+    /** the picture's record where the first one was, as long as that one */
+    const early = user(70, null, picture(png("new")));
+    const swapped = `${early.slice(0, -2)}${" ".repeat(first.length - early.length)}}\n`;
+    const rewrites: Record<string, string> = {
+      "with a /clear in what was read": first + head + talk(11, 2 * MB, 3, 2) + clear(30, 13) + talk(1, 0, 14, 30) + rest + old + more,
+      "in its first record alone": swapped + (base + rest + old + more).slice(first.length),
+    };
+    const befores: Record<string, (path: string) => Promise<void>> = {
+      "a look at it when it was shorter": async (path) => {
+        writeFileSync(path, base);
+        await look(path);
+        appendFileSync(path, rest + old);
+      },
+      "a look that was given up": async (path) => {
+        writeFileSync(path, base + rest + old);
+        const gone = new AbortController();
+        await judged(() => look(path, { signal: gone.signal }), () => gone.abort());
+      },
+    };
+    for (const [before, prepare] of Object.entries(befores)) for (const [how, text] of Object.entries(rewrites)) {
+      it(`shows what a new reader finds when it is rewritten ${how} while its scan waits, after ${before}`, async () => {
+        const ordinary = longTranscriptForTests(1);
+        try {
+          const path = sessionPath(), other = sessionPath();
+          writeFileSync(other, talk(40_000, 800));
+          await prepare(path);
+          const kept = clearScans.get(path)!.scanned;
+          expect(kept).toBeGreaterThan(10 * MB);
+          expect(kept).toBeLessThan(statSync(path).size - MB);
+          let read: ReturnType<typeof look> | undefined, lookup: ReturnType<typeof transcriptImageAsync> | undefined;
+          const rewrite = async () => {
+            // its scan has seen that the kept part fits, and waits for the other's window to end
+            for (let turn = 0; turn < 60; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+            writeFileSync(path, text);
+            lookup = transcriptImageAsync(path, `${id(70)}:0`);
+          };
+          let rewriting: Promise<void> | undefined;
+          await judged(() => look(other), () => { read = look(path); rewriting = rewrite(); });
+          await rewriting;
+          const page = await read, served = await lookup, later = await look(path);
+          forgetTranscriptState();
+          const whole = shown(afresh(path));
+          expect(shown(page)).toEqual(whole);
+          expect(shown(later)).toEqual(whole);
+          forgetTranscriptState();
+          expect(served && Buffer.from(served.bytes).toString()).toEqual(Buffer.from((await transcriptImageAsync(path, `${id(70)}:0`))!.bytes).toString());
+        } finally { ordinary(); }
+      }, 30_000);
+    }
+  });
+
   it("serves the picture a lookup beside it asks for", async () => {
     threshold = scanAheadForTests(4096);
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
