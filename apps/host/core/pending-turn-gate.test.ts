@@ -422,6 +422,21 @@ describe("the queue's turn gate (#4118)", () => {
     expect(d.frames.findLast((frame) => frame.type === "pending-result")).toMatchObject({ ok: false, code: "submit_changed" });
   });
 
+  it("Send now on herdr-core presses no Escape, and lets go of the pane, when the last look at Codex is never answered", async () => {
+    const d = pane();
+    d.event("working");
+    await d.queue("X");
+    using core = holdingCore(join(root, "codex"), {
+      reached: (key) => { d.now.screen = key === '"\\r"' ? steeringPanel("X") : ""; },
+      // as the client does: a read ends at its own limit, and one without a limit is waited for
+      painted: () => { if (core.input.length === 1) spyOn(herdr, "paneRead").mockImplementation((options) => options.timeoutMs === undefined ? new Promise(() => {})
+        : Promise.reject(new herdr.HerdrError("timeout", "herdr pane.read timed out"))); } });
+    await d.sendNow("X");
+    await d.settled();
+    expect(core.input).toEqual(['"\\r" on the paste']);
+    expect(d.rows()).toEqual(["X uncertain"]);
+  });
+
   it("C: a second Send now during a Codex restart keeps waiting for the restarted turn to start", async () => {
     const d = pane();
     d.event("working");

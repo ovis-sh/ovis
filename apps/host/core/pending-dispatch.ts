@@ -88,7 +88,7 @@ export type PendingTextDispatch = {
   recordPiTyped: (owner: Client, paneId: string, requestId: number, text: string, identity: PendingIdentity, anchor: PiDeliveryAnchor | null | undefined, reservation?: PiReceiptReservation<Client> | null, template?: boolean, receiptKey?: string) => void;
 };
 
-/** How long one send may look at the agent's box before its queue key, all looks together: the pane waits meanwhile. */
+/** How long one send may look at the agent's box before its queue key, all looks together, and at its screen before a Send now key, each: the pane waits meanwhile. */
 const QUEUE_BOX_MS = 2_000;
 
 export function createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped }: PendingTextDispatch) {
@@ -501,10 +501,10 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           // a read that fails, or that its limit ends, says nothing of the box
           const screen = await paneRead({ paneId, source: "detection", format: "text", timeoutMs: Math.ceil(deadline - performance.now()) }).then((read) => read.text, () => null);
           boxLeft = deadline - performance.now();
-          if (boxLeft <= 0) break;
-          if (screen !== null && queueBoxHolds(agent, screen, closeMention(sent))) return true;
-          // the agent may not have drawn the paste yet
-          await Bun.sleep(Math.min(50, boxLeft));
+          if (boxLeft > 0 && screen !== null && queueBoxHolds(agent, screen, closeMention(sent))) return true;
+          // the agent may not have drawn the paste yet; a look with hardly any time left would only end at its limit
+          if (boxLeft <= 100) break;
+          await Bun.sleep(50);
         }
         boxChanged = true;
         return false;
@@ -570,7 +570,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       // final async I/O before the sync visit/status/ledger checks. On herdr-core the key's attach opens before it, and
       // the agent can ask for something or take the message meanwhile: Codex's Escape would answer that, or end that turn
       const stillQueued = async (): Promise<boolean> => {
-        const live = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => null);
+        const live = await paneRead({ paneId, source: "detection", format: "text", timeoutMs: QUEUE_BOX_MS }).then((read) => read.text, () => null);
         return live !== null && !maskedPrompt(live, lease.cols()) && !agentPickerWaits(beforeEnter.identity.agent ?? "", live)
           && sendNowPending(beforeEnter.identity.agent, live, closeMention(text));
       };
