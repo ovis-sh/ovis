@@ -39,9 +39,11 @@
  * waits `long`, and only one after a turn that worked `longTurn` or more is worth it,
  * unless the device asked for every finish (which then waits `short`).
  *
- * A window of the app in use (`inUse`: a connected page that is visible and has focus)
- * holds back alerts when they would go out (#751). If a question or finish is still
- * waiting five minutes after the status changed, it goes out even with a focused window (#4201).
+ * A window of the app in use (`inUse`: a connected page that is visible, has focus and had a key or
+ * pointer in the last two minutes) holds back alerts when they would go out (#751). They go out about ten
+ * seconds after the last such window was left (alert-run.ts LEFT_MS). A question, a finish or an error still
+ * waiting five minutes after it came goes out even with a window in use (#4201); a terminal's end does not,
+ * as the person was there all along. A finish that was read in a page meanwhile calls its alert off (`finishRead`).
  *
  * A push that found no push service, or a busy or broken one (429, 5xx), is tried again (alert-run.ts,
  * AlertTiming `retries`), as long as its Retry-After asks. Each try reads anew what the pane says and
@@ -86,8 +88,18 @@ import type { AlertClock } from "./alert-run.ts";
 import type { AlertWebhook } from "./alert-webhook.ts";
 import { privateStateRefusal } from "../../platform/private-state.ts";
 
-/** A blocked agent is still blocked when the phone gets signal back; a newer push for the pane replaces it anyway. */
-export const PUSH_TTL_SECONDS = 12 * 60 * 60;
+/**
+ * How long a push service keeps an alert for a device that is away. A blocked agent is still blocked when the phone gets
+ * signal back; that an agent finished is old news after an hour. An iPhone's keeps one alert for the whole app, most often the
+ * last: a finish that came later stands in for a question until its hour is over.
+ */
+const PUSH_TTL_SECONDS = 12 * 60 * 60;
+const FINISH_TTL_SECONDS = 60 * 60;
+export const pushTtlSeconds = (kind: AlertKind | undefined): number => kind === "done" ? FINISH_TTL_SECONDS : PUSH_TTL_SECONDS;
+/** `high` may wake a sleeping phone: for what waits for the person. */
+export const pushUrgency = (kind: AlertKind): "normal" | "high" => kind === "done" || kind === "ended" ? "normal" : "high";
+/** How many panes' alerts to one browser carry a Topic (push.ts topicFor). */
+export const PUSH_TOPICS_MAX = 4;
 export const PUSH_TIMEOUT_MS = 10_000;
 export const PROMPT_LOOKUP_MS = 3_000;
 export const FOCUSED_ALERT_WAIT_MS = 5 * 60_000;
@@ -252,6 +264,12 @@ export interface PushService {
    */
   firstStatus(paneId: string, created: AgentStatus, status: AgentStatus, machineId?: string, reported?: AgentStatus): Promise<void>;
   onStatus(paneId: string, status: AgentStatus, machineId?: string, reported?: AgentStatus): Promise<void>;
+  /**
+   * A page reports the pane's last finish as read: `shown` when somebody just brought it into view there, else because
+   * the pane was in front when it came, with somebody there or nobody. An alert still waiting for it is called off once
+   * a person is known to have been there. `marked`: herdr-core is told that the finish is seen, and answers with a status.
+   */
+  finishRead(paneId: string, how: { shown: boolean; marked: boolean }, machineId?: string): void;
   onEnded(paneId: string, machineId?: string): Promise<void>;
   /** every terminal of the PC lost its program at once (herdr-core's holder died): one alert for the PC, as an ended one */
   onTerminalsLost(machineId?: string): Promise<void>;
@@ -447,4 +465,8 @@ export interface Scheduled {
   cancel: () => void;
   /** a roster says that what it tells of is over: what waits past its first due time goes */
   dropLate: () => void;
+  /** a finish's: a page reports it as read (alert-run.ts `read`) */
+  read?: (shown: boolean) => void;
+  /** a page reported it as read and Ovis told herdr-core so: the core's idle that follows says no more than the page did */
+  marked?: boolean;
 }

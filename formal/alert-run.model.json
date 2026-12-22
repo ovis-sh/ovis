@@ -1,0 +1,60 @@
+{
+  "target": "apps/host/services/notify/alert-run.ts",
+  "slow": true,
+  "mutants": [
+    {
+      "name": "a-page-with-nobody-there-reads-it",
+      "before": "return report.left || this.options.clock.now() - report.at >= PAGE_USE_LASTS_MS;",
+      "after": "return true;",
+      "breaks": "whoLeftIsTold"
+    },
+    {
+      "name": "shown-to-nobody-ends-it",
+      "before": "if (!shown || !inUse()) return;",
+      "after": "if (!shown) return;",
+      "breaks": "whoLeftIsTold"
+    },
+    {
+      "name": "a-window-that-came-into-use-loses-it",
+      "before": "if (left === \"held\") return this.hold(to, tries);",
+      "after": "if (left === \"held\") return;",
+      "breaks": "whoLeftIsTold"
+    },
+    {
+      "name": "coming-back-is-not-reading",
+      "before": "{ report.left = true; return false; }",
+      "after": "return false;",
+      "breaks": "nothingWrongWasTold"
+    },
+    {
+      "name": "tried-again-after-the-roster-denied-it",
+      "before": "if (this.refuted !== refuted) return;",
+      "after": "",
+      "breaks": "nothingWrongWasTold"
+    },
+    {
+      "name": "held-past-what-it-tells-of",
+      "before": " && (this.due === null || this.options.about() === this.due.about)",
+      "after": "",
+      "breaks": "nothingWrongWasTold"
+    },
+    {
+      "name": "held-until-it-times-out",
+      "before": "now - away >= LEFT_MS",
+      "after": "now - away >= 3 * LEFT_MS",
+      "breaks": "heldNoLongerThanNeeded"
+    },
+    {
+      "name": "forgotten-while-a-try-waits",
+      "before": "if (this.open === 0) this.options.over();",
+      "after": "this.options.over();",
+      "breaks": "whoLeftIsTold"
+    },
+    {
+      "name": "a-wait-called-off-keeps-its-timer",
+      "before": "cancel: () => { stop(); this.waits.delete(wait); off(); }",
+      "after": "cancel: () => { this.waits.delete(wait); off(); }",
+      "breaks": "endsOnce"
+    }
+  ]
+}

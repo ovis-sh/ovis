@@ -1,0 +1,11 @@
+### Changed
+- Alerts held back while you use Ovis go to your phone about 10 seconds after you leave, instead of at the end of the
+  five minutes. A window counts as in use only after a key, a pointer move or a touch in the last two minutes, so one
+  left open on the PC no longer keeps your phone quiet.
+- A finish you read in Ovis no longer rings your phone afterwards.
+- For a phone that was off for a while, the push service keeps only the last alert of a pane, and drops a finish after
+  an hour.
+
+### Fixed
+- An agent's error, an ended terminal or a lost terminal that comes while a window is open is held back and then told,
+  instead of never reaching your phone.

@@ -29,6 +29,8 @@ import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
 import { Finishes } from "../panes/finishes.ts";
+import { LOCAL_MACHINE } from "../../../packages/protocol/machines.ts";
+import type { SeenFinish } from "../../../packages/protocol/seen.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "../panes/transcript-state.ts";
 import { claudePanePid, claudePaneSession } from "../agents/claude/transcript-claude.ts";
 import { paneTranscript } from "../panes/transcript-paths.ts";
@@ -1184,7 +1186,16 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (claudeAgents.loopHoldsNow(paneId)) return true;
     return (turns.get(paneId)?.restedOnTranscript || restingClaude(paneId, "claude", "working") !== "working") && !claudeAgents.restsOnNow(paneId);
   };
-  return { push, alertWebhook,
+  /** A page reports a finish as read (services/notify/seen.ts): the alert of the pane's last one hears of it, and a late report of an earlier one is nothing to it. */
+  function finishRead(finish: SeenFinish, shown: boolean): void {
+    const local = finish.pc === LOCAL_MACHINE;
+    const remote = local ? undefined : machines?.list().find((machine) => machine.id === finish.pc)?.snapshot;
+    const epoch = local ? finishes.epoch : remote?.finish_epoch;
+    const id = local ? finishes.current(finish.pane) : remote?.panes.find((pane) => pane.pane_id === finish.pane)?.finish_id;
+    if (epoch !== finish.epoch || id !== finish.id) return;
+    push.finishRead(finish.pane, { shown, marked: local && capabilities().seen === "label" }, finish.pc);
+  }
+  return { push, alertWebhook, finishRead,
     get omo() { return omo; },
     get gjc() { return gjc; },
     get letta() { return letta; },

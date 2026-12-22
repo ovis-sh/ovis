@@ -1,0 +1,147 @@
+import { afterEach, beforeEach, expect, it, jest, spyOn } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { Machine } from "../../../packages/protocol/machines.ts";
+import type { AgentStatus, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import * as herdr from "../herdr/client.ts";
+import * as collector from "../herdr-host/collector.ts";
+import { createServer } from "../index.ts";
+import { startFakePushService, type FakePushService } from "../services/notify/push.fake.ts";
+
+/**
+ * A long turn ends while Ovis is open in front, and the page says it read the finish (POST /api/seen): whether the phone
+ * still hears of it. Over Herdr 1's handlers; what herdr-core answers to a read is in services/notify/push-leave.test.ts.
+ */
+
+const MINUTE = 60_000;
+const EPOCH = "0b1d8a4e-6f0a-4f5e-9d55-2f1c5f0e7a11";
+const row = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", terminal_id: "term_1", agent: "claude", agent_status: "working" as AgentStatus, terminal_title: "fix the build", focused: false, revision: 0 };
+let status: AgentStatus;
+let handlers: collector.StatusCollectorHandlers;
+let stubs: { mockRestore(): void }[];
+let stateDir: string;
+let phone: FakePushService;
+let app: ReturnType<typeof createServer>;
+const snapshot = (agentStatus = status) => ({ agents: [], layouts: [], panes: [{ ...row, agent_status: agentStatus }], protocol: 1, tabs: [], version: "test", workspaces: [] });
+
+beforeEach(async () => {
+  status = "working";
+  stateDir = mkdtempSync(join(tmpdir(), "ovis-seen-alert-"));
+  stubs = [
+    spyOn(herdr, "sessionSnapshot").mockImplementation(async () => snapshot() as never),
+    spyOn(herdr, "paneGet").mockImplementation(async () => ({ ...row, agent_status: status }) as never),
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue(undefined),
+    spyOn(herdr, "agentGet").mockRejectedValue(new herdr.HerdrError("agent_not_found", "none")),
+    spyOn(collector, "startStatusCollector").mockImplementation((given) => {
+      handlers = given;
+      return { ready: Promise.resolve(), structureReady: Promise.resolve(), focusReady: Promise.resolve(), trackPane() {}, refresh() {}, stop() {} } as never;
+    }),
+  ];
+  phone = await startFakePushService();
+  app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", sidecar: false, tailscaleOwner: null, accountService: { url: "off" }, pushLoopbackHttp: true });
+});
+
+afterEach(async () => {
+  jest.useRealTimers();
+  await phone.stop();
+  await app.stop();
+  for (const stub of stubs) stub.mockRestore();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+/** The page in front, in use until `leave`. */
+async function openWindow() {
+  const base = `http://127.0.0.1:${app.port}`;
+  const { push, clientSnapshot } = app.context.services.core;
+  push.subscribe(phone.subscription, { input: true, done: "always" });
+  const ws = new WebSocket(`${base.replace("http", "ws")}/ws`, { headers: { origin: base } } as never);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  const inUse = async (active: boolean): Promise<void> => {
+    // answered in order: once the pong is here, the server knows
+    const answered = new Promise((resolve) => { ws.onmessage = ({ data }) => { if (String(data).includes('"pong"')) resolve(null); }; });
+    ws.send(JSON.stringify({ type: "presence", active }));
+    ws.send(JSON.stringify({ type: "ping", id: 1 }));
+    await answered;
+  };
+  await inUse(true);
+  handlers.onBaseline(snapshot().panes as never, new Set(), Date.now(), new Map(), []);
+  await clientSnapshot();
+  const read = async (body: { pc: string; epoch: string; id: number; presented: "new" | "held" }): Promise<void> => {
+    const answer = await fetch(`${base}/api/seen`, { method: "POST", headers: { "content-type": "application/json", origin: base, "x-herdr-web": "1" }, body: JSON.stringify({ pane: "w1:p1", ...body }) });
+    expect(answer.status).toBe(200);
+  };
+  const finish = async (): Promise<{ epoch: string; id: number }> => {
+    for (const next of ["working", "done"] as const) { status = next; handlers.onStatus("w1:p1", next, "claude"); }
+    const now = await clientSnapshot() as SessionSnapshot;
+    expect(now.panes[0]!.agent_status).toBe("done");
+    return { epoch: now.finish_epoch!, id: now.panes[0]!.finish_id! };
+  };
+  const bodies = async (): Promise<string[]> => {
+    jest.useRealTimers();
+    await push.settled();
+    return phone.received.map(({ payload }) => payload.body);
+  };
+  return { push, ws, inUse, read, finish, bodies };
+}
+
+it("does not push a finish read in the open window", async () => {
+  const { ws, read, finish, bodies } = await openWindow();
+  jest.useFakeTimers();
+  const done = await finish();
+  jest.advanceTimersByTime(30_000);
+  await read({ pc: "local", ...done, presented: "new" });
+  jest.advanceTimersByTime(5 * MINUTE);
+  expect(await bodies()).toEqual([]);
+  ws.close();
+}, 20_000);
+
+it("pushes one nobody read", async () => {
+  const { ws, finish, bodies } = await openWindow();
+  jest.useFakeTimers();
+  await finish();
+  jest.advanceTimersByTime(6 * MINUTE);
+  expect(await bodies()).toEqual(["work finished"]);
+  ws.close();
+}, 20_000);
+
+it("pushes one the page reports by itself, for a pane left in front of nobody", async () => {
+  const { ws, inUse, read, finish, bodies } = await openWindow();
+  jest.useFakeTimers();
+  const done = await finish();
+  await read({ pc: "local", ...done, presented: "held" });
+  jest.advanceTimersByTime(MINUTE);
+  await inUse(false);
+  jest.advanceTimersByTime(MINUTE);
+  expect(await bodies()).toEqual(["work finished"]);
+  ws.close();
+}, 20_000);
+
+it("takes a late report of an earlier finish for that one only", async () => {
+  const { ws, inUse, read, finish, bodies } = await openWindow();
+  jest.useFakeTimers();
+  const first = await finish();
+  const second = await finish();
+  expect(second.id).toBe(first.id + 1);
+  await read({ pc: "local", ...first, presented: "new" });
+  await inUse(false);
+  jest.advanceTimersByTime(2 * MINUTE);
+  expect(await bodies()).toEqual(["work finished"]);
+  ws.close();
+}, 20_000);
+
+it.each([[3, []], [2, ["work finished"]]] as const)("does not push another PC's finish once it was read here (report of finish %d of 3)", async (id, pushed) => {
+  const { push, ws, inUse, read, bodies } = await openWindow();
+  const machines = app.context.services.core.machines!;
+  const list = machines.list.bind(machines);
+  stubs.push(spyOn(machines, "list").mockImplementation(() => [...list(), { id: "pc-2", name: "laptop", snapshot: { ...snapshot("done"), finish_epoch: EPOCH, panes: [{ ...row, agent_status: "done", finish_id: 3 }] } } as unknown as Machine]));
+  push.seed(snapshot("working").panes as never, "pc-2", "laptop");
+  jest.useFakeTimers();
+  await push.onStatus("w1:p1", "done", "pc-2");
+  await read({ pc: "pc-2", epoch: EPOCH, id, presented: "new" });
+  await inUse(false);
+  jest.advanceTimersByTime(2 * MINUTE);
+  expect(await bodies()).toEqual([...pushed]);
+  ws.close();
+}, 20_000);

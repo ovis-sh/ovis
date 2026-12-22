@@ -520,7 +520,9 @@ Only devices in your tailnet can open that address. Your own devices get in with
 To check alerts later, choose **Settings → Alerts → Send test**. The result tells you
 whether the test was sent or failed; a missing subscription offers **Turn alerts on again**.
 
-A visible, focused Ovis window on any device holds back alerts, for at most five minutes. Each pane keeps one alert: a new one replaces its last.
+An Ovis window in use on any device holds back alerts: one in front, with a key, a pointer or a touch in the last two
+minutes. They go out about ten seconds after the last such window was left, hidden or no longer used, and after five
+minutes in any case. A finish you read meanwhile is not sent. Each pane keeps one alert: a new one replaces its last.
 
 An alert for an approval or a question with two short options (**Allow** / **Deny**, **Yes** /
 **No**) carries them as buttons on desktop browsers and Android: a tap answers it without opening
