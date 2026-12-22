@@ -141,10 +141,11 @@ it("interrupts unless another agent is seen in front by the time the key can go,
     ] as const) {
       // as it is asked, and right before the key: the lane and the attach take time
       looks = [asked, now];
-      const pressed: string[] = [];
-      using _core = holdingCore(join(root, "core"), { reached: (key) => { pressed.push(key); } });
-      const failed = await agents.interrupt("p", {}).then(() => null, (error: unknown) => error);
-      expect([asked, now, pressed.length, failed === null]).toEqual([asked, now, stops ? 1 : 0, stops]);
+      const steps: string[] = [];
+      using _core = holdingCore(join(root, "core"), { reached: () => { steps.push("key"); } });
+      const failed = await agents.interrupt("p", { personTyped: () => { steps.push("typed"); } }).then(() => null, (error: unknown) => error);
+      // told as typing before its bytes, and not at all where it did not go
+      expect([asked, now, steps, failed === null]).toEqual([asked, now, stops ? ["typed", "key"] : [], stops]);
     }
   } finally {
     pane.mockRestore();

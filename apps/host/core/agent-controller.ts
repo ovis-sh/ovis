@@ -253,9 +253,13 @@ export class AgentController {
   interrupt(paneId: string, input: PaneInput) {
     if (capabilities().attach !== "hc") return this.send(paneId, { keys: ["ctrl+c"] }, input);
     const asked = agentInFront(paneId);
+    let told = false;
     return this.send(paneId, { keys: ["ctrl+c"] }, input, { direct: true, confirm: async () => {
       const before = await asked, now = before === null ? null : await agentInFront(paneId);
-      return now === null || now === before;
+      if (now !== null && now !== before) return false;
+      if (!told) input.personTyped?.(paneId); // only now: an interrupt that is refused is no typing, and one that goes is told before its bytes
+      told = true;
+      return true;
     } });
   }
 
@@ -284,7 +288,7 @@ export class AgentController {
       }, async () => {
         if (!current()) throw new HerdrError("connect_failed", "herdr changed before the input was sent");
         if ("keys" in action) {
-          if (action.keys.length) input.personTyped?.(paneId);
+          if (action.keys.length && !press.confirm) input.personTyped?.(paneId);
           await inputController.sendKeys(writer, paneId, action.keys, { guard: current, ...press });
         } else {
           if (text) input.personTyped?.(paneId);
