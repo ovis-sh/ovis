@@ -177,12 +177,13 @@ describe("a folder where installing gh or signing in would show nothing (#7535)"
       expect(await reason(plain, gh())).toBe("not_a_repository");
       expect(await reason(repository(), gh())).toBe("no_github_remote");
       expect(await reason(repository("https://gitee.com/acme/widgets.git"), gh())).toBe("no_github_remote");
-      expect(await reason(repository("/srv/git/widgets.git"), gh())).toBe("no_github_remote");
+      // a drive's letter is no host
+      for (const local of ["/srv/git/widgets.git", "C:/git/widgets.git", "C:\\git\\widgets.git"]) expect([local, await reason(repository(local), gh())]).toEqual([local, "no_github_remote"]);
       if (word === "gh_missing") expect(await reason(join(scratch, "gone"), gh())).toBe("invalid_cwd");
     });
 
     it(`still tells of gh for a repository that may be on GitHub when gh ${name}`, async () => {
-      for (const remote of ["https://github.com/acme/widgets.git", "git@github.com:acme/widgets.git", "ssh://git@ssh.github.com:443/acme/widgets.git", "git@github.corp.example:acme/widgets.git", "https://acme.ghe.com/acme/widgets", "git@work:acme/widgets.git"]) {
+      for (const remote of ["https://github.com/acme/widgets.git", "git@github.com:acme/widgets.git", "ssh://git@ssh.github.com:443/acme/widgets.git", "git@github.corp.example:acme/widgets.git", "https://acme.ghe.com/acme/widgets", "git@work:acme/widgets.git", "git@g:acme/widgets.git", "g:acme/widgets.git", "ssh://g/acme/widgets.git"]) {
         expect([remote, await reason(repository(remote), gh())]).toEqual([remote, word]);
       }
       const github = repository("https://github.com/acme/widgets.git");

@@ -16,7 +16,7 @@ import type {
   WorkspaceCloneResponse,
 } from "../../../../packages/protocol/pull-request.ts";
 import { expandedPath } from "./directories.ts";
-import { NOT_TRUSTED, repositoryNotTrusted } from "./git-refusal.ts";
+import { folderToTrust, NOT_TRUSTED } from "./git-refusal.ts";
 import type { SessionPullRequestRef } from "./session-prs.ts";
 
 export class GitStartError extends Error {
@@ -635,7 +635,7 @@ export async function listOpenPullRequests(workspaces: readonly OpenWorkspaceCon
   for (const ws of workspaces) {
     if (!ws.cwd || !existsSync(ws.cwd)) continue;
     const key = await gitRemoteOrigin(ws.cwd);
-    if (key === null && refusedFolder === null && await repositoryNotTrusted(ws.cwd)) refusedFolder = ws.cwd;
+    if (key === null && refusedFolder === null) refusedFolder = await folderToTrust(ws.cwd);
     if (!key || !key.startsWith("github.com/")) continue;
     if (gh === null) return withoutGh;
     const repo = key.slice("github.com/".length);

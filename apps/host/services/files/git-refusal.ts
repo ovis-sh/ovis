@@ -19,16 +19,18 @@ export async function remotesOf(cwd: string): Promise<{ urls: string[] } | { ref
   }
 }
 
-export async function repositoryNotTrusted(cwd: string): Promise<boolean> {
+/** The folder git wants trusted before it reads `cwd`: the repository's own, which git names, as trusting one inside it changes nothing. Null when git does not refuse. */
+export async function folderToTrust(cwd: string): Promise<string | null> {
   const read = await remotesOf(cwd);
-  return read !== null && "refusal" in read && saysNotTrusted(read.refusal);
+  if (read === null || !("refusal" in read) || !saysNotTrusted(read.refusal)) return null;
+  return /dubious ownership in repository at '(.+)'$/m.exec(read.refusal)?.[1] ?? /unsafe repository \('(.+)' is owned by/.exec(read.refusal)?.[1] ?? cwd;
 }
 
 /**
  * Whether a remote's address can be on GitHub: github.com, an Enterprise host named for it, or an SSH alias (a host
- * without a dot), which only gh resolves.
+ * without a dot), which only gh resolves. A drive's letter (`C:/`, `C:\`) is no host.
  */
 export function mayBeGitHub(url: string): boolean {
-  const host = /^(?!file:)(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:@]{2,})[:/]/i.exec(url)?.[1];
+  const host = /^(?!file:|[a-z]:[\\/])(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:@]+)[:/]/i.exec(url)?.[1];
   return host !== undefined && (/github|\.ghe\.com$/i.test(host) || !host.includes("."));
 }

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testGitEnv } from "../../../../scripts/test-git.ts";
@@ -70,7 +70,7 @@ describe("parseGitTarget", () => {
 });
 
 describe("open pull requests on a PC without gh (#7535)", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "ovis-overview-"));
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ovis-overview-")));
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
   const workspace = (remote?: string): OpenWorkspaceContext => {
     const cwd = mkdtempSync(join(scratch, "ws-"));
@@ -94,6 +94,15 @@ describe("open pull requests on a PC without gh (#7535)", () => {
     const read = await asAnotherAccounts(() => listOpenPullRequests([mine], true, null));
     expect(read.cli_warning?.code).toBe("repository_not_trusted");
     expect(read.cli_warning?.message).toContain(mine.cwd);
+  });
+
+  it("names the repository to trust, not the folder in it that the workspace is in", async () => {
+    const mine = workspace("https://github.com/acme/widgets.git");
+    const inside = join(mine.cwd, "it's (deep)/er");
+    mkdirSync(inside, { recursive: true });
+    const read = await asAnotherAccounts(() => listOpenPullRequests([{ ...mine, cwd: inside }], true, null));
+    // trusting the folder inside would leave git refusing it
+    expect(read.cli_warning?.message).toContain(`(${mine.cwd})`);
   });
 
   it("says that git is missing where there is none", async () => {

@@ -70,6 +70,23 @@ describe("a repository of another account (#7535)", () => {
     });
   });
 
+  it("leaves a request that is wrong in itself its own answer", async () => {
+    const root = repository("another-accounts-asked-wrong");
+    writeFileSync(join(root, "a.txt"), "a\n");
+    git(root, "add", ".");
+    git(root, "commit", "-q", "-m", "first");
+    await asAnotherAccounts(async () => {
+      const said = async (answer: Response) => [answer.status, await code(answer)];
+      expect(await said(await repoDiffResponse("files", root, query({ scope: "bogus" })))).toEqual([400, "invalid_scope"]);
+      expect(await said(await repoDiffResponse("files", root, query({ scope: "commit", base: "a..b" })))).toEqual([400, "invalid_revision"]);
+      expect(await said(await repoLogResponse("log", root, query({ limit: "none" })))).toEqual([400, "invalid_limit"]);
+      expect(await said(await repoLogResponse("log", root, query({ oid: "abc" })))).toEqual([400, "invalid_revision"]);
+      expect(await said(await repoLogResponse("show", root, query()))).toEqual([400, "invalid_revision"]);
+      // a well-formed one still hears of the repository, by a full branch name too
+      for (const base of ["main", "refs/heads/main"]) expect(await said(await repoDiffResponse("files", root, query({ scope: "commit", base })))).toEqual([409, "repository_not_trusted"]);
+    });
+  });
+
   it("is not blamed for a folder outside git", async () => {
     const plain = join(scratch, "outside-git");
     mkdirSync(plain);
