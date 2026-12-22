@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import type { AlertPrefs } from "../../../../packages/protocol/notify-policy.ts";
 import type { AgentStatus, DevicePairedEvent, HerdrPane } from "../../../../packages/protocol/protocol.ts";
-import { handClock } from "./alert-clock.fake.ts";
+import { handClock, watchPushes } from "./alert-clock.fake.ts";
 import { retryAfterMs } from "./push-payload.ts";
 import { startFakePushService, type FakePushService } from "./push.fake.ts";
 import { createPushService } from "./push.ts";
@@ -18,8 +18,9 @@ function pane(paneId: string, status: AgentStatus, title: string): HerdrPane {
 
 let stateDir: string;
 let fake: FakePushService;
-beforeEach(async () => { stateDir = mkdtempSync(join(tmpdir(), "ovis-push-")); fake = await startFakePushService(); });
-afterEach(async () => { await fake.stop(); rmSync(stateDir, { recursive: true, force: true }); });
+let pushes: ReturnType<typeof watchPushes>;
+beforeEach(async () => { stateDir = mkdtempSync(join(tmpdir(), "ovis-push-")); fake = await startFakePushService(); pushes = watchPushes(); });
+afterEach(async () => { pushes.stop(); await fake.stop(); rmSync(stateDir, { recursive: true, force: true }); });
 
 const now = { short: 0, long: 0, longTurn: 0 };
 const bodies = () => fake.received.map(({ payload }) => payload.body);
@@ -32,7 +33,7 @@ const PAIRED: DevicePairedEvent = { type: "device-paired", event_id: "e1", devic
 type Push = ReturnType<typeof service>;
 /** The service on a clock moved by hand, a further try after 100 and one more after 1,000. */
 function timed(options: Parameters<typeof service>[0] = {}) {
-  const clock = handClock(() => push.settled());
+  const clock = handClock(() => pushes.over());
   const push = service({ timing: { ...now, retries: [100, 1_000] }, clock, ...options });
   return { push, clock };
 }
@@ -143,6 +144,8 @@ describe("a push its service did not take", () => {
     ["a question whose answer only the roster tells", "blocked", (push) => push.seed([pane("w1:p1", "working", "claude")], "local", undefined, undefined, { reconcileDeferrals: true })],
     ["a question of a pane that closed", "blocked", (push) => push.closed("w1:p1")],
     ["a question of a session that was replaced", "blocked", (push) => push.resetLocal()],
+    // as the status hub does for a pane that picks another conversation: a question already told stays, for its card to be read again
+    ["a question of a conversation the pane left for one at work", "blocked", (push) => push.newConversation(pane("w1:p1", push.toldQuestion("w1:p1") ? "blocked" : "working", "next"))],
     ["a finish the next prompt followed", "done", (push) => push.onStatus("w1:p1", "working")],
     ["an alert of a device that was revoked", "blocked", (push) => push.revokeDevice("phone")],
     ["an alert of a device that turned alerts off", "blocked", (push) => push.unsubscribe(fake.subscription.endpoint)],
@@ -151,6 +154,28 @@ describe("a push its service did not take", () => {
   ])("does not repeat %s", async (_what, status, then) => {
     expect(await failedThen(then, status)).toEqual([]);
     expect(fake.tries).toBe(1);
+  });
+
+  it("takes a question for told once one device got it, and tells the next conversation's own once", async () => {
+    const other = await startFakePushService();
+    try {
+      const { push, clock } = timed();
+      push.subscribe(fake.subscription, undefined, null);
+      push.seed([pane("w1:p1", "working", "claude")]);
+      fake.answerWith(503);
+      await push.onStatus("w1:p1", "blocked");
+      await clock.to(0);
+      expect(push.toldQuestion("w1:p1")).toBe(false);
+      push.newConversation(pane("w1:p1", "blocked", "next"));
+      push.subscribe(other.subscription, undefined, null);
+      await push.onStatus("w1:p1", "working");
+      await push.onStatus("w1:p1", "blocked");
+      await clock.to(1);
+      expect(push.toldQuestion("w1:p1")).toBe(true);
+      fake.answerWith(201);
+      await clock.to(10_000);
+      expect([fake.received.length, other.received.length]).toEqual([1, 1]);
+    } finally { await other.stop(); }
   });
 
   it("does not repeat an alert of a device that lost its access", async () => {
@@ -180,8 +205,9 @@ describe("a push its service did not take", () => {
     let inUse = false;
     expect(await failedThen(async (push, clock) => {
       inUse = true;
-      await clock.to(50);
+      await clock.to(150);
       expect(clock.waiting()).toBe(1);
+      expect(fake.tries).toBe(1);
       await push.onStatus("w1:p1", "working");
     }, "blocked", { inUse: () => inUse })).toEqual([]);
   });
@@ -210,6 +236,24 @@ describe("a push its service did not take", () => {
     await clock.to(10_000);
     expect(new Set(told())).toEqual(new Set([["w1:p1", "terminal ended"], [null, "all terminals stopped, likely out of memory"], [null, "New device paired: phone"]]));
     expect(fake.received).toHaveLength(3);
+  });
+});
+
+describe("a terminal that ended", () => {
+  it("is not told again once another program ran and ended under its ID", async () => {
+    const { push, clock } = timed();
+    push.subscribe(fake.subscription, undefined, null);
+    push.seed([pane("w1:p1", "working", "first")]);
+    fake.answerWith(503);
+    await push.onEnded("w1:p1");
+    await clock.to(50);
+    fake.answerWith(201);
+    push.closed("w1:p1");
+    push.seed([pane("w1:p1", "working", "second")]);
+    await push.onStatus("w1:p1", "idle");
+    await push.onEnded("w1:p1");
+    await clock.to(10_000);
+    expect(fake.received.map(({ payload }) => [payload.title, payload.body])).toEqual([["second", "terminal ended"]]);
   });
 });
 
@@ -244,6 +288,49 @@ describe("one phone, registered more than once", () => {
     await ask(push);
     expect(bodies()).toEqual([]);
     expect(JSON.parse(readFileSync(join(stateDir, "push-subscriptions.json"), "utf8"))).toEqual([]);
+  });
+
+  it("leaves the address it came by before in order: healthy, testable, and able to turn alerts off", async () => {
+    const push = service();
+    push.subscribe(phoneEndpoint("a"), undefined, null);
+    push.subscribe(phoneEndpoint("b"), undefined, null);
+    expect(push.status(phoneEndpoint("a"), null)).toMatchObject({ registered: true, last_failure: null });
+    expect(await push.sendTest(phoneEndpoint("a").endpoint)).toEqual({ ok: true });
+    await ask(push);
+    expect(bodies()).toEqual(["Alerts are on for this device", "waiting for your input"]);
+    push.unsubscribe(phoneEndpoint("a").endpoint);
+    await ask(push, "w1:p2");
+    expect(fake.received).toHaveLength(2);
+  });
+
+  it("rings on by an address that is still allowed when the newest one's sign-in is removed or loses its access", async () => {
+    const lost = new Set<string>();
+    const push = service({ canDeliver: (device) => !lost.has(device ?? "") });
+    push.subscribe(phoneEndpoint("a"), { input: true, done: "always" }, null);
+    push.subscribe(phoneEndpoint("b"), undefined, "paired");
+    // chosen at the newest address, and true for the phone
+    push.subscribe(phoneEndpoint("b"), { input: true, done: "off" }, "paired");
+    lost.add("paired");
+    await ask(push);
+    expect(bodies()).toEqual(["waiting for your input"]);
+    push.revokeDevice("paired");
+    await push.onStatus("w1:p1", "working");
+    await push.onStatus("w1:p1", "done");
+    await ask(push, "w1:p2");
+    expect(told()).toEqual([["w1:p1", "waiting for your input"], ["w1:p2", "waiting for your input"]]);
+  });
+
+  it("repeats a push that failed to a phone that came by another address since, once", async () => {
+    const { push, clock } = timed();
+    push.subscribe(phoneEndpoint("a"), undefined, null);
+    push.seed([pane("w1:p1", "working", "claude")]);
+    fake.answerWith(503);
+    await push.onStatus("w1:p1", "blocked");
+    await clock.to(0);
+    fake.answerWith(201);
+    push.subscribe(phoneEndpoint("b"), undefined, null);
+    await clock.to(10_000);
+    expect(bodies()).toEqual(["waiting for your input"]);
   });
 
   it("keeps what the phone chose, whichever sign-in it comes back by", async () => {

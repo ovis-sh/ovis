@@ -49,8 +49,9 @@
  * allowed hears nothing more. A try that got through although no answer came is told twice, under one tag.
  *
  * The phone app registers at the push relay with one key pair for the whole phone (samePhoneApp), a
- * browser with one per subscription: a phone has one record here, whichever way its app came, and
- * turning alerts off ends all it has. It shows the alerts of all its PCs together, so the tags it
+ * browser with one per subscription. Each address its app came by keeps a record here, so that all of
+ * them find their alerts in order, but only the last one registered rings (push.ts `ringing`), and
+ * turning alerts off at any of them ends them all. It shows the alerts of all its PCs together, so the tags it
  * gets name this PC (push.ts `pcMark`).
  *
  * A pane on the shared mute list (`muted`, packages/protocol/preferences.ts `muted_panes`) gets no alert
@@ -231,7 +232,7 @@ export interface PushService {
   gone(panes: readonly HerdrPane[], newer: ReadonlySet<string>, machineId?: string): void;
   /** a pane closed with no exit of its own: its alerts are called off, silently (an exit's alert is `onEnded`'s) */
   closed(paneId: string, machineId?: string): void;
-  /** whether the pane asks and no alert for it is still to go out */
+  /** whether the pane asks and no alert for it is still to go out: one that no device has got yet, and is tried again, is */
   toldQuestion(paneId: string, machineId?: string): boolean;
   /**
    * Another conversation runs in the pane, as this row of it says. What the former one asked is called off. If the pane
