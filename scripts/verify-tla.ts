@@ -73,7 +73,10 @@ export type TlaTsModelName =
   | "card-waits"
   | "task-receipts"
   | "status-collector"
-  | "hc-connection";
+  | "hc-connection"
+  | "account-list"
+  | "leftover-bridges"
+  | "add-pc-wait";
 
 export interface TlaTsModel {
   readonly name: TlaTsModelName;
@@ -85,6 +88,18 @@ export interface TlaTsModel {
 
 /** Registered formal models, ordered heaviest-first so snake partitioning balances Node worker shards. */
 export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
+  "account-list": {
+    name: "account-list",
+    file: "formal/account-list.tla.ts",
+    target: "apps/web/src/lib/account/accountList.ts",
+    slow: true,
+  },
+  "add-pc-wait": {
+    name: "add-pc-wait",
+    file: "formal/add-pc-wait.tla.ts",
+    target: "apps/web/src/lib/account/addPcWait.ts",
+    slow: true,
+  },
   "relay-resume-table": {
     name: "relay-resume-table",
     file: "formal/relay-resume-table.tla.ts",
@@ -116,6 +131,12 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "card-waits",
     file: "formal/card-waits.tla.ts",
     target: "apps/host/panes/card-waits.ts",
+  },
+  "leftover-bridges": {
+    name: "leftover-bridges",
+    file: "formal/leftover-bridges.tla.ts",
+    target: "apps/host/services/machines/leftover-bridges.ts",
+    slow: true,
   },
   "relay-resume-attempt": {
     name: "relay-resume-attempt",
