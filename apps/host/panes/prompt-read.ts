@@ -637,9 +637,9 @@ export async function readKnownPrompt(
   // that one key at the shell's fresh prompt, where an arrow or Enter runs nothing, and refuses the next
   const keyboard = dialogs?.keyboard;
   const lostInput = async (afterTrust: boolean): Promise<boolean> => keyboard !== undefined && (keyboard.afterTrust === true) === afterTrust
-    && (prompt === null ? keyboard.strict === true && pane.agent_status === "blocked" : (parsedByPublicPrompt.get(prompt)?.responder ?? "").startsWith(keyboard.cards ?? ""))
+    && (prompt === null ? keyboard.drafts === true && pane.agent_status === "blocked" : (parsedByPublicPrompt.get(prompt)?.responder ?? "").startsWith(keyboard.cards ?? ""))
     && !(await ownsInput(keyboard, paneId));
-  const terminalOnly = { prompt: null, screen, suppressFallback: true as const, ...(keyboard?.strict && { inputUnverified: true as const }) };
+  const terminalOnly = { prompt: null, screen, suppressFallback: true as const, ...(keyboard?.drafts && { inputUnverified: true as const }) };
   if (await lostInput(false)) return terminalOnly;
   const answeredTrust = trustsAnswered.get(paneId);
   if (prompt !== null && answeredTrust !== undefined && answeredTrust.content === contentId(prompt) && Date.now() - answeredTrust.at < FORM_SETTLE_MS) {

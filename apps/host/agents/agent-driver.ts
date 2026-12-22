@@ -150,7 +150,7 @@ const drivers = {
   },
   omp: {
     models: cliProbe("omp"),
-    approval: ompApprovals, prompt: dialogs("omp", { suggestion: parseOmpSuggestion, keyboard: { programs: ["omp"], windows: true, strict: true } }),
+    approval: ompApprovals, prompt: dialogs("omp", { suggestion: parseOmpSuggestion, keyboard: { programs: ["omp"], windows: true, drafts: true } }),
     stream: streamReaders.omp, resume: sessionResume("omp", "-r"),
     rewriteCommand: text => text.trim() === "/model" ? "/switch" : text,
     terminalModelReason: () => "omp lists its models only by refreshing its sign-in: pick one in its terminal with /model",

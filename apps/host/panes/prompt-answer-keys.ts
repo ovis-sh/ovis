@@ -181,14 +181,14 @@ export class MoveLapsed extends KeyRefused {}
 
 /**
  * Right before each key an answer or a move sends: a pi-ask form that opened since the read takes none of them,
- * and an agent looked at before each key (Keyboard.strict) that lost the input since the read takes none either: the
+ * and an agent whose every card is looked at (Keyboard) and that lost the input since the read takes none either: the
  * shell would. A stop between this look and herdr writing the key is not seen: herdr's send_keys takes no condition
  * on the foreground.
  */
 export async function beforeKey(paneId: string, agent: string, deadline: AbortSignal): Promise<void> {
   if (agent === "pi" && await piAskRefusesKeys(paneId, deadline)) throw new PiAskFormOpen();
   const keyboard = agentDriver(agent).prompt?.keyboard;
-  if (keyboard?.strict && !(await ownsInput(keyboard, paneId, deadline))) throw new NotInFront();
+  if (keyboard && keyboard.cards === undefined && !(await ownsInput(keyboard, paneId, deadline))) throw new NotInFront();
 }
 
 export class DshNotAsking extends KeyRefused {}

@@ -23,12 +23,15 @@ import * as recordCards from "./record-cards.ts";
 // Who has the keyboard when a card is shown or answered: a key for the wrong program answers nothing, or worse.
 
 const recorded = (name: string): string => readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), "utf8");
-const kiroApproval = ["─".repeat(71), " Echo KIRO_DENY_TEST requires approval", " shell → echo KIRO_DENY_TEST", "", " ❯ Allow once", "   Deny once",
-  "   Create allow rule to approve future similar actions", "   Create deny rule to block future similar actions", "─".repeat(71),
-  " esc to close · ↑↓ to navigate · ↵ to select · Tab to edit", ""].join("\n");
+const rows = (labels: string[], at: number, cursor: string) => labels.map((label, index) => `${index === at ? cursor : " "} ${label}`);
+const kiroApprovalAt = (at: number) => ["─".repeat(71), " Echo KIRO_DENY_TEST requires approval", " shell → echo KIRO_DENY_TEST", "",
+  ...rows(["Allow once", "Deny once", "Create allow rule to approve future similar actions", "Create deny rule to block future similar actions"], at, "❯").map((row) => ` ${row}`),
+  "─".repeat(71), " esc to close · ↑↓ to navigate · ↵ to select · Tab to edit", ""].join("\n");
+const kiroApproval = kiroApprovalAt(0);
 
-const hermesQuestion = ["ask 1 question", "▸ Which color?", "    ▸ 1. Red", "      2. Blue", "      3. Other (type your answer)", "",
+const hermesQuestionAt = (at: number) => ["ask 1 question", "▸ Which color?", ...rows(["1. Red", "2. Blue", "3. Other (type your answer)"], at, "▸").map((row) => `    ${row}`), "",
   "0/1 answered · ↑/↓ select · Enter confirm · Esc skip", ""].join("\n");
+const hermesQuestion = hermesQuestionAt(0);
 const hermesText = ["ask 1 question", "▸ Which color?", "    > ", "", "0/1 answered · Enter confirm · Esc skip", ""].join("\n");
 /** Kiro 3.6.2 at its first start in a folder: herdr reports it at rest */
 const kiroTrust = [" Trust this workspace?", "─".repeat(71), " /home/user/work", " ❯ Trust, continue", "   Don't trust, exit", "─".repeat(71),
@@ -111,6 +114,27 @@ const TABLE: [agent: string, status: string, screen: string, card: string, linux
   ["devin", "blocked", menu(RESUME), "fallback-keys", notIdleShell, notIdleShell],
 ];
 
+/**
+ * What main (ca1f40767a, before this rule was a driver's) offered on Windows, recorded by running TABLE's rows on its code: every
+ * card, whatever is in front, but for these.
+ */
+const MAIN_ON_WINDOWS: Record<string, readonly Front[]> = { "hermes hermes-approval": none, "pi fallback-keys": ["omo"],
+  "agy agy-question": notIdleShell, "agy agy-trust": notIdleShell, "agy fallback-keys": notIdleShell, "devin devin-trust": notIdleShell, "devin fallback-keys": notIdleShell };
+
+test("on Windows, where nobody can say what is in front, no card is offered that main did not offer, and Kiro's are main's", async () => {
+  for (const [agent, status, screen, name] of TABLE) {
+    const main = MAIN_ON_WINDOWS[`${agent} ${name}`] ?? all;
+    const offered: Front[] = [];
+    for (const front of FRONTS) {
+      inFront(agent, front);
+      const { card } = await on("win32", () => read(agent, status, screen));
+      if (card !== null) offered.push(front);
+      expect([agent, status, name, front, card]).toEqual([agent, status, name, front, card === null || !main.includes(front) ? null : name]);
+    }
+    if (agent === "kiro") expect([name, offered]).toEqual([name, [...main]]);
+  }
+});
+
 describe("a card is offered only while its agent has the keyboard", () => {
   test.each(TABLE)("%s, %s", async (agent, status, screen, name, linux, windows) => {
     for (const [os, offered] of [["linux", linux], ["win32", windows]] as const) for (const front of FRONTS) {
@@ -162,23 +186,72 @@ describe("an answer sends no key once a shell has the keyboard", () => {
   });
 });
 
+describe("an answer whose agent left the front after the card was read", () => {
+  // the generic card's second answer is Esc alone; a reader's second row takes a move and an Enter
+  const generic = () => menu(RESUME);
+  const cases: [name: string, agent: string, draw: (at: number) => string, keys?: string[]][] = [
+    ["Hermes's approval", "hermes", (at) => recorded("hermes-approval/once-120").split("\n").map((line) => {
+      const row = ["Allow once", "Allow for this session", "Add to permanent allowlist", "Deny"].findIndex((label) => line.includes(`. ${label} `));
+      return row < 0 ? line : `│ ${row === at ? "❯" : " "}${line.slice(3)}`;
+    }).join("\n")],
+    ["Hermes's question", "hermes", hermesQuestionAt], ["Hermes's generic card", "hermes", generic, ["esc"]],
+    ["Kiro's approval", "kiro", kiroApprovalAt], ["Kiro's generic card", "kiro", generic, ["esc"]],
+    ["omp's generic card", "omp", generic, ["esc"]], ["Antigravity's generic card", "agy", generic, ["esc"]], ["Devin's generic card", "devin", generic, ["esc"]],
+  ];
+
+  test.skipIf(process.platform === "win32").each(cases)("%s", async (_, agent, draw, keys = ["down", "enter"]) => {
+    const away: Front[] = agent === "agy" || agent === "devin" ? ["shell"] : ["shell", "script", "program", "unknown"];
+    // a card that never comes back is waited for between two keys: once is enough
+    const ways = [...away.map((front) => [front, "before the first key"] as const), ...keys.length > 1 ? [["shell", "between two keys"] as const] : [], ["shell", "never"]] as const;
+    for (const [front, when] of ways) await withPane(agent, "blocked", draw(0), async (pane) => {
+      inFront(agent, "agent");
+      const { id } = (await card())!;
+      if (when === "before the first key") {
+        // the answer's own read still finds the agent there, and nothing after it does
+        const [info] = [await herdr.paneProcessInfo("p_1")];
+        inFront(agent, front);
+        looks.mockResolvedValueOnce(info);
+      }
+      let at = 0;
+      pane.onSent = (key) => {
+        if (key === "down") pane.screen = draw(++at);
+        if (when === "between two keys") inFront(agent, front);
+      };
+      const result = await answer(id, { option_index: 1 });
+      expect([front, when, result.status, pane.sent]).toEqual([front, when, ...when === "never" ? [200, keys] as const : [409, when === "between two keys" ? keys.slice(0, 1) : []] as const]);
+    });
+  });
+
+  test.skipIf(process.platform === "win32")("Hermes's typed answer: its text goes to no shell", async () => {
+    await withPane("hermes", "blocked", hermesText, async (pane) => {
+      inFront("hermes", "agent");
+      const { id } = (await card())!;
+      pane.onSent = () => inFront("hermes", "shell");
+      expect((await answer(id, { custom_text: "teal" })).status).toBe(409);
+      expect(pane.sent).toEqual(["ctrl+k"]);
+    });
+  });
+});
+
 describe("the look right before each key", () => {
   const look = (agent: string, signal = new AbortController().signal) => beforeKey("p_1", agent, signal).then(() => true, () => false);
 
   test.each(["omp", "pi", "hermes", "kiro", "agy", "devin", "claude"])("%s", async (agent) => {
     for (const os of ["linux", "win32"]) for (const front of FRONTS) {
       inFront(agent, front);
-      // omp alone is asked about here; pi's own look is the answer's (prompt-answer.ts)
-      const asked = agent === "omp" && os === "linux";
-      expect([os, front, await on(os, () => look(agent)), looks.mock.calls.length]).toEqual([os, front, !asked || front === "agent", asked ? 1 : 0]);
+      // pi's own look is the answer's, for its own cards alone (prompt-answer.ts); on Windows an answer that is known is not looked up
+      const loose = agent === "agy" || agent === "devin";
+      const asked = loose || (os === "linux" && ["omp", "hermes", "kiro"].includes(agent));
+      const has = loose ? front !== "shell" : asked ? front === "agent" : !(os === "win32" && agent === "hermes");
+      expect([os, front, await on(os, () => look(agent)), looks.mock.calls.length]).toEqual([os, front, has, asked ? 1 : 0]);
     }
   });
 
-  test("omp's ends with the answer's deadline, and sends nothing then", async () => {
+  test.each(["omp", "hermes", "kiro"])("%s's ends with the answer's deadline, and sends nothing then", async (agent) => {
     looks.mockReset();
     looks.mockReturnValue(new Promise(() => undefined));
     const deadline = new AbortController();
-    const looked = on("linux", () => look("omp", deadline.signal));
+    const looked = on("linux", () => look(agent, deadline.signal));
     deadline.abort();
     expect(await looked).toBe(false);
   });
@@ -207,7 +280,9 @@ describe("the agent in front however it was started", () => {
     for (const words of [[], ["chat"], ["chat", "--v2"], ["--v2"], ["--v3", "--agent", "x"], ["--agent=x", "chat"], ["-r"], ["--resume-id", "0b1c"], ["-v", "--tui"]]) {
       expect([words, isKiroChatProcess(["/home/u/.local/bin/kiro-cli", ...words])]).toEqual([words, true]);
     }
-    for (const words of [["login"], ["--v2", "login"], ["--agent", "chat", "mcp"], ["--agent"], ["--help"], ["--v2", "--version"], ["--new-option"], ["settings", "chat"], ["acp", "--agent-engine=v2"]]) {
+    for (const words of [["login"], ["--v2", "login"], ["--agent", "chat", "mcp"], ["--agent"], ["--help"], ["--v2", "--version"], ["--new-option"], ["settings", "chat"],
+      // options of `kiro-cli chat` alone: before it the launcher (3.13.0) ends with "unexpected argument"
+      ["--model", "x"], ["--effort=high", "chat"], ["--model", "x", "login"], ["acp", "--agent-engine=v2"]]) {
       expect([words, isKiroChatProcess(["/home/u/.local/bin/kiro-cli", ...words])]).toEqual([words, false]);
     }
   });

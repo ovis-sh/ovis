@@ -16,7 +16,7 @@ export interface Keyboard {
   readonly runs?: (entry: PaneProcessInfoProcess) => boolean;
   /** The answer on Windows, which has no job control and lists no foreground process group. Left out, it is looked at there too. */
   readonly windows?: boolean;
-  /** What the cards looked at start with (ParsedPrompt.responder); left out, every card. */
+  /** What the cards looked at start with (ParsedPrompt.responder), whose answer looks before each key itself (prompt-answer.ts); left out, every card, and every key (beforeKey). */
   readonly cards?: string;
   /** Looked at after a trust answered a moment ago is told from a new one, not before. */
   readonly afterTrust?: true;
@@ -24,8 +24,8 @@ export interface Keyboard {
   readonly fallback?: true;
   /** One a script in front runs as its child has it too: herdr lists every process of the job in front, herdr-core its first one only. */
   readonly below?: true;
-  /** Looked at again before each key, and for a blocked pane with no card; the input is then unverified, as the screen can hold a form's draft. */
-  readonly strict?: true;
+  /** The screen can hold a draft of the agent's own form: a blocked pane with no card is looked at too, and its input is then unverified. */
+  readonly drafts?: true;
 }
 
 export interface PromptDriver {
