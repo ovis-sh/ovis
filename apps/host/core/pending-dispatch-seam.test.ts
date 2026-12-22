@@ -13,6 +13,7 @@ import { connectionData } from "./connections.ts";
 import * as composer from "./composer.ts";
 import { claudeInputReady } from "./composer.ts";
 import { createPendingDelivery } from "./pending.ts";
+import { CLAUDE_PASTE_REFUSED } from "./pending-dispatch.ts";
 
 /**
  * What a pending message's delivery (dispatchPendingText, CUTS 8.3 unit 2) does on one pane, as whole traces: each write
@@ -131,6 +132,24 @@ it("names the check when Claude's session in front is not the one the queued mes
   await d.until("rows held:pending_target_changed");
   expect(faults.mock.results.map((result) => result.value)).toContainEqual(expect.objectContaining({ code: "pending_target_changed", check: "claude-foreground-stamp" }));
   expect(d.trace.filter((line) => line.startsWith("text"))).toEqual([]);
+});
+
+it("names the step of Claude's input check that refused a queued message, and says so instead of herdr's bare refusal", async () => {
+  const d = pane({ agent: "claude", status: "idle" });
+  await foregroundChoice("p");
+  // as herdrRpc asks it: the sender's confirm, then its guard, before anything is written
+  const typed = (herdr.paneSendText as unknown as { getMockImplementation(): typeof herdr.paneSendText }).getMockImplementation();
+  spyOn(herdr, "paneSendText").mockImplementation(async (pane, text, socket, guard, confirm) => {
+    if (confirm && !await confirm()) { d.trace.push(`text ${JSON.stringify(text)} refused`); throw new herdr.HerdrError("cancelled", "herdr pane.send_text was not sent: the sender may no longer send"); }
+    return typed(pane, text, socket, guard);
+  });
+  spyOn(composer, "claudeInputReady").mockImplementation(async (_pane, _cols, _expected, _box, why) => { why?.("claude-box-unsteady"); return false; });
+  const faults = spyOn(composer, "pendingFault");
+  await d.queue("hello");
+  await d.until("submit-result cancelled");
+  const fault = faults.mock.results.map((result) => result.value as { code: string; message: string; check?: string }).find((value) => value.code === "cancelled");
+  expect(fault).toEqual({ code: "cancelled", message: CLAUDE_PASTE_REFUSED, check: "paste-claude-box-unsteady" });
+  expect(d.trace.filter((line) => line.startsWith("text") && line.endsWith(" went"))).toEqual([]);
 });
 
 it("queues a message for an agent at work and types it at the agent's rest", async () => {

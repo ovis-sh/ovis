@@ -52,6 +52,12 @@ export class CodexOwnScreenRefusal extends HerdrError {
 export const AGENT_NOT_READY = { code: "agent_not_ready", message: NO_AGENT_MESSAGE };
 export const TARGET_CHANGED = { code: "pending_target_changed", message: "The pane's terminal or agent session changed; review the message before sending it again" };
 /** The refusal for a changed target, naming the check that made it (see HerdrError.check). */
+/** A queued message Claude's input refused before its paste: nothing was typed. */
+export const CLAUDE_PASTE_REFUSED = "Claude Code's input could not be confirmed, so nothing was typed. Check the terminal, then send again.";
+/** A queued message pasted into Claude's input whose Enter its input refused. */
+export const CLAUDE_ENTER_REFUSED = "The message was pasted into Claude Code's input, but its input could not be confirmed before Enter. Check the terminal before sending again.";
+const checkOf = (error: unknown): { check?: string } => error instanceof HerdrError && error.check !== undefined ? { check: error.check } : {};
+
 export const targetChanged = (check: string): HerdrError => withCheck(new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message), check);
 /** What pendingContext reads of a pane before a write: its pane, the agent in front, and whether that agent may take input. */
 export type PendingContextRead = { pane: HerdrPane; identity: PendingIdentity; working: boolean; screen: string; processes: ProcessInfo | undefined; held: { pid: number; started: number | null } | null; collapsed: boolean; agentInFront: boolean; cardBlocked: boolean };
@@ -342,12 +348,20 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         }
         : undefined;
       const claudePaste = new PasteWatch(() => inputLedger.inputMark(paneId));
+      // the step of Claude's last confirm that refused, named for submit.refused: each confirm starts it afresh
+      let claudeCheck: string | undefined;
+      const why = (check: string): void => { claudeCheck ??= check; };
       const confirm = (pasted: boolean, pane?: HerdrPane) => claude
         ? () => {
+          claudeCheck = undefined;
           if (!pasted) claudePaste.start();
-          return claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent), watch: claudePaste } : undefined)).catch(() => false);
+          return claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent), watch: claudePaste } : undefined, false, why), why)
+            .catch((error: unknown) => { why(error instanceof HerdrError ? `claude-${error.code.replaceAll("_", "-")}` : "claude-confirm-failed"); return false; });
         }
         : confirmCodex ?? confirmPi ?? confirmAgy ?? confirmFor(pane);
+      // a Claude confirm that refused, told as such rather than as herdr's bare "the sender may no longer send"
+      const claudeRefused = (pasted: boolean): HerdrError | undefined => claudeCheck === undefined ? undefined
+        : withCheck(new HerdrError("cancelled", pasted ? CLAUDE_ENTER_REFUSED : CLAUDE_PASTE_REFUSED), `${pasted ? "enter" : "paste"}-${claudeCheck}`);
       // asked by the first write too, as herdr's connection opens: one that opened past the deadline types nothing.
       // Once something is typed, the rest of the message and its Enter go.
       const inTime = (): boolean => Date.now() - arrivedAt <= (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS);
@@ -395,7 +409,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
             wrote = false;
             notTyped();
             if (refusedPi) throw refusedPi;
-            const targetRefusal = writerRefusal();
+            const targetRefusal = writerRefusal() ?? claudeRefused(false);
             if (targetRefusal) throw targetRefusal;
             if (agyDraft) throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
           }
@@ -485,7 +499,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           if (refused) refuseResumed();
           if (refusedPi) enterRefused(refusedPi);
           if (omoChanged || identity.piConflict) enterRefused(targetChanged("omo-or-pi-conflict"));
-          const targetRefusal = writerRefusal();
+          const targetRefusal = writerRefusal() ?? (error instanceof HerdrError && error.code === "cancelled" ? claudeRefused(true) : undefined);
           if (targetRefusal) enterRefused(targetRefusal);
           throw error;
         });
@@ -609,7 +623,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       if (wrote) row.uncertain?.();
       if (stranded) return { ok: false, code: "pasted_not_sent", message: PASTED_NOT_SENT_MESSAGE };
       const fault = error instanceof HerdrError && error.code === "submit_changed" ? pendingFault(error, options.herdrFailure)
-        : wrote ? { code: "submit_changed", message: "Pending-message delivery could not be confirmed. Check the terminal before sending again." } : pendingFault(error, options.herdrFailure);
+        : wrote ? { code: "submit_changed", message: "Pending-message delivery could not be confirmed. Check the terminal before sending again.", ...checkOf(error) } : pendingFault(error, options.herdrFailure);
       const unannounced = !wrote && error instanceof CodexOwnScreenRefusal;
       if (automatic && !wrote && fault.code === "agent_blocked" && !unannounced) {
         const before = pending.current(paneId);

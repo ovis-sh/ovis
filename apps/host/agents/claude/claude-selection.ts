@@ -56,20 +56,27 @@ export function claudeWriteTarget(paneId: string, selection: string | undefined)
   const selected = () => selection !== undefined && claudeGeneration(paneId) === selection;
   let unchanged: (() => boolean) | undefined;
   const current = () => selected() && unchanged?.() !== false;
-  const confirm = async (dialog?: () => Promise<boolean>): Promise<boolean> => {
-    if (!selected()) return false;
+  /** `why` hears the name of the step that refused (a check name for submit.refused), and nothing when it allows. */
+  const confirm = async (dialog?: () => Promise<boolean>, why: (check: string) => void = () => {}): Promise<boolean> => {
+    const no = (check: string): false => { why(check); return false; };
+    if (!selected()) return no("claude-generation-changed");
     const live = await foregroundChoice(paneId, undefined, check => { unchanged = check; }).catch(() => null);
-    if (!live || live.selection !== selection) return false;
+    if (!live) return no("claude-foreground-unknown");
+    if (live.selection !== selection) return no("claude-selection-changed");
     if (process.platform === "linux" && unchanged) {
       const record = unchanged;
       const stamp = foregroundStamp(live.pid);
-      if (stamp === null) return false;
+      if (stamp === null) return no("claude-foreground-stamp-missing");
       unchanged = () => record() && foregroundStamp(live.pid) === stamp;
     }
-    if (!dialog) return current();
-    if (!await dialog() || !current()) return false;
+    if (!dialog) return current() || no("claude-changed-during-check");
+    if (!await dialog()) return no("claude-input-not-ready");
+    if (!current()) return no("claude-changed-during-check");
     const after = await foregroundChoice(paneId).catch(() => null);
-    return after?.pid === live.pid && after.selection === selection && current() && await dialog() && current();
+    if (after?.pid !== live.pid || after.selection !== selection) return no("claude-foreground-changed-after-check");
+    if (!current()) return no("claude-changed-during-check");
+    if (!await dialog()) return no("claude-input-changed-after-check");
+    return current() || no("claude-changed-during-check");
   };
   return { current, confirm };
 }

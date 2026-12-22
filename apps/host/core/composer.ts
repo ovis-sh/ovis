@@ -554,11 +554,16 @@ const rowEndTrimmed = (pasted: string): string | undefined => {
   return trimmed === pasted ? undefined : trimmed;
 };
 
-export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false): Promise<boolean> {
+/** `why` hears the name of the check that found the input not ready (a check name for submit.refused). */
+export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false, why: (check: string) => void = () => {}): Promise<boolean> {
+  const no = (check: string): false => { why(check); return false; };
   const [before, colors] = await claudeBoxReads(paneId);
   const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
   const boxStable = screen === before || samePlainBottom(before, screen, claudeBoxRows(screen));
-  if (!boxStable || maskedPrompt(screen, cols) || registry.waits("claude", screen) || claudeRewindOpen(screen)) return false;
+  if (!boxStable) return no("claude-box-unsteady");
+  if (maskedPrompt(screen, cols)) return no("claude-masked-prompt");
+  if (registry.waits("claude", screen)) return no("claude-dialog-open");
+  if (claudeRewindOpen(screen)) return no("claude-rewind-open");
   const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
   const trimmedPasted = pasted !== undefined ? rowEndTrimmed(pasted) : undefined;
   const prompt = parseInteractivePrompt("claude", screen);
@@ -566,23 +571,27 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
   if (prompt && !(pasted !== undefined && isClaudeHeld(prompt)
     && (prompt.body === pasted || prompt.body === trimmedPasted)
     && (claudeClearableDraft(screen, colors) === pasted
-      || (trimmedPasted !== undefined && claudeClearableDraft(screen, colors) === trimmedPasted)))) return false;
-  if (requireBox && !await visibleClaudePrompt(paneId, screen)) return false;
+      || (trimmedPasted !== undefined && claudeClearableDraft(screen, colors) === trimmedPasted)))) return no("claude-prompt-open");
+  if (requireBox && !await visibleClaudePrompt(paneId, screen)) return no("claude-box-not-visible");
   const draft = claudeInputDraft(screen, colors);
-  if (expected && "clear" in expected) return claudeClearableDraft(screen, colors) === expected.clear;
-  if (expected && "restored" in expected) return draft && colors !== null && claudeDraftRows(screen) === expected.restored;
-  if (expected && "box" in expected) return draft && claudeDraftRows(screen) === expected.box;
+  if (expected && "clear" in expected) return claudeClearableDraft(screen, colors) === expected.clear || no("claude-draft-not-cleared");
+  if (expected && "restored" in expected) return (draft && colors !== null && claudeDraftRows(screen) === expected.restored) || no("claude-draft-not-restored");
+  if (expected && "box" in expected) return (draft && claudeDraftRows(screen) === expected.box) || no("claude-box-changed");
   if (expected?.over) {
-    return draft && claudeSendAnywayMatches(screen, expected.over, expected.pasted);
+    return (draft && claudeSendAnywayMatches(screen, expected.over, expected.pasted)) || no("claude-box-changed");
   }
-  if (!draft) return !expected || (!("withheld" in expected && expected.withheld) && (claudeInputBoxContent(screen) ?? "❯") === "❯");
-  if (!expected) return false;
+  if (!draft) {
+    if (!expected) return true;
+    return (!("withheld" in expected && expected.withheld) && (claudeInputBoxContent(screen) ?? "❯") === "❯") || no("claude-paste-not-seen");
+  }
+  if (!expected) return no("claude-draft-present");
   if (claudeRestoredDraft(screen, colors, expected.pasted, true) !== null) return true;
   // A later draft can have the same visible wrap, last rows or folded placeholder.
   // Never use those as evidence to clear it or accept a withheld Enter.
-  if (expected.withheld) return false;
+  if (expected.withheld) return no("claude-paste-mismatch");
   return claudeFoldedPasteMatches(screen, expected.pasted) || (colors !== null
-    && (claudePasteMatches(screen, expected.pasted) || (claudePasteEndMatches(screen, expected.pasted) && expected.watch?.vouches() === true)));
+    && (claudePasteMatches(screen, expected.pasted) || (claudePasteEndMatches(screen, expected.pasted) && expected.watch?.vouches() === true)))
+    || no("claude-paste-mismatch");
 }
 
 /** The chat's own last message, which Claude put back folded into one paste placeholder, by Claude's own records (#3563). */
