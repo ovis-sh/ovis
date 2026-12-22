@@ -33,7 +33,6 @@ const PATTERNS: Readonly<Record<string, number>> = {
   [`${host}/services/access/audit-log.ts`]: 1,
   [`${host}/services/files/file-view.ts`]: 1,
   [`${host}/services/machines/machine-profile.ts`]: 1,
-  [`${host}/services/machines/machine-routing.ts`]: 1,
   [`${host}/services/machines/runtime-move.ts`]: 1,
   [`${shared}/machines.ts`]: 1,
 };
