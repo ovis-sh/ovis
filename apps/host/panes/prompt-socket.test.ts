@@ -38,15 +38,19 @@ test.each([undefined, "/elsewhere/herdr.sock"])("a test that throws while herdr 
 
 test("a stopped herdr takes no further call, with its folder still there", async () => {
   const root = mkdtempSync(join(tmpdir(), "herdr-prompt-socket-"));
+  let stopHerdr: (() => void) | undefined;
   try {
     const path = join(root, "herdr.sock");
     const connects = () => new Promise<boolean>((resolve) => {
       const call = connect(path, () => { call.destroy(); resolve(true); });
       call.on("error", () => resolve(false));
     });
-    const stopHerdr = await listenAsHerdr(path, () => undefined);
+    stopHerdr = await listenAsHerdr(path, () => undefined);
     expect(await connects()).toBe(true);
     stopHerdr();
     expect(await connects()).toBe(false);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    stopHerdr?.();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
