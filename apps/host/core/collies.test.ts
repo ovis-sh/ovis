@@ -1,10 +1,14 @@
-import { afterEach, beforeEach, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
+import * as coreRuntime from "../herdr-core/runtime.ts";
+import * as herdr from "../herdr/client.ts";
+import { createServer } from "../index.ts";
 import { collieFile } from "./collie-file.ts";
 import { CollieBook, type Front } from "./collies.ts";
+import * as launching from "./launched-agent.ts";
 import { launchedAgent } from "./launched-agent.ts";
 
 interface Tab { pane: string; terminal: string; workspace: string; pid: number | null; agent?: string }
@@ -191,4 +195,34 @@ it("keeps them in memory without a state folder", async () => {
   const book = new CollieBook(collieFile(undefined), { roster: async () => roster(), front: async () => ({ pids: [1], agent: 1, job: null }), launched: async (paneId) => ({ roster: roster(), pane: roster().panes.find(({ pane_id }) => pane_id === paneId)!, pid: 1 }) });
   await book.call("w1", start("w1"));
   expect(await shown(book)).toEqual([last().pane]);
+});
+
+it("is not offered or called by the server of another machine of the core, whose processes nobody can read here", async () => {
+  tabs = [{ pane: "p0", terminal: "t0", workspace: "w1", pid: null }];
+  const listed = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ ...roster(), protocol: 22, version: "test", layouts: [], agents: [], tabs: [] } as never);
+  const machine = spyOn(coreRuntime, "hcMachine");
+  // the agent of this call is never started, so there is none to wait for
+  const launched = spyOn(launching, "launchedAgent").mockResolvedValue(null);
+  /** what the server says it can do, and what a call of a Collie gets */
+  const asked = async (served: ReturnType<typeof coreRuntime.hcMachine>) => {
+    machine.mockReturnValue(served);
+    const host = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token: "", machines: false, sidecar: false });
+    const open = spyOn(host.context.services.core.agents, "open").mockResolvedValue({ pane_id: "p9", workspace_id: "w1", tab_id: "p9:t", agent_started: true } as never);
+    const url = `http://127.0.0.1:${host.port}`;
+    try {
+      const { snapshot } = await (await fetch(`${url}/api/session`)).json() as { snapshot: SessionSnapshot };
+      const call = await fetch(`${url}/api/tab/create`, { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ workspace_id: "w1", agent: { kind: "claude" }, collie: true }) });
+      const answer = await call.json() as { error?: { code: string } };
+      return { collies: snapshot.collies, status: call.status, refused: answer.error?.code, started: open.mock.calls.length };
+    } finally { await host.stop(); }
+  };
+  try {
+    expect(await asked({ id: "lab-id", name: "lab" })).toEqual({ collies: undefined, status: 400, refused: "invalid_collie", started: 0 });
+    expect(existsSync(file)).toBe(false);
+    expect(await asked(null)).toEqual({ collies: [], status: 200, refused: undefined, started: 1 });
+  } finally {
+    machine.mockRestore();
+    launched.mockRestore();
+    listed.mockRestore();
+  }
 });

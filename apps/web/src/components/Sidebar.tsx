@@ -896,8 +896,11 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
         >{face}<span className="workspace-toggle-fold absolute inset-0 hidden items-center justify-center group-hover/wh:flex group-focus-visible/wt:flex [@media(hover:none)]:flex [@media(pointer:coarse)]:start-[calc(var(--touch-target)-var(--side-box))]" aria-hidden="true">{collapsed ? <Folder /> : <FolderOpen />}</span></button> : face}
         <RosterPanes machineId={machineId} panes={statusPanes}>{(live) => {
           const pane = store.pane(machineId, initialPane);
-          // the row says what it says without one; a press shows the Collie of its workspace
-          const opens = panes.find((candidate) => collies.includes(candidate.pane_id)) ?? pane;
+          // the row says what it says without one; a press shows the project's Collie, which can stand in one of its
+          // worktrees: from there the next press leads to this workspace's own pane
+          const away = linked ? undefined : collieOffer({ collie }, workspace, snapshot);
+          const opens = panes.find((candidate) => collies.includes(candidate.pane_id))
+            ?? (away === selectedPaneId ? undefined : snapshot?.panes.find((candidate) => candidate.pane_id === away)) ?? pane;
           const groupStatus = online ? rollupStatus(live.map((candidate) => sidebarStatus(machineId, candidate))) : undefined;
           const foldedChildDone = collapsed && live.some((candidate) => candidate.workspace_id !== workspace.workspace_id && sidebarStatus(machineId, candidate) === "done");
           // A sibling's unread completion must not mask work in the pane named on this row.

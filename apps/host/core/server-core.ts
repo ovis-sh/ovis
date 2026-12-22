@@ -5,7 +5,7 @@ import type { DeviceStore } from "../services/access/devices.ts";
 import { paneGet, paneRead, ping, HerdrError, sessionSnapshot } from "../herdr/client.ts";
 import { windowsControlBinary } from "../terminal/windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
-import { heldCoreEndpoint } from "../herdr-core/runtime.ts";
+import { hcMachine, heldCoreEndpoint } from "../herdr-core/runtime.ts";
 import { launchedInFront, processesInFront } from "../panes/agent-process.ts";
 import type { PreferenceStore } from "../services/preferences.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
@@ -125,7 +125,8 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       return info?.foreground_processes && { pids: info.foreground_processes.map(({ pid }) => pid), ...launchedInFront(info, pane.agent) };
     },
   };
-  const collies = new CollieBook(collieFile(options.stateDir), { ...collieRuntime, launched: (paneId) => launchedAgent(collieRuntime, paneId) });
+  // none for another machine of the core: its processes cannot be read from here, so no Collie of it would be known again
+  const collies = hcMachine() !== null ? undefined : new CollieBook(collieFile(options.stateDir), { ...collieRuntime, launched: (paneId) => launchedAgent(collieRuntime, paneId) });
   // one more connection of this host's own socket handlers, sending as a page does (delegation-send.ts)
   const sendAsPage: DelegationPorts["send"] = (order) => sendDelegatedTask({
     open: (client) => socketHandlers.open(client as Parameters<typeof socketHandlers.open>[0]),

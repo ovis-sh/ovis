@@ -365,6 +365,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     const agent = asAsked(payload.agent as AgentLaunch | undefined);
     const collie = inWorkspace && payload.collie === true;
     if (collie && !agent) return badRequest("invalid_collie", "collie needs an agent");
+    if (collie && !collies) return badRequest("invalid_collie", "a Collie is called only on the PC that runs Ovis");
     // agent.start can legitimately take a minute; Bun's default idle timeout is shorter.
     if (payload.agent) bunServer.timeout(request, 75);
     try {
@@ -376,7 +377,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       }, agent, typeof payload.first_message !== "string" ? undefined : {
         text: payload.first_message, requester, ask: askFirstMessage, queue: queueFirstMessage,
       });
-      const result = collie ? await collies.call(payload.workspace_id as string, open) : await open();
+      const result = collie && collies ? await collies.call(payload.workspace_id as string, open) : await open();
       // Let the page select the new pane immediately, without waiting for the collector's debounce.
       broadcastAll({ type: "session-changed" });
       return payload.agent ? jsonResponse(result, 200, wordedHeaders()) : jsonResponse(result);

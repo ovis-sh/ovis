@@ -111,7 +111,7 @@ describe("the Collie on this device", () => {
   });
 
   describe("the project's row", () => {
-    const sidebar = (snapshot: SessionSnapshot, props: { watching?: boolean } = {}) => show(<Sidebar snapshot={snapshot} online selectedPaneId={null} actions={actions} {...props} />);
+    const sidebar = (snapshot: SessionSnapshot, props: { watching?: boolean; selectedPaneId?: string } = {}) => show(<Sidebar snapshot={snapshot} online selectedPaneId={null} actions={actions} {...props} />);
 
     it("is main's with the switch off, though the PC names a Collie", async () => {
       await sidebar(pc());
@@ -143,6 +143,36 @@ describe("the Collie on this device", () => {
       await act(async () => { page.one('[data-pane="a"]').click(); });
       await act(async () => { page.one('[data-pane="d"]').click(); });
       expect(asked).toEqual([`selectPane ["b"]`, `selectPane ["b"]`, `selectPane ["d"]`]);
+    });
+
+    it("shows one that stands in a worktree by a press on its project, and the project's own tab by the next press or with the switch off", async () => {
+      const tree = (linked: boolean) => ({ is_linked_worktree: linked, repo_key: "r", repo_name: "r", checkout_path: linked ? "/r-side" : "/r" }) as NonNullable<WorkspaceInfo["worktree"]>;
+      const held = pc(["d"]);
+      const snapshot = { ...held, workspaces: held.workspaces.map((each) => ({ ...each, worktree: tree(each.workspace_id === "docs") })) };
+      const press = (row: string) => act(async () => { page.one(`[data-pane="${row}"]`).click(); });
+      await sidebar(snapshot);
+      await press("a");
+      await page.render(null);
+      expect(asked.splice(0)).toEqual([`selectPane ["a"]`]);
+      turnOn();
+      await sidebar(snapshot);
+      await press("a");
+      await press("d");
+      await sidebar(snapshot, { selectedPaneId: "d" });
+      await press("a");
+      // its place in a worktree ends: the project's row is main's again
+      await sidebar({ ...snapshot, collies: [] });
+      await press("a");
+      expect(asked).toEqual([`selectPane ["d"]`, `selectPane ["d"]`, `selectPane ["a"]`, `selectPane ["a"]`]);
+    });
+
+    it("leaves two worktrees of a project that is not open to their own tabs", async () => {
+      turnOn();
+      const held = pc(["d"]);
+      const snapshot = { ...held, workspaces: held.workspaces.map((each) => ({ ...each, worktree: { is_linked_worktree: true, repo_key: "r", repo_name: "r", checkout_path: `/${each.workspace_id}` } as NonNullable<WorkspaceInfo["worktree"]> })) };
+      await sidebar(snapshot);
+      await act(async () => { page.one('[data-pane="a"]').click(); });
+      expect(asked).toEqual([`selectPane ["a"]`]);
     });
 
     it("does not offer it to a watching device, nor on a PC whose Ovis names no Collies", async () => {
