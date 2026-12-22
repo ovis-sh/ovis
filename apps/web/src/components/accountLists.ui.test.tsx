@@ -16,6 +16,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { nativeTransport, setTransport } from "../lib/transport.ts";
 import { AccountManageLists } from "./AccountManage.tsx";
+import { AccountSection, type AccountState } from "./AccountSection.tsx";
 import { UnconfirmedPcNotices } from "./UnconfirmedPcNotices.tsx";
 
 const signIn = (account: string): AccountSession => ({ service: "https://account.test", account, provider: "github",
@@ -83,6 +84,23 @@ const change = () => act(async () => { page.window.dispatchEvent(new page.window
 const names = (list: string): string[] => [...document.querySelectorAll(`[data-testid="${list}"] .account-manage-name`)].map((row) => row.firstChild?.textContent ?? "");
 const cards = (): number => document.querySelectorAll("[data-unconfirmed-pc]").length;
 
+it("lists the PCs it knows in Settings and in Manage account alike while a read fails", async () => {
+  let settings: AccountState | undefined;
+  const at = (recheck: number) => page.render(<SettingsProvider><AccountSection onAccount={(state) => { settings = state; }} recheck={recheck} signInElsewhere /><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
+  const both = { settings: ["desk"], manage: ["desk", "lap"] };
+  const shown = () => ({ settings: settings?.pcs?.map(({ name }) => name) ?? [], manage: names("account-pcs") });
+  await at(0);
+  await until(() => shown().settings.length + shown().manage.length === 3);
+  expect(shown()).toEqual(both);
+  fails = true;
+  await at(1);
+  await change();
+  await failed("pcs", "waiting");
+  await until(() => document.querySelector('[role="alert"]')?.textContent?.startsWith("The account service could not be reached.") === true);
+  expect(shown()).toEqual(both);
+  expect(settings?.noPcs).toBe(false);
+});
+
 it("lists a waiting PC on its card and in Manage account alike while a read fails", async () => {
   await page.render(<SettingsProvider><UnconfirmedPcNotices /><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
   const shown = () => ({ cards: cards(), manage: names("account-pcs") });
@@ -142,4 +160,46 @@ it("asks the service once for a change two places hear at once", async () => {
   const { pcs, waiting } = accountLists();
   await act(async () => { await Promise.all([pcs, waiting].map((list) => list.readAfter(Number.POSITIVE_INFINITY))); });
   expect(asks).toEqual({ pcs: 1, waiting: 1, devices: 0 });
+});
+
+it("never says the account has no PCs before a read answered so, a retry after a failed first read included", async () => {
+  const seen: AccountState[] = [];
+  const at = (recheck: number) => page.render(<SettingsProvider><AccountSection onAccount={(state) => { seen.push(state); }} recheck={recheck} signInElsewhere /></SettingsProvider>);
+  fails = true;
+  await at(0);
+  await until(() => document.querySelector('[role="alert"]') !== null);
+  fails = false;
+  const held = Promise.withResolvers<void>();
+  gate = held.promise;
+  await at(1);
+  await until(() => asks.pcs === 2);
+  await act(async () => { held.resolve(); });
+  await until(() => seen.at(-1)?.pcs?.length === 1);
+  expect(seen.filter(({ noPcs }) => noPcs)).toEqual([]);
+});
+
+it("shows the sign-in stored now when the window comes back from a tab that changed it", async () => {
+  let settings: AccountState | undefined;
+  await page.render(<SettingsProvider><AccountSection onAccount={(state) => { settings = state; }} signInElsewhere /></SettingsProvider>);
+  const shown = () => [settings?.account, ...(settings?.pcs ?? []).map(({ name }) => name)].join(" ");
+  const back = () => act(async () => { page.window.dispatchEvent(new page.window.Event("focus")); });
+  await until(() => shown() === "mine desk");
+  await act(async () => { await indexedAccountStore.set("session", signIn("other")); });
+  await back();
+  await until(() => shown() === "other theirs");
+  await act(async () => { await indexedAccountStore.set("session", undefined); });
+  await back();
+  await until(() => settings?.signedIn === false);
+});
+
+it("says the sign-in ended when it ends after the PCs were read and before the ways in were", async () => {
+  let settings: AccountState | undefined;
+  spyOn(AccountService.prototype, "identities").mockImplementation(async () => {
+    await until(() => accountLists().pcs.get()?.value !== undefined);
+    await indexedAccountStore.set("session", undefined);
+    throw new Error("the sign-in ended");
+  });
+  await page.render(<SettingsProvider><AccountSection onAccount={(state) => { settings = state; }} signInElsewhere /></SettingsProvider>);
+  await until(() => settings?.signedIn === false && settings.loading === false);
+  expect(document.body.textContent).toContain("Your sign-in ended.");
 });
