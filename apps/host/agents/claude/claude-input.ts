@@ -407,17 +407,24 @@ function claudeTyped(live: string, text: string): { rows: string[]; laid: Return
   return { rows: [typed, ...rest], laid: claudeLayout(pill === undefined ? text : `${pill} ${text}`, box.width) };
 }
 
+/**
+ * Whether the live box shows all of `pasted` as Claude Code draws it, for the first Enter after a verified paste into an
+ * empty box and nothing later: spaces at a wrap can be hidden.
+ */
+export function claudePasteMatches(live: string, pasted: string): boolean {
+  const typed = claudeTyped(live, pasted);
+  return typed !== null && drawnAs(typed.rows, typed.laid);
+}
+
 /** The fewest rows Claude Code draws of a box it scrolls (2.1.330 and 2.1.354 in a 12-row pane). */
 const SCROLLED_ROWS_MIN = 3;
 
 /**
- * Whether the live box shows `pasted` as Claude Code draws it, for the first Enter after a verified paste into an empty box
- * and nothing later: spaces at a wrap can be hidden, and a box taller than about half the pane is scrolled, so its first
- * rows are not on screen. Claude then draws the last rows while the cursor is at the end, and no `❯`, which is on the first.
+ * Whether the live box shows the end of `pasted`, its first rows not on screen: Claude scrolls a box taller than about
+ * half the pane, drawing the last rows while the cursor is at the end, and no `❯`, which is on the first. Never enough by
+ * itself: a change in a hidden row looks the same, so the caller must know that nothing else was typed (PasteWatch).
  */
-export function claudePasteMatches(live: string, pasted: string): boolean {
-  const typed = claudeTyped(live, pasted);
-  if (typed !== null) return drawnAs(typed.rows, typed.laid);
+export function claudePasteEndMatches(live: string, pasted: string): boolean {
   const box = claudeInputBox(live);
   if (box === null || box === "clipped" || box.raw.length < SCROLLED_ROWS_MIN || foldedPlaceholder(box.plain.join("\n"))) return false;
   const rows = unindented(drawnRows(box));

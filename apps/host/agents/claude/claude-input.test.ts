@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
 import recorded from "../../fixtures/claude-paste-rows.json";
-import { claudePasteMatches, claudeRestoredDraft, claudeSendAnywayMatches } from "./claude-input.ts";
+import { claudePasteEndMatches, claudePasteMatches, claudeRestoredDraft, claudeSendAnywayMatches } from "./claude-input.ts";
 
 // Claude Code 2.1.351 as herdr reads it: typed rows start `❯` and a no-break space, continuation rows two spaces, and
 // no row reaches past two columns inside the rule. herdr's text read drops the spaces that end a row.
@@ -17,7 +17,7 @@ const boxOf = (width: number, rows: readonly string[], label = "") => {
   const rule = "─".repeat(width);
   return [label === "" ? rule : `${"─".repeat(width - label.length - 3)} ${label} ─`, ...rows, rule, "  ? for shortcuts"].join("\n");
 };
-const held = (screen: string, sent: string) => !claudePasteMatches(screen, sent);
+const held = (screen: string, sent: string) => !claudePasteMatches(screen, sent) && !claudePasteEndMatches(screen, sent);
 
 /**
  * Claude's rows for `text`, by wrap-ansi's `{ hard: true, trim: false }` algorithm written out here, so that the widths no
@@ -182,9 +182,12 @@ describe("a long message in Claude's box (#6966)", () => {
     const sent = message(randomFrom(1), WORDS["english"]!, 1);
     const rows = claudeDraws(sent, 45);
     const end = rows.slice(-7);
-    const ends = (shown: readonly string[], text = sent) => claudePasteMatches(boxOf(45, shown), text);
+    const ends = (shown: readonly string[], text = sent) => claudePasteEndMatches(boxOf(45, shown), text);
     expect(rows.length).toBeGreaterThan(8);
     expect(ends(end)).toBe(true);
+    // the end alone is never the whole paste, and a whole box is never only an end
+    expect(claudePasteMatches(boxOf(45, end), sent)).toBe(false);
+    expect(ends(rows)).toBe(false);
     // a `❯` says that nothing is above it: the start was deleted
     expect(ends([`❯ ${end[0]!.slice(2)}`, ...end.slice(1)])).toBe(false);
     // typed after it, taken from it, changed in it, scrolled up from its end, or too little of it
