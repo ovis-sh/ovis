@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { collieFile } from "./collie-file.ts";
 import { CollieBook, type Front } from "./collies.ts";
+import { launchedAgent } from "./launched-agent.ts";
 
 interface Tab { pane: string; terminal: string; workspace: string; pid: number | null; agent?: string }
 
@@ -14,6 +15,8 @@ let tabs: Tab[];
 let repos: Record<string, { repo_key: string; is_linked_worktree: boolean }>;
 /** the runtime does not say what runs in front */
 let silent: boolean;
+/** what stands in front at the first reads, before the agent does */
+let before: (Front | undefined)[];
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "ovis-collies-"));
@@ -21,6 +24,7 @@ beforeEach(() => {
   tabs = [];
   repos = {};
   silent = false;
+  before = [];
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -30,13 +34,15 @@ const roster = (): SessionSnapshot => ({
 }) as unknown as SessionSnapshot;
 
 /** An Ovis server on this PC: another one from the same folder is what a restart starts. */
-const server = (stateDir: string | undefined = dir) => new CollieBook(collieFile(stateDir), {
+const server = (stateDir: string | undefined = dir) => new CollieBook(collieFile(stateDir), { ...runtime, launched: (paneId) => launchedAgent(runtime, paneId, 4, 1) });
+const runtime = {
   roster: async () => roster(),
-  front: async (pane): Promise<Front | undefined> => {
+  front: async (pane: { pane_id: string }): Promise<Front | undefined> => {
+    if (before.length > 0) return before.shift();
     const pid = tabs.find((tab) => tab.pane === pane.pane_id)?.pid ?? null;
-    return silent ? undefined : { pids: pid === null ? [] : [pid, pid + 1000], launched: pid };
+    return silent ? undefined : { pids: pid === null ? [] : [pid, pid + 1000], agent: pid, job: null };
   },
-});
+};
 
 let made = 0;
 const start = (workspace: string, agent_started = true) => async () => {
@@ -127,6 +133,25 @@ it("keeps no agent whose process it could not read, so another one in its termin
   expect(await shown(book)).toEqual([last().pane]);
 });
 
+it("waits for its agent to stand in front, and takes no helper of the shell's startup file for it", async () => {
+  const book = server();
+  before = [undefined, { pids: [900], agent: null, job: 900 }, { pids: [900, 901], agent: null, job: 901 }];
+  await book.call("w1", start("w1"));
+  expect(before).toEqual([]);
+  expect(await shown(book)).toEqual([last().pane]);
+  expect(await shown(server())).toEqual([last().pane]);
+});
+
+it("takes the job of a launcher that names no agent once none came", async () => {
+  const book = server();
+  const launcher: Front = { pids: [20], agent: null, job: 20 };
+  before = Array.from({ length: 5 }, () => launcher);
+  await book.call("w1", start("w1"));
+  // four reads: the snapshot below is the fifth
+  expect(before).toEqual([launcher]);
+  expect(await shown(book)).toEqual([last().pane]);
+});
+
 it("leaves the Collie as it was while the runtime does not say what runs", async () => {
   const book = server();
   await book.call("w1", start("w1"));
@@ -163,7 +188,7 @@ it("keeps the file a newer Ovis wrote, and a copy of one that cannot be read", a
 });
 
 it("keeps them in memory without a state folder", async () => {
-  const book = new CollieBook(collieFile(undefined), { roster: async () => roster(), front: async () => ({ pids: [1], launched: 1 }) });
+  const book = new CollieBook(collieFile(undefined), { roster: async () => roster(), front: async () => ({ pids: [1], agent: 1, job: null }), launched: async (paneId) => ({ roster: roster(), pane: roster().panes.find(({ pane_id }) => pane_id === paneId)!, pid: 1 }) });
   await book.call("w1", start("w1"));
   expect(await shown(book)).toEqual([last().pane]);
 });

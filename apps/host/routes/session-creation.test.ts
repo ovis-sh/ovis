@@ -7,7 +7,7 @@ import * as herdr from "../herdr/client.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
 import { CollieBook } from "../core/collies.ts";
 
-const noCollies = new CollieBook({ rows: [], save() {} }, { roster: () => { throw new Error("No Collie is called"); }, front: async () => undefined });
+const noCollies = new CollieBook({ rows: [], save() {} }, { roster: () => { throw new Error("No Collie is called"); }, front: async () => undefined, launched: async () => null });
 
 function fixture() {
   let runtime = "first";

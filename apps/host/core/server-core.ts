@@ -38,7 +38,8 @@ import { AskBook } from "./asks.ts";
 import { DelegationBook, type DelegationPorts } from "./delegations.ts";
 import { NativeTasks } from "./native-tasks.ts";
 import { MachineJobs } from "./machine-jobs.ts";
-import { CollieBook } from "./collies.ts";
+import { CollieBook, type Runtime as CollieRuntime } from "./collies.ts";
+import { launchedAgent } from "./launched-agent.ts";
 import { collieFile } from "./collie-file.ts";
 import { sendDelegatedTask } from "./delegation-send.ts";
 
@@ -117,13 +118,14 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   // deadlines move them; with no task it runs nothing
   const nativeTasks = new NativeTasks(options.stateDir);
   const jobs = new MachineJobs(options.stateDir);
-  const collies = new CollieBook(collieFile(options.stateDir), {
+  const collieRuntime: CollieRuntime = {
     roster: () => sessionSnapshot(),
     front: async (pane) => {
       const info = await Promise.race([processesInFront(pane.pane_id, pane.agent), after(COLLIE_WAIT_MS, undefined, { ref: false })]);
-      return info?.foreground_processes && { pids: info.foreground_processes.map(({ pid }) => pid), launched: launchedInFront(info, pane.agent)?.pid ?? null };
+      return info?.foreground_processes && { pids: info.foreground_processes.map(({ pid }) => pid), ...launchedInFront(info, pane.agent) };
     },
-  });
+  };
+  const collies = new CollieBook(collieFile(options.stateDir), { ...collieRuntime, launched: (paneId) => launchedAgent(collieRuntime, paneId) });
   // one more connection of this host's own socket handlers, sending as a page does (delegation-send.ts)
   const sendAsPage: DelegationPorts["send"] = (order) => sendDelegatedTask({
     open: (client) => socketHandlers.open(client as Parameters<typeof socketHandlers.open>[0]),

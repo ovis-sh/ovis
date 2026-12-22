@@ -15,8 +15,8 @@
  * - `everyCallIsAnswered`: once nothing is under way, no call waits.
  *
  * Bounds: 2 calls of 1 project or of 2, and 1 agent that quits or is replaced; or 1 call with 1 time the runtime does not
- * say what runs and such an agent; or 2 calls of 1 project with 1 such time. With `--full` all of it at once. Left out: the file and a restarted server, a tab moved to another project, and a failed start
- * (`apps/host/core/collies.test.ts`); an agent that quits before its call was answered.
+ * say what runs and such an agent; or 2 calls of 1 project with 1 such time. With `--full` all of it at once. Left out: the file and a restarted server, a tab moved to another project, a failed start, and the
+ * further looks of `launchedAgent` for an agent that does not stand in front yet (`apps/host/core/collies.test.ts`); an agent that quits before its call was answered.
  *
  * Traceability: `apps/host/core/collies.ts`, `apps/host/routes/workspace-routes.ts`
  */
@@ -59,11 +59,20 @@ function roster(count: number): SessionSnapshot {
   } as unknown as SessionSnapshot;
 }
 
-const book = new CollieBook({ rows: [], save: () => {} }, {
+const runtime = {
   roster: () => new Promise<SessionSnapshot>((answer) => { reads.push({ answer, saw: tabs.length }); }),
   front: (pane: HerdrPane): Promise<Front | undefined> => {
     const pid = tabs.find((tab) => tab.id === pane.pane_id)!.pid;
-    return Promise.resolve(silent ? undefined : { pids: pid === 0 ? [] : [pid], launched: pid === 0 ? null : pid });
+    return Promise.resolve(silent ? undefined : { pids: pid === 0 ? [] : [pid], agent: pid === 0 ? null : pid, job: null });
+  },
+};
+const book = new CollieBook({ rows: [], save: () => {} }, {
+  ...runtime,
+  launched: async (paneId) => {
+    const now = await runtime.roster();
+    const pane = now.panes.find(({ pane_id }) => pane_id === paneId)!;
+    const pid = (await runtime.front(pane))?.agent ?? null;
+    return pid === null ? null : { roster: now, pane, pid };
   },
 });
 
@@ -91,7 +100,7 @@ export const deviceCalls = (project: Project): void => {
   })).then(({ pane_id }) => {
     const tab = tabs.find(({ id }) => id === pane_id)!;
     tab.answered = true;
-    // the last read of its process answers the call: one that said nothing keeps no Collie
+    // the read of its process answers the call: one that said nothing keeps no Collie
     tab.kept = !silent;
     over();
   }, () => {
