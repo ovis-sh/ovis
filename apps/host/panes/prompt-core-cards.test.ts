@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { holdingCore, PAINTS } from "../core/holding-core.fake.ts";
 import * as agy from "./agy-selection.ts";
@@ -114,5 +114,48 @@ test.skipIf(process.platform !== "linux")("opens OmO's pending question at once 
     }, changesAt);
     const { status, code } = await answer(prompt.id, { option_index: 1 });
     expect([status, code, core.pressed]).toEqual(changesAt === undefined ? [200, undefined, ["alt+up", "down", "enter"]] : [409, "prompt_changed", []]);
+  });
+});
+
+/**
+ * Codex at work with questions waiting in its queue, titled `asked`: Alt+↑ opens the one titled `opens`, Enter answers it
+ * and leaves the next one open, Alt+↓ closes the queue.
+ */
+async function withCodexQueue(asked: string[], opens: string, run: (pane: Pane, home: string, takes: (key: string) => void) => Promise<void>): Promise<void> {
+  const said = "The training data is split by date, so the evaluation never sees a later example.";
+  const head = `• ${said}\n• Working (40s • esc to interrupt)\n`;
+  const collapsed = (waiting: number): string => waiting === 0 ? `${head}› Ask Codex to do anything\n`
+    : `${head}• Queued follow-up inputs\n  ? ${waiting} question${waiting === 1 ? "" : "s"} · 35s\n    alt+↑ to answer\n› Ask Codex to do anything\n`;
+  const open = (title: string, at: number, waiting: number): string => `${head}• Queued follow-up inputs\n${waiting > 1 ? `  1 of ${waiting}\n` : ""}  ${title}\n  ${at === 0 ? "›" : " "} 1. train\n  ${at === 1 ? "›" : " "} 2. test\n    3. Other\n  enter submit   ctrl+] skip   alt+↓ main prompt\n`;
+  await withPane("codex", "working", collapsed(asked.length), async (pane) => {
+    const home = join(pane.root, "codex");
+    mkdirSync(join(home, "sessions"), { recursive: true });
+    pane.cwd = pane.root;
+    pane.rollout = join(home, "sessions", "rollout.jsonl");
+    writeFileSync(pane.rollout, [
+      { type: "session_meta", payload: { id: "original", source: "cli" } },
+      { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: said }] } },
+      ...asked.map((title) => ({ type: "response_item", payload: { type: "function_call", name: "request_user_input_async", call_id: title, arguments: JSON.stringify({ questions: [{ title, options: ["train", "test"] }] }) } })),
+    ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+    let at = 0, waiting = asked.length;
+    await run(pane, home, (key) => {
+      if (key === "alt+up") pane.screen = open(opens, at = 0, waiting);
+      if (key === "down") pane.screen = open(opens, at += 1, waiting);
+      if (key === "enter") pane.screen = (waiting -= 1) === 0 ? collapsed(0) : open(asked[asked.length - waiting]!, 0, waiting);
+      if (key === "alt+down") pane.screen = collapsed(waiting);
+    });
+  });
+}
+
+test.each([
+  ["opens it and answers", ["Which split?"], "Which split?", ["alt+up", "down", "enter"], 200, 0],
+  ["closes it on the next question", ["Which split?", "Which seed?"], "Which split?", ["alt+up", "down", "enter", "alt+down"], 200, 3],
+  ["closes it on a question that is not the card's", ["Which split?", "Which seed?"], "Which seed?", ["alt+up", "alt+down"], 409, 1],
+] as const)("presses the keys of Codex's queue at once on herdr-core, or not at all once another card shows: %s", async (_, asked, opens, keys, status, changing) => {
+  for (const changesAt of [undefined, changing]) await withCodexQueue([...asked], opens, async (pane, codexHome, takes) => {
+    const prompt = (await card(codexHome))!;
+    using core = onCore(pane, PAINTS.kittyEvents, takes, changesAt);
+    const response = await answer(prompt.id, { option_index: 1 }, { codexHome });
+    expect([response.status, core.pressed]).toEqual(changesAt === undefined ? [status, [...keys]] : [changing === 0 ? 409 : status, keys.slice(0, changing)]);
   });
 });
