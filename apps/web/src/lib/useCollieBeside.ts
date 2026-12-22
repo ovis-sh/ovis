@@ -3,7 +3,7 @@ import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { arranged, besideAfter, besideOf, besideSlot, besideSplit, changed, closeTo, kept, left, moved, opened, storeBesides, storedBesides, viewPicked, without, type Besides } from "./collieBeside.ts";
 import { lastViewedPane } from "./lastViewedPane.ts";
-import type { SplitChange, SplitState } from "./split.ts";
+import { activateSlot, sameTarget, type SplitChange, type SplitState } from "./split.ts";
 import type { useSplitState } from "./useSplitView.ts";
 
 const NONE: Besides = [];
@@ -57,7 +57,16 @@ export function useCollieBeside({ own, on, machines, selectedMachineId, selected
   const open = useCallback((machineId: string, collie: string, roster: SessionSnapshot, workspaceId: string): void => {
     setRows((now) => opened(now, machineId, collie, roster, workspaceId, lastViewedPane("workspace", machineId, workspaceId)));
   }, []);
-  const leave = useCallback((): void => setRows(left), []);
+  // Under the pair the person's own split has the Collie in its half in use: going to the pane of another half is going to that half
+  const leave = useCallback((machineId: string, paneId: string | null): void => {
+    const { own, beside } = latest.current;
+    if (beside && own.split && paneId !== null) {
+      const half = Object.entries(own.split.panes).find(([, pane]) => sameTarget(pane, { machineId, paneId }))?.[0];
+      const change = half === undefined ? null : activateSlot(own.split, { machineId: beside.machineId, paneId: beside.collie }, half);
+      if (change?.split) own.setSplit(change.split);
+    }
+    setRows(left);
+  }, []);
   const onViewPicked = useCallback((machineId: string, paneId: string): void => setRows((now) => viewPicked(now, machineId, paneId)), []);
   const onPaneMoved = useCallback((machineId: string, from: string, to: string, inside: boolean): void => setRows((now) => moved(now, machineId, from, to, inside)), []);
   const back = useCallback((roster: Pick<SessionSnapshot, "panes">): string | null => closeTo(latest.current.beside, roster), []);

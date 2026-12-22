@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { act, Fragment } from "react";
+import type { MachineEvent } from "../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot, TabInfo, WorkspaceInfo } from "../../../packages/protocol/protocol.ts";
 import { indexedAccountStore } from "../../../packages/account/store.ts";
 import { App } from "./App.tsx";
@@ -10,7 +11,8 @@ import { DeviceNoticeWire, NOTICE_SNAPSHOT } from "./lib/deviceNoticeWire.fixtur
 import { GhosttyTerminal } from "./lib/ghostty/terminal.ts";
 import { actUntil, openPage, type Page } from "./lib/page.fixture.ts";
 import { SettingsProvider } from "./lib/settings.ts";
-import { storeSplit } from "./lib/split.ts";
+import { storeSplit, type SplitState, type SplitTarget } from "./lib/split.ts";
+import { rememberViewedPane } from "./lib/lastViewedPane.ts";
 import { storeSelection } from "./lib/useSplitView.ts";
 
 // each case starts the whole App, which a busy machine takes seconds for
@@ -32,7 +34,9 @@ function roster(places = PLACES, collies = ["c1"]): SessionSnapshot {
     tabs: panes.map((pane, at) => ({ tab_id: pane.tab_id, workspace_id: pane.workspace_id, label: `Tab of ${pane.pane_id}`, number: at + 1, pane_count: 1, focused: false, agent_status: "idle" }) as TabInfo),
   };
 }
-const machines = (snapshot: SessionSnapshot) => [{ id: "local", name: "Test PC", kind: "local" as const, enabled: true, state: "connected" as const, error: null, snapshot }];
+const machine = (snapshot: SessionSnapshot) => ({ id: "local", name: "Test PC", kind: "local" as const, enabled: true, state: "connected" as const, error: null, snapshot });
+/** A second PC with one pane, `r1`. */
+const OTHER_PC = { ...machine(roster({ r1w: ["r1"] }, [])), id: "pc2", name: "PC 2", kind: "ssh" as const };
 
 /** Every row of a Chat: happy-dom has no heights, and the list Chat uses draws none without them. */
 const AllRows = <Row extends ChatTimelineRow>({ rows, renderRow }: ChatTimelineProps<Row>) => <>{rows.map((row, at) => <Fragment key={row.key}>{renderRow(row, at)}</Fragment>)}</>;
@@ -50,9 +54,9 @@ beforeEach(() => {
 });
 afterEach(async () => { await page.close(); });
 
-interface Shown { push: (snapshot: SessionSnapshot) => Promise<void>; writes: string[] }
+interface Shown { push: (snapshot: SessionSnapshot) => Promise<void>; herdrFocus: (pane: string) => Promise<void>; writes: string[] }
 
-async function app(check: (shown: Shown) => Promise<void>, { collie = true, start = "c1", view = "terminal" }: { collie?: boolean; start?: string; view?: "chat" | "terminal" } = {}): Promise<void> {
+async function app(check: (shown: Shown) => Promise<void>, { collie = true, start = "c1", view = "terminal", pcs = [], follow = false }: { collie?: boolean; start?: string; view?: "chat" | "terminal"; pcs?: (typeof OTHER_PC)[]; follow?: boolean } = {}): Promise<void> {
   const { window } = page;
   const matchesQuery = (query: string): boolean => wide ? query === "(min-width: 769px)" || query === "(hover: hover) and (pointer: fine)" : query.includes("max-width");
   const matchMedia = (query: string) => Object.assign(new EventTarget(), { matches: matchesQuery(query), media: query });
@@ -68,6 +72,7 @@ async function app(check: (shown: Shown) => Promise<void>, { collie = true, star
   });
   const writes: string[] = [];
   let now = roster();
+  const machines = () => [machine(now), ...pcs];
   using _terminal = spyOn(GhosttyTerminal.prototype, "open").mockImplementation(() => {});
   using _timeline = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(AllRows);
   using _account = spyOn(indexedAccountStore, "get").mockResolvedValue(undefined);
@@ -75,7 +80,7 @@ async function app(check: (shown: Shown) => Promise<void>, { collie = true, star
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if ((init?.method ?? "GET") !== "GET") writes.push(url.pathname);
     if (url.pathname === "/api/health") return Response.json({ auth: { required: false, authenticated: true, role: "drive" }, herdr: { version: "0.9.5", protocol: 22 } });
-    if (url.pathname === "/api/machines") return Response.json({ machines: machines(now) });
+    if (url.pathname === "/api/machines") return Response.json({ machines: machines() });
     if (url.pathname === "/api/session") return Response.json({ snapshot: now });
     if (url.pathname.endsWith("pane/conversation")) return Response.json({ source: "claude-transcript", activity: "idle", turns: [
       { role: "user", ts: "2026-12-23T00:00:00.000Z", parts: [{ kind: "text", text: "How is fix-cart?" }] },
@@ -83,14 +88,23 @@ async function app(check: (shown: Shown) => Promise<void>, { collie = true, star
     ] });
     return new Response(null, { status: 404 });
   }, { preconnect: globalThis.fetch.preconnect }));
-  window.localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: view }));
+  window.localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: view, followHerdrFocus: follow }));
   window.localStorage.setItem("ovis:collie", String(collie));
   storeSelection("local", start);
   try {
     await page.render(<SettingsProvider><App /></SettingsProvider>);
     await actUntil(() => sockets.length > 0, "the page's connection");
-    await act(async () => { const wire = sockets.at(-1)!; wire.open(); wire.snapshot(["machine-events"]); });
-    await check({ writes, push: (snapshot) => act(async () => { now = snapshot; sockets.find((wire) => wire.sent.some((frame) => frame.type === "machine-events"))!.read({ type: "machine-event", event: { type: "machines", machines: machines(snapshot) } }); }) });
+    await act(async () => { for (const wire of sockets) { wire.open(); wire.snapshot(["machine-events"]); } });
+    const listening = () => sockets.find((wire) => wire.sent.some((frame) => frame.type === "machine-events"));
+    const event = async (event: MachineEvent) => {
+      await actUntil(() => listening() !== undefined, "the page to ask for its PCs' events");
+      await act(async () => { listening()!.read({ type: "machine-event", event }); });
+    };
+    await check({
+      writes,
+      push: (snapshot) => { now = snapshot; return event({ type: "machines", machines: machines() }); },
+      herdrFocus: (pane) => event({ type: "machine-message", machine_id: "local", message: { type: "pane-focused", pane_id: pane } }),
+    });
   } finally {
     await page.render(null);
   }
@@ -109,6 +123,9 @@ const press = async (worktree: string) => { await chatDrawn(); await click(names
 const pressInside = (pane: string) => act(async () => { slotOf(pane).dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, cancelable: true }) as unknown as Event); });
 const close = (pane: string) => all('button[aria-label="Close this half"]', slotOf(pane));
 const sidebar = (workspace: string) => click(page.one(`[data-workspace="${workspace}"] .workspace-select`));
+/** The person's own split of two halves, `active` the one that shows the pane the page starts on. */
+const ownSplit = (active: "a" | "b", other: SplitTarget): SplitState => ({ root: { dir: "row", ratio: 0.7, first: { slot: "a" }, second: { slot: "b" } }, panes: { [active === "a" ? "b" : "a"]: other }, active });
+const here = (paneId: string): SplitTarget => ({ machineId: "local", paneId });
 const tab = (pane: string) => click(all(`[role="tab"][data-tab-id="${pane}:t"]`)[0]!);
 
 describe("a worktree's name in its Collie's Chat", () => {
@@ -225,7 +242,7 @@ describe("the pane beside a Collie and the rest of the page", () => {
   });
 
   it("leaves a split the person made as it was", async () => {
-    const own = { root: { dir: "row" as const, ratio: 0.7, first: { slot: "a" }, second: { slot: "b" } }, panes: { b: { machineId: "local", paneId: "z1" } }, active: "a" };
+    const own = ownSplit("a", here("z1"));
     storeSplit(own);
     const kept = (): unknown => JSON.parse(page.window.sessionStorage.getItem("ovis:split")!);
     await app(async () => {
@@ -242,6 +259,54 @@ describe("the pane beside a Collie and the rest of the page", () => {
       await shows("m1* z1");
     }, { start: "m1" });
     expect(kept()).toEqual(own);
+  });
+
+  it("goes to the other half of the person's own split under it, when that half's pane is asked for", async () => {
+    storeSplit(ownSplit("a", here("z1")));
+    await app(async () => {
+      await shows("c1* z1");
+      await press("fix-cart");
+      await shows("c1* o1");
+      await sidebar("w3");
+      await shows("c1 z1*");
+    });
+  });
+
+  it("goes to that half by the PC switcher too, as without the pane beside", async () => {
+    storeSplit(ownSplit("b", { machineId: "pc2", paneId: "r1" }));
+    rememberViewedPane("pc", "pc2", "pc2", "r1");
+    await app(async () => {
+      await shows("r1 c1*");
+      await press("fix-cart");
+      await shows("o1 c1*");
+      await click(page.one("button.pc-switch"));
+      await click(all('[role^="menuitem"]', document as unknown as ParentNode).find((item) => item.textContent?.includes("PC 2"))!);
+      await shows("r1* c1");
+    }, { pcs: [OTHER_PC] });
+  });
+
+  it("goes to that half when herdr's focus is followed there", async () => {
+    storeSplit(ownSplit("a", here("z1")));
+    await app(async ({ herdrFocus }) => {
+      await press("fix-cart");
+      await shows("c1* o1");
+      // the person is in herdr's own window
+      Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+      await herdrFocus("z1");
+      await shows("c1 z1*");
+    }, { follow: true });
+  });
+
+  it("opens over the person's own split, which keeps both its panes, by a name in the half not in use", async () => {
+    storeSplit(ownSplit("a", here("c1")));
+    await app(async () => {
+      await shows("m1* c1");
+      // no pointerdown before it, as a screen reader presses
+      await press("fix-cart");
+      await chatDrawn("o1");
+      await click(close("o1")[0]!);
+      await shows("m1 c1*");
+    }, { start: "m1" });
   });
 
   it("goes to the worktree on a phone, with nothing beside, and Back returns to the Collie", async () => {

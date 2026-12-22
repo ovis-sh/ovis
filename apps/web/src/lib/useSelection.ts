@@ -137,7 +137,7 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
   onPick?: (paneId: string | null) => void;
   onLinkMiss?: () => void;
   /** a pane was asked for by name, wherever it is drawn now */
-  onGo?: () => void;
+  onGo?: (machineId: string, paneId: string | null) => void;
   /** the pane to show once the selected one is gone from this roster, where the usual one is wrong */
   closeTo?: (roster: NonNullable<Machine["snapshot"]>) => string | null;
 }) {
@@ -161,7 +161,7 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
   const [missedLink, setMissedLink] = useState(false);
   const selectTarget = useCallback((machineId: string, paneId: string | null, view?: PaneView, keepNote = false, focusInput = true) => {
     const samePane = machineId === selectedMachineRef.current && paneId === selectedPaneRef.current;
-    onGoRef.current?.();
+    onGoRef.current?.(machineId, paneId);
     if (!samePane) startPaneTiming(keepNote || !focusInput || paneId === null ? null : paneStorageId(machineId, paneId));
     if (focusInput) {
       picks.current += 1;

@@ -313,7 +313,7 @@ export function App() {
   const { dropIn, chime, onRoster, onRosterOpened, onPcRoster, onAlertPaneMoved, onPaneStatus, onPaneExited, onTerminalsLost } = useAlertSignals({ locked, settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef });
 
   // herdr moved a pane under a new ID, from anywhere (the server's pane-moved): followPaneMove below, called at the event
-  useRosterEvents({ onRosterOpened, onPaneMoved: (machineId, from, to) => { onAlertPaneMoved(machineId, from, to); followPaneMove(machineId, from, to); }, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
+  useRosterEvents({ onRosterOpened, onPaneMoved: (machineId, from, to) => { onAlertPaneMoved(machineId, from, to); followPaneMove(machineId, from, to); }, machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, onPcRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, onGo: collieBeside.leave, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
 
   const handleServerMessage = useServerMessageHandler(setOutputStopped);
 
@@ -746,7 +746,7 @@ export function App() {
     setNewSessionOpen(true);
     setDrawerOpen(false);
   }, [selectedMachineId]);
-  // a worktree's name pressed in its Collie's words. The Collie is not selected yet where its half of a split is not the one in use
+  // a worktree's name pressed in its Collie's words, in the half in use
   const openWorktree = (machineId: string, colliePane: string, workspaceId: string): void => {
     const roster = machines.find((machine) => machine.id === machineId)?.snapshot;
     if (!roster) return;
@@ -755,8 +755,6 @@ export function App() {
       if (pane) selectTarget(machineId, pane.pane_id, pane.agent == null ? undefined : "chat");
       return;
     }
-    const tab = roster.panes.find((pane) => pane.pane_id === colliePane)?.tab_id;
-    if (selectedMachineId !== machineId || selectedPane?.tab_id !== tab) selectTarget(machineId, colliePane);
     collieBeside.open(machineId, colliePane, roster, workspaceId);
   };
   const closePaneSlot = (slot: SplitSlot): void => {
