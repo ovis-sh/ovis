@@ -46,10 +46,7 @@ export function accountLists(service: AccountService = indexedAccountService): A
     { signIn: () => service.session(), same: sameSignIn, hear: hearSignIns, now: Date.now, later: (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); } });
   const lists: AccountLists = {
     pcs: list("PCs", (bound) => bound.listPcs()),
-    waiting: list("unconfirmed PCs", async (bound) => {
-      const [own, pcs] = await Promise.all([bound.ownSignIn(), bound.listUnconfirmedPcs()]);
-      return own ? pcs : null;
-    }),
+    waiting: list("unconfirmed PCs", async (bound) => await bound.ownSignIn() ? bound.listUnconfirmedPcs() : null),
     methods: list("ways to sign in", (bound) => bound.identities()),
     devices: list("devices", (_bound, session) => readAccountDevices(session, service)),
   };

@@ -129,6 +129,14 @@ it("lists a waiting PC on its card and in Manage account alike while a read fail
   expect(shown()).toEqual({ cards: 1, manage: ["desk", "lap"] });
 });
 
+it("lists the PCs of a device code's sign-in without asking for the waiting ones, which it may not see", async () => {
+  spyOn(AccountService.prototype, "ownSignIn").mockResolvedValue(false);
+  const waiting = spyOn(AccountService.prototype, "listUnconfirmedPcs").mockImplementation(() => new Promise(() => {}));
+  await page.render(<SettingsProvider><UnconfirmedPcNotices /><AccountManageLists account="mine" watching={false} /></SettingsProvider>);
+  await until(() => names("account-pcs").length === 1);
+  expect({ cards: cards(), manage: names("account-pcs"), asked: waiting.mock.calls.length }).toEqual({ cards: 0, manage: ["desk"], asked: 0 });
+});
+
 it("knows the account's devices on the PC's own list and in Manage account alike while a read fails", async () => {
   let panel: ReturnType<typeof useAccountDevices> | undefined;
   function Panel() { panel = useAccountDevices(true); return null; }
