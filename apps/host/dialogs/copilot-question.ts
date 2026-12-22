@@ -19,6 +19,16 @@ function hintStart(lines: readonly string[], end: number): number {
   return -1;
 }
 
+/** The rules around the live question panel, where it ends the screen with its header and its whole hint: the rows between them are the panel's. */
+export function copilotQuestionPanel(rows: readonly string[]): { top: number; bottom: number } | null {
+  const lines = rows.map((row) => row.trimEnd());
+  let bottom = lines.length - 1;
+  while (bottom > 0 && lines[bottom] === "") bottom--;
+  if (!SOLID_RULE_RE.test(lines[bottom]?.trim() ?? "") || hintStart(lines, bottom) < 0) return null;
+  const top = lines.lastIndexOf(" Copilot needs information.", bottom) - 1;
+  return top >= 0 && SOLID_RULE_RE.test(lines[top]!.trim()) ? { top, bottom } : null;
+}
+
 export const readers: readonly DialogReader[] = [{
   id: "copilot-question", agents: ["copilot"], priority: 20, reread: "each-move", list: "none",
   // Like Pi's questionnaire, only readKnownPrompt can supply a verified pending call.

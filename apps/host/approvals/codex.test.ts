@@ -6,7 +6,7 @@ import type { Server, ServerWebSocket } from "bun";
 
 import { createHash, randomInt } from "node:crypto";
 import { chmodSync, readdirSync, symlinkSync } from "node:fs";
-import { createViewerSelection, onServedStatus, servedQuestions, servedStatus, servedSelection, servedTurnEnd, servedPlan, servedTurn, servedWaitsOnNone, servesCommands, servedConnection } from "./codex.ts";
+import { createViewerSelection, followServedThread, onServedStatus, servedQuestions, servedStatus, servedSelection, servedTurnEnd, servedPlan, servedTurn, servedWaitsOnNone, servesCommands, servedConnection } from "./codex.ts";
 import { codexAnswer, codexCard, codexDecision, launcherScript, privateChain, privateFolder, serverArgs, serverSocket, shellScript, supportsCodexServer } from "./codex-server-wire.ts";
 import * as wire from "./codex-server-wire.ts";
 import { CodexServers, codexSession } from "./codex-servers.ts";
@@ -186,6 +186,12 @@ describe("a card's answer", () => {
     expect(codexDecision("Yes, grant these permissions for this session (s)")).toBeNull();
     expect(codexDecision("Yes, grant for this turn with strict auto review (r)")).toBeNull();
     expect(codexDecision("Yes, provide the requested info")).toBeNull();
+    // its dialog shows no change to press a key for, and the request takes that answer itself (0.171.0 to 0.179.0's own types)
+    expect(codexDecision("Yes, and don't ask again for these files (a)")).toBe("allow-session");
+    expect(codexAnswer("item/fileChange/requestApproval", { itemId: "i1" }, "allow-session")).toEqual({ decision: "acceptForSession" });
+    // and nothing else is ever allowed for longer than this once by it
+    expect(codexAnswer(RECORDED.method, RECORDED.params, "allow-session")).toEqual({ decision: "accept" });
+    expect(codexAnswer("item/permissions/requestApproval", { permissions: { network: { enabled: true } } }, "allow-session")).toEqual({ permissions: { network: { enabled: true } }, scope: "turn" });
     expect(codexAnswer(RECORDED.method, RECORDED.params, "allow")).toEqual({ decision: "accept" });
     expect(codexAnswer(RECORDED.method, RECORDED.params, "deny")).toEqual({ decision: "cancel" });
     expect(codexAnswer(RECORDED.method, { availableDecisions: ["accept", "decline"] }, "deny")).toEqual({ decision: "decline" });
@@ -522,6 +528,24 @@ describe("Ovis on the pane's Codex server", () => {
     codex.send({ method: "thread/status/changed", params: { threadId: "t2", status: { type: "active", activeFlags: [] } } });
     await codex.next((message) => message["method"] === "thread/resume" && (message["params"] as Message)["threadId"] === "t2");
     expect(codex.received.filter((message) => message["method"] === "thread/resume").map((message) => (message["params"] as Message)["threadId"])).toEqual(["t1", "t1", "t2"]);
+  });
+
+  it.each(["once", "each time"])("ends its connection, and nothing else, when a listener fails %s as it follows the pane's thread (#6413)", async (fails) => {
+    const { codex, servers } = launched("0.171.0", ["t2"]);
+    codex.resumeWith("t2", { id: "t2", parentThreadId: null, ephemeral: false, status: { type: "idle" } }, { model: "m2", reasoningEffort: "high" });
+    const told = Promise.withResolvers<void>();
+    // the first subscription is over once its settings are told: a listener that fails before that would end that one
+    cleanups.push(onServedStatus(() => { if (servedStatus("w1:p1")?.settings?.model === "m2") told.resolve(); }));
+    await told.promise;
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    cleanups.push(() => logged.mockRestore());
+    let failed = 0;
+    cleanups.push(onServedStatus(() => { if (failed++ === 0 || fails === "each time") throw new Error("a listener that fails"); }));
+    followServedThread("w1:p1", "t2");
+    await codex.closed;
+    expect(failed).toBe(2);
+    expect(servers.connection("w1:p1")).toBeNull();
+    expect(logged).toHaveBeenCalledTimes(fails === "each time" ? 1 : 0);
   });
 
   it("holds an approval as its card and answers Yes as accept", async () => {
