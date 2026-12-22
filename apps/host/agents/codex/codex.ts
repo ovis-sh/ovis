@@ -1311,6 +1311,8 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
         if (!now || now.lockHolderBirth !== store.lockHolderBirth || now.home !== home) return null;
       }
     }
+    // what the pane showed before a resume into another folder must not answer for it later (codexOpenRollout)
+    if (boundRollouts.get(paneId)?.path !== path) boundRollouts.delete(paneId);
     return { path, how: "inferred" };
   };
   const scrutinized = new Set(titledElsewhere === null ? [] : [titledElsewhere]);
@@ -1325,7 +1327,8 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       historyTail: (path) => codexHistoryTail(path, 1024 * 1024, home), shownScreen,
       readPane: async () => { const now = await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }); return { text: view(now.text) }; },
     });
-    if (verified !== "unmatched") return verified;
+    // on a server other TUIs may be on, one of them may be streaming these very words: held to the same check as any match
+    if (verified !== "unmatched") return verified !== null && server === "here" ? inferred(verified.path) : verified;
   }
   if (matched === null && screen !== null) {
     const retried = await withoutStartedThreads(paneId, processes, screen.text, candidates, scrutinized, resumedPath, folderRollouts, home);
@@ -1346,6 +1349,8 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     const found = await inferred(matched, screen, matched === addedResume);
     boundRollouts.delete(paneId);
     if (found === null) return null;
+    // nothing but the screen of this moment ties the pane to it, and /new leaves the screen empty: not remembered
+    if (served === "unproven") return found;
     boundRollouts.set(paneId, { processes, path: matched, at: Date.now(), screen: bindingScreen(screen?.text ?? ""), ...(matched === titledElsewhere ? { titled: true } : {}) });
     if (boundRollouts.size > 64) boundRollouts.delete(boundRollouts.keys().next().value!);
     return found;
@@ -1396,7 +1401,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     // A rendering that also fits another complete exchange cannot verify the launch hint.
     return visible.length === 1 && visible[0]!.path === path;
   };
-  if (boundHere !== undefined && checkedBound && boundNewer.length === 0 && codexRolloutPath(boundHere.path, home) !== null
+  if (server === "local" && boundHere !== undefined && checkedBound && boundNewer.length === 0 && codexRolloutPath(boundHere.path, home) !== null
     && ((!screenHasAnswer && onlyPlausible(boundHere.path)) || (listed && withoutAnswer(boundHere.path))
       || visibleMatch(boundHere.path) || (listed && loaded !== null && screen !== null && boundHere.screen === bindingScreen(screen.text)
       && plausible.every((path) => {

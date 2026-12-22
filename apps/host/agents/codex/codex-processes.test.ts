@@ -1850,6 +1850,36 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
       expect(await resolve()).toBe(asked === "Say it again" ? null : rollout);
     });
 
+    // Codex draws a link's label without its address, so only the rendered answer is compared
+    for (const interrupted of [undefined, false, true]) launchIt(`tells ${interrupted === undefined ? "an answer with a link beside a tab at rest" : `no answer with a link while another tab is ${interrupted ? "interrupted" : "at work"}`}`, async () => {
+      const says = (link: string) => `The backup waited on ${link} because the archive disk of the secondary backup server stayed completely full until four in the morning.`;
+      shareWith([{ asked: "Why was the backup late?", answer: says("[the second machine](https://example.com/disk)") }], { id: served, file: rollout });
+      await both(shareWith([{ asked: "Say it again", answer: shown }, ...interrupted === undefined ? [] : [{ asked: "Summarize the incident", interrupted }]]));
+      const drawn = says("the second machine");
+      screen = `› ${interrupted === undefined ? "Why was the backup late?" : "Summarize the incident"}\n\n• ${drawn}\n\n› Ask Codex to do anything`;
+      expect(await resolve(), "the other tab may stream the same words").toBe(interrupted === undefined ? rollout : null);
+    });
+
+    for (const how of ["resume <thread>", "no thread"]) launchIt(`forgets what a tab started with ${how} showed once it shows nothing`, async () => {
+      await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)], { externalResume: served, second: true });
+      if (how === "no thread") foreground = foreground.map((process) => ({ ...process, argv: process.argv!.filter((arg) => arg !== "resume" && arg !== served) }));
+      screen = atRest("Say it again", shown);
+      expect(await resolveHow()).toEqual({ path: rollout, how: "inferred" });
+      screen = "› Ask Codex to do anything";
+      expect(await resolve(), "after /new, before the server has loaded the new thread").toBeNull();
+      if (how !== "no thread") expect(await codexOpenRollout(root, root, home)).toBeNull();
+    });
+
+    launchIt("follows a resume into another folder with the plans and receipts of the tab too", async () => {
+      const peer = shareWith([{ asked: "Why was the backup late?", answer: theirs }], { folder: join(root, "other") });
+      await both(peer);
+      screen = atRest("Say it again", shown);
+      expect(await resolveHow()).toEqual({ path: rollout, how: "inferred" });
+      screen = atRest("Why was the backup late?", theirs);
+      expect(await resolveHow()).toEqual({ path: peer, how: "inferred" });
+      expect(await codexOpenRollout(root, root, home)).not.toBe(rollout);
+    });
+
     launchIt("takes none, not even by the screen, from a server that names the TUI's socket but listens elsewhere", async () => {
       mkdirSync(join(root, "s"), { recursive: true });
       writeFileSync(socket, "");
