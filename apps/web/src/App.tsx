@@ -255,7 +255,7 @@ export function App() {
   const ownSplit = useSplitState();
   const { soloSlot, splitShownRef, lastKeyAtRef, paneDragging, setPaneDragging, gridDrop, gridDropRef, showGridDrop, hideDropTarget, clearDropPreview, paneAreaRef, tabDrag, draggedPaneRef, markSwap, markMove } = ownSplit;
   const collieBeside = useCollieBeside({ own: ownSplit, on: settings.collie, machines, selectedMachineId, selectedPaneId });
-  const { split, splitRef, setSplit, endSplit, placeSplit, beside } = collieBeside;
+  const { split, splitRef, setSplit, endSplit, placeSplit, beside, open: openBeside } = collieBeside;
   const { paletteOpen, paletteQuery, openPalette, setPaletteOpen } = useCommandPalette();
   const paneControls = useRef<PaneControls | null>(null);
   const [findRequest, setFindRequest] = useState<{ paneId: string | null; serial: number }>({ paneId: null, serial: 0 });
@@ -459,11 +459,11 @@ export function App() {
   // health read keeps this PC's last answer (lib/healthPresentation.ts)
   const terminalAttach = targetHerdr?.terminal_attach !== false || targetHerdr?.terminal_mirror === true;
   const attachOn = (machineId: string): boolean => { const herdr = herdrOn(machineId); return herdr?.terminal_attach !== false || herdr?.terminal_mirror === true; };
-  const collieAt = (machineId: string, paneId: string): boolean => shownCollies(settings, machines.find((machine) => machine.id === machineId)?.snapshot).includes(paneId);
+  const collieAt = useCallback((machineId: string, paneId: string): boolean => shownCollies({ collie: settings.collie }, machines.find((machine) => machine.id === machineId)?.snapshot).includes(paneId), [settings.collie, machines]);
 
   const { lenses, view: lensView, pressPane: basePressPane } = usePaneLens({ settings, selectedPaneId, selectedMachineId, selectedPane, selectedAgent, terminalAttach, attachOn, collieAt, notificationViewTarget, setNotificationViewTarget, lens, setLens, viewPicks, terminalPeek, setTerminalPeek });
   // a worktree opened beside its Collie by its name is in its Chat, until another view is picked for it
-  const namedChat = (machineId: string, paneId: string | null): boolean => beside?.chat === true && beside.machineId === machineId && beside.pane === paneId;
+  const namedChat = useCallback((machineId: string, paneId: string | null): boolean => beside?.chat === true && beside.machineId === machineId && beside.pane === paneId, [beside]);
   const view = namedChat(selectedMachineId, selectedPaneId) ? "chat" : lensView;
   const pressPane = useCallback((machineId: string, paneId: string): void => {
     warmPaneSwitch(basePressPane, machineId, paneId);
@@ -756,7 +756,7 @@ export function App() {
     setDrawerOpen(false);
   }, [selectedMachineId]);
   // a worktree's name pressed in its Collie's words, in the half in use
-  const openWorktree = (machineId: string, colliePane: string, workspaceId: string): void => {
+  const openWorktree = useCallback((machineId: string, colliePane: string, workspaceId: string): void => {
     const roster = machines.find((machine) => machine.id === machineId)?.snapshot;
     if (!roster) return;
     if (!wideScreen) {
@@ -764,14 +764,14 @@ export function App() {
       if (pane) selectTarget(machineId, pane.pane_id, pane.agent == null ? undefined : "chat");
       return;
     }
-    collieBeside.open(machineId, colliePane, roster, workspaceId);
-  };
-  const closePaneSlot = (slot: SplitSlot): void => {
+    openBeside(machineId, colliePane, roster, workspaceId);
+  }, [machines, wideScreen, selectTarget, openBeside]);
+  const closePaneSlot = useCallback((slot: SplitSlot): void => {
     const collie = beside?.collie;
     closeSlot(slot);
     // the keys go back to the Collie, also where its pane beside had them
     if (collie !== undefined) requestAnimationFrame(() => focusPaneInput(document, collie));
-  };
+  }, [beside, closeSlot]);
   const openWorkspacePr = useCallback((selection: WorkspacePrSelection): void => {
     selectTarget(selection.machineId, selection.paneId, undefined, false, false);
     setWorkspacePrDialog(selection);
