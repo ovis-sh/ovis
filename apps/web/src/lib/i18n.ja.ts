@@ -528,6 +528,7 @@ const BASE: Record<string, string> = {
   "Plan: {done} of {total} done": "計画: {total} 件中 {done} 件完了",
   "Plan": "計画",
   "Something went wrong": "問題が発生しました",
+  "App updated. Save unsent drafts before reloading.": "アプリが更新されました。再読み込みする前に未送信の下書きを保存してください。",
   "Ovis could not load. Check your connection, then try again.": "Ovis を読み込めませんでした。接続を確認してからもう一度お試しください。",
   "The app hit an error and stopped drawing. Your terminals keep running in herdr.": "アプリでエラーが発生し、表示できなくなりました。ターミナルは herdr で動き続けています。",
   "Copy details": "詳細をコピー",

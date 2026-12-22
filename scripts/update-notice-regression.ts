@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Browser } from "playwright-core";
 import type { Machine } from "../packages/protocol/machines.ts";
 import type { UpdateStatus } from "../packages/protocol/update.ts";
+import { appContext } from "./app-context.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { rosterRead, rosterStream } from "./drained-route.ts";
 
@@ -227,6 +228,76 @@ export async function checkUpdateNotice(browser: Browser, origin: string, shots?
     assert.equal(await page.getByText(restart, { exact: true }).count(), 0, "a restarted server ends the restart line");
     assert.deepEqual(errors, []);
     console.log("PASS a replaced checkout asks for a restart on the line and in Settings, and a reload does not clear it");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * A page open across an update: the server has no file of its build that is fetched when first needed. Its dialogs say
+ * that the app was updated, only once the server says so, and their Reload app keeps an unsent text. Beside it, an SSH
+ * PC whose helper could not be downloaded after that update says that Ovis tries again.
+ */
+export async function checkOldPageDialogs(browser: Browser, origin: string, paneId: string, shots = process.env["EVIDENCE_DIR"]): Promise<void> {
+  const context = await appContext(browser, { viewport: { width: 1280, height: 800 }, locale: "en-US" });
+  try {
+    await context.addInitScript((pane) => {
+      if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" }));
+      localStorage.setItem(`ovis:view:${pane}`, "chat");
+    }, paneId);
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const shot = async (name: string) => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };
+    let status: UpdateStatus = {
+      managed: true, auto_update: false, phase: "idle", current_revision: null, latest_revision: null,
+      current_version: "0.0.1", latest_version: "0.0.1", available: false, checked_at: new Date().toISOString(), blocked_reason: null, error: null, step: null,
+    };
+    await page.route("**/api/updates", (route) => route.fulfill({ json: status }));
+    let missing = 0;
+    await page.route(/\/assets\/(?:NewSessionDialog|MachineDialog)-[^/]*\.js/, (route) => { missing += 1; return route.fulfill({ status: 404, body: "" }); });
+    const later = "The Ovis helper for this PC could not be downloaded yet. Ovis tries again by itself.";
+    const pc: Machine = { id: "qa-pc", name: "QA PC", kind: "ssh", target: { destination: "qa@example.invalid" }, enabled: true, state: "reconnecting", error: later, retry_in_ms: 8000, action_required: null, snapshot: null };
+    await context.route(rosterStream, (route) => route.abort());
+    await page.route(rosterRead, async (route) => {
+      const body = await (await route.fetch()).json() as { machines: Machine[] };
+      await route.fulfill({ json: { ...body, machines: [...body.machines, pc] } });
+    });
+
+    await page.goto(`${origin}/?pane=${encodeURIComponent(paneId)}`);
+    await page.locator(".conn-live").waitFor();
+    await page.locator(".machine-state-detail").filter({ hasText: later }).waitFor();
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("not sent yet");
+
+    const dialog = page.getByRole("dialog");
+    const noConnection = dialog.getByText("Ovis could not load. Check your connection, then try again.", { exact: true });
+    const updated = dialog.getByText("App updated. Save unsent drafts before reloading.", { exact: true });
+    await page.getByRole("button", { name: "New workspace", exact: true }).first().click();
+    await noConnection.waitFor();
+    assert.ok(missing > 0, "the dialog's file is the one that is missing");
+    assert.equal(await updated.count(), 0, "a file that does not come from the same release is told as today");
+    await shot("old-page-1-same-release");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+
+    // a fresh page: a part asks for the server's release when it first fails, and later only the 30 s poll does
+    await page.reload();
+    await page.locator(".conn-live").waitFor();
+    await page.locator(".machine-state-detail").filter({ hasText: later }).waitFor();
+    assert.equal(await composer.inputValue(), "not sent yet");
+    status = { ...status, current_revision: "d".repeat(40), served_revision: null };
+    await page.getByRole("button", { name: "New workspace", exact: true }).first().click();
+    await updated.waitFor({ timeout: 10_000 });
+    assert.equal(await noConnection.count(), 0, "one reason, the right one");
+    await shot("old-page-2-updated");
+    const loaded = page.waitForEvent("load");
+    await dialog.getByRole("button", { name: "Reload app", exact: true }).click();
+    await loaded;
+    await page.locator(".conn-live").waitFor();
+    assert.equal(await composer.inputValue(), "not sent yet", "the reload keeps the unsent text");
+    await composer.fill("");
+    assert.deepEqual(errors, []);
+    console.log("PASS a dialog of a page older than the server says the app was updated, and its reload keeps an unsent text");
   } finally {
     await context.close();
   }

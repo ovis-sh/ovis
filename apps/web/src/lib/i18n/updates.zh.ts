@@ -37,7 +37,6 @@ export const UPDATES_ZH: Record<string, string> = {
   "herdr could not be updated, and it printed nothing to say why.": "未能更新 herdr，且没有输出原因。",
   "The server was updated. Save any unsent drafts, then": "服务器已更新。请先保存未发送的草稿，然后",
   "This tab still runs {version} until it is reloaded.": "此标签页在重新加载前仍运行 {version}。",
-  "App updated. Save unsent drafts before reloading.": "应用已更新。重新加载前请保存未发送的草稿。",
   "Part of the app could not load. Save unsent drafts, then reload.": "应用的一部分未能加载。请先保存未发送的草稿，再重新加载。",
   "Ovis was updated on this PC. Restart it there to load the update.": "此 PC 上的 Ovis 已更新。请在 PC 上重新启动它以加载更新。",
   "A newer release was published after you chose this update, so nothing was installed. Check again to review it.": "你选择此更新后发布了更新的版本，因此没有安装任何内容。请再次检查以查看新版本。",
