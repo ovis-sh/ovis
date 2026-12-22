@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
+import * as commandSends from "../panes/command-sends.ts";
 import * as processStart from "../platform/process-start.ts";
+import type { Client } from "./connections.ts";
 import { holdingCore } from "./holding-core.fake.ts";
 import { type BoxLook, KEYED_POLL_MS, KeyedPaste, LEAVE_MS, SHOW_MAX_MS } from "./keyed-paste.ts";
 import { queueBoxHolds, queueBoxShows } from "./native-queue.ts";
@@ -170,7 +172,7 @@ describe("a message to Codex on Windows", () => {
     const clock = performance.now.bind(performance), start = clock();
     spyOn(performance, "now").mockImplementation(() => start + (clock() - start) * speed);
     const codex = new WindowsCodex(keyMs, () => clock());
-    const reads = { limited: 0, fail: false };
+    const reads = { limited: 0, fail: false }, typed = Promise.withResolvers<void>();
     const hooks: { read?: () => void } = {};
     spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
     spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "codex", argv: ["codex"] }] }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
@@ -179,8 +181,8 @@ describe("a message to Codex on Windows", () => {
         reads.limited++;
         if (reads.fail) throw new herdr.HerdrError("timeout", "herdr pane.read timed out");
       }
-      // Codex draws its hint dim, which tells it from a draft
-      const text = options.format === "ansi" ? codex.screen().replace(HINT, `\u001b[2m${HINT}\u001b[22m`) : codex.screen();
+      // Codex draws its hint and its status line dim, which tells them from a draft
+      const text = options.format === "ansi" ? codex.screen().replace(/Ask Codex to do anything|gpt-6\.1 default.*/g, "\u001b[2m$&\u001b[22m") : codex.screen();
       hooks.read?.();
       return { text } as Awaited<ReturnType<typeof herdr.paneRead>>;
     });
@@ -191,6 +193,7 @@ describe("a message to Codex on Windows", () => {
     spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard, confirm) => {
       await mayWrite(guard, confirm);
       codex.paste(text.slice("\u001b[200~".length, -"\u001b[201~".length));
+      typed.resolve();
     });
     spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard, confirm) => {
       await mayWrite(guard, confirm);
@@ -203,14 +206,14 @@ describe("a message to Codex on Windows", () => {
     const prompted: string[] = [];
     const queue = attachedQueue(() => pane, (frame) => frames.push(frame as typeof frames[number]), { deadline: 20_000, options: { submitDelayMs }, facts,
       submitText: async (_pane, text) => { prompted.push(text); return undefined; } });
-    const send = async (text = LONG, delivery: "queue" | "immediate" = "queue") => {
+    const send = async (text = LONG, delivery: "queue" | "immediate" = "queue", { page = queue.owner, id = 1, ...extra }: { page?: Client; id?: number; [field: string]: unknown } = {}) => {
       const at = clock();
-      await queue.delivery.pendingFrames.submit(queue.owner, { type: "submit", id: 1, pane_id: "p", text, payload: text, delivery, ...(status === "working" ? { queue_agent: "codex", agent_only: true } : {}) } as Parameters<typeof queue.delivery.pendingFrames.submit>[1]);
-      return { ...frames.find((frame) => frame.type === "submit-result" && frame.id === 1), ms: clock() - at };
+      await queue.delivery.pendingFrames.submit(page, { type: "submit", id, pane_id: "p", text, payload: text, delivery, ...(status === "working" ? { queue_agent: "codex", agent_only: true } : {}), ...extra } as Parameters<typeof queue.delivery.pendingFrames.submit>[1]);
+      return { ...frames.find((frame) => frame.type === "submit-result" && frame.id === id), ms: clock() - at };
     };
     /** the page shows another pane from here on */
     const leavePane = () => { facts.attached = false; queue.delivery.holdPending(queue.owner, "p"); };
-    return { codex, reads, hooks, prompted, leavePane, send, [Symbol.dispose]: () => Object.defineProperty(process, "platform", real) };
+    return { codex, reads, hooks, prompted, leavePane, send, pasted: typed.promise, connect: queue.connect, disconnect: queue.disconnect, [Symbol.dispose]: () => Object.defineProperty(process, "platform", real) };
   }
 
   it.each(["queue", "immediate"] as const)("gets its Enter once the box shows all of it, however long that takes (%s)", async (delivery) => {
@@ -293,6 +296,77 @@ describe("a message to Codex on Windows", () => {
     using rig = setup({ platform });
     expect(await rig.send(LONG, "immediate")).toMatchObject({ ok: true });
     expect(rig.prompted).toEqual([LONG]);
+    expect(rig.codex.keys).toEqual([]);
+  });
+
+  it("whose connection closes during the wait goes once, however often the page that comes back sends it again", async () => {
+    using rig = setup({ keyMs: 2 });
+    const browser = ["device", crypto.randomUUID()] as const, command_key = crypto.randomUUID();
+    const first = rig.connect(...browser);
+    const running = rig.send(LONG, "immediate", { page: first, id: 1, command_key });
+    await rig.pasted;
+    rig.disconnect(first);
+    const page = rig.connect(...browser);
+    // Codex still takes the first one's keys
+    expect(await rig.send(LONG, "immediate", { page, id: 2, command_key })).toMatchObject({ ok: false, code: "pending_busy" });
+    expect(rig.codex.keys).toEqual([]);
+    expect(await running).toMatchObject({ ok: true });
+    expect(await rig.send(LONG, "immediate", { page, id: 3, command_key })).toMatchObject({ ok: true, replayed: true });
+    expect(rig.codex.sent).toEqual([LONG]);
+    expect(rig.codex.keys).toEqual(["Enter"]);
+  });
+
+  it("whose connection closed before it failed is not typed a second time either", async () => {
+    using rig = setup({ speed: 60 });
+    rig.codex.typed = " and a word somebody typed in Codex itself";
+    const browser = ["device", crypto.randomUUID()] as const, command_key = crypto.randomUUID();
+    const first = rig.connect(...browser);
+    const running = rig.send(LONG, "immediate", { page: first, id: 1, command_key });
+    await rig.pasted;
+    rig.disconnect(first);
+    expect(await running).toMatchObject({ ok: false, code: "pasted_not_sent" });
+    expect(await rig.send(LONG, "immediate", { page: rig.connect(...browser), id: 2, command_key })).toMatchObject({ ok: false, code: "pasted_not_sent" });
+    expect(rig.codex.text).toBe(LONG);
+    expect(rig.codex.keys).toEqual([]);
+  });
+
+  it("left in the box is not typed again while it is there, and goes when it is sent again after the box was cleared", async () => {
+    using rig = setup({ speed: 8 });
+    rig.codex.swallows = true;
+    expect(await rig.send(LONG, "immediate")).toMatchObject({ ok: false, code: "pasted_not_sent" });
+    expect(await rig.send(LONG, "immediate", { id: 2 })).toMatchObject({ ok: false, code: "input_draft" });
+    expect(rig.codex.text).toBe(LONG);
+    rig.codex.text = "";
+    rig.codex.swallows = false;
+    expect(await rig.send(LONG, "immediate", { id: 3 })).toMatchObject({ ok: true });
+    expect(rig.codex.sent).toEqual([LONG]);
+  });
+
+  // what submitText does with a command before it types (composer.ts), sent at once here
+  it("that is a bare /resume is not typed: Chat lists the sessions, as on any other platform", async () => {
+    using rig = setup();
+    const noted = spyOn(commandSends, "noteSubmitted");
+    expect(await rig.send("/resume", "immediate")).toMatchObject({ ok: true });
+    expect(rig.prompted).toEqual([]);
+    expect(rig.codex.text).toBe("");
+    expect(rig.codex.keys).toEqual([]);
+    expect(noted.mock.calls.map(([pane, text, command]) => [pane, text, command?.withheld])).toEqual([["p", "/resume", true]]);
+  });
+
+  it("that is a command leaves the note the old way left: no screen, so Chat shows no terminal preview of it", async () => {
+    using rig = setup({ speed: 8 });
+    const noted = spyOn(commandSends, "noteSubmitted");
+    expect(await rig.send("/status", "immediate")).toMatchObject({ ok: true });
+    expect(rig.codex.sent).toEqual(["/status"]);
+    expect(noted.mock.calls.map(([pane, text, command]) => [pane, text, command?.screen])).toEqual([["p", "/status", ""]]);
+  });
+
+  // agent-input-send.test.ts: that way asks for the conversation and types nothing into a Codex that cannot prove it
+  it("that names its conversation is not typed here, where only the pane is asked for", async () => {
+    using rig = setup();
+    await rig.send(LONG, "immediate", { agent_only: true, expected_target: "selected" });
+    expect(rig.prompted).toEqual([LONG]);
+    expect(rig.codex.text).toBe("");
     expect(rig.codex.keys).toEqual([]);
   });
 

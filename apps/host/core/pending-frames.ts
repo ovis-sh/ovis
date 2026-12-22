@@ -559,6 +559,10 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             // A Codex that takes its text as keys (keyed-paste.ts); one on the server Ovis started for it takes the text there
             if (takesKeys(current.identity.agent) && current.identity.codexSelection === undefined
               && (message.expected_target ?? message.pending_target ?? message.clear_draft) === undefined && !message.send_anyway) {
+              authorizeSocket(client);
+              // an older app's bare /resume, as submitText and the queue above answer it: nothing is typed
+              const command = prepareCommandSend(current.pane, framed.text);
+              if (command?.withheld) { noteSubmitted(message.pane_id, framed.text, command); return; }
               await typeGuarded({ sender: client, current: undefined, receiptKey: undefined, cols: () => attachments.get(message.pane_id)?.cols });
               return;
             }

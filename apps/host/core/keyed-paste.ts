@@ -10,7 +10,8 @@ export type BoxLook = "ours" | "more" | "other" | "unread";
  * stopped for 60 ms, and until 120 ms after the last one it takes an Enter for a line of the text: the message then stays
  * in the box, and the next one joins it. No pause fits every length, so the Enter waits for the box.
  */
-export const takesKeys = (agent: string | null): boolean => agent === "codex" && process.platform === "win32";
+const KEYS_ON: ReadonlyMap<string, NodeJS.Platform> = new Map([["codex", "win32"]]);
+export const takesKeys = (agent: string | null): boolean => agent !== null && KEYS_ON.get(agent) === process.platform;
 
 /** How long the box may take to show our text: three times what was measured for a character, and a start. */
 const SHOW_START_MS = 5_000;

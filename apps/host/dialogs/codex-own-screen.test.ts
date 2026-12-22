@@ -160,10 +160,10 @@ describe("codexBoxShown", () => {
   const rule = "─".repeat(119);
   const status = ["  stub default · C:\\work", "  ← for agents · ? for shortcuts                       ⚠ 2 warnings · f2 to view"];
   it.each([
-    ["an empty box", ["› Ask Codex to do anything"]],
-    ["a message of two rows", ["› hello from the queue, long enough to be broken into more than one row of the box", "  Herdr 1 for Windows, end"]],
-    ["a shell command", ["! dir"]],
-  ])("finds it between its two rules (%s)", (_, box) => {
+    ["an empty box", ["› Ask Codex to do anything"], status],
+    ["a message of two rows", ["› hello from the queue, long enough to be broken into more than one row of the box", "  Herdr 1 for Windows, end"], status],
+    ["a shell command", ["! dir"], ["  stub default · C:\\work", "                                      Shell mode · ⚠ 2 warnings · f2 to view"]],
+  ])("finds it between its two rules (%s)", (_, box, status) => {
     expect(codexBoxShown(["  Worked for 1s • 4:18 PM", "", rule, ...box, rule, ...status].join("\n"))).toBeTrue();
     // a rule that frames nothing is another program's
     expect(codexBoxShown(["  Worked for 1s • 4:18 PM", "", ...box, rule, ...status].join("\n"))).toBeFalse();
@@ -174,6 +174,17 @@ describe("codexBoxShown", () => {
     const recorded = readFileSync(new URL("../fixtures/codex-boxes-windows-80.txt", import.meta.url), "utf8").split(/^## /m).slice(1);
     // its answer to /status has the box's place
     for (const screen of recorded) expect(codexBoxShown(screen.slice(screen.indexOf("\n") + 1).trimEnd())).toBe(!screen.startsWith("slash, sent"));
+  });
+
+  it("takes a box marked for a shell command only with Codex's label under it", () => {
+    const label = (footer: string) => codexBoxShown(under("! dir", "", "  stub default · C:\\work", footer));
+    // at 34 columns, over a wide row's hints, and alone
+    for (const footer of ["  Shell mode · ⚠ 1 · f2", "  ← for agents · ? for shortcuts   Shell mode · ⚠ 1 warning · f2 to view", "        Shell mode"]) expect([footer, label(footer)]).toEqual([footer, true]);
+    for (const footer of ["", "  ← for agents · ? for shortcuts", "Shell mode", "  Shell modes"]) expect([footer, label(footer)]).toEqual([footer, false]);
+    // the label over the mark is another box's
+    expect(codexBoxShown(under("        Shell mode", "! dir", "", "  stub default"))).toBeFalse();
+    // a shell of another program's own, whose rows begin where Codex's do
+    expect(codexBoxShown(["  output of the last command", "", "! ", "  :q to leave"].join("\n"))).toBeFalse();
   });
 
   // vim 9.2 and Windows' edit as Codex 0.179.0's Ctrl+G opened them on Windows, and nano's key rows

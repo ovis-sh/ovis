@@ -272,7 +272,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       if (draft) throw new InputDraftError(null, context.identity, null, AGENT_INPUT_DRAFT_MESSAGE);
       if (native && context.working && input === "unknown") return { ok: false, code: "native_queue_unavailable" };
       // OpenCode v2 attaches a skill only through its autocomplete, never from a paste.
-      const opencode = await openCodeSkillsToType(context.pane, prepareCommandSend(context.pane, text, context.screen), text, context.screen, options.openCodeStateDir);
+      const opencode = await openCodeSkillsToType(context.pane, prepareCommandSend(context.pane, text, "sender" in lease ? "" : context.screen), text, context.screen, options.openCodeStateDir);
       let command = opencode.sent;
       bindCommandProcess(paneId, command, context.processes, context.pane, context.identity.agent === "omo" ? context.held : undefined);
       const skills = agentOnly ? [] : opencode.skills;
@@ -506,7 +506,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       // style queueBoxes does not know) has no such look, and Codex elsewhere, Gemini, Hermes, Agy and Grok have none: what
       // is typed there goes with our message, as it always did. Nor is it seen in the moment between this look and the
       // write, and while hc holds a key sent by name.
-      const readsBox = keyed !== undefined || (queueKey && agent !== "codex" && queueBoxEmpty(agent, context.screen));
+      const readsBox = keyed !== undefined || (queueKey && queueBoxEmpty(agent, context.screen));
       let boxMark: number | undefined;
       let boxChanged = false;
       let boxLeft = QUEUE_BOX_MS;

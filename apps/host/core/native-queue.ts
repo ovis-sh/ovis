@@ -157,9 +157,8 @@ const CODEX_HINTS: ReadonlySet<string> = new Set(["AskCodextodoanything", "Askaf
 
 /**
  * The box of each agent that queues with a key of its own, in the style it draws by default (recorded: Pi 1.4.0, omp
- * 18.14.0, OpenCode 2.2.2, Copilot 1.0.109 in both frames, Codex 0.179.0 read on Windows alone: keyed-paste.ts). None:
- * another style, or something drawn over the box or under it. Several: a row of the text can look like the box's own edge,
- * so every such row counts as one.
+ * 18.14.0, OpenCode 2.2.2, Copilot 1.0.109 in both frames). None: another style, or something drawn over the box or under
+ * it. Several: a row of the text can look like the box's own edge, so every such row counts as one.
  */
 const QUEUE_BOXES: Readonly<Record<string, (rows: string[]) => DrawnBox[]>> = {
   pi: (rows) => {
@@ -189,6 +188,11 @@ const QUEUE_BOXES: Readonly<Record<string, (rows: string[]) => DrawnBox[]>> = {
     return rows.slice(0, lower).flatMap((line, top) => rule.test(line) && rows[top + 1]!.trimStart().startsWith("❯")
       ? [{ rows: [rows[top + 1]!.trimStart().slice(1), ...rows.slice(top + 2, lower)], cut: lower - top > TALL_BOX_ROWS }] : []);
   },
+};
+
+/** Those, and the box of an agent that takes a paste as keys (keyed-paste.ts; Codex 0.179.0, recorded on Windows). */
+const ALL_BOXES: typeof QUEUE_BOXES = {
+  ...QUEUE_BOXES,
   codex: (rows) => {
     const top = findLastIndex(rows, line => CODEX_BOX_TOP.test(line));
     if (top < 0) return [];
@@ -202,8 +206,8 @@ const QUEUE_BOXES: Readonly<Record<string, (rows: string[]) => DrawnBox[]>> = {
   },
 };
 
-const queueBoxes = (agent: string | null, screen: string): DrawnBox[] =>
-  (agent !== null && Object.hasOwn(QUEUE_BOXES, agent) ? QUEUE_BOXES[agent] : undefined)?.(screen.trimEnd().split(/\r?\n/u).map(line => line.trimEnd())) ?? [];
+const queueBoxes = (agent: string | null, screen: string, boxes = ALL_BOXES): DrawnBox[] =>
+  (agent !== null && Object.hasOwn(boxes, agent) ? boxes[agent] : undefined)?.(screen.trimEnd().split(/\r?\n/u).map(line => line.trimEnd())) ?? [];
 
 const rowCount = (text: string): number => text.split("\n").length;
 const lineFeeds = (text: string): string => text.replace(/\r\n?/gu, "\n");
@@ -244,8 +248,9 @@ const signOf = (rows: string[]): string => rows.join(" ").replace(/[\ufe0e\ufe0f
 /** Compared without blanks: where an agent breaks its rows and what it draws for a tab are its own. */
 const inkOf = (text: string): string => text.normalize("NFC").replace(/[\s\p{Cc}\p{Cf}\ufe0e\ufe0f]/gu, "");
 
+/** Of an agent that queues with a key of its own where it takes a paste: the look before that key asks for the box this found. */
 export const queueBoxEmpty = (agent: string | null, screen: string): boolean =>
-  queueBoxes(agent, screen).some(({ rows }) => inkOf(rows.join("")) === "");
+  queueBoxes(agent, screen, QUEUE_BOXES).some(({ rows }) => inkOf(rows.join("")) === "");
 
 /**
  * Whether the box holds `sent`, our paste, and nothing else. Of a box taller than its room only the last rows show: a
