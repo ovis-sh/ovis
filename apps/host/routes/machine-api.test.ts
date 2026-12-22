@@ -409,7 +409,7 @@ it("answers every roster read, the verified one too, without a PC's own agent_re
     agents: [{ pane_id: "pA", agent: "codex", agent_status: "working", tokens: { quota: "SECRET" } }],
     agent_refs: [{ pane_id: "pA", agent: "codex", agent_status: "done", tokens: { quota: "SECRET" } }] };
   const remote = { id: "remote", name: "Away", kind: "ssh", enabled: true, state: "connected", error: null, snapshot } as unknown as Machine;
-  const manager = { list: () => [remote], rosterPolled: () => {}, verifySourceBoot: async () => ({ boot_id: "R" }) } as unknown as MachineManager;
+  const manager = { list: () => [remote], verifySourceBoot: async () => ({ boot_id: "R" }) } as unknown as MachineManager;
   const rows = { rows: [{ name: "quota", rules: [{ equals: "SECRET", hide: true }] }], by_agent: {} };
   const herdrSidebar = { get: () => rows, subscribe: () => () => {} };
   for (const query of ["", "?compact_agents=1", "?verify_source_boot=remote"]) {

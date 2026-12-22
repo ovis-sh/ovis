@@ -545,12 +545,12 @@ describe("the protected channel's fallback for bridges too old for it", () => {
       });
     }
 
-    it("goes for a page that only polls the PCs, each PC asked at most once a minute for it, with no answer held up", async () => {
+    it("goes for an owner's page that only polls the PCs, each PC asked at most once a minute for it, with no answer held up", async () => {
       const { fixture, made, id, said, row, asked, answered } = await besideOlder("polled");
       const at = made.now(), clock = spyOn(made, "now").mockReturnValue(at);
       cleanups.push(() => clock.mockRestore());
-      const poll = async () => {
-        const response = await handleMachineRequest(new Request("http://localhost/api/machines"), made);
+      const poll = async (as: { owner?: boolean; readOnly?: boolean } = { owner: true }, query = "") => {
+        const response = await handleMachineRequest(new Request(`http://localhost/api/machines${query}`), made, as);
         return (await response.json() as MachineRoster).machines.find((machine) => machine.id === id)!.leftover_bridge;
       };
       expect([await poll(), await poll()]).toEqual([row().leftover_bridge, row().leftover_bridge]);
@@ -558,6 +558,11 @@ describe("the protected channel's fallback for bridges too old for it", () => {
       const late = Promise.withResolvers<string>();
       said.now = late.promise;
       clock.mockReturnValue(at + LEFTOVER_POLL_MS);
+      // a device that watches, the owner's too, and a guest have no PC asked, however long ago it was
+      for (const as of [{ owner: true, readOnly: true }, { owner: false, readOnly: true }, { owner: false }, {}]) {
+        for (const query of ["", "?compact_agents=1"]) expect(await poll(as, query)).toBeDefined();
+      }
+      await answered(1);
       // the answer comes while the PC has given none
       expect(await poll()).toBeDefined();
       await asked(2);

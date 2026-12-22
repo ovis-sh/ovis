@@ -406,7 +406,6 @@ describe("the machine events", () => {
     const report = (tokens: Record<string, string>) => { machine.snapshot = machineWith([{ pane_id: "w1:p1", agent: "claude", tokens }]).snapshot; };
     const manager = {
       list: () => [machine],
-      rosterPolled: () => {},
       subscribe: (listener: (event: MachineEvent) => void) => { emit = listener; listener({ type: "machines", machines: [machine] }); return () => undefined; },
     } as unknown as MachineManager;
     let rows: AgentRowTokens | null = null;
