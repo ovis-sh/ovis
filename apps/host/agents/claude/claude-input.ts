@@ -82,17 +82,17 @@ function footerColors(rows: readonly string[]): ReadonlySet<string> {
  * Claude 2.1.350 and later draws them dim in a dark theme and, in a light one, in the color of its footer, which a theme of the
  * person's own may set to any color (#7034). Its cursor sits inverse on their first character, or nowhere in a terminal
  * without focus. Typed text keeps the terminal's color but for a command (`/compact`), whose color a theme may
- * set to the same one: there the cursor stands behind the words, and without a cursor a `/` in that color counts as typed.
+ * set to the same one. Its cursor stands behind it, where herdr-core leaves the empty cell out: a `/` in color with no
+ * cursor on it is typed.
  */
 function claudeOwnWords(rows: readonly string[], footer: ReadonlySet<string>): string | null {
   let text = "";
   let prompt = false;
   let pill = idePillChars(Bun.stripANSI(rows[0] ?? "").replace(/^[^❯]*❯/, ""));
   let cursor = false, laterCursor = false;
-  let own = false, colored = false, footerOnly = false;
+  let own = false, colored = false;
   for (const run of rows.flatMap((row) => sgrRuns(row))) {
-    const grey = run.color !== null && greyForeground(run.color);
-    const byColor = !run.dim && run.color !== null && (grey || footer.has(run.color));
+    const byColor = !run.dim && run.color !== null && (greyForeground(run.color) || footer.has(run.color));
     for (const character of run.text) {
       if (!prompt) { prompt = character === "❯"; continue; }
       if (pill > 0) { pill--; continue; }
@@ -101,14 +101,13 @@ function claudeOwnWords(rows: readonly string[], footer: ReadonlySet<string>): s
       text += character;
       if (run.inverse && !first) laterCursor = true;
       if (blank) continue;
-      if (run.dim || byColor) { own = true; colored ||= byColor; footerOnly ||= byColor && !grey; }
+      if (run.dim || byColor) { own = true; colored ||= byColor; }
       else if (first && run.inverse) cursor = true;
       else return null;
     }
   }
-  if (!own || (colored && laterCursor)) return null;
   const words = text.replace(/\u00a0/g, " ").trim();
-  return footerOnly && !cursor && words.startsWith("/") ? null : words;
+  return !own || (colored && (laterCursor || (!cursor && words.startsWith("/")))) ? null : words;
 }
 
 /**

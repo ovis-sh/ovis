@@ -408,16 +408,16 @@ describe("Claude's own words in the colors of a theme (#7034)", () => {
     }
   });
 
+  // herdr-core leaves out the empty cell of a cursor behind the text: a command in the box then shows no cursor at all
   test("are told from everything a person typed, also where the theme gives a typed command their color", () => {
     for (const footer of FOOTERS) {
       for (const command of [OWN, "38;2;76;76;238", "38;2;120;120;120"]) {
         for (const row of [`hello world${cursor(" ")}`, `${cursor("h")}ello world`, "hello world", `${paint(command, "/compact")}${cursor(" ")}`,
-          `${paint(command, "/compact")} now${cursor(" ")}`, `${cursor("/")}compact`, `@app.js${cursor(" ")}`, `${paint(command, "/comp")}${cursor("a")}${paint(command, "ct")}`]) {
+          paint(command, "/compact"), `${paint(command, "/compact")} now${cursor(" ")}`, `${cursor("/")}compact`, `@app.js${cursor(" ")}`, `${paint(command, "/comp")}${cursor("a")}${paint(command, "ct")}`]) {
           expect([row, holds(screen(footer, row))]).toEqual([row, true]);
           expect(parseClaudeSuggestion(screen(footer, row))).toBeNull();
         }
       }
-      expect(holds(screen(footer, paint(OWN, "/compact")))).toBe(true);
       // a color the footer does not show proves nothing
       expect(holds(screen(footer, `${cursor("T")}${paint("38;2;200;30;30", 'ry "how does server.js work?"')}`))).toBe(true);
     }
