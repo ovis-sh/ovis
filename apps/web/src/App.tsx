@@ -19,8 +19,8 @@ import { finishPaneTiming, firstScreenPaint, startPaneTiming } from "./lib/devic
 import { paneTabPanelLabel } from "./lib/paneRegion.ts";
 import { AccessGate } from "./components/AccessGate.tsx";
 import { SetupGuideResume } from "./components/SetupGuideResume.tsx";
-import { useOtherDevice, useSetupGuide } from "./lib/useSetupGuide.ts";
-import { armHints, browserStorage, setupRowState } from "./lib/firstHints.ts";
+import { useOtherDevice, useSetupGuide, useSetupRowShown } from "./lib/useSetupGuide.ts";
+import { armHints } from "./lib/firstHints.ts";
 import { alertsFailed, alertsHere, alertsSurfaces, setupLeft } from "./lib/setupGuideFlow.ts";
 import { pushSupported, registeredPushEndpoint } from "./lib/push.ts";
 import { confirmation } from "./lib/pushConfirm.ts";
@@ -324,8 +324,7 @@ export function App() {
   });
   const guideShown = setupGuide.guide !== null && !setupGuide.paused;
   const rowFacts = setupGuide.guide === null && auth?.role !== "watch" && localSnapshot !== null;
-  const rowStore = browserStorage();
-  const rowOn = rowFacts && rowStore !== null && setupRowState(rowStore) === "on";
+  const rowOn = useSetupRowShown() && rowFacts;
   const otherDevicePaired = useOtherDevice(rowOn, [...pairedNotices, ...removedNotices].map((notice) => notice.event_id).join(" "), true);
   const alertsHealth = usePushHealth();
   const rowAlerts = alertsSurfaces(alertsHere({ alertsOn, notifications, desktop: desktopUpdateBridge() !== null, pushSupported: pushSupported(), pushOn, push: { checked: alertsHealth.checked, problem: alertsHealth.health.problem, delivered: alertsHealth.delivered }, confirmed: confirmation(registeredPushEndpoint()) })).row;
