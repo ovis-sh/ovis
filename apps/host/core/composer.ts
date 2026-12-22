@@ -97,10 +97,10 @@ const RESTORED_CLEAR_RESERVE_MS = 2_000;
  */
 const TYPED_LINE_MAX = 200;
 
-const PROMPT_REFUSED = new Set(["agent_not_found", "agent_not_ready", "agent_blocked"]);
+const PROMPT_REFUSED = new Set(["agent_not_found", "agent_not_ready", "agent_blocked", "startup_agent_gone"]);
 /** A reply from herdr refusing the first input, not a missing reply or a refusal after a paste. */
 export const refusedFirstWrite = (error: unknown): boolean => error instanceof HerdrError && error.fromReply
-  && (error.code === "agent_not_found" || submitNotTyped(error.code));
+  && (error.code === "agent_not_found" || error.code === "startup_agent_gone" || submitNotTyped(error.code));
 
 export const modelSwitchText = (agent: string | null, text: string): string =>
   agentDriver(agent).rewriteCommand?.(text) ?? text;
@@ -1240,6 +1240,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           if (refused !== undefined) throw refused;
           if (!(error instanceof HerdrError)) throw error;
           if (clearDraft !== undefined || sendAnyway) throw error;
+          // the roster's cached name outlived the agent (core-wire-answers.ts): what is left is a shell
+          if (error.code === "startup_agent_gone") throw new HerdrError("agent_not_ready", NO_AGENT_MESSAGE);
           // a message for an agent alone (#511) is never typed into what is there once the agent has gone
           if ((agentOnly || agyTarget !== undefined) && (error.code === "agent_not_found" || error.code === "agent_not_ready")) throw new HerdrError("agent_not_ready", NO_AGENT_MESSAGE);
           // nor typed past a collapsed queue: herdr cannot type only if the agent still runs, and Codex may exit first
