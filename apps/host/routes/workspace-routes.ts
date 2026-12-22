@@ -14,7 +14,7 @@ import type { DirectoryCreated, TabMoved, TabMovedToWorkspace, WorkspaceMoved } 
 import { type CollieCall, CollieExists, FirstMessageInterrupted, type AgentLaunch } from "../core/index.ts";
 import type { MoveReceipt } from "../platform/order-sequence.ts";
 import { agentFault, type AgentPayload } from "../panes/agent-launch.ts";
-import { createDirectory, expandedDirectory, listDirectories } from "../services/files/directories.ts";
+import { chosenDirectory, createDirectory, expandedDirectory, listDirectories } from "../services/files/directories.ts";
 import { scopeToPolicy, type FileSafetyScope } from "../services/files/file-view.ts";
 import { FileSafetyError } from "../services/files/fs-safety.ts";
 import { HerdrError, paneClose, sessionSnapshot, tabCreate, tabMove, tabRename, workspaceCreate, workspaceMove, workspaceRename, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
@@ -343,8 +343,11 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (envProblem !== null) return badRequest("invalid_env", envProblem);
     if (payload.cwd !== undefined && typeof payload.cwd !== "string") return badRequest("invalid_cwd", "cwd must be an existing directory");
     // the folder of a create request is one the user picked and sees: a share too
-    const cwd = payload.cwd === undefined ? undefined : localFolders ? expandedDirectory(payload.cwd, "chosen") : payload.cwd;
-    if (payload.cwd !== undefined && cwd === null) return badRequest("invalid_cwd", "cwd must be an existing directory");
+    const folder = payload.cwd === undefined ? undefined : localFolders ? chosenDirectory(payload.cwd) : { path: payload.cwd };
+    if (folder !== undefined && "error" in folder) {
+      return folder.error === "invalid_cwd" ? badRequest("invalid_cwd", "cwd must be an existing directory")
+        : badRequest("permission_denied", `cwd cannot be opened (${folder.reason})`);
+    }
     if (payload.label !== undefined && typeof payload.label !== "string") return badRequest("missing_label", "label must be a string");
     if (typeof payload.label === "string") {
       // a blank name is no name: herdr names the workspace after its folder, the tab by its number
@@ -376,7 +379,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       }
       const result = await agents.open({
         ...(inWorkspace ? { workspaceId: payload.workspace_id as string } : {}),
-        ...(cwd === undefined || cwd === null ? {} : { cwd }),
+        ...(folder === undefined ? {} : { cwd: folder.path }),
         ...(typeof payload.label === "string" ? { label: payload.label } : {}),
         ...(payload.env === undefined ? {} : { env: payload.env as Record<string, string> }),
       }, agent, typeof payload.first_message !== "string" ? undefined : {

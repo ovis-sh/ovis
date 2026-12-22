@@ -418,7 +418,7 @@ function Steps({ page, setPage, onEnableAlerts, notifications, settingsOpen = fa
     } catch (reason: unknown) {
       if (!alive.current) return;
       setOpening(false);
-      setError(userFailure(reason).kind === "unknown" ? t("Couldn't open the workspace.") : userErrorMessage(reason).message);
+      setError(userFailure(reason).kind === "unknown" && !(reason instanceof ApiError && reason.code === "permission_denied") ? t("Couldn't open the workspace.") : userErrorMessage(reason).message);
     }
   };
 

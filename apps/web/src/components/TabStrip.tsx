@@ -47,6 +47,7 @@ import { optimisticRoster, useOptimisticSnapshot } from "../lib/optimisticRoster
 import { prefetchAgentKinds } from "../lib/dialogCache.ts";
 import { cancelHoverPrefetch, immediatePanePrefetch, scheduleHoverPrefetch, warmPaneSwitch } from "../lib/hoverPrefetch.ts";
 import { wheelSideways } from "../lib/wheelSideways.ts";
+import { saidReason } from "../lib/userError.ts";
 import { cn } from "./ui/cn.ts";
 
 const DOT_STATUS_COLOR: Partial<Record<KnownStatus, string>> = {
@@ -555,7 +556,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
   };
   const newTerminal = (): void => {
     setError(null);
-    void onNewTerminal().catch((reason: unknown) => setError(t("New terminal failed: {reason}", { reason: said(reason) })));
+    void onNewTerminal().catch((reason: unknown) => setError(t("New terminal failed: {reason}", { reason: saidReason(reason) })));
   };
 
   const focusTab = (tabId: string): void => {

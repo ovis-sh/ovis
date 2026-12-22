@@ -1,4 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SDK_CLIENT_HEADER } from "../../../packages/protocol/delegation.ts";
 import { AGENT_PERMISSIONS, launchModeArgs } from "../../../packages/protocol/launch-rules.ts";
 import type { SharedPreferences } from "../../../packages/protocol/preferences.ts";
@@ -341,5 +344,54 @@ describe.each(openings)("the saved launch mode on %s", (path, target) => {
   it("leaves an Ovis page's launch as the dialog sent it: Agent default there is a choice", async () => {
     expect(await open({ kind: "claude" }, { claudeLaunchMode: "bypassPermissions" }, "page")).toEqual({ kind: "claude" });
     expect(await open({ kind: "agy" }, { agentPermissions: { agy: "on" } }, "page")).toEqual({ kind: "agy" });
+  });
+});
+
+describe.each([["/api/workspace/create", {}], ["/api/tab/create", { workspace_id: "w" }]] as const)("the folder %s is asked for", (path, target) => {
+  async function asked(cwd: string) {
+    const sessions = new SessionManager(() => "live");
+    using create = spyOn(sessions, "create").mockResolvedValue({ workspace_id: "w", pane_id: "p", terminal_id: "t" });
+    const url = new URL(path, "http://test.invalid");
+    const response = await handleWorkspaceRequest(new Request(url, { method: "POST", body: JSON.stringify({ ...target, cwd }) }), url, path, { timeout() {} }, {
+      sessions, agents: new AgentController({}, sessions), collies: noCollies, broadcastAll() {},
+      askFirstMessage: () => ({ at() {}, end() {} }),
+      queueFirstMessage: async () => { throw new Error("unused"); },
+    }, () => { throw new Error("unused"); });
+    const body = (await response!.json()) as { error?: { code: string } };
+    return { status: response!.status, code: body.error?.code, started: create.mock.calls.length };
+  }
+  const missing = { status: 400, code: "invalid_cwd", started: 0 };
+  const closed = { status: 400, code: "permission_denied", started: 0 };
+
+  it("is missing when nothing, or no folder, is there", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-folder-"));
+    try {
+      writeFileSync(join(root, "file"), "");
+      for (const cwd of [join(root, "gone"), join(root, "gone", "deeper"), join(root, "file"), join(root, "file", "under"), join(root, "n".repeat(300)), `${root}\0`]) {
+        expect([cwd, await asked(cwd)]).toEqual([cwd, missing]);
+      }
+      expect(await asked(root)).toEqual({ status: 200, code: undefined, started: 1 });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("is refused, not missing, behind a folder this user may not enter (#6612)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-folder-"));
+    const parent = join(root, "closed");
+    mkdirSync(join(parent, "project"), { recursive: true });
+    chmodSync(parent, 0o000);
+    try {
+      expect(await asked(join(parent, "project"))).toEqual(closed);
+    } finally {
+      chmodSync(parent, 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("is refused, not missing, when the system cannot follow its path (#6612)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-folder-"));
+    try {
+      symlinkSync(join(root, "loop"), join(root, "loop"));
+      expect(await asked(join(root, "loop"))).toEqual(closed);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

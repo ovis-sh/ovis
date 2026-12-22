@@ -46,6 +46,24 @@ export function expandedDirectory(value: string, own: ReadonlyArray<string | nul
   }
 }
 
+/** What `statSync` says of a path where nothing is, or can be. */
+const NOTHING_THERE = new Set(["ENOENT", "ENOTDIR", "ENAMETOOLONG", "ERR_INVALID_ARG_VALUE"]);
+
+/**
+ * The folder a create request names. `invalid_cwd`: no folder is there, for which a new tab may start at home instead;
+ * `permission_denied`: something may be there and the system does not let this user reach it (`reason`: its code).
+ */
+export function chosenDirectory(value: string): { path: string } | { error: "invalid_cwd" } | { error: "permission_denied"; reason: string } {
+  const path = expandedPath(value, "chosen");
+  if (path === null) return { error: "invalid_cwd" };
+  try {
+    return statSync(path).isDirectory() ? { path } : { error: "invalid_cwd" };
+  } catch (error) {
+    const reason = (error as NodeJS.ErrnoException).code ?? "unknown";
+    return NOTHING_THERE.has(reason) ? { error: "invalid_cwd" } : { error: "permission_denied", reason };
+  }
+}
+
 export type CreateDirectoryResult =
   | { path: string }
   | { error: "invalid_cwd" | "invalid_name" | "folder_exists" | "permission_denied" };

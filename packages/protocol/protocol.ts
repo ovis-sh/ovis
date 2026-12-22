@@ -548,6 +548,8 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         pane; without cwd herdr uses the workspace's folder, without label the tab's number)
  *         `collie: true` (with an agent) calls the project's Collie: SessionSnapshot.collies then names its pane;
  *         409 collie_exists while the project has one or gets one.
+ *         Both creates refuse a `cwd` where no folder is with 400 invalid_cwd, and one that is there or may
+ *         be, but cannot be reached, with 400 permission_denied (older servers: invalid_cwd for both).
  *         Both creates trim `label`; a blank one counts as not given, one over MAX_LABEL_CHARS
  *         (packages/protocol/labels.ts) is refused with 400 label_too_long. `env` ({ NAME: value }) is set in the
  *         new pane's shell, and so in an agent it starts: names are shell identifiers, values text
