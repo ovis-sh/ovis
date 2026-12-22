@@ -22,6 +22,8 @@ export interface Keyboard {
   readonly afterTrust?: true;
   /** The generic card is looked at too. */
   readonly fallback?: true;
+  /** One a script in front runs as its child has it too: herdr lists every process of the job in front, herdr-core its first one only. */
+  readonly below?: true;
   /** Looked at again before each key, and for a blocked pane with no card; the input is then unverified, as the screen can hold a form's draft. */
   readonly strict?: true;
 }

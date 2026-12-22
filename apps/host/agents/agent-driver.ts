@@ -178,8 +178,8 @@ const drivers = {
   },
   devin: { models: cliProbe("devin"), prompt: ownDialogs("devin", unlessIdleShell), page: pageReaders.devin, resume: sessionResume("devin") },
   hermes: {
-    // on Windows its approval stays for the terminal, as one its reader leaves out
-    prompt: dialogs("hermes", { approval: recordedApproval("hermes"), keyboard: { runs: isHermesForeground, windows: false, cards: "hermes-approval" } }),
+    // on Windows its cards stay for the terminal, as an approval its reader leaves out
+    prompt: dialogs("hermes", { approval: recordedApproval("hermes"), keyboard: { runs: isHermesForeground, windows: false, fallback: true, below: true } }),
     page: pageReaders.hermes, resume: sessionResume("hermes"),
   },
   grok: { models: cliProbe("grok"), stream: streamReaders.grok, resume: sessionResume("grok") },
@@ -191,7 +191,7 @@ const drivers = {
       : "Ovis types /model for Antigravity only on herdr-core: pick one in its terminal",
   },
   kiro: {
-    prompt: ownDialogs("kiro", { runs: ({ argv }) => Array.isArray(argv) && isKiroChatProcess(argv), windows: true, cards: "kiro-approval" }, recordedApproval("kiro")),
+    prompt: ownDialogs("kiro", { runs: ({ argv }) => Array.isArray(argv) && isKiroChatProcess(argv), windows: true, fallback: true, below: true }, recordedApproval("kiro")),
     page: pageReaders.kiro,
   },
   kimi: { stream: streamReaders.kimi },

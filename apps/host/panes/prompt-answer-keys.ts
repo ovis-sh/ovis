@@ -4,6 +4,7 @@ import { agentProcesses, ompTranscriptPath } from "./transcript-paths.ts";
 import { paneGet, paneProcessInfo } from "../herdr/client.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import type { Keyboard } from "../agents/agent-prompt.ts";
+import { jobProcessesBelow } from "../platform/foreground-job.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import { OmoAskReader, ompAsksAfter } from "../agents/common/omo-ask.ts";
 import { ompOpenCall } from "../agents/omp/omp-ask.ts";
@@ -165,7 +166,9 @@ export async function ownsInput(keyboard: Keyboard, paneId: string, signal?: Abo
   const info = await untilAborted(paneProcessInfo(paneId), signal);
   const front = info?.foreground_processes ?? [];
   const { programs, runs } = keyboard;
-  if (programs || runs) return front.some((entry) => runs?.(entry) === true || programs?.some((name) => agentProcesses([entry], name).length > 0) === true);
+  const its = (entry: (typeof front)[number]): boolean => runs?.(entry) === true || programs?.some((name) => agentProcesses([entry], name).length > 0) === true;
+  if (programs || runs) return front.some(its) || (keyboard.below === true && front.length === 1
+    && (await untilAborted(jobProcessesBelow(front[0]!.pid), signal))?.some(its) === true);
   // the test of an idle shell in front that a typed command makes (shell-agents.ts): an agent the terminal started as its
   // first program is its own group's leader too, so the group alone does not tell
   return !(typeof info?.shell_pid === "number" && info.foreground_process_group_id === info.shell_pid
