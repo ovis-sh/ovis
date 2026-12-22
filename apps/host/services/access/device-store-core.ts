@@ -124,10 +124,13 @@ export class DeviceStoreCore {
     return this.error !== null || this.state.gateClosedAt !== null || this.state.devices.length > 0;
   }
 
-  /** This PC kept a list and has none now: closed as for a list that cannot be read, until it is back or a person starts a new one. */
+  /**
+   * This PC kept a list and has none now: closed as for a list that cannot be read, until it is back or a person starts a
+   * new one. It names the ways that work at this PC: one in an account is offered no add to it there.
+   */
   loseList(): void {
     this.lost = this.unread = true;
-    this.error = `${this.registryPath} is gone, though this PC kept a device list. No device paired before can connect until it is back. Restore devices.json from a backup, then restart the server; or, to start a new list, pair a device again at this PC or add this PC to your account. External access without a token or trusted Tailscale login remains blocked.`;
+    this.error = `${this.registryPath} is gone, though this PC kept a device list. No device paired before can connect until it is back. Restore devices.json from a backup, then restart the server; or, to start a new list, pair a device again at this PC${this.account() === null ? " or add this PC to your account" : ""}. External access without a token or trusted Tailscale login remains blocked.`;
   }
 
   /** The list is there again, written by this store. */

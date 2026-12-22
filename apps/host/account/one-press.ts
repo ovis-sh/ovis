@@ -111,6 +111,8 @@ export async function takeForAccount(services: PressServices, account: string, s
     const pressed = await pressOnce(services, account);
     if ("refused" in pressed) return pressed;
   }
+  // a PC that lost its list is still in its account: adding it again starts a new list there too (pressOnce), or fails with why not
+  else services.devices.startOver();
   const binding = services.devices.serviceBinding();
   const relay = await relayForAdd(services.relay, account, onlineWithinMs, bound === null);
   if (services.devices.account() !== account || services.devices.serviceBinding() !== binding) return refuse("not_listed", "The account removed this PC while it was being added", 409);

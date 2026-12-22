@@ -429,6 +429,19 @@ describe("devices.json gone from a PC that kept one", () => {
     expect([store.error, store.gated, existsSync(join(dir, "devices.json"))]).toEqual(["The other folder cannot be read.", true, false]);
   });
 
+  it("a note that did not land is written with the next list of the same run", async () => {
+    const dir = folder();
+    const pc = establishedPc(dir, ACCOUNT, false), store = new DeviceStore(dir, null, null, { pc });
+    quiet("error");
+    const fail = new Set(["account-pc.json"]);
+    recordWrites({ fail });
+    store.closeGate();
+    expect([existsSync(join(dir, "devices.json")), PcAccountState.open(dir).registryWritten]).toEqual([true, false]);
+    fail.clear();
+    expect(store.pair(store.startPairing().code, "Phone", "drive")).not.toBeNull();
+    expect(PcAccountState.open(dir).registryWritten).toBe(true);
+  });
+
   it("is told by the first list written, not by an account, a number or a list that never reached the disk", async () => {
     const dir = folder();
     let pc = establishedPc(dir, ACCOUNT, false);

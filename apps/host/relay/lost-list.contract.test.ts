@@ -11,7 +11,9 @@ import { failureOf, forgetsDevice } from "../../web/src/lib/relay/shellState.ts"
 import { openRelayTransport } from "../../web/src/lib/relay/transport.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
 import { decodeOffer } from "../../../packages/mux/relay-offer.ts";
+import { PcAccountState } from "../account/pc-binding.ts";
 import { createServer } from "../index.ts";
+import { DeviceStore } from "../services/access/devices.ts";
 import { privateStateFs } from "../platform/private-state.ts";
 import { RelayService } from "./service.ts";
 import { bounded, deferred } from "./test-helpers.ts";
@@ -36,7 +38,7 @@ function rig() {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-lost-"));
   cleanup.push(() => rmSync(stateDir, { recursive: true, force: true }));
   const local = (url: string) => { const target = new URL(url); return `ws://127.0.0.1:${relay.port}${target.pathname}${target.search}`; };
-  const start = async (options: Pick<NonNullable<Parameters<typeof createServer>[0]>, "token" | "tailscaleOwner"> = {}) => {
+  const start = async (options: Pick<NonNullable<Parameters<typeof createServer>[0]>, "token" | "tailscaleOwner" | "accountService"> = {}) => {
     const synced = deferred<void>();
     const service = new RelayService({
       stateDir, relay: `wss://127.0.0.1:${relay.port}`,
@@ -232,4 +234,62 @@ it.each([
   expect((await run.send("GET", "/api/preferences", kept)).status).toBe(401);
   expect((await run.send("DELETE", `/api/devices/${lost}`, credential)).status).toBe(204);
   expect((await run.send("GET", "/api/preferences", kept)).status).toBe(200);
+});
+
+const OWN_WINDOW = {}, COMMAND_LINE = { origin: "" };
+it.each([
+  ["in an account", "the window's six-digit code", "/api/devices/pair/start", OWN_WINDOW],
+  ["in an account", "`ovis pair`", "/api/devices/pair/start", COMMAND_LINE],
+  ["in an account", "`ovis pair --relay`", "/api/relay/offer", { "x-ovis-pairing": "new" }],
+  ["in no account", "the window's six-digit code", "/api/devices/pair/start", OWN_WINDOW],
+  ["in no account", "`ovis pair`", "/api/devices/pair/start", COMMAND_LINE],
+  ["in no account", "`ovis pair --relay`", "/api/relay/offer", { "x-ovis-pairing": "new" }],
+  ["in no account", "a code for the account named for it", "/api/relay/offer", { "x-ovis-expect-account": "acct_1" }],
+] as const)("a PC %s that lost its list starts a new one by %s", async (where, _way, path, headers) => {
+  const pc = rig(), inAccount = where === "in an account";
+  const state = PcAccountState.open(pc.stateDir);
+  new DeviceStore(pc.stateDir, null, null, { pc: state }).closeGate();
+  if (inAccount) state.bindByService("acct_1", "1".repeat(32));
+  rmSync(pc.registry);
+  const said = [spyOn(console, "error").mockImplementation(() => {}), spyOn(console, "warn").mockImplementation(() => {})];
+  cleanup.push(() => { for (const spy of said) spy.mockRestore(); });
+  const run = await pc.start("x-ovis-expect-account" in headers ? { accountService: { url: "https://account.test", fetch: () => Promise.resolve(new Response(null, { status: 503 })) } } : {});
+  // it names only ways that work where the person sits: a PC in an account cannot be added to it there
+  const { devices } = run.app.context.services;
+  expect([devices.error!.includes("pair a device again at this PC"), devices.error!.includes("add this PC to your account")]).toEqual([true, !inAccount]);
+  if (path === "/api/relay/offer") {
+    expect((await run.send("POST", "/api/relay/start")).status).toBe(200);
+    await bounded(run.synced);
+  }
+  expect((await run.send("POST", path, { ...headers })).status).toBe(200);
+  expect([devices.error, devices.account()]).toEqual([null, inAccount ? "acct_1" : null]);
+  expect(JSON.parse(readFileSync(pc.registry, "utf8"))).toEqual({ gate_closed_at: expect.any(String), devices: [] });
+});
+
+it("a browser whose removal devices.json did not take is in the list again after a restart, to be removed then", async () => {
+  const pc = rig();
+  let run = await pc.start();
+  const { code } = await (await run.send("POST", "/api/devices/pair/start")).json() as { code: string };
+  const paired = await fetch(`${run.base}/api/devices/pair`, { method: "POST", headers: { ...visitor, "content-type": "application/json" }, body: JSON.stringify({ code, label: "Laptop" }) });
+  const cookie = { ...visitor, cookie: paired.headers.get("set-cookie")!.split(";")[0]! };
+  const enters = async () => (await run.send("GET", "/api/preferences", cookie)).status;
+  const listed = async () => ((await (await run.send("GET", "/api/devices")).json()) as { devices: { id: string; label: string }[] }).devices;
+  expect(await enters()).toBe(200);
+  const [laptop] = await listed();
+  const rename = privateStateFs.renameSync;
+  const fault = spyOn(privateStateFs, "renameSync").mockImplementation((from, to) => {
+    if (String(to).endsWith("devices.json")) throw new Error("disk full");
+    rename(from, to);
+  });
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  cleanup.push(() => { fault.mockRestore(); said.mockRestore(); });
+  // the person is told that it failed
+  expect((await run.send("DELETE", `/api/devices/${laptop!.id}`)).status).toBe(500);
+  expect(await enters()).toBe(401);
+  await run.stop();
+  fault.mockRestore();
+  run = await pc.start();
+  expect([await listed(), await enters()]).toMatchObject([[{ id: laptop!.id, label: "Laptop" }], 200]);
+  expect((await run.send("DELETE", `/api/devices/${laptop!.id}`)).status).toBe(204);
+  expect([await listed(), await enters()]).toEqual([[], 401]);
 });
