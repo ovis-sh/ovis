@@ -837,6 +837,8 @@ export class MachineManager {
         void this.push.onStatus(id, alertStatus(message.agent_status, message.background_wait), runtime.machine.id).catch(() => {});
         if (runtime.failures.changed(message)) void this.push.onFailed(id, runtime.machine.id).catch(() => {});
       }
+      // the status it had goes along; its next frame or snapshot says what it is by now
+      if (message.type === "pane-moved") this.push.moved(message.from, message.to, "unknown", runtime.machine.id);
       if (message.type === "pane-exited") {
         runtime.failures.forget(message.pane_id);
         void this.push.onEnded(message.pane_id, runtime.machine.id).catch(() => {});

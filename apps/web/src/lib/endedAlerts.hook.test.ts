@@ -41,4 +41,13 @@ it.each(["local", "pc-2"])("shows a card for the end of a terminal an agent ran 
   roster(now);
   for (const pane_id of ["shell", "agent"]) signals.onPaneExited(now, { type: "pane-exited", pane_id } as Extract<ServerMessage, { type: "pane-exited" }>, ref(() => undefined));
   expect(cards.map((card) => [card.paneId, card.kind])).toEqual([["agent", "ended"]]);
+
+  // and one more that moved to another workspace after its agent quit: its new ID is all the next roster lists
+  roster(desk(pane("before", "claude")));
+  roster(desk(pane("before", null)));
+  signals.onAlertPaneMoved(from, "before", "after");
+  const moved = desk({ ...pane("after", null), terminal_id: "term_before" });
+  roster(moved);
+  signals.onPaneExited(moved, { type: "pane-exited", pane_id: "after" } as Extract<ServerMessage, { type: "pane-exited" }>, ref(() => undefined));
+  expect(cards.map((card) => card.paneId)).toEqual(["agent", "after"]);
 });

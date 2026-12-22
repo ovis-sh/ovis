@@ -308,13 +308,15 @@ export function createAlertWebhook(options: AlertWebhookOptions): AlertWebhook {
 
   function view(): AlertWebhookView {
     const target = current();
+    const alerts = target?.alerts ?? DEFAULT_ALERTS;
     const iso = (at: number | null): string | null => at === null ? null : new Date(at).toISOString();
     return {
       configured: target !== null,
       preset: target?.preset ?? null,
       target: target ? maskSecret(target.preset, target.secret) : null,
       chat_id: target?.chat_id ?? null,
-      alerts: target?.alerts ?? DEFAULT_ALERTS,
+      // always said: to a page on a version before errors alerted by default, none means off
+      alerts: { ...alerts, error: alertKindAllowed(alerts, "error") },
       link: target?.link !== false,
       reachable_link: reachable(target?.link_base),
       last_success_at: iso(lastSuccess),

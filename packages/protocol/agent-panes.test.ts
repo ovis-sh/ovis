@@ -25,4 +25,14 @@ describe("the panes an agent runs or ran in", () => {
     panes.see("b", { ...shell, terminal_id: "term_2" });
     expect(panes.had("b")).toBe(false);
   });
+
+  it("knows the agent of a new terminal under the ID of a shell that closed, told by its status before any roster", () => {
+    const panes = new AgentPanes();
+    panes.see("a", shell);
+    panes.heard("a", "working");
+    panes.see("a", { ...shell, terminal_id: "term_2" });
+    expect(panes.had("a")).toBe(true);
+    panes.see("a", { ...shell, terminal_id: "term_3" });
+    expect(panes.had("a")).toBe(false);
+  });
 });

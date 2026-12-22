@@ -9,7 +9,7 @@ import { AlertWebhookGroup } from "./AlertWebhookGroup.tsx";
 
 const VIEW: AlertWebhookView = { configured: true, preset: "slack", target: "hooks.slack.com/…", chat_id: null, alerts: { input: true, done: "long" }, link: true, reachable_link: true, last_success_at: null, last_failure_at: null, last_error: null };
 
-describe("the language of the chat webhook's messages", () => {
+describe("what the chat webhook's switches save", () => {
   let page: Page;
   let fetch: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
   const saves: AlertWebhookSave[] = [];
@@ -32,12 +32,13 @@ describe("the language of the chat webhook's messages", () => {
     try { await page.close(); } finally { fetch.mockRestore(); }
   });
 
-  it("goes along with Save and with a changed choice", async () => {
+  it("is the page's language too, and not a word on errors to a PC that says none, where that means off", async () => {
+    expect(document.querySelector("[role='switch'][aria-label='Stopped on an error'], [role='switch'][aria-label='오류로 멈춤']")?.getAttribute("aria-checked")).toBe("false");
     await act(async () => { document.querySelector<HTMLButtonElement>("button[type='submit']")!.click(); });
     await act(async () => { document.querySelector<HTMLElement>("[role='switch']")!.click(); });
     expect(saves.map((save) => save.alerts)).toEqual([
-      { input: true, done: "long", error: true, language: "ko" },
-      { input: false, done: "long", error: true, language: "ko" },
+      { input: true, done: "long", language: "ko" },
+      { input: false, done: "long", language: "ko" },
     ]);
   });
 });

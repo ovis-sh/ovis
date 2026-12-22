@@ -72,7 +72,7 @@ export function AlertWebhookGroup() {
   const choose = (patch: Partial<AlertPrefs>) => {
     // one save at a time: a quicker second one could land first and the older choice win
     if (busy) return;
-    const next = { ...alerts, error: alerts.error !== false, ...patch, language };
+    const next = { ...alerts, ...patch, language };
     setAlerts(next);
     if (!saved) return;
     const held = view.alerts;
@@ -100,7 +100,7 @@ export function AlertWebhookGroup() {
     try { await testAlertWebhook(); setLine({ text: t("Test sent. Check the destination."), error: false }); }
     finally { show(await fetchAlertWebhook()); }
   });
-  const submit = (event: FormEvent) => { event.preventDefault(); void save({ alerts: { ...alerts, error: alerts.error !== false, language }, ...(linkKnown ? { link } : {}) }, true); };
+  const submit = (event: FormEvent) => { event.preventDefault(); void save({ alerts: { ...alerts, language }, ...(linkKnown ? { link } : {}) }, true); };
 
   if (view === null) {
     if (unreadable === null) return null;
@@ -164,7 +164,7 @@ export function AlertWebhookGroup() {
           <Segmented disabled={busy} label={t("Finished")} value={alerts.done} onChange={(done: DoneAlerts) => choose({ done })} options={[{ value: "off", label: t("Off") }, { value: "long", label: t("Long turns") }, { value: "always", label: t("Every turn") }]} />
         </SettingsRow>
         <SettingsRow label={t("Stopped on an error")} description={t("Also sends there when a turn ends on an error, for the agents that report one (Claude Code, Codex, OmO, GJC and Letta).")}>
-          <Toggle disabled={busy} label={t("Stopped on an error")} checked={alerts.error !== false} onChange={(error) => choose({ error })} />
+          <Toggle disabled={busy} label={t("Stopped on an error")} checked={alerts.error === true} onChange={(error) => choose({ error })} />
         </SettingsRow>
         {linkKnown && <SettingsRow label={t("Link to the pane")} description={t("Adds a link that opens the pane to each message. Off sends only the text.")}>
           <Toggle disabled={busy} label={t("Link to the pane")} checked={link} onChange={chooseLink} />

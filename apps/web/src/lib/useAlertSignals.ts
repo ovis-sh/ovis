@@ -129,7 +129,10 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
   // a device locked out is told nothing more
   useEffect(() => () => { dropAsked(); }, [locked]);
   // the next roster lists the pane under its new ID only: its question is told now, as it was asked
-  const onAlertPaneMoved = useCallback((machineId: string, from: string) => { settleAsked(paneStorageId(machineId, from), {}); }, []);
+  const onAlertPaneMoved = useCallback((machineId: string, from: string, to: string) => {
+    settleAsked(paneStorageId(machineId, from), {});
+    agentPanes.current.moved(paneStorageId(machineId, from), paneStorageId(machineId, to));
+  }, []);
   /** Panes as last listed whose question was answered since: the page keeps such a row for a moment, and what it asked with it. */
   const answered = useRef(new WeakSet<HerdrPane>());
   /** A PC's roster says what its panes ask, or that they ask nothing any more, and which of them an agent runs in. */

@@ -16,9 +16,9 @@ export class AgentPanes {
     this.panes.set(key, { terminal: pane.terminal_id, agent: (same && known.agent) || Boolean(pane.agent) || pane.agent_status !== "unknown" });
   }
 
-  /** A status came for the pane, maybe before any roster lists it. */
+  /** A status came for the pane, maybe before any roster lists it: a plain shell known by its ID may be gone by now. */
   heard(key: string, status: AgentStatus): void {
-    if (status !== "unknown") this.panes.set(key, { terminal: this.panes.get(key)?.terminal, agent: true });
+    if (status !== "unknown" && !this.had(key)) this.panes.set(key, { terminal: undefined, agent: true });
   }
 
   had(key: string): boolean {
