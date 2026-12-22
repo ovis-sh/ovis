@@ -903,7 +903,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   // the sends the last settling matched to their turns, for the send timings below
   const settledSends = useRef<ReturnType<typeof settleWaitingSends>>(undefined);
   useSendTimings({
-    active, away, connected, covered, machineId, paneId, pendingRows, scroller, sentWaiting, settledSends, state, timelineRows, turnsRead, visible,
+    active, away, connected, covered, machineId, paneId, pendingRows, scroller, sentWaiting, settledSends, state, timelineRows, turns, turnsRead, visible,
     waitKey
   });
   const showHermesWait = useHermesReplyWait({
