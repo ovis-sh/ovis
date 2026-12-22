@@ -241,7 +241,18 @@ await withViteFixtureBrowser({
           });
         },
       }, async ({ page, errors }) => {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Performance.enable");
+        /** In ms: how long tasks have held the page's thread, and how long that thread worked. */
+        const threadTime = async (): Promise<{ held: number; worked: number }> => {
+          const { metrics } = await cdp.send("Performance.getMetrics");
+          const ms = (metric: string): number => metrics.find(({ name }) => name === metric)!.value * 1_000;
+          return { held: ms("TaskDuration"), worked: ms("ThreadTime") };
+        };
         let checkedUntil = 0;
+        let before = await threadTime();
+        // a task that is held up on a loaded CI runner lasts past a second with little work in it (1164ms seen on CI),
+        // so a task counts for the share of its time the page's thread worked since the check before
         const noLongTask = async (name: string): Promise<void> => {
           const { now, tasks } = await page.evaluate(() => new Promise<{ now: number; tasks: { startTime: number; duration: number }[] }>((resolve) => {
             requestAnimationFrame(() => setTimeout(() => resolve({
@@ -249,8 +260,12 @@ await withViteFixtureBrowser({
               tasks: (window as unknown as { longTasks?: { startTime: number; duration: number }[] }).longTasks ?? [],
             }), 0));
           }));
-          const frozen = tasks.filter(({ startTime, duration }) => startTime >= checkedUntil && duration >= 1_000).map(({ duration }) => duration);
+          const after = await threadTime();
+          const share = Math.min(1, (after.worked - before.worked) / (after.held - before.held));
+          assert.ok(share > 0, `${label} ${name}: one page thread is measured from the check before to this one`);
+          const frozen = tasks.filter(({ startTime, duration }) => startTime >= checkedUntil && duration * share >= 1_000).map(({ duration }) => duration);
           checkedUntil = now;
+          before = after;
           assert.deepEqual(frozen, [], `${label} ${name}: no task held the page for a second`);
         };
         await open(page, "/src/big.ts");
