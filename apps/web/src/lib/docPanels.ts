@@ -300,7 +300,7 @@ export class DocPanels {
   private readonly missed = new Map<string, DocPanel>();
   private version = 0;
 
-  constructor({ storage = paneLifetimes.paneStorage, generation = (machineId) => paneLifetimes.generation(machineId), storedKeys = localKeys, newId = () => crypto.randomUUID(), unsaved = unsavedText }: DocPanelsOptions = {}) {
+  constructor({ storage = paneLifetimes.paneStorage, generation = (machineId) => paneLifetimes.effective(machineId), storedKeys = localKeys, newId = () => crypto.randomUUID(), unsaved = unsavedText }: DocPanelsOptions = {}) {
     this.storage = storage;
     this.generation = generation;
     this.storedKeys = storedKeys;
