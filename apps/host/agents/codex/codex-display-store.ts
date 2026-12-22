@@ -3,7 +3,7 @@ import { matchesCodexStatusMarker } from "../../../../packages/protocol/codex-st
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { codexHistorySegments, rolloutThread } from "./codex.ts";
 import { daemonListener, type SharedDisplayWriters } from "./codex-display-locks.ts";
-import type { CodexStatus } from "./codex-display-status.ts";
+import { cutThreadId, type CodexStatus } from "./codex-display-status.ts";
 import { heldThreadIds, windowsThreadHolder } from "./codex-held-threads.ts";
 import { openCodexStore } from "./codex-home.ts";
 import { interactiveCodexRollout, rolloutHeader, storeRolloutPath } from "./codex-rollout-paths.ts";
@@ -18,9 +18,10 @@ const LABEL_BATCH_SIZE = 32;
 
 function statusId(item: string, ids: string[], now: number): string | null {
   if (UUID.test(item)) return item;
+  const cut = cutThreadId(item);
   let match: string | null = null;
   for (const id of ids) {
-    if (!matchesCodexStatusMarker(item, id, now)) continue;
+    if (cut ? !id.startsWith(cut) : !matchesCodexStatusMarker(item, id, now)) continue;
     if (match !== null) return null;
     match = id;
   }
@@ -45,7 +46,7 @@ function labelsMatch(db: ReturnType<typeof openCodexStore>["db"], columns: Set<s
   const conflicts = (value: unknown) => typeof value === "string"
     && (inTitle(value) || inTitle(asCodexTitle(value)) || inTitle(asCodexTitle(value, true)));
   let matched = false;
-  const items = status.focus === "single" ? [status.main] : [status.main, status.side];
+  const items = (status.focus === "single" ? [status.main] : [status.main, status.side]).map(item => cutThreadId(item) ?? item);
   const mentions = (value: unknown) => typeof value === "string" && items.some(item => value.toLowerCase().includes(item));
   if (mentions(pane.cwd) || mentions(pane.foreground_cwd)) return false;
   const labels = ["cwd", "name", "title"].filter(column => columns.has(column));
@@ -89,6 +90,8 @@ export async function loadedCodexView(home: string, request: string | StatusRead
     const threadId = side ?? main;
     const lock = held.get(threadId);
     if (!lock || lock.exec || lock.unverified) return null;
+    // the start of an ID says nothing about a thread some other process holds
+    if (status && (cutThreadId(status.main) && root.pid !== displayPid || split && cutThreadId(status.side) && lock.pid !== displayPid)) return null;
     const writers = typeof request === "string" ? null : request.writers;
     const writer = status?.focus === "side" ? lock : root;
     if (writers && writer.pid === displayPid) return null;

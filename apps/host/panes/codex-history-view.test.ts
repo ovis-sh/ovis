@@ -11,6 +11,7 @@ import { handleSessionHistoryRequest } from "../routes/session-history-routes.ts
 import { AgentController } from "../core/agent-controller.ts";
 import { HistoryChanged } from "../agents/common/conversation-shared.ts";
 import { codexDisplayPage, loadedCodexView, readCodexHistoryView } from "./codex-history-view.ts";
+import { codexSidebarVisible } from "../agents/codex/codex-display-screen.ts";
 import { codexDisplayProcess, codexDisplayRollout } from "../agents/codex/codex-display.ts";
 import * as runtime from "../runtime/capabilities.ts";
 import { resumeReport } from "../agents/resume-report.ts";
@@ -635,6 +636,134 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     expect(JSON.stringify((await display())?.turns)).toContain("parent only");
     columns[4] = "  " + main + " │  " + main;
     expect(await display()).toBeNull();
+  });
+
+  /** A recorded Codex screen with this suite's threads in place of the recorded ones, wherever Codex wrapped their IDs. */
+  function recorded(name: string, threads: Record<string, string>): string {
+    const screen = fs.readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), "utf8");
+    const groups = Object.entries(threads).flatMap(([from, to]) => from.split("-").map((group, at) => [group, to.split("-")[at]!] as const));
+    return groups.reduce((text, [from, to]) => text.replaceAll(from, to), screen);
+  }
+  const recordedMain = "01a29bfa-78f5-7862-a8a4-ccd124114580";
+  const split179 = (name: string) => recorded(name, { [recordedMain]: main, "01a29bfd-4c84-7163-a4f0-9b2d1a07e8b5": side });
+  const split171 = (name: string) => recorded(name, { "01a29c02-ae53-7831-b776-4d181446ea95": main, "01a29c02-dfbe-74a0-85db-849c77942193": side });
+  const cutSplit = () => recorded("codex-btw-side-cut-id-0.179.0", { [recordedMain]: main, "01a29c03-f103-7680-aff5-3b0a38050202": side });
+
+  /** What Chat's display lookup makes of a screen, with the thread ID set to show in Codex's status line. */
+  async function displayOf(status = "thread-id") {
+    writeFileSync(join(home, "config.toml"), `[tui]\nstatus_line = ["model-with-reasoning", "current-dir", "thread-name", "${status}"]`);
+    const pane = (await herdr.sessionSnapshot()).panes[0]!;
+    let shown = "";
+    const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: shown, truncated: false }) as never);
+    return {
+      of: async (screen: string, more: Partial<typeof pane> = {}) => { shown = screen; return (await codexDisplayRollout({ ...pane, ...more }, null, home))?.path ?? null; },
+      [Symbol.dispose]: () => read.mockRestore(),
+    };
+  }
+
+  it("follows the focused column of the /btw split recorded from Codex 0.179 and 0.171", async () => {
+    using display = await displayOf();
+    expect(await display.of(split179("codex-btw-side-0.179.0"))).toBe(file(side));
+    expect(await display.of(split179("codex-btw-main-0.179.0"))).toBe(file(main));
+    expect(await display.of(split171("codex-btw-side-0.171.0"))).toBe(file(side));
+    expect(await display.of(split171("codex-btw-main-0.171.0"))).toBe(file(main));
+  });
+
+  it("refuses a /btw split whose focus, threads or layout it cannot tell", async () => {
+    using display = await displayOf();
+    const screen = split179("codex-btw-side-0.179.0"), onMain = split179("codex-btw-main-0.179.0");
+    const swapped = recorded("codex-btw-side-0.179.0", { [recordedMain]: side, "01a29bfd-4c84-7163-a4f0-9b2d1a07e8b5": main });
+    const agent = recorded("codex-btw-side-0.179.0", { [recordedMain]: main, "01a29bfd-4c84-7163-a4f0-9b2d1a07e8b5": unavailable });
+    for (const [why, changed] of Object.entries({
+      "a draft in the focused column": split179("codex-btw-side-draft-0.179.0"),
+      "both columns look focused": screen.replace(/^› +│/m, row => "› Ask Codex to do anything".padEnd(row.length - 1) + "│"),
+      "no column looks focused": screen.replace("› Ask a follow-up question", "›"),
+      "a draft in the other column": screen.replace(/^› {8}/m, "› a draft"),
+      "the hints under the other column": screen.replace("│  ← for agents · ? for shortcuts", "│").replace(/ +│$/, row => "  ← for agents · ? for shortcuts".padEnd(row.length - 1) + "│"),
+      "a question in place of the hints": screen.replace("← for agents · ? for shortcuts", "Press enter to confirm or esc to cancel"),
+      "no tabs over the side column": screen.replace("│ Side chat  ×                     +  ›", "│"),
+      "only its first rows": screen.split("\n").slice(0, 4).join("\n"),
+      "a table in the conversation": screen.replace("• ok  ", "• a │ b"),
+      "the side thread on the left": swapped,
+      "a thread on the right that is not this one's side chat": agent,
+      "one thread in both columns": recorded("codex-btw-side-0.179.0", { [recordedMain]: main, "01a29bfd-4c84-7163-a4f0-9b2d1a07e8b5": main }),
+      "a draft in the focused main column": onMain.replace("› Ask Codex to do anything", "› Ask Codex to do something"),
+    })) {
+      expect([screen, onMain], why).not.toContain(changed);
+      expect(await display.of(changed), why).toBeNull();
+    }
+    using named = await displayOf("project");
+    expect(await named.of(screen)).toBeNull();
+  });
+
+  it("sees a side column by its tabs once a draft has replaced its placeholder", () => {
+    const drafted = split179("codex-btw-side-draft-0.179.0"), single = recorded("codex-status-cut-id-0.179.0", {});
+    expect(codexSidebarVisible(drafted)).toBe(true);
+    expect(codexSidebarVisible(single)).toBe(false);
+    expect(codexSidebarVisible(drafted + single), "a split quoted above the editor").toBe(false);
+  });
+
+  it("takes a cut thread ID only as the start of one thread this very process holds", async () => {
+    using display = await displayOf();
+    const single = recorded("codex-status-cut-id-0.179.0", { [recordedMain]: main });
+    expect(single).toContain(main.slice(0, 24) + "…");
+    expect(cutSplit()).toContain(side.slice(0, 24) + "…");
+    expect(await display.of(single)).toBe(file(main));
+    expect(await display.of(cutSplit())).toBe(file(side));
+
+    const held = (await locks.heldThreadIds(home, child.pid))!;
+    const twin = main.slice(0, 24) + "000000000000";
+    using holders = spyOn(locks, "heldThreadIds").mockResolvedValue(new Map([...held, [twin, held.get(main)!]]));
+    expect(await display.of(single), "two threads start with it").toBeNull();
+    holders.mockResolvedValue(new Map([...held, [twin, { ...held.get(main)!, pid: child.pid + 1 }]]));
+    expect(await display.of(single), "another process holds a second one").toBeNull();
+    holders.mockResolvedValue(new Map([[side, held.get(side)!]]));
+    expect(await display.of(single), "no held thread starts with it").toBeNull();
+    holders.mockResolvedValue(new Map([...held, [main, { ...held.get(main)!, pid: child.pid + 1 }]]));
+    expect(await display.of(single), "only another process holds it").toBeNull();
+    expect(await display.of(single.replace("a8a4-…", "").replace(main.slice(0, 24) + "…", main)), "a whole ID needs no such proof").toBe(file(main));
+    holders.mockResolvedValue(new Map([...held, [side, { ...held.get(side)!, pid: child.pid + 1 }]]));
+    expect(await display.of(cutSplit()), "another process holds the side chat").toBeNull();
+  });
+
+  it("refuses a cut thread ID that is too short, not at the end, or may be a name or folder", async () => {
+    using display = await displayOf();
+    const single = recorded("codex-status-cut-id-0.179.0", { [recordedMain]: main });
+    const cut = main.slice(0, 24) + "…";
+    // up to its third group an ID is only the time it was made, which threads made together share
+    expect(await display.of(recorded("codex-status-cut-id-short-0.179.0", { [recordedMain]: main }))).toBeNull();
+    for (const length of [9, 13, 14, 17]) expect(await display.of(single.replace(cut, main.slice(0, length) + "…")), `${length}`).toBeNull();
+    for (const length of [18, 19, 35, 36]) expect(await display.of(single.replace(cut, main.slice(0, length) + "…")), `${length}`).toBe(file(main));
+    for (const other of [
+      main.slice(0, 24), main.slice(0, 24) + "...", "x" + cut, main.slice(0, 24) + "g…", `${cut} · Main`, `${cut} · ${side}`, `${main} · ${cut}`,
+    ]) expect(await display.of(single.replace(cut, other)), other).toBeNull();
+    expect(await display.of(single.replace("Ask Codex to do anything", "a draft")), "a draft").toBeNull();
+    expect(await display.of(single, { cwd: join(home, main) }), "its folder").toBeNull();
+    db.exec("ALTER TABLE threads ADD COLUMN title TEXT");
+    db.query("UPDATE threads SET title = ? WHERE id = ?").run("About " + main, side);
+    expect(await display.of(single), "another thread's title").toBeNull();
+    db.query("UPDATE threads SET title = NULL WHERE id = ?").run(side);
+    expect(await display.of(single)).toBe(file(main));
+    db.query("UPDATE threads SET agent_role = 'worker' WHERE id = ?").run(main);
+    expect(await display.of(single), "a subagent").toBeNull();
+  });
+
+  it("matches the focused column of a recorded /btw split by its text when the status line shows no ID", async () => {
+    const said = (question: string, answer: string) => [
+      { type: "event_msg", payload: { type: "item_completed", turn_id: question, item: { type: "UserMessage", content: [{ type: "text", text: question }] } } },
+      { type: "event_msg", payload: { type: "task_complete", turn_id: question, last_agent_message: answer } },
+    ].map(row => JSON.stringify(row)).join("\n") + "\n";
+    const parent = rootText() + said("What is six times seven?", "ok");
+    writeFileSync(file(main), parent);
+    const head = lines(side, [], { ...sideHead(), history_base: { thread_id: main, end_byte_offset: Buffer.byteLength(parent), end_ordinal_exclusive: 6 } });
+    writeFileSync(file(side), head + said("What is nine times nine?", "ok"));
+    using display = await displayOf("project");
+    const idle = { agent_status: "idle" as const };
+    const onSide = recorded("codex-btw-side-no-id-0.179.0", {}), onMain = recorded("codex-btw-main-no-id-0.179.0", {});
+    expect(await display.of(onSide, idle)).toBe(file(side));
+    expect(await display.of(onMain, idle)).toBe(file(main));
+    expect(await display.of(onSide.replace("nine times nine?", "nine times five?"), idle)).toBeNull();
+    expect(await display.of(onMain.replace("six times seven?", "six times eight?"), idle)).toBeNull();
   });
 
   it("uses only a current MCP marker and rechecks the marker inside the selected editor", async () => {
