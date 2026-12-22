@@ -15,6 +15,8 @@ export class HelperUnavailable extends Error {
 
 /** a PC's update, as far as it may run with nobody asked again */
 export interface UnaskedUpdate {
+  /** its row, and what that says */
+  machine: { error: string | null };
   /** a person cancelled it: it waits for a press */
   updateCancelled?: boolean;
   /** it waits for its helper, and who approved it: a person's press, or the automatic updates while they are on */
@@ -37,5 +39,8 @@ export function updateCancelled(pc: UnaskedUpdate): void {
   helperSettled(pc);
 }
 
-/** The update ended in another way, or the person turned the PC off: the next one asks again. */
-export function helperSettled(pc: UnaskedUpdate): void { pc.awaitsHelper = undefined; }
+/** The update ended in another way, or the person turned the PC off: the next one asks again, and the row no longer promises a try. */
+export function helperSettled(pc: UnaskedUpdate): void {
+  pc.awaitsHelper = undefined;
+  if (pc.machine.error === HELPER_LATER) pc.machine.error = null;
+}

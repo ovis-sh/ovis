@@ -17,7 +17,7 @@
       "name": "an-automatic-update-outlives-its-setting",
       "before": "pressed ? \"press\" : \"automatic\"",
       "after": "\"press\"",
-      "breaks": "nobodyIsUpdatedUnasked"
+      "breaks": "aToldTryComes"
     },
     {
       "name": "a-press-is-lost-to-the-setting",
@@ -27,7 +27,7 @@
     },
     {
       "name": "an-ended-update-stays-approved",
-      "before": "pc.awaitsHelper = undefined;",
+      "before": "  pc.awaitsHelper = undefined;\n",
       "after": "",
       "breaks": "nobodyIsUpdatedUnasked"
     },
@@ -35,7 +35,13 @@
       "name": "a-press-inherits-what-was-cancelled",
       "before": "  pc.updateCancelled = true;\n  helperSettled(pc);",
       "after": "  pc.updateCancelled = true;",
-      "breaks": "nobodyIsUpdatedUnasked"
+      "breaks": "aToldTryComes"
+    },
+    {
+      "name": "the-promise-outlives-the-tries",
+      "before": "  if (pc.machine.error === HELPER_LATER) pc.machine.error = null;\n",
+      "after": "",
+      "breaks": "aToldTryComes"
     }
   ]
 }

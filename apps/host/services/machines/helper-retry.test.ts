@@ -161,6 +161,42 @@ describe("a helper that cannot be downloaded", () => {
     }
   });
 
+  it("takes back its promise at once where the tries end: at a Disconnect, a cancel, or automatic updates turned off", async () => {
+    const ends: Record<string, (manager: MachineManager) => void> = {
+      disconnect: (manager) => manager.patch(ID, { enabled: false }),
+      cancel: (manager) => { expect(manager.cancelUpdate(ID)).toBe(true); },
+      setting: (manager) => { manager.updateSettings({ auto_update_bridges: false }); },
+    };
+    const left: Record<string, unknown> = {};
+    for (const [name, end] of Object.entries(ends)) {
+      const { manager, inside, runtime, asked, view } = fixture();
+      void inside.reconnect(runtime);
+      await until(() => asked.length === 1 && waiting(runtime)(), "the automatic update");
+      expect(view()).toMatchObject({ error: LATER });
+      const told: (string | null)[] = [];
+      const stop = manager.subscribe(() => { told.push(view().error); });
+      end(manager);
+      stop();
+      left[name] = { error: view().error, told: told.at(-1) };
+      for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+    }
+    expect(left).toEqual({ disconnect: { error: null, told: null }, cancel: { error: null, told: null }, setting: { error: null, told: null } });
+  });
+
+  it("keeps its promise for an update the person pressed for when automatic updates are turned off, and other words at a cancel", async () => {
+    const { manager, inside, runtime, asked, view, world } = fixture();
+    void inside.reconnect(runtime);
+    await until(() => asked.length === 1 && waiting(runtime)(), "the automatic update");
+    manager.updateBridge(ID);
+    await until(() => asked.length === 2 && waiting(runtime)(), "the pressed update");
+    manager.updateSettings({ auto_update_bridges: false });
+    expect(view()).toMatchObject({ state: "reconnecting", error: LATER });
+    world.sshUp = false;
+    await until(() => view().error?.includes("Connection timed out") === true, "the PC away");
+    expect(manager.cancelUpdate(ID)).toBe(true);
+    expect(view().error).toContain("Connection timed out");
+  });
+
   it("promises nothing where no try follows: a PC being added, and one herdr saved whose bridge was not approved", async () => {
     const { manager, inside, runtime, asked, view, world } = fixture();
     world.bridge = false;

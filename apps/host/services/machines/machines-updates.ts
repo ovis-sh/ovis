@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { MachineSettings, PcUpdateAll, PcUpdateOffer, SetupJob } from "../../../../packages/protocol/machines.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
-import { updateCancelled, updatesUnasked } from "./helper-retry.ts";
+import { helperSettled, updateCancelled, updatesUnasked } from "./helper-retry.ts";
 import { CHANGED_OFFER, MachineActionRequired } from "./machine-setup.ts";
 import { ADDRESS_PC_UPDATES, DEFAULT_SESSION_ONLY, HC_MACHINE_MANAGED, INSTALL_FROM_CARD, type JobState, NOT_BRIDGE_APPROVED, NOT_CONNECT_APPROVED, OWN_UPDATES_AT_ONCE, pastThisApp, PcUpdateRefused, type Runtime, TERMINAL } from "./machines-parts.ts";
 import type { MachineManager } from "./machines.ts";
@@ -102,6 +102,9 @@ export class MachineUpdates {
     const tmp = this.manager.settingsPath + ".tmp";
     writeFileSync(tmp, JSON.stringify(this.manager.preferences), { mode: 0o600 });
     renameSync(tmp, this.manager.settingsPath);
+    for (const runtime of this.manager.machines.values()) {
+      if (runtime.awaitsHelper && !updatesUnasked(runtime, this.manager.preferences.auto_update_bridges)) { helperSettled(runtime); this.manager.emit(); }
+    }
     return this.manager.settings();
   }
   /**
@@ -169,7 +172,7 @@ export class MachineUpdates {
     if (this.manager.updateQueued.delete(id)) { runtime.machine.updating = null; this.manager.emit(); return true; }
     const job = [...this.manager.jobs.values()].find((j) => j.runtime === runtime && j.update && !TERMINAL.has(j.public.phase));
     if (job) { this.manager.cancelJob(job.public.id, false, true); return true; }
-    if (this.manager.autoQueued.has(id) || runtime.awaitsHelper) { updateCancelled(runtime); return true; }
+    if (this.manager.autoQueued.has(id) || runtime.awaitsHelper) { updateCancelled(runtime); this.manager.emit(); return true; }
     return false;
   }
   private startOwn(runtime: Runtime, shown?: string): string {
