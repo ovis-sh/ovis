@@ -656,14 +656,16 @@ export function createPushService(options: PushServiceOptions): PushService {
     publicKey: () => keys().publicKey,
     parse: (value) => parseSubscription(value, options),
 
-    subscribe(subscription, alerts, deviceId, browserKeys = []) {
+    subscribe(subscription, alerts, deviceId, browserKeys = [], replaces) {
       const previous = store().get(subscription.endpoint);
-      const kept = alerts ?? previous?.alerts;
+      const replaced = replaces === undefined || replaces === subscription.endpoint ? undefined : replaces;
+      const kept = alerts ?? previous?.alerts ?? (replaced === undefined ? undefined : store().get(replaced)?.alerts);
       // one endpoint is one browser: a re-registration adds the keys it carries (a browser that lost its
       // key cookie is issued a new one) to those it was registered with, the newest kept within the limit
       const merged = [...new Set([...(previous?.browser_keys ?? []), ...browserKeys])].slice(-8);
       const browser = merged.length > 0 ? merged : undefined;
       const next = new Map(store());
+      if (replaced !== undefined) next.delete(replaced);
       next.set(subscription.endpoint, { ...subscription, ...(kept === undefined ? {} : { alerts: kept }),
         ...(deviceId === undefined ? {} : { device_id: deviceId }),
         ...(browser === undefined ? {} : { browser_keys: browser }) });
@@ -671,7 +673,8 @@ export function createPushService(options: PushServiceOptions): PushService {
       persist(next);
       // the record of the subscription this replaces (another owner, other keys) is not the new one's
       const identity = identityOf({ ...subscription, device_id: deviceId });
-      forgetDeliveries((record) => record.hash !== identity.hash || (identity.owner !== undefined && record.owner === identity.owner && record.keys === identity.keys));
+      const replacedHash = replaced === undefined ? null : endpointHash(replaced);
+      forgetDeliveries((record) => record.hash !== identity.hash ? record.hash !== replacedHash : (identity.owner !== undefined && record.owner === identity.owner && record.keys === identity.keys));
     },
 
     revokeDevice(id) {
