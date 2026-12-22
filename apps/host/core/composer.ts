@@ -601,7 +601,8 @@ function claudeBoxHolds(screen: string, colors: string | null, expected: ClaudeI
 
 /**
  * One look at Claude's box: reads the screen, tells what each read shows and leaves the answer to claudeLookSays. `redraw`
- * is the send's own, which looks again after a redraw. `needsBox`: only a `❯` box on the live screen can take the write.
+ * is the send's own, which looks again after a redraw. `needsBox`: only a `❯` box on the live screen, or the prompt of a
+ * Claude without one, can take the write.
  * `box` is what the last read showed. Throws for a dialog or the rewind list (claudePlainRead).
  */
 async function claudeInputLook(paneId: string, cols: number | undefined, expected?: ClaudeInput, needsBox = false, redraw?: ClaudeRedraw): Promise<{ says: ClaudeInputLook; box: ClaudeBox }> {
@@ -614,7 +615,7 @@ async function claudeInputLook(paneId: string, cols: number | undefined, expecte
   // the colours were read with `live`, and say nothing about a read that shows another box
   const asLive = (read: string): boolean => live !== null && samePlainBottom(live, read, claudeBoxRows(read));
   const settled = asLive(screen) && claudeBoxWords(screen) !== ""
-    && (!needsBox || (await claudeBoxLive(paneId, screen) && await claudePlainRead(paneId, reads) === screen));
+    && (!needsBox || ((claudeReaderPrompt(screen) !== null || await claudeBoxLive(paneId, screen)) && await claudePlainRead(paneId, reads) === screen));
 
   const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
   const shown = reads.map((read) => {

@@ -134,7 +134,8 @@ function answer(first: Box, middle: Box, last: Box): ClaudeInputLook {
 /**
  * The look has made its reads: `early`, the one between them shows the last one's box already. Our paste is on none before
  * it is written. A box that only the first read shows counts for what it stops and for its words alone, so the values left
- * out there say what one of these does: `torn`, `empty` and `missing` nothing, `foreign` a stop, `taken` other words.
+ * out there say what one of these does: `torn`, `empty` and `missing` nothing, `foreign` a stop before the paste and other
+ * words after it, `taken` other words.
  */
 export const finishLook = (
   first: "tip" | "ours" | "words" | "another" | "dialog",
@@ -147,8 +148,8 @@ export const finishLook = (
   const middle = early ? last : first;
   sawLast = last;
   for (const read of [first, last]) {
-    if (read === "dialog" || read === "foreign" || (step !== "Enter" && read === "another")) sawStop = true;
-    if (step !== "Enter" || wordsChanged || !(read === "ours" || read === "words" || read === "another" || (read === "taken" && middle === "taken"))) continue;
+    if (read === "dialog" || (step !== "Enter" && (read === "foreign" || read === "another"))) sawStop = true;
+    if (step !== "Enter" || wordsChanged || !(read === "ours" || read === "words" || read === "another" || read === "foreign" || (read === "taken" && middle === "taken"))) continue;
     if (wordsSeen !== null && wordsSeen !== read) wordsChanged = true;
     wordsSeen = wordsChanged ? null : read;
   }

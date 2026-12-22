@@ -216,8 +216,8 @@
     {
       "name": "waits-for-somebodys-command-to-go",
       "target": "apps/host/core/claude-redraw.ts",
-      "before": "(!over && (box === \"foreign\" || (box === \"folded\" && at === \"paste\")))",
-      "after": "(!over && box === \"folded\" && at === \"paste\")",
+      "before": "(at === \"paste\" && !over && (box === \"foreign\" || box === \"folded\"))",
+      "after": "(at === \"paste\" && !over && box === \"folded\")",
       "breaks": "noForbiddenWrite"
     },
     {

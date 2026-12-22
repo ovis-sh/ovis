@@ -38,8 +38,8 @@ export interface ClaudeLook {
 
 /** What a look says. The order is the point: what stops a send is asked before whether the picture still changes. */
 export function claudeLookSays({ at, over = false, reads, settled, typed, holds, again }: ClaudeLook): ClaudeInputLook {
-  // known without colours, so any one read is enough
-  if (reads.some((box) => box === "waits" || (!over && (box === "foreign" || (box === "folded" && at === "paste"))))) return "refused";
+  // known without colours, so any one read is enough. After the paste only what waits for a person is: words in our place may go
+  if (reads.some((box) => box === "waits" || (at === "paste" && !over && (box === "foreign" || box === "folded")))) return "refused";
   if (!settled) return "redrawing";
   if (holds) return "ready";
   // nothing but the message itself says that the paste is there: not an empty box, nor half of it
