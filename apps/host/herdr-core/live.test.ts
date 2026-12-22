@@ -443,9 +443,10 @@ describe.skipIf(!bin)("hc client against a real hc", () => {
         await until("the first paint", () => tracker.painted);
         expect({ mode, flags: tracker.asked?.kittyFlags }).toEqual({ mode, flags });
         await fresh.channel.close();
-        // the person's typing, after which hc would hold a key sent by name for 3 s
+        // the person's typing, after which hc would hold a key sent by name for 3 s. The key goes so soon after it that
+        // a program that had not read it yet would get both in one read
         await paneSendText(address, "x", socket);
-        screen = "";
+        await until("the typed letter", () => screen.includes("<78>"));
         const pressed = Date.now();
         await paneSendKeys(address, ["alt+up"], socket, undefined, undefined, true, undefined, true);
         await until("the program's bytes", () => screen.includes(`<${Buffer.from(encodeChord("alt+up", tracker.asked!)!).toString("hex")}>`));
