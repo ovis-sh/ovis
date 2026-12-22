@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DrawPace, FLOOD_CHARS, FLOOD_FRAMES, FLOOD_GAP_MAX_MS, FLOOD_GAP_MIN_MS } from "./drawPace.ts";
+import { DrawPace, FLOOD_CHARS, FLOOD_FRAMES, FLOOD_GAP_MAX_MS, FLOOD_GAP_MIN_MS, textUnits } from "./drawPace.ts";
 
 /** frames 16 ms apart, `chars` written before each, each costing `cost` ms; the wait asked for after the last */
 function frames(pace: DrawPace, count: number, chars: number, cost: number, start = 0): { waits: number[]; at: number } {
@@ -38,4 +38,19 @@ test("a key typed during a flood, and output after the pause, are drawn in the n
   expect(pace.wait(at)).toBe(0);
   // the echo's frame is a small one: the flood is over until FLOOD_FRAMES heavy frames come again
   expect(frames(pace, 1, 3, 60, at).waits).toEqual([0]);
+});
+
+test("UTF-8 output counts as many units as the same text, also when a write ends inside a character", () => {
+  const text = "\x1b[1;1Hls -la 한글 漢字 かな é \u{1f600}\r\n";
+  const bytes = new TextEncoder().encode(text);
+  expect(bytes.length).toBeGreaterThan(text.length);
+  expect(textUnits(text)).toBe(text.length);
+  for (let cut = 0; cut <= bytes.length; cut++) expect(textUnits(bytes.subarray(0, cut)) + textUnits(bytes.subarray(cut))).toBe(text.length);
+});
+
+test("a flood of bytes that are no UTF-8 is still a flood", () => {
+  const stray = new Uint8Array(FLOOD_CHARS + 100).fill(0x80);
+  expect(textUnits(stray)).toBeGreaterThan(FLOOD_CHARS);
+  const mixed = Uint8Array.from({ length: 3 * FLOOD_CHARS }, (_, i) => [0x41, 0x80, 0xbf][i % 3]!);
+  expect(textUnits(mixed)).toBeGreaterThan(2 * FLOOD_CHARS);
 });

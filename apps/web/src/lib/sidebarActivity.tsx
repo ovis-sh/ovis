@@ -99,6 +99,8 @@ function sameTimes(left: ReadonlyMap<string, number | undefined>, right: Readonl
 
 interface MachineSeen { epoch: string; record: SeenRecord }
 interface SharedFinish extends SeenFinish {
+  /** what the PC is told */
+  finish: SeenFinish;
   presented: SeenPresentation;
   told?: SeenPresentation;
   retry?: () => Promise<boolean>;
@@ -142,7 +144,9 @@ function sameEpochMap(left: ReadonlyMap<string, string | undefined>, right: Read
 }
 
 export function useSidebarActivityState(machines: readonly Machine[], selectedMachineId: string, presentedPaneId: string | null, panePresence: () => PanePresence = unobscured,
-  share?: (finish: SeenFinish, presented: SeenPresentation) => Promise<void>, pageUse: typeof alwaysUsed = alwaysUsed): SidebarActivity {
+  share?: (finish: SeenFinish, presented: SeenPresentation) => Promise<void>, pageUse: typeof alwaysUsed = alwaysUsed,
+  /** finishes read here that their PC was not told of yet, kept by an owner that outlives this hook (the page locks) */
+  untold?: Map<string, SeenFinish>): SidebarActivity {
   const memories = useRef(new Map<string, { epoch: string | undefined; memory: SeqMemory }>());
   const prevSeqsByMachine = useRef<Map<string, ReadonlyMap<string, number>>>(new Map());
   const seqsByMachine = useMemo(() => {
@@ -275,9 +279,13 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
       document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(recovery.current.timer);
       recovery.current = { timer: undefined, unauthorized: false, running: false, wait: 1_000 };
+      if (untold) {
+        for (const [key, { finish, retry, sending }] of shared.current) if (retry || sending) untold.set(key, finish);
+        while (untold.size > SEEN_LIMIT) untold.delete(untold.keys().next().value!);
+      }
       shared.current.clear();
     };
-  }, []);
+  }, [untold]);
   // the pane was in front already as it finished, or came there with nobody at the page: the next key or pointer is somebody's
   useEffect(() => pageUse.onUse(() => {
     const finish = front.current === null ? undefined : shared.current.get(front.current);
@@ -324,6 +332,43 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
         schedule();
       }
     };
+    const share = (key: string, finish: SeenFinish, presented: SeenPresentation, sender: NonNullable<typeof shareRef.current>): SharedFinish => {
+      const sent: SharedFinish = { ...finish, finish, presented };
+      shared.current.delete(key);
+      shared.current.set(key, sent);
+      while (shared.current.size > SEEN_LIMIT) {
+        const oldest = shared.current.keys().next().value!;
+        shared.current.delete(oldest);
+      }
+      const send = async () => {
+        if (shared.current.get(key) !== sent || recovery.current !== gate) return true;
+        if (gate.unauthorized) { sent.presented = "held"; sent.retry = send; return false; }
+        // the answer may come after the page locked
+        const settled = () => { if (untold?.get(key) === finish) untold.delete(key); };
+        try {
+          const how = sent.presented;
+          sent.presented = "held";
+          sent.sending = how;
+          try { await sender(finish, how); } finally { delete sent.sending; }
+          settled();
+          if (sent.told !== "new") sent.told = how;
+          const current = shared.current.get(key);
+          if (how === "new" && current !== sent && current?.id === sent.id) current.told = "new";
+        } catch (error) {
+          const status = error instanceof Error && "status" in error && typeof error.status === "number" ? error.status : undefined;
+          const transient = status === undefined || status === 401 || status >= 502;
+          if (!transient) settled();
+          if (shared.current.get(key) !== sent || recovery.current !== gate) return true;
+          if (status === 401) gate.unauthorized = true;
+          if (transient) { sent.retry = send; schedule(); }
+          console.warn("Could not tell the other browsers about a read finish", error);
+          return !transient;
+        }
+        return true;
+      };
+      sent.send = send;
+      return sent;
+    };
     let nextFront: string | null = null;
     for (const machine of machines) {
       const epoch = machine.snapshot?.finish_epoch;
@@ -336,6 +381,15 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
           if (finish.pc === machine.id && finish.epoch === previousEpoch) {
             shared.current.delete(key);
           }
+        }
+      }
+      if (untold && shareRef.current) {
+        for (const [key, finish] of untold) {
+          if (finish.pc !== machine.id) continue;
+          untold.delete(key);
+          if (finish.epoch !== epoch) continue;
+          const kept = share(key, finish, "held", shareRef.current);
+          kept.retry = kept.send!;
         }
       }
       const view = machine.id === selectedMachineId && pageVisible && presentedPaneId !== null ? panePresence() : "covered";
@@ -361,38 +415,10 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
         if (!previous || finish.id > previous.id || answerUpgrade || shownAgain) {
           const sender = shareRef.current;
           if (sender) {
-            const sent: SharedFinish = { ...finish, presented, ...(answerUpgrade && previous.told === "new" ? { told: "new" as const } : {}) };
-            shared.current.delete(key);
-            shared.current.set(key, sent);
-            while (shared.current.size > SEEN_LIMIT) {
-              const oldest = shared.current.keys().next().value!;
-              shared.current.delete(oldest);
-            }
-            const send = async () => {
-              if (shared.current.get(key) !== sent || recovery.current !== gate) return true;
-              if (gate.unauthorized) { sent.presented = "held"; sent.retry = send; return false; }
-              try {
-                const how = sent.presented;
-                sent.presented = "held";
-                sent.sending = how;
-                try { await sender(finish, how); } finally { delete sent.sending; }
-                if (sent.told !== "new") sent.told = how;
-                const current = shared.current.get(key);
-                if (how === "new" && current !== sent && current?.id === sent.id) current.told = "new";
-              } catch (error) {
-                if (shared.current.get(key) !== sent || recovery.current !== gate) return true;
-                const status = error instanceof Error && "status" in error && typeof error.status === "number" ? error.status : undefined;
-                if (status === 401) gate.unauthorized = true;
-                const transient = status === undefined || status === 401 || status >= 502;
-                if (transient) { sent.retry = send; schedule(); }
-                console.warn("Could not tell the other browsers about a read finish", error);
-                return !transient;
-              }
-              return true;
-            };
-            sent.send = send;
-            if (gate.unauthorized || (!shownAgain && (gate.running || gate.timer !== undefined))) { sent.presented = "held"; sent.retry = send; }
-            else void send();
+            const sent = share(key, finish, presented, sender);
+            if (answerUpgrade && previous.told === "new") sent.told = "new";
+            if (gate.unauthorized || (!shownAgain && (gate.running || gate.timer !== undefined))) { sent.presented = "held"; sent.retry = sent.send!; }
+            else void sent.send!();
           }
         } else if (finish.id === previous.id) {
           shared.current.delete(key);
@@ -408,7 +434,7 @@ export function useSidebarActivityState(machines: readonly Machine[], selectedMa
       if (epoch) next.set(machine.id, { epoch, record: loadSeen(machine.id, epoch) });
     }
     if (!sameSeen(seenRef.current, next)) setSeen(next);
-  }, [machines, selectedMachineId, presentedPaneId, panePresence, pageVisible, pageUse]);
+  }, [machines, selectedMachineId, presentedPaneId, panePresence, pageVisible, pageUse, untold]);
 
   const status = useMemo<SidebarActivity["status"]>(() => (machineId, pane) => {
     const epoch = epochsByMachine.get(machineId);

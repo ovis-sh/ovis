@@ -25,6 +25,7 @@ import android.widget.TextView;
 import android.webkit.CookieManager;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
+import android.webkit.ValueCallback;
 import android.webkit.WebBackForwardList;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -194,6 +195,8 @@ public class MainActivity extends BridgeActivity {
     private boolean checked;
     private String checkAfter;
 
+    private final HostedBack hostedBack = new HostedBack();
+
     /**
      * Back while the page has an entry behind it goes to that entry in the WebView: a pane before, a sheet closing, or the
      * page a relay PC's More left for the hosted app's Add a PC (`#add`, a new document, BackToPageTest). With nothing
@@ -213,6 +216,13 @@ public class MainActivity extends BridgeActivity {
             // a press while the step back an earlier press took is still landing is that same press (BackRacesTest): a
             // second step would pass the page meant, or, landing on a first page still loading, leave the app
             if (stepAt >= 0 && (now - stepAt < STEP_COALESCE_MS || (!stepLanded && now - stepAt < STEP_WAIT_MS))) return;
+            if (!PCStore.sameOrigin(view.getUrl(), BuildConfig.APP_ORIGIN)) step(view);
+            else hostedBack.ask(view, () -> { if (!leaving && !isDestroyed()) step(view); });
+        }
+
+        /** Back once the page had nothing of its own for it (HostedBack). */
+        private void step(WebView view) {
+            long now = SystemClock.uptimeMillis();
             // a press while the page goes elsewhere (Add a PC opening) and before that has an entry: stays on the page,
             // whose entry is often the first, with nothing behind it that would keep Back in the app. Only once a page
             // is on screen: a freshly launched page still leaves the app on Back

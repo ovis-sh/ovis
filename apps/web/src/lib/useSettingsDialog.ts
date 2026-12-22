@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppLink } from "./deepLink.ts";
 import { keyboardTypingField } from "./keyboard.ts";
+import { takeMoveProgress } from "./moveProgressRequest.ts";
 import { requestSettingsPage } from "./paletteSettings.ts";
 import { onSettingsHistory, recordSettings, settingsEntry } from "./settingsHistory.ts";
 
@@ -18,6 +19,8 @@ export function useSettingsDialog(initialLink: AppLink | null) {
   const [settingsSection, setSettingsSection] = useState<"updates" | null>(null);
   const closeSettings = useCallback(() => {
     requestSettingsPage(null);
+    // asked for with this Settings, whose page may not have been loaded yet
+    takeMoveProgress();
     setSettingsOpen(false);
     setSettingsSection(null);
     setSettingsLinkPage(null);

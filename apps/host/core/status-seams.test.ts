@@ -96,6 +96,33 @@ it("gives the roster of every pane when another read of one Claude overtakes the
   expect((await roster).panes.map((read) => [read.pane_id, read.agent_session?.value])).toEqual([["w1:p1", "B"], ["w1:p2", undefined]]);
 });
 
+// Herdr's own name for a session is another key than the one Ovis reads beside it: a send that saw one and then the other
+// was refused as "terminal or agent session changed"
+it.each(["herdr's answer", "its look at the Claude"])("names a Claude's session as every read does when a newer read is taken in before %s", async (late) => {
+  const { h } = traced();
+  h.herdrSays(pane("w1:p1", "claude", "idle"));
+  spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: "w1:p1", shell_pid: 1, foreground_processes: [{ pid: 41001, name: "claude", argv: ["claude"] }] });
+  const record = spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue("A");
+  let answer: () => Promise<{ panes: HerdrPane[] }>;
+  if (late === "herdr's answer") answer = await h.heldSnapshot();
+  else {
+    const looking = Promise.withResolvers<void>(), look = Promise.withResolvers<void>();
+    record.mockImplementationOnce(async () => { looking.resolve(); await look.promise; return "A"; });
+    const read = h.status.clientSnapshot();
+    await looking.promise;
+    answer = () => { look.resolve(); return read; };
+  }
+  // the newer read has told the hub its panes and still reads their transcripts: it is no answer for the older one yet
+  const accepted = Promise.withResolvers<void>(), polled = Promise.withResolvers<void>();
+  spyOn(h.status.claudeAgents, "pollAsync").mockImplementationOnce(async () => { accepted.resolve(); await polled.promise; });
+  const newer = h.status.clientSnapshot();
+  await accepted.promise;
+  const older = (await answer()).panes[0]?.agent_session;
+  polled.resolve();
+  expect(older).toMatchObject({ source: "ovis:claude", value: "A" });
+  expect(older).toEqual((await newer).panes[0]?.agent_session);
+});
+
 it("answers each collector event with the queue's gate, at the snapshot's own time, before its drain, in the order the events came", async () => {
   const { h, during } = traced();
   const [p1, p2] = [pane("w1:p1", "claude", "idle", "t1"), pane("w1:p2", "codex", "working", "t2")];

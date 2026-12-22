@@ -3,14 +3,15 @@ import { describe, expect, it } from "bun:test";
 import { handClock } from "./alert-clock.fake.ts";
 import { AlertRun, type AlertTry, type AlertTryNow, RETRY_AFTER_MAX_MS } from "./alert-run.ts";
 
+/** `state.waits`: something else has to end first. */
 function alert(options: { retries?: number[]; heldUntil?: number; answers?: (AlertTry<string> | ((now: AlertTryNow) => AlertTry<string>))[] } = {}) {
   const clock = handClock();
   const tries: { at: number; to: readonly string[]; first: boolean; overtime: boolean }[] = [];
-  const state = { inUse: false, standing: true, about: "question" as unknown, over: 0, further: 0 };
+  const state = { inUse: false, waits: false, standing: true, about: "question" as unknown, over: 0, further: 0 };
   const answers = [...options.answers ?? []];
   const run = new AlertRun<string>({
     clock, retries: options.retries ?? [10, 20, 30], heldUntil: options.heldUntil ?? 300_000,
-    inUse: () => state.inUse, standing: () => state.standing, about: () => state.about,
+    inUse: () => state.inUse, waits: () => state.waits, standing: () => state.standing, about: () => state.about,
     send: (to, now) => {
       tries.push({ at: clock.now(), to, first: now.first, overtime: now.overtime });
       const answer = answers.shift() ?? [];
@@ -251,5 +252,44 @@ describe("a finish somebody saw at a page", () => {
     failed.run.read();
     await failed.clock.to(1_000);
     expect([times(), failed.times()]).toEqual([[0], [0]]);
+  });
+});
+
+describe("an alert that has to wait for something else", () => {
+  it("waits as long as that takes, and goes out once it is over and no window is in use", async () => {
+    const { clock, run, state, tries } = alert();
+    state.waits = true;
+    void run.start(["a"], 10_000);
+    await clock.to(3_600_000);
+    expect(tries).toEqual([]);
+    state.waits = false;
+    await clock.to(3_612_000);
+    expect(tries).toEqual([{ at: 3_612_000, to: ["a"], first: true, overtime: false }]);
+    expect([state.over, clock.waiting()]).toEqual([1, 0]);
+  });
+
+  it("is then held under a window in use for as long as one that came at that moment", async () => {
+    const { clock, run, state, tries } = alert();
+    state.waits = true;
+    void run.start(["a"], 10_000);
+    await clock.to(3_600_000);
+    state.waits = false;
+    state.inUse = true;
+    await clock.to(3_899_999);
+    expect(tries).toEqual([]);
+    await clock.to(3_900_000);
+    expect(tries).toEqual([{ at: 3_900_000, to: ["a"], first: true, overtime: true }]);
+  });
+
+  it("ends without a word when it is called off, or when what it tells of is over", async () => {
+    for (const ends of [(one: ReturnType<typeof alert>) => one.run.cancel(), (one: ReturnType<typeof alert>) => { one.state.about = "the next turn"; }]) {
+      const one = alert();
+      one.state.waits = true;
+      void one.run.start(["a"], 10_000);
+      await one.clock.to(3_600_000);
+      ends(one);
+      await one.clock.to(3_602_000);
+      expect([one.tries.length, one.state.over, one.clock.waiting()]).toEqual([0, 1, 0]);
+    }
   });
 });

@@ -532,6 +532,14 @@ A finish is not sent once you opened its pane, or touched a key or the pointer i
 window itself says nothing of a terminal that ends after a short turn, unless **Any turn finished** is on. Each pane
 keeps one alert: a new one replaces its last.
 
+An agent that another agent gave a task (`ovis sdk`, **tasks**) alerts you of its questions and errors, not of its finish:
+the agent that gave the task has the report, goes on with it, and alerts you when it finishes, however short that turn was.
+If it rests for five minutes without that, as it did not go on or stopped on an error, the worker's own finish alerts you.
+While it waits for another agent it gave a task, those five minutes begin once that one stops or its task ends. A finish
+of a turn you typed into, one without a report, and one whose agent was closed before you saw it finish alert you as well.
+Turn on **Task for another agent finished** under **Settings → Alerts** to hear of each. The sidebar shows every finish as
+before.
+
 An alert for an approval or a question with two short options (**Allow** / **Deny**, **Yes** /
 **No**) carries them as buttons on desktop browsers and Android: a tap answers it without opening
 the app, unless the question changed or was answered elsewhere meanwhile. Other questions, and
@@ -806,6 +814,10 @@ At startup, the app waits for any recorded Portal process to stop before answeri
 **Sign out of this PC** in Settings → PCs & devices → More settings → Devices and access clears, after asking once, this browser's token and device cookies, and ends its Portal session; terminal sessions and agents keep running. It does **not** sign out of Google or your company identity provider, which can sign you straight back in through Portal: sign out there too if you want the next visit to ask for credentials. Sign out is not offered when a proxy sends the token in the `Authorization` header (sign out at the proxy), or for automatic local or Tailscale access.
 
 If `devices.json` under `OVIS_STATE_DIR` (default `~/.config/ovis`) is corrupt or unreadable, the server keeps unrecognized external clients out and preserves the file. Local access and the owner's trusted Tailscale login without a configured token, and a valid token, still work. Settings → PCs & devices and the server log explain the error. Restore a valid registry from backup or fix its permissions, then restart; pairing and device changes remain disabled until it is repaired. Phones paired through the relay cannot connect meanwhile; they keep their keys and connect again after the repair.
+
+The same holds when `devices.json` is gone from a PC that has paired devices before: Ovis does not take that PC for a new one. This works once Ovis has noted that the PC keeps a list, which it does when it writes the list or starts with one; a list lost before an update to the first Ovis that keeps this note still reads as a new PC. Put the file back from a backup and restart. If there is no backup, pair a device again at the PC itself, in its own window or with `ovis pair`, or add the PC to your account if it is in none: either starts a new, empty list, and every device paired before has to be paired again. A PC in an account stays in it.
+
+If a device could not be removed because the disk took no write, it is locked out all the same and stays in the list. No device can connect until the removal is saved; press **Revoke** again at the PC once the disk has room. For a browser paired without the relay, whose cookie is all it has, this holds until Ovis restarts: it is then back in the list and gets in again, so revoke it once more.
 
 Nothing is typed without you:
 - Input typed while disconnected waits as a draft for you to send or discard.

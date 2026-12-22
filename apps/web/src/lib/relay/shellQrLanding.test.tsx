@@ -155,10 +155,10 @@ describe("a PC's own page on a device that has no pairing for it", () => {
     const at = land(page, { listed: [page], held: true });
     await within("the account read", at.fetched);
     at.last()!.onCancel();
-    expect(at.paths).toEqual(["/"]);
     at.held.resolve();
     await within("the page's load", at.mounted);
-    expect(at.paths).toEqual(["/"]);
+    expect(at.last()!).toMatchObject({ scoped: false, state: { kind: "empty" } });
+    expect(at.paths).toEqual([]);
     expect(shellRoute().handoff).toBeUndefined();
     expect(at.opened).toEqual([]);
   });

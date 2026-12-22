@@ -732,6 +732,8 @@ const BASE: Record<string, string> = {
   "Any turn finished takes in the long ones.": "开启每回合完成后，长回合也会一并提醒。",
   "Stopped on an error": "因错误停止",
   "A turn that ended on an error, as Claude Code, Codex, OmO, GJC and Letta report it": "因错误结束的回合。Claude Code、Codex、OmO、GJC 和 Letta 会报告",
+  "Task for another agent finished": "其他代理委托的任务完成",
+  "An agent finished a task another agent gave it. When off, you hear once the agent that gave it finishes.": "代理完成其他代理委托的任务时。关闭后，等委托任务的代理完成时再提醒。",
   "Next": "下一个",
   "Setup: {count} left": "剩余设置 {count} 项",
   "Hide setup reminder": "隐藏设置提醒",

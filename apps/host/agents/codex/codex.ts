@@ -449,12 +449,12 @@ interface LoadedThread {
  * its shared app-server daemon (rust-v0.155.0; the daemon came in 0.157), so the conversation a TUI
  * shows is always one of them, from any folder, the one a resume through the picker opened included
  * (#896). null when that cannot be read, when one of them has no row or no rollout in the store, or
- * misses an earlier rollout it continues, or when more than 32 are loaded: one left out, or what it
- * said, could be the one a pane shows, and another would then win by elimination.
+ * misses an earlier rollout it continues, or when more than 32 are loaded, those of `codex exec` runs
+ * aside: one left out, or what it said, could be the one a pane shows, and another would then win by elimination.
  */
 export async function loadedRollouts(home: string, mode?: "display"): Promise<Map<string, LoadedThread> | null> {
   const ids = await heldThreadIds(home);
-  if (ids === null || ids.size > HELD_THREAD_LIMIT) return null;
+  if (ids === null || [...ids.values()].filter(({ exec }) => !exec).length > HELD_THREAD_LIMIT) return null;
   const loaded = new Map<string, LoadedThread>();
   if (ids.size === 0) return loaded;
   let db: Database | undefined;
@@ -900,7 +900,7 @@ const lookupAnswers = new Map<string, { weighed: string; found: unknown }>();
  * the picker opened among them (#896). They only keep this folder's from winning by elimination. With the question
  * a lookup then asks (`weighed`: what it asks (`asked`), the screen, the processes, the owners and every read as
  * told above) and every rollout it weighs (`known`), for the pane's last read to be held to (stillAsWeighed). Null
- * where the loaded threads cannot be read (Windows, more than 32 loaded, one of them with no rollout or an earlier
+ * where the loaded threads cannot be read (more than 32 loaded, one of them with no rollout or an earlier
  * one missing): the conversation shown may then be none of the candidates.
  */
 async function conversationsBeside(asked: string, processes: string, screen: string, candidates: { path: string; text: string }[], resumed: string | null, owners: ReadonlySet<string>, home: string):
@@ -1256,12 +1256,12 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
   const seen = await tipView(tipless, asRead, (text) => tiplessFor(text, candidates, home));
   if (seen === null) return null;
   const { screen, view } = seen;
-  const withoutIdleFooter = (text: string) => {
-    if (!hidden) return text;
+  const aboveIdleFooter = (text: string) => {
     const rows = text.split("\n");
     const footer = idleTurnFooter(rows);
     return footer === null ? text : rows.slice(0, footer).join("\n");
   };
+  const withoutIdleFooter = (text: string) => hidden ? aboveIdleFooter(text) : text;
   // The launch folder can differ from the TUI's folder after a resume or codex -C.
   // A match there must survive comparison with the other loaded threads.
   const inferred = async (path: string, shown = screen, fromArgv = false): Promise<CodexTranscript | null> => {
@@ -1273,7 +1273,8 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       const outside = [...threads.keys()].some(file => fromArgv ? file !== path : !candidates.some(candidate => candidate.path === file));
       if (outside && (requireLoaded || fromArgv)) {
         const weighed = requireLoaded ? [] : paths.filter(file => file !== path);
-        if (await loadedConversation(withoutIdleFooter(shown.text), weighed, home, threads) !== path) return null;
+        // "Worked for 4s • 3:35 PM" is Codex's own row, in no rollout: with it, not even `path` would match
+        if (await loadedConversation(aboveIdleFooter(shown.text), weighed, home, threads) !== path) return null;
       } else if (requireLoaded && threads.size > 1) {
         let running = false, left = HISTORY_BYTES;
         for (const [file, thread] of threads) {

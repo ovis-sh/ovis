@@ -177,7 +177,8 @@ export function useAppActions({
         if (next) selectPane(next);
       },
       selectAdjacentWorkspace: (direction) => {
-        const roster = snapshotRef.current;
+        // the roster as it is now: a workspace that just became blocked moves in the list without the app drawing again
+        const roster = machinesRef.current.find((machine) => machine.id === selectedMachineId)?.snapshot;
         if (!roster) return;
         const unfolded = (): string[] => {
           const byId = new Map(roster.workspaces.map((workspace) => [workspace.workspace_id, workspace]));
@@ -257,7 +258,7 @@ export function useAppActions({
           });
         }
         afterTabCreate(() => optimisticRoster.isProvisionalPane(found.machineId, created.pane_id)
-          || !machinesRef.current.find((machine) => machine.id === found.machineId)?.snapshot?.panes.some((pane) => pane.pane_id === created.pane_id));
+          || !machinesRef.current.find((machine) => machine.id === found.machineId)?.snapshot?.panes.some((pane) => pane.pane_id === created.pane_id), found.machineId);
         const still = selectionStill(asked, selectionRef.current);
         ahead?.handTo(found.machineId, created.pane_id, still);
         if (still) selectTargetRef.current(found.machineId, created.pane_id);

@@ -161,6 +161,31 @@ describe("drawing paced through a flood", () => {
     for (let i = 1; i < late.length; i++) expect(late[i]! - late[i - 1]!).toBeGreaterThanOrEqual(96);
   });
 
+  test("a screen of Hangul redrawn again and again is drawn as soon from compressed output as from plain text", async () => {
+    const redraw = `\x1b[H${"가".repeat(1500)}`;
+    const drawnFrom = async (chunk: string | Uint8Array): Promise<number[]> => {
+      const t = await clockedTerminal();
+      const start = performance.now();
+      for (let at = 0; at < 1000; at += 48) setTimeout(() => t.term.write(chunk), at);
+      t.until(1000);
+      return t.drawn.map((at) => at - start);
+    };
+    const text = await drawnFrom(redraw);
+    expect(text.length).toBeGreaterThanOrEqual(20);
+    expect(await drawnFrom(new TextEncoder().encode(redraw))).toEqual(text);
+  });
+
+  test("a flood of compressed Hangul is still paced", async () => {
+    const t = await clockedTerminal();
+    const chunk = new TextEncoder().encode(`${"가".repeat(5000)}\r\n`);
+    for (let at = 0; at < 1000; at += 16) setTimeout(() => t.term.write(chunk), at);
+    t.until(1000);
+    const late = t.drawn.filter((at) => at >= 300);
+    expect(late.length).toBeGreaterThan(0);
+    expect(late.length).toBeLessThanOrEqual(8);
+    for (let i = 1; i < late.length; i++) expect(late[i]! - late[i - 1]!).toBeGreaterThanOrEqual(96);
+  });
+
   test("output reported parsed as the mount reports it, with nothing predicted, keeps the flood's pause", async () => {
     const t = await clockedTerminal();
     const chunk = `${"x".repeat(5000)}\r\n`;

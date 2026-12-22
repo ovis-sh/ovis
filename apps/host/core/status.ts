@@ -29,7 +29,7 @@ import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
 import { type CollieBook, namingCollies } from "./collies.ts";
-import { Finishes } from "../panes/finishes.ts";
+import { Finishes, type FinishOwners } from "../panes/finishes.ts";
 import { LOCAL_MACHINE } from "../../../packages/protocol/machines.ts";
 import type { SeenFinish } from "../../../packages/protocol/seen.ts";
 import { forgetPaneTranscriptState, forgetTranscriptState } from "../panes/transcript-state.ts";
@@ -97,7 +97,7 @@ const VERSION_RETRY_MS = 60 * 60_000;
 const CARD_READ_MS = 1000;
 const CARD_UNWATCHED_EVERY = 3;
 
-export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, usage, usageLogin, collies }: {
+export function createStatusHub<Owner, Lease>({ options, sessions, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, observed, paneGone: paneEnded, workers, usage, usageLogin, collies }: {
   options: {
     stateDir?: string;
     codexHome?: string;
@@ -140,6 +140,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   observed?: (message: ServerMessage) => void;
   /** a pane exited or closed (a close tells its pages nothing: delegations.ts ends the tasks it ran by this) */
   paneGone?: (paneId: string) => void;
+  /** whose finish each one on this PC is (worker-finish.ts) */
+  workers?: FinishOwners;
   usage: UsageService;
   usageLogin: UsageLoginService;
   collies?: Pick<CollieBook, "marked"> | undefined;
@@ -161,6 +163,10 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     lookupPrompt: (paneId, signal) => currentPrompt(paneId, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: options.openCodeState, signal }),
     inUse: () => present.size > 0,
     muted: (machineId, paneId) => paneAlertsMuted(preferences.get().muted_panes, machineId, paneId),
+    // another PC says it with its rows, as it says it to the pages
+    finishAlert: (machineId, paneId): string | undefined => machineId === LOCAL_MACHINE ? workers?.alertOf(paneId)
+      : machines?.list().find((machine) => machine.id === machineId)?.snapshot?.panes.find((pane) => pane.pane_id === paneId)?.finish_alert,
+    linked: (machineId): boolean => machineId === LOCAL_MACHINE || machines?.list().find((machine) => machine.id === machineId)?.state === "connected",
     mutes,
     localLifetime: () => lifetime.capture(),
     cardOf: (paneId) => cards.cardOf(paneId),
@@ -177,7 +183,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   // on herdr-core every status is the program's own report (completion.ts reportedOnly)
   const alertRoster = lifetime.map<string, string | null>();
   const completions = lifetime.register(new CompletionTracker(join(options.stateDir ?? defaultStateDir(), "completions.json"), () => lifetime.known, () => capabilities().agents === "reported"), tracker => tracker.reset());
-  const finishes = new Finishes(lifetime);
+  const finishes = new Finishes(lifetime, workers);
   lifetime.register(pending, input => input.replaced(holdPendingPane));
   lifetime.register(usageLogin, login => login.forgetPanes());
   const remoteHc = hcMachine() !== null;
@@ -263,6 +269,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   /** Codex finishes whose alert waits for a look at how the turn ended (reportStatus): what tells one at once */
   const codexTells = lifetime.map<string, () => void>();
   const roster = lifetime.register(new StatusRoster((id, change, pane) => {
+    if (change === "absent" && pane) workers?.moved(id, pane.pane_id);
+    else workers?.left(id);
     if (change !== "session") launchedAgents.left(id, roster.agent(id));
     copilotActivity.forget(id);
     // An unanswered card belongs to its previous selection. A finish told before
@@ -709,6 +717,19 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   function contextChanged(paneId: string, context: PaneContext | null): void {
     const status = completions.current(paneId);
     if (status !== undefined) broadcastAll(paneStatus(paneId, status, { context }));
+  }
+
+  /** Whether the agent in the pane has a finish still to come: it works, asks, or waits on its own background work. */
+  const atWork = (paneId: string): boolean => cards.waiting(paneId) || isAgentBusy(alertStatus(completions.current(paneId) ?? "unknown", waitingOn(paneId)));
+
+  /** Another word on how the pane's finish is alerted. It can come amid the frame that brought it about, so it is told after that one. */
+  function finishAlertChanged(paneId: string): void {
+    const valid = lifetime.capture();
+    queueMicrotask(() => {
+      if (stopped || !valid()) return;
+      const status = completions.current(paneId);
+      if (status !== undefined) broadcastAll(paneStatus(paneId, status));
+    });
   }
 
   let bridgeAgents: AgentNews = lifetime.store(() => new AgentNews(), next => { bridgeAgents = next; });
@@ -1193,9 +1214,11 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const epoch = local ? finishes.epoch : remote?.finish_epoch;
     const id = local ? finishes.current(finish.pane) : remote?.panes.find((pane) => pane.pane_id === finish.pane)?.finish_id;
     if (epoch !== finish.epoch || id !== finish.id) return;
+    // an older page says so of a pane in front of nobody too, as push hears of it (alert-run.ts `read`)
+    if (local && shown && present.size > 0) workers?.seen(finish.pane);
     push.finishRead(finish.pane, { shown, marked: local && capabilities().seen === "label" }, finish.pc);
   }
-  return { push, alertWebhook, finishRead,
+  return { push, alertWebhook, finishRead, atWork, finishAlertChanged,
     get omo() { return omo; },
     get gjc() { return gjc; },
     get letta() { return letta; },

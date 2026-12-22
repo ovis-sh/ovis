@@ -6,8 +6,10 @@ import {
   ACT_SEGMENT, CONTROL_SEGMENT, HAND_BACK_SEGMENT, INPUT_SEGMENT, KEY_HEADER,
   type ActionResult, type AgentAction, type BrowserControl, type ControlStarted, type ControlState, type PersonInput,
 } from "../protocol/browser-control.ts";
+import type { SdkCallName } from "./calls.ts";
 
-type Ask = <T>(url: string, init: RequestInit) => Promise<T>;
+/** `name`: the write this is, as the SDK calls it (calls.ts). */
+type Ask = <T>(url: string, init: RequestInit, name?: SdkCallName) => Promise<T>;
 
 const FROM_APP = { "x-herdr-machine": "1" };
 const read = (signal?: AbortSignal): RequestInit => ({ method: "GET", cache: "no-store", ...(signal && { signal }) });
@@ -31,7 +33,7 @@ export function browserRequests(ask: Ask, base: string = BROWSER_PANELS_PATH) {
     },
     async open(request: OpenBrowserPanelRequest, signal?: AbortSignal): Promise<BrowserPanel> {
       const init = { method: "POST", headers: { ...FROM_APP, "content-type": "application/json" }, body: JSON.stringify(request), ...(signal && { signal }) };
-      return (await ask<BrowserPanelOpened>(base, init)).panel;
+      return (await ask<BrowserPanelOpened>(base, init, "browser.open")).panel;
     },
     async get(id: string, signal?: AbortSignal): Promise<BrowserPanel> {
       return (await ask<BrowserPanelOpened>(one(id), read(signal))).panel;
@@ -42,11 +44,11 @@ export function browserRequests(ask: Ask, base: string = BROWSER_PANELS_PATH) {
      * caller sends it, and what lets one in is the owner's own.
      */
     display(id: string, signal?: AbortSignal): Promise<BrowserPanelDisplay> {
-      return ask<BrowserPanelDisplay>(one(id, "/display"), { method: "POST", headers: { ...FROM_APP, "x-herdr-update": "1" }, ...(signal && { signal }) });
+      return ask<BrowserPanelDisplay>(one(id, "/display"), { method: "POST", headers: { ...FROM_APP, "x-herdr-update": "1" }, ...(signal && { signal }) }, "browser.display");
     },
     async close(id: string, tabId?: string, signal?: AbortSignal): Promise<BrowserPanel | null> {
       const query = tabId === undefined ? "" : `?tab_id=${encodeURIComponent(tabId)}`;
-      return (await ask<BrowserPanelClosed>(one(id, query), { method: "DELETE", headers: FROM_APP, ...(signal && { signal }) })).panel;
+      return (await ask<BrowserPanelClosed>(one(id, query), { method: "DELETE", headers: FROM_APP, ...(signal && { signal }) }, "browser.close")).panel;
     },
     /**
      * The panel's control and, with `frame`, its newest frame; with `after`, once they differ from the state numbered
@@ -57,13 +59,13 @@ export function browserRequests(ask: Ask, base: string = BROWSER_PANELS_PATH) {
       return ask<ControlState>(one(id, `/${CONTROL_SEGMENT}${query === "" ? "" : `?${query}`}`), read(signal));
     },
     startControl(id: string, paneId: string, signal?: AbortSignal, fresh = false): Promise<ControlStarted> {
-      return ask<ControlStarted>(one(id, `/${CONTROL_SEGMENT}`), post({ pane_id: paneId, ...(fresh ? { fresh } : {}) }, {}, signal));
+      return ask<ControlStarted>(one(id, `/${CONTROL_SEGMENT}`), post({ pane_id: paneId, ...(fresh ? { fresh } : {}) }, {}, signal), "browser.control");
     },
     async act(id: string, key: string, action: AgentAction, signal?: AbortSignal): Promise<ActionResult> {
-      return (await ask<{ result: ActionResult }>(one(id, `/${CONTROL_SEGMENT}/${ACT_SEGMENT}`), post({ action }, { [KEY_HEADER]: key }, signal))).result;
+      return (await ask<{ result: ActionResult }>(one(id, `/${CONTROL_SEGMENT}/${ACT_SEGMENT}`), post({ action }, { [KEY_HEADER]: key }, signal), `browser.${action.kind}`)).result;
     },
     async endControl(id: string, key: string, signal?: AbortSignal): Promise<void> {
-      await ask<unknown>(one(id, `/${CONTROL_SEGMENT}`), { method: "DELETE", headers: { ...FROM_APP, [KEY_HEADER]: key }, ...(signal && { signal }) });
+      await ask<unknown>(one(id, `/${CONTROL_SEGMENT}`), { method: "DELETE", headers: { ...FROM_APP, [KEY_HEADER]: key }, ...(signal && { signal }) }, "browser.end");
     },
     async input(id: string, input: PersonInput, signal?: AbortSignal): Promise<BrowserControl> {
       return (await ask<{ control: BrowserControl }>(one(id, `/${CONTROL_SEGMENT}/${INPUT_SEGMENT}`), post({ input }, {}, signal))).control;

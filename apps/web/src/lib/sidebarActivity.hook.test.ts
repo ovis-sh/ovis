@@ -73,13 +73,13 @@ describe("sidebar finish acknowledgement through React effects", () => {
     });
   }
 
-  async function open(machines: Machine[], selected: string | null = null, covered = false, share?: (finish: SeenFinish, presented?: SeenPresentation) => Promise<void>, pageUse?: Parameters<typeof useSidebarActivityState>[5]) {
+  async function open(machines: Machine[], selected: string | null = null, covered = false, share?: (finish: SeenFinish, presented?: SeenPresentation) => Promise<void>, pageUse?: Parameters<typeof useSidebarActivityState>[5], untold?: Map<string, SeenFinish>) {
     let activity: SidebarActivity | undefined;
     let current = machines;
     let renders = 0;
     function Probe({ machines, selected, covered }: { machines: Machine[]; selected: string | null; covered: boolean }) {
       renders++;
-      activity = useSidebarActivityState(machines, "local", selected, covered ? coveredView : loading.current ? loadingView : frontView, share, pageUse);
+      activity = useSidebarActivityState(machines, "local", selected, covered ? coveredView : loading.current ? loadingView : frontView, share, pageUse, untold);
       return null;
     }
     const key = nextProbe++;
@@ -543,6 +543,72 @@ describe("sidebar finish acknowledgement through React effects", () => {
 
     expect(health).toHaveBeenCalledTimes(1);
     expect(attempts).toBe(1);
+  });
+
+  describe("a finish its PC was not told of before the page locked (#6607)", () => {
+    const failed = (status: number) => Object.assign(new Error("not told"), { status });
+    /** a list that is gone while the page is locked and comes back with it, and what stays between the two */
+    function lockable(answer: () => Promise<void>) {
+      jest.useFakeTimers();
+      const told: { pane: string; id: number; how: SeenPresentation | undefined }[] = [];
+      const untold = new Map<string, SeenFinish>();
+      const shows = (machines: Machine[], selected: string | null) =>
+        open(machines, selected, false, (finish, how) => { told.push({ pane: finish.pane, id: finish.id, how }); return answer(); }, undefined, untold);
+      return { told, untold, shows };
+    }
+    const pass = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+
+    it("is told once the page is unlocked, with another pane in front, and nothing is sent while it is locked", async () => {
+      let up = false;
+      const { told, untold, shows } = lockable(async () => { if (!up) throw failed(502); });
+      const before = await shows(roster({ a: 7, b: 1 }, { b: "idle" }), "a");
+      expect(told).toEqual([{ pane: "a", id: 7, how: "new" }]);
+      await before.unmount();
+      up = true;
+      await pass(60_000);
+      expect(told).toHaveLength(1);
+      await shows(roster({ a: 7, b: 1 }, { b: "idle" }), "b");
+      await pass(1_000);
+      expect(told.slice(1)).toEqual([{ pane: "a", id: 7, how: "held" }]);
+      await pass(60_000);
+      expect([told.length, untold.size]).toEqual([2, 0]);
+    });
+
+    it("stays kept through a second lock before its PC's roster is back", async () => {
+      let up = false;
+      const { told, shows } = lockable(async () => { if (!up) throw failed(502); });
+      await (await shows(roster({ a: 7 }), "a")).unmount();
+      await (await shows([], null)).unmount();
+      up = true;
+      await shows(roster({ a: 7 }), null);
+      await pass(1_000);
+      expect(told.slice(1)).toEqual([{ pane: "a", id: 7, how: "held" }]);
+    });
+
+    for (const [answer, settle, again] of [
+      ["is taken", (reply: PromiseWithResolvers<void>) => reply.resolve(), 0],
+      ["is refused for good", (reply: PromiseWithResolvers<void>) => reply.reject(failed(403)), 0],
+      ["fails", (reply: PromiseWithResolvers<void>) => reply.reject(failed(401)), 1],
+    ] as const) {
+      it(`under way as the page locks is sent ${again === 0 ? "no more" : "again"} when it ${answer} meanwhile`, async () => {
+        const reply = Promise.withResolvers<void>();
+        let first = true;
+        const { told, shows } = lockable(() => { if (!first) return Promise.resolve(); first = false; return reply.promise; });
+        await (await shows(roster({ a: 7 }), "a")).unmount();
+        await act(async () => { settle(reply); });
+        await shows(roster({ a: 7 }), null);
+        await pass(60_000);
+        expect(told).toHaveLength(1 + again);
+      });
+    }
+
+    it("is dropped when its PC's server started anew meanwhile", async () => {
+      const { told, untold, shows } = lockable(async () => { throw failed(502); });
+      await (await shows(roster({ a: 7 }), "a")).unmount();
+      await shows(roster({ a: 7 }, {}, "server-b"), null);
+      await pass(60_000);
+      expect([told.length, untold.size]).toEqual([1, 0]);
+    });
   });
 
   it("says whether a shared finish's pane just came into view, and tells a held finish again when the pane is shown again", async () => {

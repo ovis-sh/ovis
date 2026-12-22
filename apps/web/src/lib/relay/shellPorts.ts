@@ -75,6 +75,8 @@ export interface ShellPorts {
   readonly launching: boolean;
   readonly signedInNow: boolean;
   readonly entries: number;
+  /** whether the person went on (Cancel, a link) since the front page came up: it opens no PC by itself then */
+  readonly frontMoved: boolean;
   readonly shown: RelayShellState | null;
   // the shell's variables a part writes
   /** the account did not answer the last wait for it: pages go on with what they have until a read lands */

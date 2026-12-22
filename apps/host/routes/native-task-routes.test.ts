@@ -18,6 +18,7 @@ import * as starts from "../platform/process-start.ts";
 import { NativeTasks } from "../core/native-tasks.ts";
 import { DelegationBook, WORKER_GONE_MS, type SendResult } from "../core/delegations.ts";
 import { successorOf, workerRuns } from "../core/delegation-target.ts";
+import { WorkerFinishes } from "../core/worker-finish.ts";
 import * as served from "../runtime/capabilities.ts";
 import { HERDR_CORE } from "../runtime/capabilities.ts";
 import { nativeTaskRoutes } from "./native-task-routes.ts";
@@ -66,6 +67,8 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
       return { workspace_id: "w", pane_id: "B", terminal_id: "terminal-B" };
     },
   };
+  const finishes = new WorkerFinishes({ atWork: () => true, changed() {}, after: () => () => {} });
+  nativeTasks.onReport = ({ id }) => finishes.reported(id);
   const accepted = Promise.withResolvers<void>();
   const acceptedAgain = Promise.withResolvers<void>();
   const delegations = new DelegationBook({
@@ -76,6 +79,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
     },
     publish: frame => {
       nativeTasks.observe(frame.delegations, id => delegations.ending(id));
+      finishes.tasks(frame.delegations);
       if (frame.delegations.some(item => item.state === "accepted")) accepted.resolve();
       if (frame.delegations.some(item => item.id === "delegation-2" && item.state === "accepted")) acceptedAgain.resolve();
     },
@@ -129,7 +133,7 @@ function host(dir?: string, caller: Harness = "codex", worker: Harness = "codex"
       return response;
     },
   } });
-  return { client, state, orders, launched, created, delegations, nativeTasks, snapshot: passiveSnapshot as () => Promise<never>, handedOff: (id: string) => handoffs.get(id), accepted: accepted.promise, acceptedAgain: acceptedAgain.promise };
+  return { client, state, orders, launched, created, delegations, nativeTasks, finishes, snapshot: passiveSnapshot as () => Promise<never>, handedOff: (id: string) => handoffs.get(id), accepted: accepted.promise, acceptedAgain: acceptedAgain.promise };
 }
 
 describe("the saved launch mode", () => {
@@ -906,7 +910,7 @@ describe("native task lifecycle", () => {
         const { state } = h;
         if (step === "moved") {
           state.at = "C";
-          h.delegations.observe({ type: "pane-moved", from: "B", to: "C" });
+          for (const hears of [h.delegations, h.finishes]) hears.observe({ type: "pane-moved", from: "B", to: "C" });
         } else {
           h.nativeTasks.stop();
           mock.restore();
@@ -926,6 +930,15 @@ describe("native task lifecycle", () => {
         expect(await client.tasks.wait(id, { waitMs: 1000 })).toMatchObject({ report: { summary: "done" } });
         // the same report again, as after a lost answer
         expect(await client.tasks.report(id, { by: state.at, ...report })).toMatchObject({ report: { summary: "done" } });
+      }));
+    }
+
+    // what the worker did before the restart was not seen, so its finish is alerted as anybody's (worker-finish.ts)
+    for (const [change, alert] of [["moved", "held"], ["restarted", undefined], ["restarted and moved", undefined]] as const) {
+      it(`leaves the worker's finish ${alert ? "to the agent that gave the task" : "to anybody"}: ${change}`, () => withTempDir("task-report-", async dir => {
+        const { client, state, id, finishes } = await after(dir, "claude", change);
+        await client.tasks.report(id, { by: state.at, ...report });
+        expect(finishes.alertOf(state.at)).toBe(alert);
       }));
     }
 
@@ -1076,6 +1089,33 @@ describe("native task lifecycle", () => {
       expect(await client.tasks.start(request)).toMatchObject({ id: task.id, to: "B" });
       expect(orders).toHaveLength(1);
     });
+  }
+
+  for (const runtime of ["Herdr 1", "herdr-core"] as const) for (const worker of harnesses) for (const reports of [true, false]) {
+    it(`leaves the finish of a ${worker} on ${runtime} ${reports ? "to the agent that gave the task, once its report is in" : "without a report to anybody"}`, () => withTempDir("task-finish-", async dir => {
+      if (runtime === "herdr-core") spyOn(served, "capabilities").mockReturnValue(HERDR_CORE);
+      const { client, created, accepted, delegations, finishes } = host(dir, "claude", worker);
+      created.resolve();
+      const task = await client.tasks.start({ ...input, agent: worker });
+      await accepted;
+      const receipt = (state: "outcome_unknown" | "started" | "finished") => delegations.receipt({ type: "task-receipt", pane_id: "B",
+        request_id: "delegation", state, ...(worker === "codex" && { turn_id: "turn" }) }, "scope");
+      const is = (agent_status: "working" | "done") => { for (const hears of [delegations, finishes]) hears.observe({ type: "pane-status", pane_id: "B", agent_status }); };
+      receipt(worker === "codex" ? "started" : "outcome_unknown");
+      is("working");
+      if (reports) await client.tasks.report(task.id, { by: "B", outcome: "completed", summary: "ok" });
+      if (worker === "codex") receipt("finished");
+      is("done");
+      expect((await client.tasks.read(task.id)).state).toBe(worker === "codex" ? "done" : "unknown");
+      expect([finishes.alertOf("B"), finishes.alertOf("A")]).toEqual(reports ? ["held", "long"] : [undefined, undefined]);
+      is("working");
+      is("done");
+      expect(finishes.alertOf("B")).toBeUndefined();
+      // the journal remembers the task after a restart, and not who has heard of it
+      const again = host(dir, "claude", worker);
+      expect((await again.client.tasks.read(task.id)).id).toBe(task.id);
+      expect(again.finishes.alertOf("B")).toBeUndefined();
+    }));
   }
 
   it("opens one visible tab, delegates once, guards worker reports and retains the result on restart", () =>

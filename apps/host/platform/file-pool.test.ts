@@ -9,6 +9,7 @@ import { closeWindowsHandle } from "./held-open.ts";
 import type { FileTask } from "../services/files/file-tasks.ts";
 import type { DocumentsOperation } from "../services/files/files.ts";
 import type { ClaudeTasksOperation } from "../agents/claude/claude-task-scan.ts";
+import type { WindowsFileUsersOperation } from "./windows-restart-manager.ts";
 
 const fake = new URL("./file-worker.fake.ts", import.meta.url);
 /** Bun's Atomics.waitAsync (ES2024), which this project's library types predate. */
@@ -232,6 +233,19 @@ describe("file threads", () => {
     expect(filePoolSize()).toEqual({ threads: 4, idle: 1, waiting: 1 });
     hold.release();
     await Promise.all([stuck, second, ...commands]);
+  });
+
+  it("asks Windows who holds files, and which are locked, on two threads at most, and reads go on beside them", async () => {
+    setUp({ workers: 4, waiting: 4, deadlineMs: 30_000, longDeadlineMs: 30_000 });
+    const hold = gate();
+    const query = (): WindowsFileUsersOperation["request"] => ({ op: "windows-file-users", paths: [] });
+    const running = [fileTask(held(query(), hold.buffer)), fileTask(held(query(), hold.buffer))];
+    const third = fileTask({ op: "windows-locked-files", path: join(root, "no locks") });
+    expect(filePoolSize()).toEqual({ threads: 2, idle: 0, waiting: 1 });
+    expect(await fileTask({ op: "info", path: file })).toMatchObject({ size: 5 });
+    expect(filePoolSize()).toEqual({ threads: 3, idle: 1, waiting: 1 });
+    hold.release();
+    expect(await Promise.all([...running, third])).toEqual([[], [], []]);
   });
 
   it("reserves at least one fast-lane thread even when scans and documents arrive together", async () => {

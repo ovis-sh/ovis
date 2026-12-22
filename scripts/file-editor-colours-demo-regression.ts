@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
+import { HIGHLIGHT_BUDGET_MS } from "../apps/web/src/lib/highlightOffThread.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 
 const BLOCK = [
@@ -27,7 +28,10 @@ const LINKED = "src/lib/idempotency.ts";
 const MANY = "x=1\n".repeat(60_000) + Array.from({ length: 80 }, (_, index) => `const line${index} = "끝 ${index}";`).join("\n");
 const FILES: Record<string, string> = { "keys.ts": SOURCE, "many.ts": MANY, "idempotency.ts": SOURCE, "notes.txt": "plain\nwords\n" };
 
-const FILES_SCRIPT = `<script>window.testFiles = ${JSON.stringify(FILES).replaceAll("<", "\\u003c")};(${(() => {
+// past its budget the app leaves a text plain for good, which a busy machine reaches: here only the waits below end it
+const FILES_SCRIPT = `<script>window.testFiles = ${JSON.stringify(FILES).replaceAll("<", "\\u003c")};(${((budget: number) => {
+  const later = window.setTimeout;
+  window.setTimeout = ((run: TimerHandler, ms?: number, ...args: unknown[]) => later(run, ms === budget ? 60_000 : ms, ...args)) as typeof window.setTimeout;
   const demoFetch = window.fetch;
   const files = (window as unknown as { testFiles: Record<string, string> }).testFiles;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -49,7 +53,7 @@ const FILES_SCRIPT = `<script>window.testFiles = ${JSON.stringify(FILES).replace
     if (url.pathname.endsWith("/fs/text")) return Response.json({ path, text, revision: "1", line_endings: "lf", size: text.length, modified: "2026-01-01T00:00:00.000Z" });
     return demoFetch(input, init);
   }) as typeof window.fetch;
-}).toString()})();</script>`;
+}).toString()})(${HIGHLIGHT_BUDGET_MS});</script>`;
 
 const SHAPES = [
   { name: "desktop", context: { viewport: { width: 1500, height: 800 } }, size: null, file: "keys.ts" },

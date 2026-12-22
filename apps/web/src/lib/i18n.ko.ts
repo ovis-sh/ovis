@@ -725,6 +725,8 @@ const BASE: Record<string, string> = {
   "Long turns: only work that took a minute or more. An agent's terminal that ends alerts too, but an open Ovis stays quiet about it after a short turn.": "긴 작업: 1분 이상 걸린 작업만. 에이전트가 쓰던 터미널이 종료될 때도 알리지만, 짧은 작업 뒤에는 열려 있는 Ovis가 알리지 않습니다.",
   "Stopped on an error": "오류로 멈춤",
   "A turn that ended on an error, as Claude Code, Codex, OmO, GJC and Letta report it": "오류로 끝난 턴. Claude Code, Codex, OmO, GJC, Letta가 알려 줍니다",
+  "Task for another agent finished": "다른 에이전트가 맡긴 작업 완료",
+  "An agent finished a task another agent gave it. When off, you hear once the agent that gave it finishes.": "에이전트가 다른 에이전트에게서 받은 작업을 끝냈을 때. 끄면 그 작업을 맡긴 에이전트가 마쳤을 때 알립니다.",
   "Next": "다음",
   "Setup: {count} left": "남은 설정 {count}개",
   "Hide setup reminder": "남은 설정 숨기기",

@@ -43,6 +43,8 @@ export interface AlertRunOptions<T> {
   /** The clock's time until which a window in use holds it: past that it goes out in overtime. */
   heldUntil: number;
   inUse: () => boolean;
+  /** Whether something else has to end before it may go out, however long that takes. It is held then, and goes out as if it came as that ended. */
+  waits?: () => boolean;
   /** Whether it may still be told at all: not muted, not of a session that was replaced. */
   standing: () => boolean;
   /** What it tells of, as it is now. Once the alert was due, it is over as soon as this is another. */
@@ -69,8 +71,13 @@ export class AlertRun<T> {
   private giveUpAt: number | null = null;
   /** `shown`: a page says that somebody saw what it tells of; `yes`: and a window was in use with that */
   private seen: "no" | "shown" | "yes" = "no";
+  private heldUntil: number;
+  private readonly holds: number;
 
-  constructor(private readonly options: AlertRunOptions<T>) {}
+  constructor(private readonly options: AlertRunOptions<T>) {
+    this.heldUntil = options.heldUntil;
+    this.holds = options.heldUntil - options.clock.now();
+  }
 
   /** Tells `to`, after `delay` or at once. Resolves when that was tried, held or not, or called off: not for the tries after a failed one. */
   start(to: readonly T[], delay?: number): Promise<void> {
@@ -109,6 +116,13 @@ export class AlertRun<T> {
     return this.options.standing() && !this.wasSeen() && (this.due === null || this.options.about() === this.due.about);
   }
 
+  /** Whether it waits for something else, which its time of being held begins after. */
+  private waitsOn(): boolean {
+    if (this.options.waits?.() !== true) return false;
+    this.heldUntil = this.options.clock.now() + this.holds;
+    return true;
+  }
+
   private async part(work: Promise<void>): Promise<void> {
     this.open += 1;
     try {
@@ -135,7 +149,7 @@ export class AlertRun<T> {
     const { standing, about, inUse, send } = this.options;
     if (!this.stands()) return;
     this.due ??= { about: about() };
-    if (!overtime && inUse()) return this.hold(to, tries);
+    if (!overtime && (this.waitsOn() || inUse())) return this.hold(to, tries);
     const refuted = this.refuted;
     const left = await send(to, {
       first: tries === 0, overtime,
@@ -147,17 +161,18 @@ export class AlertRun<T> {
   }
 
   private hold(to: readonly T[], tries: number): Promise<void> {
-    const { heldUntil, clock, inUse } = this.options;
+    const { clock, inUse } = this.options;
     if (this.cancelled || this.refuted > 0) return Promise.resolve();
     return new Promise((resolve, reject) => {
       /** since when no window is in use, as far as it was looked */
       let away: number | null = null;
-      const next = (): void => { this.pause(Math.min(Math.max(0, Math.ceil(heldUntil - clock.now())), HELD_LOOK_MS), true, look, resolve); };
+      const next = (): void => { this.pause(Math.min(Math.max(0, Math.ceil(this.heldUntil - clock.now())), HELD_LOOK_MS), true, look, resolve); };
       const look = (): void => {
         const now = clock.now();
         if (!this.stands()) { resolve(); return; }
-        const overtime = now >= heldUntil;
-        if (inUse()) away = null;
+        const waits = this.waitsOn();
+        const overtime = now >= this.heldUntil;
+        if (waits || inUse()) away = null;
         else away ??= now;
         if (overtime || (away !== null && now - away >= LEFT_MS)) this.attempt(to, tries, overtime).then(resolve, reject);
         else next();
@@ -168,14 +183,14 @@ export class AlertRun<T> {
 
   /** Each device on its own: one push service that asks for ten minutes does not keep another's phone waiting. */
   private again(to: T, after: number, tries: number): void {
-    const { retries, heldUntil, clock, track } = this.options;
+    const { retries, clock, track } = this.options;
     const least = retries[tries];
     this.giveUpAt ??= clock.now() + RETRY_AFTER_MAX_MS;
     if (this.cancelled || least === undefined) return;
     const wait = Math.max(least, after);
     if (clock.now() + wait > this.giveUpAt) return;
     void this.part(this.wait(wait, true, () => {
-      const work = this.attempt([to], tries + 1, clock.now() >= heldUntil);
+      const work = this.attempt([to], tries + 1, clock.now() >= this.heldUntil);
       track(work);
       return work;
     }));

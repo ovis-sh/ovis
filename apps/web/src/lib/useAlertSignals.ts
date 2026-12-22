@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { AgentStatus, HerdrPane, ServerMessage } from "../../../../packages/protocol/protocol.ts";
-import { type AlertPrefs, paneWindowName, withWindowName } from "../../../../packages/protocol/notify-policy.ts";
+import { type AlertPrefs, finishDue, paneWindowName, withWindowName } from "../../../../packages/protocol/notify-policy.ts";
 import { paneStorageId, pcAlertKey, type Machine } from "../../../../packages/protocol/machines.ts";
 import { keyedAlertPcs, readAlertFilters, updateAlertFilters } from "./alertFilters.ts";
 import { alertPaneTitle } from "../components/SidebarParts.tsx";
 import type { Settings } from "./settings-model.ts";
+import { loadSeen } from "./seenFinishes.ts";
 import type { SelectionMark } from "./selectionMark.ts";
 import { alertIsOver, alertPcAllowed, closeAlerts, dismissedAlertStatus, dismissPaneNotifications, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
 import { AgentPanes } from "../../../../packages/protocol/agent-panes.ts";
@@ -19,6 +20,8 @@ import { splitShows, type SplitState } from "./split.ts";
 
 type PaneStatusMessage = Extract<ServerMessage, { type: "pane-status" }>;
 type PaneExitedMessage = Extract<ServerMessage, { type: "pane-exited" }>;
+/** What a frame or a roster's row says of a finish that waits. */
+type HeldWord = Pick<HerdrPane, "pane_id" | "agent_status" | "background_wait" | "turn_failed" | "finish_alert"> & Pick<PaneStatusMessage, "finish_id" | "finish_epoch">;
 type TakeNotificationTargetRef = RefObject<(target: NotificationTarget) => unknown>;
 
 /** A pane's status as an alert takes it: at rest on a turn that stopped on an error, it is `failed`. */
@@ -131,8 +134,25 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     asked.current.delete(key);
     if (told) waiting.tell(told.agentKind);
   }, []);
+  /** The finishes that wait for the agent that gave the task to tell its own (notify-policy.ts `FinishAlert`), by pane. */
+  const held = useRef(new Map<string, { machineId: string; tell: (machine: Machine, pane: HerdrPane, word?: string) => void }>());
+  /** What the pane says of its finish now: told by the other agent, or alerted after all, unless somebody read it meanwhile. */
+  const settleHeld = useCallback((key: string, machine: Machine, said: HeldWord | undefined) => {
+    const waiting = held.current.get(key);
+    if (!waiting) return;
+    const due = said && statusToTell(said) === "done" ? finishDue(alertsRef.current, said.finish_alert) : "never";
+    // herdr may have moved the pane since, and a frame can come before the roster that lists it there: that one tells it then
+    const pane = said && machine.snapshot?.panes.find((listed) => listed.pane_id === said.pane_id);
+    if (due === "wait" || (due === "now" && !pane)) return;
+    held.current.delete(key);
+    if (due === "never" || !said || !pane) return;
+    const epoch = said.finish_epoch ?? machine.snapshot?.finish_epoch;
+    if (epoch && said.finish_id && (loadSeen(machine.id, epoch)[said.pane_id] ?? 0) >= said.finish_id) return;
+    waiting.tell(machine, pane, said.finish_alert);
+  }, []);
   const dropAsked = useCallback((machineId?: string) => {
     for (const [key, waiting] of asked.current) if (machineId === undefined || waiting.machineId === machineId) settleAsked(key, null);
+    for (const [key, waiting] of held.current) if (machineId === undefined || waiting.machineId === machineId) held.current.delete(key);
   }, []);
   // a device locked out is told nothing more
   useEffect(() => () => { dropAsked(); }, [locked]);
@@ -149,6 +169,7 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
       if (!pane || statusToTell(pane) !== "blocked") settleAsked(key, null);
       else if (pane.agent_kind) settleAsked(key, { agentKind: pane.agent_kind });
     }
+    for (const [key, { machineId }] of held.current) if (machineId === machine.id) settleHeld(key, machine, listed.get(key));
   }, []);
   /**
    * Each connected PC's panes by its newest roster (no other can say that a pane is gone), and those `told` a status
@@ -165,6 +186,10 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     const after = paneStorageId(machineId, to);
     moved.current.set(before, after);
     agentPanes.current.moved(before, after);
+    const waiting = held.current.get(before);
+    if (!waiting) return;
+    held.current.delete(before);
+    held.current.set(after, waiting);
   }, []);
   /** Closes what is over among the alerts already up: one shown while no page was open, or for a pane that closed. */
   const tidyAlerts = useCallback((machines: readonly Machine[]) => {
@@ -227,19 +252,28 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
       settleAsked(key, null);
       if (pane) answered.current.add(pane);
     }
+    settleHeld(key, machine, message);
     if (!pane || !isNews(previous, status)) return;
-    const heard = () => !paneAlertsMuted(currentPaneMutes(), machine.id, message.pane_id) && alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name);
+    // the finish of an agent that finishes for the ones it gave tasks to counts as one after a long turn
+    const turnAs = (word?: string): number | null => status === "done" && word === "long" ? null : worked;
     // one rule for the card, the sound and the notification: what this device chose to hear
-    const tell = (surfaces: { inApp: boolean; notification: boolean }, agentKind?: string): boolean => {
-      if (!heard() || !dropletAllows(alertsRef.current, status, worked, agentKind)) return false;
+    const tell = (surfaces: { inApp: boolean; notification: boolean }, agentKind?: string, at = { machine, pane, turn: turnAs(message.finish_alert) }): boolean => {
+      const { machine, pane, turn } = at;
+      if (paneAlertsMuted(currentPaneMutes(), machine.id, pane.pane_id) || !alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name)) return false;
+      if (!dropletAllows(alertsRef.current, status, turn, agentKind)) return false;
       if (surfaces.inApp) {
         const kind = status === "blocked" ? "blocked" : status === "failed" ? "failed" : "done";
         dropIn(machine, pane, kind);
         chime(machine, pane, kind === "done" ? "done" : "blocked");
       }
-      if (surfaces.notification && alertsOnRef.current && !pushOnRef.current) void showPaneStatusNotification(message.pane_id, `${machine.name} · ${alertName(machine, pane)}`, status, () => takeNotificationTargetRef.current({ machine_id: machine.id, pane_id: message.pane_id, view: "chat", workspace_id: pane.workspace_id }), machine.id, pane.workspace_id, agentKind);
+      if (surfaces.notification && alertsOnRef.current && !pushOnRef.current) void showPaneStatusNotification(pane.pane_id, `${machine.name} · ${alertName(machine, pane)}`, status, () => takeNotificationTargetRef.current({ machine_id: machine.id, pane_id: pane.pane_id, view: "chat", workspace_id: pane.workspace_id }), machine.id, pane.workspace_id, agentKind);
       return true;
     };
+    if (status === "done") {
+      const due = finishDue(alertsRef.current, message.finish_alert);
+      if (due === "never") return;
+      if (due === "wait") { held.current.set(key, { machineId: machine.id, tell: (machine, pane, word) => { tell({ inApp: true, notification: true }, undefined, { machine, pane, turn: turnAs(word) }); } }); return; }
+    }
     const agentKind = answered.current.has(pane) ? undefined : pane.agent_kind;
     if (status !== "blocked" || agentKind) { tell({ inApp: true, notification: true }, agentKind); return; }
     // the card and the sound do not name what is asked: they wait only where this device chose the two apart
@@ -258,11 +292,13 @@ export function useAlertSignals({ locked, settings, selectionRef, drawerOpenRef,
     const key = paneStorageId(machine.id, message.pane_id);
     const worked = endedTurn(turnStartRef.current, lastTurnRef.current, key, Date.now());
     settleAsked(key, null);
+    held.current.delete(key);
     if (pane) agentPanes.current.see(key, pane);
     const agentRan = agentPanes.current.had(key);
     // the ID may name a new terminal next, whose agent is told by its status first
     agentPanes.current.delete(key);
     if (!pane || !agentRan || !alertPcAllowed(alertsRef.current, pcAlertKey(machine), machine.name)) return;
+    if (finishDue(alertsRef.current, pane.finish_alert) === "never") return;
     if (paneAlertsMuted(currentPaneMutes(), machine.id, message.pane_id) || !dropletAllows(alertsRef.current, "done", worked)) return;
     dropIn(machine, pane, "ended");
     chime(machine, pane, "done");

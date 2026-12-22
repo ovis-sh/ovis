@@ -609,18 +609,17 @@ it("Cancel ends the retry and clearing both caches does not restore it on reopen
   jest.useFakeTimers();
   await run.openPage();
   await run.settled(() => waitingForTheRead(run));
-  const armed = jest.getTimerCount();
   run.current().onCancel();
-  expect(jest.getTimerCount()).toBeLessThan(armed);
+  await run.settled(() => ["list", "empty"].includes(run.current().state.kind));
   jest.advanceTimersByTime(10 * 65_000);
   jest.useRealTimers();
-  expect([keys.length, joins(), run.navigations]).toEqual([1, 0, ["/"]]);
+  expect([keys.length, joins(), run.navigations]).toEqual([1, 0, []]);
 
   localStorage.clear();
   sessionStorage.clear();
   await run.openPage();
   expect(run.current().state).toMatchObject({ kind: "failed", failure: "not-added-yet" });
-  expect([keys.length, joins(), run.navigations]).toEqual([2, 0, ["/"]]);
+  expect([keys.length, joins(), run.navigations]).toEqual([2, 0, []]);
 }, 5000);
 
 it("a new PC that ends an account session with auth_failed says the device was removed without trying to pair", async () => {

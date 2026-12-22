@@ -41,6 +41,7 @@ import type { ToldSession } from "../approvals/hub.ts";
 import { processInDeepSleep, readProcessBirth } from "../platform/process-owner.ts";
 import { ConversationNotStarted, ConversationReadPending, ConversationUnavailable, openBound, readBound, type StreamSource } from "../agents/common/conversation-shared.ts";
 import { hermesTranscriptForPane } from "../agents/hermes/hermes.ts";
+import { isHermesForeground } from "../agents/hermes/hermes-process.ts";
 import { geminiResolveTranscript, isGeminiProcess } from "../agents/gemini/index.ts";
 import { isContextClear } from "../agents/common/transcript-records.ts";
 import { opencodeStartScreenUnused } from "../agents/common/start-screen.ts";
@@ -92,11 +93,21 @@ const NPM_ENTRIES: Partial<Record<string, RegExp>> = {
   pi: PI_NPM_ENTRY,
 };
 
+/**
+ * The agents whose own check reads the whole command, where a script's name alone does not tell. A Map: a program may
+ * give its pane any agent name, `toString` too, and that must find no check here.
+ */
+const OWN_CHECKS = new Map<string, (entry: { argv?: readonly string[] | null; argv0?: string | null; name?: string | null }) => boolean>([
+  ["omo", ({ argv }) => isOmoProcess(argv ?? [])],
+  ["hermes", isHermesForeground],
+]);
+
 export function agentProcesses<T extends { argv?: readonly string[] | null; argv0?: string | null; name?: string | null }>(processes: readonly T[], agent: string): T[] {
   const native = processes.filter((entry) => programName(entry.argv?.[0] ?? entry.argv0 ?? entry.name ?? "") === agent);
+  const ownCheck = OWN_CHECKS.get(agent);
   const interpreted = processes.filter((entry) => {
+    if (ownCheck) return ownCheck(entry);
     const argv = entry.argv ?? [];
-    if (agent === "omo") return isOmoProcess(argv);
     const runtime = programName(argv[0] ?? "");
     return ["node", "bun", "python", "python3"].includes(runtime) && programName(argv[1] ?? "") === agent
       || ["node", "bun"].includes(runtime) && NPM_ENTRIES[agent]?.test(argv[1] ?? "") === true;

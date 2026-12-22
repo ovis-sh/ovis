@@ -148,7 +148,7 @@ function placeOf(place: unknown): BrowserPlace {
 
 export function createBrowserApi(transport: OvisTransport, machineId = "local"): BrowserApi {
   const pc = assertValidMachineId(machineId);
-  const requests = browserRequests((url, init) => requestJson(transport, url, init));
+  const requests = browserRequests((url, init, name) => requestJson(transport, url, init, name));
   const workspaces = createWorkspacesApi(transport, pc);
   /** The pane the page is to stand beside; `made` for one made for it (`split`, `tab`), which goes again if the page is refused. */
   const paneFor = async (paneId: string, place: BrowserPlace, signal?: AbortSignal): Promise<{ pane: string; made: boolean }> => {
@@ -223,7 +223,7 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
         panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement: "pane", ...(profile !== undefined ? { profile } : {}) }, signal);
       } catch (error) {
         // the split or tab made for a page the server refused is no one's: it goes, and the refusal is told
-        if (made) await sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: beside }).catch(() => undefined);
+        if (made) await sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: beside }, undefined, "terminals.close").catch(() => undefined);
         throw error;
       }
       const owner = panel.owners.find((held) => held.pane_id === beside);

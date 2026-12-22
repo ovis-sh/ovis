@@ -134,8 +134,8 @@ export interface OtherPcsDeps {
    * PC turned this device away after it was in, so no later attempt can do better.
    */
   open(serverId: string, signal: AbortSignal, fatal: (error: Error) => void, candidate: OtherPcCandidate): Promise<OtherPcTransport>;
-  /** subscribes to the PC's machine events over its session, for the row `machineId` */
-  events(machineId: string, transport: OtherPcTransport, events: OtherPcEvents): () => void;
+  /** subscribes to the PC's machine events over its session, for the row `machineId`; `read` asks that PC for its roster now */
+  events(machineId: string, transport: OtherPcTransport, events: OtherPcEvents): (() => void) & { readonly read?: () => void };
   readonly hidden: () => boolean;
   readonly now?: () => number;
   onVisibility(listener: () => void): () => void;
@@ -154,7 +154,7 @@ interface Connection {
   readonly abort: AbortController;
   opening?: Promise<OtherPcTransport>;
   transport: OtherPcTransport | null;
-  stopEvents: (() => void) | null;
+  stopEvents: ReturnType<OtherPcsDeps["events"]> | null;
   stopRoute?: () => void;
   /** the PC's own entry of its roster, once its event stream sent one */
   self: Machine | null;
@@ -242,6 +242,17 @@ export class OtherPcs {
   onPush(listener: (row: Machine) => void): () => void {
     this.pushListeners.add(listener);
     return () => { this.pushListeners.delete(listener); };
+  }
+
+  /** Whether the PC pushes its roster now: its stream is up, and no reads stand in for it. */
+  pushes(machineId: string): boolean {
+    const connection = this.connections.get(machineId);
+    return connection?.live === true && !connection.polling;
+  }
+
+  /** Reads the PC's roster once, now, over the session this page has with it; one with no session sends it as it opens. */
+  readRoster(machineId: string): void {
+    this.connections.get(machineId)?.stopEvents?.read?.();
   }
 
   onMachineMessage(listener: MachineMessageListener): () => void {

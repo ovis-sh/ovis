@@ -8,15 +8,17 @@ import { Droplet } from "../components/Droplet.tsx";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { dismissPaneNotifications, showPaneStatusNotification, showTestNotification } from "./notifications.ts";
 import type { MachineSessionRegistry } from "./machineSession.ts";
+import { setPaneMutes } from "./paneMutes.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { installOtherPcs, OtherPcs, otherPcId, withOtherPcs, type OtherPcEvents, type OtherPcTransport } from "./relay/otherPcs.ts";
+import { saveSeen } from "./seenFinishes.ts";
 import type { Settings } from "./settings-model.ts";
 import { SettingsProvider } from "./settings.ts";
 import { useAlertSignals } from "./useAlertSignals.ts";
 import { useRosterEvents, useRosterLoader } from "./useMachineRoster.ts";
 
 /** What the desktop holds and what the page does about it: the real hook and libs in happy-dom, with a stand-in for the browser's notifications. */
-type Data = { pane_id?: string; machine_id?: string; alert_id?: string; kind?: string };
+type Data = { pane_id?: string; workspace_id?: string; machine_id?: string; alert_id?: string; kind?: string };
 interface Shown { tag: string; title: string; body: string; data: Data; close: () => void }
 let page: Page;
 let tray: Shown[];
@@ -254,6 +256,137 @@ describe("one rule for the card, the sound and the page's own notification", () 
       expect(told()).toEqual([]);
     });
   }
+
+  describe.each([["front", () => cards.map(({ kind }) => kind as string)], ["away", () => tray.map(({ data }) => data.kind)]] as const)("the finish of an agent that works for another agent (window %s)", (state, told) => {
+    const EVERY = { ...DEFAULT_ALERTS, done: "always" } as const;
+    async function finished(word: string | undefined, prefs: AlertPrefs = EVERY, extra: object = {}) {
+      windowIs(state);
+      const api = await signals(prefs);
+      api.roster(machine("working"));
+      api.status(machine("working"), status("done", { finish_alert: word, ...extra }));
+      await settle();
+      return api;
+    }
+
+    it("is not told while the other goes on with it", async () => {
+      const api = await finished("told");
+      api.status(machine("done", { finish_alert: "told" }), status("done", { finish_alert: "told" }));
+      api.roster(machine("done", { finish_alert: "told" }));
+      api.exit(machine("done", { finish_alert: "told" }));
+      await settle();
+      expect(told()).toEqual([]);
+    });
+
+    it("is told on a device that asked for it", async () => {
+      await finished("told", { ...EVERY, workers: true });
+      expect(told()).toEqual(["done"]);
+    });
+
+    it("is told where the word is one the page does not know", async () => {
+      await finished("a later version's");
+      expect(told()).toEqual(["done"]);
+    });
+
+    it.each([
+      ["a frame says it is anybody's", (api: Awaited<ReturnType<typeof signals>>) => { api.status(machine("done"), status("done")); }, ["done"]],
+      ["a roster says so", (api: Awaited<ReturnType<typeof signals>>) => { api.roster(machine("done")); }, ["done"]],
+      ["the other went back to work", (api: Awaited<ReturnType<typeof signals>>) => { api.status(machine("done"), status("done", { finish_alert: "told" })); api.status(machine("done"), status("done")); }, []],
+      ["somebody saw it", (api: Awaited<ReturnType<typeof signals>>) => { api.status(machine("done"), status("idle")); api.status(machine("idle"), status("idle")); }, []],
+      ["the pane is gone", (api: Awaited<ReturnType<typeof signals>>) => { api.roster({ ...machine("done"), snapshot: { workspaces: [], tabs: [], panes: [] } } as unknown as Machine); api.roster(machine("done")); }, []],
+    ] as const)("waits for the other, until %s", async (_when, happens, then) => {
+      const api = await finished("held");
+      api.status(machine("done", { finish_alert: "held" }), status("done", { finish_alert: "held" }));
+      await settle();
+      expect(told()).toEqual([]);
+      happens(api);
+      await settle();
+      expect(told()).toEqual([...then]);
+    });
+
+    it("waits on at the pane's new ID", async () => {
+      const api = await finished("held");
+      const there = (word?: string): Machine => machine("done", { pane_id: "w2:p1", finish_alert: word } as Partial<HerdrPane>);
+      api.moved("w1:p1", "w2:p1");
+      api.roster(there("held"));
+      await settle();
+      expect(told()).toEqual([]);
+      api.roster(there());
+      await settle();
+      expect(told()).toEqual(["done"]);
+    });
+
+    it("names the pane by the ID it has as it is told", async () => {
+      const api = await finished("held");
+      const there = machine("done", { pane_id: "w2:p1", workspace_id: "w2" } as Partial<HerdrPane>);
+      api.moved("w1:p1", "w2:p1");
+      api.status(there, { ...status("done"), pane_id: "w2:p1" });
+      await settle();
+      expect(state === "front" ? cards.map(({ paneId }) => paneId) : tray.map(({ tag, data }) => [tag, data.pane_id, data.workspace_id])).toEqual(
+        state === "front" ? ["w2:p1"] : [[paneNotificationTag("w2:p1", "local"), "w2:p1", "w2"]]);
+    });
+
+    it("is told once the roster lists the pane where it is now, when the word comes before that", async () => {
+      const api = await finished("held");
+      api.moved("w1:p1", "w2:p1");
+      api.status(machine("done", { finish_alert: "held" }), { ...status("done"), pane_id: "w2:p1" });
+      await settle();
+      expect(told()).toEqual([]);
+      api.roster(machine("done", { pane_id: "w2:p1", workspace_id: "w2" } as Partial<HerdrPane>));
+      await settle();
+      expect(told()).toEqual(["done"]);
+      if (state === "away") expect(tray.map(({ data }) => [data.pane_id, data.workspace_id])).toEqual([["w2:p1", "w2"]]);
+    });
+
+    it("is quiet where the pane is muted under its new ID", async () => {
+      const api = await finished("held");
+      api.moved("w1:p1", "w2:p1");
+      setPaneMutes(["w2:p1"]);
+      api.status(machine("done", { pane_id: "w2:p1" } as Partial<HerdrPane>), { ...status("done"), pane_id: "w2:p1" });
+      await settle();
+      setPaneMutes([]);
+      expect(told()).toEqual([]);
+    });
+
+    it("is not told once somebody read it", async () => {
+      const api = await finished("held", EVERY, { finish_id: 4, finish_epoch: "e1" });
+      saveSeen("local", "e1", "w1:p1", 4);
+      api.status(machine("done", { finish_id: 4 }), status("done", { finish_id: 4, finish_epoch: "e1" }));
+      await settle();
+      expect(told()).toEqual([]);
+    });
+
+    it("rings for a terminal that ended before the other went on", async () => {
+      const api = await finished("held");
+      api.exit(machine("done", { finish_alert: "held" }));
+      await settle();
+      expect(told()).toEqual(["ended"]);
+    });
+
+    it("counts as one after a long turn for the agent that finishes for its workers", async () => {
+      windowIs(state);
+      const api = await signals();
+      api.roster(machine("idle"));
+      api.status(machine("idle"), status("working"));
+      api.workedFor(3_000);
+      api.status(machine("working"), status("done", { finish_alert: "long" }));
+      await settle();
+      expect(told()).toEqual(["done"]);
+    });
+
+    it.each([["long", ["done"]], [undefined, []]] as const)("counts as %s for how long its turn was once it waited no more", async (word, then) => {
+      windowIs(state);
+      const api = await signals();
+      api.roster(machine("idle"));
+      api.status(machine("idle"), status("working"));
+      api.workedFor(3_000);
+      api.status(machine("working"), status("done", { finish_alert: "held" }));
+      await settle();
+      expect(told()).toEqual([]);
+      api.status(machine("done"), status("done", { finish_alert: word }));
+      await settle();
+      expect(told()).toEqual([...then]);
+    });
+  });
 
   it("names a permission as the push does", async () => {
     windowIs("away");

@@ -17,6 +17,7 @@ import {
   alertPcAllowed,
   blockedAlertKind,
   DEFAULT_ALERTS,
+  finishDue,
   paneNotificationTag,
   pcNotificationTag,
   pushPaneTitle,
@@ -30,16 +31,11 @@ import { writePrivateState } from "../../platform/private-state.ts";
 export { defaultStateDir } from "../../platform/update-state.ts";
 import { PushTopics } from "./push-topics.ts";
 import { ALERT_CLOCK, AlertRun, type AlertTry, type AlertTryNow } from "./alert-run.ts";
-import { alertTitle, classifyFailure, DEFAULT_ALERT_TIMING, DEFAULT_SUBJECT, DELIVERY_LIMIT, DELIVERY_TTL_MS, type DeliveryRecord, endedMessage, failedMessage, FOCUSED_ALERT_WAIT_MS, mayTakeLater, normalizeEndpoint, onPc, parseSubscription, placeOf, PUSH_EXTRA_KEYS, PUSH_TIMEOUT_MS, pushTtlSeconds, pushUrgency, type PushDelivery, type PushService, type PushServiceOptions, type PushSubscriptionRecord, readJson, readPrivateJson, readActions, RELAY_ENDPOINT_PATH, RELAY_MAX_BODY_BYTES, RETIRED_LIMIT, retryAfterMs, type RetiredMark, samePhoneApp, type Scheduled, statusMessage, storedSubscription, type VapidKeys, writeJsonPrivate } from "./push-payload.ts";
-import { parseQuestions, QuestionBook, type QuestionFacts, type SavedQuestion } from "./question-book.ts";
+import { alertDelays, alertTitle, classifyFailure, DEFAULT_ALERT_TIMING, DEFAULT_SUBJECT, DELIVERY_LIMIT, DELIVERY_TTL_MS, type DeliveryRecord, endedMessage, expire, failedMessage, FOCUSED_ALERT_WAIT_MS, mayTakeLater, normalizeEndpoint, onPc, parseSubscription, placeOf, PUSH_TIMEOUT_MS, pushTtlSeconds, pushUrgency, type PushDelivery, type PushService, type PushServiceOptions, type PushSubscriptionRecord, readJson, readPrivateJson, readActions, readExtraKeys, readQuestions, RELAY_ENDPOINT_PATH, RELAY_MAX_BODY_BYTES, RETIRED_LIMIT, retryAfterMs, type RetiredMark, samePhoneApp, type Scheduled, statusMessage, storedSubscription, type VapidKeys, writeJsonPrivate } from "./push-payload.ts";
+import { QuestionBook, type QuestionFacts } from "./question-book.ts";
 
 /** Begins the alert webhook's name among the devices a question is still to be told to; its destination is the rest. */
 const WEBHOOK = "webhook:";
-
-function readQuestions(path: string): SavedQuestion[] {
-  // an unreadable file only means that what waits now is told once more
-  try { return parseQuestions(readJson(path)); } catch { return []; }
-}
 
 export function createPushService(options: PushServiceOptions): PushService {
   const vapidPath = join(options.stateDir, "vapid.json");
@@ -85,21 +81,7 @@ export function createPushService(options: PushServiceOptions): PushService {
 
   /** The key pair `endpoint` was made for: one of push-keys.json's, else this server's own. */
   function keysFor(endpoint: string): VapidKeys {
-    if (extraKeys === null) {
-      extraKeys = new Map();
-      const path = join(options.stateDir, PUSH_EXTRA_KEYS);
-      try {
-        const stored = readJson(path) as { keys?: unknown } | undefined;
-        for (const entry of Array.isArray(stored?.keys) ? stored.keys as unknown[] : []) {
-          const { publicKey, privateKey, endpoints } = (entry ?? {}) as { publicKey?: unknown; privateKey?: unknown; endpoints?: unknown };
-          if (typeof publicKey !== "string" || typeof privateKey !== "string" || !Array.isArray(endpoints)) continue;
-          for (const at of endpoints) if (typeof at === "string") extraKeys.set(at, { publicKey, privateKey });
-        }
-      } catch (error) {
-        // those subscriptions are then signed with vapid.json's key, which their push service refuses
-        console.error(`Cannot read ${path} (${(error as NodeJS.ErrnoException).code ?? "not JSON"}); subscriptions taken over from another state dir get no alerts until their devices subscribe again`);
-      }
-    }
+    extraKeys ??= readExtraKeys(options.stateDir);
     return extraKeys.get(endpoint) ?? keys();
   }
   const keyFingerprint = (keys: PushSubscriptionRecord["keys"]): string => createHash("sha256").update(`${keys.p256dh}.${keys.auth}`).digest("base64url");
@@ -140,17 +122,6 @@ export function createPushService(options: PushServiceOptions): PushService {
       }
     }
     return subscriptions;
-  }
-
-  function expire<T>(entries: Map<string, T>, at: (entry: T) => number, ttl: number): boolean {
-    const cutoff = (options.now ?? Date.now)() - ttl;
-    let changed = false;
-    for (const [key, entry] of entries) {
-      if (at(entry) > cutoff) continue;
-      entries.delete(key);
-      changed = true;
-    }
-    return changed;
   }
 
   /**
@@ -217,7 +188,7 @@ export function createPushService(options: PushServiceOptions): PushService {
 
   function deliveryStore(): Map<string, DeliveryRecord> {
     if (deliveries) {
-      if (expire(deliveries, (record) => record.at, DELIVERY_TTL_MS)) persistDeliveries();
+      if (expire(deliveries, (record) => record.at, (options.now ?? Date.now)() - DELIVERY_TTL_MS)) persistDeliveries();
       return deliveries;
     }
     deliveries = new Map();
@@ -596,27 +567,24 @@ export function createPushService(options: PushServiceOptions): PushService {
     return alertKindAllowed(prefs, kind) && alertPcAllowed(prefs, ...pcKeys(machineId));
   };
 
-  function delayFor(prefs: AlertPrefs, status: AgentStatus, worked: number | null): number | null {
-    if (status === "blocked") return alertKindAllowed(prefs, "input") || alertKindAllowed(prefs, "permission") ? timing.short : null;
-    if (status !== "done" || prefs.done === "off") return null;
-    if (prefs.done === "always") return timing.short;
-    return worked === null || worked >= timing.longTurn ? timing.long : null;
-  }
+  const delayFor = alertDelays(timing);
 
   const windowInUse = (): boolean => options.inUse?.() === true;
 
-  type Send = (to: readonly PushSubscriptionRecord[], now: AlertTryNow, delay: number, pane: Scheduled) => Promise<AlertTry<PushSubscriptionRecord>>;
+  /** Devices whose alert waits alike. `workers`: they chose to hear a finish that another agent hears of too (finishDue). */
+  interface Group { readonly delay: number; readonly workers: boolean; readonly to: PushSubscriptionRecord[] }
+  type Send = (to: readonly PushSubscriptionRecord[], now: AlertTryNow, group: Group, pane: Scheduled) => Promise<AlertTry<PushSubscriptionRecord>>;
 
   function track(work: Promise<void>): void {
     const settled = work.catch(() => undefined).finally(() => { inFlight.delete(settled); });
     inFlight.add(settled);
   }
 
-  function schedule(key: string, machineId: string, paneId: string, groups: Map<number, PushSubscriptionRecord[]>, send: Send, about: { questionAt?: symbol | undefined; finish?: boolean } = {}): void {
+  function schedule(key: string, machineId: string, paneId: string, groups: readonly Group[], send: Send, about: { questionAt?: symbol | undefined; finish?: boolean } = {}): void {
     const current = machineId === "local" ? options.localLifetime?.() : undefined;
     const heldUntil = clock.now() + FOCUSED_ALERT_WAIT_MS;
     const runs: AlertRun<PushSubscriptionRecord>[] = [];
-    let open = groups.size;
+    let open = groups.length;
     const entry: Scheduled = {
       key, machineId, paneId, ...(about.questionAt === undefined ? {} : { questionAt: about.questionAt }), silenced: false,
       cancel: () => { for (const run of runs) run.cancel(); },
@@ -625,13 +593,14 @@ export function createPushService(options: PushServiceOptions): PushService {
     };
     waiting.set(key, entry);
     unsent.add(entry);
-    for (const [delay, to] of groups) {
+    for (const group of groups) {
       const run = new AlertRun<PushSubscriptionRecord>({
         clock, retries: timing.retries, heldUntil, track,
         inUse: windowInUse,
+        waits: () => about.finish === true && options.linked?.(machineId) !== false && finishDue(group, options.finishAlert?.(machineId, entry.paneId)) === "wait",
         standing: () => current?.() !== false && !entry.silenced,
         about: () => changes.get(entry.key),
-        send: (group, attempt) => send(group, attempt, delay, entry),
+        send: (to, attempt) => send(to, attempt, group, entry),
         over: () => {
           open -= 1;
           if (open > 0) return;
@@ -640,7 +609,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         },
       });
       runs.push(run);
-      track(run.start(to, delay));
+      track(run.start(group.to, group.delay));
     }
   }
 
@@ -724,24 +693,34 @@ export function createPushService(options: PushServiceOptions): PushService {
   /** `worked`: how long the turn that ended took, where it is known. `only`: those a question is still to be told to */
   function alertFor(key: string, machineId: string, paneId: string, status: AgentStatus, worked: number | null, only?: readonly string[]): void {
     if (muted(machineId, paneId)) return;
-    const groups = new Map<number, PushSubscriptionRecord[]>();
+    const finish = (at: string) => status === "done" ? options.finishAlert?.(machineId, at) : undefined;
+    // a turn of unknown length counts as a long one, and so does one that ends the work of others: one held may yet
+    let turn = finish(paneId) === "long" ? null : worked;
+    const groups: Group[] = [];
+    const groupFor = (prefs: AlertPrefs): Group | null => {
+      const delay = delayFor(prefs, status, finish(paneId) === "held" ? null : turn);
+      if (delay === null) return null;
+      const workers = status === "done" && prefs.workers === true;
+      const known = groups.find((group) => group.delay === delay && group.workers === workers);
+      if (known) return known;
+      const group: Group = { delay, workers, to: [] };
+      groups.push(group);
+      return group;
+    };
     for (const subscription of ringing()) {
       const prefs = subscription.alerts ?? DEFAULT_ALERTS;
-      if (!alertPcAllowed(prefs, ...pcKeys(machineId)) || only?.includes(deviceName(subscription)) === false) continue;
-      const delay = delayFor(prefs, status, worked);
-      if (delay !== null) groups.set(delay, [...(groups.get(delay) ?? []), subscription]);
+      if (alertPcAllowed(prefs, ...pcKeys(machineId)) && only?.includes(deviceName(subscription)) !== false) groupFor(prefs)?.to.push(subscription);
     }
     const hookPrefs = options.webhook?.prefs() ?? null;
     const hookName = webhookName();
-    const hookDelay = hookPrefs === null || only?.includes(hookName) === false ? null : delayFor(hookPrefs, status, worked);
-    if (hookDelay !== null && !groups.has(hookDelay)) groups.set(hookDelay, []);
-    if (groups.size === 0) return;
+    const hookGroup = hookPrefs === null || only?.includes(hookName) === false ? null : groupFor(hookPrefs);
+    if (groups.length === 0) return;
     // the destination the alert arose for: one set before the timer fires was not there to be told
     const hookAt = options.webhook?.generation();
     const statusAt = changes.get(key);
     /** the question's own alert reached `who`, and the pane, under whichever ID by now, has not asked another since */
     const told = (who: string): void => { if (status === "blocked") for (const [pane, at] of changes) if (at === statusAt) questions.told(pane, who); };
-    schedule(key, machineId, paneId, groups, async (to, { first, overtime, stopped }, delay, pane) => {
+    schedule(key, machineId, paneId, groups, async (to, { first, overtime, stopped }, group, pane) => {
       if (muted(machineId, pane.paneId) || (overtime && changes.get(pane.key) !== statusAt)) return [];
       // only this PC's prompts are read here, and only a question's alert carries buttons
       const reading = status === "blocked" && machineId === "local" ? readActions(options.lookupPrompt, pane.paneId) : Promise.resolve(null);
@@ -750,11 +729,18 @@ export function createPushService(options: PushServiceOptions): PushService {
       // a question whose pane changed while its prompt was read: the next asking's alert, under the same tag, holds what
       // the pane asks now, and this one's buttons must not replace it. A finish already under way still goes out
       if ((status === "blocked" || overtime || !first) && changes.get(pane.key) !== statusAt) return [];
-      if (!overtime && options.inUse?.()) return "held";
+      // asked anew for each try: the agent that gave the task may have gone back to work, or be gone
+      const word = finish(pane.paneId);
+      const due = finishDue(group, word);
+      if (due === "never") return [];
+      if (due === "wait" ? !overtime || options.linked?.(machineId) !== false : !overtime && options.inUse?.()) return "held";
+      if (word === "long") turn = null;
       const kind: AlertKind = status === "blocked" ? blockedAlertKind(agentKind) : "done";
-      // a device that dropped out meanwhile is not written to, nor one that does not want this kind, or so short a turn's finish
-      const live = stillRegistered(to).filter((subscription) => wants(subscription, kind, machineId) && delayFor(subscription.alerts ?? DEFAULT_ALERTS, status, worked) !== null);
-      const hook = first && delay === hookDelay && options.webhook?.wants(kind) === true;
+      // a device that dropped out meanwhile is not written to, nor one that does not want this kind, or such a finish, any more
+      const still = (prefs: AlertPrefs): boolean => delayFor(prefs, status, turn) !== null && finishDue(prefs, word) !== "never";
+      const live = stillRegistered(to).filter((subscription) => wants(subscription, kind, machineId) && still(subscription.alerts ?? DEFAULT_ALERTS));
+      const hookNow = first && group === hookGroup ? options.webhook?.prefs() ?? null : null;
+      const hook = hookNow !== null && still(hookNow) && options.webhook?.wants(kind) === true;
       if (live.length === 0 && !hook) return [];
       const sent = pane.sent === true;
       pane.sent = true;
@@ -1085,7 +1071,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const hooked = options.webhook?.wants("error") === true;
       if (to.length === 0 && !hooked) return;
       const hookAt = options.webhook?.generation();
-      schedule(key, machineId, paneId, new Map([[timing.short, to]]), async (group, { first, overtime, stopped }, _delay, pane) => {
+      schedule(key, machineId, paneId, [{ delay: timing.short, workers: false, to }], async (group, { first, overtime, stopped }, _group, pane) => {
         if (muted(machineId, pane.paneId)) return [];
         const at = changes.get(pane.key);
         const { title } = await lookUp(pane, machineId);
@@ -1104,7 +1090,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       if (failedBeforeQueuedTurn) waiting.delete(key);
     },
 
-    async onEnded(paneId, machineId = "local") {
+    async onEnded(paneId, machineId = "local", finish) {
       const key = paneStorageId(machineId, paneId);
       callOff(key);
       questions.over(key);
@@ -1115,18 +1101,18 @@ export function createPushService(options: PushServiceOptions): PushService {
       // the ID may name a new terminal next, whose agent is told by its status first
       agentPanes.delete(key);
       if (!agentRan || muted(machineId, paneId)) return;
-      const to = ringing().filter((subscription) => {
-        const prefs = subscription.alerts ?? DEFAULT_ALERTS;
-        return alertKindAllowed(prefs, "ended") && alertPcAllowed(prefs, ...pcKeys(machineId));
-      });
-      const hook = options.webhook?.wants("ended") === true;
+      // what the pane worked on was told to the agent that goes on with it. One that has not gone back to work never may
+      const heard = (prefs: AlertPrefs | null | undefined): boolean => finishDue(prefs ?? DEFAULT_ALERTS, finish) === "never";
+      const wanted = (subscription: PushSubscriptionRecord): boolean => wants(subscription, "ended", machineId) && !heard(subscription.alerts);
+      const to = ringing().filter(wanted);
+      const hook = options.webhook?.wants("ended") === true && !heard(options.webhook.prefs());
       if (to.length === 0 && !hook) return;
       const hookAt = options.webhook?.generation();
       // the pane may already be gone from herdr: the seeded title is what is left
       const message = endedMessage(paneId, titles.get(key) ?? paneId);
       await announce({
         message: { ...message, ...where(key, machineId), tag: paneNotificationTag(paneId, machineId) },
-        urgency: pushUrgency("ended"), to, wanted: (subscription) => wants(subscription, "ended", machineId) && !muted(machineId, paneId), inUse: windowInUse, key,
+        urgency: pushUrgency("ended"), to, wanted: (subscription) => wanted(subscription) && !muted(machineId, paneId), inUse: windowInUse, key,
         hook: hook ? () => tellWebhook(key, machineId, paneId, message, hookAt) : undefined,
       });
     },

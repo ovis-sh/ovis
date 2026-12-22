@@ -18,6 +18,7 @@ import * as processStart from "../../platform/process-start.ts";
 import { processStartedAt } from "../../platform/process-start.ts";
 import * as kiro from "./kiro-terminal.ts";
 import * as tmux from "./tmux-terminal.ts";
+import * as lockedFiles from "../../platform/windows-locked-files.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
 import * as windows from "../../platform/windows-processes.ts";
 import * as herdr from "../../herdr/client.ts";
@@ -687,7 +688,7 @@ it.each([
     spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text: "", format: "text", source: "recent", truncated: false }),
     spyOn(windows, "tryWindowsProcessTable").mockResolvedValue(rows),
     spyOn(windows, "windowsProcessStarted").mockImplementation(pid => starts.get(pid)),
-    spyOn(restartManager, "windowsFileUsers").mockImplementation(paths => paths.some(file => file.endsWith(held.slice(home.length)) || file.endsWith("state_5.sqlite"))
+    spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async paths => paths.some(file => file.endsWith(held.slice(home.length)) || file.endsWith("state_5.sqlite"))
       ? [{ pid: 1004, started: BigInt(holderStart + 11_644_473_600_000) * 10_000n }] : []),
   ];
   const platform = process.platform;
@@ -729,7 +730,7 @@ it.each([
   using _info = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: root, foreground_processes: [launcher] });
   using _table = spyOn(windows, "tryWindowsProcessTable").mockResolvedValue(rows);
   using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
-  using _users = spyOn(restartManager, "windowsFileUsers").mockReturnValue([{ pid: 1004, started: 11_644_473_600_130n * 10_000n }]);
+  using _users = spyOn(restartManager, "windowsFileUsersAsync").mockResolvedValue([{ pid: 1004, started: 11_644_473_600_130n * 10_000n }]);
   const platform = process.platform;
   Object.defineProperty(process, "platform", { value: "win32" });
   windows.forgetWindowsProcessTable();
@@ -759,7 +760,8 @@ it.each(["display", "history"])("withholds a Windows %s page when the writer PID
   using _read = spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text, format: "text", source: "detection", truncated: false });
   using _table = spyOn(windows, "tryWindowsProcessTable").mockImplementation(async () => [{ ...writer }]);
   using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => pid === writer.pid ? writer.started : 90);
-  using _users = spyOn(restartManager, "windowsFileUsers").mockImplementation(paths => {
+  using _locks = spyOn(lockedFiles, "windowsLockedFilesAsync").mockResolvedValue([{ name: `${thread}.lock`, changed: 1 }]);
+  using _users = spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async paths => {
     const owner = paths.some(file => file.endsWith("state_5.sqlite")) ? { pid: tui.pid, started: 90 } : writer;
     return [{ pid: owner.pid, started: BigInt(owner.started + 11_644_473_600_000) * 10_000n }];
   });
@@ -861,7 +863,7 @@ it.each([
     spyOn(herdr, "agentGet").mockResolvedValue({ pane_id: root, agent: "codex", cwd: root } as Awaited<ReturnType<typeof herdr.agentGet>>),
     spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: root, foreground_processes: [replaced && reads++ > 0 ? next : codex] }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>),
     spyOn(herdr, "paneRead").mockResolvedValue({ text: "" } as Awaited<ReturnType<typeof herdr.paneRead>>),
-    spyOn(restartManager, "windowsFileUsers").mockImplementation((paths) => paths.some((file) => file.endsWith(held.slice(home.length))) ? [{ pid: codex.pid, started: 1n }] : []),
+    spyOn(restartManager, "windowsFileUsersAsync").mockImplementation(async (paths) => paths.some((file) => file.endsWith(held.slice(home.length))) ? [{ pid: codex.pid, started: 1n }] : []),
   ];
   const platform = process.platform;
   Object.defineProperty(process, "platform", { value: "win32" });
@@ -5216,6 +5218,19 @@ describe("a Codex pane keeps its conversation beside a second Codex that only st
     elsewhereThread(started, []);
     await loaded(started);
     screen = finished(longPrompt, renderedShown, "7:05 PM");
+    expect(await resolve()).toBe(path);
+  });
+
+  heldIt("keeps the pane's own of two loaded here under its Worked for row, with another loaded in another folder", async () => {
+    foreground = [{ pid: 2147483644, argv: ["/usr/bin/codex"] }];
+    writeRollout(path, thread, turn("t1", longPrompt, answer));
+    startSecondCodex(turn("t9", "Something else", "An answer of its own that no other conversation gave, long enough to be told apart from every one of them."), -5);
+    const elsewhere = "01a16b22-7e1f-7072-8897-d5e46a0d5f7e";
+    elsewhereThread(elsewhere, turn("x1", "Another thing", "Unrelated."));
+    await loaded(thread);
+    await loaded(secondThread);
+    await loaded(elsewhere);
+    screen = finished(longPrompt, answer, "7:05 PM");
     expect(await resolve()).toBe(path);
   });
 

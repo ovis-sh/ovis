@@ -7,9 +7,20 @@ import { HERDR_TOO_OLD, HOME_REFUSALS, homeUnsafe, toolMissing } from "../../../
 import { UNSUPPORTED_HOST } from "../../../host/services/machines/remote-host.ts";
 import { MIN_HERDR_VERSION } from "../../../host/herdr/version.ts";
 import { RemoteResponseInvalid, RemoteResponseTooLarge } from "../../../host/platform/remote-json.ts";
-import { failureReason, machineErrorText, offersRetry, saysHerdrAway, setupErrorLines, setupStepText, sshFailure, uploadFailure, userErrorMessage, userFailure } from "./userError.ts";
+import { failureReason, machineErrorText, offersRetry, saidReason, saysHerdrAway, setupErrorLines, setupStepText, sshFailure, uploadFailure, userErrorMessage, userFailure } from "./userError.ts";
 
 const api = (status: number, detail = "herdr said no") => new ApiError("/api/x", status, detail, null);
+
+describe("saidReason", () => {
+  afterEach(() => setCurrentLanguage("en"));
+  it("words a code in the language of the notice it goes into, also once the app's has changed", () => {
+    const closed = new ApiError("/api/tab/create", 400, "cwd cannot be opened (EACCES)", "permission_denied");
+    setCurrentLanguage("ko");
+    expect(saidReason(closed, (key, vars) => translate("en", key, vars))).toBe("This folder cannot be opened.");
+    expect(saidReason(closed, (key, vars) => translate("ko", key, vars))).toBe("이 폴더를 열 수 없습니다.");
+    expect(saidReason(api(404), (key, vars) => translate("ko", key, vars))).toBe("herdr said no");
+  });
+});
 
 describe("userErrorMessage", () => {
   afterEach(() => setCurrentLanguage("en"));

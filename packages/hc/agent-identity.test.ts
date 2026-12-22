@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../protocol/opencode-session.ts";
 import { paneAgent, paneSession, reportedStatus, titleStatus } from "./agent-identity.ts";
-import { earlierHermesLauncher, hermesLauncherArgv } from "../../apps/host/fixtures/hermes-installed-launcher.ts";
+import { isHermesForeground } from "../../apps/host/agents/hermes/hermes-process.ts";
+import { earlierHermesLauncher, hermesLauncherArgv, hermesRelaunchedArgv } from "../../apps/host/fixtures/hermes-installed-launcher.ts";
 
 describe("which agent a pane runs", () => {
   it("takes the app the program reported, in herdr's names", () => {
@@ -42,6 +43,81 @@ describe("which agent a pane runs", () => {
     expect(paneAgent({ foreground: [...hermesLauncherArgv, "--print-runtime-command"] }, "linux")).toBeNull();
     expect(paneAgent({ foreground: [...python, "from hermes_cli.main import main; main()"] }, "linux")).toBeNull();
     expect(paneAgent({ foreground: ["node", "-I", "-c", source] }, "linux")).toBeNull();
+  });
+
+  it("names Hermes as it goes on after an update, and no other code run that way (#7040)", () => {
+    const script = "/home/u/.hermes/hermes-agent/venv/bin/hermes";
+    for (const argv of [hermesRelaunchedArgv(), hermesRelaunchedArgv(["chat"]), hermesRelaunchedArgv(["-q", "it's"]), hermesRelaunchedArgv([], { marked: false }),
+      hermesRelaunchedArgv([], { script }), hermesRelaunchedArgv(["chat"], { script, marked: false })]) {
+      expect([argv.at(-1)!.slice(0, 160), paneAgent({ foreground: argv }, "linux")]).toEqual([argv.at(-1)!.slice(0, 160), "hermes"]);
+      expect(paneAgent({ foreground: argv }, "macos")).toBe("hermes");
+    }
+    const [python, , , , code] = hermesRelaunchedArgv();
+    const byScript = hermesRelaunchedArgv([], { script }).at(-1)!;
+    for (const argv of [
+      hermesRelaunchedArgv(["--run-module", "http.server"]),
+      hermesRelaunchedArgv([], { script: "/home/u/bin/forge" }),
+      [python!, "-I", "-c", code!],
+      [python!, "-I", "-I", "-c", `${code!}; print(1)`],
+      [python!, "-I", "-I", "-c", code!.replace("sys._hermes_relaunched = True", "sys.exit(0)")],
+      [python!, "-I", "-I", "-c", code!.replace("hermes_cli.main", "unrelated.main")],
+      [python!, "-I", "-c", `${byScript}; print(1)`],
+      [python!, "-I", "-c", byScript.replace("run_name='__main__'", "run_name='probe'")],
+      ["/bin/bash", "-I", "-I", "-c", code!],
+    ]) {
+      expect([argv.at(-1)!.slice(-160), paneAgent({ foreground: argv }, "linux")]).toEqual([argv.at(-1)!.slice(-160), null]);
+    }
+  });
+
+  // what `repr` makes of a word Hermes was started with, as real 1.0.7 wrote it: any character Python does not print is escaped
+  it("names Hermes going on with a word Python writes in escapes (#7040)", () => {
+    const relaunched = (word: string) => hermesRelaunchedArgv(["chat", "WORD"]).map((part) => part.replace("'WORD'", () => word));
+    for (const word of [String.raw`'버그\u3000수정'`, String.raw`'family 👨\u200d👩\u200d👧'`, String.raw`'a\xa0b'`, String.raw`'one\rtwo'`, String.raw`'\x0c\x1b[0m'`,
+      String.raw`'\U000e0067'`, String.raw`'\U0010ffff'`, String.raw`'caf\udce9'`, String.raw`'it\'s "fine"\n\tok'`]) {
+      expect([word, paneAgent({ foreground: relaunched(word) }, "linux")]).toEqual([word, "hermes"]);
+    }
+    // nothing `repr` writes: a character it prints or has a shorter escape for, one there is none of, no escape at all
+    for (const word of [String.raw`'\x41'`, String.raw`'\x20'`, String.raw`'\x0a'`, String.raw`'\u0041'`, String.raw`'\U00000041'`, String.raw`'\q'`, String.raw`'\x1'`, String.raw`'\xA0'`, String.raw`'\u30'`, String.raw`'\U00110000'`, String.raw`'\N{SPACE}'`, String.raw`'\101'`, String.raw`'\'`, "'a\nb'", "WORD"]) {
+      expect([word, paneAgent({ foreground: relaunched(word) }, "linux")]).toEqual([word, null]);
+    }
+    const word = String.raw`'\x2d\x2drun-module'`;
+    expect(paneAgent({ foreground: hermesRelaunchedArgv(["WORD", "http.server"]).map((part) => part.replace("'WORD'", () => word)) }, "linux")).toBeNull();
+    const script = "/home/u/v\u3000/bin/hermes";
+    const written = hermesRelaunchedArgv([], { script }).map((part) => part.replaceAll("\u3000", String.raw`\u3000`));
+    expect(paneAgent({ foreground: written }, "linux")).toBe("hermes");
+    expect(paneAgent({ foreground: written.map((part) => part.replace(String.raw`\u3000`, String.raw`\u3001`)) }, "linux")).toBeNull();
+  });
+
+  // Hermes writes its script twice: as it was started, and whole (venv_sync.py `Path(argv[0]).absolute()`)
+  it("names Hermes going on from its entry script only where both places name the same one (#7040)", () => {
+    const script = "/home/u/v/bin/hermes";
+    const started = (word: string, runs = script) => {
+      const argv = hermesRelaunchedArgv(["chat"], { script: runs });
+      return [...argv.slice(0, -1), argv.at(-1)!.replace(`sys.argv = ['${runs}'`, `sys.argv = ['${word}'`)];
+    };
+    for (const word of [script, "hermes", "./hermes", "bin/hermes", "v/./bin//hermes", "/home/u/v//bin/hermes"]) {
+      expect([word, paneAgent({ foreground: started(word) }, "linux")]).toEqual([word, "hermes"]);
+    }
+    expect(paneAgent({ foreground: started("../v/bin/hermes", "/home/u/x/../v/bin/hermes") }, "linux")).toBe("hermes");
+    for (const word of ["x", "-c", "/tmp/hermes", "other/hermes", "ermes", "/bin/hermes", ""]) {
+      expect([word, paneAgent({ foreground: started(word) }, "linux")]).toEqual([word, null]);
+    }
+  });
+
+  it("names Hermes's entry script under any Python and behind Python's own options, as Chat's check before a send does (#7040)", () => {
+    const script = "/home/u/v/bin/hermes";
+    for (const words of [["/home/u/v/bin/python3.14", script], ["python3.9", script, "chat"], ["python3", "-X", "utf8", script], ["python3", "-W", "ignore", script],
+      ["python3", "-u", script], ["python3", "-uX", "dev", script], ["python3", "--", script]]) {
+      expect([words, paneAgent({ foreground: words }, "linux"), isHermesForeground({ argv: words })]).toEqual([words, "hermes", true]);
+      expect(paneAgent({ foreground: words }, "macos")).toBe("hermes");
+    }
+    for (const words of [["C:\\v\\Scripts\\python3.14.exe", "C:\\v\\Scripts\\hermes"], ["C:\\v\\python.exe", "-X", "utf8", "C:\\v\\Hermes.exe"]]) {
+      expect([words, paneAgent({ foreground: words }, "windows"), isHermesForeground({ argv: words })]).toEqual([words, "hermes", true]);
+    }
+    for (const words of [["python3.14", "-m", "http.server", script], ["python3.14", "-c", "print(1)", script], ["python3", "-uc", "print(1)", script], ["python3", "-X", script, "/v/other.py"],
+      ["python3.14", "/v/other.py", script], ["python3.14", "--unknown", script], ["python3", "--unknown", script], ["python3.14", "/v/hermes.py"], ["python3.14", "/v/nothermes"], ["python3.14"], ["pythonic", script]]) {
+      expect([words, paneAgent({ foreground: words }, "linux"), isHermesForeground({ argv: words })]).toEqual([words, null, false]);
+    }
   });
 
   it("does not name a Python diagnostic that exits before the Hermes launcher code", () => {
