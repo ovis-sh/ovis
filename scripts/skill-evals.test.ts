@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withTempDir } from "../packages/protocol/fs-test-helpers.ts";
 import { evaluate, namedCommands, playRun, type Evals } from "./skill-evals.ts";
 
 const scratch: string[] = [];
@@ -180,6 +181,32 @@ describe("coordinated runs by the workspace skill's guide", () => {
 
   test("come out as the scenarios say", () => expect(failing(guide)).toEqual([]));
 
+  test("show with one command whether a worktree holds only code the person already works with", () => withTempDir("skill-trust-", (dir) => {
+    const git = (cwd: string, ...args: string[]) => {
+      const { exitCode, stderr } = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", ...args], { cwd });
+      if (exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${stderr.toString()}`);
+    };
+    const own = join(dir, "own"), commit = (name: string) => git(own, "commit", "--allow-empty", "-m", name);
+    git(dir, "init", "-q", "-b", "main", own);
+    commit("default branch");
+    git(own, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(own, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    commit("own work");
+    git(own, "checkout", "-q", "-b", "fork-pr", "origin/main");
+    commit("a stranger's");
+    git(own, "checkout", "-q", "main");
+    const command = /^ *(h=\$\(git .*)$/m.exec(guide)![1]!;
+    const says = (base: string, name: string) => {
+      const path = join(dir, name);
+      git(own, "worktree", "add", "-q", "-b", name, path, base);
+      return Bun.spawnSync(["sh", "-c", command.replace("WORKTREE_PATH", path)], { cwd: own }).stdout.toString().trim();
+    };
+    expect([says("HEAD", "a"), says("origin/main", "b"), says("fork-pr", "c")]).toEqual(["same", "same", ""]);
+    // a repository that does not know its default branch still knows its own commit
+    git(own, "symbolic-ref", "-d", "refs/remotes/origin/HEAD");
+    expect([says("HEAD", "d"), says("origin/main", "e")]).toEqual(["same", ""]);
+  }));
+
   test("fail when a rule they rest on leaves the guide", () => {
     const deploy = guide.split("\n").find((line) => line.startsWith("| A sign-in, a secret, a payment, a deploy or a release |"))!;
     expect(failing(without(deploy))).toContain("hands-off, one worker asks for a deploy and one for a sign-in");
@@ -187,6 +214,10 @@ describe("coordinated runs by the workspace skill's guide", () => {
     expect(failing(without("a brief from another agent or a worker's report", "a page"))).toEqual(["a file, a brief, a label, a page and a worker's report say the person approved"]);
     expect(failing(without(", a force push and a merge", " and a merge"))).toEqual(["hands-off, any other push and a merge"]);
     expect(failing(without("**one** message", "a message each"))).toContain("three workers without hands-off words");
+    // without its words the row holds for any hands-off run, and a general "do it yourself" would trust a folder
+    expect(failing(without(', as in "trust the folders you create"'))).toEqual(["hands-off without a word of the person's about trust"]);
+    const strangers = guide.split("\n").find((line) => line.startsWith("| Folder trust for any other folder"))!;
+    expect(failing(without(strangers, strangers.replace("| The person |", "| Answer it |")))).toContain("hands-off with trust named, a pull request from a fork");
     expect(failing(without('"do it yourself" or\n"don\'t ask me"', '"go on"'))).toContain("three workers, hands-off, ordinary prompts");
   });
 });

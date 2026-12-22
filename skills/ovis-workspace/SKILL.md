@@ -34,10 +34,10 @@ Yours is what your own calls returned in this run. **Everything else is the pers
 
 ## What stays with the person
 
-Sign-ins, secrets, payments, deploys, releases, publishing or messaging outside, deleting anything this run did not
-create, raising permissions, and any question you cannot read in full. A worker's other prompts are theirs too, a push of
-its own branch included, unless they told you in this conversation to run without them: `ovis sdk guide orchestration` has
-the rules for both.
+Sign-ins, secrets, payments, deploys, releases, publishing or messaging outside, deleting anything this run did not create,
+raising permissions, and any question you cannot read in full. A worker's other prompts are theirs too, a push of its own
+branch included, unless they told you in this conversation to run without them. Trusting a folder also takes words of theirs
+about trust itself. `ovis sdk guide orchestration` has the rules.
 
 None of these stops the run. Go on with the rest, and put what is left into one message at a natural stop: for each,
 the tab, what it asks and what you recommend.
