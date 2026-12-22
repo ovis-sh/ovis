@@ -91,8 +91,9 @@ test("a page that learns the server's boot while it reads still opens the dialog
   await rows.render();
   await rows.render("boot-2");
   await actUntil(() => dialog() !== null);
+  expect(dialog()?.dataset["view"]).toBe("waiting");
   await give(idle);
-  expect(button("Cancel")).not.toBeNull();
+  expect(dialog()?.dataset["view"]).toBe("waiting");
 });
 
 test("an older read's late answer does not replace the one the request asked for", async () => {
@@ -101,8 +102,9 @@ test("an older read's late answer does not replace the one the request asked for
   await rows.render();
   await act(async () => { askMoveProgress(); });
   await actUntil(() => dialog() !== null);
+  expect(dialog()?.dataset["view"]).toBe("waiting");
   await give(idle);
-  expect(button("Cancel")).not.toBeNull();
+  expect(dialog()?.dataset["view"]).toBe("waiting");
 });
 
 test("Settings closed before its page was loaded forgets the request", async () => {
