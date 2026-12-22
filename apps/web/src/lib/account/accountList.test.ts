@@ -11,7 +11,7 @@ const session = (account: string, sign_in_id = account): AccountSession => ({ se
 /** A list some place shows, whose reads the test answers one by one; `timers` run when the test says. */
 function made() {
   const asks: { account: string; answer: (value: string) => void; fail: () => void }[] = [];
-  const state: { stored: AccountSession | undefined; storeFails: boolean; now: number; /** while set, reads of the stored sign-in wait here for the test */ held: (() => void)[] | null } =
+  const state: { stored: AccountSession | undefined; storeFails: boolean; now: number; /** while set, reads of the stored sign-in wait here for the test */ held: ((failed?: Error) => void)[] | null } =
     { stored: session("mine"), storeFails: false, now: 0, held: null };
   const timers = new Set<() => void>();
   const ears = new Set<() => void>();
@@ -19,7 +19,7 @@ function made() {
     signIn: async () => {
       if (state.storeFails) throw new Error("no storage");
       const { stored, held } = state;
-      if (held !== null) await new Promise<void>((resolve) => { held.push(resolve); });
+      if (held !== null) await new Promise<void>((resolve, reject) => { held.push((failed) => { if (failed) reject(failed); else resolve(); }); });
       return stored;
     },
     same: sameSignIn, now: () => state.now,
@@ -131,7 +131,7 @@ it("drops another account's list as soon as that sign-in is heard of, and reads 
 it.each(["a sign-out heard", "a call made while signed out"])("keeps the sign-in stored since when the older read of %s answers last", async (older) => {
   const on = made();
   await reads(on, 1, (ask) => ask.answer("mine"));
-  const held: (() => void)[] = on.state.held = [];
+  const held: NonNullable<Made["state"]["held"]> = on.state.held = [];
   if (older === "a sign-out heard") on.signs(undefined);
   else { on.state.stored = undefined; void on.list.read(); }
   on.signs(session("other"));
@@ -141,6 +141,21 @@ it.each(["a sign-out heard", "a call made while signed out"])("keeps the sign-in
   held[0]!();
   theirs.answer("theirs");
   await until(() => on.list.get()?.value === "theirs", "the other account's list");
+});
+
+it("says nothing of an older read of the sign-in that fails after a later call was answered, or once nothing shows the list", async () => {
+  const on = made();
+  const held: NonNullable<Made["state"]["held"]> = on.state.held = [];
+  const older = [on.list.read(), on.list.read()];
+  on.state.held = null;
+  await reads(on, 1, (ask) => ask.answer("one"));
+  held[0]!(new Error("no storage"));
+  await older[0];
+  expect(on.list.get()).toMatchObject({ value: "one", error: undefined });
+  on.leave();
+  held[1]!(new Error("no storage"));
+  await older[1];
+  expect(on.list.get()).toBeNull();
 });
 
 it("lets a later call past a read that outlasted its hold, whose answer then goes unseen", async () => {

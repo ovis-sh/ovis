@@ -94,10 +94,11 @@ export class AccountList<T> {
     while (this.watchers.size > 0) {
       const { changes } = this;
       let session: AccountSession | undefined;
-      try { session = await this.host.signIn(); }
-      catch (error) { this.show(this.kept(error)); break; }
+      let unread: AccountRead<T> | undefined;
+      try { session = await this.host.signIn(); } catch (error) { unread = this.kept(error); }
       if (this.watchers.size === 0 || this.served >= call) break;
       if (changes !== this.changes) continue;
+      if (unread !== undefined) { this.show(unread); break; }
       if (session === undefined) { this.signedOut(); break; }
       const under = this.out;
       const out = under !== null && this.host.same(under.session, session) && (!under.slow || under.serves >= call) ? under : this.start(session);
