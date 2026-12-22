@@ -131,8 +131,10 @@ it("does not push one the page had in front, once somebody used that page", asyn
   jest.useFakeTimers();
   const done = await finish();
   await read({ pc: "local", ...done, presented: "held" });
-  await inUse(false);
   jest.advanceTimersByTime(MINUTE / 2);
+  // away for less than it takes to count as gone, so nothing is due yet
+  await inUse(false);
+  jest.advanceTimersByTime(5_000);
   await inUse(true);
   await read({ pc: "local", ...done, presented: "new" });
   await inUse(false);
