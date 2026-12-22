@@ -209,7 +209,7 @@ it("keeps them in memory without a state folder", async () => {
 });
 
 it("is not offered or called by the server of another machine of the core, whose processes nobody can read here", async () => {
-  tabs = [{ pane: "p0", terminal: "t0", workspace: "w1", pid: null }];
+  // no pane: a unit run has no herdr, and the server would ask for a listed one's status again and again, without a pause
   const listed = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ ...roster(), protocol: 22, version: "test", layouts: [], agents: [], tabs: [] } as never);
   const machine = spyOn(coreRuntime, "hcMachine");
   /** what the server says it can do, and what a call of a Collie gets */
