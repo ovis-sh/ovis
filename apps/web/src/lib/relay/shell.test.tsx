@@ -1163,6 +1163,40 @@ describe("the hosted shell's front page", () => {
       expect(last().state).not.toHaveProperty("noneOnline");
     });
 
+    it.each([
+      ["this device did not reach the relay", { kind: "offline", reason: "relay" }, false, null],
+      ["the relay turned the check away", { kind: "offline", reason: "refused" }, false, null],
+      ["the checks of this minute are used up", { kind: "answered", route: "relay", rttMs: 1 }, true, null],
+      ["the PC is off", { kind: "offline", reason: "pc" }, false, true],
+    ] as const)("a launch says that no account PC is on only while that is known: %s", async (_case, answer, spent, said) => {
+      launch();
+      browser.setVisibility("visible");
+      if (spent) localStorage.setItem("ovis-pc-check-opened", JSON.stringify(Array.from({ length: 8 }, (_, i) => [`pc${i}`, Date.now()])));
+      await mountRelayShell(mountFor({ ...await registeredSignIn(), store: deviceStore([]), navigate() {}, accountFetch: directoryOf([accountRow()]), checkPc: async () => answer }));
+      await until(() => last().state.kind === "empty", "the front page");
+      const state = last().state as Extract<RelayShellProps["state"], { kind: "empty" }>;
+      expect([state.noneOnline ?? null, state.waitPc ?? null]).toEqual([said, said]);
+    });
+
+    it("a launch whose account never answers ends on the front page, which says so", async () => {
+      launch();
+      const signIn = await registeredSignIn();
+      jest.useFakeTimers();
+      let reads = 0;
+      void mountRelayShell(mountFor({ ...signIn, store: deviceStore([]), navigate() {}, accountFetch: (input, init) => new Promise<Response>((_, reject) => {
+        if (new URL(String(input)).pathname === "/v1/pcs") reads++;
+        init?.signal?.addEventListener("abort", () => { reject(init.signal?.reason); });
+      }) }));
+      await until(() => reads === 1 && last().state.kind === "connecting", "the launch");
+      jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS);
+      await until(() => last().state.kind !== "connecting", "the front page");
+      expect(last().state).toMatchObject({ kind: "empty", account: { kind: "signed-in", pcs: null, error: expect.stringContaining("could not be reached") } });
+      // Try again waits for the read still out, which ends too: then it asks once more
+      void last().onRefreshAccount?.();
+      jest.advanceTimersByTime(20_000);
+      await until(() => reads === 2, "the account asked again");
+    });
+
     it("a cold tab stays on the list instead of opening each pending saved PC at the launch deadline", async () => {
       launch();
       jest.useFakeTimers();
@@ -1912,10 +1946,12 @@ describe("the hosted shell's front page", () => {
     });
 
     it.each(["stale directory", "offline relay"])("#16: shows the only account PC as off (%s)", async (source) => {
-      browser.setVisibility("hidden");
+      // a page in sight checks the PC; the stale one is off by the account's own word
+      browser.setVisibility(source === "stale directory" ? "hidden" : "visible");
       const went: string[] = [];
       const off = listedPc("Mac", source === "stale directory" ? 864e5 : 60_000);
       await returned(deviceStore([]), went, [off], async () => ({ kind: "offline", reason: "pc" }));
+      await until(() => { const { state } = last(); return state.kind === "empty" && state.waitPc === true; }, "the PC known to be off");
       expect(went).toEqual([]);
       expect(last().state).toMatchObject({ kind: "empty", waitPc: true, offPc: "Mac" });
       expect((await pending())?.confirmed).not.toBe(true);
@@ -2035,7 +2071,7 @@ describe("the hosted shell's front page", () => {
       expect(last().state.kind).not.toBe("connecting");
     });
 
-    it("#16: a slow account read keeps the launch's card, never the connect tabs, and opens the PC once the read lands", async () => {
+    it("#16: a slow account read ends the launch's card with what it says of the account, never the connect tabs, and opens the PC once the read lands", async () => {
       browser.setVisibility("hidden");
       const went: string[] = [];
       const listed = accountRow({ label: "Desk" });
@@ -2059,9 +2095,13 @@ describe("the hosted shell's front page", () => {
       }));
       await Promise.all([dirAsked.promise, registered.promise]);
       await until(() => rendered.length > 0 && last().state.kind === "connecting", "the launch's wait for the account's PCs");
-      jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS * 3);
+      jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS - 1);
       await drain();
       expect(last().state.kind).toBe("connecting");
+      jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS * 2);
+      await until(() => last().state.kind !== "connecting", "the front page");
+      expect(last().state).toMatchObject({ kind: "empty", account: { kind: "signed-in", pcs: null, error: expect.stringContaining("could not be reached") } });
+      expect(went).toEqual([]);
       directory.resolve(Response.json({ pcs: [listed] }));
       await mounted;
       jest.useRealTimers();
