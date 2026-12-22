@@ -134,7 +134,7 @@ const RULE = "─".repeat(40);
 
 // On a fresh 200-column hc pane, Claude Code 2.1.354's launch line is still visible.
 // terminal.read joins the shell's soft wrap. The watch-only ANSI paint shows both rows.
-it.skipIf(!linux).each(["fresh", "after /model", "space", "spaces", "wide", "short before wide", "edit", "short row", "extra row", "new runtime", "changed color"])(
+it.skipIf(!linux).each(["fresh", "after /model", "space", "spaces", "wide", "short before wide", "edit", "short row", "extra row", "new runtime", "changing color", "changed color"])(
   "checks the first targeted Claude paste across a wrapped launch line (%s)", async mode => {
     using _capabilities = spyOn(served, "capabilities").mockReturnValue(served.HERDR_CORE);
     record("idle");
@@ -162,11 +162,13 @@ it.skipIf(!linux).each(["fresh", "after /model", "space", "spaces", "wide", "sho
       if (call.params["format"] !== "ansi") return;
       screen = live.slice(0, split).trimEnd() + "\n" + live.slice(split);
       if (mode === "extra row") screen = "older\n" + screen;
+      // two reads that differ in colours alone prove nothing; once they agree again, the redraw is over
+      if (mode === "changing color") screen = screen.replace(first, `\x1b[3${++paints % 8}m` + first + "\x1b[0m");
       if (mode === "changed color" && ++paints > 1) screen = screen.replace(first, "\x1b[2m" + first + "\x1b[0m");
     };
     const sending = submit(() => runtime)("w:p1", text, text, Date.now(), false, undefined,
       { agentOnly: true, delegated: true, expectedTarget: target });
-    const accepted = ["fresh", "after /model", "space", "spaces", "wide"].includes(mode);
+    const accepted = ["fresh", "after /model", "space", "spaces", "wide", "changed color"].includes(mode);
     if (accepted) await sending;
     else await expect(sending).rejects.toMatchObject({ code: "submit_partial" });
     expect(typed().map(call => call.method)).toEqual(accepted ? ["pane.send_text", "pane.send_keys"] : ["pane.send_text"]);

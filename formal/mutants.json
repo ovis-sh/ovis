@@ -111,5 +111,28 @@
       "after": "false",
       "breaks": "nothingWrongWasSeen"
     }
+  ],
+  "formal/claude-redraw.tla.ts": [
+    {
+      "name": "each-check-waits-its-own-second",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "    this.left = Math.max(0, until - this.now());\n",
+      "after": "",
+      "breaks": "oneSecondInAll"
+    },
+    {
+      "name": "forgets-the-words-another-paste-replaced",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "return this.words.size === 1 && this.words.has(compact(box));",
+      "after": "return this.words.has(compact(box));",
+      "breaks": "noForbiddenWrite"
+    },
+    {
+      "name": "writes-after-it-was-called-off",
+      "target": "apps/host/core/claude-redraw.ts",
+      "before": "return look === \"ready\" && still();",
+      "after": "return look === \"ready\";",
+      "breaks": "noForbiddenWrite"
+    }
   ]
 }

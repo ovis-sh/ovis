@@ -65,7 +65,8 @@ export type TlaTsModelName =
   | "herdr-lifetime"
   | "relay-resume-policy"
   | "mirror-scheduler"
-  | "pane-wait-list";
+  | "pane-wait-list"
+  | "claude-redraw";
 
 export interface TlaTsModel {
   readonly name: TlaTsModelName;
@@ -104,6 +105,11 @@ export const TLA_TS_MODELS: Readonly<Record<TlaTsModelName, TlaTsModel>> = {
     name: "pane-wait-list",
     file: "formal/pane-wait-list.tla.ts",
     target: "apps/web/src/lib/paneWaitList.ts",
+  },
+  "claude-redraw": {
+    name: "claude-redraw",
+    file: "formal/claude-redraw.tla.ts",
+    target: "apps/host/core/claude-redraw.ts",
   },
   "ws-submit-probe": {
     name: "ws-submit-probe",

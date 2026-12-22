@@ -9,7 +9,7 @@ import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_
 import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneProcessInfo, paneRead, paneScrollInfo, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
 import { claudeGeneration, claudeWriteTarget, localClaude, selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
-import { ovisWriter, type Writer, admitted, inputController } from "../terminal/input-ledger.ts";
+import { ovisWriter, type Writer, admitted, inputController, inputLedger } from "../terminal/input-ledger.ts";
 import { mirrorInput } from "../terminal/mirror-input.ts";
 import { closeMention, type HarnessTask } from "../agents/common/command-driver.ts";
 import { servedSelection, servesCommands } from "../approvals/codex.ts";
@@ -45,6 +45,7 @@ import { herdrSkillAttachIo, type SkillAttachIo, typeWithSkills } from "../agent
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { claudeForegroundWaiting } from "../agents/claude/claude-store.ts";
 import { type GrokBeforeSend, grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
+import { type ClaudeInputLook, ClaudeRedraw } from "./claude-redraw.ts";
 import { withFinalConfirm } from "./target-guard.ts";
 import { drawsColour, inputRowState, POWERLINE_WORKING_RULE, readsTypedDraft, screenFromAnsi, typedDraft } from "../../../packages/protocol/input-row.ts";
 import { openCodeEditor } from "../../../packages/protocol/opencode-input.ts";
@@ -550,11 +551,23 @@ const rowEndTrimmed = (pasted: string): string | undefined => {
   return trimmed === pasted ? undefined : trimmed;
 };
 
-export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false): Promise<boolean> {
+export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput): Promise<boolean> {
+  return await claudeInputLook(paneId, cols, expected) === "ready";
+}
+
+/** The box's words, or that it holds more than the pane shows. */
+const claudeBoxWords = (screen: string): string | null =>
+  claudeInputBoxContent(screen) ?? (claudeInputDraft(screen, null) ? "clipped" : null);
+
+/**
+ * One look for claudeInputReady. `redraw` is the send's own when it looks again after a redraw: a later look asks for
+ * the box itself, and for the message in it.
+ */
+async function claudeInputLook(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false, redraw?: ClaudeRedraw): Promise<ClaudeInputLook> {
+  const answer = (ready: boolean): ClaudeInputLook => ready ? "ready" : "refused";
   const [before, colors] = await claudeBoxReads(paneId);
   const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
-  const boxStable = screen === before || samePlainBottom(before, screen, claudeBoxRows(screen));
-  if (!boxStable || maskedPrompt(screen, cols) || registry.waits("claude", screen) || claudeRewindOpen(screen)) return false;
+  if (maskedPrompt(screen, cols) || registry.waits("claude", screen) || claudeRewindOpen(screen)) return "refused";
   const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
   const trimmedPasted = pasted !== undefined ? rowEndTrimmed(pasted) : undefined;
   const prompt = parseInteractivePrompt("claude", screen);
@@ -562,23 +575,33 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
   if (prompt && !(pasted !== undefined && isClaudeHeld(prompt)
     && (prompt.body === pasted || prompt.body === trimmedPasted)
     && (claudeClearableDraft(screen, colors) === pasted
-      || (trimmedPasted !== undefined && claudeClearableDraft(screen, colors) === trimmedPasted)))) return false;
-  if (requireBox && !await visibleClaudePrompt(paneId, screen)) return false;
+      || (trimmedPasted !== undefined && claudeClearableDraft(screen, colors) === trimmedPasted)))) return "refused";
   const draft = claudeInputDraft(screen, colors);
-  if (expected && "clear" in expected) return claudeClearableDraft(screen, colors) === expected.clear;
-  if (expected && "restored" in expected) return draft && colors !== null && claudeDraftRows(screen) === expected.restored;
-  if (expected && "box" in expected) return draft && claudeDraftRows(screen) === expected.box;
-  if (expected?.over) {
-    return draft && claudeSendAnywayMatches(screen, expected.over, expected.pasted);
+  const words = claudeBoxWords(screen);
+  if (pasted !== undefined) {
+    redraw?.shows(claudeBoxWords(before));
+    if (draft) redraw?.shows(words);
   }
-  if (!draft) return !expected || (!("withheld" in expected && expected.withheld) && (claudeInputBoxContent(screen) ?? "❯") === "❯");
-  if (!expected) return false;
-  if (claudeRestoredDraft(screen, colors, expected.pasted, true) !== null) return true;
+  if (screen !== before && !samePlainBottom(before, screen, claudeBoxRows(screen))) return "redrawing";
+  if (requireBox && !await visibleClaudePrompt(paneId, screen)) return "redrawing";
+  if (expected && "clear" in expected) return answer(claudeClearableDraft(screen, colors) === expected.clear);
+  if (expected && "restored" in expected) return answer(draft && colors !== null && claudeDraftRows(screen) === expected.restored);
+  if (expected && "box" in expected) return answer(draft && claudeDraftRows(screen) === expected.box);
+  if (!expected) {
+    // without its colours a box of Claude's own grey words reads as a draft
+    if (draft) return colors === null ? "redrawing" : "refused";
+    if (redraw?.waited && words === null) return "redrawing";
+    redraw?.untyped(words);
+    return "ready";
+  }
+  if (expected.over) return draft && claudeSendAnywayMatches(screen, expected.over, expected.pasted) ? "ready" : "redrawing";
+  if (!draft) return !expected.withheld && !redraw?.waited && (words ?? "❯") === "❯" ? "ready" : "redrawing";
+  if (claudeRestoredDraft(screen, colors, expected.pasted, true) !== null) return "ready";
   // A later draft can have the same visible wrap or folded placeholder.
   // Never use those as evidence to clear it or accept a withheld Enter.
-  if (expected.withheld) return false;
+  if (expected.withheld || (redraw && !redraw.only(words ?? ""))) return "redrawing";
   return claudeFoldedPasteMatches(screen, expected.pasted)
-    || (colors !== null && claudeWrappedPasteMatches(screen, expected.pasted));
+    || (colors !== null && claudeWrappedPasteMatches(screen, expected.pasted)) ? "ready" : "redrawing";
 }
 
 /** The chat's own last message, which Claude put back folded into one paste placeholder, by Claude's own records (#3563). */
@@ -1176,21 +1199,52 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           };
           const over = sendAnyway ? sendAnywayBox : undefined;
           const message = closeMention(sent);
-          const confirm = (expected?: ClaudeInput) => target.confirm(async () => {
-            const live = await paneGet(paneId);
-            requireTarget(live);
-            if (live.terminal_id !== selected.terminal_id || live.agent !== "claude") return false;
-            const liveFault = await claudeInputFault(live);
-            if (liveFault || !await claudeInputReady(paneId, attachments.get(paneId)?.cols, expected, live.agent_status === "unknown")) {
-              refused = liveFault ?? new HerdrError("agent_blocked", "Check Claude's input in the terminal.");
-              return false;
-            }
-            return true;
-          }).catch(() => false);
+          const redraw = new ClaudeRedraw();
+          const typedBefore = inputLedger.inputMark(paneId);
+          let look: ClaudeInputLook = "refused";
+          const confirm = (expected?: ClaudeInput) => {
+            look = "refused";
+            return target.confirm(async () => {
+              const live = await paneGet(paneId);
+              requireTarget(live);
+              if (live.terminal_id !== selected.terminal_id || live.agent !== "claude") return false;
+              const noStatus = live.agent_status === "unknown";
+              const liveFault = await claudeInputFault(live);
+              // herdr-core with no status goes by the box on the screen alone, which a redraw can hide
+              if (liveFault) look = noStatus && capabilities().agents === "reported" ? "redrawing" : "refused";
+              else {
+                look = await claudeInputLook(paneId, attachments.get(paneId)?.cols, expected, noStatus, redraw).catch((error: unknown) => {
+                  if (error instanceof ClaudeBoxMovedError) look = "redrawing";
+                  throw error;
+                });
+              }
+              if (look !== "ready") refused = liveFault ?? new HerdrError("agent_blocked", "Check Claude's input in the terminal.");
+              return look === "ready";
+            }).catch(() => false);
+          };
+          /**
+           * The whole check again while Claude redraws its box (ClaudeRedraw), unless the send was called off, the pane is
+           * another target, or anybody but this send (`own` writes of it so far) typed into it. The last look's refusal is
+           * the send's.
+           */
+          const drawn = (own: 0 | 1, check = authorize) => (confirmed: () => Promise<boolean>): Promise<boolean> => redraw.passes(async () => {
+            refused = undefined;
+            if (await confirmed()) return "ready";
+            return look === "redrawing" ? look : "refused";
+          }, () => {
+            if (inputLedger.inputMark(paneId) !== typedBefore + own) return false;
+            try {
+              check();
+              requireTarget(selected);
+              if (claudeGeneration(paneId) === submittedClaude && (activeWriter.kind !== "ovis" || activeWriter.targetGuard?.stillCurrent?.() !== false)) return true;
+              refused = undefined;
+            } catch (error) { refused = error; }
+            return false;
+          });
           inTime();
           bindCommandProcess(paneId, command, seen, pane);
           const paste = `\u001b[200~${message}\u001b[201~`;
-          const pasteTarget = withFinalConfirm(activeWriter, () => confirm(over ? { box: over } : undefined));
+          const pasteTarget = withFinalConfirm(activeWriter, () => confirm(over ? { box: over } : undefined), drawn(0, inTime));
           const delivery = inputController.sendText(pasteTarget.writer, paneId, paste, { confirm: pasteTarget.confirm, guard: () => allowed(inTime) }).catch((error: unknown) => {
             if (error instanceof HerdrError && error.code === "cancelled" && refused === undefined) {
               refused = writerRefusal() ?? withCheck(new HerdrError("pending_target_changed", "Check Claude's conversation in the terminal."), "claude-paste-cancelled");
@@ -1199,8 +1253,9 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           });
           await settlePaste(delivery);
           writeStarted = true;
+          redraw.waited = false;
           const sentAt = Date.now();
-          const enterTarget = withFinalConfirm(activeWriter, () => confirm({ pasted: message, over }));
+          const enterTarget = withFinalConfirm(activeWriter, () => confirm({ pasted: message, over }), drawn(1));
           try { await inputController.sendKeys(enterTarget.writer, paneId, ["Enter"], { confirm: enterTarget.confirm, guard: allowed }); }
           catch { throw identity ? new WithheldEnterError(identity, message) : new HerdrError("submit_partial", FALLBACK_ENTER_WITHHELD_MESSAGE); }
           noteSubmitted(paneId, sent, recorded(command), sentAt);
