@@ -212,6 +212,8 @@
   overflow: clip;
 }
 .doc-panel.is-hidden { visibility: hidden; pointer-events: none; }
+/* a page or a PDF under the pointer would keep the moves of an edge being dragged over it (lib/resizeHold.ts) */
+:root[data-layout-resizing] iframe { pointer-events: none; }
 
 .doc-panel-head,
 .doc-panel-list-head {
