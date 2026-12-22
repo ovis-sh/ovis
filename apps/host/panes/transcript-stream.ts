@@ -53,6 +53,8 @@ export interface TranscriptStream {
   pictures?: PictureIndex | undefined;
   /** What `pictures` was built from as this read left it: a page read goes on from the kept index in place, also while a lookup is under way. */
   pictureBytes?: PictureBytes | undefined;
+  /** The file no longer holds the bytes `pictures` was built from. */
+  rewritten?: boolean;
   version?: { key: string; mtimeMs: number; ctimeMs: number; began: number; wall: number } | undefined;
 }
 

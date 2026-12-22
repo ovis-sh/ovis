@@ -360,7 +360,7 @@ function sameImageFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typ
   return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
 }
 
-function* transcriptImageSteps(path: string, ref: string, apart: boolean, file?: TranscriptFile, began?: { began: number; wall: number }): Steps<TranscriptPicture | null> {
+function* transcriptImageSteps(path: string, ref: string, apart: boolean, file?: TranscriptFile, began?: { began: number; wall: number }, startOver = true): Steps<TranscriptPicture | null> {
   const match = CLAUDE_IMAGE_REF.exec(ref);
   if (match === null) return null;
   const fd = file === undefined ? openSync(path, "r") : undefined;
@@ -417,6 +417,12 @@ function* transcriptImageSteps(path: string, ref: string, apart: boolean, file?:
     if (apart) stream.seen = { from: 0, digest: 0n };
     yield* applyHistoryBoundarySteps(path, stream, "claude-transcript", apart);
     const picture = yield* claudePictureSteps(stream, match, apart);
+    // bytes the kept scan read are others now: where it saw the last /clear and what a rewind hides may be as wrong as its index
+    if (apart && startOver && stream.rewritten && stream.seen!.from > 0) {
+      const kept = clearScans.get(path);
+      if (kept === boundary || kept === stream.published?.scan) clearScans.delete(path);
+      return yield* transcriptImageSteps(path, ref, apart, file, began, false);
+    }
     if (!apart || (yield* current(stat))) return picture;
     // It changed under the read: only an append can keep what it found, and what was read may since be gone (a rewrite,
     // then its undoing: ABA). The scan goes on over what was appended, as that can hold a /clear, a rewind or the rest of
@@ -436,7 +442,7 @@ function* transcriptImageSteps(path: string, ref: string, apart: boolean, file?:
     if (last === undefined || !samePicture(again, yield* claudePictureSteps(last, match, true)) || !(yield* seenBytesStandSteps(last))) return unpublish(...scans);
     // an index of another scan, a page's, was not among what was checked
     if (last.pictures !== active.pictures && !(yield* pictureBytesStandSteps(last, last.pictureBytes!))) return unpublish(...scans);
-    keepScan(path, last);
+    // not kept: a record can have been rewritten in place, to a /clear too, after its bytes were checked
     return again;
   } catch { return unpublish(...scans); }
   finally { if (fd !== undefined) closeSync(fd); }
@@ -532,7 +538,10 @@ function* vouchedPictureSteps(stream: TranscriptStream, apart: boolean): Steps<v
   }
   while (check.stands === undefined) yield;
   if (check.stands) index.vouched = { key: version.key, began: check.began, wall: check.wall };
-  else forgetPictures(index);
+  else {
+    forgetPictures(index);
+    stream.rewritten = true;
+  }
 }
 
 function* pictureBytesStandSteps(stream: TranscriptStream, bytes: PictureBytes): Steps<boolean> {

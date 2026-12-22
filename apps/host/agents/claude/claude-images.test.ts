@@ -995,6 +995,61 @@ describe("finding a picture's record", () => {
     expect(tried).toBeGreaterThan(300);
   }, 60_000);
 
+  /** Past 16 MiB only the first 64 KiB and the last bytes tell the file's revision, so a record rewritten in place between them goes unseen. */
+  const clearedInPlace = () => {
+    const clear = line({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>" } });
+    const head = line({ type: "progress", data: "p".repeat(64 * 1024) }) + line({ type: "user", uuid: id(1), parentUuid: null, message: { content: [picture] } });
+    const text = head + "p".repeat(clear.length - 1) + "\n" + line({ type: "progress", data: "x".repeat(1024 * 1024) }).repeat(17) + line({ type: "progress", data: "the last bytes, longer than sixty-four of them, as they stay" });
+    const append = (path: string) => appendFileSync(path, line({ type: "progress", data: "appended" }));
+    const rewrite = (path: string) => {
+      const fd = fs.openSync(path, "r+");
+      fs.writeSync(fd, Buffer.from(clear), 0, clear.length, Buffer.byteLength(head));
+      fs.closeSync(fd);
+      append(path);
+    };
+    return { text, append, rewrite, ref: `${id(1)}:0` };
+  };
+
+  it("starts over from a kept scan when a record before its end was rewritten in place to a /clear", async () => {
+    const { text, append, rewrite, ref } = clearedInPlace();
+    const path = transcript(text);
+    exact(await transcriptImageAsync(path, ref));
+    append(path);
+    exact(await transcriptImageAsync(path, ref));
+    rewrite(path);
+    expect(await transcriptImageAsync(path, ref)).toBeNull();
+    expect(clearScans.get(path)!.floor).toBeGreaterThan(0);
+    expect(clearScans.get(path)!.pictures!.blind).toBeNull();
+  });
+
+  it("keeps no scan that missed a /clear rewritten in place at any place of a lookup", async () => {
+    const { text, append, rewrite, ref } = clearedInPlace();
+    const wrong: string[] = [];
+    for (let at = 0, places = 1; at < places; at += 1) {
+      const path = transcript(text);
+      let place = 0, busy = false;
+      const here = <T,>(value: T): T => {
+        if (busy) return value;
+        busy = true;
+        if (place === at) rewrite(path); else if (place === 1) append(path);
+        place += 1;
+        busy = false;
+        return value;
+      };
+      const { readSync, fstatSync } = fs;
+      const watches = [
+        spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => here(readSync(...args))) as typeof fs.readSync),
+        spyOn(fs, "fstatSync").mockImplementation(((...args: Parameters<typeof fs.fstatSync>) => here(fstatSync(...args))) as typeof fs.fstatSync),
+      ];
+      try { await transcriptImageAsync(path, ref); } finally { for (const watch of watches) watch.mockRestore(); }
+      places = Math.max(places, place);
+      if (at < place && await transcriptImageAsync(path, ref) !== null) wrong.push(`cleared at ${at} of ${place}`);
+      forgetTranscriptState();
+      rmSync(path, { force: true });
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+
   it("refuses as the forward search does when a record it cannot judge names the call before the call", async () => {
     const call = line({ type: "assistant", uuid: id(2), message: { content: [{ type: "tool_use", id: "read", name: "Read" }] } });
     const result = line({ type: "user", uuid: id(3), message: { content: [{ type: "tool_result", tool_use_id: "read", content: [picture] }] } });
