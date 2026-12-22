@@ -372,6 +372,27 @@ describe("the files of a pane in its document panel", () => {
     frame.remove();
   });
 
+  it("leaves the second press of a double-click on a file out of the document that opened under it", async () => {
+    await show();
+    await press("README.md");
+    await flush(() => opened.length === 1);
+    const under = page.container.querySelector<HTMLElement>(".doc-panel-content")!;
+    let pressed = 0;
+    under.addEventListener("click", () => { pressed += 1; });
+    /** whether the browser goes on with it: a mousedown it goes on with selects the word of a double-click */
+    const mouse = (type: string, detail: number): boolean => under.dispatchEvent(new page.window.MouseEvent(type, { bubbles: true, cancelable: true, detail }) as unknown as Event);
+    expect(mouse("mousedown", 2)).toBe(false);
+    mouse("click", 2);
+    expect(pressed).toBe(0);
+    // a press of its own, and a double-click made in the document, are the document's
+    expect(mouse("mousedown", 1)).toBe(true);
+    mouse("click", 1);
+    expect(pressed).toBe(1);
+    expect(mouse("mousedown", 2)).toBe(true);
+    mouse("click", 2);
+    expect(pressed).toBe(2);
+  });
+
   it("goes with a press on the file already in front, with a press elsewhere and with Escape, and stays for its own menu", async () => {
     const openNow = () => panelLists.of("local", P1) !== null;
     const pointer = (target: EventTarget) => act(async () => { target.dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true, cancelable: true }) as unknown as Event); });

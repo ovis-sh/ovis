@@ -175,6 +175,20 @@ function DiffTab({ pane, doc, shown, watching, reachable, machineName, revision,
     note={{ machine: machineName, blocked: block === null ? null : noteBlockWord(t, block), origin: doc.origin }} />;
 }
 
+/**
+ * The second press of a double-click on a list's row lands in the document that has just opened under the pointer. It
+ * selects no word there and presses nothing: the double-click was for the row. The first press that repeats none ends it.
+ */
+function dropRepeatedPress(): void {
+  const ended = new AbortController();
+  const drop = (event: MouseEvent): void => {
+    if (event.detail < 2) { if (event.type === "mousedown") ended.abort(); return; }
+    event.preventDefault();
+    if (event.type === "click") event.stopPropagation();
+  };
+  for (const type of ["mousedown", "click"] as const) window.addEventListener(type, drop, { capture: true, signal: ended.signal });
+}
+
 const NO_TABS: readonly DocTab[] = [];
 const frontTab = (frame: Element | null | undefined): HTMLElement | null => frame?.querySelector<HTMLElement>(".doc-panel-item.is-active .doc-panel-tab") ?? null;
 
@@ -236,6 +250,7 @@ export function DocPanel({ pane, panel, list: openList = null, shown, editable, 
     if (press !== null && tabs.length > 0) closeList(press.keyed);
   }, [panel]);
   const openListed = (keyed: boolean, open: () => void): void => {
+    if (!keyed) dropRepeatedPress();
     const before = docPanels.snapshot();
     pressed.current = { keyed };
     open();
