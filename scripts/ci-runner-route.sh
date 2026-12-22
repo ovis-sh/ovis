@@ -43,7 +43,7 @@ if (( limit == 999 )); then answer "$hosted" "CI_HOSTED_LIMIT is 999"; fi
 seen="${RUNNERS_SEEN:-}"
 if ! [[ "$seen" =~ ^[0-9]{1,12}$ ]]; then seen=0; fi
 age=$(( $(date +%s) - 10#$seen ))
-if (( ${age#-} > seen_limit )); then answer "$hosted" "none of our runners was seen online in the last $seen_limit s"; fi
+if (( age < 0 || age > seen_limit )); then answer "$hosted" "none of our runners was seen online in the last $seen_limit s"; fi
 if (( limit == 0 )); then answer "$ours" "CI_HOSTED_LIMIT is 0"; fi
 
 # One page of the Actions API, asked again after two and four seconds when the server errs; a refusal (HTTP 4xx) would come again.

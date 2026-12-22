@@ -180,9 +180,11 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     writeFileSync(join(down, "down-jobs-1"), "");
     const cases = [{ FAKE_GH: actions({ 1: running(60) }) }, { FAKE_GH: down }, { HOSTED_LIMIT: "0", FAKE_GH: tempDir() }];
     for (const env of cases) {
-      for (const RUNNERS_SEEN of [seen(0), seen(270), seen(-60)]) expect([RUNNERS_SEEN, linux({ ...pull, ...env, RUNNERS_SEEN })]).toEqual([RUNNERS_SEEN, ours]);
-      // too old, never written, not a time, and a clock that cannot be right
-      for (const RUNNERS_SEEN of [seen(330), "", "yes", "-5", `${seen(0)}000`, seen(-3600)]) expect([RUNNERS_SEEN, linux({ ...pull, ...env, RUNNERS_SEEN })]).toEqual([RUNNERS_SEEN, github]);
+      for (const secondsAgo of [0, 270]) expect([secondsAgo, linux({ ...pull, ...env, RUNNERS_SEEN: seen(secondsAgo) })]).toEqual([secondsAgo, ours]);
+      // too old, and any time still to come, which would stay fresh for longer than it should
+      for (const secondsAgo of [330, -30, -3600]) expect([secondsAgo, linux({ ...pull, ...env, RUNNERS_SEEN: seen(secondsAgo) })]).toEqual([secondsAgo, github]);
+      // never written, or not a time
+      for (const RUNNERS_SEEN of ["", "yes", "-5", `${seen(0)}000`]) expect([RUNNERS_SEEN, linux({ ...pull, ...env, RUNNERS_SEEN })]).toEqual([RUNNERS_SEEN, github]);
     }
     const idle = tempDir();
     expect(route({ ...pull, RUNNERS_SEEN: "", FAKE_GH: idle }).stderr).toContain("none of our runners was seen online");
