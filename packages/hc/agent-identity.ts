@@ -190,8 +190,11 @@ export function pythonScript(argv: readonly string[]): string | null {
   return null;
 }
 
-/** How Python's `repr` writes a quote, a backslash, or a character it does not print (an ideographic space, a joined emoji's joiner). */
-const PYTHON_ESCAPE = String.raw`\\(?:[nrt'"\\]|x[0-9a-f]{2}|u[0-9a-f]{4}|U00(?:0[0-9a-f]|10)[0-9a-f]{4})`;
+/**
+ * How Python's `repr` writes a quote, a backslash, or a character it does not print (an ideographic space, a joined
+ * emoji's joiner), each in its shortest form. A printed one spelled as an escape (`\x20`) is no text of Hermes's.
+ */
+const PYTHON_ESCAPE = String.raw`\\(?:[nrt'"\\]|x(?:0[0-8bcef]|1[0-9a-f]|7f|[89][0-9a-f]|a0|ad)|u(?!00)[0-9a-f]{4}|U00(?:0[1-9a-f]|10)[0-9a-f]{4})`;
 const PYTHON_LITERAL = String.raw`'(?:[^'\\\n]|${PYTHON_ESCAPE})*'|"(?:[^"\\\n]|${PYTHON_ESCAPE})*"`;
 const HERMES_RELAUNCHED = new RegExp(String.raw`^import sys, runpy; sys\.path\.insert\(0, (?:${PYTHON_LITERAL})\); sys\.argv = \[((?:${PYTHON_LITERAL})(?:, (?:${PYTHON_LITERAL}))*)\]; `
   + String.raw`(?:sys\._hermes_relaunched = True; )?(?:exec\((${PYTHON_LITERAL})\)|runpy\.run_path\((${PYTHON_LITERAL}), run_name='__main__'\))$`, "u");

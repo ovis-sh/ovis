@@ -76,8 +76,8 @@ describe("which agent a pane runs", () => {
       String.raw`'\U000e0067'`, String.raw`'\U0010ffff'`, String.raw`'caf\udce9'`, String.raw`'it\'s "fine"\n\tok'`]) {
       expect([word, paneAgent({ foreground: relaunched(word) }, "linux")]).toEqual([word, "hermes"]);
     }
-    // no escape `repr` writes, and a character there is none of
-    for (const word of [String.raw`'\q'`, String.raw`'\x1'`, String.raw`'\xA0'`, String.raw`'\u30'`, String.raw`'\U00110000'`, String.raw`'\N{SPACE}'`, String.raw`'\101'`, String.raw`'\'`, "'a\nb'", "WORD"]) {
+    // nothing `repr` writes: a character it prints or has a shorter escape for, one there is none of, no escape at all
+    for (const word of [String.raw`'\x41'`, String.raw`'\x20'`, String.raw`'\x0a'`, String.raw`'\u0041'`, String.raw`'\U00000041'`, String.raw`'\q'`, String.raw`'\x1'`, String.raw`'\xA0'`, String.raw`'\u30'`, String.raw`'\U00110000'`, String.raw`'\N{SPACE}'`, String.raw`'\101'`, String.raw`'\'`, "'a\nb'", "WORD"]) {
       expect([word, paneAgent({ foreground: relaunched(word) }, "linux")]).toEqual([word, null]);
     }
     const word = String.raw`'\x2d\x2drun-module'`;
