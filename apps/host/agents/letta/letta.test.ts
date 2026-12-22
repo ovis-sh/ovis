@@ -174,19 +174,17 @@ describe("Letta transcript", () => {
     const path = join(root, "transcript.jsonl");
     writeFileSync(path, `${call("Bash-0-0", "x".repeat(1024 * 1024))}${call("Bash-1-1", "past the first read")}`);
     let ticks = 0;
-    const clock = spyOn(Date, "now").mockImplementation(() => ticks++);
-    try {
-      expect(() => lettaToolOutput(path, "Bash-1-1", 1)).toThrow(LettaScanCut);
-      ticks = 0;
-      expect(() => lettaToolOutput(path, "Bash-9-9", 1)).toThrow(LettaScanCut);
-      ticks = 0;
-      expect(lettaToolOutput(path, "Bash-1-1", 100)).toBe("past the first read");
-      ticks = 0;
-      expect(lettaToolOutput(path, "Bash-9-9", 100)).toBeNull();
-      writeFileSync(path, call("Bash-1-1", "the only line"));
-      ticks = 0;
-      expect(lettaToolOutput(path, "Bash-9-9", 1)).toBeNull();
-    } finally { clock.mockRestore(); }
+    using _clock = spyOn(Date, "now").mockImplementation(() => ticks++);
+    expect(() => lettaToolOutput(path, "Bash-1-1", 1)).toThrow(LettaScanCut);
+    ticks = 0;
+    expect(() => lettaToolOutput(path, "Bash-9-9", 1)).toThrow(LettaScanCut);
+    ticks = 0;
+    expect(lettaToolOutput(path, "Bash-1-1", 100)).toBe("past the first read");
+    ticks = 0;
+    expect(lettaToolOutput(path, "Bash-9-9", 100)).toBeNull();
+    writeFileSync(path, call("Bash-1-1", "the only line"));
+    ticks = 0;
+    expect(lettaToolOutput(path, "Bash-9-9", 1)).toBeNull();
   });
 
   test("a file thread reads only the file the lookup authorized, and cuts the output to the cap there", async () => {
@@ -476,12 +474,26 @@ describe("Letta conversation binding", () => {
     expect(await lettaTranscriptFor(target, [target, pane("w2:p1", "local-conv-7", join(root, "elsewhere"))], owner)).not.toBeNull();
   });
 
-  peerTest("without a report, a conversation another Letta pane's folder record also names binds nothing; with one, it binds", async () => {
+  const otherSettings = JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-9" } } });
+  function peerInOtherFolder() {
     const owner = setup(settingsAfterNew, now - 60_000, now);
     const other = join(root, "other");
+    const record = join(other, ".letta", "settings.local.json");
     mkdirSync(join(other, ".letta"), { recursive: true });
-    writeFileSync(join(other, ".letta", "settings.local.json"), settingsAfterNew);
-    const silent = pane("w1:p1", null, owner.cwd);
+    writeFileSync(record, settingsAfterNew);
+    return { owner, other, record, silent: pane("w1:p1", null, owner.cwd), peer: pane("w2:p1", "local-conv-9", other) };
+  }
+
+  function peerWithDecoy() {
+    const pair = peerInOtherFolder();
+    const decoy = join(root, "decoy");
+    mkdirSync(decoy);
+    writeFileSync(join(decoy, "settings.local.json"), otherSettings);
+    return { ...pair, decoy };
+  }
+
+  peerTest("without a report, a conversation another Letta pane's folder record also names binds nothing; with one, it binds", async () => {
+    const { owner, other, silent } = peerInOtherFolder();
     expect(await lettaTranscriptFor(silent, [silent], owner)).not.toBeNull();
     // a peer's report may be the first it made, before a /resume: its folder record still counts
     expect(await lettaTranscriptFor(silent, [silent, pane("w2:p1", "local-conv-9", other)], owner)).toBeNull();
@@ -496,20 +508,12 @@ describe("Letta conversation binding", () => {
     expect(await lettaTranscriptFor(silent, [silent, split], owner)).toBeNull();
     const reported = pane("w1:p1", "local-conv-1", owner.cwd);
     expect(await lettaTranscriptFor(reported, [reported, pane("w2:p1", "local-conv-9", other)], owner)).not.toBeNull();
-    writeFileSync(join(other, ".letta", "settings.local.json"), JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-9" } } }));
+    writeFileSync(join(other, ".letta", "settings.local.json"), otherSettings);
     expect(await lettaTranscriptFor(silent, [silent, pane("w2:p1", "local-conv-9", other)], owner)).not.toBeNull();
   });
 
   peerTest("another pane's folder record is read off the event loop, and only as the file that folder's own path names", async () => {
-    const owner = setup(settingsAfterNew, now - 60_000, now);
-    const other = join(root, "other");
-    mkdirSync(join(other, ".letta"), { recursive: true });
-    writeFileSync(join(other, ".letta", "settings.local.json"), settingsAfterNew);
-    const decoy = join(root, "decoy");
-    mkdirSync(decoy);
-    writeFileSync(join(decoy, "settings.local.json"), JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-9" } } }));
-    const silent = pane("w1:p1", null, owner.cwd);
-    const peer = pane("w2:p1", "local-conv-9", other);
+    const { owner, other, silent, peer, decoy } = peerWithDecoy();
     let swapped = false;
     const swap = (path: unknown): void => {
       if (swapped || !String(path).endsWith("settings.local.json")) return;
@@ -533,15 +537,7 @@ describe("Letta conversation binding", () => {
   });
 
   peerTest("a peer's .letta swapped for a decoy directory while its record is opened, and put back, is still not read as its own", async () => {
-    const owner = setup(settingsAfterNew, now - 60_000, now);
-    const other = join(root, "other");
-    mkdirSync(join(other, ".letta"), { recursive: true });
-    writeFileSync(join(other, ".letta", "settings.local.json"), settingsAfterNew);
-    const decoy = join(root, "decoy");
-    mkdirSync(decoy);
-    writeFileSync(join(decoy, "settings.local.json"), JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-9" } } }));
-    const silent = pane("w1:p1", null, owner.cwd);
-    const peer = pane("w2:p1", "local-conv-9", other);
+    const { owner, other, silent, peer, decoy } = peerWithDecoy();
     expect(await lettaTranscriptFor(silent, [silent, peer], owner)).toBeNull();
     let linked = false;
     let swaps = 0;
@@ -574,15 +570,10 @@ describe("Letta conversation binding", () => {
   });
 
   peerTest("a peer folder swapped for a link to a decoy while it is resolved, and put back before the record is read, still claims", async () => {
-    const owner = setup(settingsAfterNew, now - 60_000, now);
-    const other = join(root, "other");
-    mkdirSync(join(other, ".letta"), { recursive: true });
-    writeFileSync(join(other, ".letta", "settings.local.json"), settingsAfterNew);
+    const { owner, other, silent, peer } = peerInOtherFolder();
     const decoy = join(root, "decoy");
     mkdirSync(join(decoy, ".letta"), { recursive: true });
-    writeFileSync(join(decoy, ".letta", "settings.local.json"), JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-9" } } }));
-    const silent = pane("w1:p1", null, owner.cwd);
-    const peer = pane("w2:p1", "local-conv-9", other);
+    writeFileSync(join(decoy, ".letta", "settings.local.json"), otherSettings);
     expect(await lettaTranscriptFor(silent, [silent, peer], owner)).toBeNull();
     let swaps = 0;
     const { realpath } = fsp;
@@ -608,11 +599,11 @@ describe("Letta conversation binding", () => {
     // one that cannot be resolved (no permission, an I/O error) may hide one
     const { realpath } = fsp;
     for (const code of ["EACCES", "EIO"]) {
-      const failing = spyOn(fsp, "realpath").mockImplementation((async (path: fs.PathLike, ...rest: [never]) => {
+      using _failing = spyOn(fsp, "realpath").mockImplementation((async (path: fs.PathLike, ...rest: [never]) => {
         if (String(path) === join(root, "gone")) throw Object.assign(new Error(`${code}: cannot read the peer's folder`), { code });
         return realpath(path, ...rest);
       }) as typeof fsp.realpath);
-      try { expect(await lettaTranscriptFor(silent, [silent, gone], owner)).toBeNull(); } finally { failing.mockRestore(); }
+      expect(await lettaTranscriptFor(silent, [silent, gone], owner)).toBeNull();
     }
   });
 
@@ -679,36 +670,26 @@ describe("Letta conversation binding", () => {
     const owner = setup(settingsAfterNew, now - 60_000, now);
     const other = join(root, "other");
     mkdirSync(join(other, ".letta"), { recursive: true });
-    writeFileSync(join(other, ".letta", "settings.local.json"), JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-9" } } }));
+    writeFileSync(join(other, ".letta", "settings.local.json"), otherSettings);
     const silent = pane("w1:p1", null, owner.cwd);
     const peers = [silent, pane("w2:p1", "local-conv-9", other)];
     expect(await lettaTranscriptFor(silent, peers, owner)).not.toBeNull();
     const reached = Promise.withResolvers<void>();
     const gate = Promise.withResolvers<void>();
     const { open } = fsp;
-    const opening = spyOn(fsp, "open").mockImplementation((async (path: fs.PathLike, ...rest: [never]) => {
+    using _opening = spyOn(fsp, "open").mockImplementation((async (path: fs.PathLike, ...rest: [never]) => {
       if (String(path).endsWith("settings.local.json")) { reached.resolve(); await gate.promise; }
       return open(path, ...rest);
     }) as typeof fsp.open);
-    try {
-      const result = lettaTranscriptFor(silent, peers, owner);
-      await reached.promise;
-      writeFileSync(join(owner.cwd, ".letta", "settings.local.json"), JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-2" } } }));
-      gate.resolve();
-      expect(await result).toBeNull();
-    } finally { opening.mockRestore(); }
+    const result = lettaTranscriptFor(silent, peers, owner);
+    await reached.promise;
+    writeFileSync(join(owner.cwd, ".letta", "settings.local.json"), JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-2" } } }));
+    gate.resolve();
+    expect(await result).toBeNull();
   });
 
   peerTest("a peer's .letta swapped for a decoy just as its record is opened, and put back at once, is still not read as its own", async () => {
-    const owner = setup(settingsAfterNew, now - 60_000, now);
-    const other = join(root, "other");
-    mkdirSync(join(other, ".letta"), { recursive: true });
-    writeFileSync(join(other, ".letta", "settings.local.json"), settingsAfterNew);
-    const decoy = join(root, "decoy");
-    mkdirSync(decoy);
-    writeFileSync(join(decoy, "settings.local.json"), JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-9" } } }));
-    const silent = pane("w1:p1", null, owner.cwd);
-    const peer = pane("w2:p1", "local-conv-9", other);
+    const { owner, other, silent, peer, decoy } = peerWithDecoy();
     expect(await lettaTranscriptFor(silent, [silent, peer], owner)).toBeNull();
     let swaps = 0;
     const { open } = fsp;
@@ -729,68 +710,34 @@ describe("Letta conversation binding", () => {
     expect(swaps).toBe(1);
   });
 
-  peerTest("a peer's record itself swapped for a decoy just as it is opened, and put back at once, is still not read as its own", async () => {
-    const owner = setup(settingsAfterNew, now - 60_000, now);
-    const other = join(root, "other");
-    const record = join(other, ".letta", "settings.local.json");
-    mkdirSync(join(other, ".letta"), { recursive: true });
-    writeFileSync(record, settingsAfterNew);
-    const decoy = join(other, ".letta", "decoy.json");
-    writeFileSync(decoy, JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-9" } } }));
-    const silent = pane("w1:p1", null, owner.cwd);
-    const peer = pane("w2:p1", "local-conv-9", other);
-    expect(await lettaTranscriptFor(silent, [silent, peer], owner)).toBeNull();
-    let swaps = 0;
-    const { open } = fsp;
-    const opening = spyOn(fsp, "open").mockImplementation((async (path: fs.PathLike, ...rest: [never]) => {
-      if (swaps > 0 || !String(path).endsWith("settings.local.json")) return open(path, ...rest);
-      swaps++;
-      renameSync(record, join(other, ".letta", "real.json"));
-      renameSync(decoy, record);
-      try { return await open(path, ...rest); } finally {
-        renameSync(record, decoy);
-        renameSync(join(other, ".letta", "real.json"), record);
-      }
-    }) as typeof fsp.open);
-    try {
+  for (const restored of [true, false]) {
+    peerTest(`a peer still claims a record replaced while it opens (${restored ? "put back" : "gone until checked"})`, async () => {
+      const { owner, silent, peer, record } = peerInOtherFolder();
+      const decoy = `${record}.decoy`;
+      const real = `${record}.real`;
+      writeFileSync(decoy, otherSettings);
       expect(await lettaTranscriptFor(silent, [silent, peer], owner)).toBeNull();
-    } finally { opening.mockRestore(); }
-    expect(swaps).toBe(1);
-  });
-
-  peerTest("a peer's record swapped for a decoy as it is opened, and gone from its path before it is checked, is still a claim", async () => {
-    const owner = setup(settingsAfterNew, now - 60_000, now);
-    const other = join(root, "other");
-    const record = join(other, ".letta", "settings.local.json");
-    mkdirSync(join(other, ".letta"), { recursive: true });
-    writeFileSync(record, settingsAfterNew);
-    const decoy = join(other, ".letta", "decoy.json");
-    writeFileSync(decoy, JSON.stringify({ sessionsByServer: { local: { agentId: AGENT, conversationId: "local-conv-9" } } }));
-    const silent = pane("w1:p1", null, owner.cwd);
-    const peer = pane("w2:p1", "local-conv-9", other);
-    expect(await lettaTranscriptFor(silent, [silent, peer], owner)).toBeNull();
-    let swaps = 0;
-    const { open } = fsp;
-    const opening = spyOn(fsp, "open").mockImplementation((async (path: fs.PathLike, ...rest: [never]) => {
-      if (swaps > 0 || !String(path).endsWith("settings.local.json")) return open(path, ...rest);
-      swaps++;
-      renameSync(record, join(other, ".letta", "real.json"));
-      renameSync(decoy, record);
-      try { return await open(path, ...rest); } finally { renameSync(record, decoy); }
-    }) as typeof fsp.open);
-    try {
-      expect(await lettaTranscriptFor(silent, [silent, peer], owner)).toBeNull();
-    } finally { opening.mockRestore(); renameSync(join(other, ".letta", "real.json"), record); }
-    expect(swaps).toBe(1);
-  });
+      let swaps = 0;
+      const { open } = fsp;
+      using _opening = spyOn(fsp, "open").mockImplementation((async (path: fs.PathLike, ...rest: [never]) => {
+        if (swaps > 0 || !String(path).endsWith("settings.local.json")) return open(path, ...rest);
+        swaps++;
+        renameSync(record, real);
+        renameSync(decoy, record);
+        try { return await open(path, ...rest); } finally {
+          renameSync(record, decoy);
+          if (restored) renameSync(real, record);
+        }
+      }) as typeof fsp.open);
+      try {
+        expect(await lettaTranscriptFor(silent, [silent, peer], owner)).toBeNull();
+        expect(swaps).toBe(1);
+      } finally { if (!restored && swaps) renameSync(real, record); }
+    });
+  }
 
   peerTest("a peer's .letta gone just as it is opened, or a file in its place, and back at once, is still a claim", async () => {
-    const owner = setup(settingsAfterNew, now - 60_000, now);
-    const other = join(root, "other");
-    mkdirSync(join(other, ".letta"), { recursive: true });
-    writeFileSync(join(other, ".letta", "settings.local.json"), settingsAfterNew);
-    const silent = pane("w1:p1", null, owner.cwd);
-    const peer = pane("w2:p1", "local-conv-9", other);
+    const { owner, other, silent, peer } = peerInOtherFolder();
     expect(await lettaTranscriptFor(silent, [silent, peer], owner)).toBeNull();
     for (const stand of ["nothing", "file"] as const) {
       let swaps = 0;
@@ -1152,33 +1099,26 @@ describe("Letta conversation binding", () => {
     agentRecord({ id: AGENT, model: "anthropic/claude-sonnet-4-5", model_settings: { provider_type: "anthropic", effort: "high" } });
     const own = conversationRecord("conversation:local-conv-1", JSON.parse(localConversation));
     const target = pane("w1:p1", "local-conv-1", root);
-    const resolution = spyOn(lettaStore, "resolveLettaTranscript").mockResolvedValue({ path, session: "local-conv-1", agent: AGENT, conversation: "local-conv-1", store: store(), startedAt: Date.now() });
-    const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ panes: [target], agents: [], workspaces: [], tabs: [], layouts: [], version: "fixture", protocol: 22 } as never);
-    const info = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: target.pane_id, foreground_processes: [] } as never);
-    const rpc = spyOn(herdr, "herdrRpc").mockImplementation(async () => ({}) as never);
-    try {
-      const cached = transcriptPage("letta-transcript", path);
-      const first = await paneConversation(target.pane_id);
-      expect(first.metadata).toMatchObject({ model: "anthropic/claude-sonnet-4-5", reasoning_effort: "high" });
-      expect((await paneConversation(target.pane_id)).version).toBe(first.version);
-      // /model in the conversation writes its record, not the transcript
-      conversationRecord("conversation:local-conv-1", { ...JSON.parse(localConversation), model: "anthropic/claude-opus-4-5", model_settings: { effort: "low" } });
-      const second = await paneConversation(target.pane_id);
-      expect(second.metadata).toMatchObject({ model: "anthropic/claude-opus-4-5", reasoning_effort: "low" });
-      expect(second.version).not.toBe(first.version);
-      expect(first.metadata).toMatchObject({ model: "anthropic/claude-sonnet-4-5", reasoning_effort: "high" });
-      expect(cached.metadata).toMatchObject({ model: null, reasoning_effort: null });
-      expect(transcriptPage("letta-transcript", path)).toEqual(cached);
-      writeFileSync(own, "{");
-      const third = await paneConversation(target.pane_id);
-      expect(third.metadata).toMatchObject({ model: null, reasoning_effort: null });
-      expect(new Set([first.version, second.version, third.version]).size).toBe(3);
-    } finally {
-      rpc.mockRestore();
-      info.mockRestore();
-      snapshot.mockRestore();
-      resolution.mockRestore();
-    }
+    using _resolution = spyOn(lettaStore, "resolveLettaTranscript").mockResolvedValue({ path, session: "local-conv-1", agent: AGENT, conversation: "local-conv-1", store: store(), startedAt: Date.now() });
+    using _snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ panes: [target], agents: [], workspaces: [], tabs: [], layouts: [], version: "fixture", protocol: 22 } as never);
+    using _info = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: target.pane_id, foreground_processes: [] } as never);
+    using _rpc = spyOn(herdr, "herdrRpc").mockImplementation(async () => ({}) as never);
+    const cached = transcriptPage("letta-transcript", path);
+    const first = await paneConversation(target.pane_id);
+    expect(first.metadata).toMatchObject({ model: "anthropic/claude-sonnet-4-5", reasoning_effort: "high" });
+    expect((await paneConversation(target.pane_id)).version).toBe(first.version);
+    // /model in the conversation writes its record, not the transcript
+    conversationRecord("conversation:local-conv-1", { ...JSON.parse(localConversation), model: "anthropic/claude-opus-4-5", model_settings: { effort: "low" } });
+    const second = await paneConversation(target.pane_id);
+    expect(second.metadata).toMatchObject({ model: "anthropic/claude-opus-4-5", reasoning_effort: "low" });
+    expect(second.version).not.toBe(first.version);
+    expect(first.metadata).toMatchObject({ model: "anthropic/claude-sonnet-4-5", reasoning_effort: "high" });
+    expect(cached.metadata).toMatchObject({ model: null, reasoning_effort: null });
+    expect(transcriptPage("letta-transcript", path)).toEqual(cached);
+    writeFileSync(own, "{");
+    const third = await paneConversation(target.pane_id);
+    expect(third.metadata).toMatchObject({ model: null, reasoning_effort: null });
+    expect(new Set([first.version, second.version, third.version]).size).toBe(3);
   });
 
   test("only a regular file at the path Letta derives is read, never one reached through a link", () => {
@@ -1240,17 +1180,15 @@ describe("Letta conversation binding", () => {
         let held = 0;
         reported = { pid: child.pid, cwd: project };
         const { open } = fsp;
-        const opening = spyOn(fsp, "open").mockImplementation((async (path: fs.PathLike, ...rest: [never]) => {
+        using _opening = spyOn(fsp, "open").mockImplementation((async (path: fs.PathLike, ...rest: [never]) => {
           if (held === 0 && String(path).startsWith(other)) { held++; reached.resolve(); await gate.promise; }
           return open(path, ...rest);
         }) as typeof fsp.open);
-        try {
-          const resolving = resolveLettaTranscript(silent, [silent, peer]);
-          await reached.promise;
-          reported = now;
-          gate.resolve();
-          return await resolving;
-        } finally { opening.mockRestore(); }
+        const resolving = resolveLettaTranscript(silent, [silent, peer]);
+        await reached.promise;
+        reported = now;
+        gate.resolve();
+        return await resolving;
       };
       expect(await during(null)).toBeNull();
       expect(await during({ pid: child.pid, cwd: other })).toBeNull();
@@ -1299,10 +1237,10 @@ describe("Letta conversation binding", () => {
     try {
       expect(await resolveLettaTranscript(target, [target, peer])).not.toBeNull();
       // a peer folder on a mount that never answers: it may be this very folder, so past the deadline the record is not this pane's
-      const hanging = spyOn(fsp, "realpath").mockImplementation(((path: fs.PathLike, ...rest: [never]) =>
+      using _hanging = spyOn(fsp, "realpath").mockImplementation(((path: fs.PathLike, ...rest: [never]) =>
         String(path) === away ? new Promise<string>(() => {}) : realpath(path, ...rest)) as typeof fsp.realpath);
       lettaStore.peerClaimDeadline.ms = 0;
-      try { expect(await resolveLettaTranscript(target, [target, peer])).toBeNull(); } finally { hanging.mockRestore(); }
+      expect(await resolveLettaTranscript(target, [target, peer])).toBeNull();
     } finally {
       lettaStore.peerClaimDeadline.ms = deadline;
       await letta.stop();

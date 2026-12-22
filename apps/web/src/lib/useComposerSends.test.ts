@@ -95,6 +95,35 @@ it("targets native and pending sends to the selected Codex thread and ignores ol
   } finally { observePaneSessions([{ id: "local", snapshot: { panes: [] } }]); }
 });
 
+it.each([false, true])("uses the connected PC's Codex text rules for paths and command examples (codex-text-paths %s)", async supported => {
+  const pane = "codex-paths";
+  const item = { pane_id: pane, terminal_id: "term", agent: "codex", agent_session: { agent: "codex", kind: "id", source: "ovis:codex", value: "thread", selection: "first" } };
+  const target = sessionBinding(item, "runtime")!;
+  observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: "runtime", panes: [item] } }]);
+  const calls: [SubmitDelivery, string | undefined][] = [];
+  const make = (agentStatus: "idle" | "working") => sends(pane, { ok: true }, [], {
+    agent: "codex", agentStatus, codexTarget: target, settings: { autoSendQueued: true },
+    socketRef: { current: { connected: true, codexTextPaths: () => supported } as HerdrSocket },
+    submitComposerMessage: (_text, delivery, _clear, _anyway, _id, _generation, _agentOnly, _hold, _command, selection) => {
+      calls.push([delivery, selection?.expectedTarget]);
+      return Promise.resolve({ ok: true });
+    },
+  });
+  try {
+    const idle = make("idle");
+    for (const text of ["Read /home/me/brief.md", "Explain !pwd", "Compare image.png with this", "plain", "/plan", "/tmp/photo.ico"]) {
+      await idle.composerSend(text);
+    }
+    await make("working").composerSend("Read /home/me/brief.md");
+    const paths = supported ? target : undefined;
+    expect(calls).toEqual([
+      ["immediate", paths], ["immediate", paths], ["immediate", paths],
+      ["immediate", target], ["immediate", target], ["immediate", undefined],
+      [supported ? { queueAgent: "codex" } : "queue", target],
+    ]);
+  } finally { observePaneSessions([{ id: "local", snapshot: { panes: [] } }]); }
+});
+
 it("an offline uncertain display dismissal sends no pending action, submit or draft restore", async () => {
   const connected = false;
   const saved = savedStorage();
@@ -272,27 +301,23 @@ for (const autoSendQueued of [false, true]) {
     ["idle without waiting evidence", [...idleBox], false],
     ["permission dialog", [waiting, "Do you want to proceed?", "❯ 1. Yes", "  2. No", "esc to cancel"], false],
   ] as const)(`Claude %s chooses safe delivery with autoSendQueued=${autoSendQueued}`, async (_name, rows, immediate) => {
-    const term = await testTerminal({ cols: 40, rows: 60, scrollback: 0 });
-    try {
-      await new Promise<void>((resolve) => term.write(rows.join("\r\n"), resolve));
-      const shown: string[] = [], deliveries: SubmitDelivery[] = [];
-      const actions = sends("claude-at-rest", { ok: true }, shown, {
-        agentStatus: "working",
-        settings: { autoSendQueued },
-        inputAtRest: () => {
-          const screen = readScreen(term.buffer.active, term.cols, term.rows);
-          return claudeMainAtRest(inputRowState("claude", screen), readScreenLines(term.buffer.active, term.rows) ?? []);
-        },
-        submitComposerMessage: (_text, delivery) => {
-          deliveries.push(delivery);
-          return Promise.resolve({ ok: true });
-        },
-      });
-      expect(await actions.composerSend("follow up")).toBe(true);
-      expect(deliveries).toEqual([autoSendQueued ? { queueAgent: "claude" } : immediate ? "immediate" : "hold"]);
-    } finally {
-      term.dispose();
-    }
+    using term = await testTerminal({ cols: 40, rows: 60, scrollback: 0 });
+    await new Promise<void>((resolve) => term.write(rows.join("\r\n"), resolve));
+    const shown: string[] = [], deliveries: SubmitDelivery[] = [];
+    const actions = sends("claude-at-rest", { ok: true }, shown, {
+      agentStatus: "working",
+      settings: { autoSendQueued },
+      inputAtRest: () => {
+        const screen = readScreen(term.buffer.active, term.cols, term.rows);
+        return claudeMainAtRest(inputRowState("claude", screen), readScreenLines(term.buffer.active, term.rows) ?? []);
+      },
+      submitComposerMessage: (_text, delivery) => {
+        deliveries.push(delivery);
+        return Promise.resolve({ ok: true });
+      },
+    });
+    expect(await actions.composerSend("follow up")).toBe(true);
+    expect(deliveries).toEqual([autoSendQueued ? { queueAgent: "claude" } : immediate ? "immediate" : "hold"]);
   });
 }
 

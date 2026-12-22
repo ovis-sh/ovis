@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { withTempDir } from "../packages/protocol/fs-test-helpers.ts";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -243,8 +244,8 @@ describe("Browser lane script lists", () => {
     const needs = new Map(selected.map((script) => [script, buildNeed(script, undefined, imports)]));
     const need = (script: string) => needs.get(script)!;
     const sizes = [...env(job, "shard")!.matchAll(/'\[([\d,]*)\]'/g)].map((match) => match[1]!.split(",").map(Number));
-    // the self-hosted PC, hosted runners, the VMs and the Linux runners' common pool
-    expect([...new Set(sizes.map((list) => list.length))].sort((a, b) => a - b)).toEqual([3, 4, 6, 9]);
+    // the self-hosted PC, the VMs, and GitHub's machines like the Linux runners' common pool
+    expect([...new Set(sizes.map((list) => list.length))].sort((a, b) => a - b)).toEqual([3, 6, 9]);
     for (const list of sizes) {
       expect(list).toEqual(list.map((_, index) => index + 1));
       const parts = list.map((part) => partScripts(selected, timings, `${part}/${list.length}`, need));
@@ -359,30 +360,25 @@ describe("Extracted UI checks", () => {
   });
 
   for (const [script, mode] of [...contextEntries, "ui-queue-regression.ts", "ui-uploads-regression.ts", "ui-terminal-regression.ts", "ui-ime-regression.ts", "ui-access-regression.ts"].flatMap((script) => (["unit", "live"] as const).map((mode) => [script, mode] as const))) {
-    it(`${script} refuses ${mode} execution before touching a herdr daemon`, () => {
-      const root = mkdtempSync(join(tmpdir(), "ui-context-guard-"));
-      try {
-        const invoked = join(root, "invoked");
-        const herdr = join(root, "herdr");
-        writeFileSync(herdr, '#!/bin/sh\nprintf called > "$HERDR_GUARD_LOG"\nexit 1\n', { mode: 0o700 });
-        const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${script}`, import.meta.url))], {
-          encoding: "utf8", timeout: 5_000,
-          env: {
-            ...process.env, TMPDIR: root, XDG_CONFIG_HOME: root,
-            OVIS_HERDR_BIN: herdr, HERDR_GUARD_LOG: invoked,
-            HERDR_SOCKET: join(root, "no-parent.sock"),
-            HERDR_TEST_MODE: mode === "unit" ? "unit" : "integration",
-            HERDR_TEST_LIVE: mode === "live" ? "1" : "",
-          },
-        });
-        expect(result.error).toBeUndefined();
-        expect(result.status).not.toBe(0);
-        expect(result.stderr.toLowerCase()).toContain(mode);
-        expect(existsSync(invoked)).toBe(false);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    });
+    it(`${script} refuses ${mode} execution before touching a herdr daemon`, () => withTempDir("ui-context-guard-", (root) => {
+      const invoked = join(root, "invoked");
+      const herdr = join(root, "herdr");
+      writeFileSync(herdr, '#!/bin/sh\nprintf called > "$HERDR_GUARD_LOG"\nexit 1\n', { mode: 0o700 });
+      const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${script}`, import.meta.url))], {
+        encoding: "utf8", timeout: 5_000,
+        env: {
+          ...process.env, TMPDIR: root, XDG_CONFIG_HOME: root,
+          OVIS_HERDR_BIN: herdr, HERDR_GUARD_LOG: invoked,
+          HERDR_SOCKET: join(root, "no-parent.sock"),
+          HERDR_TEST_MODE: mode === "unit" ? "unit" : "integration",
+          HERDR_TEST_LIVE: mode === "live" ? "1" : "",
+        },
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).not.toBe(0);
+      expect(result.stderr.toLowerCase()).toContain(mode);
+      expect(existsSync(invoked)).toBe(false);
+    }));
   }
 });
 

@@ -44,7 +44,6 @@ import * as updateApi from "../services/updates/update-api.ts";
 import * as herdrUpdate from "../services/updates/herdr-update.ts";
 import * as portal from "../services/access/portal.ts";
 import * as relayRoutes from "../relay/routes.ts";
-import * as pendingRoutes from "../account/pending-routes.ts";
 import * as accountRoutes from "../account/routes.ts";
 import * as telemetry from "../services/telemetry.ts";
 import * as usageModule from "../services/usage/usage.ts";
@@ -58,7 +57,6 @@ import * as joinNotices from "../services/access/join-notices.ts";
 import * as sessionHistory from "./session-history-routes.ts";
 import * as herdrUi from "../herdr-host/herdr-ui.ts";
 import * as ghosttyConfig from "../services/ghostty-config.ts";
-import * as fapRoutes from "./fap-routes.ts";
 import * as pluginRoutes from "./plugin-routes.ts";
 
 /** answers a path of its own alone: the row ends with it */
@@ -120,7 +118,7 @@ beforeAll(() => {
   app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: TOKEN, tailscaleOwner: null, machines: true, sidecar: false, accountService: { url: "off" } });
   origin = `http://127.0.0.1:${app.port}`;
   for (const [module, name] of [
-    [machineApi, "handleMachineRequest"], [auth, "handleAuthRequest"], [pendingRoutes, "handlePendingRequest"],
+    [machineApi, "handleMachineRequest"], [auth, "handleAuthRequest"],
     [joinNotices, "handleJoinSeen"], [tailnetNodes, "handleTailnetNodeRequest"], [deviceRequests, "handleDeviceRequest"],
     [updateApi, "handleUpdateRequest"], [herdrUpdate, "handleHerdrUpdateRequest"], [portal, "handlePortalRequest"],
     [accountRoutes, "handleAccountRequest"], [relayRoutes, "handleRelayRequest"], [telemetry, "handleTelemetryRequest"],
@@ -130,11 +128,6 @@ beforeAll(() => {
     [sessionHistory, "handleSessionHistoryRequest"], [sessionHistory, "handleSessionResumeRequest"], [staticRoutes, "serveStatic"],
     [machineFiles, "handleMachineFileRequest"],
   ] as const) answering(module, name);
-  // the agent link's socket is upgraded through the callback it is handed: the row shows that upgrade, taken or not
-  spyOn(fapRoutes, "handleFapSocket").mockImplementation(((_request: Request, _access: unknown, upgrade: (owner: unknown) => boolean) => {
-    called("handleFapSocket", []);
-    return upgrade({}) ? undefined : answer();
-  }) as never);
   answering(bridge, "bridgeIdentity", async () => ({ pinned: true }));
   answering(herdrDiscovery, "discoverHerdrSessions", async () => []);
   answering(tailscale, "remoteAccess", async () => ({ pinned: true }));
@@ -171,10 +164,10 @@ afterAll(async () => {
 /**
  * owner: this PC's own loopback with the access token. anon: a LAN address with no credential. bridge: another Ovis
  * server with its bridge token. foreign: the owner, from a page of another origin. upgraded: the owner, whose socket
- * upgrade is taken. remote-files: the owner of a server whose panes' files are on another machine. pending: the owner,
- * with key approvals waiting for this PC's screen. machine: the machine profile's owner socket.
+ * upgrade is taken. remote-files: the owner of a server whose panes' files are on another machine. machine: the machine
+ * profile's owner socket.
  */
-type Caller = "owner" | "anon" | "bridge" | "foreign" | "upgraded" | "remote-files" | "pending" | "machine";
+type Caller = "owner" | "anon" | "bridge" | "foreign" | "upgraded" | "remote-files" | "machine";
 async function row(caller: Caller, method: string, path: string): Promise<string> {
   trace = [];
   asked = new URL(path, origin).pathname;
@@ -189,7 +182,6 @@ async function row(caller: Caller, method: string, path: string): Promise<string
       ...services,
       ...(caller === "remote-files" ? { options: { ...services.options, localFiles: false, machineFiles: () => ({}) as never } } : {}),
       ...(caller === "machine" ? { options: { ...services.options, profile: "machine" as const, machineEngine: "herdr", machineRefusal: () => null } } : {}),
-      ...(caller === "pending" ? { pendingRedemptions: {} as never } : {}),
     },
   };
   // the owner's socket of the machine profile lets in only a request whose Host is exactly localhost
@@ -223,7 +215,7 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "POST", "/api/pc-links"],
   ["owner", "GET", "/api/machines"],
   ["owner", "GET", "/api/machines/events"],
-  ["owner", "POST", "/api/machines/relay/account/pair"],
+  ["owner", "POST", "/api/machines/m1/sessions/resume"],
   ["owner", "POST", "/api/machines/m1/runtime/move/install"],
   ["owner", "POST", "/api/machines/m1/workspace/create"],
   ["owner", "GET", "/api/machines/local/session"],
@@ -232,7 +224,6 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "GET", "/api/machines/local/unknown"],
   ["owner", "GET", "/ws"],
   ["owner", "GET", "/ws?machine_id=m1"],
-  ["owner", "GET", "/ws/fap"],
   // sign-in, devices, updates, Portal, the account and the relay
   ["owner", "GET", "/api/auth"],
   ["owner", "DELETE", "/api/auth"],
@@ -337,7 +328,6 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["bridge", "GET", "/api/preferences"],
   ["bridge", "GET", "/ws"],
   ["upgraded", "GET", "/ws"],
-  ["upgraded", "GET", "/ws/fap"],
   ["remote-files", "GET", "/api/fs/file"],
   ["remote-files", "GET", "/api/workspace/diff/x"],
   ["remote-files", "GET", "/api/pane/files"],
@@ -345,8 +335,6 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["remote-files", "GET", "/api/machines/local/pane/files"],
   ["remote-files", "GET", "/api/machines/local/session"],
   ["remote-files", "GET", "/api/session"],
-  ["pending", "GET", "/api/devices/pending"],
-  ["pending", "POST", "/api/devices/pending/abc"],
   ["machine", "GET", "/api/health"],
   ["machine", "GET", "/api/machines"],
   ["machine", "GET", "/api/pc-links"],
@@ -377,7 +365,7 @@ const EXPECTED: readonly string[] = [
   "owner POST /api/pc-links => 400 /api/pc-links timeout(60)",
   "owner GET /api/machines => 299 unmatched timeout(60) timeout(80) handleMachineRequest",
   "owner GET /api/machines/events => 299 unmatched timeout(60) timeout(0) handleMachineRequest",
-  "owner POST /api/machines/relay/account/pair => 299 unmatched timeout(60) timeout(180) handleMachineRequest",
+  "owner POST /api/machines/m1/sessions/resume => 299 unmatched timeout(60) timeout(180) handleMachineRequest",
   "owner POST /api/machines/m1/runtime/move/install => 299 unmatched timeout(60) timeout(210) handleMachineRequest",
   "owner POST /api/machines/m1/workspace/create => 299 unmatched timeout(60) timeout(80) handleMachineRequest",
   "owner GET /api/machines/local/session => 500 /api/session timeout(60) core.clientSnapshot",
@@ -386,7 +374,6 @@ const EXPECTED: readonly string[] = [
   "owner GET /api/machines/local/unknown => 400 unmatched timeout(60)",
   "owner GET /ws => 426 /ws upgrade",
   "owner GET /ws?machine_id=m1 => 503 /ws",
-  "owner GET /ws/fap => 299 /ws/fap handleFapSocket upgrade",
   "owner GET /api/auth => 299 /api/auth timeout(60) handleAuthRequest",
   "owner DELETE /api/auth => 299 /api/auth timeout(60) handleAuthRequest",
   "owner GET /api/devices/pending => 299 unmatched timeout(60) handleDeviceRequest",
@@ -485,7 +472,6 @@ const EXPECTED: readonly string[] = [
   "bridge GET /api/preferences => 401 auth-refusal",
   "bridge GET /ws => 426 /ws upgrade",
   "upgraded GET /ws => upgrade /ws upgrade",
-  "upgraded GET /ws/fap => upgrade /ws/fap handleFapSocket upgrade",
   "remote-files GET /api/fs/file => 299 /api/fs/file timeout(60) handleMachineFileRequest",
   "remote-files GET /api/workspace/diff/x => 299 /api/workspace/diff/x timeout(60) handleMachineFileRequest",
   "remote-files GET /api/pane/files => 299 /api/pane/files timeout(60) handleMachineFileRequest",
@@ -493,8 +479,6 @@ const EXPECTED: readonly string[] = [
   "remote-files GET /api/machines/local/pane/files => 299 /api/pane/files timeout(60) handleMachineFileRequest(/api/pane/files,/api/pane/files)",
   "remote-files GET /api/machines/local/session => 500 /api/session timeout(60) core.clientSnapshot",
   "remote-files GET /api/session => 500 /api/session timeout(60) core.clientSnapshot",
-  "pending GET /api/devices/pending => 299 unmatched timeout(60) handlePendingRequest",
-  "pending POST /api/devices/pending/abc => 299 unmatched timeout(60) handlePendingRequest",
   "machine GET /api/health => 200 /api/health timeout(60) ping",
   "machine GET /api/machines => 200 /api/machines timeout(60) machineRoster",
   "machine GET /api/pc-links => 200 /api/pc-links timeout(60) machineRoster",

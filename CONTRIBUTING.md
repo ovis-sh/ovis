@@ -12,7 +12,7 @@ project, with its license.
 ## Set up
 
 - Linux (x64, arm64), macOS or Windows x64. Windows uses the screen mirror and needs no terminal addon; Alpine and 32-bit ARM have no addon build.
-- Bun 1.4.4 (the `packageManager` in package.json), and herdr 0.9.0 or newer for the integration tests.
+- Bun 1.5.0 (the `packageManager` in package.json), Node.js 22 or newer for TypeScript-native TLA-ts formal checks (`verify:tla`), and herdr 0.9.3 or newer for the integration tests.
 - Rust's `cargo` ([rustup](https://rustup.rs)) to build the Rust PTY host that terminals in a checkout run on.
 - CI's versions are pinned in [.github/actions/setup-ci/action.yml](.github/actions/setup-ci/action.yml).
 
@@ -63,7 +63,8 @@ step of **Fast checks** alone:
 bun run generate:types --check
 bun run generate:themes --check
 bun run typecheck
-bun run lint                    # builds the declarations it reads itself
+bun run lint
+bun run verify:tla --fast
 bun run build
 bun run test:unit
 ```
@@ -76,6 +77,15 @@ bun run test:ui                 # then: herdr --session ovis-test server stop
 bun scripts/browser-checks.ts
 bun scripts/verify-ui.ts
 ```
+
+The **herdr-core live contract** job runs once against the hc Ovis ships. To run a live test
+locally, set `OVIS_TEST_HC_BIN` to that release's `herdr-core` executable. On a version bump,
+replace the version and Linux checksum in [CI](.github/workflows/ci.yml) and the
+[runner image](scripts/self-hosted-runner/Dockerfile) alongside the installer and desktop pins.
+Refresh the schema with `OVIS_HC_BIN=/path/to/herdr-core bun run generate:types --refresh-hc`
+and check the fake's default version and features against the new core. The minimum supported
+release lives in [hc-version.ts](packages/protocol/hc-version.ts). Raise it with the two installers
+when dropping support for an older core.
 
 Blocks tagged `from-zero` run in order, as written, on a fresh runner every night
 ([.github/workflows/from-zero.yml](.github/workflows/from-zero.yml)): keep them working from a clean clone.

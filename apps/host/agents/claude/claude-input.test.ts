@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import { claudeRestoredDraft, claudeSendAnywayMatches } from "./claude-input.ts";
+import { claudeRestoredDraft, claudeSendAnywayMatches, claudeWrappedPasteMatches } from "./claude-input.ts";
 
 // Claude Code 2.1.351 as herdr reads it: typed rows start `❯` and a no-break space, continuation rows two spaces, and
 // no row reaches past two columns inside the rule. herdr's text read drops the spaces that end a row.
@@ -13,6 +13,25 @@ const typed = (first: string, ...more: string[]) => colored(`❯ ${first}`, ...
 const restoredForWrite = (screen: string, sent: string) => claudeRestoredDraft(plain(screen), screen, sent, true);
 
 describe("the pasted text read back from Claude's box", () => {
+  test("matches Claude 2.1.330's narrow paste only at the exact column breaks", () => {
+    const rule = "─".repeat(41);
+    const first = "meets the edge" + " x".repeat(11);
+    const second = "x ".repeat(18) + "x";
+    const third = "x ".repeat(17) + "x";
+    const last = "x x x x x x";
+    const sent = [first, second, third, last].join(" ");
+    const live = [rule, "❯ " + first, "  " + second, "  " + third, "  " + last, rule, "  ⏸ manual mode on"].join("\n");
+    expect(claudeWrappedPasteMatches(live, sent)).toBe(true);
+    expect(claudeWrappedPasteMatches(live, sent.replace("edge ", "edge  "))).toBe(false);
+    expect(claudeWrappedPasteMatches(live, sent.replace("edge ", "edge\n"))).toBe(false);
+    expect(claudeWrappedPasteMatches(live, sent + "x")).toBe(false);
+    expect(claudeWrappedPasteMatches(live.replace("edge", "edit"), sent)).toBe(false);
+    expect(claudeWrappedPasteMatches(live.replace("  " + last + "\n", "   " + last + "\n"), sent)).toBe(false);
+    expect(claudeWrappedPasteMatches(live.replace("  " + third + "\n", "  " + third.slice(2) + "\n"), sent)).toBe(false);
+    expect(claudeWrappedPasteMatches(live.replaceAll(rule, rule + "─"), sent)).toBe(false);
+    expect(claudeWrappedPasteMatches(live.slice(rule.length + 1), sent)).toBe(false);
+  });
+
   test("wraps a word at Claude's right margin, two columns inside the rule", () => {
     expect(restoredForWrite(typed("one two three four five", "six"), "one two three four five six")).not.toBeNull();
   });
@@ -31,6 +50,21 @@ describe("the pasted text read back from Claude's box", () => {
     expect(restoredForWrite(typed(short, ""), `${short} `)).not.toBeNull();
     expect(restoredForWrite(typed(short, ""), `${short}\t`)).not.toBeNull();
     expect(restoredForWrite(typed(short, ""), short)).toBeNull();
+  });
+
+  test("wraps a row one column short of the margin before a wide character that did not fit the last column", () => {
+    // `❯ a` and twelve wide characters end at column 27, one short of the margin (28): the next `가` needs two
+    const wide = `a${"가".repeat(14)}`;
+    expect(restoredForWrite(typed(wide.slice(0, 13), wide.slice(13)), wide)).not.toBeNull();
+    // multi-codepoint wide ZWJ emoji clusters (`🏳️‍🌈`, `❤️‍🔥`) also fill two columns as one grapheme
+    for (const emoji of ["🏳️‍🌈", "❤️‍🔥"]) {
+      const prefix = `a${"가".repeat(12)}`;
+      expect(restoredForWrite(typed(prefix, `${emoji}x`), `${prefix}${emoji}x`)).not.toBeNull();
+    }
+    // a narrow character would have fit there: the break before it was typed
+    const narrow = `a${"가".repeat(12)}b`;
+    expect(restoredForWrite(typed(narrow.slice(0, 13), "b"), narrow)).toBeNull();
+    expect(restoredForWrite(typed(narrow.slice(0, 13), " b"), `${narrow.slice(0, 13)} b`)).toBeNull();
   });
 
   test("takes the continuation indent off once, as layout", () => {
@@ -61,5 +95,8 @@ describe("the pasted text read back from Claude's box", () => {
     expect(claudeSendAnywayMatches(box("! echo one two three four", "  six"), "! echo one two three four", " six")).toBe(true);
     expect(claudeSendAnywayMatches(box("! echo one two three four", "  six"), "! echo one two three four", " six ")).toBe(true);
     expect(claudeSendAnywayMatches(box("! echo one", "  six"), "! echo one", " six")).toBe(false);
+    expect(claudeSendAnywayMatches(box(`! echo ${"가".repeat(10)}`, "  가"), `! echo ${"가".repeat(10)}`, "가")).toBe(true);
+    expect(claudeSendAnywayMatches(box(`! echo ${"가".repeat(10)}`, "  🏳️‍🌈"), `! echo ${"가".repeat(10)}`, "🏳️‍🌈")).toBe(true);
+    expect(claudeSendAnywayMatches(box(`! echo ${"가".repeat(10)}`, "  b"), `! echo ${"가".repeat(10)}`, "b")).toBe(false);
   });
 });

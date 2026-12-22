@@ -7,7 +7,7 @@ import { BrowserPanelStore } from "./browserPanels.ts";
 import { DocPanels } from "./docPanels.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { useBrowserPanel, type BrowserPanelOptions, type BrowserPanelState } from "./useBrowserPanel.ts";
-import { pageAddress, pcPage, webPage } from "./webPanel.ts";
+import { keptPage, pageAddress, pcPage, webPage } from "./webPanel.ts";
 
 const refusal = (code: string, status = 400) => new ApiError("/api/browser-panels", status, "no", code);
 const tabOf = (paneId: string): string => paneId.split(":")[0]!;
@@ -16,7 +16,8 @@ const pcs = (local: string[], desk: string[] = ["t1:p1"]): BrowserPanelOptions["
   { id: "local", state: "connected", snapshot: panes(...local) }, { id: "desk", state: "connected", snapshot: panes(...desk) },
 ];
 
-function server(kept: BrowserPanel[] = []) {
+/** `pcs`: the lists paired PCs' own Ovis keep, in their own words (lib/browserPanels.ts) */
+function server(kept: BrowserPanel[] = [], pcs: Record<string, BrowserPanel[]> = {}) {
   const calls: string[] = [];
   const pending = new Set<Promise<unknown>>();
   const refuses: { list?: unknown; open?: unknown; display?: unknown } = {};
@@ -45,7 +46,13 @@ function server(kept: BrowserPanel[] = []) {
       if (panel.owners.length === 0) kept.splice(kept.indexOf(panel), 1);
       return panel.owners.length === 0 ? null : structuredClone(panel);
     }),
-  });
+  }, (machineId) => ({
+    list: () => asked(`${machineId} list`, () => structuredClone(pcs[machineId] ?? [])),
+    close: (id: string, tabId?: string) => asked(`${machineId} close ${id} ${tabId}`, () => null),
+    controlState: (id: string) => asked(`${machineId} control ${id}`, () => ({ seq: 0, control: null, frame: null })),
+    input: () => asked(`${machineId} input`, () => { throw refusal("browser_control_ended", 404); }),
+    handBack: () => asked(`${machineId} hand-back`, () => { throw refusal("browser_control_ended", 404); }),
+  }));
   /** something other than this window (an agent) changed what the server keeps, and the server says so (lib/useMachineRoster.ts) */
   const change = (): void => store.changedOnServer();
   return { store, calls, kept, refuses, change, busy: () => pending.size > 0, idle: async () => { while (pending.size > 0) await Promise.allSettled([...pending]); } };
@@ -174,6 +181,77 @@ it("waits for the pane an agent placed a page beside, rather than showing it in 
   expect(mounted.opened).toEqual([]);
 });
 
+/** a site an agent on the paired PC `desk` opened beside its pane, as that PC's own Ovis names it */
+const deskSite: BrowserPanel = { id: "bp_desk", machine_id: "local", url: "https://example.com/", runs_in: "pc", profile: "agent", owners: [{ tab_id: "t1", pane_id: "t1:p1", placement: "pane" }], opened_at: 1 };
+const paired = (): BrowserPanelOptions["machines"] => [
+  { id: "local", state: "connected", snapshot: panes("t1:p1") }, { id: "desk", kind: "relay", state: "connected", snapshot: panes("t1:p1") },
+];
+
+it("reads a paired PC's own panels from that PC, places them beside their panes as that PC's, and shows none in the window's own place", async () => {
+  const unplaced: BrowserPanel = { ...deskSite, id: "bp_desk_own", url: "http://localhost:3000/", runs_in: "viewer", profile: "viewer", owners: [{ tab_id: "t1", pane_id: "t1:p1" }] };
+  const backend = server([], { desk: [deskSite, unplaced] });
+  const placed: string[] = [];
+  const mounted = await mount(backend, { machines: paired(), machineId: "desk", place: (panel) => {
+    if (!panel.owners.some((owner) => owner.placement === "pane")) return false;
+    placed.push(`${panel.machine_id} ${panel.id}`);
+    return true;
+  } });
+  expect(backend.calls).toEqual(["list", "desk list"]);
+  expect(placed).toContain("desk bp_desk");
+  expect(placed).not.toContain("local bp_desk");
+  expect(mounted.opened).toEqual([]);
+  // that PC says its panels changed: its own list is read again, never the server's for it
+  await act(async () => { backend.store.changedOnPc("desk"); });
+  await mounted.settle();
+  expect(backend.calls).toEqual(["list", "desk list", "desk list"]);
+});
+
+it("shows a placed page a paired PC's own Ovis keeps as that PC's alone: the server neither keeps nor frames it", async () => {
+  const backend = server([], { desk: [deskSite] });
+  backend.store.trackPcs(["desk"]);
+  const page = keptPage(deskSite.url, "desk", { protocol: "http:", hostname: "127.0.0.1", origin: "http://127.0.0.1:7317" })!;
+  const mounted = await mount(backend, { placed: true, panelId: "bp_desk", page, machines: paired(), machineId: "desk" });
+  expect(mounted.panel).toMatchObject({ servedBy: "desk", address: "https://example.com/", keeper: "desk", remote: null, held: { panelId: "bp_desk", tabId: "t1" } });
+  expect(backend.calls.filter((call) => !call.startsWith("desk "))).toEqual([]);
+});
+
+/** a page an agent on the paired PC `desk` opened on that PC's own localhost, as that PC's own Ovis names it */
+const deskLocal: BrowserPanel = { ...deskSite, url: "http://localhost:5500/", runs_in: "viewer", profile: "viewer" };
+
+it("keeps a paired PC's panel that PC's own when the same link is opened in its pane again: the server is asked nothing", async () => {
+  const layout = layoutInMemory();
+  const backend = server([], { desk: [deskLocal] });
+  backend.store.trackPcs(["desk"]);
+  layout.add("desk", beside("t1:p1"), { kind: "web", url: deskLocal.url, panelId: "bp_desk" });
+  layout.open("desk", beside("t1:p1"), { kind: "web", url: deskLocal.url }, false);
+  const mounted = await mount(backend, { layout, placed: true, page: pcPage("desk", deskLocal.url), machines: paired(), machineId: "desk" });
+  expect(mounted.panel).toMatchObject({ servedBy: "desk", keeper: "desk", remote: null, held: { panelId: "bp_desk", tabId: "t1" } });
+  expect(backend.calls.filter((call) => !call.startsWith("desk "))).toEqual([]);
+  expect(layout.asked("desk", "t1:p1", deskLocal.url)).toBe(false);
+});
+
+it("asks the server nothing of a placed page of a paired PC before this window has taken up that PC's own list", async () => {
+  const backend = server([], { desk: [deskLocal] });
+  const mounted = await mount(backend, { placed: true, panelId: "bp_desk", page: pcPage("desk", deskLocal.url), machines: paired(), machineId: "desk" });
+  expect(mounted.panel?.keeper).toBe("desk");
+  expect(backend.calls.filter((call) => !call.startsWith("desk "))).toEqual([]);
+});
+
+it("takes a page of a removed SSH PC out of the layout once the server's list shows its panel gone", async () => {
+  const layout = layoutInMemory();
+  const backend = server([{ ...own("bp_ssh", "t1"), machine_id: "desk" }]);
+  layout.add("desk", beside("t1:p1"), { kind: "web", url: "http://localhost:5173/", panelId: "bp_ssh" });
+  const mounted = await mount(backend, { layout, place: () => true });
+  expect(pages(layout, "t1:p1", "desk")).toHaveLength(1);
+  backend.kept.splice(0);
+  await mounted.set({ machines: [{ id: "local", state: "connected", snapshot: panes("t1:p1", "t2:p2") }] });
+  for (let read = 0; read < 2; read++) {
+    await act(async () => { backend.change(); });
+    await mounted.settle();
+  }
+  expect(pages(layout, "t1:p1", "desk")).toEqual([]);
+});
+
 it("draws a page of this PC first and tells the server once it has loaded; another PC's page is asked for at once", async () => {
   const backend = server();
   const mounted = await mount(backend, { page: "http://127.0.0.1:5173/app", drawn: false });
@@ -203,14 +281,6 @@ it("keeps a page for the tab it was opened from, though another tab is in front 
   expect(mounted.shown).toBe("http://127.0.0.1:5173/");
 });
 
-it("shows a window that opens anew the panel its tab already has, and asks for nothing more", async () => {
-  const backend = server([own("kept", "t1")]);
-  const mounted = await mount(backend);
-  expect(mounted.opened).toEqual(["http://127.0.0.1:5173/"]);
-  expect(mounted.panel?.held).toEqual({ page: "http://127.0.0.1:5173/", machineId: "local", panelId: "kept", tabId: "t1" });
-  expect(backend.calls).toEqual(["list"]);
-});
-
 it("follows its tab on a wide window: gone when another comes in front, back with its own, and still the tab's all along", async () => {
   const backend = server([own("first", "t1"), own("second", "t2", "http://localhost:3000/")]);
   const mounted = await mount(backend);
@@ -227,9 +297,12 @@ it("follows its tab on a wide window: gone when another comes in front, back wit
   expect(backend.kept.map((panel) => panel.owners.map((owner) => owner.tab_id))).toEqual([["t1"], ["t2"]]);
 });
 
-it("keeps showing its panel while no tab is in front, as while a roster is read again", async () => {
+it("restores the tab's existing panel on open and keeps it while the roster has no active tab", async () => {
   const backend = server([own("kept", "t1")]);
   const mounted = await mount(backend);
+  expect(mounted.opened).toEqual(["http://127.0.0.1:5173/"]);
+  expect(mounted.panel?.held).toEqual({ page: "http://127.0.0.1:5173/", machineId: "local", panelId: "kept", tabId: "t1" });
+  expect(backend.calls).toEqual(["list"]);
   await mounted.set({ pane: null });
   expect(mounted.shown).toBe("http://127.0.0.1:5173/");
   expect(mounted.closed).toEqual([]);

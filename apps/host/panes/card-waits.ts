@@ -1,7 +1,8 @@
 /**
  * On herdr-core an agent's status is what it reports (OSC 7501), and some ask without saying so: Codex keeps
- * `working` while its question waits, Claude Code reports nothing at its folder-trust prompt. While the server
- * reads such an asking on a terminal's screen (prompt-read.ts `waitingCard`), the terminal waits for its user: blocked,
+ * `working` while its question waits, Claude Code reports nothing at its folder-trust prompt. The server
+ * checks for missed Claude or Codex prompts on herdr too. When a live screen shows such a question
+ * (prompt-read.ts `waitingCard`), the terminal waits for its user: blocked,
  * with the card's kind where the agent's own report gives none. Read, never guessed: only a card a reader returns
  * for that terminal counts, and a terminal no agent runs in is never read. The agent's own `blocked` stands over
  * it, kind and words included. The wait is only what is shown and alerted: what the agent reported stays what the
@@ -66,13 +67,6 @@ function askerOf(pane: Hands): Asker | null {
 /** another name is another agent, and so is another session of it; a session not known on one side tells nothing */
 function sameAsker(one: Asker, other: Asker): boolean {
   return one.agent === other.agent && (one.session === undefined || other.session === undefined || one.session === other.session);
-}
-
-/** Whether the agent told for a pane now is not the one told before: another name, another session of it, or none any more. */
-export function changedHands(before: Hands, now: Hands): boolean {
-  const ran = askerOf(before);
-  const runs = askerOf(now);
-  return ran !== null && (runs === null || !sameAsker(ran, runs));
 }
 
 export class CardWaits {
@@ -254,22 +248,24 @@ export class CardWaits {
   }
 
   /** A snapshot with each waiting pane blocked, its card's kind where the agent's own report gives none. */
-  apply(raw: SessionSnapshot): SessionSnapshot {
-    const snapshot = this.withCards(raw);
+  apply(raw: SessionSnapshot, applies?: (pane: HerdrPane) => boolean): SessionSnapshot {
+    const snapshot = this.withCards(raw, applies);
     return this.sidebar?.(snapshot) ?? snapshot;
   }
 
-  private withCards(snapshot: SessionSnapshot): SessionSnapshot {
+  private withCards(snapshot: SessionSnapshot, applies?: (pane: HerdrPane) => boolean): SessionSnapshot {
     if (this.waits.size === 0) return snapshot;
-    const waiting = (pane: { pane_id: string; agent_status: AgentStatus }) => this.waits.has(pane.pane_id) && pane.agent_status !== "blocked";
-    return {
-      ...snapshot,
-      panes: snapshot.panes.map((pane) => {
-        if (!waiting(pane)) return pane;
-        const kind = this.waits.get(pane.pane_id)!.kind;
-        return { ...pane, agent_status: "blocked" as const, ...(kind ? { agent_kind: kind } : {}) };
-      }),
-      agents: snapshot.agents.map((agent) => waiting(agent) ? { ...agent, agent_status: "blocked" as const } : agent),
-    };
+    const blocked = new Set<string>();
+    const panes = snapshot.panes.map((pane) => {
+      const wait = this.waits.get(pane.pane_id);
+      if (!wait || pane.agent_status === "blocked" || applies?.(pane) === false) return pane;
+      const asker = askerOf(pane);
+      if (!asker || !sameAsker(wait.asker, asker)) return pane;
+      blocked.add(pane.pane_id);
+      const { turn_failed: _failure, ...rest } = pane;
+      return { ...rest, agent_status: "blocked" as const, ...(wait.kind ? { agent_kind: wait.kind } : {}) };
+    });
+    if (!blocked.size) return snapshot;
+    return { ...snapshot, panes, agents: snapshot.agents.map(agent => blocked.has(agent.pane_id) ? { ...agent, agent_status: "blocked" } : agent) };
   }
 }

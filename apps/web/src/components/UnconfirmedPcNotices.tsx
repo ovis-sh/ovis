@@ -7,9 +7,10 @@ import { ACCOUNT_SIGN_OUT_EVENT, indexedAccountService, type AccountService } fr
 import { AccountServiceError, SignedOutError, type DirectoryPc } from "../../../../packages/account/service-wire.ts";
 import type { AccountProvider, AccountSession } from "../../../../packages/account/store.ts";
 import { useT } from "../lib/i18n.ts";
-import { useSettings } from "../lib/settings.ts";
+import { useResolvedLanguage } from "../lib/settingsSelectors.ts";
 import { refusal, type Problem } from "./pcAddRefusals.ts";
 import { usePcRemoval } from "./usePcRemoval.tsx";
+import { UiBadge } from "./ui/Badge.tsx";
 
 import "./DevicePairedNotice.css";
 import "./UpdateControls.css";
@@ -155,7 +156,7 @@ function UnconfirmedPcNotice({ pc, session, service, now, retry, onSignInAgain, 
   readonly onClose: () => void;
 }) {
   const t = useT();
-  const { resolvedLanguage } = useSettings();
+  const resolvedLanguage = useResolvedLanguage();
   const added = Date.parse(pc.added_at);
   // the account service names a window only for a listing that asks to join; null or absent, the card is as it was
   const [toldExpired, setToldExpired] = useState(false);
@@ -237,12 +238,10 @@ function UnconfirmedPcNotice({ pc, session, service, now, retry, onSignInAgain, 
     <div className="update-notice is-paired device-notice" role="status" data-unconfirmed-pc={pc.server_id} {...(asking ? { "data-asking": young ? "open" : "ran-out" } : {})}>
       <Monitor aria-hidden="true" />
       <span className="device-notice-text">
-        {young && <span>{t("Add this PC to your account?")}</span>}
-        <span>{t("Name the PC gave itself: \"{name}\"", { name: accountLabel(pc.label) })}</span>
-        {asker !== null && <span className="settings-hint" data-asker>{asker}</span>}
-        <span className="settings-hint">{t("A PC was added to your account with a sign-in code at {time}.", { time })}{young ? ` ${t("Add it only if you started adding that PC yourself and entered the code it showed. If someone else gave you the code, or you did not start this, press No.")}` : ""}</span>
-        {asking && young && <span className="settings-hint">{t("Expires in {minutes} min", { minutes: Math.min(10, Math.max(1, Math.ceil((until - now()) / 60_000))) })}</span>}
-        {ranOut && <span>{t("This request ran out. To add this PC, start again on the PC.")}</span>}
+        {young && <span className="font-semibold text-text-strong">{t("Add this PC to your account?")}</span>}
+        <span className="inline-flex flex-wrap items-center gap-1.5"><span>{t("Name the PC gave itself: \"{name}\"", { name: accountLabel(pc.label) })}</span>{asker !== null && <span className="settings-hint text-meta" data-asker="">{asker}</span>}{asking && young && <UiBadge tone="warning">{t("Expires in {minutes} min", { minutes: Math.min(10, Math.max(1, Math.ceil((until - now()) / 60_000))) })}</UiBadge>}</span>
+        <span className="settings-hint text-meta">{t("A PC was added to your account with a sign-in code at {time}.", { time })}{young ? ` ${t("Add it only if you started adding that PC yourself and entered the code it showed. If someone else gave you the code, or you did not start this, press No.")}` : ""}</span>
+        {ranOut && <span className="font-medium text-text-strong">{t("This request ran out. To add this PC, start again on the PC.")}</span>}
         {problem !== null && <span className="account-error" role="alert">{problem.text}</span>}
         {removal.prompt}
       </span>

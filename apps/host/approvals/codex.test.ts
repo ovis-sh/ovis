@@ -751,6 +751,48 @@ describe("Ovis on the pane's Codex server", () => {
     }
   });
 
+  it("keeps the selected parent conversation when a child sends it a message", async () => {
+    const { servers, program, codex } = launched("0.179.0", ["main", "child"], {
+      main: { thread: { id: "main", path: "main.jsonl", status: { type: "active" } } },
+      child: { thread: { id: "child", path: "child.jsonl", parentThreadId: "main" } },
+    });
+    const dir = dirname(program);
+    const viewer = createViewerSelection(dir);
+    const argv = ["codex", "--remote", `unix://${dir}/view.sock`];
+    viewer.request(JSON.stringify({ method: "thread/start", id: 1, params: { threadSource: "user" } }));
+    viewer.response(JSON.stringify({ id: 1, result: { thread: { id: "main" } } }));
+    servers.foreground("w1:p1", 123, argv);
+    await request(codex, "thread/resume");
+    const selected = servedSelection("w1:p1");
+    expect(selected?.threadId).toBe("main");
+    const conversation = [{ threadId: "main", path: "main.jsonl", running: true }];
+    expect(await servers.conversations("w1:p1", argv)).toEqual(conversation);
+    codex.send({ method: "turn/started", params: { threadId: "main", turn: { id: "turn" } } });
+    codex.send({ method: "item/started", params: { threadId: "main",
+      item: { type: "subAgentActivity", kind: "started", agentThreadId: "child", agentPath: "/root/child" } } });
+    codex.resumeWith("child", { id: "child", parentThreadId: "main", ephemeral: false });
+    codex.send({ method: "thread/status/changed", params: { threadId: "child", status: { type: "active" } } });
+    await codex.next(message => message["method"] === "thread/resume" && (message["params"] as Message)["threadId"] === "child");
+    await read(codex);
+    expect(servedSelection("w1:p1")).toEqual(selected);
+    const frames: ConversationDeltaMessage[] = [];
+    cleanups.push(onConversationDelta(frame => { if (frame.pane_id === "w1:p1") frames.push(frame); }));
+    codex.send({ method: "item/started", params: { threadId: "child",
+      item: { type: "subAgentActivity", kind: "interacted", agentThreadId: "main", agentPath: "/root" } } });
+    codex.send({ method: "item/agentMessage/delta", params: { threadId: "child", turnId: "sub", delta: "private" } });
+    codex.send({ method: "item/agentMessage/delta", params: { threadId: "main", turnId: "turn", delta: "reply" } });
+    await read(codex);
+    expect(await servers.conversations("w1:p1", argv)).toEqual(conversation);
+    expect(servedSelection("w1:p1")).toEqual(selected);
+    codex.send({ method: "turn/completed", params: { threadId: "main", turn: { id: "turn", status: "completed" } } });
+    await read(codex);
+    expect(frames.map(frame => frame.delta).join("")).toBe("reply");
+    expect(servedTurnEnd("w1:p1")).toBe("answered");
+    viewer.request(JSON.stringify({ method: "thread/resume", id: 2, params: { threadId: "other" } }));
+    expect(servedSelection("w1:p1")).toBeNull();
+    expect(await servers.conversations("w1:p1", argv)).toBe("unknown");
+  });
+
   it("reads only the viewer-selected rollout and revokes its target before a pending resume returns", async () => {
     const { servers, program, codex } = launched("0.177.3", ["one", "two"], {
       one: { thread: { id: "one", path: "one.jsonl" } },
@@ -874,21 +916,17 @@ describe("Ovis on the pane's Codex server", () => {
   it("can observe an existing shell without a launch watch and limits repeated retries to foreground checks", async () => {
     const { codex, servers, foreground, drop } = await droppedShellObserver({ watchLaunch: () => { throw new Error("watch failed"); } });
     const now = Date.now();
-    const clock = spyOn(Date, "now").mockReturnValue(now);
-    try {
-      foreground();
-      await request(codex, "thread/resume");
-      await drop();
-      foreground();
-      expect(servers.connection("shell")).toBeNull();
-      clock.mockReturnValue(now + 5_000);
-      expect(servers.connection("shell")).toBeNull();
-      foreground();
-      await request(codex, "thread/resume");
-      expect(foreground()?.value).toBe("one");
-    } finally {
-      clock.mockRestore();
-    }
+    using clock = spyOn(Date, "now").mockReturnValue(now);
+    foreground();
+    await request(codex, "thread/resume");
+    await drop();
+    foreground();
+    expect(servers.connection("shell")).toBeNull();
+    clock.mockReturnValue(now + 5_000);
+    expect(servers.connection("shell")).toBeNull();
+    foreground();
+    await request(codex, "thread/resume");
+    expect(foreground()?.value).toBe("one");
   });
 
   it("ignores a late approval for another conversation", async () => {
@@ -2461,21 +2499,19 @@ describe("Ovis on the pane's Codex server", () => {
     await running(codex);
     idle(codex);
     await read(codex);
-    const pane = spyOn(herdr, "paneGet").mockResolvedValue({ pane_id: "w1:p1", terminal_id: "term-1", agent: "codex", agent_status: "idle" } as HerdrPane);
-    try {
-      const control = (await paneControl("w1:p1", (_id, run) => run()))!;
-      const choices = control.read();
-      const first = await request(codex, "model/list");
-      codex.send({ id: first["id"], result: MODELS });
-      expect((await choices)?.models.map(model => model.id)).toContain("gpt-5.5");
-      const changing = control.change({ model: "gpt-5.5" });
-      const again = await codex.next(message => message["method"] === "model/list" && message["id"] !== first["id"]);
-      codex.send({ id: again["id"], result: { ...MODELS, data: MODELS.data.slice(0, 1) } });
-      const refusal = await changing.catch((error: unknown) => error);
-      expect(refusal).toMatchObject({ message: "That choice is not one the agent offers now." });
-      expect(codex.received.filter(message => message["method"] === "thread/settings/update")).toEqual([]);
-      expect((await control.read())?.models.map(model => model.id)).toEqual(["gpt-6.2-sol"]);
-    } finally { pane.mockRestore(); }
+    using _pane = spyOn(herdr, "paneGet").mockResolvedValue({ pane_id: "w1:p1", terminal_id: "term-1", agent: "codex", agent_status: "idle" } as HerdrPane);
+    const control = (await paneControl("w1:p1", (_id, run) => run()))!;
+    const choices = control.read();
+    const first = await request(codex, "model/list");
+    codex.send({ id: first["id"], result: MODELS });
+    expect((await choices)?.models.map(model => model.id)).toContain("gpt-5.5");
+    const changing = control.change({ model: "gpt-5.5" });
+    const again = await codex.next(message => message["method"] === "model/list" && message["id"] !== first["id"]);
+    codex.send({ id: again["id"], result: { ...MODELS, data: MODELS.data.slice(0, 1) } });
+    const refusal = await changing.catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ message: "That choice is not one the agent offers now." });
+    expect(codex.received.filter(message => message["method"] === "thread/settings/update")).toEqual([]);
+    expect((await control.read())?.models.map(model => model.id)).toEqual(["gpt-6.2-sol"]);
   });
 
   it("sets a model for the thread's next turns as /model does, and answers with the settings Codex reads back", async () => {
@@ -2627,17 +2663,15 @@ describe("Ovis on the pane's Codex server", () => {
     await running(codex);
     idle(codex);
     await read(codex);
-    const pane = spyOn(herdr, "paneGet").mockResolvedValue({ pane_id: "w1:p1", terminal_id: "term-1", agent: "codex", agent_status: "idle" } as HerdrPane);
-    try {
-      const control = (await paneControl("w1:p1", (_paneId, task) => task()))!;
-      const before = inputLedger.mark("w1:p1");
-      const changing = control.change({ effort: "high" });
-      const update = await request(codex, "thread/settings/update");
-      expect(inputLedger.mark("w1:p1")).toBe(before + 1);
-      codex.send({ id: update["id"], result: {} });
-      await changing;
-      expect(inputLedger.mark("w1:p1")).toBe(before + 1);
-    } finally { pane.mockRestore(); }
+    using _pane = spyOn(herdr, "paneGet").mockResolvedValue({ pane_id: "w1:p1", terminal_id: "term-1", agent: "codex", agent_status: "idle" } as HerdrPane);
+    const control = (await paneControl("w1:p1", (_paneId, task) => task()))!;
+    const before = inputLedger.mark("w1:p1");
+    const changing = control.change({ effort: "high" });
+    const update = await request(codex, "thread/settings/update");
+    expect(inputLedger.mark("w1:p1")).toBe(before + 1);
+    codex.send({ id: update["id"], result: {} });
+    await changing;
+    expect(inputLedger.mark("w1:p1")).toBe(before + 1);
   });
 
   it("leaves a server of a version not measured to the TUI and the screen", async () => {

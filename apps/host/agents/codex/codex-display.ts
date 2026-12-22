@@ -1,13 +1,14 @@
+import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneRead } from "../../herdr/client.ts";
 import { processStartedAt, processStartIdentity as unixProcessStartIdentity } from "../../platform/process-start.ts";
 import { windowsProcessStarted } from "../../platform/windows-processes.ts";
 import { codexHistoryTail, defaultCodexHome, loadedRollouts, rolloutThread } from "./codex.ts";
-import { codexArgsAt, isCodexInterpreter } from "./codex-executable.ts";
+import { codexArgsAt, isCodexInterpreter } from "../../herdr-core/codex-executable.ts";
 import { footedTurnOwner } from "./codex-footed.ts";
 import { certainProcessCodexHome, paneProcessStore, windowsCodexHome } from "./codex-home.ts";
 import { codexProcessesOf, codexProcessKey } from "./codex-processes.ts";
-import { localCodexCommand } from "./codex-resume-argv.ts";
+import { localCodexCommand } from "../../herdr-core/codex-startup.ts";
 import type { CodexResumeHint } from "./codex-resume-hint.ts";
 import { rolloutHeader } from "./codex-rollout-paths.ts";
 import { type Candidate, completedTurnOf, footedAnswer, footedView, turnOf } from "./codex-screen-match.ts";
@@ -83,7 +84,7 @@ export async function codexDisplayRollout(pane: HerdrPane, hint: CodexResumeHint
 }
 
 async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, launch: DisplayLaunch): Promise<DisplayRollout | null> {
-  if (pane.agent_status !== "idle" && pane.agent_status !== "done" && pane.agent_status !== "working") return null;
+  if (!isAgentAtRest(pane.agent_status) && pane.agent_status !== "working") return null;
   const { owner, args, writers } = launch;
   const { pid, birth, home } = owner;
   try {

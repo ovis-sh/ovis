@@ -7,6 +7,7 @@
 import { BrowserErrorCaptureEnum, Window } from "happy-dom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { stubGlobals } from "./test-helpers.ts";
 import { currentLanguage, setCurrentLanguage } from "./i18n/current.ts";
 
 const GLOBALS = ["window", "document", "navigator", "getComputedStyle", "Node", "Element", "HTMLElement", "SVGElement", "DOMRect", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -36,6 +37,8 @@ function restoreClasses(snapshot: Snapshot): void {
 
 export interface Page {
   readonly window: Window;
+  /** Restore the original descriptors on close, even for globals replaced several times by this page. */
+  setGlobals(values: Record<string, unknown>): void;
   /** Where the root renders. */
   readonly container: HTMLElement;
   /** Renders `node` into the root, mounting it on the first call. */
@@ -87,11 +90,53 @@ export function reactProps(element: Element): Record<string, unknown> {
 }
 
 export function openPage(url = "http://localhost/"): Page {
-  const saved = new Map(GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   const language = currentLanguage();
   // by default happy-dom catches an error thrown in a listener and only reports it as the window's error event:
   // here it fails the dispatch, so the test that caused it fails
   const window = new Window({ url, settings: { errorCapture: BrowserErrorCaptureEnum.disabled } });
+  // Route window timers through globalThis so Bun 1.5's jest.useFakeTimers() controls window.setTimeout/setInterval
+  // calls too, while tracking per-page handles so page.close() cancels any pending timer before the next test opens.
+  type TimerHandle = ReturnType<typeof setTimeout>;
+  const timeouts = new Map<TimerHandle, typeof clearTimeout>();
+  const intervals = new Map<TimerHandle, typeof clearInterval>();
+  const pageSetTimeout = (callback: (...args: unknown[]) => void, delay?: number, ...rest: unknown[]): TimerHandle => {
+    const clear = globalThis.clearTimeout;
+    let id!: TimerHandle;
+    id = globalThis.setTimeout((...args: unknown[]) => {
+      timeouts.delete(id);
+      callback(...args);
+    }, delay, ...rest);
+    timeouts.set(id, clear);
+    return id;
+  };
+  const pageClearTimeout = (id?: TimerHandle): void => {
+    if (id !== undefined) {
+      const clear = timeouts.get(id);
+      timeouts.delete(id);
+      clear?.(id);
+    }
+    globalThis.clearTimeout(id);
+  };
+  const pageSetInterval = (callback: (...args: unknown[]) => void, delay?: number, ...rest: unknown[]): TimerHandle => {
+    const clear = globalThis.clearInterval;
+    const id = globalThis.setInterval(callback, delay, ...rest);
+    intervals.set(id, clear);
+    return id;
+  };
+  const pageClearInterval = (id?: TimerHandle): void => {
+    if (id !== undefined) {
+      const clear = intervals.get(id);
+      intervals.delete(id);
+      clear?.(id);
+    }
+    globalThis.clearInterval(id);
+  };
+  Object.defineProperties(window, {
+    setTimeout: { configurable: true, writable: true, value: pageSetTimeout },
+    clearTimeout: { configurable: true, writable: true, value: pageClearTimeout },
+    setInterval: { configurable: true, writable: true, value: pageSetInterval },
+    clearInterval: { configurable: true, writable: true, value: pageClearInterval },
+  });
   const classes = snapshotClasses(window);
   const values: Record<(typeof GLOBALS)[number], unknown> = {
     window,
@@ -107,12 +152,13 @@ export function openPage(url = "http://localhost/"): Page {
     cancelAnimationFrame: (id: Parameters<Window["cancelAnimationFrame"]>[0]) => window.cancelAnimationFrame(id),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
-  for (const name of GLOBALS) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: values[name] });
+  const restoreGlobals = [stubGlobals(values)];
   const container = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.appendChild(container as never);
   let root: Root | null = null;
   return {
     window,
+    setGlobals(overrides) { restoreGlobals.push(stubGlobals(overrides)); },
     container,
     async render(node) {
       await act(async () => {
@@ -137,15 +183,16 @@ export function openPage(url = "http://localhost/"): Page {
         await act(async () => { root?.unmount(); });
       } finally {
         root = null;
+        for (const [id, clear] of timeouts) { clear(id); globalThis.clearTimeout(id); }
+        timeouts.clear();
+        for (const [id, clear] of intervals) { clear(id); globalThis.clearInterval(id); }
+        intervals.clear();
         try {
           await window.happyDOM.close();
         } finally {
           restoreClasses(classes);
           setCurrentLanguage(language);
-          for (const [name, descriptor] of saved) {
-            if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-            else Reflect.deleteProperty(globalThis, name);
-          }
+          for (const restore of restoreGlobals.reverse()) restore();
         }
       }
     },

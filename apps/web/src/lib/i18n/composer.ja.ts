@@ -7,6 +7,7 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const COMPOSER_JA: Record<string, string> = {
+  "Enter /model at the agent’s prompt. Opening Terminal won’t type anything.": "エージェントのプロンプトで /model を入力してください。ターミナルを開いても自動入力されません。",
   "This draft belongs to another Codex conversation. Switch back or edit it to send it here.": "この下書きは別の Codex の会話で作成されました。元の会話に戻るか、ここで送るには下書きを編集してください。",
   "Deny": "拒否",
   "Next question": "次の質問",
@@ -207,6 +208,8 @@ export const COMPOSER_JA: Record<string, string> = {
   "Submit your answers?": "回答を送信しますか?",
   "The message waits in its input. Send it as it is now?": "メッセージが入力欄で待っています。今のまま送信しますか?",
   "No goal set": "目標は未設定",
+  "The question is out of view in the terminal.": "質問はターミナルの見えない位置にあります。",
+  "Show the question": "質問を表示",
   "Set effort for this session": "このセッションの推論レベルを設定",
   "Turn Ultracode on": "Ultracode をオンにする",
   "Turn Ultracode off": "Ultracode をオフにする",
@@ -290,9 +293,18 @@ export const COMPOSER_JA: Record<string, string> = {
   "Not sent: no agent is running in this pane. Your message stayed here.": "未送信: このペインではエージェントが動いていません。メッセージはここに残っています。",
   "1 comment": "コメント1件",
   "{count} comments": "コメント{count}件",
+  "Other model…": "ほかのモデル…",
+  "All models": "すべてのモデル",
+  "Favorites": "お気に入り",
+  "Filter models": "モデルの絞り込み",
+  "Clear model search": "モデル検索をクリア",
+  "Add {model} to favorites": "{model} をお気に入りに追加",
+  "Remove {model} from favorites": "{model} をお気に入りから削除",
+  "Add to favorites": "お気に入りに追加",
+  "Remove from favorites": "お気に入りから削除",
+  "Star a model to find it here.": "モデルの横の星を押すと、ここに表示されます。",
   "Search models…": "モデルを検索…",
   "Show more": "さらに表示",
-  "Reasoning": "推論",
   "The agent did not take that choice": "エージェントはその選択を受け付けませんでした",
   "Change the model": "モデルを変更",
   "Changing the model…": "モデルを変更中…",
@@ -324,4 +336,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Attached {lines} lines ({chars} chars) as {name}.": "{lines} 行（{chars} 文字）を {name} として添付しました。",
   "Paste as text": "テキストとして貼り付け",
   "Attached 1 line ({chars} chars) as {name}.": "1 行（{chars} 文字）を {name} として添付しました。",
+  "Approve": "承認",
+  "Reasoning": "推論",
 };

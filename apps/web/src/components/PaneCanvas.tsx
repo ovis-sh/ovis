@@ -1,3 +1,4 @@
+import { hasOngoingWork, paneStatus } from "../../../../packages/protocol/agent-status.ts";
 import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent, type MutableRefObject, type PointerEvent, type ReactNode } from "react";
 import { ArchiveRestore, Bot, Columns2, Ellipsis, Eraser, Folder, FolderInput, Import, LockOpen, Maximize2, Minimize2, MoveHorizontal, Pencil, Plus, Rows2, ArrowLeftRight, Terminal, TextSearch, TextWrap, X } from "lucide-react";
@@ -15,12 +16,14 @@ import { cachedPaneCells, orderedPaneCells, visitPaneTab } from "../lib/paneTabC
 import { routeMissing } from "@ovis/sdk/host";
 import { besideCells, layoutCells, previewSplitLayout, zoomMode, type PanelCell } from "../lib/layoutMap.ts";
 import { clampDocRatio, DOC_RATIO_STEP, docPanels, MAX_DOC_RATIO, MIN_DOC_RATIO, type DocPanel } from "../lib/docPanels.ts";
+import { paneCardStyle, usePaneMotion } from "../lib/usePaneMotion.ts";
 import { beginLayoutResize } from "../lib/resizeHold.ts";
 import { CRAMPED_QUERY, layoutTopology, paneContextPress, paneFieldTarget, paneInput, SOLO_PANE_QUERY, soloPane, splitPath, splitRatioAt, tabRowHidden } from "../lib/paneCanvas.ts";
 import { RosterPane, useRosterSnapshot, useRosterStore } from "../lib/rosterStore.ts";
 import { rosterPanes } from "../lib/dagPane.ts";
 import { useT } from "../lib/i18n.ts";
-import { useSettings } from "../lib/settings.ts";
+import { terminalWrapsWide } from "../lib/settings.ts";
+import { shallowEqual, useSettingsSelector, useSettingsStore } from "../lib/settingsSelectors.ts";
 import { MIRROR_WRAP_QUERY, wideGridKey, wideGrids } from "../lib/terminalFold.ts";
 import { userErrorMessage, type UserError } from "../lib/userError.ts";
 import { paneMoveNotice } from "../lib/useLayoutNotice.ts";
@@ -131,8 +134,8 @@ interface SplitWriteQueue {
   sentRatios: number[];
 }
 
-// Machine-scoped write queues survive PaneCanvas unmounts (e.g. switching machines while a POST is
-// in flight) so completed resize gestures still flush in order without touching unmounted state.
+// Machine-scoped write queues survive PaneCanvas unmounts so completed gestures still flush in order.
+// React retains local state under a hidden Activity and ignores updates after a real unmount.
 const splitWriteQueues = new Map<string, SplitWriteQueue>();
 
 function scheduleSplitWrite(key: string, task: SplitWriteTask): readonly number[] {
@@ -173,25 +176,19 @@ function scheduleSplitWrite(key: string, task: SplitWriteTask): readonly number[
   return priorSent;
 }
 
-/** Insets a pane card by the full canvas gutter on outer edges and half-gutter on split seams. */
-function paneCardStyle(left: number, top: number, width: number, height: number): { left: string; top: string; width: string; height: string } {
-  const gutterLeft = left <= 0.01 ? "var(--pane-gutter)" : "calc(var(--pane-gutter) / 2)";
-  const gutterRight = left + width >= 99.99 ? "var(--pane-gutter)" : "calc(var(--pane-gutter) / 2)";
-  const gutterTop = top <= 0.01 ? "var(--pane-gutter-top, var(--pane-gutter))" : "calc(var(--pane-gutter) / 2)";
-  const gutterBottom = top + height >= 99.99 ? "var(--pane-gutter)" : "calc(var(--pane-gutter) / 2)";
-  return {
-    left: `calc(${left}% + ${gutterLeft})`,
-    top: `calc(${top}% + ${gutterTop})`,
-    width: `calc(${width}% - ${gutterLeft} - ${gutterRight})`,
-    height: `calc(${height}% - ${gutterTop} - ${gutterBottom})`,
-  };
-}
-
 export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged, renderPane, renderDocPanel, actionsRef, onOpenInHalf, mirrored = false, onRecoverUnsent, onSearchConversation, onNewTab, onNewTerminal, onMoveToWorkspace, renameRequest = null, closeTabRequest = null, tabsInHeader = false, headInMore = false, watching = false }: Props) {
   const t = useT();
-  const { settings, update: updateSettings } = useSettings();
+  const { update: updateSettings } = useSettingsStore();
+  const settings = useSettingsSelector(
+    (s) => ({
+      pinnedTabs: s.pinnedTabs,
+      terminalDisplayMode: s.terminalDisplayMode,
+      terminalMirrorWrap: s.terminalMirrorWrap,
+    }),
+    shallowEqual,
+  );
   const narrowScreen = useMediaQuery(MIRROR_WRAP_QUERY);
-  const mirrorWraps = settings.terminalMirrorWrap ?? narrowScreen;
+  const mirrorWraps = terminalWrapsWide(settings, narrowScreen);
   const wideGrid = useSyncExternalStore(wideGrids.subscribe, wideGrids.snapshot, wideGrids.snapshot);
   const machineId = useMachineId();
   // the Herdr app's window owns this PC's splits (lib/machineContext.tsx): its panes are not named, swapped, split, zoomed or resized here
@@ -345,7 +342,14 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     window.addEventListener("keydown", onEscape, true);
     return () => window.removeEventListener("keydown", onEscape, true);
   }, [draggingSplit]);
-  useEffect(() => { setMenu(null); setRenaming(null); setRenamingTab(null); setMovingTab(null); setBringing(null); setClosingTab(null); setClosing(null); setError(null); renameDrafts.current.clear(); }, [presented?.tab_id]);
+  const tabScope = JSON.stringify([machineId, snapshot?.herdr_lifetime, presented?.tab_id, watching]);
+  const lastDraftScope = useRef(tabScope);
+  useEffect(() => {
+    setMenu(null); setRenaming(null); setRenamingTab(null); setMovingTab(null); setBringing(null); setClosingTab(null); setClosing(null); setError(null);
+    // React restarts effects when uncovering the same tab. Preserve only its drafts, never a pending dialog.
+    if (lastDraftScope.current !== tabScope) renameDrafts.current.clear();
+    lastDraftScope.current = tabScope;
+  }, [tabScope]);
   useLayoutEffect(() => {
     if (renameRequest === null || !loneRowHidden || !appLayout.rename || !presented) return;
     const tab = snapshot?.tabs.find((entry) => entry.tab_id === presented.tab_id);
@@ -387,13 +391,11 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     const tabId = latest.current.tabId;
     const selection = latest.current.selection;
     const made = await api.splitPane(target.pane_id, direction, true);
-    optimisticRoster.injectProvisionalPane(machineId, {
-      workspaceId: target.workspace_id,
-      tabId: target.tab_id,
-      paneId: made.pane_id,
-      cwd: target.cwd ?? null,
-      agent: null,
-    });
+    const current = store.snapshot(machineId);
+    if (current && current.herdr_lifetime !== snapshot?.herdr_lifetime) return;
+    if (!current?.panes.some((item) => item.pane_id === made.pane_id)) {
+      optimisticRoster.injectSplit(machineId, target.pane_id, direction, made, snapshot?.herdr_lifetime);
+    }
     if (alive.current && latest.current.tabId === tabId && latest.current.selection === selection) onSelect(made.pane_id);
   };
   // a close herdr has not yet taken out of the roster, by workspace: until then the roster still counts
@@ -446,7 +448,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const requestClose = (pane: HerdrPane): void => {
     const target = store.pane(machineId, pane);
     if (closingIn.current.has(target.workspace_id)) return;
-    if (lastInWorkspace(target) || endsPinnedTab(target) || target.agent_status === "working" || target.agent_status === "blocked") setClosing(target);
+    if (lastInWorkspace(target) || endsPinnedTab(target) || hasOngoingWork(paneStatus(target))) setClosing(target);
     else closePaneOptimistic(target);
   };
   const zoom = (target: HerdrPane): void => run(async () => {
@@ -557,7 +559,9 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       ...layoutItems(target, use),
       ...(mirrored || wideGrid.has(wideGridKey(machineId, target.pane_id)) ? [{ id: "mirror-width", label: t(mirrorWraps ? "Original width" : "Wrap to screen"),
         icon: mirrorWraps ? MoveHorizontal : TextWrap,
-        run: () => updateSettings({ terminalMirrorWrap: !mirrorWraps }) }] : []),
+        run: () => updateSettings(settings.terminalDisplayMode === "fit"
+          ? { terminalMirrorWrap: !mirrorWraps }
+          : { terminalDisplayMode: mirrorWraps ? "original" : "wrap" }) }] : []),
       ...(onRecoverUnsent && paneLifetimes.unsent().length > 0 ? [{ id: "recover-unsent", label: t("Recover unsent text"), icon: ArchiveRestore, run: () => onRecoverUnsent(target) }] : []),
       ...(paneLocked(target.pane_id)
         ? [{ id: "unlock", label: t("Unlock agent"), icon: LockOpen, disabled: watching, run: () => {
@@ -593,11 +597,9 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       send: api.setSplitRatio,
       canDispatch: () => tabTopology(task.tabId) === task.topology,
       onSuperseded: () => {
-        if (!alive.current) return;
         setPendingSplits((prev) => prev.filter((entry) => entry.owner !== task.owner));
       },
       onSettled: () => {
-        if (!alive.current) return;
         const liveRatio = latestLayouts.current
           .find((item) => item.tab_id === task.tabId)
           ?.splits.find((split) => split.id === task.splitId)?.ratio ?? null;
@@ -606,10 +608,9 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
           if (liveRatio !== null && Math.abs(liveRatio - entry.ratio) < 1e-3) return [];
           return [{ ...entry, resolved: true, baseAfterResolve: liveRatio }];
         }));
-        onChanged();
+        if (alive.current) onChanged();
       },
       onFailed: (reason) => {
-        if (!alive.current) return;
         setPendingSplits((prev) => prev.filter((entry) => entry.owner !== task.owner));
         if (latest.current.tabId === task.tabId) fail(reason);
       },
@@ -707,6 +708,8 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     docDragging.current = null;
     setDocDrag(null);
   }, [dragLost]);
+  const tiled = presented && alone === null && !narrow && !draggingSplit && !docDrag && panelCells.length === 0;
+  usePaneMotion(canvas, tiled ? tabScope : null, cells);
   const dividersShown = alone === null && appLayout.arrange && (activeLayout?.splits.length ?? 0) > 0;
   useEffect(() => {
     if (!dividersShown) { cancelDragRef.current(); setActivePreview(null); }
@@ -756,10 +759,10 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     {mountedCells.map((cell) => {
       const base = snapshot?.panes.find((item) => item.pane_id === cell.paneId);
       if (!base) return null;
-      return <RosterPane key={cell.paneId} machineId={machineId} pane={base}>{(item) => {
       const offTab = cell.retained || cell.cached;
+      const hidden = offTab || (alone !== null && alone !== base.pane_id);
+      return <RosterPane key={cell.paneId} machineId={machineId} pane={base} watching={!hidden}>{(item) => {
       const active = !offTab && item.pane_id === selectedPaneId;
-      const hidden = offTab || (alone !== null && alone !== item.pane_id);
       const single = offTab ? cell.width === 100 && cell.height === 100 : (cells.length === 1 && panelCells.length === 0) || (alone === item.pane_id && !zoomable);
       const zoomedHere = alone === item.pane_id && layout?.zoomed === true;
       const hasFrameHead = !single;

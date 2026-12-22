@@ -5,7 +5,8 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const WORKSPACE_JA: Record<string, string> = {
-  "This launch only": "今回の起動のみ",
+  "The terminal opened for this session has closed.": "このセッション用に開いたターミナルは閉じられました。",
+  "Your first message is still in this form.": "最初のメッセージはこのフォームに残っています。",
   "Open": "開く",
   "Use folder {path}": "フォルダー {path} を使用",
   "{n} more recent folders": "最近のフォルダーをあと {n} 件",
@@ -46,19 +47,16 @@ export const WORKSPACE_JA: Record<string, string> = {
   "Resuming…": "再開中…",
   "Started {started} · last active {updated}": "開始 {started} · 最終使用 {updated}",
   "Close dialog": "ダイアログを閉じる",
-  "Directory": "作業フォルダー",
   "Optional workspace label": "ワークスペース名 (任意)",
   "Workspace label; follows the branch until you change it": "変更するまでブランチ名に従います",
-  "The workspace opened, but {agent} did not start. Check that it is installed on the PC, then open it again.": "ワークスペースは開きましたが、{agent} は起動しませんでした。PC にインストールされているか確認してから、もう一度開いてください。",
+  "Ovis couldn't confirm that {agent} started. Check the new terminal before trying again.": "{agent} の起動を確認できませんでした。再試行する前に新しいターミナルを確認してください。",
+  "Ovis couldn't confirm the resume. Check the new terminal before trying again.": "会話の再開を確認できませんでした。再試行する前に新しいターミナルを確認してください。",
   "{agent} started, but its first message was not queued. It is in the new tab's message box: open the tab and send it.": "{agent} は起動しましたが、最初のメッセージはキューに入りませんでした。メッセージは新しいタブの入力欄にあります。タブを開いて送信してください。",
   "{agent} started, but this PC's bridge does not take a first message yet. It is in the new tab's message box: open the tab and send it.": "{agent} は起動しましたが、この PC のブリッジはまだ最初のメッセージを受け付けません。メッセージは新しいタブの入力欄にあります。タブを開いて送信してください。",
   "Starting {agent}… up to 60s": "{agent} を起動しています… 最大 60 秒",
   "Starting shell…": "シェルを起動しています…",
   "Directory not found": "ディレクトリが見つかりません",
   "model, effort": "モデル、推論レベル",
-  "Empty: the agent's own model.": "空のままならエージェント自身のモデルを使います。",
-  "Levels depend on the model.": "選べるレベルはモデルによって異なります。",
-  "Saved as dsh-tui's default for every later session, outside Ovis too. A default set in dsh-tui's /settings wins over it.": "以降のすべての dsh-tui セッションの既定値として保存され、Ovis の外でも使われます。dsh-tui の /settings で既定値を設定している場合はそちらが優先されます。",
   "Ultracode": "Ultracode",
   "Claude Code 2.1.284 or later": "Claude Code 2.1.284 以降",
   "Dynamic workflows at any effort level. Needs Claude Code 2.1.284 or later.": "どの推論レベルでも動的ワークフローを実行します。Claude Code 2.1.284 以降が必要です。",
@@ -139,4 +137,5 @@ export const WORKSPACE_JA: Record<string, string> = {
   "Start in worktree →": "ワークツリーで開始 →",
   "Open PR #{number} in browser": "ブラウザーで PR #{number} を開く",
   "Open in browser": "ブラウザーで開く",
+  "Directory": "作業フォルダー",
 };

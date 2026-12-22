@@ -2,8 +2,9 @@ import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { parseConversationMetadata } from "../panes/conversation-metadata.ts";
 import { ConversationReadPending } from "../agents/common/conversation-shared.ts";
-import { claudeChoices, claudeModelControl, claudeModelList, initializeModels, type ClaudeModelSources } from "./claude-model.ts";
-import { ModelChangeFailed } from "../agents/common/model-control.ts";
+import { claudeChoices, claudeModelControl, claudeModelList, type ClaudeModelSources } from "./claude-model.ts";
+import { initializeModels } from "../agents/claude/claude-models.ts";
+import { ModelChangeFailed, ModelChangeUnconfirmed } from "../agents/common/model-control.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 // Claude Code 2.1.330's answer to `initialize`, and its transcript as recorded: /model sonnet, /effort high, /model
@@ -66,7 +67,7 @@ it("types Claude's own /model and /effort, and takes a change only once Claude w
   expect((await control.read())?.current).toEqual({ model: "claude-sonnet-5-5", effort: "high" });
   // Claude answered "model not changed": the transcript keeps the model it had, so the change is not confirmed
   expect(await control.change({ model: "claude-fable-5-2" }).catch((error: unknown) => error))
-    .toEqual(new ModelChangeFailed("Claude Code did not confirm the change; check its terminal"));
+    .toEqual(new ModelChangeUnconfirmed("Claude Code did not confirm the change; check its terminal"));
   expect((await control.read())?.current).toEqual({ model: "claude-sonnet-5-5", effort: "high" });
   await control.change({ model: "claude-haiku-5-5" });
   await control.change({ effort: "max" });
@@ -75,6 +76,19 @@ it("types Claude's own /model and /effort, and takes a change only once Claude w
   // the recorded answer to a model typed by its id is the same as to its alias
   await control.change({ model: "claude-sonnet-5-5" });
   expect(typed.at(-1)).toBe("/model claude-sonnet-5-5");
+});
+
+it("confirms a model even if switching to it leaves no more choices", async () => {
+  let current = "outside-scope";
+  const { control } = recordedClaude({
+    offered: async () => [{ value: "only", resolvedModel: "only" }],
+    reported: async () => ({ model: current, effort: null }),
+    type: async (line) => { if (line === "/model only") current = "only"; return null; },
+  });
+  expect((await control.read())?.models).toEqual([{ id: "only", label: "only" }]);
+  await control.change({ model: "only" });
+  expect((await control.read())?.current.model).toBe("only");
+  expect(await control.read()).toBeNull();
 });
 
 it("types nothing for what Claude reports already: a value that stood before the command cannot confirm it", async () => {
@@ -131,7 +145,7 @@ it("leaves a confirmation that shows after the one it saw went unanswered to the
     },
   });
   expect(await control.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error))
-    .toEqual(new ModelChangeFailed("Claude Code did not confirm the change; check its terminal"));
+    .toEqual(new ModelChangeUnconfirmed("Claude Code did not confirm the change; check its terminal"));
   expect(asked).toEqual([null, "switch-1"]);
 });
 
@@ -143,7 +157,7 @@ it("says Claude still asks only while the dialog it last saw stays open, unanswe
     confirm: async () => ({ card: "switch-1", answered: false }),
   });
   expect(await control.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error))
-    .toEqual(new ModelChangeFailed("Claude Code asks you to confirm the model switch in its terminal"));
+    .toEqual(new ModelChangeUnconfirmed("Claude Code asks you to confirm the model switch in its terminal"));
 });
 
 it("types nothing without a read of what Claude runs before it, and waits out a later read that is not ready", async () => {

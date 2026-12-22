@@ -291,7 +291,7 @@ export interface ClientConnectionTrace {
  * `task-receipts`: a `task-lookup` is answered (session-turn.ts). Listed only to a connection whose sends the PC can
  * tell from another browser's: a paired device, or one behind a PC that names its browsers.
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "typing-lease" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "session-target" | "pending-target" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "task-receipts" | "withheld-enter";
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "typing-lease" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "session-target" | "codex-text-paths" | "pending-target" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "task-receipts" | "withheld-enter";
 
 /** Where a connection's machine events go on once the PC ends them on its socket (machine-events-ended). */
 export type MachineEventsFallback = "sse" | "poll";
@@ -403,6 +403,12 @@ export type ServerMessage =
   | { type: "session-changed" }
   /** every delegated task the PC keeps, whole, after each change (delegation.ts); never sent while there is none */
   | DelegationsFrame
+  /**
+   * The browser panels this PC's own Ovis keeps changed (browser-panel.ts): a window that shows them through another
+   * Ovis, one this PC is paired with, reads them again there. It says nothing of what changed. Older PCs never send it;
+   * older clients ignore it.
+   */
+  | { type: "browser-panels" }
   /**
    * herdr moved pane `from` to another workspace under the new ID `to`, wherever the move was made. Sent
    * before the `session-changed` of that move. The server's own state follows it: pending messages are
