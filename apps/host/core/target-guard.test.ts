@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
+import * as jobs from "../platform/foreground-job.ts";
 import * as processStart from "../platform/process-start.ts";
 import * as processEnv from "../platform/process-env.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
@@ -28,6 +29,7 @@ import * as agySelection from "../panes/agy-selection.ts";
 import * as omoMod from "../agents/omo/omo.ts";
 import * as omoControl from "../agents/omo/omo-control.ts";
 import * as omoPaneSocketMod from "../panes/omo-pane-socket.ts";
+import * as terminalHolder from "../panes/terminal-holder.ts";
 import * as piMod from "../agents/pi/pi.ts";
 import { heldToPiLookup, piRecord } from "../agents/pi/pi-lookup.fake.ts";
 import { parsePrompt } from "../dialogs/live.ts";
@@ -1174,6 +1176,29 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     await steer((result(3) as unknown as { pending: { id: string } }).pending.id);
     expect(steerResult()).toMatchObject({ ok: true });
     expect(writes).toEqual(["prompt:hello", "text:\u001b[200~later\u001b[201~", "keys:Enter"]);
+  });
+
+  it.skipIf(process.platform !== "linux")("writes nothing into a program the agent opened after the checks, and no Enter where it opened after the paste", async () => {
+    let open = () => true;
+    spyOn(jobs, "linuxTerminalChild").mockImplementation(() => open() ? { pid: 77, birth: 1, after: 600_000, tty: "/dev/pts/none", ownJob: true } : null);
+    const { submit, result, steerResult, steer, writes } = checkedPane("cmd", () => ({ pid: 41001, name: "cmd", argv: ["cmd"] }));
+    await submit(1, "hello");
+    expect([result(1), writes]).toMatchObject([{ ok: false, code: "agent_blocked" }, []]);
+    open = () => writes.length > 0;
+    await submit(3, "later", { delivery: "hold" });
+    await steer((result(3) as unknown as { pending: { id: string } }).pending.id);
+    expect([steerResult(), writes]).toMatchObject([{ ok: false }, ["text:\u001b[200~later\u001b[201~"]]);
+  });
+
+  it("looks for such a program with the processes the send has read, as Herdr 1 closes a connection that waits 5 s for its request", async () => {
+    const looks = spyOn(terminalHolder, "requireTerminal").mockResolvedValue();
+    const { submit, steer, result, writes } = checkedPane("cmd", () => ({ pid: 41001, name: "cmd", argv: ["cmd"] }));
+    await submit(1, "hello");
+    await submit(3, "later", { delivery: "hold" });
+    await steer((result(3) as unknown as { pending: { id: string } }).pending.id);
+    expect(writes).toHaveLength(3);
+    expect(looks.mock.calls.length).toBeGreaterThan(writes.length);
+    expect(looks.mock.calls.filter(([, , known]) => known === undefined)).toEqual([]);
   });
 
   // the shell a template's `command:` line starts lists the program it runs below it (herdr-core); a shell at its prompt lists

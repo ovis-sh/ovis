@@ -1,10 +1,11 @@
 import type { InteractivePrompt, PromptAnswer } from "../../../packages/protocol/protocol.ts";
 import { CODEX_MENU_ROW_LIKE } from "../dialogs/codex.ts";
 import { agentProcesses, ompTranscriptPath } from "./transcript-paths.ts";
-import { paneGet, paneProcessInfo } from "../herdr/client.ts";
+import { paneGet, paneProcessInfo, type ProcessInfo } from "../herdr/client.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import type { Keyboard } from "../agents/agent-prompt.ts";
 import { jobProcessesBelow } from "../platform/foreground-job.ts";
+import { terminalHolder } from "./terminal-holder.ts";
 import { plainPosixShell } from "../platform/shell-quote.ts";
 import { OmoAskReader, ompAsksAfter } from "../agents/common/omo-ask.ts";
 import { ompOpenCall } from "../agents/omp/omp-ask.ts";
@@ -191,13 +192,15 @@ export class MoveLapsed extends KeyRefused {}
 /**
  * Right before each key an answer or a move sends: a pi-ask form that opened since the read takes none of them,
  * and an agent whose every card is looked at (Keyboard) and that lost the input since the read takes none either: the
- * shell would. A stop between this look and herdr writing the key is not seen: herdr's send_keys takes no condition
- * on the foreground.
+ * shell would, as would a program any agent opened there (terminalHolder). A stop between this look and herdr writing the
+ * key is not seen: herdr's send_keys takes no condition on the foreground. An answer has little time for all its keys, so
+ * it asks herdr for the pane's `processes` once.
  */
-export async function beforeKey(paneId: string, agent: string, deadline: AbortSignal): Promise<void> {
+export async function beforeKey(paneId: string, agent: string, deadline: AbortSignal, processes?: () => Promise<ProcessInfo | null | undefined>): Promise<void> {
   if (agent === "pi" && await piAskRefusesKeys(paneId, deadline)) throw new PiAskFormOpen();
   const keyboard = agentDriver(agent).prompt?.keyboard;
   if (keyboard && keyboard.cards === undefined && !(await ownsInput(keyboard, paneId, deadline))) throw new NotInFront();
+  if (await untilAborted(terminalHolder(paneId, agent, processes), deadline)) throw new NotInFront();
 }
 
 export class DshNotAsking extends KeyRefused {}

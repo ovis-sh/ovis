@@ -20,7 +20,12 @@ export interface WriteTargetGuard {
    * the transport's synchronous write guard, closing same-process switch windows during awaits.
    */
   readonly stillCurrent?: (() => boolean) | undefined;
-  /** Typed refusal captured when `confirm` or `stillCurrent` rejected a write. */
+  /**
+   * Whether the target has the terminal, so that what is typed there reaches it. Asked for a terminal write alone, not for
+   * a request that goes to the agent as data.
+   */
+  readonly hasTerminal?: (() => Promise<boolean>) | undefined;
+  /** Typed refusal captured when `confirm`, `hasTerminal` or `stillCurrent` rejected a write. */
   readonly refusal?: (() => unknown) | undefined;
 }
 

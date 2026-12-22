@@ -1,3 +1,5 @@
+import { inputBoxDrawn, screenFromAnsi } from "../../../packages/protocol/input-row.ts";
+import { hermesBoxShown } from "../agents/hermes/hermes-input.ts";
 import { codexBoxShown, CODEX_OWN_SCREEN_MESSAGE } from "./codex.ts";
 import { type BoxColumns, codexColumnsOf } from "./codex-side-chat.ts";
 
@@ -33,3 +35,14 @@ const OWN_BOXES: Readonly<Record<string, OwnBox>> = {
 
 export const boxOnScreen = (agent: string | null | undefined): OwnBox | undefined =>
   agent != null && Object.hasOwn(OWN_BOXES, agent) ? OWN_BOXES[agent] : undefined;
+
+/** The readers of a box that the shared one misses: it wants Hermes's status row above the box, where 0.21.5 has it below. */
+const MISSED_BOXES: ReadonlyMap<string, (screen: string) => boolean> = new Map([["hermes", hermesBoxShown]]);
+
+/** Whether the live screen has the agent's own input box, empty or not; null for an agent whose box nobody reads. */
+export function ownBoxDrawn(agent: string, screen: string): boolean | null {
+  const own = boxOnScreen(agent);
+  if (own !== undefined) return own.shown(screen);
+  const drawn = inputBoxDrawn(agent, screenFromAnsi(screen));
+  return drawn === false ? MISSED_BOXES.get(agent)?.(screen) ?? false : drawn;
+}

@@ -19,19 +19,20 @@ import { type CodexServers } from "../approvals/codex-servers.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
 import { agySelection } from "../panes/agy-selection.ts";
 import { agyVisit } from "../agents/agy/agy-store.ts";
-import { CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed } from "./claude-live-box.ts";
+import { CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed, ClaudeDialogRefusal } from "./claude-live-box.ts";
 import { AGENT_PICKER_MESSAGE, type createSubmitText, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText } from "./composer.ts";
 import { maskedPrompt } from "./masked-prompt.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { queuePane } from "./native-queue.ts";
+import { ScreenWaits } from "./screen-waits.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
 import type { AttachmentView, TerminalSighting } from "./terminals.ts";
 import type { AgentStatus, ClientMessage, HerdrPane, PendingMessage, PendingRemoval, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { Writer } from "../terminal/input-ledger.ts";
 import { typingGuards } from "../terminal/input-guard.ts";
 import { claudeGeneration, foregroundChoice, localClaude, unlessOvertaken } from "../agents/claude/claude-selection.ts";
-import { claudeForegroundSession, isClaudeProcess } from "../agents/claude/claude-sessions.ts";
+import { claudeForegroundSession } from "../agents/claude/claude-sessions.ts";
 import { HerdrError, type HerdrFailureView, paneFarProcesses, paneGet, paneProcessInfo, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { claudeHeldIsGrey, isClaudeHeld } from "../agents/claude/claude-input.ts";
@@ -42,9 +43,8 @@ import { claudeAskPending } from "../dialogs/claude.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
 import { PendingInputs, samePendingIdentity, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
 import { processStartedAtAsync } from "../platform/process-start.ts";
-import { agentProcessInFront } from "../panes/agent-process.ts";
-import { agentProcesses } from "../panes/transcript-paths.ts";
-import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
+import { agentProcessInFront, runsAgentProgram } from "../panes/agent-process.ts";
+import { requireTerminal, TerminalHeldRefusal, terminalReturned } from "../panes/terminal-holder.ts";
 import { matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
 import { createLaunchBinding, LAUNCH_GONE } from "./pending-launch.ts";
 import { checkPiTarget, pinPiTarget, piReceiptAnchor, piSnapshotHolds, piTarget, snapshotRead, submittedPi } from "./pi-target.ts";
@@ -132,19 +132,6 @@ const FIRST_MESSAGE_RETRY_CODES = new Set(["input_not_ready", "pending_lease_los
 const FIRST_MESSAGE_UNVERIFIED = { code: "first_message_unverified", message: "Ovis could not verify that Codex is still running on the remote machine. Check the terminal, then use Edit to send this message from the composer." };
 const FIRST_MESSAGE_UNATTENDED = { code: "first_message_unattended", message: "The page that sent this first message is gone; send it now or discard it" };
 const GRANT_LOST = { code: "pending_lease_lost", message: "The sender no longer has permission to type here" };
-/**
- * An agent runs where herdr names one and its own program is in front (#511): herdr can keep naming an agent that
- * has exited, and a shell, the pane's own or one started since, is no agent for a message whose `> quote` lines it
- * would run as redirects.
- */
-function runsAgentProgram(entry: { name?: string | null; argv0?: string | null; argv?: readonly string[] | null }, agent: string | null): boolean {
-  if (agent === null) return false;
-  if (agentProcesses([entry], agent).length > 0) return true;
-  if (isShellAgentKind(agent) && SHELL_AGENTS[agent]!(entry.argv ?? [])) return true;
-  // Claude's native build titles itself `Claude`, or by its version on macOS (claude-sessions.ts)
-  if (agent === "claude") return isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined });
-  return agent === "pi" && isPiProcess(entry.argv ?? []);
-}
 function runsOtherProgram(entry: { name?: string | null; argv0?: string | null; argv?: readonly string[] | null }, agent: string | null): boolean {
   if (runsAgentProgram(entry, agent)) return false;
   if ((entry.argv?.length ?? 0) > 0 || entry.argv0) return true;
@@ -864,7 +851,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     if (pinned && pi) checkPiTarget(pinned, await piTarget(paneId, pinned));
     return screen;
   }
-  async function pendingContext(owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted = false, agentOnly = false, acceptWaitingCard = false, submittedOmoDisplayed?: string | null): Promise<PendingContextRead> {
+  async function pendingContext(owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted = false, agentOnly = false, acceptWaitingCard = false, submittedOmoDisplayed?: string | null, admitted = false): Promise<PendingContextRead> {
     authorizePending(owner, paneId, lease);
     let { pane, identity: current, processes, held: holder, recognized } = await currentIdentity(paneId, identity?.processPid ?? null, null, identity);
     // a Claude session known before and unknown now (its PID record or its job's state cannot be read) may be
@@ -906,6 +893,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       if (!omoRequiresLivePin(identity.agent)) identity.omoSession ??= current.omoSession;
       identity.claudeSession ??= current.claudeSession;
     }
+    // a message taken into the queue may wait there for the program an agent opened: only a send asks for the terminal
+    if (!admitted) await requireTerminal(paneId, current.agent, processes);
     // the live screen, not the viewport: a pane scrolled into its history still draws its next
     // menu or password prompt at the bottom (apps/host/panes/prompt.ts liveScreen)
     const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
@@ -952,7 +941,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       stillInFront,
     }, targetOptions);
 
-  const dispatchPendingText = createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo: verifyLiveOmoOwner, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped });
+  const dispatchPendingText = createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo: verifyLiveOmoOwner, waitForOmp, typedSinceStart, forgetOmpStart, waitForScreen, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped });
   async function dispatchPending(item: PendingItem, automatic: boolean, arrivedAt: number, interruptWorkingCodex = false, by: Client | null = isClient(item.owner) ? item.owner : null): Promise<SubmitReply> {
     let reply: SubmitReply;
     try {
@@ -1025,40 +1014,22 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     });
   }
   const drainAgain = new Set<string>();
-  /** Per pane, the latest refusal a Claude dialog wait answers: its message, the status before it, its mark, and the wait's end */
-  const claudeDialogWaits = new Map<string, { item: PendingItem; before: AgentStatus; mark: number; deadline: number }>();
+  const screenWaits = new ScreenWaits(
+    (paneId, { mark }) => pending.queued(paneId) && pending.mark(paneId) === mark && pending.current(paneId) === "blocked",
+    (paneId, { before, mark }) => {
+      pending.observe(paneId, before, mark, "dialog");
+      if (pendingDrains.has(paneId)) drainAgain.add(paneId); else drainPending(paneId);
+    },
+    options.claudeDialogPollMs ?? CLAUDE_DIALOG_POLL_MS,
+  );
   /**
-   * A queued message refused for a dialog Claude's PID record names (ClaudeDialogRefusal) left the pane read blocked,
-   * and herdr, which reported Claude at rest throughout, tells no event when the dialog closes. So the screen is read
-   * again until the dialog has closed (claudeDialogClosed): the pane is then read as it was (`before`) and its queue
-   * drained. A status event since (`mark` moved), or the message no longer queued (sent, held, discarded, or gone with
-   * its pane), ends the wait: the queue goes on as that event or end says. A refusal again for the dialog while the wait
-   * runs (a status event drained the queue meanwhile) is the one the wait answers from then on, within the first one's
-   * CLAUDE_DIALOG_WAIT_MS; past it the screen is no longer read, and the message waits for the pane's next status event.
-   * A screen that cannot be read says nothing: it is read again.
+   * A dialog Claude's PID record names (ClaudeDialogRefusal) is over once the screen says so, and a program the agent
+   * opened (TerminalHeldRefusal), an editor that may stay open all day, once its processes do. An event tells the end of
+   * whatever else a queued message is refused for.
    */
-  function waitForClaudeDialog(item: PendingItem, before: AgentStatus, mark: number): void {
-    const paneId = item.paneId;
-    const running = claudeDialogWaits.get(paneId);
-    claudeDialogWaits.set(paneId, { item, before, mark, deadline: running?.deadline ?? Date.now() + CLAUDE_DIALOG_WAIT_MS });
-    if (running) return;
-    const waiting = (): boolean => {
-      const wait = claudeDialogWaits.get(paneId)!;
-      return pending.get(wait.item.owner, paneId, wait.item.message.id) === wait.item && wait.item.message.state === "queued"
-        && pending.mark(paneId) === wait.mark && pending.current(paneId) === "blocked";
-    };
-    void (async () => {
-      while (Date.now() < claudeDialogWaits.get(paneId)!.deadline) {
-        await Bun.sleep(options.claudeDialogPollMs ?? CLAUDE_DIALOG_POLL_MS);
-        if (!waiting()) return;
-        if (!await claudeDialogClosed(paneId).catch(() => false)) continue;
-        if (!waiting()) return;
-        const wait = claudeDialogWaits.get(paneId)!;
-        pending.observe(paneId, wait.before, wait.mark, "dialog");
-        if (pendingDrains.has(paneId)) drainAgain.add(paneId); else drainPending(paneId);
-        return;
-      }
-    })().finally(() => claudeDialogWaits.delete(paneId));
+  function waitForScreen(refusal: unknown, { paneId, identity }: PendingItem, before: AgentStatus, mark: number): void {
+    if (refusal instanceof ClaudeDialogRefusal) screenWaits.begin(paneId, { before, mark, over: () => claudeDialogClosed(paneId), forMs: CLAUDE_DIALOG_WAIT_MS });
+    else if (refusal instanceof TerminalHeldRefusal) screenWaits.begin(paneId, { before, mark, over: terminalReturned(paneId, identity.agent), forMs: Infinity });
   }
   /**
    * A first message whose pane ended while it was on its way (since `since`) goes with the pane after all, once its

@@ -514,6 +514,12 @@ const CODEX_HISTORY_SEARCH_RE = /^(?:reverse|forward)-i-search:/;
  */
 const CODEX_KEY_CAPTURE_RE = /(?:^|\s)esc cancels\.$/i;
 /**
+ * What Codex writes under its box while the editor of its Ctrl+G is open and takes every key: a window's (`code --wait`)
+ * leaves the box on the screen. A narrow pane cuts the sentence off where it ends (0.179.0, 16 to 50 columns).
+ */
+const CODEX_EDITOR_OPEN = "Save and close external editor to continue.";
+const codexEditorOpen = (row: string): boolean => row.startsWith("Save and close") && CODEX_EDITOR_OPEN.startsWith(row);
+/**
  * The transcript's prompt browser: Esc in the transcript pager, which Ctrl+T opens with `[tui] fullscreen_transcript =
  * false` (by default Ctrl+T leaves the composer). Its footer is the screen's last row and begins with a word, not a
  * key, and Codex shortens it to one row as the pane narrows (0.167.0 to 0.167.2): `Browsing transcript · ↑↓/jk scroll ·
@@ -537,7 +543,7 @@ const CODEX_FOOTER_ROWS = 3;
  * Whether one of Codex's own screens has the pane's input instead of its composer: a list (`/model` and its levels,
  * `/permissions`, `/review`, `/theme`, `/resume`, `/experimental`, the folder question), a field (`/rename`, the
  * transcript's Find, the search through earlier prompts), an editor (`/statusline`, `/keymap` and its view that waits
- * for a new key), the agents view or a pager (`/diff`). herdr reports Codex at rest under each of them, so a chat message would be pasted there: a list
+ * for a new key), the agents view, a pager (`/diff`) or the editor of Ctrl+G. herdr reports Codex at rest under each of them, so a chat message would be pasted there: a list
  * drops the paste, and the Enter that follows takes the row under the cursor (seen on Codex 0.167: it changed the
  * permission mode, answered the folder question, and under `enter default` would save a model for every new session).
  *
@@ -564,7 +570,7 @@ export function codexOwnScreenOpen(screen: string): boolean {
   // footer: such an end is indented as the status line is. The transcript's footer begins its row, whatever the
   // transcript's last line ends with, and under the composer (Codex's `prompt_navigation` snapshot) the status line
   // stands whole over it
-  if (browsing && !(/^\s/.test(rows[end.at]!) && /·$/.test(rows[end.at - 1] ?? ""))) return true;
+  if ((browsing || codexEditorOpen(end.text)) && !(/^\s/.test(rows[end.at]!) && /·$/.test(rows[end.at - 1] ?? ""))) return true;
   const marked = findLastIndex(rows, (row) => /^[›»](?:\s|$)/.test(row));
   const tail = filled.filter(({ at }) => at > marked).slice(-CODEX_FOOTER_ROWS);
   // the sentence a view ends with instead of a footer, as one row or wrapped onto two, the first of them no status

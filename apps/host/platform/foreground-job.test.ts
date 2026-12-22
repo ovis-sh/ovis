@@ -1,5 +1,8 @@
-import { expect, it } from "bun:test";
-import { jobProcessesBelow, linuxForegroundJob } from "./foreground-job.ts";
+import { describe, expect, it } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { jobProcessesBelow, linuxForegroundJob, linuxTerminalChild, readsTerminal, takesLines } from "./foreground-job.ts";
 
 function fixture(parent = 10) {
   const stat = (name: string, parentId: number, group: number, born: number) =>
@@ -57,4 +60,56 @@ it.skipIf(process.platform !== "linux")("keeps the empty arguments of a process 
     await shell.stdin.end();
     await shell.exited;
   }
+});
+
+describe.skipIf(process.platform !== "linux")("the program an agent gave its terminal to", () => {
+  const editor = "sh -c 'echo child; read -r x'";
+  const waits = "sh -c 'echo child; sleep 60'";
+  /** What is below a script named `the-agent`, run in a terminal of its own, once the last program it starts has printed `child`. */
+  async function below(script: string, launch = "bash the-agent", reads = false) {
+    const folder = mkdtempSync(join(tmpdir(), "ovis-terminal-child-"));
+    writeFileSync(join(folder, "the-agent"), `${script}\n:\n`);
+    const ready = Promise.withResolvers<void>();
+    let output = "";
+    const shell = Bun.spawn(["bash", "--norc", "-c", `${launch}; :`], { cwd: folder, terminal: { cols: 80, rows: 24, data(_terminal, bytes) {
+      output += new TextDecoder().decode(bytes);
+      if (output.includes("child")) ready.resolve();
+    } } });
+    try {
+      await ready.promise;
+      const found = linuxTerminalChild(shell.pid, ({ argv }) => argv[1] === "the-agent");
+      // a program prints before it reads
+      for (const deadline = Date.now() + 5_000; reads && found && !readsTerminal(found.pid) && Date.now() < deadline;) await Bun.sleep(10);
+      return found && { argv: readFileSync(`/proc/${found.pid}/cmdline`, "utf8").split("\0").slice(0, -1).join(" "), ownJob: found.ownJob, lines: await takesLines(found.tty), reads: readsTerminal(found.pid) };
+    } finally {
+      shell.terminal!.close();
+      shell.kill();
+      await shell.exited;
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }
+  const found = (argv: string, { ownJob = false, lines = true, reads = true } = {}) => ({ argv, ownJob, lines, reads });
+
+  it.each<[string, string, string | undefined, ReturnType<typeof found> | null]>([
+    ["an editor", editor, undefined, found("sh -c echo child; read -r x")],
+    ["an editor that reads each key", "sh -c 'stty -icanon; echo child; read -r x'", undefined, found("sh -c stty -icanon; echo child; read -r x", { lines: false })],
+    ["an editor through a shell: the shell", `sh -c "${editor}; :"`, undefined, found("sh -c sh -c 'echo child; read -r x'; :")],
+    ["a program with a job of its own", `set -m; ${editor}`, undefined, found("sh -c echo child; read -r x", { ownJob: true })],
+    ["below an agent that a launcher started, and that started itself again", `if [ "$1" ]; then ${editor}; else bash the-agent again; fi`, "sh -c 'bash the-agent; :'", found("sh -c echo child; read -r x")],
+    ["the newer of two", `sleep 60 <&0 & sleep 0.1; ${editor}`, undefined, found("sh -c echo child; read -r x")],
+    ["a program that keeps the terminal and does not read it", "sh -c 'echo child; sleep 60; :' <&0 & wait", undefined, found("sh -c echo child; sleep 60; :", { reads: false })],
+    ["none: the launcher of an agent at rest", "echo child; read -r x", "sh -c 'bash the-agent; :'", null],
+    ["none: a tool server on a pipe", `: | ${waits}`, undefined, null],
+    ["none: a command without input", `${waits} < /dev/null`, undefined, null],
+    ["none: a job in the background", `set -m; ${waits} & wait`, undefined, null],
+    ["none: no agent there", editor, "bash ./the-agent", null],
+  ])("%s", async (_, script, launch, expected) => {
+    expect(await below(script, launch, expected?.reads)).toEqual(expected);
+  });
+
+  it("says nothing of a terminal that is not there", async () => {
+    expect(await takesLines("/dev/pts/none")).toBeNull();
+    expect(readsTerminal(2 ** 30)).toBeFalse();
+    expect(linuxTerminalChild(2 ** 30, () => true)).toBeNull();
+  });
 });

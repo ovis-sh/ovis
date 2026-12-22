@@ -130,6 +130,9 @@ function styledHint(input: InputFrame): boolean {
 }
 
 /** The same composer must bracket two colored views of an empty input. Only activity and timers may redraw. */
+/** Whether Hermes's input box, empty or with a draft, is what the live screen ends with, in either of its modes. */
+export const hermesBoxShown = (screen: string): boolean => frame(screen) !== null;
+
 export function hermesInputDraft(before: string, colors: string | null, confirmed: string | null, live: string): boolean {
   if (colors === null || confirmed === null) return true;
   const first = frame(colors);

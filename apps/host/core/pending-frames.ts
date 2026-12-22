@@ -25,6 +25,7 @@ import type { PendingRequestBook } from "../panes/pending-requests.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
 import { opencodeSessionOnScreen } from "../agents/opencode/opencode.ts";
 import { selectionCurrent } from "../panes/selection-current.ts";
+import { TERMINAL_HELD } from "../panes/terminal-holder.ts";
 import { claudeGeneration, claudeGenerationAt, claudeJustStarted, localClaude } from "../agents/claude/claude-selection.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { RECEIPT_RESUME_ID } from "../../../packages/protocol/receipt-resume.ts";
@@ -63,7 +64,7 @@ export type PendingFramesContext = {
   requestBook: (client: Client) => PendingRequestBook<SubmitReply>;
   requestFingerprint: (message: Frame<"submit">, agentOnly: boolean) => string;
   pendingLease: (owner: Client, paneId: string) => BrowserLease;
-  pendingContext: (owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted?: boolean, agentOnly?: boolean, acceptWaitingCard?: boolean, submittedOmoDisplayed?: string | null) => Promise<PendingContextRead>;
+  pendingContext: (owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted?: boolean, agentOnly?: boolean, acceptWaitingCard?: boolean, submittedOmoDisplayed?: string | null, admitted?: boolean) => Promise<PendingContextRead>;
   pinPiSession: (submitted: ReturnType<typeof submittedPi> | undefined, identity: PendingIdentity, confirmed: boolean, processes?: ProcessInfo) => Promise<typeof PI_SESSION_UNKNOWN | undefined>;
   omoUnpinnedFault: (identity: PendingIdentity) => typeof TARGET_CHANGED | undefined;
   typedWhileOmpStarted: (paneId: string) => boolean;
@@ -317,7 +318,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold";
             let context: PendingContextRead;
             try {
-              context = await pendingContext(client, message.pane_id, lease!, undefined, false, false, acceptWaitingCard, arrival.omoDisplayedSession);
+              context = await pendingContext(client, message.pane_id, lease!, undefined, false, false, acceptWaitingCard, arrival.omoDisplayedSession, true);
             } catch (error) {
               // A detach during the submission proof can precede even the lane's
               // first lease check. Preserve the pinned draft without write authority.
@@ -393,7 +394,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
                   (working) => pending.typedAtOnce(message.pane_id, working), false, message.id, agentOnly, queue, { uncertain: afterWriteFailure, started });
                 if (typed.ok) return { ...typed, sending_at: sendingAt };
                 if (typed.code === "pending_wait") waited = true;
-                else if (!(native && (typed.code === "native_queue_unavailable" || (typed.code === "input_draft" && typed.refusal)))) return typed;
+                else if (typed.check !== TERMINAL_HELD && !(native && (typed.code === "native_queue_unavailable" || (typed.code === "input_draft" && typed.refusal)))) return typed;
               }
             }
             if (!waited) pending.observe(message.pane_id, held && !context.working ? "working" : context.pane.agent_status, mark);
@@ -592,7 +593,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             nonPiOnly: true, delegated, verified: current?.identity, clearDraft: message.clear_draft, confirmation: draftConfirmations.get(client)?.get(message.pane_id), withheld: withheldAction(),
             sendAnyway: message.send_anyway === true, agentOnly, sendNow: message.resend_id !== undefined, afterWriteFailure,
             writer: messageWriter("composer", client, message.pane_id, current?.identity, {
-              pane: current?.pane, agentOnly, text: framed.text,
+              pane: current?.pane, processes: () => current?.processes, agentOnly, text: framed.text,
               submittedAgyVisit: current?.identity.agent === "agy" ? arrival.agyVisit : undefined,
               standaloneCodexCommand,
             }), submittedClaude: claude,

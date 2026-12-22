@@ -356,6 +356,9 @@ export class PendingInputs<Owner, Lease> {
     return [...this.records.values()].find((item) => item.paneId === paneId && item.message.state === "queued") ?? null;
   }
 
+  /** A message of this pane still waits to go by itself. */
+  queued(paneId: string): boolean { return [...this.records.values()].some((item) => item.paneId === paneId && item.message.state === "queued"); }
+
   claim(item: PendingRecord<Owner, Lease>, automatic: boolean): boolean {
     if (this.records.get(item.message.id) !== item || item.inFlight || item.message.state === "uncertain"
       || [...this.records.values()].some((other) => other.paneId === item.paneId && other.inFlight)

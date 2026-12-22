@@ -11,7 +11,7 @@ import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { closeMention, type HarnessTask } from "../agents/common/command-driver.ts";
 import { agyInputEmpty } from "../agents/agy/agy-input.ts";
-import { claudePasteDrawn, ClaudeDialogRefusal, freeClaudeBox, InputDraftError } from "./claude-live-box.ts";
+import { claudePasteDrawn, freeClaudeBox, InputDraftError } from "./claude-live-box.ts";
 import { closeBackslash, freeAgentInput, freeHermesInput, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
 import { maskedPrompt } from "./masked-prompt.ts";
 import { ClaudeRedraw } from "./claude-redraw.ts";
@@ -84,7 +84,7 @@ export type PendingTextDispatch = {
   waitForOmp: (paneId: string, until: number | null) => void;
   typedSinceStart: (paneId: string) => boolean;
   forgetOmpStart: (paneId: string) => void;
-  waitForClaudeDialog: (item: PendingItem, before: AgentStatus, mark: number) => void;
+  waitForScreen: (refusal: unknown, item: PendingItem, before: AgentStatus, mark: number) => void;
   codexTyped: CodexDeliveries<{ identity: PendingIdentity | null; item?: PendingItem }>;
   prepareCodexReceipt: (paneId: string, identity: PendingIdentity) => Promise<CodexDeliveryAnchor | null>;
   behindCodexTurn: (paneId: string, over: Promise<boolean>) => void;
@@ -98,14 +98,14 @@ export type PendingTextDispatch = {
 /** How long one send may look at the agent's box before its queue key, all looks together, and at its screen before a Send now key, each: the pane waits meanwhile. */
 const QUEUE_BOX_MS = 2_000;
 
-export function createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo, waitForOmp, typedSinceStart, forgetOmpStart, waitForClaudeDialog, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped }: PendingTextDispatch) {
+export function createPendingTextDispatch({ messageWriter, options, lastTyped, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS, pending, pendingContext, authorizePending, sameStart, stillInFront, noMaskedPrompt, confirmOmo, waitForOmp, typedSinceStart, forgetOmpStart, waitForScreen, codexTyped, prepareCodexReceipt, behindCodexTurn, piCapacity, reservePiReceipt, piReceiptText, preparePiReceipt, recordPiTyped }: PendingTextDispatch) {
   async function dispatchPendingText(owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity,
     automatic: boolean, arrivedAt: number, committing: (working: boolean, restarting?: boolean, readMark?: number) => void = () => {}, interruptWorkingCodex = false,
     requestId = 0, agentOnly = false, queue: false | "next-turn" | "native" = false,
     row: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; started?: (task: HarnessTask) => void;
       agyReceipt?: (anchor: AgyDeliveryAnchor, text: string) => void } = {}, nativeItem?: PendingItem): Promise<SubmitReply> {
-    let currentPane: HerdrPane | undefined;
-    const writer = messageWriter("pending", owner, paneId, identity, { agentOnly, text, pane: () => currentPane });
+    let currentPane: HerdrPane | undefined, processes: ProcessInfo | undefined;
+    const writer = messageWriter("pending", owner, paneId, identity, { agentOnly, text, pane: () => currentPane, processes: () => processes });
     const writerRefusal = () => writer.kind === "ovis" ? writer.targetGuard?.refusal?.() : undefined;
     const queued = queue !== false;
     const waitForRest = automatic || queue === "next-turn";
@@ -140,7 +140,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       return await admitted<SubmitReply>(paneId, writer, () => { authorizePending(owner, paneId, lease); return undefined; }, async (): Promise<SubmitReply> => {
       mark = pending.mark(paneId);
       let context = await pendingContext(owner, paneId, lease, identity);
-      currentPane = context.pane;
+      currentPane = context.pane; processes = context.processes;
       let changed = false;
       const claude = localClaude(identity.agent) ? claudeWriteTarget(paneId, identity.claudeSelection) : undefined;
       const currentCodex = () => {
@@ -684,7 +684,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       if (automatic && !wrote && fault.code === "agent_blocked" && !unannounced) {
         const before = pending.current(paneId);
         pending.observe(paneId, "blocked", mark);
-        if (error instanceof ClaudeDialogRefusal && nativeItem && before !== undefined && pending.current(paneId) === "blocked") waitForClaudeDialog(nativeItem, before, mark);
+        if (nativeItem && before !== undefined && pending.current(paneId) === "blocked") waitForScreen(error, nativeItem, before, mark);
       }
       if (queued && !wrote && error instanceof InputDraftError && error.identity) return { ok: false, ...fault, refusal: { draft: error.draft, box: error.box, identity: error.identity } };
       return { ok: false, ...fault, ...(unannounced ? { unannounced } : {}) };

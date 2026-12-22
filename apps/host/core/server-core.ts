@@ -12,6 +12,7 @@ import type { PreferenceStore } from "../services/preferences.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import type { OmpLookups } from "../panes/prompt-askings.ts";
 import { shownPromptText } from "../panes/prompt-read.ts";
+import { requireTerminal } from "../panes/terminal-holder.ts";
 import { sidecarAvailable } from "../herdr/terminal-select.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
 import type { UsageService } from "../services/usage/usage.ts";
@@ -247,7 +248,8 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).
      */
-    freeAgentInput(paneId: string, kind: string, sent: string | null, deadline: number, mayType: () => boolean): Promise<void> {
+    async freeAgentInput(paneId: string, kind: string, sent: string | null, deadline: number, mayType: () => boolean): Promise<void> {
+      await requireTerminal(paneId, kind);
       const authorize = () => { if (!mayType()) throw new HerdrError("taken_over", "A person took this session over."); };
       return kind === "claude" ? freeClaudeBox(ovisWriter("composer"), paneId, false, authorize, deadline, false, sent) : freeAgentInput(paneId, kind);
     },

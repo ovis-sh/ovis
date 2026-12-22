@@ -1,9 +1,26 @@
 import { agentProcesses } from "./transcript-paths.ts";
+import { isClaudeProcess } from "../agents/claude/claude-sessions.ts";
 import { codexProcessesOf } from "../agents/codex/codex-processes.ts";
+import { isPiProcess } from "../agents/pi/pi.ts";
+import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
 import { paneProcessInfo, type ProcessInfo } from "../herdr/client.ts";
 import { descendantProcesses, windowsProcessTable } from "../platform/windows-processes.ts";
 
 type ForegroundProcess = NonNullable<ProcessInfo["foreground_processes"]>[number];
+
+/**
+ * An agent runs where herdr names one and its own program is in front (#511): herdr can keep naming an agent that
+ * has exited, and a shell, the pane's own or one started since, is no agent for a message whose `> quote` lines it
+ * would run as redirects.
+ */
+export function runsAgentProgram(entry: { name?: string | null; argv0?: string | null; argv?: readonly string[] | null }, agent: string | null): boolean {
+  if (agent === null) return false;
+  if (agentProcesses([entry], agent).length > 0) return true;
+  if (isShellAgentKind(agent) && SHELL_AGENTS[agent]!(entry.argv ?? [])) return true;
+  // Claude's native build titles itself `Claude`, or by its version on macOS (claude-sessions.ts)
+  if (agent === "claude") return isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined });
+  return agent === "pi" && isPiProcess(entry.argv ?? []);
+}
 
 /**
  * `bound` (the process a send was bound to, or the one its launch reported) while herdr still lists it, else
