@@ -1,7 +1,8 @@
 /**
  * The wait of Add this PC in the order things happen: what each of its timers does, what an answer that comes late does,
  * and what a sign-out, another tab, another copy of the screen and a closed screen do to it. Every case starts from a wait
- * this tab keeps, so none depends on how a press began it (AccountSection.addThisPc.test.tsx has the presses).
+ * this tab keeps, so none depends on how a press began it (AccountSection.addThisPc.test.tsx has the presses), and runs
+ * twice: on the screen as it is drawn, and on `AddPcWait` alone.
  */
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { act, createElement } from "react";
@@ -11,7 +12,8 @@ import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.t
 import type { AccountService } from "../../../../packages/account/service.ts";
 import { SignedOutError } from "../../../../packages/account/service-wire.ts";
 import type { AccountSession } from "../../../../packages/account/store.ts";
-import { AddPcWaitToken, keepAddPcWaiting } from "../lib/account/addThisPc.ts";
+import { AddPcWait, AddPcWaitToken } from "../lib/account/addPcWait.ts";
+import { addPcWaitHost, keepAddPcWaiting } from "../lib/account/addThisPc.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { nativeTransport, setTransport } from "../lib/transport.ts";
@@ -34,6 +36,8 @@ interface Screen { readonly shows: () => string; readonly stop: () => Promise<vo
 
 let page: Page;
 let restore: (() => void)[];
+/** closes the screens nothing draws, while there is still a page */
+let undrawn: (() => Promise<void>)[];
 /** the PC, as it answers now */
 let pc: { account: string | null; enrolling: boolean; id: string; press: 200 | 404 | "listing_expired"; down: boolean };
 /** the account whose sign-in this browser stores */
@@ -117,6 +121,23 @@ async function drawn(): Promise<Screen> {
   };
 }
 
+/** The same screen with nothing drawn: the class the component shows. */
+async function alone(): Promise<Screen> {
+  const wait = new AddPcWait(addPcWaitHost(unbound));
+  const ends = [wait.open({ opensAll: () => true, listed: () => {}, signedIn: () => {} }), wait.resume(() => null)];
+  const close = async (): Promise<void> => { for (const end of ends.splice(0)) end(); };
+  undrawn.push(close);
+  await act(async () => {});
+  return {
+    shows: () => {
+      const state = wait.get();
+      return state.kind === "done" ? state.enrolling ? "settling" : "added" : state.kind === "expired" && state.lapsed ? "lapsed" : state.kind;
+    },
+    stop: async () => { await act(async () => { wait.stop(); }); },
+    close,
+  };
+}
+
 const advance = async (ms: number): Promise<void> => { await act(async () => { await jest.advanceTimersByTimeAsync(ms); }); };
 const show = async (value: boolean): Promise<void> => { hidden = !value; await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); }); };
 const marker = (): { listedAt: number; listed?: true } | null => JSON.parse(page.window.sessionStorage.getItem(MARKER) ?? "null") as { listedAt: number; listed?: true } | null;
@@ -130,6 +151,7 @@ beforeEach(async () => {
   held = new Map();
   hidden = false;
   screens = new Map();
+  undrawn = [];
   page = openPage();
   Object.defineProperty(page.window.document, "hidden", { configurable: true, get: () => hidden });
   const location = Object.getOwnPropertyDescriptor(globalThis, "location");
@@ -143,6 +165,7 @@ beforeEach(async () => {
   jest.setSystemTime(new Date(START));
 });
 afterEach(async () => {
+  for (const close of undrawn) await close();
   keepAddPcWaiting(null);
   jest.useRealTimers();
   await page.close();
@@ -150,7 +173,7 @@ afterEach(async () => {
   for (const undo of restore) undo();
 });
 
-describe.each([["drawn", drawn]] as const)("the wait of Add this PC, %s", (_how, open) => {
+describe.each([["drawn", drawn], ["alone", alone]] as const)("the wait of Add this PC, %s", (_how, open) => {
   /** a screen that showed the button when this tab began to wait: it took the wait up, as the copy that was pressed has it */
   const waits = async (over: Parameters<typeof wait>[0] = {}): Promise<Screen> => {
     const screen = await open();
